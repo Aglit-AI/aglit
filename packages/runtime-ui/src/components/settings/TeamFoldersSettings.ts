@@ -7,6 +7,12 @@ import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 type Team = components['schemas']['TeamManagementTeam'];
 type Folder = components['schemas']['AccountFolderSyncGroup'];
 
+export async function readTeamFolderGroups(signal: AbortSignal) {
+  const registry = await createDesktopPublicApiClient().invoke('/users/me/folder-sync/groups', {},
+    { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+  return registry.groups.filter(group => group.team_id && !group.deleted);
+}
+
 export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSignal) {
   const { element: el, append, confirmDialog } = managementComponents(host);
   const status = el('p');
@@ -33,7 +39,6 @@ export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSig
   if (team.agents.length) append(actions, add);
   append(host, list, actions);
 
-  const client = createDesktopPublicApiClient();
   const current = () => !signal.aborted && host.isConnected;
   let busy = false;
   let folders: Folder[] = [];
@@ -54,10 +59,9 @@ export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSig
     return { deviceId: device.deviceId, employeeId: device.employeeId };
   };
   const load = async () => {
-    const registry = await client.invoke('/users/me/folder-sync/groups', {},
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+    const registry = await readTeamFolderGroups(signal);
     if (!current()) return;
-    folders = registry.groups.filter(group => group.team_id === team.teamId && !group.deleted)
+    folders = registry.filter(group => group.team_id === team.teamId)
       .sort((left, right) => left.name.localeCompare(right.name));
     list.replaceChildren();
     for (const folder of folders) {

@@ -454,7 +454,7 @@ export function mountPasswordList<Row extends PasswordRow>(
           ? 'Update ' + unsupportedSources.join(', ') + ' to add credentials or files there.'
           : !sources.length ? (options.sharedOnly ? 'An available team computer is required to add credentials or files.' : 'Adding a password requires an enrolled team and administrator access.') : '';
       }
-      options.onCount?.(rows.filter(row => row.shared).length, incomplete);
+      options.onCount?.(rows.filter(row => row.shared && row.fileSize === undefined).length, incomplete);
       if (unavailableSources.length) {
         const names = unavailableSources.join(', ');
         status.textContent = `Shared passwords from ${names} are unavailable.`;

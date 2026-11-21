@@ -11,10 +11,10 @@ import { TeamDeviceEnrollment } from './TeamDeviceEnrollment';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { teamManagementShell } from '../../management/teams';
 import { mountPasswordList } from './password-list';
-import { downloadTeamPasswordFile, listTeamPasswords, revealSettingsPassword, saveTeamPassword, updateSettingsPassword } from './password-settings-source';
-import { teamManagementBrowser } from '../../management/teams/browser';
+import { countTeamPasswords, downloadTeamPasswordFile, listTeamPasswords, revealSettingsPassword, saveTeamPassword, updateSettingsPassword } from './password-settings-source';
+import { teamManagementBrowser, type TeamPasswordCount } from '../../management/teams/browser';
 import { mountTeamAccountPool } from './TeamAccountPoolSettings';
-import { mountTeamFolders } from './TeamFoldersSettings';
+import { mountTeamFolders, readTeamFolderGroups } from './TeamFoldersSettings';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -75,6 +75,16 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     const controller = new AbortController();
     let teamView: AbortController | undefined;
     let selected: string | null = null;
+    const countScope = () => JSON.stringify([getRemoteUserEmail(), useRemoteScopeStore.getState().cacheEpoch,
+      resolvePublicAccountOrigin(window.location.origin), browserAccountServerOrigin()]);
+    let cacheScope = countScope();
+    const passwordCounts = new Map<string, { roster: string; value: TeamPasswordCount; expires: number }>();
+    let folderCounts: { counts: Map<string, number>; expires: number } | undefined;
+    const clearCounts = () => { passwordCounts.clear(); folderCounts = undefined; };
+    const rosterKey = (team: Parameters<typeof mountTeamFolders>[1]) => JSON.stringify(team.agents.map(agent => agent.deviceId).sort());
+    const rememberPasswordCount = (team: Parameters<typeof mountTeamFolders>[1], value: TeamPasswordCount) => {
+      passwordCounts.set(team.teamId, { roster: rosterKey(team), value, expires: performance.now() + (value.incomplete ? 5000 : 30000) });
+    };
     let navigationFocus: { selected: string | null; previous: string | null } | undefined;
     const selectTeam = (id: string | null) => {
       navigationFocus = { selected: id, previous: selected };
@@ -88,6 +98,10 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       const viewController = teamView = new AbortController();
       const viewSignal = AbortSignal.any([controller.signal, viewController.signal]);
       const current = () => active && !viewSignal.aborted;
+      const scope = countScope();
+      if (cacheScope !== scope) { clearCounts(); cacheScope = scope; }
+      const countsCurrent = () => current() && countScope() === scope;
+      let folderRequest: Promise<Map<string, number>> | undefined;
       status.textContent = 'Loading teams…';
       root.querySelector('#message')!.textContent = '';
       const origin = resolvePublicAccountOrigin(window.location.origin);
@@ -105,12 +119,43 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
         mountFolders: mountTeamFolders,
+        loadFolderCount: (team, signal) => {
+          if (countsCurrent() && folderCounts && folderCounts.expires > performance.now()) return folderCounts.counts.get(team.teamId) ?? 0;
+          folderRequest ??= readTeamFolderGroups(viewSignal).then(groups => {
+            const counts = new Map<string, number>();
+            for (const { team_id: teamId } of groups) {
+              if (teamId) counts.set(teamId, (counts.get(teamId) ?? 0) + 1);
+            }
+            if (countsCurrent()) folderCounts = { counts, expires: performance.now() + 30000 };
+            return counts;
+          });
+          return folderRequest.then(counts => {
+            signal.throwIfAborted();
+            if (!countsCurrent()) throw Error('Team account changed.');
+            return counts.get(team.teamId) ?? 0;
+          });
+        },
+        loadPasswordCount: (team, signal) => {
+          const cached = passwordCounts.get(team.teamId);
+          if (countsCurrent() && cached?.roster === rosterKey(team) && cached.expires > performance.now()) return cached.value;
+          return countTeamPasswords(team.teamId, team.agents, signal).then(value => {
+            if (!countsCurrent()) throw Error('Team account changed.');
+            rememberPasswordCount(team, value);
+            return value;
+          });
+        },
         mountAccountPool: mountTeamAccountPool,
         mountCustomModels: (host, team, signal) => mountTeamAccountPool(host, team, signal, true),
         mountPasswords: (host, team, signal, onCount) => mountPasswordList(host, {
-          sharedOnly: true, signal, onCount,
+          sharedOnly: true, signal, onCount: (count, incomplete) => {
+            if (count !== null && countsCurrent()) rememberPasswordCount(team, { count, incomplete });
+            onCount(count, incomplete);
+          },
           load: requestSignal => listTeamPasswords(team.teamId, team.agents, team.canManage, requestSignal),
-          saveNew: team.canManage ? (source, value, requestSignal) => saveTeamPassword(team.teamId, source, value, requestSignal) : undefined,
+          saveNew: team.canManage ? async (source, value, requestSignal) => {
+            await saveTeamPassword(team.teamId, source, value, requestSignal);
+            if (countScope() === scope) passwordCounts.delete(team.teamId);
+          } : undefined,
           download: team.canManage ? downloadTeamPasswordFile : undefined,
           reveal: revealSettingsPassword,
           update: updateSettingsPassword,
@@ -158,10 +203,15 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     };
     window.addEventListener(PUBLIC_CHAT_AUTH_CHANGED_EVENT, () => {
       teamView?.abort();
+      clearCounts();
       root.querySelector('#teams')?.replaceChildren();
       selected = null;
       navigationFocus = undefined;
       refresh();
+    }, { signal: controller.signal });
+    window.addEventListener('aglit-projects-changed', () => {
+      folderCounts = undefined;
+      if (selected === null) refresh();
     }, { signal: controller.signal });
     refresh();
     return () => {

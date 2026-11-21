@@ -28,7 +28,7 @@ type PasswordAction = { action: 'reveal'; id: string } |
   { action: 'upload_file'; name: string; content: string } |
   { action: 'download_file'; id: string };
 
-async function requestPasswords<T>(target: PasswordSource, signal: AbortSignal, body?: PasswordAction) {
+async function requestPasswords<T>(target: PasswordSource, signal: AbortSignal, body?: PasswordAction, enrollmentOnly = false) {
   const params = new URLSearchParams();
   if (target.teamId) params.set('teamId', target.teamId);
   const path = `/agents/${encodeURIComponent(target.employeeId)}/passwords${params.size ? '?' + params : ''}`;
@@ -39,7 +39,7 @@ async function requestPasswords<T>(target: PasswordSource, signal: AbortSignal, 
     cache: 'no-store' as const,
   };
   const result = target.deviceId
-    ? await requestScopedRemoteJson<T>({ deviceId: target.deviceId }, path, method, body, options)
+    ? await requestScopedRemoteJson<T>({ deviceId: target.deviceId }, path, method, body, { ...options, enrollmentOnly })
     : await getRuntimeAPI().fetchJson<T>(method, path, body, options);
   signal.throwIfAborted();
   return result;
@@ -62,13 +62,13 @@ interface TeamDevice {
   deviceName: string;
 }
 
-async function readDeviceEmployeeId(device: TeamDevice, signal: AbortSignal) {
+async function readDeviceEmployeeId(device: TeamDevice, signal: AbortSignal, enrollmentOnly = false) {
   if (device.employeeId) return device.employeeId;
   // Older registrations omit the employee ID. Ask that specific verified
   // computer and leave owner verification to the protected password endpoint.
   const roster = await requestScopedRemoteJson<{ success?: boolean; agents?: { id?: string }[] }>(
     { deviceId: device.deviceId }, '/agents', 'GET', undefined, {
-      signal, timeoutMs: 12000, cache: 'no-store',
+      signal, timeoutMs: 12000, cache: 'no-store', enrollmentOnly,
     },
   );
   if (roster?.success !== true || !Array.isArray(roster.agents) || roster.agents.length !== 1)
@@ -122,19 +122,50 @@ async function readTeamDevices(teamId: string, devices: TeamDevice[], canEdit: b
   return { rows, incomplete: unavailableSources.length > 0, unavailableSources, unsupportedSources, sources };
 }
 
+async function resolveTeamPasswordDevices(roster: { deviceId: string; name: string }[], signal: AbortSignal) {
+  if (!roster.length) return [];
+  const { devices } = await loadRemoteDeviceInventory();
+  signal.throwIfAborted();
+  const byId = new Map(devices.map(device => [device.deviceId, device]));
+  return roster.map(agent => ({
+    deviceId: agent.deviceId, employeeId: byId.get(agent.deviceId)?.employeeId, deviceName: agent.name,
+  }));
+}
+
 export async function listTeamPasswords(
   teamId: string,
   roster: { deviceId: string; name: string }[],
   canEdit: boolean,
   signal: AbortSignal,
 ) {
-  if (!roster.length) return { rows: [], incomplete: false };
-  const { devices } = await loadRemoteDeviceInventory();
+  return readTeamDevices(teamId, await resolveTeamPasswordDevices(roster, signal), canEdit, signal, true);
+}
+
+export async function countTeamPasswords(teamId: string, roster: { deviceId: string; name: string }[], signal: AbortSignal) {
+  const devices = await resolveTeamPasswordDevices(roster, signal);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  let count = 0;
+  let nextDevice = 0;
+  let completed = 0;
+  const readCounts = async () => {
+    while (!deadline.aborted && nextDevice < devices.length) {
+      const device = devices[nextDevice++];
+      const { deviceId } = device;
+      const attempt = AbortSignal.any([deadline, AbortSignal.timeout(4000)]);
+      try {
+        const employeeId = await readDeviceEmployeeId(device, attempt, true);
+        const result = await requestPasswords<PasswordMetadata>({ deviceId, employeeId, teamId }, attempt, undefined, true);
+        if (result.deviceId !== deviceId || result.teamId !== teamId || !Array.isArray(result.passwords)) continue;
+        count += result.passwords.filter(row => row.shared).length;
+        completed++;
+      } catch {
+        signal.throwIfAborted();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, devices.length) }, readCounts));
   signal.throwIfAborted();
-  const byId = new Map(devices.map(device => [device.deviceId, device]));
-  return readTeamDevices(teamId, roster.map(agent => ({
-    deviceId: agent.deviceId, employeeId: byId.get(agent.deviceId)?.employeeId, deviceName: agent.name,
-  })), canEdit, signal, true);
+  return { count, incomplete: completed !== devices.length };
 }
 
 export async function listAgentPasswords(target: PasswordSource, signal: AbortSignal) {
