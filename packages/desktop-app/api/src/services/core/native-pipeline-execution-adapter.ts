@@ -15,12 +15,18 @@ import { resolveOwnerPipelineEndpoints, ownerPipelineEmployeeId } from './native
 type Context = {
   pipelineId: string; runId: string; sourceCommit: string; configRevision: string;
   admissionKey: string; buildDirectory: string; cwd: string; node: { key: string; command?: string; shellCommand?: string; agent?: string; platform?: string; employeeId?:string; acceptance?:{target:string} };
+  nativeAdmissionBinding?: Pick<NativePipelineBinding,'authorizationId'|'targetDeviceId'|'sourceKeyFingerprint'|'targetKeyFingerprint'>;
   beforeSubmit?(): void;
 };
 export type NativePipelineBinding = {
   authorizationId: string; sourceDeviceId: string; sourcePipelineId: string;
   targetDeviceId: string; platform?: Platform; scopeKind?: 'owner-account'; ownerId?: string; targetKeyFingerprint?: string; nodeKey?: string; sourceKeyFingerprint: string; actorEmail: string;
 };
+function assertAdmissionBinding(expected: Context['nativeAdmissionBinding'], binding: NativePipelineBinding) {
+  if (expected && (expected.authorizationId !== binding.authorizationId || expected.targetDeviceId !== binding.targetDeviceId ||
+      expected.sourceKeyFingerprint !== binding.sourceKeyFingerprint || expected.targetKeyFingerprint !== binding.targetKeyFingerprint))
+    throw Error('Original native command admission binding changed');
+}
 type Platform = 'darwin' | 'win32' | 'linux';
 type Reference = PipelineNativeAdmission & { receiptId: string; platform: Platform; binding: NativePipelineBinding };
 export function createNativePipelineExecutionAdapter(options: {
@@ -152,7 +158,7 @@ export function createNativePipelineExecutionAdapter(options: {
         .map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
     return { reference, binding, admission };
   }
-  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;receiptReadyId?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
+  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;nativeAdmissionBinding?:Context['nativeAdmissionBinding'];receiptReadyId?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
     // A verified receipt-ready event already identifies the bound runner. A
     // read of that receipt must survive changes in employee availability.
     const announcedReceipt = input.cancelBeforeStart ? undefined : input.receiptReadyId;
@@ -165,6 +171,7 @@ export function createNativePipelineExecutionAdapter(options: {
     if (!platform || (!platformSelector && binding?.nodeKey !== input.node.key)) throw Error('Original native admission binding unavailable.');
     if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
       throw Error('Original native admission binding unavailable.');
+    assertAdmissionBinding(input.nativeAdmissionBinding,binding);
     if (employee && binding.targetDeviceId !== employee.primaryLaptopDeviceId) throw Error('Original native admission target changed.');
     const selector = { authorizationId: binding.authorizationId, runId: input.runId, nodeKey: input.node.key, sourceAttemptId: input.admissionKey };
     // These hashes come from the origin's durable frozen run, never from
@@ -229,6 +236,7 @@ export function createNativePipelineExecutionAdapter(options: {
         ? saved : await initializeBinding(input, platform);
       if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
         throw Error('Automatic native runner binding could not be confirmed');
+      assertAdmissionBinding(input.nativeAdmissionBinding,binding);
       if(employee&&(binding.targetDeviceId!==employee.primaryLaptopDeviceId))
         throw Error('Installed native authorization does not match the selected employee original laptop');
       const packagePath = path.relative(input.buildDirectory, input.cwd).split(path.sep).join('/');
