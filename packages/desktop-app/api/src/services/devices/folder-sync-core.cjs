@@ -987,11 +987,25 @@ class FolderSyncCore {
     const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.employeeId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
     const config=hash(JSON.stringify(record));
+    if(!session&&verifiedSender&&(input.offset===0||input.frame_index!==undefined)&&this.sessions.size>=MAX_RECEIVER_SESSIONS){
+      let oldest;
+      for(const [key,candidate] of this.sessions){
+        if(candidate.busy||candidate.initializing)continue;
+        // A numbered stream can immediately reload its last acknowledged frame.
+        // Legacy peers still need their in-memory state until they stall.
+        const resumable=candidate.frameIndex>0&&candidate.checkpointDir;
+        const lastCompleted=candidate.expires-RECEIVER_SESSION_TTL_MS;
+        if(!resumable&&now-lastCompleted<STALLED_RECEIVER_MS)continue;
+        if(!oldest||candidate.expires<oldest.expires)oldest={key,expires:candidate.expires};
+      }
+      if(oldest)this.sessions.delete(oldest.key);
+    }
     if(input.frame_index!==undefined){
       if(!dir||!Number.isSafeInteger(input.frame_index)||input.frame_index<1)throw Error('Invalid synchronization frame number');
       if(!session) {
         if(this.sessions.size>=MAX_RECEIVER_SESSIONS)throw Error('Synchronization receiver is at capacity; retry later');
         session=await readCheckpoint(dir);
+        if(this.sessions.size>=MAX_RECEIVER_SESSIONS)throw Error('Synchronization receiver is at capacity; retry later');
       }
       if(!session||session.sessionId!==input.session_id||session.config!==config||session.sender!==sender)
         return {data:'',complete:true,idle:false,restart_required:true};
@@ -1018,15 +1032,6 @@ class FolderSyncCore {
     }
     if(session&&session.sender&&session.sender!==sender)throw Error('Synchronization session belongs to another connection');
     if(!session){
-      if(verifiedSender&&input.offset===0&&this.sessions.size>=MAX_RECEIVER_SESSIONS){
-        let stalled;
-        for(const [key,candidate]of this.sessions){
-          const lastCompletedAt=candidate.expires-RECEIVER_SESSION_TTL_MS;
-          if(candidate.busy||candidate.initializing||now-lastCompletedAt<STALLED_RECEIVER_MS)continue;
-          if(!stalled||candidate.expires<stalled.expires)stalled={key,expires:candidate.expires};
-        }
-        if(stalled)this.sessions.delete(stalled.key);
-      }
       if(this.sessions.size>=MAX_RECEIVER_SESSIONS||input.offset!==0){
         if(syncEngineTimingEnabled)try{reportSyncEnginePhase('exchange-session-rejected',performance.now(),{receiverSessions:this.sessions.size,nonzeroOffset:input.offset===0?0:1});}catch{} // Diagnostics cannot replace the original rejection.
         throw Error(input.offset!==0?'Synchronization resume offset has no active session; retry from zero':'Synchronization receiver is at capacity; retry later');
