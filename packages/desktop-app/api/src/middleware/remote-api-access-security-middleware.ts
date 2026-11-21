@@ -672,6 +672,10 @@ async function getCachedAgentConfig(employeeId: string): Promise<any> {
 /**
  * Clear cached agent config (call when agent is updated)
  */
+export function isWorkerApiKeyIdentityEmail(email: string): boolean {
+  return email.toLowerCase() === WORKER_API_KEY_IDENTITY_EMAIL;
+}
+
 export function clearAgentConfigCache(employeeId: string): void {
   agentConfigCache.delete(employeeId);
 }
