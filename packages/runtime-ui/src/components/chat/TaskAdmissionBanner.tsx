@@ -72,10 +72,12 @@ export function TaskAdmissionBanner({
   const queryKey = taskId
     ? taskAdmissionKey(taskId, deviceId, sessionId, identity.key, employeeId)
     : ['task-admission', 'disabled'];
+  // Three p1_task reads per refresh in every visible dock card: refresh from the
+  // task stream at most every 10s. Reassignment polling below stays as-is.
   useLiveTaskChanges(
     Boolean(taskId) && identity.ready,
     identity.key,
-    [{ deviceId: deviceId || '', queryKey }],
+    [{ deviceId: deviceId || '', queryKey, minIntervalMs: 10_000 }],
     queryClient
   );
   const query = useQuery({

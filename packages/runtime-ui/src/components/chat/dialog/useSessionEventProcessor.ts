@@ -79,10 +79,18 @@ export type UseSessionEventProcessorParams = {
   sessionContextRef: { current: Record<string, SessionContextEntry> };
   sessionEventsRef: { current: Record<string, object[]> };
   setCurrentSession: Dispatch<SetStateAction<SessionConversation | null>>;
+  /**
+   * Coalesce live event processing into batches of at most one per this many ms.
+   * Small dock cards set this so several visible chats streaming at once do not
+   * each reprocess and re-render on every 50ms manager notification. Events are
+   * never dropped: each batch processes everything after the stored cursor.
+   */
+  liveEventBatchMs?: number;
 };
 
 export const useSessionEventProcessor = (params: UseSessionEventProcessorParams) => {
   const {
+    liveEventBatchMs = 0,
     sessionId,
     deviceId,
     currentSession,
@@ -223,19 +231,36 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
 
     processPendingEvents();
 
+    let batchTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = sessionEventsManager.subscribe(eventSessionId => {
       if (eventSessionId !== targetSessionId) {
         return;
       }
-      processPendingEvents();
+      if (liveEventBatchMs <= 0) {
+        processPendingEvents();
+        return;
+      }
+      if (batchTimer !== null) {
+        return;
+      }
+      batchTimer = setTimeout(() => {
+        batchTimer = null;
+        processPendingEvents();
+      }, liveEventBatchMs);
     });
 
     return () => {
+      // Unprocessed events stay behind the stored cursor and are picked up by the
+      // initial processPendingEvents() of the next subscription.
+      if (batchTimer !== null) {
+        clearTimeout(batchTimer);
+        batchTimer = null;
+      }
       unsubscribe();
       delete liveProcessedEventBufferRef.current[targetSessionId];
       delete lastLiveEventSignatureRef.current[targetSessionId];
     };
-  }, [sessionId, initialSession?.id, storeSessionKey]);
+  }, [sessionId, initialSession?.id, storeSessionKey, liveEventBatchMs]);
 
   useEffect(() => {
     const targetSessionId =

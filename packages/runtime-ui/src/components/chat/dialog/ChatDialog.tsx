@@ -2562,6 +2562,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionContextRef,
     sessionEventsRef,
     setCurrentSession,
+    // Windowed dialogs are the small dock cards, several of which stream at once.
+    // Batch their live event processing; full-size chats keep per-notification updates.
+    liveEventBatchMs: windowed ? 250 : 0,
   });
   const { liveStreams, orderedStreams, visualStreams, desktopStream } =
     useChatDialogLiveStreamsView({

@@ -4,6 +4,12 @@ import { subscribeTaskChanges } from './taskChangesSubscription';
 export type LiveTaskQueryScope = {
   deviceId: string;
   queryKey: readonly unknown[];
+  /**
+   * Minimum time between stream-driven refreshes of this query. `tasks_changed`
+   * carries no IDs and fires for any task on the device, so per-chat reads that
+   * are not latency-critical set this to avoid re-reading on every event.
+   */
+  minIntervalMs?: number;
 };
 
 type Entry = {
@@ -31,10 +37,14 @@ export function subscribeTaskQueryChanges(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let running = false;
     let dirty = false;
+    let lastRefreshAt = 0;
+    const minIntervalMs = Math.max(0, scope.minIntervalMs ?? 0);
+    const nextDelay = () => Math.max(250, lastRefreshAt + minIntervalMs - Date.now());
     const refresh = async () => {
       timer = undefined;
       if (!active || running) return;
       running = true;
+      lastRefreshAt = Date.now();
       // An independent in-flight fetch may predate this event. Retain one
       // trailing refresh, but do not manufacture one for another view's copy.
       dirty = queryClient.isFetching({ queryKey: scope.queryKey, exact: true }) > 0;
@@ -45,12 +55,12 @@ export function subscribeTaskQueryChanges(
         );
       } finally {
         running = false;
-        if (active && dirty) timer = setTimeout(() => void refresh(), 250);
+        if (active && dirty) timer = setTimeout(() => void refresh(), nextDelay());
       }
     };
     const release = subscribeTaskChanges(identity, scope.deviceId ? scope : undefined, () => {
       dirty = true;
-      if (!running && !timer) timer = setTimeout(() => void refresh(), 250);
+      if (!running && !timer) timer = setTimeout(() => void refresh(), nextDelay());
     });
     entry = {
       users: 0,

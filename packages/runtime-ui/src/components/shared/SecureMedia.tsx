@@ -60,8 +60,13 @@ import {
 
 // Cache successful assets and coalesce in-flight reads. Do not cache failures: authorization
 // and device connectivity can recover before a viewer is reopened or its scope is refreshed.
-const SECURE_ASSET_CACHE_LIMIT = 32;
-const SECURE_ASSET_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+// The chat dock shows ~100 screenshot/terminal thumbnails at once. A 32-entry cap evicted
+// visible thumbnails on every render pass, so each re-render re-read, re-decrypted and
+// re-encoded them (~1 asset read/s). Size the cache for a full dock; entries stay
+// in-memory only, scoped by scopeSessionAssetCacheKey, exactly as before.
+const SECURE_ASSET_CACHE_LIMIT = 192;
+// Estimated as UTF-16 bytes of the data URL (length * 2).
+const SECURE_ASSET_CACHE_MAX_BYTES = 48 * 1024 * 1024;
 const secureAssetDataUrlCache = new Map<string, string>();
 let secureAssetDataUrlCacheBytes = 0;
 const inflightSecureAssetFetches = new Map<string, Promise<string>>();

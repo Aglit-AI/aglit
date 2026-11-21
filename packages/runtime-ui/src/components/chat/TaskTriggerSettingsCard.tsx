@@ -71,10 +71,11 @@ export function TaskTriggerSettingsCard({
   const queryKey = [
     'chat-task-triggers', identity.key, deviceId || 'local-device', employeeId, sessionId, taskId,
   ];
+  // Trigger settings change rarely; refresh from the task stream at most every 30s.
   useLiveTaskChanges(
     Boolean(taskId) && identity.ready,
     identity.key,
-    [{ deviceId: deviceId || '', queryKey }],
+    [{ deviceId: deviceId || '', queryKey, minIntervalMs: 30_000 }],
     queryClient
   );
   const query = useQuery({
