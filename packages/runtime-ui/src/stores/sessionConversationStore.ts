@@ -638,6 +638,10 @@ const preferMessageForDuplicate = (
   // existing row for optimistic/status reconciliation must not discard its verified
   // incoming author; sparse later events must also retain already hydrated identity.
   const hydratedAuthor = candidate.metadata?.author ?? existing.metadata?.author;
+  const nativeAttribution = [candidate.metadata, existing.metadata].find(metadata =>
+    typeof metadata?.nativeThreadId === 'string' && typeof metadata.nativeItemId === 'string' &&
+    metadata.nativeSender != null
+  );
   // Receipts and stream replays may omit media already attached to this message.
   // Hydrated durable URLs must also replace optimistic blob previews even when
   // text/status preference keeps the existing row.
@@ -645,7 +649,15 @@ const preferMessageForDuplicate = (
   return {
     ...preferred,
     ...(attachments?.length ? { attachments } : {}),
-    ...(hydratedAuthor ? { metadata: { ...preferred.metadata, author: hydratedAuthor } } : {}),
+    ...(hydratedAuthor || nativeAttribution ? { metadata: {
+      ...preferred.metadata,
+      ...(hydratedAuthor ? { author: hydratedAuthor } : {}),
+      ...(nativeAttribution ? {
+        nativeSender: nativeAttribution.nativeSender,
+        nativeThreadId: nativeAttribution.nativeThreadId,
+        nativeItemId: nativeAttribution.nativeItemId,
+      } : {}),
+    } } : {}),
     ...(explicitId ? { id: explicitId } : {}),
     ...(clientMessageId ? { clientMessageId } : {}),
     ...(resolvedStatus !== undefined ? { status: resolvedStatus } : {}),
