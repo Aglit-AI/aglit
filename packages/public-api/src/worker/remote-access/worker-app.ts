@@ -3650,7 +3650,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       }
 
-      console.error('[RemoteChatProxy] Proxy error:', error);
+      // Wrangler source-maps logged Error objects synchronously, blocking local requests.
+      const disconnect = error instanceof Error && (error.message === 'Network connection lost.' || isRetryableRemoteProxyFetchError(error));
+      const detail = env.ENVIRONMENT === 'development' && disconnect ? error.message : error;
+      console.error('[RemoteChatProxy] Proxy error:', detail);
       return respondWithError(
         c,
         {

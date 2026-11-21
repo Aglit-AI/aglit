@@ -81,7 +81,7 @@ async function start() {
     }],
     migrations: development.migrations,
     vars: {
-      ENVIRONMENT: 'development', LOG_LEVEL: 'debug', DOMAIN_NAME: origins.domainRoot,
+      ENVIRONMENT: 'development', LOG_LEVEL: 'warn', DOMAIN_NAME: origins.domainRoot,
       AGLIT_APP_ORIGIN: origins.appOrigin,
       REMOTE_DEMO_DOMAIN_ROOT: 'aglit.app',
       AGLIT_DEVICE_API_ORIGIN: 'https://{deviceId}-api.aglit.app',
@@ -202,53 +202,75 @@ async function start() {
   const worker = spawn(process.execPath, [cli, 'dev', '--local', '--config', configFile,
     '--ip', '127.0.0.1', '--port', '58887', '--inspector-port', '58886',
     '--persist-to', path.join(state, 'storage'), '--env-file', workerEnvFile,
-    '--local-upstream', origins.appHost, '--upstream-protocol', 'https', '--log-level', 'log'],
+    '--local-upstream', origins.appHost, '--upstream-protocol', 'https', '--log-level', 'warn'],
   {cwd: project, env: {...process.env, WRANGLER_SEND_METRICS: 'false'}, stdio: 'inherit'});
   let shuttingDown = false;
+  let stopReason = 'unexpected_exit';
   let checkingHealth = false, healthReady = false;
+  const workerStartedAt = performance.now();
+  const logHealth = (level, event, fields = {}) => console[level]('[dev-api-health] ' + JSON.stringify({
+    event, at: new Date().toISOString(), supervisorPid: process.pid, workerPid: worker.pid,
+    uptimeMs: Math.round(performance.now() - workerStartedAt), ...fields,
+  }));
+  const stopWorker = (reason, signal = 'SIGTERM', fields = {}) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    stopReason = reason;
+    logHealth('warn', 'worker_stop_requested', {reason, signal, ...fields});
+    worker.kill(signal);
+  };
+  worker.once('spawn', () => logHealth('log', 'worker_spawned'));
   const {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
   const healthPolicy = createPrivateDevApiHealthPolicy();
   const {inspectPrivateDevApiSockets} = require('./private-dev-api-socket-budget.cjs');
   const inspectHealth = async () => {
     if (shuttingDown || checkingHealth) return;
     checkingHealth = true;
+    let socketCount, socketLimit;
     try {
       const sockets = inspectPrivateDevApiSockets(worker.pid);
+      socketCount = sockets.count;
+      socketLimit = sockets.limit;
       if (sockets.exceeded) {
         // Stranded sockets exhaust the Mac's shared ephemeral ports, which also
         // breaks Staging Pipelines and chats on this host. Restart before that.
-        shuttingDown = true;
-        console.error('[dev-api-health] Worker holds ' + sockets.count + ' TCP sockets (limit ' +
-          sockets.limit + '); stopping it for supervised recovery. Largest groups: ' + sockets.top.join('; '));
-        worker.kill('SIGTERM');
+        stopWorker('socket_budget', 'SIGTERM', {socketCount, socketLimit});
         return;
       }
     } catch (error) {
-      console.error('[dev-api-health] Socket budget unavailable (' + (error?.message || error) + ')');
+      logHealth('warn', 'socket_budget_unavailable', {errorName: error?.name, errorCode: error?.code});
     }
+    const probeStartedAt = performance.now();
+    let httpStatus;
+    const probeFields = () => ({httpStatus, socketCount, socketLimit,
+      probeMs: Math.round(performance.now() - probeStartedAt)});
     try {
       const response = await fetch('http://127.0.0.1:58887/health', {
         headers: privateDevHealthHeaders(origins.appHost, Boolean(account)), signal: AbortSignal.timeout(PRIVATE_DEV_API_HEALTH_TIMEOUT_MS),
       });
+      httpStatus = response.status;
       const health = await response.json();
+      if (shuttingDown) return;
       if (response.status !== 200 || health.status !== 'healthy' || health.environment !== 'development')
         throw Error('Development API health unavailable');
       const result = healthPolicy.observe(true);
-      if (result.recovered) console.log('[dev-api-health] Public API recovered; original worker retained');
-      else if (!healthReady) console.log('[dev-api-health] Public API ready; checking every 30 seconds');
+      const fields = probeFields();
+      if (result.recovered) logHealth('log', 'readiness_recovered', {...fields,
+        failedProbeCount: result.failedProbeCount, failureWindowMs: result.failureWindowMs});
+      else if (!healthReady) logHealth('log', 'readiness_ready', fields);
+      else if (fields.probeMs >= 1000 || (socketLimit > 0 && socketCount >= socketLimit * 0.75)) {
+        logHealth('warn', 'readiness_degraded', fields);
+      }
       healthReady = true;
     } catch (error) {
       if (shuttingDown) return;
       const result = healthPolicy.observe(false);
-      console.error('[dev-api-health] Public API ' + result.state + ': readiness probe failed (' +
-        Math.round(result.elapsedMs / 1000) + '/' + Math.round(result.graceMs / 1000) +
-        's; ' + (error?.name || 'Error') + ')');
+      logHealth('warn', 'readiness_failed', {...probeFields(), ...result,
+        errorName: error?.name, errorCode: error?.cause?.code ?? error?.code});
       if (result.restart) {
         // Stop only this launcher's child. launchd owns recovery; persistent
         // signing keys, accounts and Worker storage stay in their original paths.
-        shuttingDown = true;
-        console.error('[dev-api-health] Stopping original Worker for supervised recovery');
-        worker.kill('SIGTERM');
+        stopWorker('readiness_timeout');
       }
     } finally { checkingHealth = false; }
   };
@@ -263,17 +285,18 @@ async function start() {
     await apns?.stop();
     for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
   };
-  email?.onExit(() => {
-    if (!shuttingDown) {
-      console.error('Real development email disconnected; restarting the local API rather than silently logging codes');
-      worker.kill('SIGTERM');
-    }
-  });
+  email?.onExit(() => stopWorker('email_bridge_exit'));
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
-    shuttingDown = true; worker.kill(signal);
+    stopWorker('supervisor_signal', signal);
   });
-  worker.once('error', error => {console.error(error.message); void cleanup().finally(() => {process.exitCode = 1;});});
-  worker.once('exit', code => {void cleanup().finally(() => process.exit(code ?? 1));});
+  worker.once('error', error => {
+    logHealth('error', 'worker_error', {errorName: error.name, errorCode: error.code});
+    void cleanup().finally(() => {process.exitCode = 1;});
+  });
+  worker.once('exit', (code, signal) => {
+    logHealth('log', 'worker_exited', {reason: stopReason, code, signal});
+    void cleanup().finally(() => process.exit(code ?? 1));
+  });
   return worker;
 }
 module.exports = {start};
