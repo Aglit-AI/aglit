@@ -16,6 +16,7 @@ export class FolderSyncCore {
     request(record: FolderSyncRecord, operation: 'exchange', input: unknown, authentication?: { challenge_id: string; code: string }): Promise<any>;
     connection(scope: FolderSyncScope, folderId: string): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncSource>;
     selectPeers?(record: FolderSyncRecord, peers: import('@aglit-ai/types').RuntimeApi.FolderSyncSource[]): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncSource[]>;
+    onChange?: () => void;
     now?: () => number;
   });
   locations(employeeId: string, folderId: string): { base: string; source: string; state: string; blocks: string; recovery: string; logs: string; config: string; receipt: string };

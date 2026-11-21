@@ -14,6 +14,16 @@ let storageSourcesRegistered = false;
 function registerStorageSources(storage: FileStorageManager): void {
   if (storageSourcesRegistered) return;
   storageSourcesRegistered = true;
+  registerDeviceChangeSource('remote-devices', async emit => {
+    const releaseSessions = await storage.subscribeNamespace('security/remoteAccess', emit);
+    try {
+      const releaseRevocations = await storage.subscribeNamespace('security/client-revocation-outbox', emit);
+      return () => { releaseSessions(); releaseRevocations(); };
+    } catch (error) {
+      releaseSessions();
+      throw error;
+    }
+  });
   registerDeviceChangeSource('tasks', async emit => {
     const releases = [subscribeSessionTodoChanges(emit)];
     try {
@@ -35,7 +45,9 @@ function registerStorageSources(storage: FileStorageManager): void {
 export function streamDeviceChanges(req: Request, res: Response, storage: FileStorageManager): void {
   registerStorageSources(storage);
   const remoteReq = req as RemoteAccessRequest;
-  const topics = parseDeviceChangeTopics(req.query.topics);
+  const topics = parseDeviceChangeTopics(req.query.topics).filter(topic =>
+    topic !== 'remote-devices' || (!remoteReq.remoteUser && !remoteReq.remoteSession && !remoteReq.encryptionKey)
+  );
   let closed = false;
   let flush: ReturnType<typeof setTimeout> | undefined;
   let keepAlive: ReturnType<typeof setInterval> | undefined;

@@ -88,7 +88,6 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
     retry?: ReturnType<typeof setTimeout>;
     attempt: number;
     mode: DeviceChangesStreamMode;
-    connected: boolean;
   };
   const entries = new Map<string, Entry>();
   const size = (entry: Entry) => [...entry.listeners.values()].reduce((n, set) => n + set.size, 0);
@@ -106,7 +105,7 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
     let entry = entries.get(key);
     const start = !entry;
     if (!entry) {
-      entry = { listeners: new Map(), controller: new AbortController(), attempt: 0, mode: 'changes', connected: false };
+      entry = { listeners: new Map(), controller: new AbortController(), attempt: 0, mode: 'changes' };
       entries.set(key, entry);
     }
     const own = entry;
@@ -154,18 +153,6 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
             if (controller.signal.aborted) return;
             const reconcile = first;
             first = false;
-            // Subscribers read on mount; only a reconnect's reconcile frame is news to them.
-            const initial = reconcile && !own.connected;
-            own.connected = true;
-            if (initial) {
-              if (event?.type === 'sessions' && own.mode === 'changes') {
-                own.mode = 'tasks';
-                own.attempt = 0;
-                own.connected = false;
-                throw new Error('Device change stream unsupported; using task stream');
-              }
-              if (event?.type !== 'sessions') continue;
-            }
             if (event?.type === 'changed' && Array.isArray(event.topics)) {
               // A reconcile-only connection that keeps dropping must still back off.
               if (!reconcile) own.attempt = 0;

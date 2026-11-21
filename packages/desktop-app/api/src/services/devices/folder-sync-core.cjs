@@ -235,7 +235,8 @@ async function readCheckpoint(dir) {
 }
 
 class FolderSyncCore {
-  constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, layout, now = Date.now}) {
+  constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, layout, onChange, now = Date.now}) {
+    this.onChange = onChange;
     this.layout=layout;this.projectSources=new Map();this.layoutErrors=new Map();this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
     this.savedDocuments=new WeakMap();
@@ -331,6 +332,7 @@ class FolderSyncCore {
       // Removing a configuration disables it; source files and receipts are retained.
       await this.authorize(scope);
       await atomic(this.index,JSON.stringify([...others.map(r=>({employeeId:r.employeeId,folderId:r.folder.id})),...folders.map(f=>({employeeId:scope.employeeId,folderId:f.id}))]));
+      this.onChange?.();
       const enabled=new Set(folders.filter(folder=>folder.enabled).map(folder=>folder.id));
       for(const binding of this.outbound.keys()){const [owner,,employee,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&!enabled.has(folder))this.outbound.delete(binding);}
       for(const binding of this.sessions.keys()){const [owner,employee,agent,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&agent===scope.employeeId&&!enabled.has(folder))this.sessions.delete(binding);}
@@ -364,6 +366,7 @@ class FolderSyncCore {
         const result=await this.layout.rebind(record,context.location,target,()=>this.authorize(scope));
         const next={...record,folder:{...record.folder,path:result.source}};
         await atomic(context.location.config,JSON.stringify(next));
+        this.onChange?.();
         const key=record.employeeId+'/'+record.folder.id;
         this.projectSources.set(key,result.source);this.layoutErrors.delete(key);
         this.dirty.add(key);
@@ -560,6 +563,7 @@ class FolderSyncCore {
       this.savedDocuments.set(document,{heads,stamp:await stamp()});
     }
     await atomic(context.location.receipt,JSON.stringify(context.receipt));
+    this.onChange?.();
   }
   async capture(record,context,resolvePaths=[]) {
     const {document,receipt,root}=context;
@@ -1201,7 +1205,13 @@ class FolderSyncCore {
     const key=scope.employeeId+'/'+folderId;if(this.closed)throw Error('Synchronization stopped');
     if(this.updatePauseUntil>this.now())throw Error('Native update draining synchronization; retry later');
     if(this.jobs.has(key)){const active=this.jobs.get(key);return resolvePaths.length?active.then(()=>this.run(scope,folderId,authentication,resolvePaths)):active;}if(this.jobs.size>=2)throw Error('Two folder transfers are already active');
-    const job=this.sync(scope,folderId,authentication,resolvePaths).finally(()=>this.jobs.delete(key));this.jobs.set(key,job);return job;
+    const job = this.sync(scope,folderId,authentication,resolvePaths).finally(() => {
+      this.jobs.delete(key);
+      this.onChange?.();
+    });
+    this.jobs.set(key,job);
+    this.onChange?.();
+    return job;
   }
   async sync(scope,folderId,authentication,resolvePaths) {
     const record=await this.shared(scope,folderId),location=this.locations(scope.employeeId,folderId);
@@ -1259,6 +1269,7 @@ class FolderSyncCore {
       receipt.failures=Math.min(8,(receipt.failures||0)+1);receipt.retry_at=this.now()+Math.min(300000,30000*2**receipt.failures)+Math.floor(Math.random()*5000);
       if(error?.code==='MODEL_AUTHENTICATION_REQUIRED'){receipt.message='Complete the peer computer’s existing Remote Access verification, then sync again.';if(error.challengeId)receipt.auth_challenge_id=error.challengeId;if(error.consoleUrl)receipt.console_url=error.consoleUrl;}
       await atomic(location.receipt,JSON.stringify(receipt));
+      this.onChange?.();
     }
   }
   async refreshWatches(records){
