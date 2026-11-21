@@ -205,7 +205,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       const protectedPaths = [process.cwd(), process.execPath, __dirname, ...(development?.sourceRoot ? [development.sourceRoot] : [])];
       const expected = reset.inspect(profile, environment, current.userId, protectedPaths);
       await disable();
-      reset.prepare(root, profile, environment, current.userId, protectedPaths, expected);
+      reset.prepare(root, profile, environment, current.userId, protectedPaths, expected, getPublicApiBaseUrl(), current.deviceId);
       try { await local('POST', '/oauth/logout'); }
       finally { app.relaunch(); app.quit(); }
     } catch (failure) {
