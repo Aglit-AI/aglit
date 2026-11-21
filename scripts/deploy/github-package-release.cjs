@@ -285,7 +285,15 @@ function latestSourceAdmission(packageName,platform,source,admission){
       need(JSON.stringify(values('hostname'))==='["github.com"]'&&JSON.stringify(values('user'))==='["git"]'&&JSON.stringify(values('port'))==='["22"]','release-head-unavailable');
     }
     const head=()=>{
-      const value=git(['ls-remote','--exit-code','origin','refs/heads/master']);
+      const args=['ls-remote','--exit-code','origin','refs/heads/master'];
+      let value;
+      try {
+        value=git(args);
+      } catch (error) {
+        if (error.code!=='ETIMEDOUT') throw error;
+        admission.assertUnchanged();
+        value=git(args);
+      }
       const match=/^([a-f0-9]{40})\trefs\/heads\/master$/.exec(value);
       need(match,'release-head-unavailable');return match[1];
     };
