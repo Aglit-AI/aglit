@@ -159,10 +159,10 @@ teamManagementApp.post('/api/team/enrollment', async c => {
     !/^[A-Za-z0-9._:-]{1,128}$/.test(body.teamId)) return c.json({ error: 'Invalid enrollment selector' }, 400);
   const actor = getTeamManagementActor(c)!;
   const team = await teamDefinition(c.env, body.teamId);
-  if (!team || !team.deviceIds.length || team.deviceIds.length > 50) return c.json({ error: 'Team unavailable' }, 403);
-  const access = await requestTeamPolicy<{ authorized: boolean }>(c.env, team,
-    { action: 'authorize', email: actor.email, deviceId: team.deviceIds[0] });
-  if (!access.authorized) return c.json({ error: 'Accepted team membership required' }, 403);
+  if (!team || team.deviceIds.length > 50) return c.json({ error: 'Team unavailable' }, 403);
+  const membership = await requestTeamPolicy<{ status: string } | null>(c.env, team,
+    { action: 'mine', email: actor.email });
+  if (membership?.status !== 'accepted') return c.json({ error: 'Accepted team membership required' }, 403);
   const computers: { deviceId: string; publicKey: string }[] = [];
   for (let offset = 0; offset < team.deviceIds.length; offset += 4) {
     const identities = await Promise.all(team.deviceIds.slice(offset, offset + 4)
