@@ -478,6 +478,8 @@ async function main() {
   try {
     const preparation = check && !staging ? {} : {revision};
     const manifest = prepare(stage, preparation);
+    // Production platform tags and shared latest contain only production runtime pins.
+    if (productionPlatform || sharedLatest) delete manifest.aglitDesktopRuntimeEnvironmentsVersion;
     if(promotionCandidate?.tag==='staging')manifest.version=promotionCandidate.version;
     if (productionPlatform) {
       const target = productionPlatform === 'mac' ? { os: 'darwin', cpu: 'arm64' } : { os: 'win32', cpu: 'x64' };
