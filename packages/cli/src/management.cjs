@@ -119,8 +119,8 @@ async function managementCommand(configPath, control, command, argument, values,
   const call = async (name,args,risk=1) => {
     const requestId = require('node:crypto').randomUUID();
     return unwrap(await request({method:'POST',path:'/agents/'+employee+'/tools/execute',body:{jsonrpc:'2.0',id:requestId,method:'tools/call',
-      params:{name,arguments:{...args,x_aglit_ai_tool_reason:'CLI '+command.replaceAll('-',' '),x_aglit_ai_risk_score:risk}},
-      ...(sessionId ? {_meta:{sessionId,conversationSessionId:sessionId}} : {})}}),requestId);
+      params:{name,arguments:{...args,x_aglit_ai_tool_reason:'CLI '+command.replaceAll('-',' '),x_aglit_ai_risk_score:risk,__userInitiated:true}},
+      _meta:{source:'user',stream:false,sessionId:sessionId || 'hidden',conversationSessionId:sessionId || 'hidden'}}}),requestId);
   };
   const target = values.employee || employee;
   async function ensureSourceSession(title) {
@@ -194,11 +194,10 @@ async function managementCommand(configPath, control, command, argument, values,
     const requestId=values['request-id']||require('node:crypto').randomUUID();
     const retained=run.promotionReceipts?.find(item=>item.requestId===requestId);
     const expectedRevision=retained?.binding?.expectedRevision??pipeline.gateRevision??0;
-    await ensureSourceSession('CLI Pipeline promotion');
+    if (sessionId) await ensureSourceSession('CLI Pipeline promotion');
     process.stderr.write('One-time promotion '+requestId+' for run '+run.id+' to '+values.to+'\n');
     const result=await call('p1_pipeline',{action:'promote',pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,
-      environment:values.to,expected_revision:expectedRevision,request_id:requestId,
-      x_aglit_ai_approval_request:'Allow this one-time Pipeline promotion while keeping saved gates unchanged?'},85);
+      environment:values.to,expected_revision:expectedRevision,request_id:requestId},85);
     return {request_id:requestId,pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
   }
   if (command.startsWith('soul-')) {

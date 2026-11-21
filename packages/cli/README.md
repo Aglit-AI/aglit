@@ -311,8 +311,7 @@ aglit pipelines promote PIPELINE_ID --to approval-check --run RUN_ID --source FU
 `--repo`, and defaults to the `master` branch when you omit `--branch`.
 Promote a specific run using its stage ID or `branch/stage` path. If the
 outcome is uncertain, retry with the same printed request ID via
-`--request-id UUID`. Promotion may require native approval and preserves
-the saved progression gates.
+`--request-id UUID`. An authenticated CLI command confirms that promotion and preserves the saved progression gates. The device records the receipt on the run.
 
 ### Models
 
