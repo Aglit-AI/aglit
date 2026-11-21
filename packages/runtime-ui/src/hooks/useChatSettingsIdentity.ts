@@ -27,9 +27,9 @@ export function useChatSettingsIdentity(scope: {
   });
   const employeeId = scope.employeeId || conversation?.employeeId;
   const metadata = usePersistedTaskMetadata({ ...scope, employeeId, taskId });
-  const kind =
-    metadata.data?.kind || (metadata.data?.project?.isSelf ? 'project' : taskId ? 'task' : 'chat');
-  const label = kind === 'project' ? 'Project' : kind === 'task' ? 'Task' : 'Chat';
+  const persistedKind = metadata.data?.kind;
+  const kind = persistedKind ?? (taskId ? 'task' : 'chat');
+  const label = kind === 'task' ? 'Task' : 'Chat';
   return { kind, label, settingsLabel: `${label} settings`, taskId, employeeId,
     isLoading: metadata.isLoading, error: metadata.error, refetch: metadata.refetch };
 }

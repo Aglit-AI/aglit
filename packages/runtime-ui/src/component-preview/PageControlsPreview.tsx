@@ -1,6 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
 
-import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
 import { TaskTriggerSettingsView } from '../components/chat/TaskTriggerSettingsCard';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 
@@ -21,7 +20,6 @@ export default function PageControlsPreview() {
         Show scheduled composer
       </button>
       <section aria-label="Project heading preview" className="rounded-lg bg-white p-4">
-        <TaskProjectHeading name="Delivery recovery" color="#0284c7" count={3} />
       </section>
       <section aria-label="Scheduled task chat preview" className="mx-auto max-w-3xl rounded-2xl bg-white p-4">
         <div className="mb-2 min-w-0">

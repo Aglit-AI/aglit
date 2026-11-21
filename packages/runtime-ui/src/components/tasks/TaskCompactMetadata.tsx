@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { AlertTriangle, CircleDot, FolderKanban, ListChecks } from 'lucide-react';
+import { AlertTriangle, CircleDot, ListChecks } from 'lucide-react';
 
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
@@ -9,7 +9,6 @@ import { getTaskDisplayCategories } from './taskDisplayCategories';
 import { getTaskPriority } from './taskMetadata';
 import { getTaskExecutionLabel } from './taskStatus';
 
-type ProjectLabel = { name: string; color: string };
 export type ParentTaskLabel = { name: string; color?: string };
 
 const TASK_METADATA_PILL_CLASS =
@@ -48,40 +47,6 @@ export function TaskMetadataPill({
   );
 }
 
-export function TaskParentCard({
-  parentId,
-  parent,
-  onOpenParentTask,
-}: {
-  parentId: string;
-  parent?: ParentTaskLabel;
-  onOpenParentTask: (parentId: string) => void;
-}) {
-  const name = parent?.name.trim() || 'Parent task unavailable';
-  return (
-    <button
-      type="button"
-      className={`${TASK_METADATA_PILL_CLASS} text-left hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 disabled:opacity-60`}
-      title={`Open parent task: ${name}`}
-      aria-label={`Open parent task: ${name}`}
-      disabled={!parent?.name.trim()}
-      onKeyDown={event => event.stopPropagation()}
-      onClick={event => {
-        event.preventDefault();
-        event.stopPropagation();
-        onOpenParentTask(parentId);
-      }}
-    >
-      <ListChecks
-        className="h-3 w-3 shrink-0"
-        style={{ color: parent?.color }}
-        aria-hidden="true"
-      />
-      <span className="min-w-0 break-words">{name}</span>
-    </button>
-  );
-}
-
 export function getTaskAssigneeName(
   summary: P1ChatConversationSummary,
   names?: Map<string, string>
@@ -97,7 +62,6 @@ export function TaskAssigneeAvatar({ name }: { name?: string }) {
 
 export function TaskCompactMetadata({
   summary,
-  project: fallbackProject,
   requesterEmail,
   issueKey,
   parentTaskLabels,
@@ -107,7 +71,6 @@ export function TaskCompactMetadata({
   progressLoading = false,
 }: {
   summary: P1ChatConversationSummary;
-  project?: ProjectLabel;
   requesterEmail?: string;
   issueKey?: string;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
@@ -127,39 +90,23 @@ export function TaskCompactMetadata({
       : null;
   const categories = getTaskDisplayCategories(task?.categories);
   const priority = getTaskPriority(summary)?.toUpperCase();
-  const reference = task?.projectReference as Record<string, unknown> | undefined;
+  const reference = task?.parentTaskReference as Record<string, unknown> | undefined;
   const parentId =
     typeof reference?.parentId === 'string'
       ? reference.parentId
       : typeof task?.parentTaskId === 'string'
         ? task.parentTaskId
         : '';
-  const projectId = typeof reference?.projectId === 'string' ? reference.projectId : '';
-  const project =
-    reference?.status === 'none'
-      ? undefined
-      : reference?.status === 'project' && typeof reference.projectName === 'string'
-        ? {
-            name: reference.projectName,
-            color: /^#[0-9A-Fa-f]{6}$/.test(String(reference.projectColor ?? ''))
-              ? String(reference.projectColor)
-              : '#6366f1',
-          }
-        : reference?.status === 'unavailable'
-          ? undefined
-          : fallbackProject;
-  const visibleProject =
-    project &&
-    (reference?.status === 'project' ||
-      !['Project loading', 'Project unavailable', 'No Project'].includes(project.name))
-      ? project
+  const parent =
+    parentId && parentId !== task?.id && parentId !== summary.id
+      ? parentTaskLabels?.get(parentId) ??
+        (typeof reference?.parentName === 'string'
+          ? {
+              name: reference.parentName,
+              color: typeof reference.parentColor === 'string' ? reference.parentColor : undefined,
+            }
+          : undefined)
       : undefined;
-  const projectTargetId =
-    reference?.status === 'project'
-      ? projectId
-      : !reference && project && !['Project loading', 'Project unavailable'].includes(project.name)
-        ? parentId
-        : '';
   const requester =
     requesterEmail ??
     (typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '');
@@ -192,27 +139,13 @@ export function TaskCompactMetadata({
       {categories.length > 2 ? (
         <span title={categories.slice(2).join(', ')}>+{categories.length - 2}</span>
       ) : null}
-      {parentId &&
-      (reference?.parentKind === 'task' || (!reference && !project)) &&
-      onOpenParentTask &&
-      parentTaskLabels?.get(parentId)?.name.trim() ? (
-        <TaskParentCard
-          parentId={parentId}
-          parent={parentTaskLabels?.get(parentId)}
-          onOpenParentTask={onOpenParentTask}
-        />
-      ) : null}
-      {visibleProject ? (
+      {parent?.name.trim() && onOpenParentTask ? (
         <TaskMetadataPill
-          title={visibleProject.name}
-          onActivate={
-            projectTargetId && onOpenParentTask
-              ? () => onOpenParentTask(projectTargetId)
-              : undefined
-          }
+          title={`Parent task: ${parent.name}`}
+          onActivate={parentTaskLabels?.has(parentId) ? () => onOpenParentTask(parentId) : undefined}
         >
-          <FolderKanban className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate">{visibleProject.name}</span>
+          <ListChecks className="h-3 w-3 shrink-0" style={{ color: parent.color ?? '#6366f1' }} aria-hidden="true" />
+          <span className="min-w-0 break-words">{parent.name}</span>
         </TaskMetadataPill>
       ) : null}
       {requester ? (

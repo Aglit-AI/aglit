@@ -1,16 +1,16 @@
 $defs:
-  P1TaskRecordProjectProgressInput:
+  P1TaskRecordTaskProgressInput:
     type: object
     additionalProperties: false
     required: [action, task_id, operation, evidence_id]
     properties:
       action:
         type: string
-        const: record_project_progress
+        const: record_task_progress
       task_id:
         type: string
         minLength: 1
-        description: Canonical project ID in the authenticated manager workspace.
+        description: Canonical parent task ID in the authenticated manager workspace.
       operation:
         type: string
         enum: [declare_scope, review, deployment]
@@ -37,12 +37,12 @@ $defs:
         type: string
         enum: [deployed, not_deployed]
         description: Required only for deployment and requires an accepted original deliverable.
-  P1TaskRecordProjectProgressOutput:
+  P1TaskRecordTaskProgressOutput:
     type: object
     additionalProperties: false
     required: [action, success, task]
     properties:
-      action: { type: string, const: record_project_progress }
+      action: { type: string, const: record_task_progress }
       success: { type: boolean, const: true }
       task:
         $ref: '#/$defs/TaskDef'

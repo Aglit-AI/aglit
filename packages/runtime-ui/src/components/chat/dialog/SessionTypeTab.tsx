@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { SessionDetailsTab } from './SessionDetailsTab';
 
-type ConversationType = 'chat' | 'task' | 'project';
+type ConversationType = 'chat' | 'task';
 
 export function SessionTypeTab({
   sessionId, taskId, employeeId, deviceId, kind, loading, onSaved,
@@ -13,7 +13,7 @@ export function SessionTypeTab({
   taskId?: string;
   employeeId?: string | null;
   deviceId?: string | null;
-  kind: ConversationType;
+  kind: ConversationType | 'project';
   loading: boolean;
   onSaved: (taskId?: string) => void;
 }) {
@@ -55,19 +55,18 @@ export function SessionTypeTab({
         <label htmlFor="conversation-type" className="mb-2 block text-xs font-semibold">Type</label>
         <select
           id="conversation-type"
-          value={kind}
+          value={kind === 'chat' ? 'chat' : 'task'}
           disabled={loading || saving || !sessionId || !employeeId}
           onChange={event => void changeType(event.target.value as ConversationType)}
           className="min-h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 text-sm text-neutral-950 disabled:opacity-60"
         >
           <option value="chat">Chat</option>
           <option value="task">Task</option>
-          <option value="project">Project</option>
         </select>
         <p className="mt-2 text-xs leading-5 text-neutral-500">
-          {kind === 'project' ? 'Group related work and view it in the Tasks tab.' :
-            kind === 'task' ? 'Track this work on the Tasks board and optionally link it to a project.' :
-              'Keep this as a conversation, or turn it into tracked work.'}
+          {kind === 'chat'
+            ? 'Keep this as a conversation, or turn it into tracked work.'
+            : 'Track this work on the Tasks board.'}
         </p>
         {saving ? <p role="status" className="mt-2 text-xs text-neutral-500">Saving…</p> :
           saved ? <p role="status" className="mt-2 text-xs text-neutral-600">Saved</p> : null}

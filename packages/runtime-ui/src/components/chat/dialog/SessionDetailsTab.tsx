@@ -7,7 +7,7 @@ import {
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
-import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
+import { TaskSettingsCard } from '../TaskSettingsCard';
 
 export interface SessionConfigSummary {
   /** Display label for the provider (e.g., "Google", "Anthropic") */
@@ -44,7 +44,6 @@ interface SessionDetailsTabProps {
   deviceId?: string | null;
 }
 
-/** Contextual task/project controls; chat preferences live in their dedicated tabs. */
 export const SessionDetailsTab = memo(function SessionDetailsTab({
   taskId,
   displaySessionId,
@@ -60,7 +59,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   if (!linkedTaskId || !taskEmployeeId) return null;
 
   return (
-    <TaskProjectSettingsCard
+    <TaskSettingsCard
       taskId={linkedTaskId}
       sessionId={displaySessionId}
       employeeId={taskEmployeeId}

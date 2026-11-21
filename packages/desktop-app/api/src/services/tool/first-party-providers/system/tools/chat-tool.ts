@@ -4239,16 +4239,9 @@ export class ChatTool extends ChatInvocationTool {
     if (!resolved) return this.createErrorResult('Chat not found.');
     const tasks = this.resolveTaskService();
     if (!tasks) return this.createErrorResult('Task settings are unavailable.');
-    if (args.project_id && args.type !== 'task')
-      return this.createErrorResult('Only Tasks can be linked to a Project.');
+    if (args.type !== 'chat' && args.type !== 'task')
+      return this.createErrorResult('Choose Chat or Task.');
     const taskTool = new TaskTool(tasks, container.resolve(TaskWebhookService), container.resolve(EmployeeManagementService));
-    // Reuse the task tool's current-principal checks for both sides of the link.
-    if (args.project_id) {
-      const projectResult = await taskTool.execute({ action: 'get', taskId: args.project_id }, context);
-      if (projectResult.isError) return projectResult;
-      const project = await tasks.getTaskForLifecycle(args.project_id);
-      if (project?.kind !== 'project') return this.createErrorResult('Project not found.');
-    }
     const existing = await tasks.resolveTaskBySessionId(args.session_id);
     if (!existing && args.type === 'chat')
       return this.createSuccessResult({ action: 'set_type', success: true, type: 'chat' }, 'system', 'Chat settings saved.');
@@ -4262,8 +4255,7 @@ export class ChatTool extends ChatInvocationTool {
     if (!metadata) return this.createErrorResult('Unable to link this chat to a task.');
     const result = await taskTool.execute({
       action: 'update', taskId: metadata.taskId, kind: args.type,
-      ...(args.type !== 'task' ? { parentTaskId: null, cycle_start_date: null } :
-        args.project_id !== undefined ? { parentTaskId: args.project_id } : {}),
+      ...(args.type === 'chat' ? { parentTaskId: null, cycle_start_date: null } : {}),
     }, context);
     if (result.isError) return result;
     const persisted = await tasks.getTaskForLifecycle(metadata.taskId);

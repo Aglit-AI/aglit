@@ -30,12 +30,12 @@ export const readPersistedTaskTitle = (task: unknown): string => {
 
 export type PersistedTaskPresentationMetadata = {
   title: string;
-  kind?: 'chat' | 'task' | 'project';
+  kind?: 'chat' | 'task';
   icon?: Task['icon'];
   ticketLabel: string;
   requestedByEmail: string;
   participantEmails?: string[];
-  project?: { id: string; name: string; color: string; isSelf: boolean; icon?: Task['icon'] };
+  settings?: { delegated: boolean; managed: boolean; cycleStartDate: string; accentColor: string };
 };
 
 export const resolveTaskPresentationLookupId = ({
@@ -50,43 +50,24 @@ export const readPersistedTaskPresentationMetadata = (
   task: unknown
 ): PersistedTaskPresentationMetadata => {
   const record = readRecord(task);
-  const reference = readRecord(record?.projectReference);
-  const isProject = record?.kind === 'project';
-  const projectId = isProject
-    ? readString(record?.id)
-    : reference?.status === 'project'
-      ? readString(reference.projectId)
-      : '';
-  const projectName = isProject
-    ? readPersistedTaskTitle(record)
-    : reference?.status === 'project'
-      ? readString(reference.projectName)
-      : '';
-  const projectColor = readString(isProject ? record?.projectColor : reference?.projectColor);
+  const kind = record?.kind === 'project' ? 'task' : record?.kind;
   return {
     title: readPersistedTaskTitle(record),
     ...(Array.isArray(record?.participantEmails)
       ? { participantEmails: record.participantEmails.filter((value): value is string => typeof value === 'string') }
       : {}),
-    ...(record?.kind === 'project' || record?.kind === 'task' || record?.kind === 'chat' ? { kind: record.kind } : {}),
-    ...(record?.icon ? { icon: record.icon as Task['icon'] } : {}),
+    ...(kind === 'task' || kind === 'chat' ? { kind } : {}),
+    ...(kind !== 'chat' && record?.icon ? { icon: record.icon as Task['icon'] } : {}),
+    ...(record && kind !== 'chat' ? { settings: {
+      delegated: Boolean(record.delegatedExecution),
+      managed: Boolean(record.managedSource || record.importSource || record.reportHandoffPolicy),
+      cycleStartDate: readString(record.cycleStartDate),
+      accentColor: readString(record.projectColor),
+    } } : {}),
     ticketLabel: readString(record?.ticketId) || readString(record?.ticket_id),
     requestedByEmail: (
       readString(record?.requestedByEmail) || readString(record?.requestedBy)
     ).toLowerCase(),
-    ...(projectId && projectName
-      ? {
-          project: {
-            id: projectId,
-            name: projectName,
-            color: /^#[0-9a-f]{6}$/i.test(projectColor) ? projectColor : '#6366f1',
-            isSelf: isProject,
-            ...((isProject ? record?.icon : reference?.projectIcon)
-              ? { icon: (isProject ? record?.icon : reference?.projectIcon) as Task['icon'] }
-              : {}),
-          },
-        }
-      : {}),
   };
 };
 

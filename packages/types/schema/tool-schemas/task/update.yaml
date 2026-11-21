@@ -31,11 +31,11 @@ $defs:
         description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'
       kind:
         type: string
-        enum: [chat, task, project]
+        enum: [chat, task]
       icon:
         type: [string, 'null']
         enum: [folder, meeting, briefcase, rocket, code, chart, task, null]
-        description: Task/project header icon; null clears the custom choice on update.
+        description: Task header icon; null clears the custom choice.
       project_color:
         type: string
         pattern: '^#[0-9A-Fa-f]{6}$'
@@ -60,7 +60,7 @@ $defs:
         oneOf:
           - type: string
           - type: 'null'
-        description: Parent task ID for hierarchy or project association; null clears it.
+        description: Parent task ID; null removes the parent.
       cycle_start_date:
         oneOf:
           - type: string

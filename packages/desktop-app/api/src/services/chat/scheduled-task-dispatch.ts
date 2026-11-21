@@ -18,7 +18,7 @@ export function withScheduledTaskDispatch(
     [SCHEDULED_TASK_ORIGIN]: Object.freeze({
       employeeId,
       sessionId,
-      kind: task.kind === 'project' ? 'project' : 'task',
+      kind: 'task',
       title: task.name,
       taskId: task.id,
       ...(task.ticketId ? { ticketId: task.ticketId } : {}),

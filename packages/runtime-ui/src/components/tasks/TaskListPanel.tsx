@@ -30,7 +30,6 @@ type TaskListPanelProps = {
   summaries?: P1ChatConversationSummary[];
   issuePrefix?: string;
   issueKeyBySummaryId?: Map<string, string>;
-  projectLabels?: Map<string, { name: string; color: string }>;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   assigneeNames?: Map<string, string>;
   onOpenParentTask?: (parentId: string) => void;
@@ -179,7 +178,6 @@ export function TaskListPanel({
   summaries,
   issuePrefix = 'TASK',
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
-  projectLabels,
   parentTaskLabels,
   assigneeNames,
   onOpenParentTask,
@@ -257,16 +255,6 @@ export function TaskListPanel({
                 <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             ) : null;
-            const context = summary.sessionContext as Record<string, unknown> | undefined;
-            const task = context?.task as Record<string, unknown> | undefined;
-            const reference = task?.projectReference as
-              | { status?: string; projectId?: string }
-              | undefined;
-            const projectId =
-              reference?.status === 'project' && typeof reference.projectId === 'string'
-                ? reference.projectId
-                : undefined;
-            const project = projectId ? projectLabels?.get(projectId) : undefined;
             const blockedByTaskIds = getTaskDependencyIds(summary).map(
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
             );
@@ -319,7 +307,6 @@ export function TaskListPanel({
                       summary={summary}
                       progressLoading={loading}
                       issueKey={issueKey}
-                      project={project}
                       parentTaskLabels={parentTaskLabels}
                       onOpenParentTask={onOpenParentTask}
                     />
@@ -419,7 +406,6 @@ export function TaskListPanel({
                   <TaskCompactMetadata
                     summary={summary}
                     progressLoading={loading}
-                    project={project}
                     onOpenParentTask={onOpenParentTask}
                     parentTaskLabels={parentTaskLabels}
                   />

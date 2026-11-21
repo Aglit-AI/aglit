@@ -343,16 +343,27 @@ export function validateTaskDefinition(
   };
 }
 
+export function normalizeLegacyTaskKind<RecordType extends object>(record: RecordType): RecordType {
+  if ((record as { kind?: unknown }).kind !== 'project') return record;
+  const migrated: RecordType & TaskRecord = { ...record, kind: 'task', trigger: [] };
+  delete migrated.nextRunAt;
+  delete migrated.reportHandoffPolicy;
+  return migrated;
+}
+
 export function migrateAndValidatePersistedTaskDefinition(value: unknown): TaskDefinitionAdmission {
-  const cleaned = isRecord(value) ? cloneTaskRecord(value) : value;
+  const cleaned = isRecord(value) ? normalizeLegacyTaskKind(cloneTaskRecord(value)) : value;
   if (isRecord(cleaned)) {
     delete cleaned.workspaceId;
     delete cleaned.workspace_id;
     const sequence = isRecord(cleaned.sequence) ? cleaned.sequence : null;
     const tool = isRecord(sequence?.tool) ? sequence.tool : null;
     const config = isRecord(tool?.config) ? tool.config : null;
-    if (isRecord(config) && isRecord(config.arguments) && typeof config.toolId === 'string')
+    if (isRecord(config) && isRecord(config.arguments) && typeof config.toolId === 'string') {
       config.arguments = omitRetiredToolScopeInput(config.toolId, config.arguments);
+      if (config.toolId === 'p1_task' && isRecord(config.arguments) && config.arguments.action === 'record_project_progress')
+        config.arguments.action = 'record_task_progress';
+    }
   }
   const routingHintsRemoved = JSON.stringify(cleaned) !== JSON.stringify(value);
   const migration = migratePersistedTaskDefinitionV0(cleaned);

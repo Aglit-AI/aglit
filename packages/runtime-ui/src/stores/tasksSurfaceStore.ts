@@ -8,10 +8,6 @@ import {
   readTaskFilterPreferences,
   type TaskFilterPreference,
 } from './taskFilterPreference';
-import {
-  persistTaskProjectGroupingPreference,
-  readTaskProjectGroupingPreference,
-} from './taskProjectGroupingPreference';
 
 export type TasksSurfaceView = 'list' | 'board' | 'timeline';
 
@@ -56,8 +52,6 @@ type TasksSurfaceState = {
   filtersByScope: Record<string, TaskFilterPreference>;
   setCycleFilter: (scopeKey: string | null, update: Partial<TaskFilterPreference>) => void;
   view: TasksSurfaceView;
-  organizeByProjects: boolean;
-  setOrganizeByProjects: (value: boolean) => void;
   focusedTaskId: string | null;
   employeeSelection: TaskEmployeeSelection | null;
   setEmployeeSelection: (selection: TaskEmployeeSelection) => void;
@@ -108,7 +102,6 @@ export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
       (update.cycleStartDate !== undefined && !isTaskCycleSelection(update.cycleStartDate)) ||
       (update.cycleStartDates !== undefined && !isTaskCycleSelections(update.cycleStartDates)) ||
       (update.creatorScope !== undefined && !['mine', 'all'].includes(update.creatorScope)) ||
-      (update.projectId !== undefined && !update.projectId.trim()) ||
       (update.teamId !== undefined && !update.teamId.trim()) ||
       (update.status !== undefined && !isTaskStatusScope(update.status))
     )
@@ -123,11 +116,6 @@ export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
     });
   },
   view: readViewFromLocation(),
-  organizeByProjects: readTaskProjectGroupingPreference(),
-  setOrganizeByProjects: organizeByProjects => {
-    persistTaskProjectGroupingPreference(organizeByProjects);
-    set({ organizeByProjects });
-  },
   focusedTaskId: readFocusedTaskIdFromLocation(),
   employeeSelection: readEmployeeSelection(),
   setEmployeeSelection: employeeSelection => {

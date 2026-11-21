@@ -2520,33 +2520,30 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
-        projectReference:
+        creationOrigin:
           type: object
           readOnly: true
           additionalProperties: false
-          required: [status]
-          description: Read-only Project ancestry resolved from authorized tasks in this workspace. Does not change parentTaskId. Missing, ambiguous, cyclic or inaccessible ancestry is unavailable; absent field means not yet resolved.
+          required: [employeeId, sessionId]
           properties:
-            status:
+            employeeId:
               type: string
-              enum: [project, none, unavailable]
-            parentKind:
+            sessionId:
               type: string
-              enum: [task, project]
-              description: Kind of the authorized immediate parent; legacy missing kind is task.
+        parentTaskReference:
+          type: object
+          readOnly: true
+          additionalProperties: false
+          required: [parentId, parentName]
+          description: Read-only immediate parent metadata resolved within the authorized task scope.
+          properties:
             parentId:
               type: string
               description: Canonical ID of the authorized immediate parent.
-            projectId:
+            parentName:
               type: string
-              description: Canonical ID of the authorized ancestor Project.
-            projectName:
+            parentColor:
               type: string
-            projectColor:
-              type: string
-            projectIcon:
-              type: string
-              enum: [folder, meeting, briefcase, rocket, code, chart, task]
         cycleStartDate:
           type: string
           format: date
@@ -2680,11 +2677,11 @@ components:
       properties:
         kind:
           type: string
-          enum: [task, project]
+          enum: [task]
         icon:
           type: string
           enum: [folder, meeting, briefcase, rocket, code, chart, task]
-          description: Persisted task/project header icon. Standups use meeting.
+          description: Persisted task header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -2771,12 +2768,12 @@ components:
           description: Record an actionable acceptance or review gap without pausing the task; null clears it. Completion clears existing attention.
         kind:
           type: string
-          enum: [chat, task, project]
+          enum: [chat, task]
         icon:
           type: string
           nullable: true
           enum: [folder, meeting, briefcase, rocket, code, chart, task]
-          description: Persisted task/project header icon. Standups use meeting.
+          description: Persisted task header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'

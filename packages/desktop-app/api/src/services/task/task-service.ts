@@ -41,17 +41,17 @@ import { recordAcceptanceEvidence } from './delegated-acceptance-evidence';
 import {
   getTaskDefinitionEmployeeId,
   migrateAndValidatePersistedTaskDefinition,
+  normalizeLegacyTaskKind,
   TASK_DEFINITION_SCHEMA_VERSION,
   validateTaskDefinition,
 } from './task-definition-contract';
-import { planTaskProjectAssignment } from './task-project-assignment';
 import {
   DurableTaskRuntimeStore,
   type DurableTaskExecutionEvidence,
 } from '../../runtime/desktop-task-runtime';
 import { projectTaskExecution } from './task-execution-projection';
 import { completedTodoTaskUpdate, taskTodoItems } from './task-todo-completion';
-import { createTaskProjectResolver } from './task-project-reference';
+import { createTaskParentResolver } from './task-parent-reference';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -243,7 +243,7 @@ export type ChatSessionTaskLifecycleEvent =
   | 'respond_to_user'
   | 'session_stopped';
 
-type TodoFileItem = { id?: string; type?: string; status?: string };
+type TodoFileItem = { id?: string; type?: string; status?: string; updatedAt?: string };
 
 const readNonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -549,7 +549,9 @@ const readTodoSummaryForSessionPath = async (
       cancelled: 0,
     };
     const unresolvedIds: string[] = [];
+    let latestTodoUpdate = 0;
     for (const item of todoItems) {
+      latestTodoUpdate = Math.max(latestTodoUpdate, Date.parse(item.updatedAt ?? '') || 0);
       const status = typeof item.status === 'string' ? item.status : '';
       if (status === 'completed') {
         counts.completed += 1;
@@ -568,6 +570,7 @@ const readTodoSummaryForSessionPath = async (
     }
     return {
       total: todoItems.length,
+      latestTodoUpdate,
       ...counts,
       allResolved: unresolvedIds.length === 0,
       unresolvedIds,
@@ -1128,7 +1131,6 @@ function matchesLegacyImportedTaskId(candidateId: string | null, requestedTaskId
 export class TaskService {
   private readonly taskListCache = new Map<string, CachedTaskList>();
   private readonly taskListComputations = new Map<string, Promise<Task[]>>();
-  private readonly projectChatComputations = new Map<string, Promise<Task>>();
   private taskListCacheRevision = 0;
   private readonly computerMetricsService: ComputerMetricsService;
   private providerQuotaRefreshPromise: Promise<void> | null = null;
@@ -2460,7 +2462,7 @@ export class TaskService {
   }
   async listTaskBoardCandidates(): Promise<Task[]> {
     const tasks = (await this.storageManager.readTaskBoard<Task>()).filter(task => !isTaskExpired(task));
-    return this.filterDuplicateSystemTasks(tasks.map(normalizeTask));
+    return this.filterDuplicateSystemTasks(tasks.map(task => normalizeTask(normalizeLegacyTaskKind(task))));
   }
 
   /** Hydrate at most one authorized page; never read run history or write during a board read. */
@@ -2696,7 +2698,7 @@ export class TaskService {
       catalogues.set(scope, catalogue);
     }
     const resolvers = new Map(
-      [...catalogues].map(([scope, catalogue]) => [scope, createTaskProjectResolver(catalogue)])
+      [...catalogues].map(([scope, catalogue]) => [scope, createTaskParentResolver(catalogue)])
     );
     return tasks.map(task =>
       resolvers.get(getTaskDefinitionEmployeeId(task))!.project(task)
@@ -2712,7 +2714,7 @@ export class TaskService {
     const scopedCatalogue = catalogue.filter(
       candidate => getTaskDefinitionEmployeeId(candidate) === employeeId
     );
-    const resolver = createTaskProjectResolver(
+    const resolver = createTaskParentResolver(
       scopedCatalogue.some(candidate => candidate.id === task.id)
         ? scopedCatalogue
         : [...scopedCatalogue, task]
@@ -2763,10 +2765,29 @@ export class TaskService {
     await recordAcceptanceEvidence(this.storageManager, task, evidence, runId, sessionId);
   }
 
-  async attachCanonicalProgress(tasks: Task[], evidenceRun?: { id: string; chatSessionId?: string }): Promise<Task[]> {
+  async attachCanonicalProgress(
+    tasks: Task[],
+    evidenceRun?: { id: string; chatSessionId?: string },
+    boardCandidates?: readonly Task[]
+  ): Promise<Task[]> {
+    let boardTodoTaskIds: Set<string> | undefined;
+    if (boardCandidates) {
+      const owners = new Map<string, string | null>();
+      for (const candidate of boardCandidates) {
+        const sessionId = candidate.chatSessionId?.trim();
+        if (!sessionId) continue;
+        owners.set(sessionId, owners.has(sessionId) ? null : candidate.id);
+      }
+      boardTodoTaskIds = new Set(tasks.filter(task => {
+        const sessionId = task.chatSessionId?.trim();
+        if (!sessionId || owners.get(sessionId) !== task.id) return false;
+        const target = task.chatTarget;
+        return !target || (target.sessionId === sessionId && target.employeeId === getTaskDefinitionEmployeeId(task));
+      }).map(task => task.id));
+    }
     return attachCanonicalProgress(this.storageManager, tasks,
       (sessionId, employeeId) => resolveSessionPath(this.storageManager, { sessionId, employeeId }),
-      async taskId => this.getTaskForLifecycle(taskId), undefined, evidenceRun);
+      async taskId => this.getTaskForLifecycle(taskId), undefined, evidenceRun, boardTodoTaskIds);
   }
   async getTaskForLifecycle(taskId: string): Promise<Task | null> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
@@ -2938,7 +2959,8 @@ export class TaskService {
       reassignmentOrigin?: { deviceId: string; employeeId: string; taskId: string; sessionId: string };
     },
     sourceParticipants?: { requesterEmail?: string; participantEmails: string[] },
-    chatProject?: TaskChatProject
+    chatProject?: TaskChatProject,
+    creationOrigin?: { employeeId: string; sessionId: string }
   ): Promise<Task> {
     // Only authenticated employee-task admission supplies a preallocated identity.
     // Public task payloads cannot select or overwrite an existing task record.
@@ -2955,30 +2977,21 @@ export class TaskService {
     const icon = taskHeaderIcon(payloadRecord.icon);
     if (
       payloadRecord.kind !== undefined &&
-      !['task', 'project'].includes(String(payloadRecord.kind))
+      payloadRecord.kind !== 'task'
     ) {
       throw new Error('Invalid task kind');
     }
-    const kind = payloadRecord.kind === 'project' ? 'project' : 'task';
     const cycleStartDate = normalizeCycleStartDate(payloadRecord.cycleStartDate);
-    if (kind === 'project' && cycleStartDate) throw new Error('Projects cannot belong to a cycle');
-    const requestedProjectColor = toTrimmedString(payloadRecord.projectColor);
-    if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
-      throw new Error('Invalid project color');
-    }
-    const projectColor = kind === 'project' ? (requestedProjectColor ?? '#6366F1') : undefined;
     const suppliedChatSessionId = toTrimmedString(payloadRecord.chatSessionId);
     const chatSessionId = suppliedChatSessionId ?? randomUUID();
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
-    if (kind === 'project' && parentTaskId) {
-      throw new Error('Projects cannot be child tasks');
-    }
     let participantParent: Task | null = null;
     if (parentTaskId) {
       const parent = await this.getTaskForLifecycle(
         await this.resolveCanonicalTaskId(parentTaskId)
       );
       participantParent = parent;
+      if (parent?.kind === 'chat') throw new Error('A chat cannot be a parent task');
       if (!parent && !trustedIdentity?.delegatedExecution && !trustedIdentity?.reassignmentOrigin) {
         throw new Error(`Parent task not found: ${parentTaskId}`);
       }
@@ -3010,12 +3023,12 @@ export class TaskService {
         ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber }
         : {}),
       ...(trustedIdentity?.reassignmentOrigin ? { reassignmentOrigin: trustedIdentity.reassignmentOrigin } : {}),
+      ...(creationOrigin ? { creationOrigin } : {}),
       ...(trustedIdentity?.reassignmentOrigin && payload.requiredResources
         ? { requiredResources: payload.requiredResources } : {}),
       name: payload.name || 'Untitled Task',
-      kind,
+      kind: 'task',
       ...(icon ? { icon } : {}),
-      ...(projectColor ? { projectColor } : {}),
       description: payload.description || '',
       categories: normalizeTaskCategories(payload.categories),
       status: requestedStatus,
@@ -3056,7 +3069,7 @@ export class TaskService {
       lastRunAt: undefined,
       nextRunAt: undefined,
     };
-    if (chatProject && (suppliedChatSessionId || kind === 'project' ||
+    if (chatProject && (suppliedChatSessionId ||
         taskWithoutTicket.sequence.tool?.config?.toolId !== 'p1_chat' ||
         taskWithoutTicket.reportHandoffPolicy === 'hourly_persistent_chat'))
       throw new Error('A synced project must be attached to a newly provisioned task chat');
@@ -3168,25 +3181,6 @@ export class TaskService {
       } : {}),
     });
     ensureSessionTimeline(sessionPath);
-  }
-
-  async openProjectChat(taskId: string): Promise<Task> {
-    const pending = this.projectChatComputations.get(taskId);
-    if (pending) return pending;
-    const computation = (async () => {
-      const task = await this.getTaskForLifecycle(taskId);
-      if (!task || task.id !== taskId || task.kind !== 'project') {
-        throw new Error('Project not found');
-      }
-      if (task.chatSessionId) return task;
-      return this.updateTask(taskId, { kind: 'project' });
-    })();
-    this.projectChatComputations.set(taskId, computation);
-    try {
-      return await computation;
-    } finally {
-      this.projectChatComputations.delete(taskId);
-    }
   }
 
   /** Internal authenticated delegation path only; public updates cannot change ownership. */
@@ -3518,36 +3512,6 @@ export class TaskService {
     };
   }
 
-  /** Project-only metadata assignment after the caller has authorized task and project scope. */
-  async assignTaskToProject(
-    taskId: string,
-    projectId: string,
-    authorizedEmployeeId: string
-  ): Promise<Task> {
-    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
-    // Keep persisted historical fields intact; lifecycle/list projections normalize old records.
-    const records = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
-    const tasks = records.map(([, task]) => task);
-    const root = tasks.find(task => task.id === canonicalTaskId);
-    const project = await this.getTaskForLifecycle(projectId);
-    if (!root || !project) throw new Error('Local task or project not found');
-    const updates = planTaskProjectAssignment(
-      tasks,
-      root,
-      project,
-      authorizedEmployeeId,
-      new Date().toISOString()
-    );
-    // Validate every reachable record before the first metadata write.
-    for (const task of updates) {
-    }
-    for (const task of updates) {
-      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), task);
-    }
-    this.clearTaskListCache();
-    return updates.find(task => task.id === root.id) ?? root;
-  }
-
   /** Advance a consumed occurrence only while its persisted definition/runtime is unchanged. */
   async advanceTaskNextRunIfCurrent(task: Task, nextRunAt: string | null): Promise<boolean> {
     const taskId = await this.resolveCanonicalTaskId(task.id);
@@ -3617,7 +3581,7 @@ export class TaskService {
     const kind = String(
       updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind
     );
-    if (kind !== 'chat' && kind !== 'task' && kind !== 'project') throw new Error('Invalid task kind');
+    if (kind !== 'chat' && kind !== 'task') throw new Error('Invalid task kind');
     if (kind === 'chat' && (updates.trigger ?? existing.trigger)?.length)
       throw new Error('Chats cannot have task schedules.');
     if (kind !== (existing.kind ?? 'task')) {
@@ -3625,7 +3589,7 @@ export class TaskService {
         throw new Error('Change the type of this managed task through its owning workflow.');
       if (existing.trigger?.length)
         throw new Error('Remove the task schedule before changing its type.');
-      if (kind === 'chat' || existing.kind === 'project') {
+      if (kind === 'chat') {
         const children = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
         if (children.some(([, task]) => task.parentTaskId === existing.id))
           throw new Error('Move child tasks before changing this item’s type.');
@@ -3636,25 +3600,21 @@ export class TaskService {
         ? existing.cycleStartDate
         : updateRecord.cycleStartDate
     );
-    if (kind === 'project' && cycleStartDate) throw new Error('Projects cannot belong to a cycle');
     const requestedProjectColor = toTrimmedString(
       updateRecord.projectColor === undefined ? existing.projectColor : updateRecord.projectColor
     );
     if (requestedProjectColor && !/^#[0-9A-Fa-f]{6}$/.test(requestedProjectColor)) {
       throw new Error('Invalid project color');
     }
-    if (kind === 'project' && !chatSessionId) chatSessionId = randomUUID();
-    if (kind === 'project' && parentTaskId) {
-      throw new Error('Projects cannot be child tasks');
-    }
     if (kind === 'chat' && parentTaskId) {
-      throw new Error('Chats cannot be child tasks. Change the type to Task to link a Project.');
+      throw new Error('Chats cannot be child tasks. Change the type to Task first.');
     }
     if (parentTaskId) {
       if (parentTaskId === canonicalTaskId) throw new Error('A task cannot parent itself');
       const parent = await this.getTaskForLifecycle(
         await this.resolveCanonicalTaskId(parentTaskId)
       );
+      if (parent?.kind === 'chat') throw new Error('A chat cannot be a parent task');
       if (
         !parent &&
         parentTaskId !== existing.parentTaskId &&
@@ -3665,8 +3625,20 @@ export class TaskService {
       ) {
         throw new Error(`Parent task not found: ${parentTaskId}`);
       }
-      if (verifiedExternalProject?.id === parentTaskId && parent && parent.kind !== 'project') {
-        throw new Error('Signed project parent conflicts with a local task');
+      if (verifiedExternalProject?.id === parentTaskId && parent) {
+        throw new Error('Signed external parent conflicts with a local task');
+      }
+      if (parent && parentTaskId !== existing.parentTaskId) {
+        const seen = new Set([canonicalTaskId]);
+        let ancestor: Task | null = parent;
+        while (ancestor) {
+          if (seen.has(ancestor.id)) throw new Error('Task parentage cannot be cyclic');
+          if (seen.size >= 64) throw new Error('Task parentage exceeds the supported depth');
+          seen.add(ancestor.id);
+          ancestor = ancestor.parentTaskId
+            ? await this.getTaskForLifecycle(await this.resolveCanonicalTaskId(ancestor.parentTaskId))
+            : null;
+        }
       }
     }
     // Parentage does not confer ownership of the parent's native chat. Independent child
@@ -3722,9 +3694,10 @@ export class TaskService {
     const mergedWithoutTicket: Task = {
       ...existing,
       ...updates,
+      creationOrigin: existing.creationOrigin,
       kind,
       icon: updateRecord.icon === undefined ? existing.icon : taskHeaderIcon(updateRecord.icon),
-      projectColor: kind === 'project' ? (requestedProjectColor ?? '#6366F1') : undefined,
+      projectColor: kind === 'task' ? requestedProjectColor : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt:
         updates.nextRunAt !== undefined
@@ -3801,9 +3774,6 @@ export class TaskService {
     }
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), ready);
-    if (kind === 'project' && !existing.chatSessionId) {
-      await this.ensureTaskChatSession(ready);
-    }
     this.clearTaskListCache();
     await this.recordTaskLifecycle(ready, existing.status);
     return ready;

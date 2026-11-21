@@ -45,7 +45,6 @@ import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
 import { createDesktopPublicApiClient } from '../../../lib/publicApiClient';
 import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
-import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
@@ -3212,11 +3211,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const embeddedTaskMetadata = readPersistedTaskPresentationMetadata(
     savedTaskContext && 'task' in savedTaskContext ? savedTaskContext.task : null
   );
-  const { openProject, pending: projectPending } = useTaskProjectChat({
-    project: persistedTaskMetadata?.project,
-    deviceId: effectiveRemoteDeviceId,
-    employeeId,
-  });
   const baseSessionTitle = useMemo(() => {
     if (!sessionTitleSource) {
       return '';
@@ -7674,9 +7668,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       chatTitle={sessionTitle}
       taskIcon={persistedTaskMetadata?.icon}
-      project={persistedTaskMetadata?.project}
-      onOpenProject={openProject}
-      projectPending={projectPending}
       onExpand={undefined}
       onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
       logoHref={remoteNewChatHref}

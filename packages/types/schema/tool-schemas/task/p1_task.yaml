@@ -245,7 +245,7 @@ p1_task:
             description: Config.
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateInput
-      - $ref: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressInput
+      - $ref: ./record_task_progress.yaml#/$defs/P1TaskRecordTaskProgressInput
       - $ref: ./attention.yaml#/$defs/P1TaskAttentionInput
       - $ref: ./get_notification_preferences.yaml#/$defs/P1TaskGetNotificationPreferencesInput
       - $ref: ./set_notification_preferences.yaml#/$defs/P1TaskSetNotificationPreferencesInput
@@ -256,7 +256,6 @@ p1_task:
       - $ref: ./list.yaml#/$defs/P1TaskListInput
       - $ref: ./get.yaml#/$defs/P1TaskGetInput
       - $ref: ./add_participant.yaml#/$defs/P1TaskAddParticipantInput
-      - $ref: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatInput
       - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
       - $ref: ./run.yaml#/$defs/P1TaskRunInput
       - $ref: ./send_intro_email.yaml#/$defs/P1TaskSendIntroEmailInput
@@ -283,7 +282,7 @@ p1_task:
       propertyName: action
       mapping:
         create: ./create.yaml#/$defs/P1TaskCreateInput
-        record_project_progress: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressInput
+        record_task_progress: ./record_task_progress.yaml#/$defs/P1TaskRecordTaskProgressInput
         attention: ./attention.yaml#/$defs/P1TaskAttentionInput
         get_notification_preferences: ./get_notification_preferences.yaml#/$defs/P1TaskGetNotificationPreferencesInput
         set_notification_preferences: ./set_notification_preferences.yaml#/$defs/P1TaskSetNotificationPreferencesInput
@@ -294,7 +293,6 @@ p1_task:
         list: ./list.yaml#/$defs/P1TaskListInput
         get: ./get.yaml#/$defs/P1TaskGetInput
         add_participant: ./add_participant.yaml#/$defs/P1TaskAddParticipantInput
-        open_project_chat: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatInput
         get_active_count: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
         run: ./run.yaml#/$defs/P1TaskRunInput
         send_intro_email: ./send_intro_email.yaml#/$defs/P1TaskSendIntroEmailInput
@@ -441,38 +439,33 @@ p1_task:
           participantEmails:
             type: array
             readOnly: true
-            description: Effective human participants inherited from the parent task or Project; presentation scope only.
+            description: Effective human participants inherited from the parent task; presentation scope only.
             items: { type: string, format: email }
           parentTaskId:
             type: string
             description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.
-          projectReference:
+          parentTaskReference:
             type: object
             readOnly: true
             additionalProperties: false
-            required: [status]
-            description: Read-only Project ancestry resolved from authorized tasks in this workspace. Does not change parentTaskId. Missing, ambiguous, cyclic or inaccessible ancestry is unavailable; absent field means not yet resolved.
+            required: [parentId, parentName]
+            description: Read-only immediate parent metadata resolved within the authorized task scope.
             properties:
-              status:
-                type: string
-                enum: [project, none, unavailable]
-              parentKind:
-                type: string
-                enum: [task, project]
-                description: Kind of the authorized immediate parent; legacy missing kind is task.
               parentId:
                 type: string
                 description: Canonical ID of the authorized immediate parent.
-              projectId:
+              parentName:
                 type: string
-                description: Canonical ID of the authorized ancestor Project.
-              projectName:
+              parentColor:
                 type: string
-              projectColor:
-                type: string
-              projectIcon:
-                type: string
-                enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          creationOrigin:
+            type: object
+            readOnly: true
+            required: [employeeId, sessionId]
+            additionalProperties: false
+            properties:
+              employeeId: { type: string }
+              sessionId: { type: string }
           cycleStartDate:
             type: string
             format: date
@@ -579,7 +572,7 @@ p1_task:
         additionalProperties: false
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateOutput
-      - $ref: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressOutput
+      - $ref: ./record_task_progress.yaml#/$defs/P1TaskRecordTaskProgressOutput
       - $ref: ./attention.yaml#/$defs/P1TaskAttentionOutput
       - $ref: ./get_notification_preferences.yaml#/$defs/P1TaskGetNotificationPreferencesOutput
       - $ref: ./set_notification_preferences.yaml#/$defs/P1TaskSetNotificationPreferencesOutput
@@ -590,7 +583,6 @@ p1_task:
       - $ref: ./list.yaml#/$defs/P1TaskListOutput
       - $ref: ./get.yaml#/$defs/P1TaskGetOutput
       - $ref: ./add_participant.yaml#/$defs/P1TaskAddParticipantOutput
-      - $ref: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatOutput
       - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountOutput
       - $ref: ./run.yaml#/$defs/P1TaskRunOutput
       - $ref: ./send_intro_email.yaml#/$defs/P1TaskSendIntroEmailOutput
