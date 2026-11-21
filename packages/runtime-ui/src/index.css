@@ -1552,17 +1552,26 @@ h6 {
   }
 }
 
+/* Compositor-only: animating a large box-shadow repaints and re-rasterizes the
+   blur every frame in every tab, WebView and desktop window showing a composer.
+   The base glow stays static; the halo fades via opacity on a pseudo-element. */
 @keyframes pulse-glow {
   0%,
   100% {
-    box-shadow: 0 0 28px rgba(59, 130, 246, 0.55);
     transform: scale(1);
   }
   50% {
-    box-shadow:
-      0 0 52px rgba(56, 189, 248, 0.75),
-      0 0 80px rgba(59, 130, 246, 0.4);
     transform: scale(1.05);
+  }
+}
+
+@keyframes pulse-glow-halo {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
@@ -1798,7 +1807,32 @@ h6 {
 }
 
 .animate-pulse-glow {
-  animation: pulse-glow 1.5s ease-in-out infinite;
+  position: relative;
+  isolation: isolate;
+  /* A few attention pulses, then rest on the static glow instead of keeping
+     the display link busy for as long as the composer is open. */
+  animation: pulse-glow 1.5s ease-in-out 3;
+}
+
+.animate-pulse-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow:
+    0 0 52px rgba(56, 189, 248, 0.75),
+    0 0 80px rgba(59, 130, 246, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  animation: pulse-glow-halo 1.5s ease-in-out 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse-glow,
+  .animate-pulse-glow::after {
+    animation: none;
+  }
 }
 
 .animate-gradient {
