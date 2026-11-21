@@ -247,6 +247,39 @@ function createCustody({hardwareUuid,processIdentity}={}){
    }throw error;
   }
  }
+ function cutoverCustody(state,owner,hash,sourceSha,artifactSha256){
+  const saved=load(state,owner,hash).value,root=path.join(state,'transfer.lock');
+  const decision=read(path.join(root,'decision.json'));
+  need(decision.value.version===1&&decision.value.phase==='install-started'&&decision.value.bindingSha256===hash,'Original Staging installer decision required');
+  directory(path.join(state,'candidate.lock'));
+  const candidate=read(path.join(state,'candidate.lock/owner.json')).value;
+  need(saved.owner===owner&&saved.sourceSha===sourceSha&&saved.artifactSha256===artifactSha256&&
+       candidate.version===1&&candidate.transferOwner===owner&&candidate.sourceSha===sourceSha&&candidate.artifactSha256===artifactSha256,'Exact Staging cutover candidate custody differs');
+  return {root,decision};
+ }
+ function requireInstallerExited(receiver){
+  need(Number.isSafeInteger(receiver?.pid)&&receiver.pid>1&&typeof receiver.birth==='string','Exact original installer occurrence required');
+  try{process.kill(receiver.pid,0);throw Error('Original Staging installer still owns the transfer');}
+  catch(error){if(error.code!=='ESRCH')throw error;}
+ }
+ function claimCutoverRecovery(state,binding){
+  const {owner,bindingSha256:hash,candidateSourceSha:sourceSha,candidateArtifactSha256:artifactSha256}=binding;
+  const {root,decision}=cutoverCustody(state,owner,hash,sourceSha,artifactSha256);
+  const journal=require('./cutover-journal.cjs').readCutoverJournal(state,binding);
+  need(journal.phases.length>0,'No interrupted Staging cutover was recorded');
+  requireInstallerExited(decision.value.receiver);
+  exclusive(path.join(root,'cutover-recovery-owner.json'),{version:1,bindingSha256:hash,
+   decisionSha256:decision.sha256,receiver:processIdentity()});
+ }
+ function assertInstaller(state,owner,hash,sourceSha,artifactSha256){
+  const {root,decision}=cutoverCustody(state,owner,hash,sourceSha,artifactSha256);
+  const current=processIdentity();
+  if(same(decision.value.receiver,current))return;
+  requireInstallerExited(decision.value.receiver);
+  const recovery=read(path.join(root,'cutover-recovery-owner.json')).value;
+  need(recovery.version===1&&recovery.bindingSha256===hash&&recovery.decisionSha256===decision.sha256&&
+    same(recovery.receiver,current),'Original Staging cutover recovery claim required');
+ }
  function candidateHash(state){const p=path.join(state,'candidate.lock');return fs.existsSync(p)?read(path.join(p,'owner.json')).sha256:null;}
  function abortUpload(state,owner,hash){
   load(state,owner,hash);const root=path.join(state,'transfer.lock'),receiver=processIdentity();
@@ -259,8 +292,29 @@ function createCustody({hardwareUuid,processIdentity}={}){
   const saved=load(state,owner,hash),root=path.join(state,'transfer.lock'),decision=read(path.join(root,'decision.json'));
   need(saved.value.sourceSha===sourceSha&&saved.value.artifactSha256===artifactSha256&&decision.value.phase==='install-started'&&
    same(decision.value.receiver,processIdentity()));
+  closeInstalled(state,root,owner,hash,sourceSha,artifactSha256);
+ }
+ function completeCutover(state,binding){
+  const {owner,bindingSha256:hash,candidateSourceSha:sourceSha,candidateArtifactSha256:artifactSha256}=binding;
+  assertInstaller(state,owner,hash,sourceSha,artifactSha256);
+  const journal=require('./cutover-journal.cjs').readCutoverJournal(state,binding);
+  need(journal.phases.at(-1)==='public-open-orange-verified','Public OpenOrange cutover must be verified before closing custody');
+  const live=fs.realpathSync(path.join(state,'current'));
+  const slot=path.basename(live);
+  need(['a','b'].includes(slot)&&path.dirname(live)===path.join(state,'releases'),'Original installed Staging slot required');
+  const manifest=read(path.join(live,'manifest.json'),{publishedManifest:true});
+  const receipt=read(path.join(state,'server-install-'+slot,'installation.json')).value;
+  need(manifest.sha256===artifactSha256&&manifest.value.sourceSha===sourceSha&&
+   receipt.artifactSha256===artifactSha256&&receipt.sourceSha===sourceSha&&receipt.serverRuntime==='open-orange'&&
+   hex.test(receipt.sharedEngineSha256),'Original installed OpenOrange candidate must remain active');
+  closeInstalled(state,path.join(state,'transfer.lock'),owner,hash,sourceSha,artifactSha256,true);
+ }
+ function closeInstalled(state,root,owner,hash,sourceSha,artifactSha256,resumable=false){
   const archive=path.join(state,'closed-transfers');directory(archive,true);
-  exclusive(path.join(root,'recovery.json'),{version:1,owner,bindingSha256:hash,status:'installed-transfer-closed',sourceSha,artifactSha256});
+  const file=path.join(root,'recovery.json');
+  const result={version:1,owner,bindingSha256:hash,status:'installed-transfer-closed',sourceSha,artifactSha256};
+  if(resumable&&fs.existsSync(file))need(same(read(file).value,result),'Original installed receipt differs');
+  else exclusive(file,result);
   fs.renameSync(root,path.join(archive,owner));syncDirectory(archive);syncDirectory(state);
  }
  function installed(state,owner,hash){
@@ -276,10 +330,13 @@ function createCustody({hardwareUuid,processIdentity}={}){
  function publicResult(value){return {version:value.version,owner:value.owner,bindingSha256:value.bindingSha256,status:value.status,receiptSha256:value.proof?.receiptSha256};}
  function rolledBackLease(state,root,saved,decision,hash){
   need(decision.value.version===1&&decision.value.phase==='install-started'&&decision.value.bindingSha256===hash,'Exact original installer decision required');
-  const receiver=decision.value.receiver;
-  need(Number.isSafeInteger(receiver?.pid)&&receiver.pid>1&&typeof receiver.birth==='string','Exact original installer occurrence required');
-  try{process.kill(receiver.pid,0);throw Error('Original Staging installer still owns the transfer');}
-  catch(error){if(error.code!=='ESRCH')throw error;}
+  requireInstallerExited(decision.value.receiver);
+  // An ordinary replacement cannot consume a migration lease. A registered
+  // cutover recovery must finish and verify its own journal first.
+  for(const file of [path.join(root,'cutover-recovery-owner.json'),path.join(state,'candidate.lock/open-orange-cutover.json')]){
+   try{fs.lstatSync(file);throw Error('Interrupted Staging cutover needs its original recovery path');}
+   catch(error){if(error.code!=='ENOENT')throw error;}
+  }
   const live=fs.realpathSync(path.join(state,'current'));
   need(['a','b'].some(slot=>live===path.join(state,'releases',slot))&&!fs.existsSync(path.join(state,'current.next')),'Original restored Staging slot required');
   const current=read(path.join(live,'manifest.json'),{publishedManifest:true});
@@ -344,6 +401,6 @@ function createCustody({hardwareUuid,processIdentity}={}){
   fs.renameSync(root,closed);syncDirectory(archive);syncDirectory(state);
   return publicResult(result);
  }
- return {identity,inspect,pending,reserve,claim,candidate,abortUpload,complete,recover,recoverCandidate,installed};
+ return {identity,inspect,pending,reserve,claim,candidate,assertInstaller,claimCutoverRecovery,abortUpload,complete,completeCutover,recover,recoverCandidate,installed};
 }
 module.exports={createCustody,currentProducer,nativeProducer,requireReplacement,sha};

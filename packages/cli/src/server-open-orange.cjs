@@ -70,4 +70,33 @@ function readSharedEngine(state, required = false, configurationFile) {
       ...(config.pool === undefined ? {} : { RIVET_POOL: config.pool }) },
   };
 }
-module.exports = { readSharedEngine };
+async function probeSharedEngine(environment) {
+  const endpoint = new URL(environment.RIVET_ENDPOINT);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
+      endpoint.search || endpoint.hash || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0')
+    throw Error('Shared OpenOrange readiness requires verified HTTPS');
+  const namespace = environment.RIVET_NAMESPACE;
+  const token = environment.RIVET_TOKEN;
+  if (!namespace || !token) throw Error('Shared OpenOrange readiness requires a namespace and credential');
+  endpoint.pathname = endpoint.pathname.replace(/\/$/, '') + '/actors/names';
+  endpoint.searchParams.set('namespace', namespace);
+  async function requestStatus(headers) {
+    try {
+      const response = await fetch(endpoint, {
+        headers, redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      await response.body?.cancel();
+      return response.status;
+    } catch {
+      throw Error('Shared OpenOrange is unreachable over verified HTTPS');
+    }
+  }
+  const anonymous = await requestStatus();
+  if (anonymous !== 401 && anonymous !== 403)
+    throw Error('Shared OpenOrange did not require authentication (HTTP ' + anonymous + ')');
+  const authenticated = await requestStatus({ authorization: 'Bearer ' + token });
+  if (authenticated !== 200)
+    throw Error('Shared OpenOrange rejected readiness (HTTP ' + authenticated + ')');
+}
+
+module.exports = { readSharedEngine, probeSharedEngine };

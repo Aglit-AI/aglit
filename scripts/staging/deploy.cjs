@@ -3,7 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {privateJson,stagingServerRuntime,ORIGIN}=require('./runtime.cjs');
-const {readSharedEngine}=require('./open-orange.cjs');
+const {readSharedEngine,probeSharedEngine}=require('./open-orange.cjs');
+const {readCutoverPlan}=require('./cutover-plan.cjs');
 const STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS=10*60*1000;
 const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
 function validateTarget(value){
@@ -216,19 +217,26 @@ function readOnTarget(selected,script){
  const [executable,args]=targetCommand(selected,script);
  return execFileSync(executable,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:1024*1024}).trim();
 }
-async function confirmInstallAfterDisconnect(selected,binding,hash,serverRuntime){
+async function confirmInstallAfterDisconnect(selected,binding,hash,serverRuntime,drainedClient=false,firstCutover=false){
  const script=quote(selected.nodeBinary)+' -e '+quote(receiverScript('installed',[binding.owner,hash]));
- const deadline=Date.now()+120000;
+ const localRevision="fetch('http://127.0.0.1:58987/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(5000)})"+
+  ".then(async response=>{if(!response.ok)throw Error('Original Staging revision unavailable');console.log(JSON.stringify(await response.json()));})"+
+  ".catch(error=>{console.error(error.message);process.exitCode=1;});";
+ const deadline=Date.now()+(firstCutover?25*60*1000:120000);
  do{
   try{
    // The API restart can close its own SSH tunnel before returning the exit
    // status. Reconnect to read the original receipt without starting an installer.
    if(JSON.parse(readOnTarget(selected,script))===true){
-    const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(5000)});
-    if(response.ok){
-     const revision=await response.json();
-     if(revision.serverRuntime===serverRuntime&&revision.sourceSha===binding.sourceSha&&revision.artifactSha256===binding.artifactSha256)return true;
+    // The public origin must still serve the other client while this one is drained.
+    // Verify the original receiver directly before letting the gateway put it back.
+    let revision;
+    if(drainedClient)revision=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(localRevision)));
+    else{
+     const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(5000)});
+     if(response.ok)revision=await response.json();
     }
+    if(revision?.serverRuntime===serverRuntime&&revision.sourceSha===binding.sourceSha&&revision.artifactSha256===binding.artifactSha256)return true;
    }
   }catch{/* The original endpoint may still be restarting. */}
   if(Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,2000));
@@ -269,25 +277,31 @@ function recoverClosedFailures(selected,producer){
   onTarget(selected,remote('recoverCandidate',[leaseSha256,producer,proof]));
  }
 }
-function preflight(selected,shared){
+function preflight(selected,shared,allowFirstCutover=false){
  // Confirm every target is provisioned before building or installing any client.
  const provisioned='test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"';
  const receiver=JSON.parse(readOnTarget(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
- const runtimeState="const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');"+
+ const runtimeState="(async()=>{const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');"+
   "const state=path.join(require('node:os').homedir(),'.aglit-ai/staging');"+
+  "const currentRuntime=("+stagingServerRuntime.toString()+")(state);"+
+  "if(currentRuntime==='miniflare'&&"+JSON.stringify(allowFirstCutover)+"&&fs.existsSync(path.join(state,'open-orange-cutover.json'))){"+
+  "const cutover=("+readCutoverPlan.toString()+")(state); console.log(JSON.stringify({serverRuntime:'open-orange',cutover}));return;}"+
   "const shared=("+readSharedEngine.toString()+")(state,"+JSON.stringify(shared)+");"+
   "const keys=shared?("+privateJson.toString()+")(path.join(state,'server/installation-keys.json')):null;"+
+  "if(shared)await ("+probeSharedEngine.toString()+")(shared.environment);"+
   "console.log(JSON.stringify({serverRuntime:("+stagingServerRuntime.toString()+")(state),"+
-  "engineSha256:shared?.sha256??null,installationSha256:keys?crypto.createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(keys).sort().map(key=>[key,keys[key]])))).digest('hex'):null}));";
+  "engineSha256:shared?.sha256??null,installationSha256:keys?crypto.createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(keys).sort().map(key=>[key,keys[key]])))).digest('hex'):null}));"+
+  "})().catch(error=>{console.error(error.message);process.exitCode=1;});";
  const runtime=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
  if(!['miniflare','open-orange'].includes(runtime.serverRuntime)||shared&&runtime.serverRuntime!=='open-orange')throw Error('Shared Staging requires OpenOrange on every client');
- if(shared&&(!/^[a-f0-9]{64}$/.test(runtime.engineSha256||'')||!/^[a-f0-9]{64}$/.test(runtime.installationSha256||'')))throw Error('Provision the shared Staging engine and installation identity before deployment');
+ if(shared&&!runtime.cutover&&(!/^[a-f0-9]{64}$/.test(runtime.engineSha256||'')||!/^[a-f0-9]{64}$/.test(runtime.installationSha256||'')))throw Error('Provision the shared Staging engine and installation identity before deployment');
  return {selected,receiver,...runtime};
 }
 async function deploy(reuseOnly=false,shared=false,checkOnly=false){
  const selected=targets();
  shared ||= selected.length>1;
- const clients=selected.map(value=>preflight(value,shared));
+ const allowFirstCutover=shared&&selected.length===1;
+ const clients=selected.map(value=>preflight(value,shared,allowFirstCutover));
  const gateway=selected.length>1?rollingGateway(selected[0],selected):null;
  if(new Set(clients.map(client=>client.receiver.hardwareUuid)).size!==clients.length)throw Error('Staging clients must identify distinct original devices');
  if(shared&&clients.some(client=>client.engineSha256!==clients[0].engineSha256||client.installationSha256!==clients[0].installationSha256))
@@ -295,16 +309,18 @@ async function deploy(reuseOnly=false,shared=false,checkOnly=false){
  if(checkOnly){console.log('Staging preflight passed for '+clients.length+' client(s); shared OpenOrange '+(shared?'required':'optional')+'. No build or deployment started.');return;}
  const artifact=await require('./prepare.cjs').prepare({reuseOnly});
  for(const client of clients){
-  const current=preflight(client.selected,shared);
+  const current=preflight(client.selected,shared,allowFirstCutover);
   if(current.receiver.hardwareUuid!==client.receiver.hardwareUuid||current.serverRuntime!==client.serverRuntime||
-     current.engineSha256!==client.engineSha256||current.installationSha256!==client.installationSha256)
+     JSON.stringify(current.cutover)!==JSON.stringify(client.cutover)||current.engineSha256!==client.engineSha256||current.installationSha256!==client.installationSha256)
    throw Error('Original Staging client provisioning changed after preflight');
   await deployClient(current,artifact,gateway);
  }
  console.log('Staging deployment completed for '+clients.length+' client(s); product acceptance remains separate');
 }
-async function deployClient({selected,receiver,serverRuntime},artifact,gateway){
+async function deployClient({selected,receiver,serverRuntime,cutover},artifact,gateway){
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
+ if(cutover&&source.sourceSha!==cutover.candidateSourceSha)throw Error('Prepared Staging artifact differs from the approved first OpenOrange cutover');
+ const mode=cutover?' --migrate-primary':gateway?' --api-only':'';
  const owner=require('node:crypto').randomUUID(),binding={version:1,owner,receiverHardwareUuid:receiver.hardwareUuid,sourceSha:source.sourceSha,artifactSha256:transfer.sha(fs.readFileSync(path.join(artifact,'manifest.json'))),producer:transfer.currentProducer(source.sourceSha)};
  const bindingHash=transfer.sha(JSON.stringify(binding));
  const archive=path.join(artifact,'../transfer.tar.gz');
@@ -344,12 +360,15 @@ async function deployClient({selected,receiver,serverRuntime},artifact,gateway){
      "const child=require('node:child_process').spawn(process.execPath,[entry,owner,hash,...(mode?[mode]:[])],"+
      "{detached:true,stdio:['ignore',log,log]});fs.closeSync(log);"+
      "child.once('spawn',()=>child.unref());";
-    onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(detached)+' '+install+' '+quote(owner)+' '+quote(bindingHash)+(gateway?' --api-only':''));
-    if(!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime))
+    onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(detached)+' '+install+' '+quote(owner)+' '+quote(bindingHash)+mode);
+    if(!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime,Boolean(gateway),Boolean(cutover)))
      throw Error('The original detached Staging install is unconfirmed; inspect the receiver install log.');
-   }else onTarget(selected,quote(selected.nodeBinary)+' '+install+' '+quote(owner)+' '+quote(bindingHash)+(gateway?' --api-only':''));
+   }else{
+    const [exe,argv]=targetCommand(selected,quote(selected.nodeBinary)+' '+install+' '+quote(owner)+' '+quote(bindingHash)+mode);
+    command(exe,argv,'inherit',cutover?25*60*1000:180000);
+   }
   }catch(error){
-   if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime))throw error;
+   if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime,Boolean(gateway),Boolean(cutover)))throw error;
    console.log('Staging install confirmed from the original receiver receipt after SSH disconnected');
   }
   if(gateway)gatewayControl(gateway,'--resume-client',selected.upstreamId,drainToken);
