@@ -17,10 +17,13 @@ async function observeBuild(request,candidate){
  need(row.type==='builds'&&id(row.id)&&pre?.type==='preReleaseVersions'&&version.length===1&&version[0].attributes?.platform==='MAC_OS'&&version[0].attributes.version===candidate.version&&row.attributes.expired===false&&['PROCESSING','VALID','FAILED','INVALID'].includes(row.attributes.processingState));
  return {buildId:row.id,processingState:row.attributes.processingState};
 }
-async function admitStore(request,candidate,releaseTypes=['MANUAL','AFTER_APPROVAL']){
- need(Array.isArray(releaseTypes)&&releaseTypes.length>0&&releaseTypes.length<=2&&releaseTypes.every(value=>['MANUAL','AFTER_APPROVAL'].includes(value)));
+async function admitApp(request){
  const app=(await request('/v1/apps/'+appId+'?fields[apps]=bundleId')).data;
  need(app?.type==='apps'&&app.id===appId&&app.attributes?.bundleId===bundleId);
+}
+async function admitStore(request,candidate,releaseTypes=['MANUAL','AFTER_APPROVAL']){
+ need(Array.isArray(releaseTypes)&&releaseTypes.length>0&&releaseTypes.length<=2&&releaseTypes.every(value=>['MANUAL','AFTER_APPROVAL'].includes(value)));
+ await admitApp(request);
  const query=new URLSearchParams({'filter[platform]':'MAC_OS','filter[versionString]':candidate.version,'fields[appStoreVersions]':'versionString,platform,releaseType',limit:'200'});
  const result=await request('/v1/apps/'+appId+'/appStoreVersions?'+query);
  need(Array.isArray(result?.data)&&result.data.length===1&&!result.links?.next);
@@ -60,7 +63,15 @@ async function prepareStoreVersion({candidate,directory,account,request,verify})
  let row=await observe();
  if(row){if(intent)return finish(row);need(!receipt);return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};}
  need(!intent&&!receipt); // Unknown previous POST is status-only, never replayed.
- need(!files.read(path.join(directory,'upload-intent.json'))); // An uncertain upload is never repaired by creating another version.
+ const uploadIntent=files.read(path.join(directory,'upload-intent.json'));
+ if(uploadIntent){
+  need(uploadIntent.bytes.equals(Buffer.from(JSON.stringify(candidate)+'\n')));
+  const receipt=files.read(path.join(directory,'uploaded-build.json'));
+  const uploaded=receipt&&JSON.parse(receipt.bytes);
+  need(uploaded?.kind==='aglit-mac-store-uploaded-build-v1'&&JSON.stringify(uploaded.candidate)===JSON.stringify(candidate)&&uploaded.processingState==='VALID');
+  const beta=await observeBuild(request,candidate);
+  need(beta?.processingState==='VALID'&&beta.buildId===uploaded.buildId);
+ }
  // Apple permits a new Store version after the current version is available
  // for distribution. Leave the original submission and mutation receipts intact.
  const blockingStates=['WAITING_FOR_REVIEW','IN_REVIEW','PENDING_APPLE_RELEASE','PENDING_DEVELOPER_RELEASE','PROCESSING_FOR_APP_STORE'];
@@ -160,10 +171,10 @@ async function upload({candidate,directory,verify,request,command,onObservation=
  need(candidate&&Object.keys(candidate).sort().join(',')==='appId,build,bundleId,file,sha256,sourceCommit,version'&&candidate.appId===appId&&candidate.bundleId===bundleId&&/^[a-f0-9]{40}$/.test(candidate.sourceCommit)&&/^[a-f0-9]{64}$/.test(candidate.sha256)&&Number.isInteger(attempts)&&attempts>0&&attempts<=80);
  const intentFile=path.join(directory,'upload-intent.json'),existing=files.read(intentFile),binding=JSON.stringify(candidate)+'\n';
  if(existing)need(existing.bytes.equals(Buffer.from(binding)));
- await verify();await admitStore(request,candidate);
+ await verify();await admitApp(request);
  const initial=await observeBuild(request,candidate);
  if(!existing){
-  need(initial===null);await command(true);await verify();await admitStore(request,candidate);
+  need(initial===null);await command(true);await verify();await admitApp(request);
   need(await observeBuild(request,candidate)===null);
   files.exclusive(intentFile,binding); // Durable no-replay boundary, before provider mutation.
   try{await verify();await command(false);}catch{files.exclusive(path.join(directory,'upload-unconfirmed.json'),JSON.stringify({checkedAt:Date.now(),state:'unknown'})+'\n');throw Error('Mac App Store upload outcome is unknown; status-only inspection is required');}

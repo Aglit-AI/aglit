@@ -102,13 +102,17 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  const uploadedFile=path.join(work,'uploaded-build.json'),uploaded=files.read(uploadedFile);
  const metadataCustody=async()=>{files.unchanged(pin.path,original);files.unchanged(recordFile,record);files.unchanged(value.appStoreConnect.keyPath,key);unchangedProfile(value.profile,profileSnapshot);await nativeAdmission.verify();need(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()===source&&execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim()==='');};
  const appleRequest=require('../../../scripts/deploy/pipeline-mobile-stores.cjs').createAppleApiClient({...value.appStoreConnect,privateKey:key.bytes});
+ const prepareVersion=async verify=>uploader.prepareStoreVersion({candidate:saved.candidate,directory:work,
+  account:{issuerId:value.appStoreConnect.issuerId,keyId:value.appStoreConnect.keyId},
+  verify,request:require('./mac-store-review.cjs').appleRequest(value.appStoreConnect,key.bytes)});
  if(uploaded){
   const terminal=JSON.parse(uploaded.bytes);
   need(terminal.kind==='aglit-mac-store-uploaded-build-v1'&&JSON.stringify(terminal.candidate)===JSON.stringify(saved.candidate)&&terminal.processingState==='VALID'&&typeof terminal.buildId==='string');
   const intent=files.read(path.join(work,'upload-intent.json'));need(intent?.bytes.equals(Buffer.from(JSON.stringify(saved.candidate)+'\n')));
   const request=async route=>{await metadataCustody();files.unchanged(uploadedFile,uploaded);const result=await appleRequest(route);await metadataCustody();files.unchanged(uploadedFile,uploaded);return result;};
-  await uploader.admitStore(request,saved.candidate);const observed=await uploader.observeBuild(request,saved.candidate);
+  const observed=await uploader.observeBuild(request,saved.candidate);
   need(observed?.processingState==='VALID'&&observed.buildId===terminal.buildId);
+  if(!buildOnly)await prepareVersion(async()=>{await metadataCustody();files.unchanged(uploadedFile,uploaded);});
   const cleanup=cleanupUploadedWork(work,saved.candidate,observed);
   require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/host-app',platform:'mac',version:saved.candidate.version,build:String(saved.candidate.build),artifactSha256:saved.candidate.sha256,channel:'mac-app-store'});
   console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,built:true,...observed,reusedUploadedBuild:true,cleanup,submittedForReview:false,released:false}));return;
@@ -124,17 +128,12 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  const verify=async()=>{await custody();artifact.verifyApplication(saved.app,{version:value.marketingVersion,build:value.buildNumber,profile,source});artifact.verifyPackage(saved.candidate.file,artifact.admitInstallerIdentity(value.installerIdentity));};
  if(buildOnly){await verify();console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,built:true,uploaded:false,submittedForReview:false,released:false}));return;}
 
- // Prepare only the exact missing MANUAL version through the normal authorized
- // producer. Keep signing/artifact custody and all review/publication gates.
- await uploader.prepareStoreVersion({candidate:saved.candidate,directory:work,
-  account:{issuerId:value.appStoreConnect.issuerId,keyId:value.appStoreConnect.keyId},
-  verify,request:require('./mac-store-review.cjs').appleRequest(value.appStoreConnect,key.bytes)});
-
  const request=async route=>{await custody();const result=await appleRequest(route);await custody();return result;};
  const command=async validate=>{await verify();await uploader.runAltool(saved.candidate,value.appStoreConnect,validate);await verify();};
  uploadedBuild=await uploader.upload({candidate:saved.candidate,directory:work,verify,request,command,onObservation:value=>console.log(JSON.stringify(value))});
  need(uploadedBuild.processingState==='VALID');await custody();
  files.exclusive(uploadedFile,JSON.stringify({kind:'aglit-mac-store-uploaded-build-v1',candidate:saved.candidate,...uploadedBuild,checkedAt:new Date().toISOString()})+'\n');
+ await prepareVersion(verify);
  }finally{held.close();}
  const cleanup=cleanupUploadedWork(work,saved.candidate,uploadedBuild);
  require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/host-app',platform:'mac',version:saved.candidate.version,build:String(saved.candidate.build),artifactSha256:saved.candidate.sha256,channel:'mac-app-store'});
