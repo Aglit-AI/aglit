@@ -35,10 +35,10 @@ import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWar
 import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
 import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
+import { SessionSubtasksTab } from '../components/chat/SessionSubtasksTab';
 import { matchesRecentChatParticipants } from '../components/recentChatFilters';
-import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
-import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
+import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { TaskSprintFilter } from '../components/tasks/TaskSprintFilter';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
@@ -47,7 +47,6 @@ import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
 } from '../components/tasks/taskPresentation';
-import { groupTasksByProject } from '../components/tasks/taskProjectGrouping';
 import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
 import {
   type TaskStatusBucket,
@@ -81,7 +80,6 @@ import {
   type Task as UITask,
   useCancelTask,
   useCreateTask,
-  useOpenProjectChat,
   useRunTask,
   useTasks,
   useUpdateTask,
@@ -1021,7 +1019,7 @@ const buildNewTaskSequence = (
 type NewTaskDialogProps = {
   open: boolean;
   creating: boolean;
-  projects: UITask[];
+  parentTasks: UITask[];
   agentName: string;
   employeeName: string;
   currentUserEmail?: string | null;
@@ -1044,7 +1042,7 @@ const NewTaskFieldLabel = ({ children }: { children: React.ReactNode }): React.R
 export const NewTaskDialog = React.memo(function NewTaskDialog({
   open,
   creating,
-  projects,
+  parentTasks,
   agentName,
   employeeName,
   currentUserEmail,
@@ -1580,7 +1578,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                 </label>
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Project
+                    Parent task
                   </span>
                   <select
                     value={draft.parentTaskId}
@@ -1593,10 +1591,10 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                     className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                     disabled={creating}
                   >
-                    <option value="">No project</option>
-                    {projects.map(project => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
+                    <option value="">No parent</option>
+                    {parentTasks.map(task => (
+                      <option key={task.id} value={task.id}>
+                        {task.name}
                       </option>
                     ))}
                   </select>
@@ -1717,7 +1715,6 @@ type TaskSettingsDraft = {
   priority: TaskSettingsPriority;
   complexity: 'low' | 'medium' | 'high';
   categoriesText: string;
-  parentTaskId: string;
   blockedByTaskIdsText: string;
 };
 
@@ -1794,8 +1791,6 @@ const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): Task
     complexity:
       task.complexity === 'low' || task.complexity === 'high' ? task.complexity : 'medium',
     categoriesText: categories.join(', '),
-    parentTaskId:
-      readTrimmedString(task.parentTaskId) ?? readTrimmedString(context?.parentTaskId) ?? '',
     blockedByTaskIdsText: getTaskDependencyIds(summary).join(', '),
     completionArtifacts: readTaskResults(task.completionArtifacts),
   };
@@ -1803,7 +1798,6 @@ const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): Task
 
 type TaskSettingsDialogProps = {
   summary: P1ChatConversationSummary | null;
-  projects: UITask[];
   issueKey?: string;
   busyAction: 'save' | 'cancel' | 'duplicate' | null;
   onClose: () => void;
@@ -1814,7 +1808,6 @@ type TaskSettingsDialogProps = {
 
 const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   summary,
-  projects,
   issueKey,
   busyAction,
   onClose,
@@ -1823,8 +1816,10 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   onMarkDuplicate,
 }: TaskSettingsDialogProps) {
   const [draft, setDraft] = React.useState<TaskSettingsDraft | null>(null);
+  const [section, setSection] = React.useState<'settings' | 'subtasks'>('settings');
   React.useEffect(() => {
     setDraft(summary ? buildInitialTaskSettingsDraft(summary) : null);
+    setSection('settings');
   }, [summary]);
   React.useEffect(() => {
     if (!summary || typeof window === 'undefined') {
@@ -1844,7 +1839,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
   const isBusy = busyAction != null;
   const taskLabel = issueKey || summary.id;
   const taskRecord = getTaskSettingsRecord(summary);
-  const settingsLabel = taskRecord.kind === 'project' ? 'Project settings' : 'Task settings';
+  const settingsLabel = 'Task settings';
   const isSystemTask = taskRecord.isSystemTask === true;
   const triggers = Array.isArray(taskRecord.trigger)
     ? taskRecord.trigger.filter(
@@ -1862,7 +1857,6 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
       name: draft.name.trim(),
       description: draft.description.trim(),
       categoriesText: draft.categoriesText.trim(),
-      parentTaskId: draft.parentTaskId.trim(),
       blockedByTaskIdsText: draft.blockedByTaskIdsText.trim(),
     });
   };
@@ -1896,6 +1890,31 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
             <X className="h-4 w-4" />
           </button>
         </div>
+        <nav aria-label="Task settings sections" className="flex gap-2 border-b border-neutral-100 px-4 py-2 sm:px-6">
+          {(['settings', 'subtasks'] as const).map(tab => (
+            <button
+              key={tab}
+              type="button"
+              aria-pressed={section === tab}
+              disabled={isBusy}
+              onClick={() => setSection(tab)}
+              className={`rounded-md px-3 py-1.5 text-sm font-medium ${section === tab ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-100'}`}
+            >
+              {tab === 'settings' ? 'Settings' : 'Subtasks'}
+            </button>
+          ))}
+        </nav>
+        {section === 'subtasks' ? (
+          <div className="min-h-0 flex-1 overflow-y-auto bg-neutral-50 px-3 py-4 sm:px-6 sm:py-5">
+            <SessionSubtasksTab
+              taskId={getSummaryTaskId(summary) ?? summary.id}
+              sessionId={getSummaryChatSessionId(summary) ?? undefined}
+              employeeId={readTrimmedString(taskRecord.__remoteEmployeeId) ?? summary.employeeId}
+              deviceId={readTrimmedString(getSummaryContext(summary)?.deviceId)}
+              onClose={onClose}
+            />
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-neutral-50 px-3 py-4 sm:px-6 sm:py-5">
             <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
@@ -2053,32 +2072,6 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     />
                   </label>
                   <label className="block">
-                    <NewTaskFieldLabel>Project</NewTaskFieldLabel>
-                    <select
-                      value={draft.parentTaskId}
-                      onChange={event =>
-                        setDraft(current =>
-                          current ? { ...current, parentTaskId: event.target.value } : current
-                        )
-                      }
-                      className={NEW_TASK_INPUT_CLASS}
-                      disabled={isBusy}
-                    >
-                      <option value="">No project</option>
-                      {draft.parentTaskId &&
-                      !projects.some(project => project.id === draft.parentTaskId) ? (
-                        <option value={draft.parentTaskId}>
-                          Existing project ({draft.parentTaskId})
-                        </option>
-                      ) : null}
-                      {projects.map(project => (
-                        <option key={project.id} value={project.id}>
-                          {project.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block">
                     <NewTaskFieldLabel>Blocked by</NewTaskFieldLabel>
                     <input
                       value={draft.blockedByTaskIdsText}
@@ -2157,6 +2150,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );
@@ -2307,10 +2301,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       (filterScopeKey ? state.filtersByScope[filterScopeKey] : undefined) ?? DEFAULT_TASK_FILTER
   );
   const setCycleFilter = useTasksSurfaceStore(state => state.setCycleFilter);
-  const selectedProjectId = cycleFilter.projectId ?? 'all';
   const selectedTeamId = cycleFilter.teamId ?? 'all';
   const setSelectedTeamId = (teamId: string) => setCycleFilter(filterScopeKey, { teamId });
-  const setSelectedProjectId = (projectId: string) => setCycleFilter(filterScopeKey, { projectId });
   const creatorScope = cycleFilter.creatorScope ?? 'mine';
   const setCreatorScope = (creatorScope: 'mine' | 'all') =>
     setCycleFilter(filterScopeKey, { creatorScope });
@@ -2360,7 +2352,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       }
     : undefined;
   const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.mutationsReady);
-  const openProjectChatMutation = useOpenProjectChat(taskMutationScope, employeeDirectory.mutationsReady);
   const updateTaskMutation = useUpdateTask(taskMutationScope, employeeDirectory.mutationsReady);
   const cancelTaskMutation = useCancelTask(taskMutationScope, employeeDirectory.mutationsReady);
   const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.mutationsReady);
@@ -2586,72 +2577,17 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     cycleStartDate: queryCycle,
     cycleStartDates: !selectedCycles.includes('all') && selectedWeeks.length > 1 ? selectedCycles : undefined,
     category: selectedTaskTag !== 'all' ? selectedTaskTag : undefined,
-    projectId: selectedProjectId !== 'all' ? selectedProjectId : undefined,
     search: taskQuerySearch,
     includeCycleless: Boolean(queryCycle && queryCycle !== 'backlog' && selectedCycles.includes('backlog')),
     kind: 'task',
     dateField: 'activity',
   });
-  const projectScopes = React.useMemo(() => {
-    if (!isRemoteScopedPage || !taskDeviceId || !taskEmployeeId) {
-      return taskEmployeeScopes;
-    }
-    return [
-      {
-        deviceId: taskDeviceId,
-        employeeId: taskEmployeeId,
-      },
-      ...(taskEmployeeScopes ?? []),
-    ];
-  }, [isRemoteScopedPage, employeeScopeId, taskEmployeeId, taskDeviceId, taskEmployeeScopes]);
-  const projectsQuery = useTasks({
-    enabled: shouldLoadTasks,
-    live: true,
-    employeeId: isRemoteScopedPage ? taskEmployeeId : null,
+  const parentTasksQuery = useTasks({
+    enabled: shouldLoadTasks && newTaskDialogOpen,
+    employeeId: taskEmployeeId,
     deviceId: taskDeviceId,
-    scopes: projectScopes,
-    kind: 'project',
+    kind: 'task',
   });
-  const allProjects = React.useMemo(() => {
-    const unique = new Map<string, UITask>();
-    for (const task of projectsQuery.data ?? []) {
-      if (task.kind === 'project' && !unique.has(task.id)) unique.set(task.id, task);
-    }
-    return [...unique.values()].sort((first, second) => first.name.localeCompare(second.name));
-  }, [projectsQuery.data]);
-  const projects = allProjects;
-  React.useEffect(() => {
-    if (
-      selectedProjectId !== 'all' &&
-      selectedProjectId !== 'unassigned' &&
-      !projectsQuery.isLoading &&
-      !projectsQuery.error &&
-      !projects.some(project => project.id === selectedProjectId)
-    )
-      setSelectedProjectId('all');
-  }, [
-    projects,
-    projectsQuery.isLoading,
-    projectsQuery.error,
-    selectedProjectId,
-    filterScopeKey,
-    setCycleFilter,
-  ]);
-  const projectLabels = React.useMemo(
-    () =>
-      new Map<string, { name: string; color: string }>(
-        projects.map(project => [
-          project.id,
-          {
-            name: project.name,
-            color: /^#[0-9A-Fa-f]{6}$/.test(project.projectColor ?? '')
-              ? project.projectColor!
-              : '#6366f1',
-          },
-        ])
-      ),
-    [projects]
-  );
   const assigneeNames = React.useMemo(
     () =>
       new Map(
@@ -2722,7 +2658,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       return [];
     }
     return (tasksQuery.data ?? [])
-      .filter(task => task.kind !== 'project')
       .map(task =>
         taskToSummary(task, {
           fallbackEmployeeId: taskEmployeeId,
@@ -2760,20 +2695,20 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const canonicalTasksById = React.useMemo(
     () =>
       new Map(
-        [...(projectsQuery.data ?? []), ...(tasksQuery.data ?? [])].map(task => [task.id, task])
+        (tasksQuery.data ?? []).map(task => [task.id, task])
       ),
-    [projectsQuery.data, tasksQuery.data]
+    [tasksQuery.data]
   );
   const parentTaskLabels = React.useMemo(() => {
-    const labels = new Map<string, { name: string; color?: string }>(projectLabels);
+    const labels = new Map<string, { name: string; color?: string }>();
     for (const task of canonicalTasksById.values()) {
       labels.set(task.id, {
         name: task.name,
-        color: projectLabels.get(task.id)?.color,
+        color: task.projectColor,
       });
     }
     return labels;
-  }, [canonicalTasksById, projectLabels, employeeScopeId]);
+  }, [canonicalTasksById]);
   const visibleTaskSummaries = combinedTaskSummaries;
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
@@ -3017,7 +2952,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   status: draft.status,
                   completionArtifacts,
                   categories,
-                  parentTaskId: draft.parentTaskId || null,
                   blockedByTaskIds,
                   ...(typeof taskRecord.complexity === 'string'
                     ? { complexity: draft.complexity }
@@ -3029,9 +2963,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
-        showSuccess(
-          taskRecord.kind === 'project' ? 'Project settings saved.' : 'Task settings saved.'
-        );
+        showSuccess('Task settings saved.');
       } catch (error) {
         showError(error instanceof Error ? error.message : 'Failed to save task settings.');
       } finally {
@@ -3104,6 +3036,27 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       taskSettingsSummary,
       updateTaskMutation,
     ]
+  );
+  const handleMoveTask = React.useCallback(
+    async (summary: P1ChatConversationSummary, source: TaskStatusBucket, destination: TaskStatusBucket) => {
+      const taskId = getSummaryTaskId(summary);
+      if (!taskId || source === destination) return;
+      const taskRecord = getTaskSettingsRecord(summary);
+      const deviceId = readTrimmedString(getSummaryContext(summary)?.deviceId);
+      const employeeId = readTrimmedString(taskRecord.__remoteEmployeeId) ?? summary.employeeId;
+      await updateTaskMutation.mutateAsync({
+        taskId,
+        updates: { status: destination },
+        ...(deviceId ? { deviceId } : {}),
+        ...(employeeId ? { employeeId } : {}),
+      });
+      if (taskStatusScope !== 'all' &&
+        (destination === 'completed') !== (taskStatusScope === 'completed')) {
+        setCycleFilter(filterScopeKey, { status: 'all' });
+      }
+      await handleTasksChanged();
+    },
+    [filterScopeKey, handleTasksChanged, setCycleFilter, taskStatusScope, updateTaskMutation]
   );
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
@@ -3252,13 +3205,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return deviceId ? teamByTaskDevice.get(deviceId) ?? null : null;
   }, [teamByTaskDevice, taskDeviceId]);
   const filteredTaskSummaries = React.useMemo(() => {
-    const source =
-      selectedProjectId === 'all'
-        ? visibleTaskSummaries
-        : visibleTaskSummaries.filter(summary => {
-            return groupTasksByProject([summary], projects, true)[0]?.id === selectedProjectId;
-          });
-    return source.filter(
+    return visibleTaskSummaries.filter(
       summary =>
         (selectedTeamId === 'all' || taskTeamId(summary) === selectedTeamId) &&
         (isMobileNativeRuntimeView() || creatorScope === 'all' ||
@@ -3273,11 +3220,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     );
   }, [
     currentCycleStartDate,
-    projects,
     cycleFilter,
     creatorScope,
     currentUserEmail,
-    selectedProjectId,
     selectedTeamId,
     taskTeamId,
     selectedTaskTag,
@@ -3294,6 +3239,19 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, tasksView]);
+  const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError } = tasksQuery;
+  const [taskLookAheadCount, setTaskLookAheadCount] = React.useState(0);
+  const shouldLookAheadForTasks =
+    statusFilteredTaskSummaries.length === 0 &&
+    hasNextPage &&
+    !nextPageError &&
+    taskLookAheadCount < 3;
+  React.useEffect(() => {
+    if (currentView === 'tasks' && shouldLookAheadForTasks && !isFetching && !isFetchingNextPage) {
+      setTaskLookAheadCount(count => count + 1);
+      void fetchNextPage();
+    }
+  }, [currentView, fetchNextPage, isFetching, isFetchingNextPage, shouldLookAheadForTasks]);
   const timelineCycleStartDate =
     selectedCycleStartDate !== 'all' &&
     selectedCycleStartDate !== 'current' &&
@@ -3475,7 +3433,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 title="Filter tasks"
                 aria-expanded={taskFiltersOpen}
                 aria-controls="task-filters"
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedTeamId !== 'all' || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedTeamId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -3542,38 +3500,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                     ))}
                   </select>
                 </label>
-                <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
-                  Projects
-                  <select
-                    aria-label="Filter tasks by Project"
-                    value={selectedProjectId}
-                    disabled={
-                      projectsQuery.isLoading ||
-                      Boolean(projectsQuery.error && projects.length === 0)
-                    }
-                    onChange={event => setSelectedProjectId(event.target.value)}
-                    className="h-9 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-                  >
-                    <option value="all">All</option>
-                    <option value="unassigned">No project</option>
-                    {projects.map(project => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
                 <TaskSprintFilter
                   filter={cycleFilter}
                   currentCycleStartDate={currentCycleStartDate}
                   availableCycleStartDates={availableCycleStartDates}
                   onChange={update => setCycleFilter(filterScopeKey, update)}
                 />
-                {projectsQuery.isLoading ? (
-                  <span role="status" className="text-xs text-neutral-500">
-                    Loading Projects…
-                  </span>
-                ) : null}
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
                   Tag
                   <select
@@ -3593,7 +3525,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedProjectId('all');
                     setSelectedTeamId('all');
                     setSelectedTaskTag('all');
                     setCycleFilter(filterScopeKey, {
@@ -3606,65 +3537,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 >
                   Clear filters
                 </button>
-                {projectsQuery.errors.some(({ scope, error }) =>
-                  !scope?.deviceId || (!connectionWarnings.has(scope.deviceId) && !isEmployeeConnectionError(error))
-                ) ? (
-                  <span role="alert" className="flex items-center gap-2 text-xs text-red-700">
-                    Projects could not be loaded.
-                    <button
-                      type="button"
-                      className="underline"
-                      onClick={() => void projectsQuery.refetch()}
-                    >
-                      Retry
-                    </button>
-                  </span>
-                ) : null}
-                {projects
-                  .filter(project => project.id === selectedProjectId)
-                  .map(project => (
-                    <ProjectColorPicker
-                      key={project.id}
-                      projectId={project.id}
-                      projectName={project.name}
-                      color={project.projectColor}
-                      disabled={!employeeDirectory.mutationsReady || updateTaskMutation.isPending}
-                      onSave={(projectId, projectColor) =>
-                        updateTaskMutation.mutateAsync({
-                          taskId: projectId,
-                          updates: { projectColor },
-                        })
-                      }
-                    />
-                  ))}
-                {projects.some(project => project.id === selectedProjectId) ? (
-                  <button
-                    type="button"
-                    disabled={openProjectChatMutation.isPending}
-                    onClick={() => {
-                      const project = projects.find(entry => entry.id === selectedProjectId);
-                      if (!project) return;
-                      void openProjectChatMutation
-                        .mutateAsync(project.id)
-                        .then(readyProject => {
-                          handleTaskClick(
-                            taskToSummary(readyProject, {
-                              fallbackEmployeeId: taskEmployeeId,
-                              fallbackAgentName: tasksAgentName,
-                            })
-                          );
-                        })
-                        .catch(error =>
-                          showError(
-                            error instanceof Error ? error.message : 'Project chat unavailable'
-                          )
-                        );
-                    }}
-                    className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold"
-                  >
-                    Open Project chat
-                  </button>
-                ) : null}
               </div>
               <nav
                 aria-label="Task views"
@@ -3695,7 +3567,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {!tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
               <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
-                No tasks on this page match the selected filters.
+                {shouldLookAheadForTasks ? 'Looking for matching tasks…' : 'No tasks on this page match the selected filters.'}
               </p>
             ) : tasksView === 'board' ? (
               <div className="h-full overflow-y-auto" aria-label="Task board">
@@ -3707,6 +3579,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   onTaskClick={handleTaskClick}
                   onTaskSettings={handleOpenTaskSettings}
                   onRunTask={handleRunTask}
+                  onMoveTask={employeeDirectory.mutationsReady && (!isRemoteScopedPage || taskDeviceId) ? handleMoveTask : undefined}
                   runningTaskId={runningTaskId}
                   summaries={statusFilteredTaskSummaries}
                   dependencySummaries={combinedTaskSummaries}
@@ -3714,7 +3587,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   visibleColumnIds={visibleTaskColumnIds}
                   loading={tasksLoading}
                   compactCards
-                  projectLabels={projectLabels}
                   assigneeNames={assigneeNames}
                   onOpenParentTask={handleOpenParentTask}
                   parentTaskLabels={parentTaskLabels}
@@ -3725,9 +3597,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               </div>
             ) : tasksView === 'list' ? (
               <div className="h-full overflow-y-auto" aria-label="Task list">
-                <TaskGroupedListPanel
-                  projects={projects}
-                  organizeByProjects={false}
+                <TaskListPanel
                   focusedTaskId={focusedTaskId}
                   onTaskClick={handleTaskClick}
                   onTaskSettings={handleOpenTaskSettings}
@@ -3736,7 +3606,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   summaries={statusFilteredTaskSummaries}
                   issuePrefix={taskIssuePrefix}
                   issueKeyBySummaryId={issueKeyBySummaryId}
-                  projectLabels={projectLabels}
                   assigneeNames={assigneeNames}
                   onOpenParentTask={handleOpenParentTask}
                   parentTaskLabels={parentTaskLabels}
@@ -3747,8 +3616,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             ) : (
               <TaskTimelinePanel
                 summaries={statusFilteredTaskSummaries}
-                projects={projects}
-                organizeByProjects={false}
                 cycleStartDate={timelineCycleStartDate}
                 days={timelineDays}
                 loading={tasksLoading}
@@ -3775,7 +3642,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       </div>
       <NewTaskDialog
         open={newTaskDialogOpen}
-        projects={projects}
+        parentTasks={parentTasksQuery.data ?? []}
         creating={creatingTask}
         agentName={tasksAgentName}
         employeeName={taskEmployeeName || 'this employee'}
@@ -3788,7 +3655,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       />
       <TaskSettingsDialog
         summary={taskSettingsSummary}
-        projects={projects}
         issueKey={
           taskSettingsSummary
             ? (issueKeyBySummaryId.get(taskSettingsSummary.id) ?? taskSettingsSummary.id)

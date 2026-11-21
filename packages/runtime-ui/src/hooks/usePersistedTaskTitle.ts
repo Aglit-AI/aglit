@@ -107,7 +107,7 @@ const usePersistedTaskPresentationQuery = ({
   const isVisible = useDocumentVisibility();
   const queryClient = useQueryClient();
   const queryKey = [
-    'tasks', 'display-title', lookupId, normalizedDeviceId, normalizedEmployeeId, identity.key,
+    'tasks', 'display-title', lookupId, normalizedDeviceId, normalizedEmployeeId, identity.key, normalizedSessionId,
   ];
   const canRead = enabled && Boolean(lookupId) && identity.ready;
   useEffect(() => {
@@ -136,6 +136,7 @@ const usePersistedTaskPresentationQuery = ({
           x_aglit_ai_risk_score: 10,
           ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
           ...(normalizedDeviceId ? { deviceId: normalizedDeviceId } : {}),
+          ...(normalizedSessionId ? { sessionId: normalizedSessionId } : {}),
         });
         if (!result.success && isMissingTaskPresentation(result.error)) {
           return readPersistedTaskPresentationMetadata(undefined);

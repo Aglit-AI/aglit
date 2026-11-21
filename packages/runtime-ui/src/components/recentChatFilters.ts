@@ -1,7 +1,6 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { matchesTaskCycle } from './tasks/taskCycleFilter';
 import { isTaskCycleSelection, type TaskFilterPreference } from '../stores/taskFilterPreference';
-import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import {
   requesterEmailFromSession,
   normalizeParticipantEmails,
@@ -15,7 +14,6 @@ export type RecentChatFilters = TaskFilterPreference & {
   employee: 'all' | 'selected';
   participants: 'me' | 'anyone';
   status: 'all' | 'active' | 'completed';
-  projectId: string;
   tag: string;
   after: string;
   before: string;
@@ -24,7 +22,6 @@ export const DEFAULT_RECENT_CHAT_FILTERS: RecentChatFilters = {
   employee: 'all',
   participants: 'anyone',
   status: 'all',
-  projectId: 'all',
   tag: 'all',
   cycleStartDate: 'all',
   includeCycleless: true,
@@ -32,8 +29,6 @@ export const DEFAULT_RECENT_CHAT_FILTERS: RecentChatFilters = {
   before: '',
 };
 export type RecentChatTaskMetadata = {
-  projectId?: string;
-  projectName?: string;
   tags?: string[];
   cycleStartDate?: string;
   workedCycleStartDates?: string[];
@@ -84,16 +79,7 @@ export function matchesRecentChatScope(
 
 export function recentChatTaskMetadata(task: unknown): RecentChatTaskMetadata {
   const value = record(task);
-  const project = record(value.projectReference);
   return {
-    ...(value.kind === 'project'
-      ? { projectId: string(value.id), projectName: string(value.name) }
-      : project.status === 'project'
-        ? {
-            projectId: string(project.projectId),
-            projectName: string(project.projectName),
-          }
-        : {}),
     tags: Array.isArray(value.categories)
       ? value.categories.filter((tag): tag is string => typeof tag === 'string')
       : [],
@@ -113,15 +99,6 @@ export function matchesRecentChatFilters(
   visibleActivityMs?: number
 ): boolean {
   if (filters.status !== 'all' && active !== (filters.status === 'active')) return false;
-  if (filters.projectId === 'unassigned' && !metadata && resolveSessionTaskId(summary))
-    return false;
-  if (
-    filters.projectId !== 'all' &&
-    (filters.projectId === 'unassigned'
-      ? Boolean(metadata?.projectId)
-      : metadata?.projectId !== filters.projectId)
-  )
-    return false;
   if (filters.tag !== 'all' && !metadata?.tags?.includes(filters.tag)) return false;
   // A planning sprint is only meaningful for a task-backed chat. Never infer it from activity.
   if (
@@ -161,7 +138,6 @@ export function readRecentChatFilters(scope: string | null): RecentChatFilters {
       employee: value.employee === 'selected' ? 'selected' : 'all',
       participants: value.participants === 'me' ? 'me' : 'anyone',
       status: value.status === 'active' || value.status === 'completed' ? value.status : 'all',
-      projectId: string(value.projectId) || 'all',
       tag: string(value.tag) || 'all',
       cycleStartDate: isTaskCycleSelection(value.cycleStartDate) ? value.cycleStartDate : 'all',
       includeCycleless: typeof value.includeCycleless === 'boolean' ? value.includeCycleless : true,

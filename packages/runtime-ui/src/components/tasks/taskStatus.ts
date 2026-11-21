@@ -184,11 +184,13 @@ const isAwaitingUserInput = (summary: P1ChatConversationSummary): boolean =>
   (summary.pausedAction?.type === 'manual' && summary.pausedAction.status === 'pending');
 
 export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): string => {
+  const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
-  if (task?.status === 'completed' || hasCompletedTodos(summary)) return 'Completed';
+  const taskStatus = normalizeText(task?.status ?? context?.status);
+  if (taskStatus === 'completed' || hasCompletedTodos(summary)) return 'Completed';
   if (isAwaitingUserInput(summary)) return 'Needs input';
   if (summary.hasPendingApproval) return 'Approval needed';
-  if (task?.status === 'paused') return 'Paused';
+  if (taskStatus === 'paused') return 'Paused';
   const execution = getTaskExecution(summary);
   if (execution?.state === 'paused') {
     return execution.reason === 'reply' ? 'Needs input' : execution.reason === 'approval' ? 'Approval needed' : 'Paused';
@@ -196,8 +198,16 @@ export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): strin
   if (execution?.isActive && ['starting', 'running'].includes(execution.state)) {
     return 'In Progress';
   }
-  if (execution?.state === 'waiting' || task?.latestRunStatus === 'pending') return 'Queued';
-  if (task?.latestRunStatus === 'running') return 'Execution unavailable';
+  if (execution?.state === 'waiting') return 'Queued';
+  const runStatus = normalizeText(task?.latestRunStatus ?? context?.latestRunStatus);
+  const executionState = normalizeText(execution?.state);
+  if (executionState === 'failed' || runStatus === 'failed') return 'Run failed';
+  if (['cancelled', 'canceled'].includes(executionState) || ['cancelled', 'canceled'].includes(runStatus)) {
+    return 'Run cancelled';
+  }
+  if (COMPLETED_STATUSES.has(executionState) || COMPLETED_STATUSES.has(runStatus)) return 'Run finished';
+  if (runStatus === 'pending') return 'Queued';
+  if (runStatus === 'running') return 'Execution unavailable';
   return 'Not Started';
 };
 
@@ -566,6 +576,9 @@ export const getTaskStatusBucket = (
       value.frequency !== 'once';
   })) {
     return 'draft';
+  }
+  if (taskStatus === 'active' || taskStatus === 'draft') {
+    return taskStatus;
   }
   if (hasUnresolvedTodos(summary, options?.conversationContext)) {
     return isTaskDefinition ? (hasUnfinishedTaskRun(summary) ? 'active' : 'draft') : 'active';

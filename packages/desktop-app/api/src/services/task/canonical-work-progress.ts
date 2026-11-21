@@ -14,6 +14,17 @@ const MAX_TODO_BYTES = 256 * 1024;
 const MAX_SCOPE_ITEMS = 1000;
 const EXCLUDED = new Set(['cancelled', 'duplicate', 'wont_do', 'not_reproducible', 'other']);
 type Todo = { id?: string; type?: string; status?: string; updatedAt?: string };
+function summarizeBoardTodos(items: readonly Todo[]) {
+  const summary = { total: 0, completed: 0, cancelled: 0, latestTodoUpdate: 0 };
+  for (const item of items) {
+    if (item.type && item.type !== 'todo') continue;
+    summary.total += 1;
+    if (item.status === 'completed') summary.completed += 1;
+    if (item.status === 'cancelled') summary.cancelled += 1;
+    summary.latestTodoUpdate = Math.max(summary.latestTodoUpdate, Date.parse(item.updatedAt ?? '') || 0);
+  }
+  return summary;
+}
 export type OriginalProgressScope = components['schemas']['CanonicalProgressScope'];
 export type DeliveryAcceptance = components['schemas']['CanonicalDeliveryReview'];
 const key = (task: Task) => JSON.stringify([task.id]);
@@ -78,9 +89,14 @@ export const measure = (
   scopeRevision,
 });
 
-export const unavailableProgress = (task: Task, asOf: string, reason: string): WorkProgress => ({
+export const unavailableProgress = (
+  task: Task,
+  asOf: string,
+  reason: string,
+  basis: ProgressMeasure['basis'] = task.kind === 'project' ? 'accepted_canonical_deliverables' : 'current_todos'
+): WorkProgress => ({
   ...measure(
-    task.kind === 'project' ? 'accepted_canonical_deliverables' : 'current_todos',
+    basis,
     asOf,
     null,
     null,
@@ -157,7 +173,7 @@ export function projectAcceptedDeliverables(
   asOf: string
 ): WorkProgress {
   if (!validScope(project, scope) || scope.basis !== 'accepted_canonical_deliverables') {
-    return unavailableProgress(project, asOf, 'original_delivery_scope_unavailable');
+    return unavailableProgress(project, asOf, 'original_delivery_scope_unavailable', 'accepted_canonical_deliverables');
   }
   const ids = new Set(scope.itemIds);
   const canonical = new Map<string, Task>();
@@ -308,7 +324,7 @@ export async function recordProjectProgress(
   now = new Date().toISOString()
 ): Promise<void> {
   if (
-    project.kind !== 'project' ||
+    project.kind === 'chat' ||
     project.delegatedExecution?.role === 'employee' ||
     !authenticatedManagerEmployeeId ||
     getTaskDefinitionEmployeeId(project) !== authenticatedManagerEmployeeId
@@ -349,7 +365,7 @@ export async function recordProjectProgress(
           !child ||
           child.id !== id ||
           child.parentTaskId !== project.id ||
-          child.kind === 'project' ||
+          child.kind === 'chat' ||
           child.delegatedExecution?.role === 'employee'
         )
           throw new Error('Deliverable is not canonical in this authorized project');
@@ -473,7 +489,8 @@ export async function attachCanonicalProgress(
   resolveSession: (sessionId: string, employeeId: string) => string,
   getScopedTask: (taskId: string) => Promise<Task | null>,
   asOf = new Date().toISOString(),
-  evidenceRun?: { id: string; chatSessionId?: string }
+  evidenceRun?: { id: string; chatSessionId?: string },
+  boardTodoTaskIds?: ReadonlySet<string>
 ): Promise<Task[]> {
   if (tasks.length > 100) throw new Error('Canonical progress pages are limited to 100 tasks');
   const result: Task[] = [];
@@ -481,14 +498,14 @@ export async function attachCanonicalProgress(
   const read = progressLedger(storage);
   for (const task of tasks) {
     let acceptanceEvidence: AcceptanceEvidence | undefined;
-    let progress = unavailableProgress(
-      task,
-      asOf,
-      task.kind === 'project'
-        ? 'original_delivery_scope_unavailable'
-        : 'todo_list_unavailable'
-    );
-    if (task.kind !== 'project' && task.delegatedExecution?.role === 'manager') {
+    let todoSummary: ReturnType<typeof summarizeBoardTodos> | undefined;
+    const scope = task.delegatedExecution?.role === 'manager'
+      ? null
+      : await read<OriginalProgressScope>([task.id]);
+    let progress = scope
+      ? unavailableProgress(task, asOf, 'original_delivery_scope_unavailable', 'accepted_canonical_deliverables')
+      : unavailableProgress(task, asOf, 'todo_list_unavailable');
+    if (task.delegatedExecution?.role === 'manager') {
       const received = await storage.get<AcceptanceEvidence>(DATABASE, receivedEvidenceKey(task.id));
       if (received) {
         try {
@@ -499,11 +516,10 @@ export async function attachCanonicalProgress(
           progress = unavailableProgress(task, asOf, 'delegated_acceptance_evidence_unavailable');
         }
       }
-    } else if (task.kind === 'project') {
-      const scope = await read<OriginalProgressScope>([task.id]);
+    } else if (scope) {
       if (validScope(task, scope) && scope.basis === 'accepted_canonical_deliverables') {
         if (new Set(scope.itemIds).size > remainingDeliverableReads) {
-          progress = unavailableProgress(task, asOf, 'delivery_scope_exceeds_read_bound');
+          progress = unavailableProgress(task, asOf, 'delivery_scope_exceeds_read_bound', 'accepted_canonical_deliverables');
         } else {
           remainingDeliverableReads -= new Set(scope.itemIds).size;
           const children: Task[] = [];
@@ -522,6 +538,7 @@ export async function attachCanonicalProgress(
       const employeeId = getTaskDefinitionEmployeeId(task);
       if (sessionId && employeeId) {
         const file = await readTodoFile(resolveSession(sessionId, employeeId));
+        if (file && boardTodoTaskIds?.has(task.id)) todoSummary = summarizeBoardTodos(file.items);
         progress = file
           ? projectCurrentTodos(task, file.items, asOf)
           : unavailableProgress(task, asOf, 'todo_list_unavailable');
@@ -560,6 +577,7 @@ export async function attachCanonicalProgress(
     const { acceptanceEvidence: ignored, ...definition } = task;
     void ignored;
     result.push({ ...definition, percentageComplete: progress.percentageComplete, progress,
+      ...(todoSummary ? { todoSummary } : {}),
       ...(acceptanceEvidence ? { acceptanceEvidence } : {}) });
   }
   return result;

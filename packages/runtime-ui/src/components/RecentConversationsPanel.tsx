@@ -2586,13 +2586,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     .filter(entry => matchesRecentChatScope(entry.summary, employeeScope))
     .map(entry => taskFilterMetadata[entry.summary.id])
     .filter((metadata): metadata is RecentChatTaskMetadata => Boolean(metadata));
-  const projectOptions = [
-    ...new Map(
-      scopedTaskMetadata
-        .filter(metadata => metadata.projectId && metadata.projectName)
-        .map(metadata => [metadata.projectId!, metadata.projectName!])
-    ).entries(),
-  ];
   const tagOptions = [
     ...new Set(scopedTaskMetadata.flatMap(metadata => metadata.tags ?? [])),
   ].sort();
@@ -2686,23 +2679,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               <option value="all">All statuses</option>
               <option value="active">Active</option>
               <option value="completed">Completed</option>
-            </select>
-          </label>
-          <label>
-            Project{' '}
-            <select
-              aria-label="Filter chats by Project"
-              value={filters.projectId}
-              onChange={event => updateFilters({ projectId: event.target.value })}
-              className="ml-2 h-9 max-w-full rounded-lg border border-neutral-200 px-2"
-            >
-              <option value="all">All chats</option>
-              <option value="unassigned">No project</option>
-              {projectOptions.map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
             </select>
           </label>
           <label>

@@ -195,11 +195,16 @@ module.exports.installCatalogue = function installCatalogue(database) {
   const fields = ['id', 'name', 'ticketId', 'previousTicketIds', 'status', 'kind',
     'parentTaskId', 'createdAt', 'updatedAt', 'lastRunAt', 'cycleStartDate', 'workedCycleStartDates',
     'attentionReason', 'managedSource', 'importSource', 'isSystemTask', 'systemTaskKey',
-    'chatSessionId', 'chatTarget', 'icon', 'projectColor', 'categories', 'source'];
+    'chatSessionId', 'chatTarget', 'icon', 'projectColor', 'categories', 'source', 'creationOrigin'];
   const projection = ref => `json_patch('{}', json_object(${fields.map(field =>
     field === 'isSystemTask'
       ? `'${field}', json(CASE json_type(${ref}.value, '$.${field}') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE 'null' END)`
       : `'${field}', json_extract(${ref}.value, '$.${field}')`).join(',')},
+    'delegatedExecution', CASE WHEN json_extract(${ref}.value, '$.delegatedExecution.role') = 'manager'
+      THEN json_object('role', 'manager',
+        'managerDeviceId', json_extract(${ref}.value, '$.delegatedExecution.managerDeviceId'),
+        'managerEmployeeId', json_extract(${ref}.value, '$.delegatedExecution.managerEmployeeId'),
+        'originSessionId', json_extract(${ref}.value, '$.delegatedExecution.originSessionId')) END,
     'sequence', json_object('tool', json_object('config', json_object(
       'employeeId', json_extract(${ref}.value, '$.sequence.tool.config.employeeId'),
       'metadata', json_object(
@@ -207,9 +212,16 @@ module.exports.installCatalogue = function installCatalogue(database) {
   const valid = ref => `${ref}.namespace='tasks' AND ${ref}.key LIKE 'task:%'
     AND ${ref}.deleted=0 AND json_valid(${ref}.value)
     AND json_extract(${ref}.value, '$.id')=substr(${ref}.key,6)`;
-  database.exec('SAVEPOINT task_board_catalogue_install_v2');
+  database.exec('SAVEPOINT task_board_catalogue_install_v3');
   try {
     const installed = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_board_catalogue_v2'").get();
+    const hasProvenance = database.prepare(`SELECT COUNT(*) AS count FROM sqlite_master
+      WHERE type='trigger' AND name IN ('task_board_catalogue_insert_v2', 'task_board_catalogue_update_v2')
+        AND instr(sql, '$.creationOrigin') > 0`).get().count === 2;
+    if (!hasProvenance) {
+      database.exec(`DROP TRIGGER IF EXISTS task_board_catalogue_insert_v2;
+        DROP TRIGGER IF EXISTS task_board_catalogue_update_v2;`);
+    }
     database.exec(`CREATE TABLE IF NOT EXISTS task_board_catalogue_v2 (
       key TEXT PRIMARY KEY, value TEXT NOT NULL, description TEXT NOT NULL
     );
@@ -238,11 +250,17 @@ module.exports.installCatalogue = function installCatalogue(database) {
         DROP TRIGGER IF EXISTS task_board_catalogue_update_v1;
         DROP TRIGGER IF EXISTS task_board_catalogue_delete_v1;
         DROP TABLE IF EXISTS task_board_catalogue_v1;`);
+    } else if (!hasProvenance) {
+      database.exec(`INSERT OR REPLACE INTO task_board_catalogue_v2
+        SELECT entry.key, ${projection('entry')}, COALESCE(json_extract(entry.value, '$.description'), '')
+        FROM storage_entries entry WHERE ${valid('entry')}
+          AND (json_type(entry.value, '$.creationOrigin') = 'object'
+            OR json_extract(entry.value, '$.delegatedExecution.role') = 'manager');`);
     }
-    database.exec('RELEASE task_board_catalogue_install_v2');
+    database.exec('RELEASE task_board_catalogue_install_v3');
   } catch (error) {
-    database.exec('ROLLBACK TO task_board_catalogue_install_v2');
-    database.exec('RELEASE task_board_catalogue_install_v2');
+    database.exec('ROLLBACK TO task_board_catalogue_install_v3');
+    database.exec('RELEASE task_board_catalogue_install_v3');
     throw error;
   }
 };
