@@ -575,8 +575,8 @@ AGLIT_SERVER_OPTIONS='{"deviceTransport":"tailscale","tailscaleDomain":"tail1234
 In that example, the runner needs access to the desktops' registered HTTPS
 listeners on the tailnet. For a company VPN with managed device DNS, select the
 `public` transport and set `deviceApiOrigin` to your private HTTPS device hostname
-template. The built-in outbound relay and native APNs adapter require the
-standalone server.
+template. The built-in outbound relay requires the standalone server.
+For native Apple push, the OpenOrange runner starts a local HTTP/2 adapter.
 
 For local evaluation, choose local storage in the wizard and leave `RIVET_ENDPOINT`
 unset. OpenOrange starts a local Rivet Engine in the Aglit state directory.

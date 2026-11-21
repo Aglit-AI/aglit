@@ -12,7 +12,7 @@ const {accountAuthProviders}=require('../../public-api/src/auth/provider-spi.ts'
 const {readPrivate,privateDirectory,createPrivate}=require('./private-files.cjs');
 const {verifyLicense}=require('./license.cjs');
 const {providerSettings,bindProviderSecrets}=require('./provider-settings.cjs');
-const {createApnsFetch}=require('../../public-api/src/server/apns-http2.cjs');
+const {createApnsFetch,startApnsBridge}=require('../../public-api/src/server/apns-http2.cjs');
 const {developmentTailscaleOrigin}=require('../../public-api/src/worker/remote-access/private-device-transport.ts');
 async function main(){
  const {values,positionals}=parseArgs({allowPositionals:true,options:{config:{type:'string'},'state-dir':{type:'string'},'secrets-file':{type:'string'},license:{type:'string'},'probe-auth':{type:'boolean'},help:{type:'boolean'},'api-only':{type:'boolean'},'open-orange':{type:'boolean'}}});
@@ -32,7 +32,7 @@ async function main(){
  const relayEnabled=provider==='relay';
  const openOrange=values['open-orange']===true;
  if(openOrange){
-  if(relayEnabled||source.push?.apns)throw Error('open_orange_requires_direct_device_transport_and_no_apns');
+  if(relayEnabled)throw Error('open_orange_requires_direct_device_transport');
   checkOrangeEngine();
  }
  if(provider==='custom'&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
@@ -94,7 +94,7 @@ async function main(){
    : fs.existsSync(path.join(state,'open-orange'))) throw Error('server_runtime_requires_separate_state');
  const lock=path.join(state,'server.lock'),lockNonce=crypto.randomUUID();
  try{createPrivate(lock,JSON.stringify({pid:process.pid,nonce:lockNonce}));}catch{throw Error('state_in_use_or_recovery_required');}
- let mf,timer,relay,front,orange;
+ let mf,timer,relay,front,orange,apnsBridge;
  const shutdown=new AbortController();
  const requestStop=()=>shutdown.abort();
  const stopped=new Promise(resolve=>shutdown.signal.addEventListener('abort',resolve,{once:true}));
@@ -112,6 +112,11 @@ async function main(){
   const notifications=Object.fromEntries(['AGLIT_APP_ORIGIN','DOMAIN_NAME','ENVIRONMENT','AGLIT_DEVICE_TRANSPORT','AGLIT_DEVICE_TRANSPORT_PROVIDER','AGLIT_TAILSCALE_DOMAIN','AGLIT_DEVICE_API_ORIGIN','AGLIT_DEV_TAILSCALE_ORIGINS','AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY'].filter(k=>bindings[k]!==undefined).map(k=>[k,bindings[k]]));
   const expiry=()=>{const remaining=license.expiresAt*1000-Date.now();if(remaining<=0)requestStop();else timer=setTimeout(expiry,Math.min(30000,remaining));};if(license)expiry();
   if(openOrange){
+   if(source.push?.apns){
+    apnsBridge=await startApnsBridge({sandbox:source.push.apns.sandbox,bundleId:source.push.apns.bundleId});
+    bindings.AGLIT_DEV_APNS_URL=apnsBridge.url;
+    bindings.AGLIT_DEV_APNS_TOKEN=apnsBridge.token;
+   }
    orange=await startOrange({packageDirectory:__dirname,state,manifest,bindings,notifications,port:values['api-only']?source.port:0,signal:shutdown.signal});
    if(!values['api-only'])front=await createHttpFront({directory:__dirname,artifact:assets,origin:source.publicOrigin,port:source.port,upstreamPort:orange.port});
    console.log('Aglit enterprise server with OpenOrange listening on 127.0.0.1:'+source.port+'. Public origin: '+source.publicOrigin);
@@ -138,6 +143,6 @@ async function main(){
   if((await notification.fetch(source.publicOrigin+'/__server_service_probe')).status!==404)throw Error('server_configuration_incomplete');
   console.log('Aglit enterprise server listening on 127.0.0.1:'+source.port+'. Public origin: '+source.publicOrigin);
   await stopped;
- }finally{clearInterval(timer);relay?.close();try{await front?.stop();await orange?.stop();await mf?.dispose();}finally{const owner=JSON.parse(readPrivate(lock));if(owner.pid!==process.pid||owner.nonce!==lockNonce)throw Error('state_lock_owner_changed');fs.unlinkSync(lock);}}
+ }finally{clearInterval(timer);relay?.close();try{await front?.stop();await orange?.stop();await mf?.dispose();}finally{await apnsBridge?.stop();const owner=JSON.parse(readPrivate(lock));if(owner.pid!==process.pid||owner.nonce!==lockNonce)throw Error('state_lock_owner_changed');fs.unlinkSync(lock);}}
 }
-main().then(()=>{if(process.connected)process.disconnect();}).catch(error=>{const allowed=new Set(['invalid_connector_config','invalid_connector_identity','invalid_login_reporting','login_reporting_secret_required','unix_private_storage_required','server_arguments_required','auth_discovery_probe_failed','sensitive_path_in_package_or_checkout','invalid_server_config','invalid_server_origin','valid_enterprise_license_required','invalid_device_ingress','unexpected_or_empty_secret_binding','provider_secret_required','invalid_provider_secret_binding','private_file_required','state_in_use_or_recovery_required','installation_keys_invalid','server_configuration_incomplete','server_ui_missing','server_ui_invalid','invalid_orange_engine','open_orange_requires_direct_device_transport_and_no_apns','server_runtime_requires_separate_state','open_orange_executable_required','open_orange_start_failed']);console.error(allowed.has(error.message)?error.message:'server_start_failed');process.exitCode=1;if(process.connected)process.disconnect();});
+main().then(()=>{if(process.connected)process.disconnect();}).catch(error=>{const allowed=new Set(['invalid_connector_config','invalid_connector_identity','invalid_login_reporting','login_reporting_secret_required','unix_private_storage_required','server_arguments_required','auth_discovery_probe_failed','sensitive_path_in_package_or_checkout','invalid_server_config','invalid_server_origin','valid_enterprise_license_required','invalid_device_ingress','unexpected_or_empty_secret_binding','provider_secret_required','invalid_provider_secret_binding','private_file_required','state_in_use_or_recovery_required','installation_keys_invalid','server_configuration_incomplete','server_ui_missing','server_ui_invalid','invalid_orange_engine','open_orange_requires_direct_device_transport','server_runtime_requires_separate_state','open_orange_executable_required','open_orange_start_failed']);console.error(allowed.has(error.message)?error.message:'server_start_failed');process.exitCode=1;if(process.connected)process.disconnect();});
