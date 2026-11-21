@@ -3,10 +3,12 @@ import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PendingUserMessageService } from './pending-user-message-service';
 import { FollowUpDispatcher } from './follow-up-dispatcher';
-import { readSessionConfig } from './chat-history-service';
+import { ChatHistoryService, readSessionConfig } from './chat-history-service';
+import { queueProviderFollowUp } from '../provider/queue-provider-follow-up';
 import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 import {
   hasProviderInvocationOwnerForSession,
+  emitEventToSession,
   wasSessionUserCancelled,
   readCodexNativeSessionId,
   invokeSession,
@@ -59,4 +61,38 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
 
 export async function reconcilePendingFollowUps(sessionId?: string): Promise<void> {
   if (await isCurrentManagedGenerationProcess()) await getFollowUpDispatcher().reconcile(sessionId);
+}
+
+export async function queueTodoEditFollowUp(options: {
+  employeeId: string;
+  sessionId: string;
+  sessionPath: string;
+  messageId: string;
+  message: string;
+}): Promise<void> {
+  const { employeeId, sessionId, message, messageId } = options;
+  const mailbox = container.resolve(PendingUserMessageService);
+  const timestamp = new Date();
+  await queueProviderFollowUp({
+    ...options,
+    attachments: undefined,
+    metadata: { source: 'queued_user_message', sourceDetail: 'todo_edit' },
+    dispatcher: getFollowUpDispatcher(),
+    dispatchInBackground: true,
+    deliver: content => mailbox.queue(sessionId, content, {
+      source: 'todo_edit', displayMessage: message, idempotencyKey: messageId,
+    }),
+    logMessage: async metadata => {
+      await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
+        content: message, timestamp, metadata,
+      });
+      emitEventToSession(sessionId, {
+        type: 'message_added',
+        message: {
+          id: messageId, clientMessageId: messageId, role: 'user',
+          content: message, timestamp: timestamp.toISOString(), metadata,
+        },
+      }, employeeId);
+    },
+  });
 }
