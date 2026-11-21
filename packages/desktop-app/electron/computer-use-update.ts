@@ -37,7 +37,8 @@ export function createComputerUseUpdateControl(deps: {
     const restartOnUpdate = Boolean(deps.checkpointChats && deps.stopProviders);
     const busy = false;
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
-    return { supported: true, restartOnUpdate, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
+    return { supported: true, restartOnUpdate, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations,
+      activeWebRtcSessions: drain.activeWebRtcSessions, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
         ? { sourceApi: source.read() } : {}),
       // Report the loaded entry, not source-app/package.json: preparation can
@@ -49,9 +50,10 @@ export function createComputerUseUpdateControl(deps: {
   return async (action: string) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
+      const state = await readiness();
       const { checkpointChats, stopProviders } = deps;
       if (!checkpointChats || !stopProviders)
-        return { ...await readiness(), quitting: false, activation: 'next-launch' };
+        return { ...state, quitting: false, activation: 'next-launch' };
       if (!restartScheduled) {
         checkpointChats();
         restartScheduled = true;
@@ -67,7 +69,7 @@ export function createComputerUseUpdateControl(deps: {
           }
         }, 500);
       }
-      return { quitting: true, pid: deps.pid };
+      return { ...state, quitting: true };
     }
     if (action !== 'update-accept') throw Error('Unsupported updater command');
     const current = await deps.status();
