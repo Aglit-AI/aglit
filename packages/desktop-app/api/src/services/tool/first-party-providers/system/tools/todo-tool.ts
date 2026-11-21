@@ -304,8 +304,12 @@ export class TodoTool extends BaseTool {
     const hasMediaProof = Boolean(proofReference || proofToolExecutionId);
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
     const trimmedCancellationReason = cancelledReason?.trim();
-    const manualCompletion = (args as TodoMarkDoneInput & { manualCompletion?: true }).manualCompletion === true;
-    if (manualCompletion && (!manualActorEmail || hasCancellation || cancelledReason !== undefined || explicitProofInput !== undefined || completionSummary !== undefined)) {
+    const manualCompletion = args.manualCompletion === true;
+    if (
+      manualCompletion &&
+      (!manualActorEmail || hasCancellation || cancelledReason !== undefined ||
+        explicitProofInput !== undefined || completionSummary !== undefined)
+    ) {
       return this.createErrorResult('Manual todo completion requires an authenticated user action in the app.', {
         windowId: 'system',
       });
