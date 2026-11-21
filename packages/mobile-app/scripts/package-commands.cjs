@@ -62,6 +62,8 @@ async function run(platform, args, operation, source) {
         // A late group keeps its existing parent-bound watchdog until the group
         // closes or this owner exits; it never becomes eligible for retention.
 
+        if (platform === 'android' && args.includes('--package-production-receipt') && groupClosed && !signal && code === 76)
+          throw Object.assign(Error('Google Play is reviewing an earlier release. Waiting to submit Android production.'), {code: 'PLAY_REVIEW_PENDING'});
         if (code !== 0 || signal) throw Error(`Mobile ${platform} command failed (${code ?? signal ?? 'unknown'})`);
         resolve();
       } catch (error) { reject(error); }
@@ -210,6 +212,20 @@ async function main() {
       unchangedSource();
       operation.finish(true);
     } catch (error) {
+      if (error.code === 'PLAY_REVIEW_PENDING' && action === 'production' && targets.length === 1 && platform === 'android') {
+        operation.finish(false);
+        unchangedSource();
+        const env = process.env, file = env.AGLIT_PIPELINE_RESULT_FILE;
+        if (env.AGLIT_PIPELINE_PENDING_RESULT_VERSION !== '1' || env.AGLIT_PIPELINE_SOURCE_COMMIT !== source ||
+            !/^[a-f0-9-]{36}$/.test(env.AGLIT_PIPELINE_RUN_ID || '') || !file || !path.isAbsolute(file)) throw error;
+        const files = require('../../../scripts/deploy/package-receipt-files.cjs');
+        files.directory(path.dirname(file), true);
+        const bytes = JSON.stringify({version: 1, pending: true, message: error.message}) + '\n';
+        const previous = files.read(file);
+        if (previous) files.replace(file, bytes, previous);
+        else files.exclusive(file, bytes);
+        return;
+      }
       try { operation.finish(false); } catch { console.error(`Preserve mobile package custody: ${operation.evidence}`); }
       throw error;
     }

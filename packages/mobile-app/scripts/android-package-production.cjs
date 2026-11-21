@@ -182,7 +182,10 @@ async function continueProduction(input) {
     return {versionCode:code,reviewState:'submitted'};
   } catch (error) {
     save({state:'attention',reason:error.holdReason || 'unconfirmed'});
-    throw Error('Android production continuation is held; preserve the original edit, checkpoint and AAB. '+(error.holdReason==='console-required'?'Google Play requires Console review submission.':error.holdReason==='existing-review'?'Existing Play review remains unchanged.':['production-state','production-ahead'].includes(error.holdReason)?'Existing Play production state remains unchanged.':'Inspect the unresolved provider outcome before any retry.'));
+    if (error.holdReason === 'existing-review') {
+      throw Object.assign(Error('Google Play is reviewing an earlier release. Waiting to submit Android production.'), {code: 'PLAY_REVIEW_PENDING'});
+    }
+    throw Error('Android production continuation is held; preserve the original edit, checkpoint and AAB. '+(error.holdReason==='console-required'?'Google Play requires Console review submission.':['production-state','production-ahead'].includes(error.holdReason)?'Existing Play production state remains unchanged.':'Inspect the unresolved provider outcome before any retry.'));
   }
 }
 module.exports={continueProduction};
