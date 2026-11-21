@@ -238,7 +238,10 @@ async function readNativePublication(){
    // Older controllers mask transient inventory failures behind this exact
    // acknowledgement. A definitive denial or invalid projection never proceeds.
    const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence';
-   const unavailable=publicationTransportUnavailable(error);
+   // The Desktop updater can temporarily remove this profile's SDK socket.
+   const missingSocket = error?.code === 'ENOENT' &&
+    ['lstat', 'connect'].includes(error.syscall) && error.path === JSON.parse(held.bytes).endpoint;
+   const unavailable=missingSocket || publicationTransportUnavailable(error);
    if(!uncertain&&!unavailable)throw controlRejected(error);
    if(Date.now()+delay>lastReadAt)throw unavailable?Error('transport-unavailable'):controlRejected(error);
    await pause(delay);
