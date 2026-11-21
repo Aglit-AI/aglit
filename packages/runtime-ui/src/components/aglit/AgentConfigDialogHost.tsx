@@ -1,8 +1,8 @@
 import { useAgentConfigStore } from '../../stores/agentConfigStore';
 import { DeferredSettingsDialog } from '../chat/dialog/DeferredSettingsDialog';
 
-const loadAgentMemoryDialog = () => import('../chat/dialog/AgentMemoryDialog')
-  .then(module => ({ default: module.AgentMemoryDialog }));
+const loadEmployeeSettingsDialog = () => import('../chat/dialog/EmployeeSettingsDialog')
+  .then(module => ({ default: module.EmployeeSettingsDialog }));
 
 /** Retained pages share one settings portal; hidden page headers cannot own overlays. */
 export function AgentConfigDialogHost() {
@@ -11,9 +11,10 @@ export function AgentConfigDialogHost() {
   const close = useAgentConfigStore(state => state.close);
   if (!target || !isOpen) return null;
   return <DeferredSettingsDialog key={JSON.stringify([target.employeeId, target.device?.deviceId])}
-    onClose={close} load={loadAgentMemoryDialog} dialogProps={{
+    onClose={close} load={loadEmployeeSettingsDialog} dialogProps={{
       isOpen, onClose: close, employeeId: target.employeeId,
       targetDeviceId: target.device?.deviceId,
+      onDeleteEmployee: target.onDeleteEmployee,
       agentName: target.agentName ?? undefined,
       initialAgentConfig: target.initialAgentConfig ?? null,
       equipmentDevices: target.device ? [target.device] : [],

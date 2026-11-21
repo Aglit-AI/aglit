@@ -41,7 +41,7 @@ import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatAgentSummary } from './types';
 import { AgentSettingsLoadingDialog } from './AgentSettingsLoadingDialog';
 
-const AgentMemoryDialog = lazy(() => import('./AgentMemoryDialog').then(module => ({ default: module.AgentMemoryDialog })));
+const EmployeeSettingsDialog = lazy(() => import('./EmployeeSettingsDialog').then(module => ({ default: module.EmployeeSettingsDialog })));
 const HomeAgentSettingsDialogs = lazy(() => import('../../home/HomeAgentSettingsDialogs').then(module => ({ default: module.HomeAgentSettingsDialogs })));
 
 type DesktopChatHeaderBarProps = {
@@ -815,7 +815,7 @@ export function DesktopChatHeader({
         compactMobilePublicHeader={compactMobilePublicHeader}
       />
 
-      {memoryDialogOpen ? <Suspense fallback={<AgentSettingsLoadingDialog onClose={() => setMemoryDialogOpen(false)} />}><AgentMemoryDialog
+      {memoryDialogOpen ? <Suspense fallback={<AgentSettingsLoadingDialog onClose={() => setMemoryDialogOpen(false)} />}><EmployeeSettingsDialog
         isOpen={memoryDialogOpen}
         onClose={() => setMemoryDialogOpen(false)}
         employeeId={employeeId}

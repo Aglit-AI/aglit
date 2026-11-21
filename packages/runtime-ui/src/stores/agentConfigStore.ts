@@ -7,6 +7,7 @@ interface AgentConfigTarget {
   agentName?: string | null;
   initialAgentConfig?: Record<string, unknown> | null;
   device?: RemoteHeaderDeviceOption | null;
+  onDeleteEmployee?: () => void | Promise<void>;
 }
 
 interface AgentConfigState {
@@ -28,6 +29,7 @@ const normalizeTarget = (target: AgentConfigTarget | null): AgentConfigTarget | 
     employeeId,
     agentName,
     ...(target?.device ? { device: target.device } : {}),
+    ...(target?.onDeleteEmployee ? { onDeleteEmployee: target.onDeleteEmployee } : {}),
     ...(target?.initialAgentConfig &&
     typeof target.initialAgentConfig === 'object' &&
     !Array.isArray(target.initialAgentConfig)

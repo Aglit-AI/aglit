@@ -22,8 +22,9 @@ interface PasswordMetadata {
 }
 
 type PasswordAction = { action: 'reveal'; id: string } |
-  { action: 'update'; id: string; password: string } |
-  { action: 'create_credential'; website: string; username: string; password: string } |
+  { action: 'delete'; id: string } |
+  { action: 'update'; id: string; password?: string; description?: string } |
+  { action: 'create_credential'; website: string; username: string; password: string; description?: string } |
   { action: 'upload_file'; name: string; content: string } |
   { action: 'download_file'; id: string };
 
@@ -33,7 +34,7 @@ async function requestPasswords<T>(target: PasswordSource, signal: AbortSignal, 
   const path = `/agents/${encodeURIComponent(target.employeeId)}/passwords${params.size ? '?' + params : ''}`;
   const method = body ? 'POST' : 'GET';
   const options = {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(target.deviceId && !body ? 60000 : 12000)]),
     remoteTunnelRetryLimit: 0,
     cache: 'no-store' as const,
   };
@@ -98,7 +99,7 @@ async function readTeamDevices(teamId: string, devices: TeamDevice[], canEdit: b
           canDownload: canEdit, fileSize: file.size, source: device.deviceName, target }));
       return {
         rows: [...result.rows.filter(row => row.shared).map(row => ({
-          ...row, canEdit: canEdit && row.canEdit,
+          ...row, canEdit: canEdit && row.canEdit, canDelete: canEdit && row.canDelete,
         })), ...files],
         supportsAdd: result.supportsAdd === true,
       };
@@ -139,16 +140,17 @@ export async function listTeamPasswords(
 export async function listAgentPasswords(target: PasswordSource, signal: AbortSignal) {
   const current = await readSource(target, signal);
   if (!current.teamId) return { rows: current.rows };
+  const sources = current.supportsAdd ? [{ deviceId: current.deviceId, name: 'This employee' }] : [];
   try {
     const { devices } = await loadRemoteDeviceInventory();
     signal.throwIfAborted();
     const peers = devices.filter(device => device.deviceId !== current.deviceId &&
       (device.employeeTeam?.id ?? device.teamId) === current.teamId);
     const shared = await readTeamDevices(current.teamId, peers, true, signal);
-    return { ...shared, rows: [...current.rows, ...shared.rows] };
+    return { ...shared, sources, rows: [...current.rows, ...shared.rows] };
   } catch {
     signal.throwIfAborted();
-    return { rows: current.rows, incomplete: true };
+    return { rows: current.rows, sources, incomplete: true };
   }
 }
 
@@ -160,14 +162,28 @@ export async function revealSettingsPassword(row: SourcedPassword, signal: Abort
   return result.password;
 }
 
-export async function updateSettingsPassword(row: SourcedPassword, password: string, signal: AbortSignal) {
+export async function updateSettingsPassword(row: SourcedPassword, password: string | undefined, signal: AbortSignal, description?: string) {
   const result = await requestPasswords<{ success: true }>(
-    row.target, signal, { action: 'update', id: row.id, password },
+    row.target, signal, { action: 'update', id: row.id, password, description },
   );
   if (result.success !== true) throw Error('Password update unavailable');
 }
 
 export const maxPasswordFileBytes = 64 * 1024;
+
+export async function deleteSettingsPassword(row: SourcedPassword, signal: AbortSignal) {
+  const result = await requestPasswords<{ success: true }>(row.target, signal, { action: 'delete', id: row.id });
+  if (result.success !== true) throw Error('Password deletion unavailable');
+}
+
+export async function saveAgentPassword(target: PasswordSource, sourceDeviceId: string, action: { website: string; username: string; password: string } | File, signal: AbortSignal) {
+  if (action instanceof File) throw Error('Choose a password entry');
+  const current = await readSource(target, signal);
+  if (current.deviceId !== sourceDeviceId) throw Error('Password scope changed');
+  if (!current.teamId || !current.supportsAdd) throw Error('Team administrator required');
+  const result = await requestPasswords<{ success: true }>({ ...target, teamId: current.teamId }, signal, { action: 'create_credential', ...action });
+  if (result.success !== true) throw Error('Save could not be confirmed.');
+}
 
 export async function saveTeamPassword(teamId: string, source: { deviceId: string; name: string },
   action: { website: string; username: string; password: string } | File, signal: AbortSignal) {
