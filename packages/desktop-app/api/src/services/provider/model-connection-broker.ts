@@ -8,7 +8,6 @@ import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
-import { MODEL_REQUEST_MAX_BYTES } from '@aglit-ai/runtime-api/node/providers/model-request-limits';
 
 const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
@@ -112,8 +111,8 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
           data:selected.models.map(model=>({...model,object:'model',owned_by:model.provider}))}));return;
       }
       if (req.method !== 'POST' || pathname !== '/v1/responses' || url.search) { res.writeHead(404);res.end();return; }
-      const chunks: Buffer[]=[];let size=0;
-      for await(const chunk of req.iterator({destroyOnReturn:false})){size+=chunk.length;if(size>MODEL_REQUEST_MAX_BYTES)throw Object.assign(Error('Model request too large'),{code:'MODEL_REQUEST_TOO_LARGE'});chunks.push(chunk)}
+      const chunks: Buffer[] = [];
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) chunks.push(chunk);
       let body;
       try {
         body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -130,7 +129,6 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         const done=()=>{res.off('drain',drain);res.off('close',close)},drain=()=>{done();resolve()},close=()=>{done();reject(Error('Closed'))};res.once('drain',drain);res.once('close',close);
       })}res.end();
     } catch (error) {
-      const requestTooLarge = (error as NodeJS.ErrnoException | null)?.code === 'MODEL_REQUEST_TOO_LARGE';
       const accountBusy = (error as NodeJS.ErrnoException | null)?.code === 'AGLIT_CODEX_REFRESH_BUSY';
       // An expired or missing Aglit account session is not transient. Answering 503
       // made Codex retry ~30 times and then stop silently; 401 ends the turn with a
@@ -145,11 +143,10 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         res.destroy();
       } else {
         const headers: Record<string, string> = { 'content-type': 'application/json' };
-        if (requestTooLarge) { headers.connection = 'close'; req.resume(); }
         if (accountBusy) headers['retry-after'] = '1';
-        res.writeHead(requestTooLarge ? 413 : signInRequired ? 401 : 503, headers);
+        res.writeHead(signInRequired ? 401 : 503, headers);
         res.end(JSON.stringify({
-          error: requestTooLarge ? 'Model request exceeds the 32 MiB limit' : signInRequired ? 'Aglit account session expired. Sign in again to use your model accounts.'
+          error: signInRequired ? 'Aglit account session expired. Sign in again to use your model accounts.'
             : accountBusy ? 'The Codex account is busy. Please retry.' : 'Model connection unavailable',
         }));
       }
