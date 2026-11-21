@@ -552,9 +552,6 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         return require('./computer-use-local-device-registration.cjs').registerLocalDevice({ account, settings, storage, status });
       case 'enable': {
         await account();
-        const config = await settings.getSettings();
-        if (!config.providerSettings?.chatProvider && !selectedAccountServerOrigin())
-          throw new Error('Complete aglit init before enabling Anywhere Access');
         const permissions = await setup.permissions() as { supported?: boolean; screenRecording?: string; accessibility?: string };
         if (permissions.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
           throw new Error('Screen Recording and Accessibility permissions are required');
