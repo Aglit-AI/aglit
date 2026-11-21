@@ -215,7 +215,10 @@ function receiverScript(operation,args){
 }
 function readOnTarget(selected,script){
  const [executable,args]=targetCommand(selected,script);
- return execFileSync(executable,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:1024*1024}).trim();
+ // Aglit SSH authenticates the enrolled owner before starting the remote command.
+ // Give that handshake the same opportunity to finish as a normal command.
+ const timeout=selected.mode==='aglit-ssh'?90000:15000;
+ return execFileSync(executable,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:1024*1024}).trim();
 }
 async function confirmInstallAfterDisconnect(selected,binding,hash,serverRuntime,drainedClient=false,firstCutover=false){
  const script=quote(selected.nodeBinary)+' -e '+quote(receiverScript('installed',[binding.owner,hash]));
