@@ -88,17 +88,24 @@ function runtimeContext(executable) {
     /^[a-f0-9]{40}$/.test(installation.sourceCommit) && /^\d+\.\d+\.\d+$/.test(installation.version));
   return Object.freeze({...context,installation:Object.freeze(installation)});
 }
+// Returns whether this installation's own runtime is already running; any other
+// Desktop process still owns the mini computer and blocks the handoff.
 function assertNoLegacyRuntime(context) {
-  need(readContext().ownerSha256 === context.ownerSha256);
+  const current = readContext();
+  need(current.ownerSha256 === context.ownerSha256);
+  const own = file => file.startsWith(current.root+path.sep);
+  let executables;
   if (process.platform === 'darwin') {
     const rows = execFileSync('/bin/ps',['-axo','comm='],{encoding:'utf8',timeout:10000,maxBuffer:2*1024**2});
-    if (rows.split('\n').some(row=>path.basename(row.trim()) === 'Aglit AI'))
-      throw Error('An existing Desktop still owns this mini computer; close it normally before the CLI handoff');
+    executables = rows.split('\n').map(row=>row.trim()).filter(row=>path.basename(row) === 'Aglit AI');
   } else {
     const output = execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),
-      ['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';[Console]::Write(@(Get-CimInstance Win32_Process -Filter \"Name='Aglit AI.exe'\").Count)"],
-      {encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:1024});
-    if (output !== '0') throw Error('An existing Desktop still owns this mini computer; close it normally before the CLI handoff');
+      ['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';[Console]::Write((@(Get-CimInstance Win32_Process -Filter \"Name='Aglit AI.exe'\")|ForEach-Object{[string]$_.ExecutablePath}) -join \"`n\")"],
+      {encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:256*1024});
+    executables = output.split('\n').map(row=>row.trim()).filter(Boolean);
   }
+  if (executables.some(file=>!own(file)))
+    throw Error('An existing Desktop still owns this mini computer; close it normally before the CLI handoff');
+  return executables.length > 0;
 }
 module.exports = {paths, readContext, runtimeContext, current, assertNoLegacyRuntime};

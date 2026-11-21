@@ -20,6 +20,10 @@ if (miniComputerCliRuntime) {
     AGLIT_USER_DATA_PATH:profile, AGLIT_ELECTRON_USER_DATA_PATH:profile,
     AGLIT_SDK_IPC_DIR:path.join(profile,'ipc'), AGLIT_SDK_IPC_CONFIG_PATH:path.join(profile,'ipc/sdk-ipc.json'),
     AGLIT_API_SDK_IPC_CONFIG_PATH:path.join(profile,'ipc/sdk-ipc.json'),
+  });
+  // The supervisor owns the stable listeners and launches each generation on its
+  // own isolated ports; overwriting them leaves every health probe unanswered.
+  if (process.env.AGLIT_SUPERVISED_GENERATION !== '1') Object.assign(process.env, {
     SERVER_PORT:'49117', REMOTE_ACCESS_SERVER_PORT:'49118', REMOTE_CHAT_PORT:'49119',
     REMOTE_WEBHOOK_PORT:'49120', ELECTRON_BRIDGE_PORT:'49121',
   });
