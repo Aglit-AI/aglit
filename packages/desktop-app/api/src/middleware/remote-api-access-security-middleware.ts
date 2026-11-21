@@ -185,6 +185,10 @@ const BEARER_PREFIX = 'bearer ';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const WORKER_API_KEY_IDENTITY_EMAIL = 'api-key@aglit.ai';
+
+export function isWorkerApiKeyIdentityEmail(email: string): boolean {
+  return email.toLowerCase() === WORKER_API_KEY_IDENTITY_EMAIL;
+}
 const WORKSPACE_AGENT_TIMEOUT_MS = 1_500;
 const INVALID_EMPLOYEE_ID_PREFIXES = ['vm-device:'];
 const VERBOSE_REMOTE_AUTH_LOGS = process.env.AGLIT_REMOTE_AUTH_VERBOSE_LOGS === '1';
@@ -672,10 +676,6 @@ async function getCachedAgentConfig(employeeId: string): Promise<any> {
 /**
  * Clear cached agent config (call when agent is updated)
  */
-export function isWorkerApiKeyIdentityEmail(email: string): boolean {
-  return email.toLowerCase() === WORKER_API_KEY_IDENTITY_EMAIL;
-}
-
 export function clearAgentConfigCache(employeeId: string): void {
   agentConfigCache.delete(employeeId);
 }
