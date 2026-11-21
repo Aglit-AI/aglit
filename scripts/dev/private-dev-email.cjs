@@ -31,7 +31,7 @@ function startPrivateDevEmail() {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       void stop(); reject(Error('Real development email startup timed out'));
-    }, 60000);
+    }, 125000);
     child.once('error', error => {clearTimeout(timeout); reject(error);});
     child.once('exit', () => {
       clearTimeout(timeout);
@@ -84,10 +84,16 @@ export default {async fetch(request, env) {
 }};`;
   const workerFile = path.join(state, 'worker.mjs');
   const configFile = path.join(state, 'wrangler.json');
-  writePrivateFile(workerFile, source);
+  // This transport is fixed for its lifetime. Build the authored sender once so
+  // remote preview does not watch and rebundle the shared development checkout.
+  const {outputFiles} = require('esbuild').buildSync({
+    stdin: {contents: source, resolveDir: root, sourcefile: 'private-dev-email.mjs'},
+    bundle: true, format: 'esm', platform: 'browser', target: 'es2022', write: false,
+  });
+  writePrivateFile(workerFile, outputFiles[0].contents);
   writePrivateFile(configFile, JSON.stringify({
     name: 'aglit-public-api', account_id: '8ccd8a0c0c37fbe50594937c55680004',
-    main: workerFile, compatibility_date: '2024-09-23', compatibility_flags: ['nodejs_compat'],
+    main: workerFile, no_bundle: true, compatibility_date: '2024-09-23', compatibility_flags: ['nodejs_compat'],
     vars: {DEV_EMAIL_TOKEN: token},
     unsafe: {bindings: ['GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON', 'GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL',
       'GOOGLE_GMAIL_SEND_FROM_EMAIL'].map(name => ({name, type: 'inherit'}))},
@@ -110,7 +116,7 @@ export default {async fetch(request, env) {
     fs.unlinkSync(configFile); // The per-session loopback token is no longer useful.
     process.exit(stopping ? 0 : code || 1);
   });
-  const deadline = Date.now() + 55000;
+  const deadline = Date.now() + 120000;
   while (!stopping && Date.now() < deadline) {
     try {
       const response = await fetch('http://127.0.0.1:58892/health', {
