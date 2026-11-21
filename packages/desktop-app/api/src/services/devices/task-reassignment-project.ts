@@ -64,13 +64,8 @@ export async function findSyncedProjectForDirectory(storage: FileStorageManager,
   active.sort((a, b) => b.root.length - a.root.length);
   const match = active[0];
   if (!match || active[1]?.root === match.root) throw Error('Select one enabled synced project for this directory');
-  if (match.record.folder.role === 'follow') {
-    const folders = await sync.engine.list(match.record.scope);
-    const folder = folders.find(folder => folder.id === match.record.folder.id &&
-      folder.account_group_id === match.record.folder.account_group_id && folder.team_id === match.record.folder.team_id);
-    if (!folder?.enabled || !folder.last_synced_at || !folder.revision)
-      throw Error('The selected synced repo is still receiving its first snapshot. Wait for Sync to finish and try again.');
-  }
+  if (match.record.folder.role === 'follow' && !await sync.engine.appliedProjectPath(match.record))
+    throw Error('The selected synced repo has no usable snapshot. Check Sync and try again.');
   return parseReassignmentProject({
     groupId: match.record.folder.account_group_id,
     teamId: match.record.folder.team_id,
@@ -84,12 +79,12 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
   const registry = await sync.account.snapshot();
   if (!registry.groups.some(group => group.id === project.groupId && group.team_id === project.teamId && group.enabled && !group.deleted))
     throw Error('The registered project is not available on the destination');
-  const settings = await sync.list(scope, project.teamId);
-  const matches = settings.folders.filter(folder => folder.account_group_id === project.groupId && folder.team_id === project.teamId);
-  const folder = matches[0];
-  if (settings.account_error || matches.length !== 1 || !folder.enabled || folder.status !== 'current')
-    throw Error('The registered project is not ready on the destination');
-  const root = await realpath(folder.local_path);
+  const matches = identityRecords(await sync.engine.records(), scope).filter(({ folder }) =>
+    folder.account_group_id === project.groupId && folder.team_id === project.teamId);
+  const directory = matches.length === 1 && matches[0].folder.enabled
+    ? await sync.engine.appliedProjectPath(matches[0]) : null;
+  if (!directory) throw Error('The registered project is not ready on the destination');
+  const root = await realpath(directory);
   if (!(await stat(root)).isDirectory()) throw Error('The synced project directory is unavailable');
   let resolved = root;
   if (project.directory) for (const part of project.directory.split('/')) {

@@ -19,6 +19,7 @@ export class FolderSyncCore {
     now?: () => number;
   });
   locations(employeeId: string, folderId: string): { base: string; source: string; state: string; blocks: string; recovery: string; logs: string; config: string; receipt: string };
+  appliedProjectPath(record: FolderSyncRecord): Promise<string | null>;
   records(): Promise<FolderSyncRecord[]>;
   configure(scope: FolderSyncScope, folders: import('@aglit-ai/types').RuntimeApi.FolderSyncFolder[]): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncFolderView[]>;
   list(scope: FolderSyncScope): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncFolderView[]>;
