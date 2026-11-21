@@ -153,6 +153,7 @@ class MobileCodexConnection {
   verifiedProxy = false;
   private proxyBinding: Promise<void> = Promise.resolve();
   private authSource = '';
+  get usesSharedAccount() { return Boolean(this.authSource); }
   private externalAuth?: { accountId: string; read(): Promise<SharedCodexTokens> };
   setExternalAuth(accountId: string, read: () => Promise<SharedCodexTokens>) { this.externalAuth = { accountId, read }; }
   private async refreshExternalAuth(message: RpcMessage) {
@@ -398,18 +399,29 @@ export class MobileCodexAdapter {
     if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
     return models;
   }
-  async connected(timing?: MobileTurnTiming) {
+  async connected(timing?: MobileTurnTiming, fallback?: { model?: string; signal?: AbortSignal }) {
     this.bindSelection();
     if (!this.available) return false;
     const selected = this.selection?.();
     if (selected?.proxyDeviceId) {
-      const model = selected.model;
-      if (!model || !selected.sharedModels) return false;
+      const model = fallback?.model ?? selected.model;
+      if (!model) return false;
       // A saved shared selection must admit its actual account before voice
       // capability is read; a text turn must never be a prerequisite.
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 15000);
-      try { await this.authenticateSharedModel(model, controller.signal); return true; }
+      const generation = connection.generation;
+      try {
+        await this.authenticateSharedModel(model, fallback?.signal ?? controller.signal);
+        return true;
+      } catch (error) {
+        const latest = this.selection?.();
+        if (!fallback || fallback.signal?.aborted || !latest || generation !== connection.generation ||
+            latest.namespace !== selected.namespace || latest.sharedModels !== selected.sharedModels ||
+            latest.proxyDeviceId !== selected.proxyDeviceId || latest.provider !== selected.provider) throw error;
+        // Resolve the current phone account before starting inference. Never replay a turn.
+        connection.bind(selected.namespace, selected.provider);
+      }
       finally { clearTimeout(timer); }
     }
     await connection.open();
@@ -578,7 +590,6 @@ export class MobileCodexAdapter {
     if (this.selection?.().proxyDeviceId) {
       if (forceLogin) throw new Error('Shared model sign-in is managed on its original computer');
       this.bindSelection();
-      if (!await this.connected()) throw new Error('Shared model connection unavailable');
       try { await this.authenticateSharedModel(model, signal); await this.verifyModel(model, signal); } finally { this.clear(); onChallenge(null); }
       return;
     }
@@ -697,12 +708,11 @@ export class MobileCodexAdapter {
     const timing = this.session?.timing ?? startMobileTurnTiming();
     try {
       const output = await withMobileComputerExecution(`${assistant}: computer task`, signal, async execution => {
-        if (!await this.connected(timing)) throw new Error('Connect your provider account in computer settings first.');
-        await this.authenticateSharedModel(model, execution.signal);
+        if (!await this.connected(timing, { model, signal: execution.signal })) throw new Error('Connect your provider account in computer settings first.');
         execution.progress();
         const output = await this.turn(message, model, assistant, execution.signal, true, systemPrompt, timing, execution);
         const selected = this.selection?.();
-        if (selected?.proxyDeviceId) console.info('[MobileSharedModel]', JSON.stringify({ stage: 'turn-complete', model, deviceId: selected.proxyDeviceId }));
+        if (connection.usesSharedAccount && selected?.proxyDeviceId) console.info('[MobileSharedModel]', JSON.stringify({ stage: 'turn-complete', model, deviceId: selected.proxyDeviceId }));
         return output;
       });
       timing.mark('provider_complete');
@@ -753,7 +763,7 @@ export class MobileCodexAdapter {
     this.teamDeviceContext = visible && this.session?.employeeTool
       ? formatTeamDeviceContext(await this.session.employeeTool.promptContext(signal)) : '';
     throwIfMobileAborted(signal);
-    const models = await this.models();
+    const models = await this.models(connection.usesSharedAccount);
     if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
     // Both platforms use the same exact account catalog selection. Provider
     // labels select credentials/models; execution always stays on Codex.

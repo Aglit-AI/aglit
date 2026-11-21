@@ -774,7 +774,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
               headers: { ...current.headers, Origin: url.origin, 'Content-Type': 'application/json',
                 'X-Aglit-Client-Instance': workflow.clientInstanceId,
                 ...(bootstrapNonce ? { 'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': bootstrapNonce } : {}) },
-              ...(body ? { body: JSON.stringify({ ...body, deviceId }) } : {}), signal: AbortSignal.timeout(body ? 10000 : 2000) });
+              ...(body ? { body: JSON.stringify({ ...body, deviceId }) } : {}), signal: AbortSignal.timeout(15000) });
             if (!response.ok) throw Error(`Computer unavailable or approval denied (${response.status})`);
             const payload: unknown = await response.json();
             if (!body) return payload;

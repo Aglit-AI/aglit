@@ -65,7 +65,10 @@ function createTeamEnrollmentClient(adapter) {
       // sending the code itself to the provider. No background polling.
       await each(candidates, async peer => {
         try { const approved = await adapter.approve(proposal, peer.deviceId, code); certificate ??= approved; }
-        catch { /* A different computer's code cannot authenticate this peer. */ }
+        catch (error) {
+          if (entries.length) throw error;
+          // An unqualified code may belong to another notified computer.
+        }
       }, () => Boolean(certificate));
       if (!certificate) throw Error('Code expired or incorrect. Approve sign-in on a trusted device and try its code.');
       const next = { approvals: [certificate], activated: [certificate.issuerDeviceId], requested: progress.requested };
