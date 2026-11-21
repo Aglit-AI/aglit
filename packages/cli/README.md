@@ -450,7 +450,42 @@ pass their original `--source-session UUID` for audit context.
 
 ## Self hosting
 
-### Start a server on this computer
+### One deployment configuration (preview)
+
+A deployment describes the API host pool, its public address and its storage
+owner. It does not initialize a company or change this computer's account server.
+Keep the topology in one file, for example `aglit.deploy.json`:
+
+```json
+{
+  "version": 1,
+  "origin": "https://aglit.example.com",
+  "hosts": ["api-a.tail12345.ts.net", "api-b.tail12345.ts.net"],
+  "storage": "api-a.tail12345.ts.net"
+}
+```
+
+The host list is the desired API capacity. The storage host is explicit so
+reordering the list cannot silently move the database. The deployment layer is
+responsible for deriving OpenOrange client settings, proxy membership and the
+blue-green rollout policy internally; engine tokens, client identifiers and
+security switches are not topology fields.
+Tailscale DNS names identify local-network hosts. HTTPS origins can describe
+existing cloud hosts using the same topology format.
+
+```sh
+aglit server validate --config ./aglit.deploy.json
+aglit server deploy --config ./aglit.deploy.json
+```
+
+**These commands currently validate and preview the topology only.** Their output
+reports `applySupported: false`; `deploy --apply` refuses to change any hosts.
+Automatic trusted-host provisioning, credential management, cloud adapters and
+live blue-green execution are unfinished. OpenOrange portability does not by
+itself provision infrastructure on every cloud. No `server init company` step is
+needed to describe or preview a deployment.
+
+### Existing single-server setup
 
 ```sh
 aglit server init local
@@ -546,6 +581,20 @@ standalone server.
 For local evaluation, choose local storage in the wizard and leave `RIVET_ENDPOINT`
 unset. OpenOrange starts a local Rivet Engine in the Aglit state directory.
 This mode does not need the shared-engine JSON file or its token file.
+
+#### Shared storage across multiple computers
+
+Shared-engine setup currently requires operator provisioning. The CLI does not
+yet create the engine, provision credentials automatically, join additional API
+hosts, or perform a live data migration. The steps below describe that current
+operator flow, not an automatic multi-computer installation.
+
+Security is required. Shared-engine connections must use authenticated HTTPS
+with valid certificates; there is no insecure mode. The CLI refuses an inherited
+`NODE_TLS_REJECT_UNAUTHORIZED=0`, requires owner-only configuration and credential
+files, and keeps engine credentials out of installer commands. Automatic secure
+credential provisioning remains unfinished; do not treat the manual token-file
+step below as the intended finished setup experience.
 
 For multiple API devices sharing one storage device, choose shared storage in
 `aglit server init company`. Each Unix API host needs OpenOrange and the installed,
