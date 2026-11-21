@@ -1556,6 +1556,11 @@ async function main() {
       success('Check status: https://play.google.com/console');
     }
   } catch (err) {
+    if (packageProductionReceipt && err.code === 'PLAY_REVIEW_PENDING') {
+      log(err.message);
+      process.exitCode = 76; // Parent retains upload-attention custody and reports a pending Pipeline step.
+      return;
+    }
     error(`Deployment failed: ${err.message}`);
     process.exit(1);
   }
