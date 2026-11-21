@@ -14,6 +14,15 @@ type SearchMethod =
   | 'clearIndex'
   | 'getStats';
 
+// Indexing a session re-reads its whole timeline to hash the searchable text.
+// A running chat changes on every tool event and frame, so indexing on every
+// change re-read 10-50 MB per busy chat several times a minute (sustained
+// 50-135 MB/s bursts on a busy device). Search can lag a busy chat by a minute;
+// its latest change stays queued, so the final state is always indexed.
+const MIN_REINDEX_INTERVAL_MS = 60_000;
+const INDEX_FLUSH_DELAY_MS = 250;
+const MAX_TRACKED_INDEX_TIMES = 512;
+
 /** File-backed conversation search; all indexing, native SQL and timeline reads run in one worker. */
 export class ConversationSearchService {
   private worker: Worker | null = null;
@@ -28,7 +37,9 @@ export class ConversationSearchService {
   >();
   private readonly searches = new Map<string, Promise<SearchResult[]>>();
   private readonly pendingPaths = new Set<string>();
+  private readonly lastIndexedAt = new Map<string, number>();
   private indexTimer: NodeJS.Timeout | null = null;
+  private indexTimerAt = 0;
   private indexFlush: Promise<void> | null = null;
   private backfill: Promise<IndexStats> | null = null;
   private readonly unsubscribe: () => void;
@@ -90,12 +101,36 @@ export class ConversationSearchService {
     });
   }
 
+  private indexReadyAt(sessionPath: string): number {
+    return (this.lastIndexedAt.get(sessionPath) ?? -Infinity) + MIN_REINDEX_INTERVAL_MS;
+  }
+
   private scheduleIndexFlush(): void {
-    if (this.closed || this.indexTimer || this.indexFlush || this.pendingPaths.size === 0) return;
+    if (this.closed || this.indexFlush || this.pendingPaths.size === 0) return;
+    const nextReadyAt = Math.min(...[...this.pendingPaths].map(path => this.indexReadyAt(path)));
+    const delay = Math.max(INDEX_FLUSH_DELAY_MS, nextReadyAt - Date.now());
+    // A newly changed session must not wait behind another session's cooldown.
+    if (this.indexTimer) {
+      if (this.indexTimerAt <= Date.now() + delay) return;
+      clearTimeout(this.indexTimer);
+    }
+    this.indexTimerAt = Date.now() + delay;
     this.indexTimer = setTimeout(() => {
       this.indexTimer = null;
-      const paths = [...this.pendingPaths].slice(0, 32);
-      for (const sessionPath of paths) this.pendingPaths.delete(sessionPath);
+      const now = Date.now();
+      const paths = [...this.pendingPaths].filter(path => this.indexReadyAt(path) <= now).slice(0, 32);
+      if (paths.length === 0) {
+        this.scheduleIndexFlush();
+        return;
+      }
+      for (const sessionPath of paths) {
+        this.pendingPaths.delete(sessionPath);
+        this.lastIndexedAt.delete(sessionPath);
+        this.lastIndexedAt.set(sessionPath, now);
+      }
+      while (this.lastIndexedAt.size > MAX_TRACKED_INDEX_TIMES) {
+        this.lastIndexedAt.delete(this.lastIndexedAt.keys().next().value!);
+      }
       this.indexFlush = this.request<void>('indexSessionPaths', [paths])
         .catch(error =>
           console.warn('[ConversationSearchService] Incremental indexing failed:', error)
@@ -104,7 +139,7 @@ export class ConversationSearchService {
           this.indexFlush = null;
           this.scheduleIndexFlush();
         });
-    }, 250);
+    }, delay);
     this.indexTimer.unref();
   }
 
@@ -174,6 +209,7 @@ export class ConversationSearchService {
     if (this.indexTimer) clearTimeout(this.indexTimer);
     this.indexTimer = null;
     this.pendingPaths.clear();
+    this.lastIndexedAt.clear();
     this.searches.clear();
     const worker = this.worker;
     if (worker) {
