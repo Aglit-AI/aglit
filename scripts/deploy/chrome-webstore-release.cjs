@@ -22,22 +22,32 @@ function readCredential() {
       crypto.createPrivateKey(key.private_key).asymmetricKeyType !== 'rsa') throw Error('Pinned Chrome release service account required');
   return key;
 }
+// Authentication and item status can be requested again after a transport failure.
+async function retryStoreLookup(send) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await send(); }
+    catch (error) {
+      if (attempt >= 2 || !(error?.message === 'fetch failed' || error?.name === 'TimeoutError')) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+    }
+  }
+}
 async function authenticate(fetcher = fetch, key = readCredential()) {
   const now = Math.floor(Date.now() / 1000);
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const unsigned = encode({alg:'RS256',typ:'JWT'}) + '.' + encode({iss:email,
     scope:'https://www.googleapis.com/auth/chromewebstore',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+900});
   const assertion = unsigned + '.' + crypto.sign('RSA-SHA256', Buffer.from(unsigned), key.private_key).toString('base64url');
-  const response = await fetcher('https://oauth2.googleapis.com/token', {method:'POST',
-    body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}),signal:AbortSignal.timeout(30000)});
+  const response = await retryStoreLookup(() => fetcher('https://oauth2.googleapis.com/token', {method:'POST',
+    body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}),signal:AbortSignal.timeout(30000)}));
   const result = await response.json();
   if (!response.ok || typeof result.access_token !== 'string') throw Error('Chrome service account authentication failed (HTTP '+response.status+')');
   return result.access_token;
 }
 async function verifyCredential(key, fetcher=fetch) {
   const token=await authenticate(fetcher,key);
-  const response=await fetcher('https://chromewebstore.googleapis.com/v2/publishers/'+publisherId+'/items/'+extensionId+':fetchStatus',
-    {headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)});
+  const response=await retryStoreLookup(() => fetcher('https://chromewebstore.googleapis.com/v2/publishers/'+publisherId+'/items/'+extensionId+':fetchStatus',
+    {headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(30000)}));
   if(!response.ok)throw Error('Pinned Store item access unavailable (HTTP '+response.status+')');
   return response.json();
 }
@@ -108,9 +118,10 @@ async function release(file, {fetcher=fetch, token, cache, wait=ms=>new Promise(
   }
   async function request(suffix,body,upload=false) {
     const url=(upload?base.replace('/v2/','/upload/v2/'):base)+suffix;
-    const response=await fetcher(url,{method:body===undefined?'GET':'POST',
+    const send=()=>fetcher(url,{method:body===undefined?'GET':'POST',
       headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':upload?'application/zip':'application/json'})},
       body:body===undefined?undefined:upload?body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});
+    const response=body===undefined ? await retryStoreLookup(send) : await send();
     const result=await response.json();if(!response.ok)throw Error('Chrome Web Store request failed (HTTP '+response.status+', '+(result.error?.status||'unknown')+'); inspect saved state before retry');
     return result;
   }
