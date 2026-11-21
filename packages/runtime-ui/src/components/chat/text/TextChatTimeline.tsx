@@ -773,6 +773,11 @@ export function buildTimelineItems(
   // Track assistant message content for deduplication
   const seenUserMessageIds = new Set<string>();
   const seenAssistantOutputs = new Set<string>();
+  const todoCompletionTimes = new Map<string, number>();
+  for (const todo of options?.todos ?? []) {
+    const timestamp = toTimestampValue(todo.completedAt);
+    if (timestamp !== null) todoCompletionTimes.set(todo.id, timestamp);
+  }
   const completedTodoProofItemsById = new Map(
     (session.toolExecutions ?? []).flatMap(tool => {
       const item = resolveCompletedTodoProofItem(tool);
@@ -859,6 +864,7 @@ export function buildTimelineItems(
   // Process messages
   if (sourceMessages.length > 0) {
     let hasSeenDisplayUserMessage = false;
+    let previousMessageTimestamp = Number.NEGATIVE_INFINITY;
     sourceMessages.forEach(message => {
       if (
         message.role === 'system' &&
@@ -931,7 +937,10 @@ export function buildTimelineItems(
 
       // A completed native turn can end with empty text after a speech/tool reply.
       // Keep streaming placeholders and entries with attachments or tool activity.
+      const isTodoCompletion = displayMessage.role === 'assistant' &&
+        displayMessage.metadata?.source === 'todo_completed';
       if (displayMessage.role === 'assistant' && displayMessage.finalized === true &&
+          !isTodoCompletion &&
           typeof displayMessage.content === 'string' && messageText.length === 0 &&
           !displayMessage.attachments?.length &&
           !((displayMessage as AssistantChainMessage).tools?.length)) {
@@ -983,16 +992,18 @@ export function buildTimelineItems(
         if (seenAssistantOutputs.has(outputKey) && !displayMessage.attachments?.length) return;
         seenAssistantOutputs.add(outputKey);
       }
-      const previousTimestamp = items[items.length - 1]?.timestamp;
       const rawTimestampMs = rawTimestamp.getTime();
-      const previousTimestampMs = previousTimestamp?.getTime() ?? Number.NEGATIVE_INFINITY;
       // Persisted timeline order is canonical. Provider clocks and delayed flushes can move an
       // event timestamp backwards, but that must never reorder a later assistant event ahead of
       // the user event it answers.
-      const timelineTimestamp =
-        Number.isFinite(rawTimestampMs) && rawTimestampMs > previousTimestampMs
+      const todoId = isTodoCompletion ? displayMessage.metadata?.todoId : undefined;
+      const completedAt = typeof todoId === 'string' ? todoCompletionTimes.get(todoId.trim()) : undefined;
+      const timelineTimestamp = isTodoCompletion
+        ? new Date(completedAt ?? (Number.isFinite(rawTimestampMs) ? rawTimestampMs : Date.now()))
+        : Number.isFinite(rawTimestampMs) && rawTimestampMs > previousMessageTimestamp
           ? rawTimestamp
-          : new Date(Number.isFinite(previousTimestampMs) ? previousTimestampMs + 1 : Date.now());
+          : new Date(Number.isFinite(previousMessageTimestamp) ? previousMessageTimestamp + 1 : Date.now());
+      if (!isTodoCompletion) previousMessageTimestamp = timelineTimestamp.getTime();
       items.push({
         type: 'message',
         timestamp: timelineTimestamp,
@@ -1227,7 +1238,7 @@ export function buildTimelineItems(
         if (!proofItem) {
           return;
         }
-        const completionTimestamp = resolveTodoCompletionTimestamp(tool);
+        const completionTimestamp = todoCompletionTimes.get(proofItem.id) ?? resolveTodoCompletionTimestamp(tool);
         if (
           !includeHiddenMessages &&
           (firstUserMessageTimestamp === null || completionTimestamp < firstUserMessageTimestamp)
@@ -1630,7 +1641,12 @@ export function buildTimelineItems(
     return Number.isFinite(ms) ? ms : 0;
   };
 
-  // Sort by timestamp, then preserve insertion order for ties.
+  const resolveTiePriority = (item: TextChatTimelineItem): number => {
+    if (item.type !== 'message' || item.data?.role !== 'assistant') return 0;
+    const metadata = item.data.metadata;
+    return metadata?.source === 'todo_completed' || metadata?.fromTodoCompletedTool === true ? 1 : 2;
+  };
+
   const orderedItems = items
     .map((item, index) => ({ item, index }))
     .sort((a, b) => {
@@ -1638,7 +1654,7 @@ export function buildTimelineItems(
       if (timeDiff !== 0) {
         return timeDiff;
       }
-      return a.index - b.index;
+      return resolveTiePriority(a.item) - resolveTiePriority(b.item) || a.index - b.index;
     })
     .map(entry => entry.item);
 

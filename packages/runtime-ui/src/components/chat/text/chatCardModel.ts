@@ -43,7 +43,7 @@ export function keepAgentActivityTogether(items: TextChatTimelineItem[]): TextCh
   let notices: TextChatTimelineItem[] = [];
   let inAgentActivity = false;
   for (const item of items) {
-    if (isStandaloneActivityCard(item)) {
+    if (item.type === 'agent-hint') {
       (inAgentActivity ? notices : ordered).push(item);
       continue;
     }
