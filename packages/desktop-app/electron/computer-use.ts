@@ -35,6 +35,7 @@ import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, chromeProfileAccessSettingsUrl } from './computer-use-browser-setup';
+import type { ComputerUseTrayState } from './computer-use-tray';
 import { createComputerUseUpdateControl } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
@@ -67,6 +68,8 @@ export function captureInterruptedComputerUseChats() {
     return [];
   }
 }
+
+export let readComputerUseTrayState: (() => Promise<ComputerUseTrayState>) | undefined;
 
 export async function initializeComputerUse(setup: NativeSetup, interruptedChats: ReturnType<typeof captureInterruptedComputerUseChats>): Promise<void> {
   if (!isComputerUse()) return;
@@ -352,6 +355,37 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       app.relaunch({ args: ['--computer-use'] }); app.quit();
     }).catch(() => { /* Keep the running owner and activation receipt for recovery. */ }); }, 500); },
   });
+  let trayTeam: { scope: string; name?: string; expiresAt: number } | undefined;
+  readComputerUseTrayState = async () => {
+    const config = await settings.getSettings();
+    const current = await account().catch(() => undefined);
+    const anywhereAccessEnabled = config.enableAnywhereAccess === true;
+    if (!current) {
+      trayTeam = undefined;
+      return { anywhereAccessEnabled, webAvailable: false };
+    }
+    const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+    const selection = await storage.get<{ teamId?: string; accountUserId?: string }>('computer-use', 'team');
+    const ownsDevice = owner?.userId === current.userId;
+    const deviceId = ownsDevice ? owner.deviceId : undefined;
+    const teamId = (selection?.accountUserId ?? owner?.userId) === current.userId ? selection?.teamId : undefined;
+    const scope = JSON.stringify([current.origin, current.userId, deviceId, teamId]);
+    if ((teamId || deviceId) && (trayTeam?.scope !== scope || trayTeam.expiresAt <= Date.now())) {
+      const client = createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET', current.userId));
+      const result = await client.list().catch(() => undefined);
+      const assignments = result?.teams.filter(team => deviceId && team.agents.some(agent => agent.deviceId === deviceId));
+      const team = (assignments?.length === 1 ? assignments[0] : undefined) ?? result?.teams.find(team => team.teamId === teamId);
+      const latest = await account().catch(() => undefined);
+      if (latest?.userId !== current.userId || latest.origin !== current.origin) {
+        trayTeam = undefined;
+        return { anywhereAccessEnabled, webAvailable: false };
+      }
+      trayTeam = { scope, name: team?.teamName ?? (!result && trayTeam?.scope === scope ? trayTeam.name : undefined), expiresAt: Date.now() + 60_000 };
+    }
+    return { email: current.email, teamName: trayTeam?.scope === scope ? trayTeam.name : undefined,
+      anywhereAccessEnabled, webAvailable: anywhereAccessEnabled && Boolean(deviceId && deviceId === config.remoteAccessDeviceId) };
+  };
+
   registerComputerUseNativeControl(async (input, permissionSignal) => {
     switch (input.action) {
       case 'application-status':

@@ -12,7 +12,9 @@ const PUBLIC_TIMEOUT_MS=10_000;
 const AGLE_SWAP_WARN_MB=6144,MEMORY_FREE_WARN_PERCENT=15,CRASH_LOOP_RUNS=100;
 async function refresh(){
  const root=path.resolve(__dirname,'../..');
- const config=JSON.parse(fs.readFileSync(path.join(os.homedir(),'.aglit-ai/development/private-dev-api/wrangler.json'),'utf8'));
+ const state=path.join(os.homedir(),'.aglit-ai/development/private-dev-api');
+ const projectConfig=path.join(state,'worker-project','wrangler.json');
+ const config=JSON.parse(fs.readFileSync(fs.existsSync(projectConfig)?projectConfig:path.join(state,'wrangler.json'),'utf8'));
  if(config.name!=='aglit-private-development-api'||config.main!==path.join(root,'packages/public-api/src/worker/public-api-worker.ts')||config.no_bundle!==false)
   throw Error('Reload the original private Dev API launcher once to enable source watching');
  if(config.vars?.AGLIT_APP_ORIGIN!=='https://dev.aglit.ai')throw Error('Private Dev API origin must be https://dev.aglit.ai');

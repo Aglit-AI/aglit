@@ -214,7 +214,6 @@ export default function App(props: AppProps = {}) {
   // Handle them before bootstrap can choose a default employee and erase redirectTo.
   if (
     isHostedBrowser &&
-    !isHostedEnvironmentAppHostname(window.location.hostname) &&
     window.location.pathname === '/' &&
     new URLSearchParams(window.location.search).get('login') === '1'
   ) {
@@ -280,7 +279,6 @@ function RemoteScopedApp() {
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
     isBrowserHostedAppHostname(window.location.hostname) &&
-    !isHostedEnvironmentAppHostname(window.location.hostname) &&
     !remote.accountScopeEmail && remote.showLoginDialog;
 
   useEffect(() => {

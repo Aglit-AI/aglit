@@ -29,7 +29,12 @@ async function start() {
   const packageRoot = path.join(root, 'packages/public-api');
   // The package's normal compile paths resolve generated types from dist.
   // Private Dev must consume the authored schema output while it is changing.
-  const tsconfigFile = path.join(state, 'tsconfig.json');
+  // Wrangler watches its project directory. Keep the frequently changing KV,
+  // D1 and transport files outside it while retaining the existing storage.
+  const project = path.join(state, 'worker-project');
+  fs.mkdirSync(project, {recursive: true, mode: 0o700});
+  if (fs.realpathSync(project) !== project) throw Error('Canonical private Dev worker project required');
+  const tsconfigFile = path.join(project, 'tsconfig.json');
   const packageTsconfig = JSON.parse(fs.readFileSync(path.join(packageRoot, 'tsconfig.json'), 'utf8'));
   fs.writeFileSync(tsconfigFile, JSON.stringify({
     extends: path.join(packageRoot, 'tsconfig.json'),
@@ -99,9 +104,10 @@ async function start() {
     },
     dev: {host: origins.appHost},
   };
-  const configFile = path.join(state, 'wrangler.json');
-  if (fs.existsSync(configFile)) {
-    const previous = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  const configFile = path.join(project, 'wrangler.json');
+  const previousFile = fs.existsSync(configFile) ? configFile : path.join(state, 'wrangler.json');
+  if (fs.existsSync(previousFile)) {
+    const previous = JSON.parse(fs.readFileSync(previousFile, 'utf8'));
     if (previous.name !== config.name || !['https://console.aglit.app', 'https://dev.aglit.ai'].includes(previous.vars?.AGLIT_APP_ORIGIN)) throw Error('Original private Dev configuration required');
     for (const key of ['DEV_REMOTE_ACCESS_DEVICE_ID', 'AGLIT_PRIVATE_DEVICE_PORTS', 'AGLIT_DEV_TAILSCALE_ORIGINS']) {
       if (Object.hasOwn(previous.vars, key)) config.vars[key] = previous.vars[key];
@@ -197,7 +203,7 @@ async function start() {
     '--ip', '127.0.0.1', '--port', '58887', '--inspector-port', '58886',
     '--persist-to', path.join(state, 'storage'), '--env-file', workerEnvFile,
     '--local-upstream', origins.appHost, '--upstream-protocol', 'https', '--log-level', 'log'],
-  {cwd: state, env: {...process.env, WRANGLER_SEND_METRICS: 'false'}, stdio: 'inherit'});
+  {cwd: project, env: {...process.env, WRANGLER_SEND_METRICS: 'false'}, stdio: 'inherit'});
   let shuttingDown = false;
   let checkingHealth = false, healthReady = false;
   const {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');

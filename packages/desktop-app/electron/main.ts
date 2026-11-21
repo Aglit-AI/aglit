@@ -10,7 +10,7 @@ import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
-import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
+import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, isComputerUseHeaded, readComputerUseTrayState } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
@@ -5314,15 +5314,48 @@ const scheduleTrayMenuRefresh = () => {
 
 const getTrayEnvironment = () => desktopEnvironment?.environment ?? (isDevModeEarly() ? 'dev' : null);
 
-const refreshStatusTrayMenu = async () => {
+let computerUseTrayRefresh: Promise<void> | undefined;
+let changingTrayAccess = false;
+
+const refreshStatusTrayMenu = async (): Promise<void> => {
   if (!statusTray || !Menu) {
     return;
   }
 
   if (isComputerUse()) {
-    configureComputerUseTray(statusTray, () => executeComputerUseControl({
-      method: 'POST', path: COMPUTER_USE_CONTROL_PATH, body: { action: 'window', mode: 'headed' },
-    }), getTrayEnvironment());
+    if (computerUseTrayRefresh) return computerUseTrayRefresh;
+    const tray = statusTray;
+    const environment = getTrayEnvironment();
+    const control = (body: Record<string, string>) => executeComputerUseControl({ method: 'POST', path: COMPUTER_USE_CONTROL_PATH, body });
+    computerUseTrayRefresh = (async () => {
+      const state = await readComputerUseTrayState?.().catch(error => {
+        console.warn('[Tray] Could not read Computer Use tray state:', error);
+        return undefined;
+      });
+      if (statusTray !== tray) return;
+      const actions = {
+        openDesktop: () => control({ action: 'window', mode: 'headed' }),
+        openWeb: () => control({ action: 'open-web', environment: environment ?? 'production' }),
+        setAnywhereAccess: async (enabled: boolean) => {
+          if (changingTrayAccess) return;
+          changingTrayAccess = true;
+          try {
+            configureComputerUseTray(tray, actions, environment, state, true);
+            await control({ action: enabled ? 'enable' : 'disable' });
+          } finally {
+            changingTrayAccess = false;
+            await computerUseTrayRefresh;
+            await refreshStatusTrayMenu();
+          }
+        },
+        onError: (message: string) => showTrayNotification('Aglit', message),
+      };
+      configureComputerUseTray(tray, actions, environment, state, changingTrayAccess);
+    })().finally(() => {
+      computerUseTrayRefresh = undefined;
+      if (statusTray) scheduleTrayMenuRefresh();
+    });
+    await computerUseTrayRefresh;
     return;
   }
 

@@ -24,6 +24,7 @@ import { Dialog } from '../Dialog';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { OverlayLayerContext } from '../overlayLayer';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
+import { primaryApprovalActionClass, secondaryApprovalActionClass } from '../approvalActionStyles';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
@@ -357,10 +358,6 @@ function ToolDetailDialogComponent({
     : t('common.toolDetail.approval.approve');
   const approvalButtonBase =
     'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-full px-4 py-2 text-[11px] font-semibold transition disabled:opacity-60';
-  const secondaryFooterButtonClass =
-    'rounded-full border border-neutral-300 bg-white px-4 py-2 text-[11px] font-medium text-neutral-800 transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50';
-  const primaryFooterButtonClass =
-    'rounded-full border border-neutral-950 bg-neutral-950 px-4 py-2 text-[11px] font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50';
 
   // Extract before/after frames from execution metadata
   // beforeFrame: state before tool executed (for Request tab)
@@ -813,9 +810,9 @@ function ToolDetailDialogComponent({
             className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-base text-neutral-950" />
         </label>
         <div className="flex justify-end gap-2">
-          <button type="button" className={secondaryFooterButtonClass} disabled={isRejecting}
+          <button type="button" className={secondaryApprovalActionClass} disabled={isRejecting}
             onClick={() => { setAskingForRejection(false); setRejectionReason(''); }}>Cancel</button>
-          <button type="submit" className={primaryFooterButtonClass} disabled={!canDecide || isApproving || isRejecting}>
+          <button type="submit" className={primaryApprovalActionClass} disabled={!canDecide || isApproving || isRejecting}>
             {isRejecting ? 'Rejecting…' : 'Confirm rejection'}
           </button>
         </div>
@@ -825,7 +822,7 @@ function ToolDetailDialogComponent({
         {approvalSecondaryAction}
         <button
           type="button"
-          className={`${approvalButtonBase} ${secondaryFooterButtonClass}`}
+          className={`${approvalButtonBase} ${secondaryApprovalActionClass}`}
           data-testid="tool-approval-reject-button"
           onClick={handleRejectClick}
           disabled={!canDecide || isApproving || isRejecting}
@@ -834,7 +831,7 @@ function ToolDetailDialogComponent({
         </button>
         <button
           type="button"
-          className={`${approvalButtonBase} ${primaryFooterButtonClass}`}
+          className={`${approvalButtonBase} ${primaryApprovalActionClass}`}
           data-testid="tool-approval-approve-button"
           onClick={handleApproveClick}
           disabled={!canDecide || isApproving || isRejecting}
