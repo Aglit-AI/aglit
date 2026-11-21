@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
-const { execFileSync, spawn } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { ISOLATED_DEV_PORTS } = require('../../../desktop-app/scripts/dev-user-data');
 const FIRST_DEV_PORT = Number(ISOLATED_DEV_PORTS.SERVER_PORT);
 
@@ -79,7 +79,7 @@ function readDevelopmentSquad(filename, localDeviceId) {
   return config;
 }
 
-function registerDevelopmentSquad(config, packageDir, persistPath) {
+function developmentSquadEntries(config) {
   const now = new Date().toISOString();
   // Overwrite every managed alias locally, including removed targets, so a stale
   // previous development registration cannot silently remain reachable.
@@ -114,36 +114,7 @@ function registerDevelopmentSquad(config, packageDir, persistPath) {
         }),
       };
     });
-  const dir = path.resolve(packageDir, persistPath);
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `development-squad-${process.pid}.json`);
-  fs.writeFileSync(file, JSON.stringify(entries), { mode: 0o600 });
-  try {
-    const wrangler = path.join(
-      path.dirname(require.resolve('wrangler/package.json', { paths: [packageDir] })),
-      'bin/wrangler.js'
-    );
-    execFileSync(
-      process.execPath,
-      [
-        wrangler,
-        'kv',
-        'bulk',
-        'put',
-        file,
-        '--binding',
-        'SUBDOMAIN_REGISTRY',
-        '--config',
-        'wrangler-subdomain-proxy.toml',
-        '--local',
-        '--persist-to',
-        persistPath,
-      ],
-      { cwd: packageDir, stdio: 'pipe', timeout: 60000 }
-    );
-  } finally {
-    fs.rmSync(file, { force: true });
-  }
+  return entries;
 }
 
 async function assertDevelopmentSquadForwardPortsAvailable(config) {
@@ -210,7 +181,7 @@ function startDevelopmentSquadTransports(config, publicApiPort, webProxyPort) {
 
 module.exports = {
   readDevelopmentSquad,
-  registerDevelopmentSquad,
+  developmentSquadEntries,
   assertDevelopmentSquadForwardPortsAvailable,
   startDevelopmentSquadTransports,
 };

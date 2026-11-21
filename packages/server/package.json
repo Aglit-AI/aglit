@@ -32,7 +32,6 @@
     "pack:safe": "node scripts/pack.cjs"
   },
   "dependencies": {
-    "miniflare": "4.20260721.0",
     "ws": "8.21.0"
   },
   "devDependencies": {

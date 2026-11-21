@@ -187,12 +187,7 @@ async function install(){
  const artifact=manifestAt(__dirname);
  const args=process.argv.slice(2);
  const apiOnly=args.length===3&&args[2]==='--api-only';
- const migrate=args.length===3&&args[2]==='--migrate-primary';
- const plan=migrate?require('./cutover-plan.cjs').readCutoverPlan(state):null;
- if(migrate&&(serverRuntime!=='miniflare'||sharedEngine||plan.candidateSourceSha!==artifact.sourceSha))
-  throw Error('Approved first Staging OpenOrange artifact required');
- const useOpenOrange=serverRuntime==='open-orange'||migrate;
- if(args.length!==2&&!apiOnly&&!migrate)throw Error('Explicit original transfer owner and binding digest required');
+ if(args.length!==2&&!apiOnly)throw Error('Explicit original transfer owner and binding digest required');
  if(apiOnly&&!sharedEngine)throw Error('API-only rolling activation requires the private shared engine');
  const custody=require('./transfer-custody.cjs').createCustody();
  custody.claim(state,args[0],args[1],artifact.sourceSha,digest(path.join(__dirname,'manifest.json')));
@@ -221,17 +216,15 @@ async function install(){
  }
  fs.mkdirSync(installRoot,{mode:0o700});
  const packageJson={name:'aglit-staging-server-install',version:'1.0.0',private:true};
- if(useOpenOrange){
-  packageJson.dependencies={'open-orange':OPEN_ORANGE_VERSION};
-  fs.copyFileSync(path.join(next,'open-orange-package-lock.json'),path.join(installRoot,'package-lock.json'),fs.constants.COPYFILE_EXCL);
- }
+ packageJson.dependencies={'open-orange':OPEN_ORANGE_VERSION};
+ fs.copyFileSync(path.join(next,'open-orange-package-lock.json'),path.join(installRoot,'package-lock.json'),fs.constants.COPYFILE_EXCL);
  fs.writeFileSync(path.join(installRoot,'package.json'),JSON.stringify(packageJson),{mode:0o600});
  const npm=path.join(path.dirname(process.execPath),'npm');
  const userConfig=path.join(installRoot,'user.npmrc'),globalConfig=path.join(installRoot,'global.npmrc');
  fs.writeFileSync(userConfig,'',{mode:0o600});fs.writeFileSync(globalConfig,'',{mode:0o600});
  const environment={HOME:os.homedir(),PATH:path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',NPM_CONFIG_USERCONFIG:userConfig,NPM_CONFIG_GLOBALCONFIG:globalConfig,NPM_CONFIG_CACHE:path.join(os.homedir(),'.npm'),NO_COLOR:'1'};
- execFileSync(npm,['install','--prefer-offline','--ignore-scripts','--no-audit','--no-fund','--package-lock=true',path.join(next,'server.tgz'),...(useOpenOrange?['open-orange@'+OPEN_ORANGE_VERSION]:[])],{cwd:installRoot,env:environment,stdio:'inherit',timeout:600000});
- if(useOpenOrange)installedOpenOrange(installRoot);
+ execFileSync(npm,['install','--prefer-offline','--ignore-scripts','--no-audit','--no-fund','--package-lock=true',path.join(next,'server.tgz'),'open-orange@'+OPEN_ORANGE_VERSION],{cwd:installRoot,env:environment,stdio:'inherit',timeout:600000});
+ installedOpenOrange(installRoot);
  const installed=path.join(installRoot,'node_modules/@aglit-ai/server');
  if(fs.realpathSync(installed)!==installed||JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).name!=='@aglit-ai/server')throw Error('Actual installed server package required');
  const members=execFileSync('/usr/bin/tar',['-tzf',path.join(next,'server.tgz')],{encoding:'utf8',maxBuffer:1024*1024}).trim().split('\n');
@@ -252,31 +245,18 @@ async function install(){
  function verifyStorageAndSeal(runtime, engine) {
   if(runtime!==stagingServerRuntime(state) || (engine?.sha256??null)!==(readSharedEngine(state)?.sha256??null))
    throw Error('Staging storage changed before candidate verification');
-  execFileSync(process.execPath,[cli,'check',...(runtime==='open-orange'?['--open-orange']:[]),'--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:{...environment,...engine?.environment},stdio:'inherit',timeout:60000});
+  execFileSync(process.execPath,[cli,'check','--open-orange','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:{...environment,...engine?.environment},stdio:'inherit',timeout:60000});
   if(runtime!==stagingServerRuntime(state) || (engine?.sha256??null)!==(readSharedEngine(state)?.sha256??null))
    throw Error('Staging storage changed during candidate verification');
   fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({...installation,serverRuntime:runtime,sharedEngineSha256:engine?.sha256??null}),{mode:0o600,flag:'wx'});
  }
- if(!migrate)verifyStorageAndSeal(serverRuntime,sharedEngine);
- else execFileSync(process.execPath,[cli,'check','--open-orange','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
+ verifyStorageAndSeal(serverRuntime,sharedEngine);
 
  const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
  const gateway=apiOnly?null:privateJson(gatewayFile);
  if(gateway&&gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
  const ingress=apiOnly?null:ingressRelease({domain,cli,configFile:gatewayFile,lock,install:installRoot,environment});
  const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
- if(migrate){
-  const binding={owner:args[0],bindingSha256:args[1],previousSourceSha:plan.previousSourceSha,
-    previousArtifactSha256:plan.previousArtifactSha256,candidateSourceSha:artifact.sourceSha,candidateArtifactSha256:artifactSha256};
-  await require('./cutover-primary.cjs').executePrimary({state,plan,binding,custody,gateway,previous,next,current,ingress,
-   verifyStorageAndSeal,switchSlot,stopApi:async()=>{if(agentIsLoaded(domain,label))await unloadAgent(domain,label);},
-   startApi:()=>run(['bootstrap',domain,plist]),
-   checkReady:async()=>{if(!await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,async()=>{},'open-orange'))
-    throw Error('Staging OpenOrange API did not serve its installed release');},
-   checkPublic:(source,hash,runtime)=>waitForIngress(gateway.tlsPort,source,hash,runtime)});
-  console.log('Staging OpenOrange migration completed for '+artifact.sourceSha);
-  return;
- }
  switchSlot(current,previous,next);
  try {
   atomicAgentPlist(plist,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(path.join(current,'runtime.cjs'))}</string><string>${xml(current)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>ExitTimeOut</key><integer>15</integer><key>StandardOutPath</key><string>${xml(path.join(state,'api.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(state,'api-error.log'))}</string></dict></plist>`);

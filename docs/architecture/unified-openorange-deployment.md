@@ -45,6 +45,6 @@ On November 21, an isolated real engine on original Milly accepted authenticated
 
 The original two-device qualification proved OpenOrange reads/writes, unauthorized rejection and persistence through a client restart over authenticated SSH forwards. It did not qualify this manifest's executor, the final HTTPS engine endpoint, live ingress switching, full Aglit application journeys or the final Staging dataset migration.
 
-As of the last live inspection, Staging remains Miniflare on Milly with no shared-engine config or upstream pool. Preserve the original store and rollback. Do not pause live Staging again to retry the failed capture. The final consistent import and verified real blue-green cutover remain mandatory acceptance work.
+Staging on Milly switched to OpenOrange at revision `5f2b3996dd2171f33253709a7902b6f23b930ea0`. Dev on Agle also uses OpenOrange and retains its original store for recovery.
 
 Engine transport encryption, application end-to-end encryption, and disk/backup encryption are different boundaries. Trace and verify the protected application data and server-readable metadata before making security claims. A topology preview does not prove those boundaries.

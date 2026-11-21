@@ -103,7 +103,7 @@ async function runLocal(action, file, config, values, authEnv) {
     const runtimeConfig = path.join(temp, 'server.json');
     writeNew(runtimeConfig, JSON.stringify(serverConfig));
     const args = [action, '--config', runtimeConfig, '--state-dir', state];
-    if (deployment?.provider === 'open-orange') args.push('--open-orange');
+    args.push('--open-orange');
     if (authEnv !== undefined && !values['secrets-file']) {
       const privateSecrets = path.join(temp, 'auth.env');
       writeNew(privateSecrets, authEnv);

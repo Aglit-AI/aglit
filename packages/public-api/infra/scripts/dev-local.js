@@ -12,7 +12,7 @@ const { matchRemoteBrowserRoute } = require('@aglit-ai/types/generated/runtime-a
  *
  * This script:
  * 1. Loads environment from .env.development (default) or .env.production (--prod)
- * 2. Starts multiple wrangler dev instances for each worker
+ * 2. Starts OpenOrange workers on a shared Rivet Engine
  * 3. Assigns different ports to avoid conflicts
  * 4. Runs the worker locally so hosted console.aglit.app can reach the desktop
  *    remote-access origin. `pnpm run dev` uses the isolated dev runtime on 55218
@@ -52,7 +52,7 @@ const {
 } = require('../../../desktop-app/scripts/dev-user-data');
 const {
   readDevelopmentSquad,
-  registerDevelopmentSquad,
+  developmentSquadEntries,
   assertDevelopmentSquadForwardPortsAvailable,
   startDevelopmentSquadTransports,
 } = require('./development-squad');
@@ -75,6 +75,7 @@ const CYAN = '\x1b[36m';
 // Parse command line arguments
 const args = process.argv.slice(2);
 const isProdMode = args.includes('--prod') || args.includes('--remote');
+if (isProdMode) throw new Error('Production KV access is unavailable in local OpenOrange. Use dev:local with the isolated development profile.');
 const isolateLocalKv = !isProdMode;
 const useRemoteKv = isProdMode;
 
@@ -1376,36 +1377,6 @@ function ensureSinglePublicApiDevInstance() {
   return true;
 }
 
-function resolveWranglerCommand() {
-  const binName = process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler';
-  const localCandidates = [
-    path.resolve(__dirname, '..', '..', 'node_modules', '.bin', binName),
-    path.resolve(__dirname, '..', '..', '..', 'node_modules', '.bin', binName),
-    path.resolve(__dirname, '..', '..', '..', '..', 'node_modules', '.bin', binName),
-  ];
-
-  for (const candidate of localCandidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  // A partially relinked hoisted pnpm install can retain the package while losing `.bin`.
-  // On POSIX the package entry is executable and keeps local dev restartable without a global CLI.
-  if (process.platform !== 'win32') {
-    try {
-      const packagePath = require.resolve('wrangler/package.json', { paths: [REPO_ROOT] });
-      const packageBin = path.join(path.dirname(packagePath), 'bin', 'wrangler.js');
-      if (fs.existsSync(packageBin)) {
-        return packageBin;
-      }
-    } catch {
-      // Fall through to PATH lookup for standard/global installations.
-    }
-  }
-
-  return 'wrangler';
-}
 
 function ensureRemoteAccessDist(dirName) {
   const distDir = path.resolve(__dirname, '..', '..', dirName);
@@ -1726,141 +1697,13 @@ async function assertDevPortsAvailable() {
   }
 }
 
+let orangeWorkers;
 function startWorker(worker) {
-  const cwd = path.resolve(__dirname, '..', '..');
-  const wranglerCmd = resolveWranglerCommand();
-  const workerConfigPath = resolveWorkerConfigPath(worker);
-  const listenIp = LOCAL_DEV_BIND_HOST;
-
-  console.log(`${worker.color}[${worker.name}]${RESET} Starting on port ${worker.port}...`);
-
-  const wranglerArgs = [
-    'dev',
-    '--log-level',
-    process.env.AGLIT_DEV_VERBOSE_LOGS === '1' || (!isProdMode && worker.name === 'public-api')
-      ? 'log' : 'warn',
-    '--config',
-    workerConfigPath,
-    '--port',
-    String(worker.port),
-    '--inspector-port',
-    String(worker.inspectorPort),
-    '--ip',
-    listenIp,
-  ];
-
-  if (isolateLocalKv) {
-    wranglerArgs.push('--local');
-    wranglerArgs.push('--persist-to', '.wrangler/state/dev');
-  }
-  if (worker.name === 'public-api') {
-    // Wrangler otherwise rewrites the request origin to localhost, so the
-    // shared hosted-app router cannot recognize its root sign-in document.
-    const appOrigin = new URL(LOCAL_OVERRIDES.AGLIT_APP_ORIGIN);
-    wranglerArgs.push('--local-upstream', appOrigin.host, '--upstream-protocol',
-      appOrigin.protocol === 'https:' ? 'https' : 'http');
-  }
-
-  // Default local-dev executes the worker locally with its own persisted KV.
-  // Do not pass Wrangler `--remote`: that runs the worker on Cloudflare's edge,
-  // where localhost device proxying returns Cloudflare 1003 and freezes bootstrap.
-  for (const [key, value] of Object.entries(LOCAL_OVERRIDES)) {
-    wranglerArgs.push('--var', `${key}:${value}`);
-  }
-
-  // Load APNs key from secrets folder
-  const apnsKey = loadAPNsKey();
-  if (apnsKey) {
-    process.env.APNS_KEY = apnsKey;
-  }
-
-  // Load Apple Sign In key from secrets folder
-  const appleSignInKey = loadAppleSignInKey();
-  if (appleSignInKey) {
-    process.env.APPLE_PRIVATE_KEY = appleSignInKey;
-  }
-
-  const secretEnv = [];
-  for (const secretName of SECRET_VARS) {
-    const value = process.env[secretName];
-    if (value) {
-      secretEnv.push(`${secretName}=${JSON.stringify(value)}`);
-    }
-  }
-  let secretEnvPath = null;
-  if (secretEnv.length > 0) {
-    const secretEnvDir = path.join(cwd, '.wrangler', 'state', 'dev');
-    fs.mkdirSync(secretEnvDir, { recursive: true });
-    secretEnvPath = path.join(secretEnvDir, `.dev.vars.${worker.name}.${process.pid}`);
-    fs.writeFileSync(secretEnvPath, `${secretEnv.join('\n')}\n`, { mode: 0o600 });
-    wranglerArgs.push('--env-file', secretEnvPath);
-  }
-
-  // Pass env overrides from .env.development (override wrangler.toml values)
-  for (const varName of ENV_OVERRIDES) {
-    const value = process.env[varName];
-    if (value) {
-      wranglerArgs.push('--var', `${varName}:${value}`);
-    }
-  }
-
-  const child =
-    process.platform === 'win32'
-      ? spawn('cmd.exe', ['/c', wranglerCmd, ...wranglerArgs], {
-          cwd,
-          env: process.env,
-        })
-      : spawn(wranglerCmd, wranglerArgs, {
-          cwd,
-          env: process.env,
-        });
-
+  const child = orangeWorkers.start(worker.name, LOCAL_DEV_BIND_HOST, worker.port);
   prefixOutput(worker.name, worker.color, child.stdout);
   prefixOutput(worker.name, worker.color, child.stderr);
-
-  child.on('error', err => {
-    console.error(`${worker.color}[${worker.name}]${RESET} Error: ${err.message}`);
-  });
-
-  child.on('close', code => {
-    if (secretEnvPath) {
-      try {
-        fs.unlinkSync(secretEnvPath);
-      } catch {}
-    }
-    console.log(`${worker.color}[${worker.name}]${RESET} Exited with code ${code}`);
-  });
-
+  child.on('error', error => console.error(`[${worker.name}] ${error.message}`));
   return child;
-}
-
-function verifyRemoteWranglerAuthentication() {
-  if (!useRemoteKv) {
-    return;
-  }
-  const cwd = path.resolve(__dirname, '..', '..');
-  const wranglerCmd = resolveWranglerCommand();
-  const result = spawnSync(wranglerCmd, ['whoami'], {
-    cwd,
-    env: process.env,
-    encoding: 'utf8',
-    shell: process.platform === 'win32',
-  });
-  if (result.status === 0) {
-    return;
-  }
-  const detail = String(result.stderr || result.stdout || '').trim();
-  throw new Error(
-    [
-      'Cloudflare authentication is unavailable for production-backed local development.',
-      'Run `pnpm --filter @aglit-ai/public-api exec wrangler login`, then retry `pnpm run dev`.',
-      'Isolated in-memory KV is `pnpm --filter @aglit-ai/public-api run dev:local`.',
-      'The existing local worker was left running so web and mobile development do not go offline.',
-      detail,
-    ]
-      .filter(Boolean)
-      .join('\n')
-  );
 }
 
 function applyLocalProxyForwardedProto(headers) {
@@ -2471,7 +2314,9 @@ async function main() {
   // Remote Wrangler startup can fail after an OAuth refresh expires. Check that before terminating
   // the healthy local worker; otherwise one failed production-backed test attempt takes every
   // local web/mobile route offline and leaves only a stale tunnel or fallback frame behind.
-  verifyRemoteWranglerAuthentication();
+  if (useRemoteKv && (!process.env.RIVET_ENDPOINT || !process.env.RIVET_TOKEN)) {
+    throw Error('Production-backed Dev requires the existing OpenOrange endpoint and credential');
+  }
   // Authentication preflight precedes ownership transfer. Local authorization KV seeding
   // runs after listeners start so a locked/slow seed cannot strand the hosted origin.
   if (!ensureSinglePublicApiDevInstance()) {
@@ -2504,7 +2349,7 @@ async function main() {
     console.log(`${YELLOW}Changes will affect real data.${RESET}`);
     console.log('');
   } else {
-    console.log('Using local KV storage (persisted to .wrangler/state/dev)');
+    console.log('Using the local OpenOrange development profile');
     console.log(
       'Sign in on console.aglit.app to create the local account. Default is not production data.'
     );
@@ -2519,12 +2364,18 @@ async function main() {
   await assertDevPortsAvailable();
   if (developmentSquad) {
     await assertDevelopmentSquadForwardPortsAvailable(developmentSquad);
-    registerDevelopmentSquad(
-      developmentSquad,
-      PUBLIC_API_PACKAGE_ROOT,
-      '.wrangler/state/dev'
-    );
   }
+  const vars = {...LOCAL_OVERRIDES};
+  for (const key of [...SECRET_VARS, ...ENV_OVERRIDES]) if (process.env[key]) vars[key] = process.env[key];
+  const apnsKey = loadAPNsKey(), appleKey = loadAppleSignInKey();
+  if (apnsKey) vars.APNS_KEY = apnsKey;
+  if (appleKey) vars.APPLE_PRIVATE_KEY = appleKey;
+  const configs = Object.fromEntries(WORKERS.map(worker => [worker.name, resolveWorkerConfigPath(worker)]));
+  configs.notification = path.join(PUBLIC_API_PACKAGE_ROOT,'wrangler-notification.toml');
+  orangeWorkers = await require('../../../../scripts/dev/open-orange-local-workers.cjs').localWorkers({
+    packageRoot:PUBLIC_API_PACKAGE_ROOT, configs, vars,
+    squadEntries:developmentSquad ? developmentSquadEntries(developmentSquad) : [],
+  });
 
   const children = new Set();
   let shuttingDown = false;
@@ -2607,33 +2458,26 @@ async function main() {
   localSubdomainHostProxy = await startLocalSubdomainHostProxy();
 
   // Handle graceful shutdown
-  process.on('SIGINT', () => {
+  const shutdown = async () => {
+    if (shuttingDown) return;
     shuttingDown = true;
     stopSquadTransports();
-    console.log('\nShutting down workers...');
     localSubdomainHostProxy.close();
-    children.forEach(child => {
-      killProcessTree(child.pid);
-    });
+    await watcher.close();
+    for (const child of children) killProcessTree(child.pid);
+    await orangeWorkers.close();
     clearPublicApiDevLock();
-    process.exit(0);
-  });
-
-  process.on('SIGTERM', () => {
-    shuttingDown = true;
-    stopSquadTransports();
-    console.log('\nShutting down workers...');
-    localSubdomainHostProxy.close();
-    children.forEach(child => {
-      killProcessTree(child.pid);
-    });
-    clearPublicApiDevLock();
-    process.exit(0);
+  };
+  const watcher = require('chokidar').watch(path.join(PUBLIC_API_PACKAGE_ROOT,'src'), {ignoreInitial:true});
+  watcher.on('all', () => { for (const child of children) child.kill('SIGTERM'); });
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => {
+    shutdown().then(() => process.exit(0), () => process.exit(1));
   });
 
 }
 
-main().catch(error => {
+main().catch(async error => {
+  await orangeWorkers?.close();
   clearPublicApiDevLock();
   fs.writeSync(2, `\nDev server failed: ${error.message}\n`);
   process.exit(1);

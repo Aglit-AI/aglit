@@ -80,12 +80,7 @@ async function prepare({reuseOnly=false}={}){
   for(const name of ['http-front.cjs','console-routes.generated.cjs'])fs.copyFileSync(path.join(server,'src',name),path.join(artifact,name));
   for(const name of [
    'runtime.cjs','install.cjs','transfer-custody.cjs','open-orange-package-lock.json',
-   'cutover-primary.cjs','cutover-account.cjs','cutover-plan.cjs','cutover-transaction.cjs','cutover-journal.cjs','cutover-ingress.cjs','cutover-storage.cjs',
-   'cutover-legacy.cjs','cutover-stripe.cjs','cutover-import.cjs','cutover-engine.cjs','capture-consistent-snapshot.cjs',
-   'archive-r2-snapshot.cjs','archive-kv-snapshot.cjs','snapshot-source-sqlite.cjs',
-   'export-durable-snapshot.cjs','resolve-durable-snapshot-names.cjs','migration-runtime.cjs',
-   'qualify-r2-restore.cjs','qualify-kv-restore.cjs','qualify-durable-restore.cjs',
-   'r2-snapshot-delta.cjs','r2-depot-integrity.cjs',
+   'cutover-journal.cjs',
   ])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
   fs.copyFileSync(path.join(root,'packages/cli/src/server-open-orange.cjs'),path.join(artifact,'open-orange.cjs'));
   for(const name of ['server-engine-supervisor.cjs','server-engine.cjs','server-engine-tls.cjs','server-profile-file.cjs'])

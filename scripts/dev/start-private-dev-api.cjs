@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const {spawn, execFileSync} = require('node:child_process');
+const {spawn} = require('node:child_process');
 const {parse} = require('smol-toml');
 
 async function start() {
@@ -127,10 +127,6 @@ async function start() {
     config.vars.AGLIT_TAILSCALE_DOMAIN = tailnet;
   }
   fs.writeFileSync(configFile, JSON.stringify(config, null, 2), {mode: 0o600});
-  const cli = path.join(path.dirname(require.resolve('wrangler/package.json', {paths: [packageRoot]})), 'bin/wrangler.js');
-  execFileSync(process.execPath, [cli, 'd1', 'migrations', 'apply', 'SESSION_AUTHORITY',
-    '--local', '--config', configFile, '--persist-to', path.join(state, 'storage')],
-  {stdio: ['ignore', 'inherit', 'inherit']});
   const originalEnv = fs.readFileSync(envFile, 'utf8');
   const settings = require('dotenv').parse(originalEnv);
   const hasSender = settings.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL &&
@@ -199,11 +195,38 @@ async function start() {
         .map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n');
     runtimeEnvFiles.add(workerEnvFile);
   }
-  const worker = spawn(process.execPath, [cli, 'dev', '--local', '--config', configFile,
-    '--ip', '127.0.0.1', '--port', '58887', '--inspector-port', '58886',
-    '--persist-to', path.join(state, 'storage'), '--env-file', workerEnvFile,
-    '--local-upstream', origins.appHost, '--upstream-protocol', 'https', '--log-level', 'warn'],
-  {cwd: project, env: {...process.env, WRANGLER_SEND_METRICS: 'false'}, stdio: 'inherit'});
+  const { cli, engine: engineBinary } = require('./open-orange-tools.cjs').openOrangeTools();
+  const { startEngine } = require('../../packages/cli/src/server-engine.cjs');
+  const engineDirectory = path.join(state, 'open-orange-engine');
+  if (fs.existsSync(path.join(state, 'storage/v3')) && !fs.existsSync(path.join(engineDirectory, 'dev-import.json'))) {
+    throw Error('Migrate the existing private Dev store before starting OpenOrange');
+  }
+  const engine = await startEngine({ directory: engineDirectory, engineBinary });
+  const engineEnv = {
+    PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH,
+    HOME: project, DO_NOT_TRACK: '1',
+    RIVET_ENDPOINT: engine.localEndpoint, RIVET_TOKEN: fs.readFileSync(engine.tokenFile, 'utf8').trim(),
+    RIVET_NAMESPACE: 'default', RIVET_POOL: 'default',
+  };
+  const orangeConfig = path.join(project, 'open-orange.json');
+  const runtimeConfig = { ...config, vars: { ...config.vars, ...require('dotenv').parse(fs.readFileSync(workerEnvFile)) },
+    kv_namespaces: config.kv_namespaces.map(({binding}) => ({binding, id: binding})),
+    r2_buckets: config.r2_buckets.map(({binding}) => ({binding, bucket_name: binding.toLowerCase().replaceAll('_', '-')})),
+  };
+  fs.writeFileSync(orangeConfig, JSON.stringify(runtimeConfig), {mode: 0o600});
+  runtimeEnvFiles.add(orangeConfig);
+  let worker;
+  try {
+    await require('./open-orange-d1.cjs').prepareDevDatabase({cli, project, config: runtimeConfig, environment: engineEnv});
+    worker = spawn(process.execPath, [cli, 'serve', '-c', orangeConfig, '--ip', '127.0.0.1', '--port', '58887'],
+      {cwd: project, env: engineEnv, stdio: 'inherit'});
+  } catch (error) {
+    await engine.stop();
+    await apns?.stop();
+    await email?.stop();
+    for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
+    throw error;
+  }
   let shuttingDown = false;
   let stopReason = 'unexpected_exit';
   let checkingHealth = false, healthReady = false;
@@ -278,7 +301,13 @@ async function start() {
   healthTimer.unref();
   const initialHealthTimer = setTimeout(inspectHealth, 1000);
   initialHealthTimer.unref();
+  const watcher = require('chokidar').watch([path.join(packageRoot, 'src'), path.join(root, 'packages/types/src'),
+    path.join(packageRoot, 'wrangler.toml'), path.join(packageRoot, 'wrangler.public-api.dev.toml')], {ignoreInitial: true});
+  watcher.on('all', () => stopWorker('source_changed'));
+  engine.closed.then(() => stopWorker('engine_exit'));
   const cleanup = async () => {
+    await watcher.close();
+    await engine.stop();
     shuttingDown = true;
     clearInterval(healthTimer); clearTimeout(initialHealthTimer);
     await email?.stop();

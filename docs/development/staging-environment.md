@@ -56,8 +56,7 @@ The actual server selects explicit self-hosted deployment policy, `ENVIRONMENT=s
 
 ### First OpenOrange deployment
 
-New installations use OpenOrange 1.0.3. An existing Miniflare installation
-continues to use its original store across deployments. The installation receipt
+New installations and the live Staging deployment use OpenOrange 1.0.3. Existing legacy stores require an explicit offline migration before startup. The installation receipt
 binds the selected engine to the candidate. The revision endpoint reports that
 engine after readiness succeeds.
 
