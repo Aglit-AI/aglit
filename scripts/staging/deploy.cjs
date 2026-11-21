@@ -280,10 +280,19 @@ function recoverClosedFailures(selected,producer){
   onTarget(selected,remote('recoverCandidate',[leaseSha256,producer,proof]));
  }
 }
+function readPreflight(selected,script){
+ try{return readOnTarget(selected,script);}
+ catch(error){
+  const disconnected=/^(?:Connection closed by [^\r\n]+|Connection timed out during banner exchange)\r?$/m.test(String(error.stderr||''));
+  if(selected.mode!=='aglit-ssh'||!disconnected)throw error;
+  console.warn('[staging] SSH disconnected during preflight; retrying the read on the same device.');
+  return readOnTarget(selected,script);
+ }
+}
 function preflight(selected,shared,allowFirstCutover=false){
  // Confirm every target is provisioned before building or installing any client.
  const provisioned='test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"';
- const receiver=JSON.parse(readOnTarget(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
+ const receiver=JSON.parse(readPreflight(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
  const runtimeState="(async()=>{const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');"+
   "const state=path.join(require('node:os').homedir(),'.aglit-ai/staging');"+
   "const currentRuntime=("+stagingServerRuntime.toString()+")(state);"+
@@ -295,7 +304,7 @@ function preflight(selected,shared,allowFirstCutover=false){
   "console.log(JSON.stringify({serverRuntime:("+stagingServerRuntime.toString()+")(state),"+
   "engineSha256:shared?.sha256??null,installationSha256:keys?crypto.createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(keys).sort().map(key=>[key,keys[key]])))).digest('hex'):null}));"+
   "})().catch(error=>{console.error(error.message);process.exitCode=1;});";
- const runtime=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
+ const runtime=JSON.parse(readPreflight(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
  if(!['miniflare','open-orange'].includes(runtime.serverRuntime)||shared&&runtime.serverRuntime!=='open-orange')throw Error('Shared Staging requires OpenOrange on every client');
  if(shared&&!runtime.cutover&&(!/^[a-f0-9]{64}$/.test(runtime.engineSha256||'')||!/^[a-f0-9]{64}$/.test(runtime.installationSha256||'')))throw Error('Provision the shared Staging engine and installation identity before deployment');
  return {selected,receiver,...runtime};
