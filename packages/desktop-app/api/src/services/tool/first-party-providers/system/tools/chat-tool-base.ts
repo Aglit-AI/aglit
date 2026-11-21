@@ -12,8 +12,7 @@ import {
 } from '../../../../chat/chat-orchestrator-service';
 import {
   appendSessionTimelineEntry,
-  readRecentSessionTimelineEntries,
-} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+  readRecentSessionTimelineEntries, subscribeToSessionTimelineChanges } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { PathManager } from '../../../../../utils/path-manager';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
@@ -433,7 +432,6 @@ export abstract class ChatInvocationTool extends BaseTool {
     // Read the last assistant message from the session timeline.
     // Allow a short grace window for async log flushes after stream completion.
     const responsePollTimeoutMs = 5000;
-    const responsePollIntervalMs = 200;
     const pollStart = Date.now();
 
     while (Date.now() - pollStart <= responsePollTimeoutMs) {
@@ -481,7 +479,19 @@ export abstract class ChatInvocationTool extends BaseTool {
       if (Date.now() - pollStart >= responsePollTimeoutMs) {
         break;
       }
-      await new Promise(resolve => setTimeout(resolve, responsePollIntervalMs));
+      // Wake on the next timeline write for this session (or the end of the grace window).
+      await new Promise<void>(resolve => {
+        const watched = path.resolve(params.sessionPath);
+        const timer = setTimeout(done, Math.max(1, responsePollTimeoutMs - (Date.now() - pollStart)));
+        const release = subscribeToSessionTimelineChanges(changed => {
+          if (path.resolve(changed) === watched) done();
+        });
+        function done() {
+          clearTimeout(timer);
+          release();
+          resolve();
+        }
+      });
     }
 
     throw new Error(

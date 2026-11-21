@@ -8,6 +8,7 @@ import { Loader2, PauseCircle, Play, XCircle } from 'lucide-react';
 import { TaskChatLink } from '../../../../tasks/TaskChatLink';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { useDeviceChanges } from '../../../../../hooks/useDeviceChanges';
 
 type PauseOutput = {
   success?: boolean;
@@ -136,18 +137,15 @@ export const PauseUntilTaskPreview = memo(
       return () => observer.disconnect();
     }, []);
     useEffect(() => {
-      if (!canRead || !visible) return;
-      const update = () => {
-        if (document.visibilityState === 'visible') void refresh();
-      };
-      update();
-      const interval = window.setInterval(update, 30_000);
-      document.addEventListener('visibilitychange', update);
-      return () => {
-        window.clearInterval(interval);
-        document.removeEventListener('visibilitychange', update);
-      };
+      if (canRead && visible) void refresh();
     }, [canRead, visible, refresh]);
+    // Re-read the run when the device reports a task change (and after reconnects),
+    // instead of on a 30s timer.
+    useDeviceChanges('tasks', () => void refresh(), {
+      enabled: Boolean(canRead && visible),
+      deviceId: explicitDeviceId || null,
+      minIntervalMs: 2_000,
+    });
 
     const paused =
       (current?.status === 'waiting' && !!current.wait_condition) || current?.status === 'paused';

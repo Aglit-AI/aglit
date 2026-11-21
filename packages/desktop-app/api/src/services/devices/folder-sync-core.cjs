@@ -1293,15 +1293,15 @@ class FolderSyncCore {
   wake(){clearTimeout(this.wakeTimer);this.wakeTimer=setTimeout(()=>{if(this.closed)return;if(this.ticking){this.wake();return;}
     this.ticking=this.tick().catch(()=>{}).finally(()=>{this.ticking=null;});},500);this.wakeTimer.unref();}
   async tick(){
-    if(this.updatePauseUntil>this.now())return;
+    if(this.updatePauseUntil>this.now()){if(this.timer&&!this.closed)this.armDue(this.updatePauseUntil);return;}
     const records=await this.records();if(this.timer)await this.refreshWatches(records);
-    const start=this.tickCursor||0;
+    const start=this.tickCursor||0;let nextDue=Infinity;
     for(let offset=0;offset<records.length;offset++){
       if(this.closed)break;
       const index=(start+offset)%records.length,record=records[index];
       if(!record.folder.enabled||this.layoutErrors.has(record.employeeId+'/'+record.folder.id))continue;
       const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
-      const retryDue=(receipt.retry_at||0)<=this.now();
+      const retryDue=(receipt.retry_at||0)<=this.now();if(!retryDue)nextDue=Math.min(nextDue,receipt.retry_at);
       // File events should wake healthy folders, but cannot bypass a failure cooldown.
       const dirty=this.dirty.has(key)&&receipt.status!=='limited'&&receipt.status!=='blocked';
       if((retryDue||dirty)&&!this.jobs.has(key)&&this.jobs.size<2){
@@ -1311,12 +1311,17 @@ class FolderSyncCore {
         void this.run(record.scope,record.folder.id).catch(()=>{}).finally(()=>{if(this.timer&&!this.closed)this.wake();});
       }
     }
+    // File events wake dirty folders; otherwise sleep until the earliest retry or idle
+    // re-pull is due instead of re-reading every receipt on a fixed interval.
+    if(this.timer&&!this.closed)this.armDue(nextDue);
   }
+  armDue(at){clearTimeout(this.dueTimer);this.dueTimer=null;if(!Number.isFinite(at))return;
+    this.dueTimer=setTimeout(()=>{this.dueTimer=null;this.wake();},Math.max(1000,Math.min(at-this.now(),2147483647)));this.dueTimer.unref?.();}
   // A short renewable lease drains existing work without discarding sessions.
   // An abandoned updater automatically releases synchronization.
   pauseForUpdate(){this.updatePauseUntil=this.now()+15000;}
   get activeTransfers(){return this.jobs.size+[...this.sessions.values()].filter(session=>session.busy||session.initializing).length;}
-  start(){if(this.timer)return;this.closed=false;this.timer=setInterval(()=>this.wake(),30000+Math.floor(Math.random()*5000));this.timer.unref();this.wake();}
-  stop(){this.closed=true;clearInterval(this.timer);clearTimeout(this.wakeTimer);this.timer=null;for(const {watcher}of this.watches.values())watcher.close();this.watches.clear();this.sessions.clear();this.outbound.clear();}
+  start(){if(this.timer)return;this.closed=false;this.timer={started:true};this.wake();}
+  stop(){this.closed=true;clearTimeout(this.dueTimer);this.dueTimer=null;clearTimeout(this.wakeTimer);this.timer=null;for(const {watcher}of this.watches.values())watcher.close();this.watches.clear();this.sessions.clear();this.outbound.clear();}
 }
 module.exports={FolderSyncCore,BLOCK,hash,ignored,relative};
