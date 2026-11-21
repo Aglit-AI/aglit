@@ -112,7 +112,7 @@ async function main(){
    console.log('Built host-app '+version+': '+directory);
   }catch(error){try{await operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
   if(platform==='win'&&nativeAdmission?.policy==='unsigned-build-only'){
-   const store=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','host-store-package','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,path.join(__dirname,'package-windows-store.cjs')],{cwd:root,env:process.env,stdio:'inherit',windowsHide:true});
+   const store=spawnSync(process.execPath,[path.join(__dirname,'package-windows-store.cjs')],{cwd:root,env:process.env,stdio:'inherit',windowsHide:true});
    if(store.error)throw store.error;
    if(store.status!==0||store.signal)throw Error('Windows Store package did not finish; preserve the original Host build and Store output');
   }
