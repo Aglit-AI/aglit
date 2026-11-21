@@ -63,6 +63,7 @@ import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
 import { isBackgroundChatFailure } from '@aglit-ai/runtime-api/provider/conversation-history';
 import {
   collectAssistantMessageAttachments,
+  resolveCompletedTodoProofItem,
   resolveCompletedTodoProofItemsFromMetadata,
   resolveTodoProofImagePath,
 } from './completedTodoProofItems';
@@ -247,7 +248,7 @@ const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): bo
   if (getRecord(execution.metadata)?.source === 'open_automation') {
     return false;
   }
-  if (!hasFormattedView(execution)) {
+  if (!hasFormattedView(execution) || resolveCompletedTodoProofItem(execution)) {
     return false;
   }
   if (!isPersistentFilePreviewExecution(execution)) {
