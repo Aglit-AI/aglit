@@ -363,7 +363,7 @@ function createExternalNodeService(deps,options){
       const launch=path.join(row.attemptDirectory,'launch.json');
       const admittedEnvironment=nativeEnvironment(handle.nativeEnvironment,input.sourceCommit);
       let executionContext;try{executionContext=resolveCommandContext(handle.commandContext,admittedEnvironment);}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
-      const publication=['packages/desktop-app','packages/cli'].includes(row.packagePath)&&['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(node.command);
+      const publication=require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(row.packagePath,node.command);
       const originPublication=publication?await readOriginForRow(row,grant,'publication'):undefined;
       if(publication&&(!handle.revalidate||await handle.revalidate()!==true))throw Error('Original publication permission changed');
       const supervisorEntry=fs.realpathSync(deps.supervisorPath()),supervisorEntrySha256=sha(fs.readFileSync(supervisorEntry));
@@ -396,7 +396,7 @@ function createExternalNodeService(deps,options){
   }
   async function readNativeCliAcceptanceProjection(input){
     closed(input,['runId','sourceCommit']);if(!uuid.test(input.runId||'')||!/^[a-f0-9]{40}$/.test(input.sourceCommit||''))throw Error('Invalid native CLI acceptance input');
-    init();const rows=index.active.map(readRow).filter(row=>row.runId===input.runId&&row.sourceCommit===input.sourceCommit&&row.kind==='command'&&(['deploy','deploy:verify-production'].includes(row.command)&&row.packagePath==='packages/cli'||['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(row.command)&&['packages/desktop-app','packages/cli'].includes(row.packagePath)));
+    init();const rows=index.active.map(readRow).filter(row=>row.runId===input.runId&&row.sourceCommit===input.sourceCommit&&row.kind==='command'&&(['deploy','deploy:verify-production'].includes(row.command)&&row.packagePath==='packages/cli'||require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(row.packagePath,row.command)));
     if(rows.length!==1)throw Error('Unique original native CLI promotion unavailable');const row=rows[0],grant=authorization(row.authorizationId);
     async function current(){
       const fresh=readRow(row.id);verify(authorization(row.authorizationId),row.verified);
@@ -406,7 +406,7 @@ function createExternalNodeService(deps,options){
       if(require('../scripts/package-cd-dispatcher.cjs').nativeProcessIdentity(identity.pid).birth!==identity.birth)throw Error('Original native CLI supervisor changed');
       const handle=held.get(row.id);if(!handle?.revalidate||await handle.revalidate()!==true)throw Error('Original native CLI permission changed');
     }
-    const publication=['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(row.command);
+    const publication=require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(row.packagePath,row.command);
     await current();const projection=await readOriginForRow(row,grant,publication?'publication':false);await current();
     return {sourceRoot:row.repairContext.buildDirectory,projection,...(publication?{launchPath:path.join(row.attemptDirectory,'launch.json')}:{})};
   }
