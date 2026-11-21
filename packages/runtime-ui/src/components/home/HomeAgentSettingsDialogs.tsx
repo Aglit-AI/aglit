@@ -39,7 +39,7 @@ export function HomeAgentSettingsDialogs({ agent, isOpen, onClose }: HomeAgentSe
   };
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} title="Employee settings" maxWidth="lg">
+    <Dialog isOpen={isOpen} onClose={onClose} title="Employee Settings" maxWidth="lg">
       <div className="space-y-4">
         <label className="block text-sm text-slate-200">
           Name

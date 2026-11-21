@@ -17,7 +17,7 @@ const database = 'security/team-device-credentials';
 export const deviceCredentialServices = ['system', 'phone-passcode', 'windows-pin', 'chrome-remote-desktop'] as const;
 export type DeviceCredentialService = typeof deviceCredentialServices[number];
 type Grant = { ownerId: string; teamId: string; deviceId: string; service: string;
-  username?: string; keychainItem?: string; keychainAccount?: string };
+  username?: string; keychainItem?: string; keychainAccount?: string; description?: string };
 export type SharedDeviceCredential = { password: string; source: string };
 type WriteMode = 'create' | 'update';
 // Serialize check-and-write operations for a single local credential. Never hold
@@ -166,12 +166,12 @@ async function saveCredential(storage: FileStorageManager, current: Awaited<Retu
 
 /** Protected Settings input uses the same owner/device/team grant as imported credentials. */
 export async function createSharedPassword(storage: FileStorageManager, context: ToolExecutionContext,
-  service: string, username: string, expectedTeamId: string, password: string, assertOwner: () => Promise<void>) {
+  service: string, username: string, expectedTeamId: string, password: string, assertOwner: () => Promise<void>, description?: string) {
   const current = await scope(storage, context, true);
   if (current.team.teamId !== expectedTeamId) throw Error('Shared password scope changed');
   return saveCredential(storage, current, {
     ownerId: current.owner.ownerId, teamId: current.team.teamId, deviceId: current.deviceId,
-    service, username: isDeviceCredentialService(service) ? undefined : username,
+    service, username: isDeviceCredentialService(service) ? undefined : username, description,
   }, password, 'create', assertOwner);
 }
 
@@ -245,7 +245,7 @@ export async function listLocalCredentials(storage: FileStorageManager, context:
   const current = await scope(storage, context, ownerRead);
   const keys = await storage.list(database);
   if (keys.length > 128) throw Error('Bounded credential listing required');
-  const credentials: { website: string; username: string; source_device_id: string }[] = [];
+  const credentials: { website: string; username: string; source_device_id: string; description?: string }[] = [];
   for (const key of keys) {
     const grant = await storage.get<Grant>(database, key);
     if (!grant || grant.ownerId !== current.owner.ownerId || grant.teamId !== current.team.teamId ||
@@ -253,7 +253,7 @@ export async function listLocalCredentials(storage: FileStorageManager, context:
         key !== grantKey(grant.ownerId, grant.teamId, grant.service, grant.username) ||
         (service && grant.service !== service) ||
         (username && grant.username?.toLowerCase() !== username.toLowerCase())) continue;
-    credentials.push({ website: grant.service, username: grant.username ?? '', source_device_id: grant.deviceId });
+    credentials.push({ website: grant.service, username: grant.username ?? '', source_device_id: grant.deviceId, description: grant.description });
   }
   await current.assertCurrent();
   return { credentials, team_id: current.team.teamId, source_device_id: current.deviceId };
@@ -261,30 +261,33 @@ export async function listLocalCredentials(storage: FileStorageManager, context:
 
 /** Owner-authenticated settings edit of an existing shared copy. */
 export async function updateSharedPassword(storage: FileStorageManager, context: ToolExecutionContext,
-  service: string, username: string | undefined, expectedTeamId: string, password: string,
-  assertOwner: () => Promise<void>) {
+  service: string, username: string | undefined, expectedTeamId: string, password: string | undefined,
+  assertOwner: () => Promise<void>, description?: string) {
   const current = await scope(storage, context, true);
-  if (current.team.teamId !== expectedTeamId || !password.trim() || password.length > 8192 ||
+  if (current.team.teamId !== expectedTeamId || password === undefined && description === undefined ||
+      password !== undefined && (!password.trim() || password.length > 8192) ||
       !isDeviceCredentialService(service) && !username) throw Error('Shared password scope changed');
   const key = grantKey(current.owner.ownerId, current.team.teamId, service, username);
   await withCredentialWrite(key, async () => {
-    const existing = await readLocalSharedDeviceCredential(storage, context, service, expectedTeamId, username);
-    if (!existing) throw Error('The shared password is no longer available');
+    if (password !== undefined && !await readLocalSharedDeviceCredential(storage, context, service, expectedTeamId, username))
+      throw Error('The shared password is no longer available');
     const grant = await storage.get<Grant>(database, key);
     if (!grant || grant.ownerId !== current.owner.ownerId || grant.teamId !== current.team.teamId ||
         grant.deviceId !== current.deviceId || grant.service !== service ||
         grant.username?.toLowerCase() !== username?.toLowerCase()) throw Error('Shared password grant changed');
     await current.assertCurrent();
     await assertOwner();
-    writePrivateCredentialFile(credentialPath(grant.ownerId, grant.teamId, service, username),
+    if (password !== undefined) writePrivateCredentialFile(credentialPath(grant.ownerId, grant.teamId, service, username),
       { version: 1, ...grant, password } satisfies SavedCredential);
+    if (description !== undefined) await storage.put(database, key, { ...grant, description: description || undefined });
   });
 }
 
 /** Revoke this source's shared copy; never modify the original account or Keychain. */
 export async function deleteLocalCredential(storage: FileStorageManager, context: ToolExecutionContext,
-  service: string, username?: string) {
-  const current = await scope(storage, context);
+  service: string, username?: string, settings?: { teamId: string; assertOwner: () => Promise<void> }) {
+  const current = await scope(storage, context, Boolean(settings));
+  if (settings && current.team.teamId !== settings.teamId) throw Error('Shared password scope changed');
   const key = grantKey(current.owner.ownerId, current.team.teamId, service, username);
   return withCredentialWrite(key, async () => {
     await current.assertCurrent();
@@ -302,6 +305,7 @@ export async function deleteLocalCredential(storage: FileStorageManager, context
         saved.username?.toLowerCase() !== username?.toLowerCase()))
       throw Error('Saved credential scope changed');
     await current.assertCurrent();
+    await settings?.assertOwner();
     if (saved) unlinkSync(file);
     await storage.delete(database, key);
     await current.assertCurrent();

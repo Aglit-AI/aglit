@@ -1,4 +1,4 @@
-import { AgentSettingsDeviceContext, useAgentSettingsAction } from '../../settings/agent-settings-action';
+import { agentSettingsAction, AgentSettingsDeviceContext } from '../../settings/agent-settings-action';
 import { CodexMemorySettings } from '../../settings/CodexMemorySettings';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { useTypedTranslation } from '@/i18n';
@@ -9,6 +9,7 @@ import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import {
   Bot,
   CheckCircle2,
+  ChevronDown,
   KeyRound,
   Laptop,
   Lightbulb,
@@ -22,6 +23,7 @@ import {
 import type { ApiAgent } from '../../../types/api';
 import { AgentPasswordSettings } from '../../settings/AgentPasswordSettings';
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { requestScopedRemoteJson } from '../../../api/scoped-remote-request';
 import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
 import { Dialog } from '../../Dialog';
 import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
@@ -40,6 +42,7 @@ import { getCustomerLocalSetupBridge } from '../../../../../host-setup-shared/sr
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 
 const AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS = 12000;
+const SCOPED_SETTINGS_READ_TIMEOUT_MS = 60000;
 
 const withAgentSettingsTimeout = async <T,>(promise: Promise<T>, label: string): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -60,7 +63,7 @@ const withAgentSettingsTimeout = async <T,>(promise: Promise<T>, label: string):
   }
 };
 
-export type AgentMemoryTab =
+export type EmployeeSettingsTab =
   | 'name'
   | 'overview'
   | 'memory'
@@ -70,6 +73,7 @@ export type AgentMemoryTab =
   | 'passwords'
   | 'approvals'
   | 'hints'
+  | 'delete'
   | 'models';
 
 type AgentMemoriesData = RuntimeApi.GetAgentMemoryOverviewOutput['memories'];
@@ -89,7 +93,7 @@ interface AgentConfigData {
   enableAutopilotByDefault?: boolean;
 }
 
-interface AgentMemoryDialogProps {
+interface EmployeeSettingsDialogProps {
   isOpen: boolean;
   localVmSettingsOnly?: boolean;
   onClose: () => void;
@@ -98,9 +102,10 @@ interface AgentMemoryDialogProps {
   targetDeviceId?: string;
   initialAgentConfig?: AgentConfigData | null;
   equipmentDevices?: readonly RemoteHeaderDeviceOption[];
+  onDeleteEmployee?: () => void | Promise<void>;
 }
 
-const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
+const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogContent({
   isOpen,
   onClose,
   employeeId,
@@ -108,9 +113,9 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   targetDeviceId,
   initialAgentConfig = null,
   equipmentDevices = [],
-}: AgentMemoryDialogProps) {
+  onDeleteEmployee,
+}: EmployeeSettingsDialogProps) {
   const { t } = useTypedTranslation();
-  const agentSettingsAction = useAgentSettingsAction();
   const [localVmSettingsAvailable, setLocalVmSettingsAvailable] = useState(false);
   const [localVmControlsOnly,setLocalVmControlsOnly]=useState(false);
   useEffect(() => {
@@ -138,7 +143,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   );
   const [loadedSettings, setLoadedSettings] = useState<{ key: string; generation: number } | null>(null);
   const settingsReady = settingsIdentity.ready && loadedSettings?.key === skillsScope && loadedSettings.generation === renderGeneration;
-  const [activeTab, setActiveTab] = useState<AgentMemoryTab>(() => isCustomerHostGuestView() ? 'equipment' : 'overview');
+  const [activeTab, setActiveTab] = useState<EmployeeSettingsTab>(() => isCustomerHostGuestView() ? 'equipment' : 'overview');
   const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(initialAgentConfig);
   const [memoryError, setMemoryError] = useState('');
   const [memoryLoading, setMemoryLoading] = useState(false);
@@ -147,11 +152,15 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   const [skills, setSkills] = useState<AgentSkillsOverview | null>(null);
   const [loadedSkillsScope, setLoadedSkillsScope] = useState<string | null>(null);
   const [skillsError, setSkillsError] = useState<string | null>(null);
+  const [skillsAttempt, setSkillsAttempt] = useState(0);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     if (!isOpen || !initialAgentConfig) return;
@@ -178,6 +187,9 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setLoadedSettings(null);
     setAgentConfig(null);
     setMemories(null);
+    setSkills(null);
+    setLoadedSkillsScope(null);
+    setSkillsError(null);
     setEditingOverall(false);
     setOverallEditText('');
     setEditingMemory(null);
@@ -194,12 +206,13 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     const load = async () => {
       setLoading(true);
       setLoadedSettings(null);
-      setSkills(null);
-      setLoadedSkillsScope(null);
-      setSkillsError(null);
       setError(null);
       try {
-        const { agent } = await withAgentSettingsTimeout(agentSettingsAction('overview',employeeId), 'Agent config');
+        const path = `/agents/${encodeURIComponent(employeeId)}`;
+        const options = { cache: 'no-store' as const, signal: AbortSignal.timeout(targetDeviceId ? SCOPED_SETTINGS_READ_TIMEOUT_MS : AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS) };
+        const { agent } = await (targetDeviceId
+          ? requestScopedRemoteJson<{ agent?: AgentConfigData }>({ deviceId: targetDeviceId }, path, 'GET', undefined, options)
+          : getRuntimeAPI().fetchJson<{ agent?: AgentConfigData }>('GET', path, undefined, options));
         if (!isCurrent()) return;
         if (!agent || agent.id !== employeeId) throw new Error('Agent settings unavailable');
         setAgentConfig(agent);
@@ -213,7 +226,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     };
     void load();
     return () => { cancelled = true; };
-  }, [isOpen, employeeId, skillsScope, settingsIdentity.ready, loadAttempt, agentSettingsAction]);
+  }, [isOpen, employeeId, skillsScope, settingsIdentity.ready, loadAttempt, targetDeviceId]);
 
   useEffect(() => {
     if (!isOpen || !settingsReady || activeTab !== 'memory' || usesCodexMemories || isCustomerHostGuestView()) return;
@@ -231,15 +244,17 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   }, [isOpen, settingsReady, activeTab, usesCodexMemories, employeeId, skillsScope, loadAttempt]);
 
   useEffect(() => {
-    if (!isOpen || !settingsReady || activeTab !== 'skills') return;
+    if (!isOpen || !settingsIdentity.ready || activeTab !== 'skills') return;
     let current = true;
-    void withAgentSettingsTimeout(agentSettingsAction('skills',employeeId), 'Agent skills').then(value => {
+    setLoadedSkillsScope(null);
+    setSkillsError(null);
+    void agentSettingsAction('skills', employeeId, undefined, targetDeviceId).then(value => {
       if (!current) return;
       if (!value.success) throw new Error('Skills unavailable');
       setSkills(value.skills); setLoadedSkillsScope(skillsScope);
-    }).catch(() => { if (current) { setSkillsError('Skills are unavailable. Close and reopen settings to retry.'); setLoadedSkillsScope(skillsScope); } });
+    }).catch(() => { if (current) { setSkillsError('Skills are unavailable.'); setLoadedSkillsScope(skillsScope); } });
     return () => { current = false; };
-  }, [isOpen, settingsReady, activeTab, employeeId, skillsScope]);
+  }, [isOpen, settingsIdentity.ready, activeTab, employeeId, skillsScope, targetDeviceId, skillsAttempt]);
 
   // --- Learnings editing handlers ---
 
@@ -428,7 +443,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setMemoryEditContent('');
   }, []);
 
-  const agentDisplayName = (settingsReady ? agentConfig?.name?.trim() : null) || agentName?.trim() || 'Agent';
+  const agentDisplayName = (settingsReady ? agentConfig?.name?.trim() : null) || agentName?.trim() || 'Employee';
   const equipmentItems = useMemo(
     () =>
       Array.from(
@@ -441,7 +456,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     [equipmentDevices]
   );
 
-  const allTabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
+  const allTabs: { id: EmployeeSettingsTab; label: string; icon: React.ReactNode }[] = [
     { id: 'name', label: 'Name', icon: <Pencil className="h-3.5 w-3.5" /> },
     { id: 'overview', label: 'Soul', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'models', label: 'Models', icon: <Bot className="h-3.5 w-3.5" /> },
@@ -450,11 +465,13 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     { id: 'hints', label: 'Hints', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Devices', icon: <Laptop className="h-3.5 w-3.5" /> },
     ...(localVmSettingsAvailable ? [{ id: 'virtual-machine' as const, label: 'Virtual machine', icon: <Laptop className="h-3.5 w-3.5" /> }] : []),
-    { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
+    { id: 'memory', label: 'Memories', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'skills', label: 'Skills', icon: <Wrench className="h-3.5 w-3.5" /> },
+    ...(onDeleteEmployee ? [{ id: 'delete' as const, label: 'Delete', icon: <Trash2 className="h-3.5 w-3.5" /> }] : []),
   ];
 
   const tabs = allTabs;
+  const sectionLoadsIndependently = activeTab === 'memory' || activeTab === 'skills' || activeTab === 'hints' || activeTab === 'passwords';
 
   const renderSkillsTab = () => {
     if (!settingsIdentity.ready || loadedSkillsScope !== skillsScope) {
@@ -471,51 +488,48 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           className="rounded-lg border border-neutral-200 p-3 text-xs text-neutral-700"
         >
           {skillsError}
+          <button type="button" className="ml-2 underline" onClick={() => setSkillsAttempt(attempt => attempt + 1)}>Try again</button>
         </p>
       );
     }
     const globalSkills = skills?.globalSkills ?? [];
     return (
       <div className="space-y-3">
-        <AgentSkillNotesSettingsPanel key={skillsScope} employeeId={employeeId} text={skills?.text ?? ''} onSaved={text => setSkills(value => ({ ...value, text, globalSkills: value?.globalSkills ?? [] }))} />
-        <div className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5">
+        <details key={skillsScope} className="group rounded-xl border border-neutral-200 bg-white">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-neutral-950 hover:bg-neutral-50 sm:px-4 [&::-webkit-details-marker]:hidden">
+            Edit skill instructions
+            <ChevronDown className="h-4 w-4 shrink-0 text-neutral-500 group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <div className="border-t border-neutral-100 p-3 sm:p-4">
+            <AgentSkillNotesSettingsPanel employeeId={employeeId} text={skills?.text ?? ''} onSaved={text => setSkills(value => ({ ...value, text, globalSkills: value?.globalSkills ?? [] }))} />
+          </div>
+        </details>
+        <section className="space-y-3 rounded-xl border border-neutral-200 bg-white p-3 sm:p-4" aria-label="Installed skills">
           <div className="flex items-center justify-between gap-3">
-            <div className="text-xs font-semibold text-neutral-950">Agent skills</div>
+            <h3 className="text-sm font-semibold text-neutral-950">Installed skills</h3>
             <span className="rounded-full bg-neutral-100 px-2 py-1 text-[10px] text-neutral-700">
               {globalSkills.length}
             </span>
           </div>
           {globalSkills.length > 0 ? (
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <div className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
               {globalSkills.map(skill => (
                 <details
                   key={skill.id}
-                  className="rounded-lg border border-neutral-200/80 bg-neutral-50/55 p-2.5"
+                  className="group min-w-0"
                 >
-                  <summary className="cursor-pointer text-[11px]">
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-neutral-900">
+                  <summary className="flex cursor-pointer list-none items-start gap-3 px-3 py-2.5 hover:bg-neutral-50 [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words text-sm font-semibold text-neutral-900">
                         {skill.name}
                       </span>
-                      <span className="rounded-full border border-neutral-200 px-1.5 py-0.5 text-[9px] capitalize text-neutral-600">
-                        {skill.kind}
-                      </span>
-                    </div>
-                    {skill.description ? (
-                      <p className="mt-1 text-[10px] leading-4 text-neutral-500">
-                        {skill.description}
-                      </p>
-                    ) : null}
-                    {skill.website || skill.appId ? (
-                      <p className="mt-1 truncate font-mono text-[9px] text-neutral-500">
-                        {skill.website || skill.appId}
-                      </p>
-                    ) : null}
-                    <span className="mt-2 block text-[10px] font-medium text-sky-700">
-                      View skill details
+                      {skill.description && <span className="mt-0.5 block break-words text-xs leading-5 text-neutral-600">{skill.description}</span>}
                     </span>
+                    <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] capitalize text-neutral-600">{skill.kind}</span>
+                    <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-neutral-500 group-open:rotate-180" aria-hidden="true" />
                   </summary>
-                  <div className="mt-2 border-t border-neutral-200 pt-2">
+                  <div className="space-y-2 border-t border-neutral-100 px-3 py-3">
+                    {(skill.website || skill.appId) && <p className="break-all font-mono text-xs text-neutral-500">{skill.website || skill.appId}</p>}
                     {skill.readOnly ? (
                       <p className="text-[10px] text-neutral-500">Managed skill · read only</p>
                     ) : null}
@@ -530,17 +544,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
               No website, app, or general skills linked.
             </p>
           )}
-          {skills?.text ? (
-            <details className="mt-3 rounded-lg border border-neutral-200/80 bg-neutral-50/55 px-3 py-2">
-              <summary className="cursor-pointer text-[10px] font-semibold text-neutral-700">
-                Agent-specific skill notes
-              </summary>
-              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-[10px] leading-4 text-neutral-600">
-                {skills.text}
-              </pre>
-            </details>
-          ) : null}
-        </div>
+        </section>
       </div>
     );
   };
@@ -900,7 +904,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
         })
       ) : (
         <div className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50 px-5 py-8 text-center text-xs leading-5 text-neutral-500">
-          Open Agent Settings from the device dropdown to see this agent&apos;s assigned devices.
+          Open Employee Settings from the employee dropdown to see this employee&apos;s assigned devices.
         </div>
       )}
       <AgentDevicesSettings key={employeeId} employeeId={employeeId} />
@@ -908,10 +912,10 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   );
 
   return (
-    <Dialog
+      <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title="Agent Settings"
+      title="Employee Settings"
       description={agentDisplayName}
       headerContent={
         <div className="flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 py-4 text-neutral-950 sm:px-6 sm:py-5">
@@ -920,8 +924,8 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
               <Bot className="h-[18px] w-[18px]" />
             </span>
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-semibold leading-tight text-neutral-950 sm:text-lg">
-                Agent Settings
+              <h2 className="hidden truncate text-lg font-semibold leading-tight text-neutral-950 sm:block">
+                Employee Settings
               </h2>
               {agentDisplayName ? (
                 <p className="truncate text-xs leading-relaxed text-neutral-500 sm:text-sm">
@@ -945,7 +949,8 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => { setActiveTab(tab.id); setConfirmDelete(false); setDeleteError(''); }}
                   className={`flex min-h-11 snap-start items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[11px] font-semibold transition-colors sm:min-h-0 sm:rounded-md sm:border-b-0 sm:py-1.5 sm:text-xs ${
                     isActive
                       ? 'border-blue-600 bg-blue-50 text-blue-800'
@@ -968,7 +973,24 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           )}
 
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
-            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? localVmControlsOnly ? <CustomerVmControls /> : <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady ? (
+            {activeTab === 'delete' && onDeleteEmployee ? (
+              <section className="space-y-3 rounded-xl border border-red-200 p-4">
+                <h3 className="text-sm font-semibold text-neutral-950">Delete employee</h3>
+                <p className="text-xs leading-5 text-neutral-600">Remove {agentDisplayName} and disconnect its remote access. Chats, files, and saved computer data are kept.</p>
+                {deleteError && <p role="alert" className="text-xs text-red-700">{deleteError}</p>}
+                <div className="flex flex-wrap gap-2">
+                  {confirmDelete && <button type="button" disabled={deleting} onClick={() => setConfirmDelete(false)} className="rounded-lg border px-3 py-2">Cancel</button>}
+                  <button type="button" disabled={deleting} className="rounded-lg bg-red-700 px-3 py-2 font-semibold text-white disabled:opacity-50"
+                    onClick={async () => {
+                      if (!confirmDelete) { setConfirmDelete(true); return; }
+                      setDeleting(true); setDeleteError('');
+                      try { await onDeleteEmployee(); onClose(); }
+                      catch (failure) { setDeleteError(failure instanceof Error ? failure.message : 'Employee removal failed.'); }
+                      finally { setDeleting(false); }
+                    }}>{deleting ? 'Deleting…' : confirmDelete ? 'Confirm deletion' : 'Delete employee'}</button>
+                </div>
+              </section>
+            ) : activeTab === 'virtual-machine' && localVmSettingsAvailable ? localVmControlsOnly ? <CustomerVmControls /> : <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady || (settingsIdentity.ready && sectionLoadsIndependently) ? (
               <>
             {activeTab === 'name' && <AgentNameSettingsPanel key={skillsScope} employeeId={employeeId} name={agentDisplayName} voiceGender={agentConfig?.providerSettings?.voiceGender} onSaved={(name,voiceGender) => setAgentConfig(value => ({ ...value, name, providerSettings: { ...value?.providerSettings, voiceGender } }))} />}
             {activeTab === 'overview' && <AgentSystemPromptSettingsPanel key={skillsScope} employeeId={employeeId} systemPrompt={agentConfig?.systemPrompt} onSaved={systemPrompt => setAgentConfig(value => ({ ...value, systemPrompt }))} />}
@@ -982,7 +1004,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
               </>
             ) : (
               <div className="py-8 text-center text-xs text-neutral-600">
-                <p role={error ? 'alert' : 'status'}>{!settingsIdentity.ready ? 'Sign in to load agent settings.' : loading ? 'Loading agent settings...' : error || 'Agent settings are unavailable.'}</p>
+                <p role={error ? 'alert' : 'status'}>{!settingsIdentity.ready ? 'Sign in to load Employee Settings.' : loading ? 'Loading Employee Settings…' : error || 'Employee Settings are unavailable.'}</p>
                 {settingsIdentity.ready && !loading && <button type="button" className="mt-2 underline" onClick={() => setLoadAttempt(value => value + 1)}>Try again</button>}
               </div>
             )}
@@ -994,9 +1016,9 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
 });
 
 /** Stopped native VM settings do not mount guest data hooks or imply runtime readiness. */
-export const AgentMemoryDialog = memo(function AgentMemoryDialog(props: AgentMemoryDialogProps) {
+export const EmployeeSettingsDialog = memo(function EmployeeSettingsDialog(props: EmployeeSettingsDialogProps) {
   return props.localVmSettingsOnly ? <Dialog isOpen={props.isOpen} onClose={props.onClose}
-    title="Agent Settings" description="Virtual machine" maxWidth="3xl" zIndex={100015}>
+    title="Employee Settings" description="Virtual machine" maxWidth="3xl" zIndex={100015}>
     <CustomerLocalSetupPage embedded />
-  </Dialog> : <AgentSettingsDeviceContext.Provider value={props.targetDeviceId}><AgentMemoryDialogContent {...props} /></AgentSettingsDeviceContext.Provider>;
+  </Dialog> : <AgentSettingsDeviceContext.Provider value={props.targetDeviceId}><EmployeeSettingsDialogContent {...props} /></AgentSettingsDeviceContext.Provider>;
 });

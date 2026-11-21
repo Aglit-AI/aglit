@@ -1,7 +1,6 @@
 import { EmployeeSelectorTriggerContent, employeeSelectorTriggerClassName } from './EmployeeSelectorTriggerContent';
 import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
 import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
-import { EmployeeRemovalDialog } from './EmployeeRemovalDialog';
 import { useEmployeeDeviceInventory } from './useEmployeeDeviceInventory';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { EmployeeDeviceList } from './EmployeeDeviceList';
@@ -22,7 +21,6 @@ import {
   Mail,
   MonitorSmartphone,
   Settings,
-  Trash2,
 } from 'lucide-react';
 
 import { HostComputerOptions } from './HostComputerOptions';
@@ -56,6 +54,7 @@ interface RemoteEmployeeSelectorProps {
     employeeId: string;
     agentName: string;
     device?: RemoteHeaderDeviceOption;
+    onDeleteEmployee?: () => void | Promise<void>;
   }) => void;
 }
 
@@ -124,8 +123,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const workspace = useNativeWorkspaceEmployees();
   const localEmployee = workspace.computers.find(employee => employee.local);
   const effectiveSelectedDeviceId = workspace.peer?.deviceId ?? localEmployee?.deviceId ?? selectedDeviceId;
-  const [removing, setRemoving] = useState(false);
-  const [removalTarget, setRemovalTarget] = useState<{deviceId:string;name:string}|null>(null);
   const [actionError, setActionError] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const deviceInventory = useEmployeeDeviceInventory(isOpen,selectedDeviceId);
@@ -218,7 +215,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       if (!(target instanceof Node)) {
         return;
       }
-      if (target instanceof Element && target.closest('.employee-removal-overlay')) return;
+      if (target instanceof Element && target.closest('.employee-removal-overlay, .employee-settings-overlay')) return;
       if (containerRef.current?.contains(target) || menuRef.current?.contains(target)) {
         return;
       }
@@ -518,7 +515,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             isSelected
                               ? 'border-neutral-300 bg-neutral-100'
                               : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
-                          } pr-20`}
+                          } pr-12`}
                         >
                           <EmployeeStreamThumbnail
                             src={devicePreviewSrc}
@@ -560,42 +557,25 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             ) : null}
                           </span>
                         </a>
-                        {(
+                        {onOpenAgentSettings && (
                           <button
                             type="button"
-                            disabled={!onOpenAgentSettings || removing}
-                            title={`Agent settings for ${option.label}`}
-                            aria-label={`Agent settings for ${option.label}`}
+                            title={`Employee Settings for ${option.label}`}
+                            aria-label={`Employee Settings for ${option.label}`}
                             onClick={event => {
                               event.preventDefault();
                               event.stopPropagation();
-                              if (!onOpenAgentSettings || removing) return;
                               setActionError('');
                               void resolveEmployeeSettingsTarget(device.deviceId).then(target => {
                                 setIsOpen(false);
-                                onOpenAgentSettings({employeeId:target.employeeId,agentName:option.label,device:target.local?undefined:device});
+                                onOpenAgentSettings({ employeeId: target.employeeId, agentName: option.label,
+                                  device: target.local ? undefined : device,
+                                  onDeleteEmployee: onDeleteDevice ? () => onDeleteDevice(device.deviceId) : undefined });
                               }).catch(error=>setActionError(error instanceof Error?error.message:'Employee settings unavailable'));
                             }}
-                            className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 right-11`}
+                            className="absolute right-2 top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 sm:[@media(hover:hover)]:opacity-0 sm:[@media(hover:hover)]:group-hover:opacity-100 sm:[@media(hover:hover)]:group-focus-within:opacity-100"
                           >
                             <Settings size={14} aria-hidden="true" />
-                          </button>
-                        )}
-                        {(
-                          <button
-                            type="button"
-                            disabled={!onDeleteDevice || removing}
-                            title={`Remove ${option.label}`}
-                            aria-label={`Remove ${option.label}`}
-                            onClick={event => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              setActionError('');
-                              if (onDeleteDevice && !removing) { setRemovalTarget({deviceId:device.deviceId,name:option.label}); setIsOpen(false); }
-                            }}
-                            className="absolute right-2 top-1/2 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-red-50 hover:text-red-600 focus:bg-red-50 focus:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/20"
-                          >
-                            <Trash2 size={14} aria-hidden="true" />
                           </button>
                         )}
 
@@ -609,15 +589,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
           </div>, document.body
         ) : null}
 
-        {removalTarget && <EmployeeRemovalDialog name={removalTarget.name} busy={removing} error={actionError}
-          onCancel={() => setRemovalTarget(null)}
-          onConfirm={() => {
-            if (!onDeleteDevice || removing) return;
-            const target = removalTarget; setRemoving(true); setActionError('');
-            void Promise.resolve().then(() => onDeleteDevice(target.deviceId)).then(() => setRemovalTarget(null))
-              .catch(error => setActionError(error instanceof Error ? error.message : 'Employee removal failed'))
-              .finally(() => setRemoving(false));
-          }} />}
       </div>
     );
   }

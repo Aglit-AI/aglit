@@ -14,20 +14,22 @@ export async function readAgentCodexMemories(storage: FileStorageManager, employ
     entries = await fs.promises.readdir(root, { withFileTypes: true });
   }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'empty', documents: [] }; throw error; }
-  if (entries.length > 512) throw Error('Native memory inventory exceeds its budget');
+  if (entries.length > 4096) throw Error('Native session inventory exceeds its budget');
   const documents: Array<{ name: string; text: string }> = [];
   let total = 0;
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink() || !/^[A-Za-z0-9_-]{1,128}$/.test(entry.name)) continue;
     const home = path.join(root, entry.name, '.codex-home', '.codex');
-    if (!fs.existsSync(home)) continue;
-    const scope = await admitNativeSessionHistory(storage, employeeId, entry.name);
-    await scope.assertCurrent();
-    if (scope.originalCodexHome !== home || fs.realpathSync(home) !== home) throw Error('Original native memory home required');
+    let scope: Awaited<ReturnType<typeof admitNativeSessionHistory>> | undefined;
     for (const directory of ['memories', 'memories_v2']) for (const name of ['memory_summary.md', 'MEMORY.md']) {
       const file = path.join(home, directory, name);
       let stat: fs.Stats;
-      try { stat = fs.lstatSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+      try { stat = await fs.promises.lstat(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+      if (!scope) {
+        scope = await admitNativeSessionHistory(storage, employeeId, entry.name);
+        await scope.assertCurrent();
+        if (scope.originalCodexHome !== home || fs.realpathSync(home) !== home) throw Error('Original native memory home required');
+      }
       if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(file) !== file || stat.size > 131072) throw Error('Native memory document denied');
       const handle = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
       let bytes: Buffer;

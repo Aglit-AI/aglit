@@ -5183,15 +5183,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
                           selectedDeviceId={headerSelectorSelectedDeviceId}
                           onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
                           onSelectDevice={selectEmployeeDevice}
-                          onDeleteDevice={deviceId => {
-                            if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
-                            return onDeleteRemoteHeaderDevice(deviceId);
-                          }}
+                          onDeleteDevice={onDeleteRemoteHeaderDevice ?? undefined}
                           devicePreviewSrcs={devicePreviewSrcs}
                           onOpenAgentSettings={target => {
                             openAgentConfigForTarget({
                               employeeId: target.employeeId,
                               agentName: target.agentName,
+                              onDeleteEmployee: target.onDeleteEmployee,
                               device: useLocalDesktopTransport && target.device?.deviceId === headerSelectorSelectedDeviceId ? undefined : target.device,
                             });
                           }}
