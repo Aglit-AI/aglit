@@ -14,9 +14,10 @@ const need=value=>{if(!value)throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_
 const stages=new Set(['deploy:canary','deploy','deploy:verify-canary','deploy:verify-production']);
 const stagingStages=new Set(['deploy:staging','deploy:staging-check','deploy:staging-verify']);
 const pipelineMarkers=['AGLIT_PIPELINE_RUN_ID','AGLIT_PIPELINE_SOURCE_COMMIT','AGLIT_PIPELINE_CONFIG_REVISION','AGLIT_PIPELINE_RELEASE_AUTHORIZATION'];
-// Allow both bounded 75-second control reads, their retry delay and child startup.
+// The child has the same total budget as before. Reserve time for a full final
+// SDK read (75s in cli/src/control.cjs) and for child startup/serialization.
 const nativePublicationReadTimeoutMs=160_000;
-const nativePublicationReadRetryDelayMs=250;
+const nativePublicationLastReadBudgetMs=75_000+5_000;
 const nativePublicationReadFailures=new Set(['transport-unavailable','control-rejected','invalid-projection']);
 function hasPipelineContext(){return pipelineMarkers.some(key=>process.env[key]!==undefined);}
 function record(file,maximum=16*1024**2,privateOnly=true){
@@ -220,18 +221,20 @@ async function readNativePublication(){
  const held=files.read(input.configPath);need(held);
  const control=require('../../packages/cli/src/control.cjs').control;
  const read=()=>control(input.configPath,'pipelines-cli-acceptance',{run_id:input.runId,source:input.source});
- let value;
- try{value=await read();}catch(error){
-  // Older controllers mask transient owner inventory failures in their callback.
-  // One fresh read is safe even when that generic acknowledgement was a denial:
-  // no publication can proceed without a newly validated positive projection.
-  const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence';
-  if(!uncertain&&!publicationTransportUnavailable(error))throw controlRejected(error);
-  // Only replay this read. A fresh authenticated reply still has to match the
-  // original projection, active run, native supervisor and frozen source.
-  await pause(nativePublicationReadRetryDelayMs);
-  files.unchanged(input.configPath,held);
-  try{value=await read();}catch(retryError){throw publicationTransportUnavailable(retryError)?Error('transport-unavailable'):controlRejected(retryError);}
+ const lastReadAt=Date.now()+nativePublicationReadTimeoutMs-nativePublicationLastReadBudgetMs;
+ let value,delay=1000;
+ for(;;){
+  try{value=await read();break;}catch(error){
+   // Older controllers mask transient inventory failures behind this exact
+   // acknowledgement. A definitive denial or invalid projection never proceeds.
+   const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence';
+   const unavailable=publicationTransportUnavailable(error);
+   if(!uncertain&&!unavailable)throw controlRejected(error);
+   if(Date.now()+delay>lastReadAt)throw unavailable?Error('transport-unavailable'):controlRejected(error);
+   await pause(delay);
+   files.unchanged(input.configPath,held);
+   delay=Math.min(delay*2,15000);
+  }
  }
  files.unchanged(input.configPath,held);
  try{
