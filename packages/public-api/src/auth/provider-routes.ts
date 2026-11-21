@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { createAuthorizationService } from '../services/authorization-service';
 import { hasGmailSendCredentials } from '../worker/gmail-send-service';
-import { deploymentPolicy, secureAuthUrl } from './deployment';
+import { deploymentPolicy, isAccountBrowserOrigin, secureAuthUrl } from './deployment';
 import { accountAuthProviders, AuthProviderError } from './provider-spi';
 import { sameSecret } from './providers/oidc';
 import { completeFederatedLogin, type FederatedLoginEnv } from './federated-login';
@@ -207,12 +207,7 @@ const BROWSER_ACCOUNT_COOKIE = '__Host-aglit_account_server';
 const BROWSER_COOKIE_AGE_SECONDS = 30 * 24 * 60 * 60;
 const BROWSER_REQUEST_AGE_MS = 24 * 60 * 60 * 1000;
 
-function isAccountBrowserOrigin(installationOrigin: string, caller?: string): caller is string {
-  if (!installationOrigin.startsWith('https:') || !caller) return false;
-  return caller === installationOrigin ||
-    installationOrigin === 'https://staging.aglit.ai' && caller === 'https://console.staging.aglit.ai' ||
-    installationOrigin === 'https://dev.aglit.ai' && caller === 'https://console.dev.aglit.ai';
-}
+
 
 type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;browserOrigin?:string;failed?:'additional_verification_required'|'identity_provider_denied';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
 const nativeKey=(id:string)=>'native-login:'+createHash('sha256').update(id).digest('hex');
