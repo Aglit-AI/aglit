@@ -325,7 +325,7 @@ pipelines:
         metadata:
           - label: Partner Center (automatic submission and release)
             url: https://partner.microsoft.com/en-us/dashboard/products/9NXF276M579P/overview
-        employeeId: c539133b-97b3-4443-be69-dbdb77093857
+        employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
       - id: upload
         name: Upload validated Windows Store candidate
         command: pnpm run prepare:windows-store-submission
@@ -379,7 +379,7 @@ pipelines:
         #         source, hashes and actual result in this workflow's durable task.
         #         Stop with the actual blocker if validation or readback fails.
         #         Never click Submit for certification or Publish now here.
-        employeeId: c539133b-97b3-4443-be69-dbdb77093857
+        employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
       # Use a new stage ID so the retired review gate does not pause certification.
       - id: certify
         name: Submit Windows candidate for certification
@@ -424,7 +424,7 @@ pipelines:
         #         manual Publish now hold during certification. An attempted click or upload is not a
         #         submitted result. If the outcome is unknown, inspect before any
         #         retry. Never click Publish now in this certification workflow.
-        employeeId: c539133b-97b3-4443-be69-dbdb77093857
+        employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
       - id: publish
         manualApproval: true
         name: Publish approved Windows candidate
@@ -773,4 +773,4 @@ pipelines:
         #         task-completed flag. Missing, failed or blocked acceptance must
         #         leave the Publish now hold intact. Do not retest another version
         #         or substitute a prior run's success to release this submission.
-        employeeId: c539133b-97b3-4443-be69-dbdb77093857
+        employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
