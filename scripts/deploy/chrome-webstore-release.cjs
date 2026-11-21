@@ -98,6 +98,14 @@ async function release(file, {fetcher=fetch, token, cache, wait=ms=>new Promise(
     publishType:'DEFAULT_PUBLISH',skipReview:false,blockOnWarnings:true};
   const save = fields => {Object.assign(receipt,fields,{observedAt:new Date().toISOString()});
     const tmp=receiptFile+'.'+crypto.randomUUID();fs.writeFileSync(tmp,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});fs.renameSync(tmp,receiptFile);};
+  function finish(state, storeStatus) {
+    save({state, storeStatus});
+    const saved = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
+    if (!require('node:util').isDeepStrictEqual(saved, receipt) || decision(c, storeStatus, saved) !== state) {
+      throw Error('Chrome delivery receipt differs from the verified Store status');
+    }
+    return saved;
+  }
   async function request(suffix,body,upload=false) {
     const url=(upload?base.replace('/v2/','/upload/v2/'):base)+suffix;
     const response=await fetcher(url,{method:body===undefined?'GET':'POST',
@@ -108,7 +116,7 @@ async function release(file, {fetcher=fetch, token, cache, wait=ms=>new Promise(
   }
   let status=await request(':fetchStatus');
   const action=decision(c,status,prior);
-  if(action!=='upload'){save({state:action,storeStatus:status});return receipt;}
+  if(action!=='upload')return finish(action,status);
   // An earlier uncertain upload/submission must be read, never blindly repeated.
   if(prior?.state && !['upload_succeeded','ready_to_submit'].includes(prior.state))
     throw Error('Prior delivery attempt needs reconciliation; no automatic retry');
@@ -129,8 +137,7 @@ async function release(file, {fetcher=fetch, token, cache, wait=ms=>new Promise(
   status=await request(':fetchStatus');
   if(![...versions(status.submittedItemRevisionStatus),...versions(status.publishedItemRevisionStatus)].includes(c.version))
     throw Error('Exact submitted version not observed; inspect receipt before retry');
-  save({state:versions(status.publishedItemRevisionStatus).includes(c.version)?'published':'pending',storeStatus:status});
-  return receipt;
+  return finish(versions(status.publishedItemRevisionStatus).includes(c.version)?'published':'pending',status);
 }
 module.exports={decision,compareVersion,validateCandidate,release,readCredential,verifyCredential};
 if(require.main===module){

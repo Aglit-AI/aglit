@@ -13,32 +13,4 @@ stages:
         url: https://chromewebstore.google.com/detail/bbobmchijgohbkajmidhccpdgmdfinno
       - label: Publisher dashboard
         url: https://chrome.google.com/webstore/devconsole/7767c08c-ee13-44ac-b013-7a20d8f9511b/bbobmchijgohbkajmidhccpdgmdfinno/edit/status
-    workflows:
-      - id: submit-review
-        name: Verify the source-bound submission
-        task:
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-          message: |
-            Allen authorized unattended future Chrome extension deployment and
-            automatic publication immediately after Google approval on November 7,
-            2026. The owning command builds the admitted source, validates the exact
-            ZIP and pinned Store identity, and submits using DEFAULT_PUBLISH with
-            skipReview false and blockOnWarnings true. Google handles publication
-            after approval; there is no second manual publication gate.
-
-            Read the exact pipeline-candidate.json path printed by this command and
-            the matching cache delivery/<version>.json receipt. Verify sourceCommit,
-            version, contentDigest, archiveSha256, publishType, and actual Store
-            status. A pending review is submitted, not yet published. Preserve an
-            unrelated active submission and newer versions. Never cancel a review,
-            overwrite an occupied version, or blindly repeat an uncertain request.
-
-            Routine releases preserve the existing Store listing, screenshots,
-            permissions disclosures, and visibility. If a change requires listing
-            or disclosure edits, reconcile those through the original publisher UI
-            before release and retain actual readback; do not invent attestations.
-            Use only the existing pinned service account retained privately on the
-            original runner. Never create keys/grants or put credentials in source,
-            logs, screenshots, artifacts, or receipts. A missing credential remains
-            a setup failure, not a reason to weaken authentication.
     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
