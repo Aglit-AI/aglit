@@ -196,6 +196,10 @@ interface SignatureInfo {
   source: SignatureSource;
 }
 
+export function isWorkerApiKeyIdentityEmail(email: string): boolean {
+  return email.toLowerCase() === WORKER_API_KEY_IDENTITY_EMAIL;
+}
+
 function getTrustedDeviceEmailSessionIdentity(input: {
   mode: RemoteAccessSecurityMode;
   publicChatSession:

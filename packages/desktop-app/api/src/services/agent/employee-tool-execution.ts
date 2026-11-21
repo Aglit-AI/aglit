@@ -2080,7 +2080,7 @@ export class EmployeeToolExecution {
             _meta.source === 'user' && !isAuthenticatedLocalSdkRequest(req) &&
             (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))) &&
             /^[^\s@]+@[^\s@]+$/u.test(authenticatedSenderEmail) && authenticatedSenderEmail.length <= 254 &&
-            authenticatedSenderEmail.toLowerCase() !== 'api-key@aglit.ai'
+            !(await import('../../middleware/remote-api-access-security-middleware')).isWorkerApiKeyIdentityEmail(authenticatedSenderEmail)
               ? authenticatedSenderEmail : undefined,
           // Only the native approval resolution above may authorize credential consumption.
           approvedExecution: approvalStatusForMetadata === 'approved',
