@@ -1088,7 +1088,9 @@ class FolderSyncCore {
       if(this.outbound.size+this.openingOutbound>=MAX_OUTBOUND_SESSIONS){
         let stalled;
         for(const [key,item]of this.outbound){
-          if(item.pausedAt===undefined||now-item.pausedAt<STALLED_RECEIVER_MS)continue;
+          // After a numbered request is acknowledged, its saved frame can replay the reply.
+          const resumable=item.frameIndex>1;
+          if(item.pausedAt===undefined||!resumable&&now-item.pausedAt<STALLED_RECEIVER_MS)continue;
           if(!stalled||item.pausedAt<stalled.pausedAt)stalled={key,pausedAt:item.pausedAt};
         }
         if(!stalled)throw Error('Four partial peer transfers are already active');
