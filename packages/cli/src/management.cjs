@@ -163,12 +163,17 @@ async function managementCommand(configPath, control, command, argument, values,
     if (!sending) return call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
     const chatId = values.chat || messageId;
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
-    const result = await call('p1_chat',{
-      action:'send_message',employee_id:employee,message,client_message_id:messageId,
-      ...(values.chat ? {session_id:chatId} : {create_session_id:chatId}),
-      model_connection_source:'device',completion_mode:'queued',focus:false,
-    },45);
-    const accepted = result.sessionId ?? result._meta?.sessionId;
+    let accepted;
+    if (values.chat) {
+      const reply = await request({method:'POST',path:'/chats/'+chatId+'/pending-message',
+        body:{employeeId:employee,clientMessageId:messageId,message}});
+      if (reply.success && reply.queued) accepted = reply.sessionId;
+    } else {
+      const result = await call('p1_chat',{action:'send_message',employee_id:employee,
+        message,client_message_id:messageId,create_session_id:chatId,
+        model_connection_source:'device',completion_mode:'queued',focus:false},45);
+      accepted = result.sessionId ?? result._meta?.sessionId;
+    }
     if (accepted !== chatId) throw Error('The runtime did not confirm the selected chat. Inspect the chat before retrying.');
     return {employeeId:employee,sessionId:chatId,requestId:messageId,queued:true};
   }

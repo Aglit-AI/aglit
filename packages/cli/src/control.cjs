@@ -7,7 +7,7 @@ function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTime
   // Keep builtins inside the function so bundling cannot leave free aliases.
   const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
   if (sdkRequest && !(sdkRequest.method === 'GET' && sdkRequest.path === '/agents' ||
-      sdkRequest.method === 'POST' && (sdkRequest.path === '/chats/init' || /^\/agents\/[A-Za-z0-9._-]+\/tools\/execute$/.test(sdkRequest.path))))
+      sdkRequest.method === 'POST' && (sdkRequest.path === '/chats/init' || /^\/chats\/[A-Za-z0-9._-]+\/pending-message$/.test(sdkRequest.path) || /^\/agents\/[A-Za-z0-9._-]+\/tools\/execute$/.test(sdkRequest.path))))
     throw Error('Unsupported CLI SDK request');
   const stat = fs.lstatSync(configPath);
   if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(configPath) !== configPath || stat.nlink !== 1 || stat.size > 65536 ||
