@@ -161,7 +161,13 @@ const verifyCopied=root=>{oauthResources?.verifyCopied(root);if(codexResource)co
 // installed version to the frozen Host importer rather than a package range.
 const electronVersion=own('electron/package.json').version,electronPins=own('yaml').parseAllDocuments(read(path.join(repo,'pnpm-lock.yaml'),16*1024**2).toString('utf8')).map(document=>{if(document.errors.length)throw Error('Frozen Host dependency lock required');return document.toJS()?.importers?.['packages/host-app']?.devDependencies?.electron?.version;}).filter(value=>value!==undefined);
 if(!/^\d+\.\d+\.\d+$/.test(electronVersion)||electronPins.length!==1||typeof electronPins[0]!=='string'||electronVersion!==electronPins[0].split('(')[0])throw Error('Frozen installed Host Electron version required');
-module.exports={appId:'ai.aglit.desktop',productName:'Aglit Mini Computer',executableName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,electronVersion,
+module.exports={appId:'ai.aglit.desktop',productName:'Aglit Mini Computer',executableName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],electronVersion,
+ beforeBuild:async options=>{
+  if(options.appDir!==controller.app||options.electronVersion!==electronVersion||options.platform?.nodeName!=='win32'||options.arch!=='x64')throw Error('Admitted thin Windows controller build required');
+  verifyInputs();
+  // The compiler bundled the controller and admitted its native resources.
+  return false;
+ },
  // Copy managed archives without compression's per-worker memory allocation.
  ...(managed?{compression:'store'}:{}),
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],

@@ -138,8 +138,10 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
  const missing=[...blobs].filter(oid=>!available.has(oid));
  // Keep argv bounded on Windows; each fetch requests the exact selected blobs
  // without moving a ref, writing FETCH_HEAD or starting Git maintenance.
+ // Partial clones may already have the containing commit. Advertising it as
+ // common history lets the server omit the very blobs this fetch needs.
  for(let offset=0;offset<missing.length;offset+=128)
-  await git(['-c','maintenance.auto=false','-c','gc.auto=0','fetch','--no-auto-maintenance','--no-write-fetch-head','--no-tags','--no-recurse-submodules','origin',...missing.slice(offset,offset+128)]);
+  await git(['-c','maintenance.auto=false','-c','gc.auto=0','-c','fetch.negotiationAlgorithm=noop','fetch','--no-auto-maintenance','--no-write-fetch-head','--no-tags','--no-recurse-submodules','origin',...missing.slice(offset,offset+128)]);
  console.log(JSON.stringify({phase:'pipeline-source-hydration',sourceCommit,selectedBlobs:blobs.size,missingBlobs:missing.length,elapsedMs:Date.now()-hydrationStarted}));
  if(integrated.length){
   // These exact bytes already live in the selected reviewed commit. Preserve

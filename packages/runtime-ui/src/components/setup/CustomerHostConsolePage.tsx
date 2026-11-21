@@ -21,7 +21,7 @@ import productCopy from '../../../../types/src/product-copy.json';
 import productIntro from '../../../../host-setup-shared/src/ui/product-intro-copy.json';
 import '../../../../host-setup-shared/src/ui/product-introduction.css';
 
-const AgentMemoryDialog=lazy(()=>import('../chat/dialog/AgentMemoryDialog').then(module=>({default:module.AgentMemoryDialog})));
+const EmployeeSettingsDialog=lazy(()=>import('../chat/dialog/EmployeeSettingsDialog').then(module=>({default:module.EmployeeSettingsDialog})));
 
 let productImport: Promise<typeof import('../../App')> | undefined;
 const loadProduct = () => productImport ??= (async()=>{
@@ -132,7 +132,7 @@ export function NativeRuntimeConsolePage(){
  // The guest App remains unmounted and runtime authorization remains revoked.
  if(connectionState==='setup'&&mobileNativeRuntimeBridge()?.setup)return <CustomerMobileAgentSetup adapter={mobileNativeRuntimeBridge()!.setup!} existingModelsLogin={<ExistingModelsLoginLink />}/>;
  if(connectionState==='setup'&&setup&&agentSettingsOpen&&agentSettingsTarget)return <QueryClientProvider client={queryClient}>
-  <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><AgentMemoryDialog isOpen localVmSettingsOnly onClose={closeAgentSettings}
+  <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><EmployeeSettingsDialog isOpen localVmSettingsOnly onClose={closeAgentSettings}
    employeeId={agentSettingsTarget.employeeId} agentName={agentSettingsTarget.agentName??undefined}/></Suspense>
  </QueryClientProvider>;
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;

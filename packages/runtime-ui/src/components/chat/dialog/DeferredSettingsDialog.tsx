@@ -22,7 +22,7 @@ class SettingsLoadBoundary extends Component<{ children: ReactNode; onClose(): v
 }
 
 /** Settings loading and rendering failures stay inside their own dialog. */
-export function DeferredSettingsDialog<P extends object>({ load, dialogProps, onClose, title = 'Agent Settings' }: {
+export function DeferredSettingsDialog<P extends object>({ load, dialogProps, onClose, title = 'Employee Settings' }: {
   load(): Promise<{ default: ComponentType<P> }>; dialogProps: P; onClose(): void; title?: string;
 }) {
   const [attempt, setAttempt] = useState(0);

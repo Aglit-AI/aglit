@@ -22,7 +22,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
-import { AlertCircle, ArrowRightLeft, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowRightLeft, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -2868,6 +2868,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     timelineScrollRestoration.followsEnd(session.id || sessionId || '')
   );
   const isAtBottomRef = useRef(isAtBottom);
+  const [canJumpToLatest, setCanJumpToLatest] = useState(false);
+  const updateJumpToLatestVisibility = useCallback((container: HTMLDivElement) => {
+    setCanJumpToLatest(
+      container.clientHeight > 0 &&
+      !isTimelineAtBottom(container.scrollHeight, container.scrollTop, container.clientHeight)
+    );
+  }, []);
   const timelineTouchYRef = useRef<number | null>(null);
   const olderHistoryBoundaryRef = useRef<HTMLDivElement | null>(null);
   const contentResizeFrameRef = useRef<number | null>(null);
@@ -4052,6 +4059,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       let previousClientHeight = node.clientHeight;
       const updateScrollState = () => {
         const currentScrollTop = node.scrollTop;
+        updateJumpToLatestVisibility(node);
         // Minimized panes may have zero-height layout by the time they unmount.
         // Retain the last visible position as well as the cleanup snapshot.
         if (initialViewportReadyRef.current) {
@@ -4090,7 +4098,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         updateScrollState();
       });
     },
-    [session.id, sessionId, cancelSmoothTimelineScroll]
+    [session.id, sessionId, cancelSmoothTimelineScroll, updateJumpToLatestVisibility]
   );
 
   useEffect(() => {
@@ -4196,6 +4204,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     const observer = new ResizeObserver(() => {
+      updateJumpToLatestVisibility(container);
       if (
         !isAtBottomRef.current ||
         effectiveLoadingOlderHistory ||
@@ -4236,6 +4245,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     isStreaming,
     scrollToTimelineEnd,
     streamingPreviewVisible,
+    updateJumpToLatestVisibility,
   ]);
   const latestRenderedAssistantKey = useMemo(() => {
     if (!latestRenderedAssistantMessage) {
@@ -4479,8 +4489,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   return (
     <Fragment>
+    <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col">
       <div
         ref={attachScrollContainer}
+        tabIndex={-1}
         onPointerDownCapture={() => {
           releaseComposerFocusForTimelineSelection();
           cancelSmoothTimelineScroll();
@@ -4522,6 +4534,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className="session-timeline-virtuoso flex-1 min-h-0 w-full select-text overflow-y-auto"
         style={
           {
+            maskImage: canJumpToLatest
+              ? 'linear-gradient(to bottom, black calc(100% - 42px), transparent)'
+              : undefined,
             WebkitAppRegion: 'no-drag',
             WebkitUserSelect: 'text',
             userSelect: 'text',
@@ -4559,6 +4574,29 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       </div>
 
+      {canJumpToLatest ? (
+        <button
+          type="button"
+          aria-label={t('chat.timeline.jumpToLatest')}
+          title={t('chat.timeline.jumpToLatest')}
+          onClick={event => {
+            const container = scrollContainerRef.current;
+            if (!container) return;
+            olderHistoryRestoreRef.current = null;
+            if (event.detail === 0) container.focus({ preventScroll: true });
+            isAtBottomRef.current = true;
+            setIsAtBottom(true);
+            scrollToTimelineEnd('auto');
+            updateJumpToLatestVisibility(container);
+          }}
+          className="absolute bottom-0.5 left-1/2 z-20 inline-flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/90 text-slate-600 shadow-sm after:absolute after:-inset-1 after:rounded-full hover:bg-white hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-slate-600/70 dark:bg-slate-900/90 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+        >
+          <ArrowDown className="h-4 w-4" aria-hidden="true" />
+        </button>
+      ) : null}
+
+      </div>
+      {todoProgress}
       {/* Assistant Chain Dialog */}
       {assistantDialogPayload && (
         <AssistantReasoningDialog

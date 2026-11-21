@@ -10,7 +10,7 @@ import { currentModelOwner } from '../services/provider/user-model-connections';
 import { getPublicApiBaseUrl } from '../config/remote-config';
 import { createBearerAuthHeaders } from '../utils/public-api-client';
 import {
-  createSharedCredentialFile, createSharedPassword, isDeviceCredentialService, listLocalCredentials,
+  createSharedCredentialFile, createSharedPassword, deleteLocalCredential, isDeviceCredentialService, listLocalCredentials,
   listSharedCredentialFiles, maxSharedCredentialFileBytes, readLocalSharedDeviceCredential,
   readSharedCredentialFile, updateSharedPassword,
 } from '../services/devices/team-device-credentials';
@@ -25,13 +25,14 @@ const validSecret = (value: unknown): value is string => typeof value === 'strin
   !!value.trim() && value.length <= 8192 && !/[\x00-\x1f\x7f]/.test(value);
 const validLabel = (value: unknown, length: number): value is string => typeof value === 'string' &&
   !!value.trim() && value.length <= length && !/[\x00-\x1f\x7f]/.test(value);
+const validDescription = (value: unknown): value is string => value === '' || validLabel(value, 500);
 const validName = (value: unknown): value is string => validLabel(value, 200) &&
   value === value.trim() && value !== '.' && value !== '..' && !/[\\/:]/.test(value);
 
 type SettingsAction =
-  | { action: 'reveal' | 'download_file'; id: string }
-  | { action: 'update'; id: string; password: string }
-  | { action: 'create_credential'; website: string; username: string; password: string }
+  | { action: 'reveal' | 'download_file' | 'delete'; id: string }
+  | { action: 'update'; id: string; password?: string; description?: string }
+  | { action: 'create_credential'; website: string; username: string; password: string; description?: string }
   | { action: 'upload_file'; name: string; content: string };
 
 function settingsAction(value: unknown): SettingsAction | undefined {
@@ -41,18 +42,25 @@ function settingsAction(value: unknown): SettingsAction | undefined {
   const id = typeof body.id === 'string' && idPattern.test(body.id) ? body.id : undefined;
   switch (body.action) {
     case 'reveal':
+    case 'delete':
     case 'download_file':
       if (keys === 'action,id' && id) return { action: body.action, id };
       return;
-    case 'update':
-      if (keys === 'action,id,password' && id && validSecret(body.password))
-        return { action: body.action, id, password: body.password };
+    case 'update': {
+      const password = validSecret(body.password) ? body.password : undefined;
+      const description = validDescription(body.description) ? body.description.trim() : undefined;
+      if (id && (keys === 'action,id,password' && password || keys === 'action,description,id' && description !== undefined ||
+          keys === 'action,description,id,password' && password && description !== undefined))
+        return { action: body.action, id, password, description };
       return;
+    }
     case 'create_credential': {
       const website = validLabel(body.website, 300) ? normalizeWebsite(body.website) : null;
-      if (keys === 'action,password,username,website' && website && validSecret(body.password) &&
+      const description = typeof body.description === 'string' ? body.description.trim() : undefined;
+      if ((keys === 'action,password,username,website' || keys === 'action,description,password,username,website' &&
+          validDescription(description)) && website && validSecret(body.password) &&
           (validLabel(body.username, 300) || body.username === '' && isDeviceCredentialService(website))) {
-        return { action: body.action, website, username: body.username.trim(), password: body.password };
+        return { action: body.action, website, username: body.username.trim(), password: body.password, description: description || undefined };
       }
       return;
     }
@@ -121,11 +129,11 @@ export function createAgentPasswordSettingsHandlers(storage: FileStorageManager)
         return res.status(403).json({ error: 'Password team scope changed' });
 
       const sharedEntries = shared?.credentials.map(item => ({
-        website: item.website, username: item.username, shared: true,
+        website: item.website, username: item.username, description: item.description, shared: true,
       })) ?? [];
       const entries = [...(teamId === undefined ? listLocalSettingsPasswords().map(item => ({ ...item, shared: false })) : []), ...sharedEntries]
         .map(item => ({
-          ...item, canEdit: item.shared,
+          ...item, canEdit: item.shared, canDelete: item.shared,
           id: createHash('sha256').update(JSON.stringify([original.ownerId, deviceId, employeeId,
             item.shared ? shared?.team_id : null, item.website, item.username])).digest('hex'),
         })).sort((a, b) => a.website.localeCompare(b.website) || a.username.localeCompare(b.username));
@@ -133,14 +141,14 @@ export function createAgentPasswordSettingsHandlers(storage: FileStorageManager)
       if (!body) {
         const files = typeof teamId === 'string' ? await listSharedCredentialFiles(storage, context, teamId) : undefined;
         await assertCurrent();
-        return res.json({ deviceId, teamId: shared?.team_id, passwords: entries, files, supportsAdd: files !== undefined });
+        return res.json({ deviceId, teamId: shared?.team_id, passwords: entries, files, supportsAdd: Boolean(shared?.team_id) });
       }
       if (body.action === 'create_credential' || body.action === 'upload_file' || body.action === 'download_file') {
         if (typeof teamId !== 'string' || !await canManageTeam(storage, original.ownerId, teamId, deviceId))
           return res.status(403).json({ error: 'Team administrator required' });
         await assertCurrent();
         if (body.action === 'create_credential')
-          await createSharedPassword(storage, context, body.website, body.username, teamId, body.password, assertCurrent);
+          await createSharedPassword(storage, context, body.website, body.username, teamId, body.password, assertCurrent, body.description);
         else if (body.action === 'upload_file')
           await createSharedCredentialFile(storage, context, teamId, body.name, body.content, assertCurrent);
         else {
@@ -156,9 +164,16 @@ export function createAgentPasswordSettingsHandlers(storage: FileStorageManager)
       if (!entry) return res.status(404).json({ error: 'Password is no longer available' });
       await assertCurrent();
       const username = isDeviceCredentialService(entry.website) ? undefined : entry.username;
+      if (body.action === 'delete') {
+        if (!entry.shared || !shared) return res.status(403).json({ error: 'Use the original password source to remove this entry' });
+        const result = await deleteLocalCredential(storage, context, entry.website, username, { teamId: shared.team_id, assertOwner: assertCurrent });
+        await assertCurrent();
+        if (!result.deleted) return res.status(404).json({ error: 'Password is no longer available' });
+        return res.json({ success: true });
+      }
       if (body.action === 'update') {
         if (!entry.shared || !shared) return res.status(403).json({ error: 'Use the original password source to change this entry' });
-        await updateSharedPassword(storage, context, entry.website, username, shared.team_id, body.password, assertCurrent);
+        await updateSharedPassword(storage, context, entry.website, username, shared.team_id, body.password, assertCurrent, body.description);
         await assertCurrent();
         return res.json({ success: true });
       }

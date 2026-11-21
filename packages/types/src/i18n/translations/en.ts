@@ -2625,6 +2625,7 @@ export const en = {
         review: 'Review',
         loadingOlderHistory: 'Loading older history...',
         loadOlderHistory: 'Load older history',
+        jumpToLatest: 'Jump to latest',
       },
       deleteDialog: {
         titleWithName: 'Delete "{{name}}"?',

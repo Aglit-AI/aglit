@@ -41,7 +41,7 @@ jest.mock('../stores/settingsStore', () => ({
 jest.mock('../components/aglit/aglit-wordmark.svg?inline', () => '', { virtual: true });
 jest.mock('../components/aglit/UpgradeToProButton', () => ({ UpgradeToProButton: () => null }));
 jest.mock('../components/settings/SettingsDialog', () => ({ SettingsDialog: () => null }));
-jest.mock('../components/chat/dialog/AgentMemoryDialog', () => ({ AgentMemoryDialog: () => null }));
+jest.mock('../components/chat/dialog/EmployeeSettingsDialog', () => ({ EmployeeSettingsDialog: () => null }));
 jest.mock('../components/aglit/EmployeeStreamThumbnail', () => ({
   EmployeeDesktopPreviewPrefetch: () => null,
 }));
