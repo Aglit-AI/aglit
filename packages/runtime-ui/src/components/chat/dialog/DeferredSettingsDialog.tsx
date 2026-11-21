@@ -1,5 +1,5 @@
 import { Component, Suspense, lazy, useMemo, useState, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
-import { reportMobileWebViewRenderError } from '../../StartupErrorBoundary';
+import { reportMobileWebViewRenderError } from '../../../utils/mobileWebViewRenderError';
 import { Dialog } from '../../Dialog';
 import { AgentSettingsLoadingDialog } from './AgentSettingsLoadingDialog';
 

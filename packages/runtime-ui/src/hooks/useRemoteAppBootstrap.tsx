@@ -286,6 +286,9 @@ const isTunnelUnreachablePayload = (
   );
 };
 
+// How long a ready device's UI is kept through consecutive transient failures.
+const TRANSIENT_DEVICE_OUTAGE_GRACE_MS = 20_000;
+
 const isTransientRemoteDeviceTransportFailure = (
   status: number,
   payload: RemoteSurfaceAuthPayload | null | undefined
@@ -1202,6 +1205,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [hasOAuthCallbackFailed, setHasOAuthCallbackFailed] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [remoteRuntimeAuthReady, setRemoteRuntimeAuthReady] = useState(false);
+  // Mirrors the rendered readiness so an auth check can tell whether the
+  // selected device was working when a transient failure arrived.
+  const remoteRuntimeAuthReadyRef = useRef(false);
+  remoteRuntimeAuthReadyRef.current = remoteRuntimeAuthReady;
+  const transientOutageRef = useRef<{ deviceId: string; since: number; attempts: number } | null>(null);
   const [isRemoteScopeSwitching, setIsRemoteScopeSwitching] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [loginRecheckPending, setLoginRecheckPending] = useState(false);
@@ -1635,6 +1643,33 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       });
       if (email && isCurrentAuthCheck()) setAccountScopeEmail(email);
       return email;
+    };
+
+    // A device that was ready moments ago stays the right UI through a short
+    // transport outage (tunnel restart, network blip, overloaded host). Tearing
+    // the shell down on the first failed check makes chats and the dock flicker
+    // away and back. Keep the current shell and recheck with backoff; after the
+    // grace period the ordinary unavailable-device handling applies. This holds
+    // UI only: the device still authorizes and decrypts every request, and auth
+    // outcomes (401, pairing, 2FA, sign-in) are never held.
+    const holdThroughTransientFailure = (kind: string): boolean => {
+      if (!effectiveDeviceId || !remoteRuntimeAuthReadyRef.current ||
+          lastAuthenticatedScopeRef.current?.deviceId !== effectiveDeviceId) {
+        return false;
+      }
+      const now = Date.now();
+      const outage = transientOutageRef.current?.deviceId === effectiveDeviceId
+        ? transientOutageRef.current
+        : { deviceId: effectiveDeviceId, since: now, attempts: 0 };
+      outage.attempts += 1;
+      transientOutageRef.current = outage;
+      if (now - outage.since >= TRANSIENT_DEVICE_OUTAGE_GRACE_MS) return false;
+      const delayMs = Math.min(8_000, 1_000 * 2 ** (outage.attempts - 1));
+      logHydrationPhase('transient-failure-held', { kind, attempts: outage.attempts, delayMs });
+      window.setTimeout(() => {
+        if (isCurrentAuthCheck()) void runAuthCheckRef.current();
+      }, delayMs);
+      return true;
     };
 
     const renderShellForUnavailableSelectedDevice = async (
@@ -2192,6 +2227,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setShowTwoFactorPage(false);
         setIsAuthenticated(true);
         setRemoteRuntimeAuthReady(true);
+        transientOutageRef.current = null;
         lastAuthenticatedScopeRef.current = {
           deviceId: payloadDeviceId || effectiveDeviceId || null,
         };
@@ -2275,6 +2311,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       // the session in that case remounts the generic shell even though a concrete
       // chat URL remains authoritative.
       if (isTransientRemoteDeviceTransportFailure(status, payload)) {
+        if (holdThroughTransientFailure('device-transport')) return;
         if (
           !hasExplicitScopedRoute &&
           (await routeToFirstAccessibleUserDevice('transient-device-transport-failure', {
@@ -2319,6 +2356,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
       if (effectiveDeviceId && status >= 500) {
+        if (holdThroughTransientFailure(`status-${status}`)) return;
         if (
           !hasExplicitScopedRoute &&
           (await routeToFirstAccessibleUserDevice('device-server-error', {
@@ -2376,6 +2414,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
       if (effectiveDeviceId) {
+        if (holdThroughTransientFailure('request-error')) return;
         await renderShellForUnavailableSelectedDevice(null, effectiveDeviceId);
         return;
       }

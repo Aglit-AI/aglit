@@ -26,6 +26,33 @@ import i18n from './i18n';
 import './index.css';
 import { useThemeStore } from './stores/themeStore';
 
+// main.tsx is the bootstrap: it reads these modules once at startup and must
+// not run again (it owns createRoot). Accept their updates without re-running
+// so edits to config, stores, i18n or @aglit-ai/types hot-update through the
+// app tree instead of reloading the page. An import missing from this list
+// only falls back to a full reload.
+if (import.meta.hot) {
+  import.meta.hot.accept(
+    [
+      './config/standaloneServer',
+      './utils/remoteSecurityBridge',
+      './config/mobile-dev-refresh',
+      './api/private-native-runtime',
+      './utils/startupTiming',
+      '@aglit-ai/types',
+      './config/stale-chunk-recovery',
+      './config/api-auth-storage',
+      './config/app-execution-context',
+      './config/app-startup-paths',
+      './config/remote-route-paths',
+      './config/remote-runtime',
+      './i18n',
+      './stores/themeStore',
+    ],
+    () => {}
+  );
+}
+
 // Keep the isolated WebRTC host genuinely lightweight. A static App import
 // makes Vite transform the entire desktop UI graph in the hidden host renderer
 // even though that branch never renders App, which can get the host killed

@@ -370,11 +370,22 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
   const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) &&
-    !hasAttachment && suggestedFollowUpsContainer !== null && Boolean(suggestedFollowUps?.length);
+    !hasAttachment && Boolean(suggestedFollowUpsContainer && suggestedFollowUps?.length);
   useEffect(() => {
-    if (showSuggestedFollowUps && suggestionsRef.current?.getClientRects().length) {
-      onSuggestedFollowUpsDisplayed?.();
+    const row = suggestionsRef.current;
+    if (!showSuggestedFollowUps || !row || !onSuggestedFollowUpsDisplayed) return;
+    const isLaidOut = () => row.offsetWidth > 0 && row.offsetHeight > 0;
+    if (isLaidOut()) {
+      onSuggestedFollowUpsDisplayed();
+      return;
     }
+    const observer = new ResizeObserver(() => {
+      if (!isLaidOut()) return;
+      observer.disconnect();
+      onSuggestedFollowUpsDisplayed();
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
   }, [showSuggestedFollowUps, suggestedFollowUpsContainer, onSuggestedFollowUpsDisplayed]);
   useEffect(() => {
     const row = suggestionsRef.current;
@@ -625,7 +636,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           <button
             key={suggestion}
             type="button"
-            className="chat-follow-up-suggestion-chip shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+            className="chat-follow-up-suggestion-chip shrink-0 whitespace-nowrap rounded-full border border-[color:color-mix(in_srgb,currentColor_45%,transparent)] px-3 py-1.5 text-xs font-medium transition-colors"
             onClick={() => onSendClick(suggestion)}
           >
             {suggestion}
@@ -657,9 +668,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         />
       )}
       <div className={isInlineLayout ? 'space-y-2' : 'space-y-2'}>
-        {suggestionsRow && (suggestedFollowUpsContainer
-          ? createPortal(suggestionsRow, suggestedFollowUpsContainer)
-          : suggestionsRow)}
+        {suggestionsRow && suggestedFollowUpsContainer && createPortal(suggestionsRow, suggestedFollowUpsContainer)}
         {quotaNotice && (
           <button
             type="button"

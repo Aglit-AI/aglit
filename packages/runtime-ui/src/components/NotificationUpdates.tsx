@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { buildEmployeeChatPath, RuntimeApiEndpoint, type RuntimeApi, type PushNotificationAuditRecord } from '@aglit-ai/types';
 
@@ -76,7 +76,19 @@ export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void })
       .map(row => [row.id, row])).values()]
     : [];
   const loading = history.isFetching;
-  const error = history.error ? 'Updates are temporarily unavailable. Try again.' : '';
+  const { fetchNextPage, hasNextPage, isFetchNextPageError, isError } = history;
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const target = sentinel.current;
+    if (!target || !hasNextPage || loading || isError) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        void fetchNextPage({ cancelRefetch: false });
+      }
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [fetchNextPage, hasNextPage, loading, isError, identity.key, account, filter]);
   return (
     <div className="space-y-4">
       <label className="flex items-center gap-2 text-xs font-medium">
@@ -88,13 +100,15 @@ export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void })
           <option value="all">All notifications</option>
         </select>
       </label>
-      {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>{error}</p><button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Try again</button></div>}
+      {isError && !isFetchNextPageError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>Updates are temporarily unavailable.</p><button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Try again</button></div>}
       {loading && visible.length === 0 && <p role="status" className="text-sm text-neutral-500">Loading updates…</p>}
-      {!loading && !error && visible.length === 0 && <p className="py-8 text-center text-sm text-neutral-500">No updates yet.</p>}
+      {!loading && !isError && !hasNextPage && visible.length === 0 && <p className="py-8 text-center text-sm text-neutral-500">No updates yet.</p>}
       <VirtualList items={visible} itemKey={row => row.id} estimatedHeight={130}>
         {row => <NotificationRow row={row} identityKey={identity.key} account={account} onOpenChat={onOpenChat} />}
       </VirtualList>
-      {history.hasNextPage && <button type="button" className={button} disabled={loading} onClick={() => void history.fetchNextPage()}>Load older updates</button>}
+      {hasNextPage && <div ref={sentinel} className="h-px" aria-hidden="true" />}
+      {history.isFetchingNextPage && visible.length > 0 && <p role="status" className="text-sm text-neutral-500">Loading older updates…</p>}
+      {isFetchNextPageError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>Older updates could not be loaded.</p><button type="button" className={button} disabled={loading} onClick={() => void fetchNextPage({ cancelRefetch: false })}>Try again</button></div>}
     </div>
   );
 }

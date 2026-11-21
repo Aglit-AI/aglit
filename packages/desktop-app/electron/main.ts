@@ -6,6 +6,7 @@ import { RemoteDesktopHostService } from '../api/src/services/core/desktop/remot
 
 import {initializeMiniComputerCli} from './mini-computer-cli';
 import { initializeRemoteSecurityWindow } from './remote-security-window';
+import { startRendererMemoryGovernor } from './renderer-memory-governor';
 import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
@@ -11434,6 +11435,7 @@ if (shouldRunRuntimeSupervisor) {
   // Electron application startup
   app.whenReady().then(async () => {
     logStartupMilestone('electron_whenReady_enter', { isPackaged: app.isPackaged });
+    if (isDev && process.platform === 'darwin') startRendererMemoryGovernor();
     try {
       // Source Dev keeps its signed Electron container between source generations.
       // Refresh its Dock icon from the current assets without modifying that container.
