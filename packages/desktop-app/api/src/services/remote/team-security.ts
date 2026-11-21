@@ -103,7 +103,7 @@ async function commit(storage: FileStorageManager, deviceId: string, certificate
     requireTwoFactor: certificate.security.requireTwoFactor, certificate, acknowledgements } satisfies State);
   await storage.delete(database, 'prepared');
 }
-async function send(storage: FileStorageManager, deviceId: string, certificate: Certificate, peerId: string, phase: 'forward' | 'prepare' | 'commit' | 'status', acknowledgements?: Ack[]) {
+async function send(storage: FileStorageManager, deviceId: string, certificate: Certificate, peerId: string, phase: 'forward' | 'prepare' | 'commit' | 'status' | 'recover', acknowledgements?: Ack[]) {
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
   const peer = certificate.computers.find(peer => peer.deviceId === peerId);
   if (!peer) throw Error('Security peer unavailable');
@@ -129,6 +129,14 @@ async function enqueue(storage: FileStorageManager, deviceId: string, certificat
 /** Already admitted, encrypted native peer channel; no UI-only bypass or plain code. */
 export function receiveTeamSecurity(storage: FileStorageManager, deviceId: string, sourceDeviceId: string, value: unknown) {
   const read = value as {type?:string;phase?:string;certificate:Certificate};
+  if (read?.type === 'team_security' && read.phase === 'recover') return (async () => {
+    if (Object.keys(read).sort().join(',') !== 'certificate,phase,type') throw Error('Invalid recovery request');
+    const cert = read.certificate;
+    const current = await stateFor(storage, cert.teamId, cert.computers);
+    if (!current || !same(current.certificate, cert)) return { accepted: false };
+    if (!current.certificate.computers.some(peer => peer.deviceId === sourceDeviceId)) throw Error('Unknown recovery peer');
+    return { accepted: true, acknowledgements: current.acknowledgements };
+  })();
   if(read?.type==='team_security'&&read.phase==='status')return (async()=>{
     if(Object.keys(read).sort().join(',')!=='certificate,phase,type'||sourceDeviceId!==read.certificate.issuerDeviceId||deviceId!==coordinator(read.certificate))throw Error('Invalid security status scope');
     const pending=await storage.get<Pending>(database,'pending'),current=await stateFor(storage,read.certificate.teamId,read.certificate.computers);
@@ -195,8 +203,35 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
   if (pending.delivered.length === certificate.computers.length) await storage.delete(database,'pending');
   else await storage.put(database,'pending',pending);
 }
-export function retryTeamSecurity(storage: FileStorageManager, deviceId: string) {
-  return serialized(storage, () => deliver(storage,deviceId));
+const recoveryCursor = new WeakMap<FileStorageManager, { signature: string; next: number; retryAt: number }>();
+
+// Every committed change contains this device's acknowledgement. An offline
+// participant can therefore be at most one committed revision behind. Any
+// peer holding that quorum can complete the participant's saved preparation.
+async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: string) {
+  const prepared = await storage.get<{ certificate: Certificate }>(database, 'prepared');
+  if (!prepared) return;
+  const cert = prepared.certificate;
+  const peers = cert.computers.filter(peer => peer.deviceId !== deviceId);
+  if (!peers.length) return;
+  const previous = recoveryCursor.get(storage);
+  const attempt = previous?.signature === cert.signature ? previous : { signature: cert.signature, next: 0, retryAt: 0 };
+  if (attempt.retryAt > Date.now()) return;
+  const peer = peers[attempt.next % peers.length];
+  recoveryCursor.set(storage, { signature: cert.signature, next: attempt.next + 1, retryAt: Date.now() + 30000 });
+  const team = await currentEnrollmentTeam(storage, deviceId, 'required');
+  if (!team || team.teamId !== cert.teamId || roster(team.computers) !== roster(cert.computers)) return;
+  const result = await send(storage, deviceId, cert, peer.deviceId, 'recover');
+  if (result.accepted === true && Array.isArray(result.acknowledgements)) {
+    await serialized(storage, () => commit(storage, deviceId, cert, result.acknowledgements as Ack[]));
+  }
+}
+
+export async function retryTeamSecurity(storage: FileStorageManager, deviceId: string) {
+  await Promise.allSettled([
+    serialized(storage, () => deliver(storage, deviceId)),
+    recoverPreparedSecurity(storage, deviceId),
+  ]);
 }
 export function applyTeamSecurity(storage: FileStorageManager, deviceId: string, certificate: Certificate) {
   return serialized(storage, async () => {
