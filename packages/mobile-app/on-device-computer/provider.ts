@@ -399,12 +399,12 @@ export class MobileCodexAdapter {
     if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
     return models;
   }
-  async connected(timing?: MobileTurnTiming, turn?: { model: string; signal: AbortSignal }) {
+  async connected(timing?: MobileTurnTiming, fallback?: { model?: string; signal?: AbortSignal }) {
     this.bindSelection();
     if (!this.available) return false;
     const selected = this.selection?.();
     if (selected?.proxyDeviceId) {
-      const model = turn?.model ?? selected.model;
+      const model = fallback?.model ?? selected.model;
       if (!model) return false;
       // A saved shared selection must admit its actual account before voice
       // capability is read; a text turn must never be a prerequisite.
@@ -412,11 +412,11 @@ export class MobileCodexAdapter {
       const timer = setTimeout(() => controller.abort(), 15000);
       const generation = connection.generation;
       try {
-        await this.authenticateSharedModel(model, turn?.signal ?? controller.signal);
+        await this.authenticateSharedModel(model, fallback?.signal ?? controller.signal);
         return true;
       } catch (error) {
         const latest = this.selection?.();
-        if (!turn || turn.signal.aborted || !latest || generation !== connection.generation ||
+        if (!fallback || fallback.signal?.aborted || !latest || generation !== connection.generation ||
             latest.namespace !== selected.namespace || latest.sharedModels !== selected.sharedModels ||
             latest.proxyDeviceId !== selected.proxyDeviceId || latest.provider !== selected.provider) throw error;
         // Resolve the current phone account before starting inference. Never replay a turn.
