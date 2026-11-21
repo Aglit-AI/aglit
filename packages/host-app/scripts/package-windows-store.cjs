@@ -2,6 +2,7 @@
 'use strict';
 // Produce a separate Store upload from the original, closed Host compilation.
 // Never selects an EXE receipt, publishes, installs, changes trust or claims QA.
+const os=require('node:os');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawnSync,execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
 const root=path.resolve(__dirname,'../../..'),own=createRequire(path.join(root,'packages/host-app/package.json'));
@@ -117,6 +118,9 @@ async function main(){
  need(process.platform==='win32'&&process.arch==='x64','Native Windows x64 Store packaging required');
  if(args.length===2&&args[0]==='--native-build'&&['store','local-test'].includes(args[1]))return build(args[1]);
  need(args.length===0||args.length===1&&args[0]==='--local-test','Use optional --local-test; unknown Store inputs are rejected');
+ // A background controller can launch this wrapper at BelowNormal. Its two
+ // native lease owners and their Store child require Windows Normal priority.
+ os.setPriority(os.constants.priority.PRIORITY_NORMAL);
  const env={...process.env,AGLIT_LOW_RESOURCE_SERIALIZE:'1'};
  for(const key of ['AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT','AGLIT_LOW_RESOURCE_ACTIVE','AGLIT_LOW_RESOURCE_LEASE_HELD','AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID','AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH','AGLIT_HEAVY_DEPLOY_LOCK_ROOT','AGLIT_DEPLOY_WORK_DIR','AGLIT_LOW_RESOURCE_LOCK_ROOT'])delete env[key];
  run(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','host-app-store-package','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--native-build',args.length?'local-test':'store'],env);

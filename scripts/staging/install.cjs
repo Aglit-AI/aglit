@@ -8,6 +8,7 @@ const {manifestAt,privateJson,ORIGIN,digest,
 const {readSharedEngine}=require('./open-orange.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
+const ingressDrainFile=path.join(state,'ingress-maintenance');
 const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function run(args){return execFileSync('/bin/launchctl',args,{stdio:'pipe',timeout:15000});}
 
@@ -66,11 +67,12 @@ function ingressRelease({domain, cli, configFile, lock, install, environment}) {
  }
  const wasLoaded=agentIsLoaded(domain, ingressLabel);
  if (wasLoaded && !previous) throw Error('Loaded Staging ingress service has no original configuration');
- execFileSync(process.execPath, [cli,'ingress','--config',configFile,'--check'],
+ const ingressArgs=[cli,'ingress','--config',configFile,'--drain-file',ingressDrainFile];
+ execFileSync(process.execPath, [...ingressArgs,'--check'],
   {cwd:install, env:environment, stdio:'inherit', timeout:15000});
 
  if (previous) fs.writeFileSync(path.join(lock,'ingress.previous.plist'), previous, {mode:0o600, flag:'wx'});
- const programArgs=[process.execPath,cli,'ingress','--config',configFile]
+ const programArgs=[process.execPath,...ingressArgs]
   .map(value=>'<string>'+xml(value)+'</string>').join('');
  const contents=`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -149,18 +151,48 @@ async function completeWhenReady(port,sourceSha,artifactSha256,complete,serverRu
  }
  return false;
 }
+
+// Candidate preparation may install and audit a package while the original still
+// serves traffic. Only the activation stage is allowed to publish its slot.
+function switchSlot(current, expected, destination) {
+ const temporary=current+'.next';
+ try {
+  fs.lstatSync(temporary);
+  throw Error('Unfinished Staging activation requires inspection');
+ } catch(error) { if(error.code!=='ENOENT')throw error; }
+ let hasCurrent=true;
+ try {fs.lstatSync(current);} catch(error) {
+  if(error.code!=='ENOENT')throw error;
+  hasCurrent=false;
+ }
+ const active=hasCurrent?fs.realpathSync(current):null;
+ if(active!==expected)throw Error('Staging slot changed before activation');
+ fs.symlinkSync(destination,temporary);
+ fs.renameSync(temporary,current);
+}
 async function install(){
  if(process.platform!=='darwin')throw Error('Original macOS staging host required');
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
  if(host.hardwareUuid!==uuid)throw Error('Staging target original hardware identity differs');
+ // A future migration transaction owns this fence. A routine rollout must
+ // neither replace the gateway nor infer that the old writer may resume.
+ try {
+  fs.lstatSync(ingressDrainFile);
+  throw Error('Staging ingress maintenance is active; routine activation refused');
+ } catch(error) { if(error.code!=='ENOENT')throw error; }
  const sharedEngine=readSharedEngine(state);
  const serverRuntime=stagingServerRuntime(state);
- const useOpenOrange=serverRuntime==='open-orange';
+
  const artifact=manifestAt(__dirname);
  const args=process.argv.slice(2);
  const apiOnly=args.length===3&&args[2]==='--api-only';
- if(args.length!==2&&!apiOnly)throw Error('Explicit original transfer owner and binding digest required');
+ const migrate=args.length===3&&args[2]==='--migrate-primary';
+ const plan=migrate?require('./cutover-plan.cjs').readCutoverPlan(state):null;
+ if(migrate&&(serverRuntime!=='miniflare'||sharedEngine||plan.candidateSourceSha!==artifact.sourceSha))
+  throw Error('Approved first Staging OpenOrange artifact required');
+ const useOpenOrange=serverRuntime==='open-orange'||migrate;
+ if(args.length!==2&&!apiOnly&&!migrate)throw Error('Explicit original transfer owner and binding digest required');
  if(apiOnly&&!sharedEngine)throw Error('API-only rolling activation requires the private shared engine');
  const custody=require('./transfer-custody.cjs').createCustody();
  custody.claim(state,args[0],args[1],artifact.sourceSha,digest(path.join(__dirname,'manifest.json')));
@@ -209,18 +241,38 @@ async function install(){
  }
  const classification=JSON.parse(fs.readFileSync(path.join(installed,'dist/build-classification.json'),'utf8'));
  if(classification.qualificationOnly!==true)throw Error('Nonpublished staging qualification package required');
- fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(next,'manifest.json')),packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,serverRuntime,sharedEngineSha256:sharedEngine?.sha256??null,qualificationOnly:true}),{mode:0o600});
  const cli=path.join(installed,'dist/cli.cjs');
- execFileSync(process.execPath,[cli,'check',...(useOpenOrange?['--open-orange']:[]),'--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:{...environment,...sharedEngine?.environment},stdio:'inherit',timeout:60000});
+ const artifactSha256=digest(path.join(next,'manifest.json'));
+ const installation={version:1,sourceSha:artifact.sourceSha,artifactSha256,packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,qualificationOnly:true};
+ function verifyStorageAndSeal(runtime, engine) {
+  if(runtime!==stagingServerRuntime(state) || (engine?.sha256??null)!==(readSharedEngine(state)?.sha256??null))
+   throw Error('Staging storage changed before candidate verification');
+  execFileSync(process.execPath,[cli,'check',...(runtime==='open-orange'?['--open-orange']:[]),'--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:{...environment,...engine?.environment},stdio:'inherit',timeout:60000});
+  if(runtime!==stagingServerRuntime(state) || (engine?.sha256??null)!==(readSharedEngine(state)?.sha256??null))
+   throw Error('Staging storage changed during candidate verification');
+  fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({...installation,serverRuntime:runtime,sharedEngineSha256:engine?.sha256??null}),{mode:0o600,flag:'wx'});
+ }
+ if(!migrate)verifyStorageAndSeal(serverRuntime,sharedEngine);
+ else execFileSync(process.execPath,[cli,'check','--open-orange','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
 
  const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
  const gateway=apiOnly?null:privateJson(gatewayFile);
  if(gateway&&gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
  const ingress=apiOnly?null:ingressRelease({domain,cli,configFile:gatewayFile,lock,install:installRoot,environment});
- const temp=current+'.next';if(fs.existsSync(temp))throw Error('Unfinished staging activation requires inspection');
- fs.symlinkSync(next,temp);fs.renameSync(temp,current);
  const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
- const artifactSha256=digest(path.join(__dirname,'manifest.json'));
+ if(migrate){
+  const binding={owner:args[0],bindingSha256:args[1],previousSourceSha:plan.previousSourceSha,
+    previousArtifactSha256:plan.previousArtifactSha256,candidateSourceSha:artifact.sourceSha,candidateArtifactSha256:artifactSha256};
+  await require('./cutover-primary.cjs').executePrimary({state,plan,binding,custody,gateway,previous,next,current,ingress,
+   verifyStorageAndSeal,switchSlot,stopApi:async()=>{if(agentIsLoaded(domain,label))await unloadAgent(domain,label);},
+   startApi:()=>run(['bootstrap',domain,plist]),
+   checkReady:async()=>{if(!await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,async()=>{},'open-orange'))
+    throw Error('Staging OpenOrange API did not serve its installed release');},
+   checkPublic:(source,hash,runtime)=>waitForIngress(gateway.tlsPort,source,hash,runtime)});
+  console.log('Staging OpenOrange migration completed for '+artifact.sourceSha);
+  return;
+ }
+ switchSlot(current,previous,next);
  try {
   atomicAgentPlist(plist,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(path.join(current,'runtime.cjs'))}</string><string>${xml(current)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>ExitTimeOut</key><integer>15</integer><key>StandardOutPath</key><string>${xml(path.join(state,'api.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(state,'api-error.log'))}</string></dict></plist>`);
   if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
@@ -237,7 +289,7 @@ async function install(){
   const failures=[];
   try {
    if (previous) {
-    fs.symlinkSync(previous,temp);fs.renameSync(temp,current);
+    switchSlot(current,next,previous);
     if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
     else run(['bootstrap',domain,plist]);
    } else {

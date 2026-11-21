@@ -293,15 +293,15 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
     return () => { generation.current++; };
   }, [scope, destination, requestTeam, openApp, retry]);
 
-  const verify = async () => {
+  const verify = async (submittedCode = code) => {
     const email = account.current;
-    if (!email || stage !== 'entry' || verifyingNow.current || code.length !== 6 || !prompt?.challenges.length) return;
+    if (!email || stage !== 'entry' || verifyingNow.current || submittedCode.length !== 6 || !prompt?.challenges.length) return;
     const epoch = generation.current;
     const current = () => generation.current === epoch;
     verifyingNow.current = true;
     setVerifying(true); setError('');
     try {
-      const accepted = await findAcceptedDevice(email, prompt.challenges, code, current);
+      const accepted = await findAcceptedDevice(email, prompt.challenges, submittedCode, current);
       const saved = await commitAccountTeamApproval(accepted, prompt.team.teamId, current);
       if (!current()) return;
       approvals.current.push(saved);
@@ -364,7 +364,12 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
         description="Approve sign-in on a computer from this team, then enter its security code." />
       {prompt && <p className="break-words text-sm text-neutral-600">Team: <strong className="font-medium text-neutral-950">{prompt.team.label}</strong></p>}
       {stage === 'entry' && prompt && <OneTimeCodeField inputId="team-approval-code" label="Security code" value={code}
-        onChange={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+        onChange={value => {
+          const nextCode = value.replace(/\D/g, '').slice(0, 6);
+          if (nextCode === code) return;
+          setCode(nextCode); setError('');
+          if (nextCode.length === 6 && !isNativeRemoteSessionContext()) void verify(nextCode);
+        }}
         disabled={verifying || !prompt.challenges.length} resendDisabled={verifying}
         resendLabel={prompt.challenges.length ? 'Send new code' : 'Request code'}
         resendPendingLabel="Sending…"

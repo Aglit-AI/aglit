@@ -4779,13 +4779,13 @@ export class RuntimeAPI {
   async listApprovalOversight(
     sessionId: string,
     employeeId: string,
-    scope: { deviceId: string }
+    scope: { deviceId: string; signal?: AbortSignal }
   ): Promise<RuntimeApi.ListApprovalOversightOutput> {
     const path = this.getRoutePath(RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId });
     const url = new URL(path, 'https://aglit.invalid');
     url.searchParams.set('employeeId', employeeId);
     url.searchParams.set('deviceId', scope.deviceId);
-    return makeRequest(this.context, 'GET', url.pathname + url.search, undefined, { sessionId });
+    return makeRequest(this.context, 'GET', url.pathname + url.search, undefined, { sessionId, signal: scope.signal });
   }
 
   async decideApprovalOversight(
@@ -5453,7 +5453,7 @@ export const runtimeAPI = {
   },
 
   // Session management methods
-  listApprovalOversight(sessionId: string, employeeId: string, scope: { deviceId: string }) {
+  listApprovalOversight(sessionId: string, employeeId: string, scope: { deviceId: string; signal?: AbortSignal }) {
     return getRuntimeAPI().listApprovalOversight(sessionId, employeeId, scope);
   },
 

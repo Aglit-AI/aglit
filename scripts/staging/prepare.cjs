@@ -77,9 +77,19 @@ async function prepare({reuseOnly=false}={}){
    await build(mergeConfig(websiteConfig.config,{root:website,configFile:false,envDir:false,build:{outDir:path.join(artifact,'website'),emptyOutDir:true,watch:null}}));
   }finally{process.env=previousEnv;}
   verifyWebsiteEnvironment(fs.readFileSync(path.join(artifact,'website/web-environment.js'),'utf8'),ORIGIN);
-  fs.copyFileSync(path.join(server,'src/http-front.cjs'),path.join(artifact,'http-front.cjs'));
-  for(const name of ['runtime.cjs','install.cjs','transfer-custody.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
+  for(const name of ['http-front.cjs','console-routes.generated.cjs'])fs.copyFileSync(path.join(server,'src',name),path.join(artifact,name));
+  for(const name of [
+   'runtime.cjs','install.cjs','transfer-custody.cjs',
+   'cutover-primary.cjs','cutover-account.cjs','cutover-plan.cjs','cutover-transaction.cjs','cutover-journal.cjs','cutover-ingress.cjs','cutover-storage.cjs',
+   'cutover-legacy.cjs','cutover-stripe.cjs','cutover-import.cjs','cutover-engine.cjs','capture-consistent-snapshot.cjs',
+   'archive-r2-snapshot.cjs','archive-kv-snapshot.cjs','snapshot-source-sqlite.cjs',
+   'export-durable-snapshot.cjs','resolve-durable-snapshot-names.cjs','migration-runtime.cjs',
+   'qualify-r2-restore.cjs','qualify-kv-restore.cjs','qualify-durable-restore.cjs',
+   'r2-snapshot-delta.cjs','r2-depot-integrity.cjs',
+  ])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
   fs.copyFileSync(path.join(root,'packages/cli/src/server-open-orange.cjs'),path.join(artifact,'open-orange.cjs'));
+  for(const name of ['server-engine-supervisor.cjs','server-engine.cjs','server-engine-tls.cjs','server-profile-file.cjs'])
+   fs.copyFileSync(path.join(root,'packages/cli/src',name),path.join(artifact,name));
   const files={};
   function inventory(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){
    const f=path.join(dir,e.name);if(e.isSymbolicLink())throw Error('Staging artifacts cannot contain links');

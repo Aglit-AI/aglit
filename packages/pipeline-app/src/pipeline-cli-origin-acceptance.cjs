@@ -4,21 +4,33 @@ const lifecycle=require('../../../scripts/deploy/cli-device-acceptance-report.cj
 const need=value=>{if(!value)throw Error('Current original CLI promotion acceptance denied');};
 const same=(a,b)=>a&&b&&Object.keys(a).sort().join(',')===Object.keys(b).sort().join(',')&&Object.keys(a).every(key=>a[key]===b[key]);
 function selector(value){lifecycle.validate(value,schema.$defs.request);return value;}
+function isPublicationCommand(packagePath, command) {
+ if (packagePath === 'packages/desktop-app' && command === 'deploy') return true;
+ return ['packages/desktop-app','packages/cli'].includes(packagePath) &&
+   ['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(command);
+}
 function isPairedDesktopRun(run) {
  if (run?.packagePath !== 'packages/cli') return false;
  if (Object.values(run.config?.sources || {}).includes('packages/desktop-app')) return true;
  // Current definitions record working directories on the compiled command graph.
- return Array.isArray(run.nodes) && ['mac', 'windows'].every(branch => run.nodes.some(node =>
+ // Each platform is its own pipeline, so one platform's Desktop build pairs its CLI.
+ return Array.isArray(run.nodes) && ['mac', 'windows'].some(branch => run.nodes.some(node =>
    node.branch === branch && node.command === 'build' && node.packageSource === 'packages/desktop-app'));
 }
 function project({run,pipeline,repository,node,attempt,request,verified,binding,readResult}){
  selector(request);
  const packagePath=node?.packageSource??run?.packagePath;
  const pairedDesktop=isPairedDesktopRun(run);
- const publication=!!(node?.command&&['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(node.command)&&['packages/desktop-app','packages/cli'].includes(packagePath));
+ const publication=isPublicationCommand(packagePath,node?.command);
+ const desktopPromotion=publication && node.command==='deploy';
  const feature=!!(node?.agent&&node.acceptance&&node.acceptance.target!=='cli');
  need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||publication||packagePath==='packages/cli'));
- need(pipeline?.activeRunId===run.id&&!pipeline.configurationError&&pipeline.status!=='configuration-error'&&!repository?.admissionHold&&(pipeline.gates[node?.key]??node?.enabledByDefault)!==false);
+ need(pipeline?.activeRunId===run.id&&!pipeline.configurationError&&pipeline.status!=='configuration-error'&&!repository?.admissionHold );
+ const enabled=(pipeline.gates[node?.key]??node?.enabledByDefault)!==false;
+ if(desktopPromotion){
+  need(pairedDesktop && node.manualApproval===true && node.needs?.length>0);
+  need(enabled || require('./pipeline-promotion.cjs').isRunPromoted(run,node.key));
+ }else need(enabled);
  const currentCommand=run.commands.find(value=>value.key===node?.key);need(currentCommand?.status==='running'&&currentCommand.attempts.at(-1)?.id===attempt?.id);
  need(node?.key===request.nodeKey&&(feature||publication||['deploy','deploy:verify-production'].includes(node.command)||node.agent&&node.acceptance?.target==='cli')&&attempt?.id===request.sourceAttemptId&&attempt.kind==='remote'&&attempt.status==='running');
  need(binding&&(feature?(binding.nodeKey===undefined||binding.nodeKey===node.key):binding.nodeKey===node.key)&&binding.authorizationId===request.authorizationId&&binding.sourcePipelineId===run.pipelineId&&binding.sourceDeviceId===verified?.targetDeviceId&&binding.targetDeviceId===verified.sourceDeviceId&&binding.sourceKeyFingerprint===verified.localKeyFingerprint&&binding.actorEmail===verified.actorEmail);
@@ -62,4 +74,4 @@ function validateFeatureCandidate(value,expected){
  require('./pipeline-agent-acceptance.cjs').validateCandidate(value.candidate);need(value.candidate.sourceCommit===expected.sourceCommit);
  return value;
 }
-module.exports={selector,project,isPairedDesktopRun,validatePublication,validateProjection,validateCandidate,validateFeatureCandidate};
+module.exports={selector,project,isPublicationCommand,isPairedDesktopRun,validatePublication,validateProjection,validateCandidate,validateFeatureCandidate};

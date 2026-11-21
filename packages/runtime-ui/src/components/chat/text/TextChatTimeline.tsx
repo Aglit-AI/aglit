@@ -46,7 +46,7 @@ import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { NativeUserInputCard } from '../NativeUserInputCard';
-import { canReplyToNativeInput, getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
+import { getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
@@ -2723,7 +2723,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       hasInProgressToolExecution ||
       shouldShowPendingApprovalBanner ||
       Boolean(effectiveStreamingText.trim().length));
-  const pendingNativeInput = getPendingNativeInput(session.pausedAction, sessionId, employeeId);
+  const pendingNativeInput = getPendingNativeInput(pendingToolApproval, sessionId, employeeId) ??
+    getPendingNativeInput(session.pausedAction, sessionId, employeeId);
   const pendingNativeRequest = pendingNativeInput?.userInputRequest;
   const displayItems = useMemo(() => {
     const baseTimeline = getMemoizedCollapsedTimelineItems(
@@ -2758,18 +2759,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         );
       });
       if (questionIndex >= 0) {
-        let thoughtIndex = questionIndex;
-        while (thoughtIndex + 1 < collapsed.length) {
-          const next = collapsed[thoughtIndex + 1];
-          if (next.type !== 'message' || getChatCardKind(next.data) !== 'thought') break;
-          const turnId = next.data.metadata?.nativeTurnId;
-          if (turnId && turnId !== pendingNativeRequest.turnId) break;
-          thoughtIndex += 1;
-        }
-        if (thoughtIndex > questionIndex) {
-          const [question] = collapsed.splice(questionIndex, 1);
-          collapsed.splice(thoughtIndex, 0, question);
-        }
+        collapsed.splice(questionIndex, 1);
       }
     }
     if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
@@ -4287,10 +4277,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const userActionCardElement = (
     <>
-    {pendingNativeInput && pendingNativeRequest && !canReplyToNativeInput(pendingNativeRequest) ? (
+    {pendingNativeInput && pendingNativeRequest ? (
         <div className={timelineMessagePaddingClass}>
           <NativeUserInputCard key={pendingNativeInput.id}
             request={pendingNativeRequest}
+            answerInPlace
+            allowCustomAnswers
             onAnswer={answers => submitNativeInputAnswer(pendingNativeInput, answers, deviceId ?? null)} />
         </div>
       ) : null}
@@ -4315,7 +4307,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   const followUpSuggestionsSlot = followUpSuggestionsRef ? (
-    <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 empty:hidden ${timelineMessagePaddingClass}`} />
+    <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 bg-white empty:hidden dark:bg-transparent ${timelineMessagePaddingClass}`} />
   ) : null;
 
   if (displayItems.length === 0) {

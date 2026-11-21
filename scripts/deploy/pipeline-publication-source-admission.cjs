@@ -112,13 +112,23 @@ function admitPipelinePublication(input){
   need(input&&Object.keys(input).sort().join(',')==='packageName,platform,root,source'&&
     typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source));
   const supervisedStaging=arguments[1]===true;
+  if(!supervisedStaging && input.packageName==='desktop-app' && process.env.AGLIT_SDK_IPC_CONFIG_PATH){
+    need((typeof process.getuid!=='function'||process.getuid()!==0) &&
+      ((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')) &&
+      uuid(process.env.AGLIT_PIPELINE_RUN_ID) && process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source &&
+      process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===input.source && /^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||''));
+    return remotePublication(input,()=>assertCleanPublicationSource(input),true);
+  }
   if(supervisedStaging){
     need(['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
   }else if(input.packageName!=='desktop-app'||input.platform!=='mac'||process.platform!=='darwin'||process.arch!=='arm64'||process.env.AGLIT_PIPELINE_RUN_ID===undefined)return undefined;
   need((typeof process.getuid!=='function'||process.getuid()!==0)&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||''));
   const configured=local.readLocalPipelineExecution({repositoryUrl:'https://github.com/Aglit-AI/monorepo.git',packagePath:'packages/'+input.packageName,branch:'',sourceCommit:input.source});
   if(!configured)return undefined;
-  const registered=supervisedStaging?local.resolvePipelineRunState({commandContext:configured.commandContext,runId:process.env.AGLIT_PIPELINE_RUN_ID,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION}):null;
+  const resolveRunState=()=>local.resolvePipelineRunState({commandContext:configured.commandContext,runId:process.env.AGLIT_PIPELINE_RUN_ID,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION});
+  // A Staging-profile runner keeps run state in its state directory; only the legacy
+  // production layout nests it under device/. Production publication reads the same run.
+  const registered=supervisedStaging?resolveRunState():(()=>{try{return resolveRunState();}catch{return null;}})();
   if(supervisedStaging&&!registered)return undefined;
   const binding={...input,supervisedStaging,registeredContext:configured.commandContext,registeredPipelineId:registered?.pipelineId,configuredStateDirectory:configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,runId:process.env.AGLIT_PIPELINE_RUN_ID,revision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,
     configurationSha256:configured.commandContext.reference.sha256,stateRoot:registered?.stateRoot??path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device')};
@@ -178,7 +188,7 @@ function pairedDesktopFromFrozenGraph(input, projection) {
  return require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs')
   .isPairedDesktopRun({packagePath: 'packages/cli', config, nodes});
 }
-function remoteStaging(input,assertSource){
+function remotePublication(input,assertSource,production=false){
  const config=process.env.AGLIT_SDK_IPC_CONFIG_PATH;
  need(typeof config==='string'&&path.isAbsolute(config)&&path.basename(config)==='sdk-ipc.json'&&path.basename(path.dirname(config))==='ipc');
  const heldConfig=files.read(config);need(heldConfig);
@@ -199,7 +209,7 @@ function remoteStaging(input,assertSource){
   need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot'&&value.sourceRoot===input.root&&typeof value.launchPath==='string');
   const held=files.read(value.launchPath);need(held);const plan=JSON.parse(held.bytes),projection=value.projection;
   require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').validatePublication(projection,projection.workflow);
-  need(projection.workflow.runId===process.env.AGLIT_PIPELINE_RUN_ID&&projection.workflow.sourceCommit===input.source&&projection.workflow.configRevision===process.env.AGLIT_PIPELINE_CONFIG_REVISION&&projection.packagePath==='packages/'+input.packageName&&projection.platform===process.platform&&projection.branch==='master'&&stagingStages.has(projection.command));
+  need(projection.workflow.runId===process.env.AGLIT_PIPELINE_RUN_ID&&projection.workflow.sourceCommit===input.source&&projection.workflow.configRevision===process.env.AGLIT_PIPELINE_CONFIG_REVISION&&projection.packagePath==='packages/'+input.packageName&&projection.platform===process.platform&&projection.branch==='master'&&(production?projection.command==='deploy'&&projection.pairedDesktop===true:stagingStages.has(projection.command)));
   need(plan.cliAcceptanceControlPath===config&&plan.runId===projection.workflow.runId&&plan.sourceCommit===input.source&&plan.configRevision===projection.workflow.configRevision&&plan.script===projection.command&&plan.buildDirectory===input.root&&plan.cwd===path.join(input.root,projection.packagePath)&&JSON.stringify(plan.originPublication)===JSON.stringify(projection)&&plan.commandContext?.branch===projection.graphBranch);
   const manifest=record(path.join(plan.cwd,'package.json'),1024*1024,false);need(require('node:crypto').createHash('sha256').update(manifest.scripts[plan.script]).digest('hex')===projection.scriptSha256);
   const resolved=local.resolveLocalPipelineContext(plan.commandContext,plan.nativeEnvironment);need(fs.realpathSync(process.execPath)===resolved.executable);
@@ -228,7 +238,10 @@ async function readNativePublication(){
    // Older controllers mask transient inventory failures behind this exact
    // acknowledgement. A definitive denial or invalid projection never proceeds.
    const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence';
-   const unavailable=publicationTransportUnavailable(error);
+   // The Desktop updater can temporarily remove this profile's SDK socket.
+   const missingSocket = error?.code === 'ENOENT' &&
+    ['lstat', 'connect'].includes(error.syscall) && error.path === JSON.parse(held.bytes).endpoint;
+   const unavailable=missingSocket || publicationTransportUnavailable(error);
    if(!uncertain&&!unavailable)throw controlRejected(error);
    if(Date.now()+delay>lastReadAt)throw unavailable?Error('transport-unavailable'):controlRejected(error);
    await pause(delay);
@@ -256,15 +269,18 @@ function publicationTransportUnavailable(error){
    /^Managed-device Realtime request timed out after \d+ms$/.test(message)||
    /^Managed-device (?:transport rejected encrypted request|Realtime request failed) \((?:408|429|5\d\d)\)(?::|$)/.test(message);
 }
+function assertCleanPublicationSource(input){
+  const git=args=>execFileSync('git',args,{cwd:input.root,encoding:'utf8',timeout:15000,maxBuffer:1024**2,stdio:['ignore','pipe','ignore']}).trim();
+  need(git(['rev-parse','HEAD'])===input.source&&!git(['status','--porcelain','--untracked-files=normal']));
+}
 function supervisedStaging(input){
   need(input&&Object.keys(input).sort().join(',')==='packageName,platform,root,source'&&typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source)&&['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
   need(hasPipelineContext()&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||'')&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===input.source);
   need(process.env.AGLIT_CLI_STAGING_OWNER===undefined&&process.env.AGLIT_CLI_STAGING_PLATFORM===undefined&&process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION===undefined&&(process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT===undefined||process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT===input.source));
-  const git=args=>execFileSync('git',args,{cwd:input.root,encoding:'utf8',timeout:15000,maxBuffer:1024**2,stdio:['ignore','pipe','ignore']}).trim();
-  const assertSource=()=>need(git(['rev-parse','HEAD'])===input.source&&!git(['status','--porcelain','--untracked-files=normal']));
+  const assertSource=()=>assertCleanPublicationSource(input);
   assertSource();
   let capability;try{capability=admitPipelinePublication(input,true);}catch(error){if(error.message!=='NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_UNAVAILABLE')throw error;}
-  if(!capability)return remoteStaging(input,assertSource);
+  if(!capability)return remotePublication(input,assertSource);
   // Keep the original WeakMap identity used by publisher closure checks.
   const binding=capabilities.get(capability);binding.assertSource=assertSource;
   capability.assertUnchanged();return capability;

@@ -10,7 +10,7 @@ if (!['install','start','run','status','update','updates'].includes(command) || 
     values.check && command !== 'update' || values['accept-unsigned-windows'] && !['install','run'].includes(command))
   throw Error('Use the native mini computer install, start, run, status, update or updates command');
 process.env.AGLIT_CLI_MINI_COMPUTER = '1';
-if (!['start','run'].includes(command)) require('./aglit.cjs');
+if (!['start','run'].includes(command)) require('./aglit.cjs').run();
 else {
   if (command === 'start' && (values.channel !== undefined || values.check || values['accept-unsigned-windows'])) throw Error('Mini computer start accepts only --json');
   const installation = require('../src/installation.cjs'), updates = require('../src/updates.cjs');
@@ -37,8 +37,9 @@ else {
     let status;
     try { status = await control(config,'status'); } catch { /* Start only this verified installation below. */ }
     if (!status?.running) {
-      require('../src/mini-computer-installation.cjs').assertNoLegacyRuntime(installation.miniComputer);
-      installation.start();
+      // A running runtime of this installation is still starting; wait for it
+      // rather than reporting it as a legacy Desktop or launching a second one.
+      if (!require('../src/mini-computer-installation.cjs').assertNoLegacyRuntime(installation.miniComputer)) installation.start();
       const deadline = Date.now()+120000;
       do {
         await new Promise(resolve=>setTimeout(resolve,1000));

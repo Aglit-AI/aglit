@@ -138,6 +138,12 @@ async function confirmDeployment(apply) {
   } finally { terminal.close(); }
 }
 
+async function runManagedRelease(release, action, apply) {
+  process.stdout.write(JSON.stringify(release.plan, null, 2) + '\n');
+  if (action === 'deploy' && await confirmDeployment(apply)) await release.deploy();
+  return 0;
+}
+
 async function runServer(args, environment) {
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,
@@ -173,6 +179,11 @@ async function runServer(args, environment) {
     return 0;
   }
   const missingFile = !fs.existsSync(file);
+  const managedTarget = path.join(os.homedir(), '.aglit-ai', 'staging', 'target.json');
+  if (missingFile && !values.config && action === 'deploy' && name === 'staging' && fs.existsSync(managedTarget)) {
+    const { prepareDefaultStagingRelease } = require('./server-managed.cjs');
+    return await runManagedRelease(prepareDefaultStagingRelease(), action, values.apply);
+  }
   if (missingFile && dotenv && interactive()) await initialize(file);
   if (!fs.existsSync(file)) throw Error('No server configuration at ' + file + '. Run aglit server init ' + profile + '.');
 
@@ -184,10 +195,7 @@ async function runServer(args, environment) {
         throw Error('Use validate or deploy for this managed server environment.');
       }
       const { prepareManagedRelease } = require('./server-managed.cjs');
-      const release = prepareManagedRelease(profile, env, config);
-      process.stdout.write(JSON.stringify(release.plan, null, 2) + '\n');
-      if (action === 'deploy' && await confirmDeployment(values.apply)) await release.deploy();
-      return 0;
+      return await runManagedRelease(prepareManagedRelease(profile, env, config), action, values.apply);
     }
     if (missing.length && interactive() && !missingFile && action !== 'deploy') {
       await initialize(file);

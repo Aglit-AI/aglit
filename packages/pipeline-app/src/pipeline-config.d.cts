@@ -13,6 +13,6 @@ export type PipelineNode = {
 export function parsePipelineConfig(value:unknown):ParsedPipelinePackageConfig;
 export function compilePipelineConfig(value:unknown):{config:ParsedPipelinePackageConfig;nodes:PipelineNode[]};
 /** Every pipeline in one pipelines.yaml; id is null for a single-pipeline file. */
-export function compilePipelineFile(value:unknown):Array<{id:string|null;name:string;config:ParsedPipelinePackageConfig;nodes:PipelineNode[]}>;
+export function compilePipelineFile(value:unknown,schedules?:unknown):Array<{id:string|null;name:string;config:ParsedPipelinePackageConfig;nodes:PipelineNode[]}>;
 /** Display stages with listed-pipeline step ids qualified (ios/build). */
 export function pipelineStages(value:unknown):ParsedPipelinePackageConfig['stages'];

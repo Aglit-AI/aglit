@@ -68,30 +68,21 @@ export function useChatRouteTarget(
     // adds native context; it does not require unmounting and rereading that chat.
     if (completedRevision.current === revision) return;
     let cancelled = false;
+    let expired = false;
+    let retryAttempt = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    const retryTransient = (error: unknown) => {
-      const delay = chatReadReconnectDelay(error, resumeRevision);
-      if (delay === null) return;
-      const retry = () => {
-        if (cancelled || generation.current.revision !== revision) return;
-        if (!readDocumentVisibility()) {
-          retryTimer = setTimeout(retry, delay);
-          return;
-        }
-        setResumeRevision(value => value + 1);
-      };
-      retryTimer = setTimeout(retry, delay);
-    };
     // A ready route can spend up to 30 seconds on each protected read attempt.
     // Missing bootstrap context has the shorter deadline.
     const deadline = setTimeout(() => {
+      expired = true;
+      clearTimeout(retryTimer);
       // The UI deadline is not an authorization expiry. A bounded protected read
       // can still finish after slow credential repair; effect cleanup continues
       // to discard results after navigation, auth loss, or a foreground retry.
       if (generation.current.revision === revision) setResult({ revision, available: false });
     }, ready ? 65_000 : 20_000);
     if (!ready) return () => clearTimeout(deadline);
-    void callbacks.current.resolve()
+    const read = () => void callbacks.current.resolve()
       .then(target => {
         if (cancelled || generation.current.revision !== revision) return;
         // An optimistic owner read may precede native credentials. Let bootstrap
@@ -113,11 +104,25 @@ export function useChatRouteTarget(
             setAuthenticationMissRevision(revision);
             return;
           }
+          const delay = chatReadReconnectDelay(error, retryAttempt);
+          if (!expired && delay !== null) {
+            retryAttempt += 1;
+            const retry = () => {
+              if (cancelled || expired || generation.current.revision !== revision) return;
+              if (!readDocumentVisibility()) {
+                retryTimer = setTimeout(retry, delay);
+                return;
+              }
+              read();
+            };
+            retryTimer = setTimeout(retry, delay);
+            return;
+          }
           clearTimeout(deadline);
           setResult({ revision, available: false });
-          retryTransient(error);
         }
       });
+    read();
     return () => {
       cancelled = true;
       clearTimeout(deadline);

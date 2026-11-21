@@ -25,11 +25,34 @@ async function refreshGitRepository({args, cwd, stateRoot, environment}) {
       throw Error('Original Git refresh marker differs');
   }
   const native = require('../../packages/pipeline-app/scripts/package-cd-storage.cjs');
-  const decoder = new StringDecoder('utf8'); let stdout = '', bytes = 0, overflow = false;
-  await native.run('git',args,{cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},native.configuration(cwd,stateRoot),undefined,
-    (stream,data) => { if (stream !== 'stdout') return; bytes += data.length; if (bytes > 8*1024*1024) overflow = true; else stdout += decoder.write(data); },false);
-  stdout += decoder.end();
-  if (overflow) throw Error('Git refresh output exceeds its bound');
+  let stdout;
+  // Independent package admissions fetch the same branch. Git can lose the
+  // ref-update race, or its transport can close before the refs are updated.
+  // Repeat only this idempotent fetch, after a positively closed Git process.
+  for (let attempt = 0; ; attempt++) {
+    const decoder = new StringDecoder('utf8');
+    let output = '', stderr = '', bytes = 0;
+    try {
+      await native.run('git',args,{cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},native.configuration(cwd,stateRoot),undefined,
+        (stream,data) => {
+          if (stream === 'stderr') stderr = (stderr + data.toString('utf8')).slice(-8192);
+          if (stream === 'stdout') { bytes += data.length; if (bytes <= 8*1024*1024) output += decoder.write(data); }
+        },false);
+    } catch (error) {
+      const transient = /cannot lock ref .*is at [a-f0-9]+ but expected [a-f0-9]+|could not resolve (?:host|hostname)|connection (?:reset|timed out)|remote end hung up unexpectedly|early EOF|requested URL returned error: (?:429|50[0234])/i.test(stderr);
+      if (![1, 128].includes(error.packageCommandExitCode) || !error.packageCommandClosed ||
+          error.nativeClosureUnconfirmed || error.capacityReason || !transient) throw error;
+      if (attempt >= 2) {
+        error.message = 'Registered Git fetch still has a transport or ref-update conflict after retry';
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+      continue;
+    }
+    if (bytes > 8*1024*1024) throw Error('Git refresh output exceeds its bound');
+    stdout = output + decoder.end();
+    break;
+  }
   if (previous && ['running','interrupted'].includes(legacy.status)) {
     // Keep the unknown old occurrence intact. Only a positively completed fresh
     // fetch may retire its obsolete marker; never fabricate its exit/closure.

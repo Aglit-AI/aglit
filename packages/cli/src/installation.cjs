@@ -378,7 +378,8 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
     const attempt = require('./updates.cjs').privateJson(path.join(root,'installation-attempt.json'));
     if (attempt.kind !== 'aglit-computer-use-attempt-v1' || attempt.root !== root || attempt.miniComputerOwnerSha256 !== miniComputer.ownerSha256)
       throw Error('Unknown mini computer installation attempt preserved');
-    require('./mini-computer-installation.cjs').assertNoLegacyRuntime(miniComputer);
+    if (require('./mini-computer-installation.cjs').assertNoLegacyRuntime(miniComputer))
+      throw Error('The incomplete mini computer runtime is still running; check its status before retrying');
     // Retain failed software bytes for diagnosis. The existing profile is a
     // separate sibling and is never moved, purged or registered again.
     fs.renameSync(root,root+'.incomplete-'+crypto.randomUUID());

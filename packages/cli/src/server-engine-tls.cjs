@@ -7,7 +7,8 @@ const path = require('node:path');
 const tls = require('node:tls');
 const net = require('node:net');
 const { X509Certificate } = require('node:crypto');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
 const { privateText } = require('./server-profile-file.cjs');
 
@@ -92,4 +93,84 @@ async function startEngineTls({ engine, certificateFile, privateKeyFile }) {
   return { localPort, stop };
 }
 
-module.exports = { tailnetCertificate, startEngineTls };
+// A foreground Serve session owns only this TCP route. Exiting the child revokes
+// that session; never reset shared Serve configuration or enable public Funnel.
+async function startTailnetRoute({ engine, gateway, tailscaleBinary, signal }) {
+  const endpoint = new URL(engine.publicEndpoint);
+  const port = Number(endpoint.port || 443);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
+      endpoint.pathname !== '/' || endpoint.search || endpoint.hash ||
+      !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(endpoint.hostname) ||
+      !Number.isInteger(gateway.localPort) || gateway.localPort < 1 || gateway.localPort > 65535 ||
+      !path.isAbsolute(tailscaleBinary) || fs.realpathSync(tailscaleBinary) !== tailscaleBinary)
+    throw Error('An original-device HTTPS endpoint and managed loopback TLS listener are required.');
+  const execute = promisify(execFile);
+  const options = { timeout: 15000, maxBuffer: 1024 * 1024 };
+  const identity = JSON.parse((await execute(tailscaleBinary, ['status', '--json'], options)).stdout);
+  if (identity.BackendState !== 'Running' || identity.Self?.DNSName !== endpoint.hostname + '.')
+    throw Error('The route endpoint differs from the original Tailscale device.');
+  async function configuration() {
+    return JSON.parse((await execute(tailscaleBinary, ['serve', 'status', '--json'], options)).stdout);
+  }
+  function routes(config) {
+    const found = [];
+    function visit(value) {
+      if (!value || typeof value !== 'object') return;
+      if (value.TCP && Object.hasOwn(value.TCP, String(port))) found.push(value.TCP[port]);
+      if (value.Web && Object.keys(value.Web).some(key => key.endsWith(':' + port)))
+        found.push({ occupiedWeb: true });
+      if (value.AllowFunnel && Object.entries(value.AllowFunnel).some(([key, enabled]) => enabled && key.endsWith(':' + port)))
+        found.push({ publicFunnel: true });
+      for (const [key, child] of Object.entries(value))
+        if (!['TCP', 'Web', 'AllowFunnel'].includes(key)) visit(child);
+    }
+    visit(config);
+    return found;
+  }
+  signal?.throwIfAborted();
+  if (routes(await configuration()).length)
+    throw Error('The managed engine route is already occupied; existing Serve configuration was preserved.');
+  signal?.throwIfAborted();
+  const target = '127.0.0.1:' + gateway.localPort;
+  // No --bg, --yes, reset, off, Funnel or TLS termination. The managed listener
+  // keeps certificate validation and TLS policy at the original engine boundary.
+  const child = spawn(tailscaleBinary, ['serve', '--tcp=' + port, 'tcp://' + target], {
+    stdio: 'ignore',
+  });
+  let failure, stopped = false, stopPromise;
+  child.once('error', error => { failure = error; });
+  const closed = new Promise(resolve => child.once('close', resolve));
+  function stop() {
+    return stopPromise ??= (async () => {
+      stopped = true;
+      signal?.removeEventListener('abort', aborted);
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM');
+        await Promise.race([closed, delay(10000, undefined, { ref: false })]);
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }
+      await closed;
+    })();
+  }
+  function aborted() { void stop().catch(() => {}); }
+  signal?.addEventListener('abort', aborted, { once: true });
+  void engine.closed.then(stop).catch(() => {});
+  // A lost route cannot leave a misleading ready TLS listener behind.
+  void closed.then(() => gateway.stop()).catch(() => {});
+  try {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline && !failure && !stopped &&
+        child.exitCode === null && child.signalCode === null) {
+      signal?.throwIfAborted();
+      const observed = routes(await configuration());
+      if (observed.length === 1 && observed[0].TCPForward === target &&
+          Object.keys(observed[0]).length === 1)
+        return { endpoint: endpoint.origin, stop, closed };
+      if (observed.length) throw Error('The route changed during admission; no existing route was removed.');
+      await delay(200, undefined, { signal });
+    }
+    throw Error('The owned Tailscale route did not become ready.');
+  } catch (error) { await stop(); throw error; }
+}
+
+module.exports = { tailnetCertificate, startEngineTls, startTailnetRoute };

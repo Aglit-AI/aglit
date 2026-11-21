@@ -28,7 +28,7 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
  };
  function send(message){if(stopped||!endpoint.connected)throw Error('Controller IPC disconnected');const size=Buffer.byteLength(JSON.stringify(message));if(size>contract.MAX_BYTES)throw Error('Controller IPC payload exceeds bound');endpoint.send(message,error=>{if(error)stop();});}
  function call(method,args=[]){
-  if(stopped||pending.size>=contract.MAX_PENDING)return Promise.reject(Error('Controller IPC unavailable or busy'));
+  if(stopped||pending.size>=contract.MAX_PENDING)return Promise.reject(Object.assign(Error('Controller IPC unavailable or busy'),{pipelineControllerRequestNotSent:true}));
   const id=contract.randomUUID(),issued=[];let frame,size;
   try{frame={version:1,channel,id,type:'call',method,args:encode(args,0,issued)};size=Buffer.byteLength(JSON.stringify(frame));if(size>contract.MAX_BYTES||bytesPending+size>contract.MAX_PENDING_BYTES)throw Error('Controller IPC pending payload exceeds bound');}catch(error){for(const ref of issued)functions.delete(ref);return Promise.reject(error);}
   return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);bytesPending-=size;if(method!=='initialize')for(const ref of issued)functions.delete(ref);reject(Error('Controller IPC outcome is unknown; do not replay admission'));},timeoutMs);timer.unref?.();pending.set(id,{resolve,reject,timer,size,issued:method==='initialize'?[]:issued});bytesPending+=size;try{send(frame);}catch(error){clearTimeout(timer);pending.delete(id);bytesPending-=size;for(const ref of issued)functions.delete(ref);reject(error);}});

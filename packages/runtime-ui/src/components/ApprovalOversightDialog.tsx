@@ -1,6 +1,6 @@
 import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
 import { useEffect, useRef, useState } from 'react';
-import { Bell, CircleAlert, Settings } from 'lucide-react';
+import { Bell, ChevronLeft, ChevronRight, CircleAlert, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
@@ -14,7 +14,6 @@ import { NotificationUpdates } from './NotificationUpdates';
 import { NotificationPreferencesSettings } from './settings/NotificationPreferencesSettings';
 import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
-import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
   type OversightApproval,
   type OversightItem,
@@ -37,15 +36,15 @@ export interface ApprovalOversightDialogProps {
 }
 
 const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+const pagerButton = 'inline-flex size-9 items-center justify-center rounded-full border border-neutral-300 text-neutral-700 hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
-function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, onResolved, onSkip }: {
+function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, onResolved }: {
   row: OversightItem;
   busy: 'approve' | 'reject' | null;
   onClose: () => void;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<void>;
   onReplyBusyChange: (value: boolean) => void;
   onResolved: () => void;
-  onSkip?: () => void;
 }) {
   const { id, deviceId, employeeId, sessionId, kind } = row;
   const [pending, setPending] = useState<SessionPausedAction>();
@@ -79,7 +78,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 
   if (row.kind === 'reply') return (
     <>
-      <OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSkip={onSkip} />
+      <OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} />
     </>
   );
   if (error) return (
@@ -92,7 +91,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 
   if (row.kind === 'clarification') return (
     <>
-      {pending.userInputRequest ? <OversightClarification row={row} action={pending} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSkip={onSkip} /> :
+      {pending.userInputRequest ? <OversightClarification row={row} action={pending} onBusyChange={onReplyBusyChange} onAnswered={onResolved} /> :
         <p className="whitespace-pre-wrap break-words text-sm">{row.question}</p>}
     </>
   );
@@ -111,7 +110,6 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
         onClose={onClose}
         onApprove={() => void onDecision(row, 'approve')}
         onReject={reason => void onDecision(row, 'reject', reason)}
-        approvalSecondaryAction={onSkip ? <button type="button" className={secondaryApprovalActionClass} disabled={Boolean(busy)} onClick={onSkip}>Skip</button> : undefined}
         isApproving={busy === 'approve'}
         isRejecting={busy === 'reject'}
         canDecide={row.canApprove}
@@ -155,14 +153,26 @@ export function ApprovalOversightDialog({
   useEffect(() => {
     if (currentKey && currentKey !== selectedKey) setSelectedKey(currentKey);
   }, [currentKey, selectedKey]);
-  const nextRequest = selected && requests.length > 1
-    ? requests[(requests.indexOf(selected) + 1) % requests.length]
+  const selectedIndex = selected ? requests.indexOf(selected) : -1;
+  const adjacentRequest = (offset: -1 | 1) => selectedIndex >= 0 && requests.length > 1
+    ? requests[(selectedIndex + offset + requests.length) % requests.length]
     : undefined;
+
+  const navigateRequest = (offset: -1 | 1) => {
+    if (inFlight.current) return;
+    const target = adjacentRequest(offset);
+    if (!target) return;
+    setSelectedKey(oversightKey(target));
+    setError('');
+  };
 
   const finish = (row: OversightItem) => {
     const key = oversightKey(row);
     setResolved(previous => new Set(previous).add(key));
-    if (key === currentKey) setSelectedKey(nextRequest && oversightKey(nextRequest));
+    if (key === currentKey) {
+      const nextRequest = adjacentRequest(1);
+      setSelectedKey(nextRequest && oversightKey(nextRequest));
+    }
     setError('');
     onResolved(row);
   };
@@ -225,18 +235,23 @@ export function ApprovalOversightDialog({
           <>
             <div className="flex items-start justify-between gap-3">
               <NotificationChatLink {...selected} href={selected.chatPath} onOpen={close} />
-              <span className="shrink-0 pt-0.5 text-xs tabular-nums text-neutral-400">{requests.indexOf(selected) + 1} / {requests.length}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                {requests.length > 1 && <button type="button" className={pagerButton} aria-label="Previous request"
+                  disabled={Boolean(busy || sendingReply || invitationBusy)} onClick={() => navigateRequest(-1)}>
+                  <ChevronLeft size={16} aria-hidden="true" />
+                </button>}
+                <span aria-live="polite" className="whitespace-nowrap text-xs tabular-nums text-neutral-600">{selectedIndex + 1} / {requests.length}</span>
+                {requests.length > 1 && <button type="button" className={pagerButton} aria-label="Next request"
+                  disabled={Boolean(busy || sendingReply || invitationBusy)} onClick={() => navigateRequest(1)}>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>}
+              </div>
             </div>
             <OversightRequest key={currentKey} row={selected} onClose={close} busy={busy}
-              onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)}
-              onSkip={nextRequest ? () => {
-                if (inFlight.current) return;
-                setSelectedKey(oversightKey(nextRequest));
-                setError('');
-              } : undefined} />
+              onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)} />
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           </>
-        ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">Nothing needs attention.</p>}
+        ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">No requests to show.</p>}
         {notice && <p role="status" className="text-xs text-neutral-500">{notice}</p>}
       </div>
       </DialogTabs>

@@ -12,8 +12,7 @@ Use this skill for device setup and development access. Use the platform rollout
 Local source development is authorized on Agle, Eglit, Milly, Iris, Mike and
 Brian, using separate development profiles on their original physical hosts.
 Preserve the existing demo/employee accounts and access lists. Miki and Joe are
-reserved installer canaries; do not install or run development Hosts, source or
-dev services on either physical device or its guests.
+the published Demo Hosts and installer canaries. Joe also builds Windows releases in its isolated native Pipeline profile. Keep development Hosts and dev services off the canaries and their guests.
 
 Locate the actual prepared source before declaring a device unprepared. Mike's
 active source session used a separate checkout while his primary checkout lacked

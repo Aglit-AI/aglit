@@ -49,12 +49,14 @@ function current(){
  return blank;
 }
 function stamp(){return[profile,root,machine].map(directory=>{const s=fs.lstatSync(directory,{bigint:true});if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(directory).toLowerCase()!==directory.toLowerCase())stop('Original first-boot profile changed');return[s.dev,s.ino,s.mode,s.birthtimeNs,s.ctimeNs].map(String).join(':');}).join('|');}
+// Each ownership check starts PowerShell and queries WMI while the guest is paused.
+const nativePeerTimeoutMs=30000;
 async function nativePeer(clientPort){
  const packet={clientPort,engine:d.engine,parent:d.parent,enginePath:d.enginePath,parentPath:d.parentPath,port:d.port,profile,sid:d.sid};
  const env={...process.env,COMPUTERNAME:require('node:os').hostname(),windir:process.env.SystemRoot,SystemDrive:path.win32.parse(process.env.SystemRoot).root.slice(0,-1),ComSpec:path.win32.join(process.env.SystemRoot,'System32/cmd.exe'),PATHEXT:process.env.PATHEXT||'.COM;.EXE;.BAT;.CMD'};
  for(const key of Object.keys(env))if(key.toLowerCase()==='psmodulepath')delete env[key];
  const started=performance.now();
- const raw=await new Promise((resolve,reject)=>{const p=execFile(path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',peerProgram],{windowsHide:true,env,timeout:10000,maxBuffer:16384,signal},(error,stdout)=>{if(!error){resolve(stdout);return;}const category=signal.aborted||error.code==='ABORT_ERR'?'cancelled':error.killed?'timeout':typeof error.code==='number'?'exit':'launch';reject(Error('Original first-boot console unavailable ('+category+', '+Math.round(performance.now()-started)+'ms)'));});p.stdin.on('error',()=>{});p.stdin.end(JSON.stringify(packet));});
+ const raw=await new Promise((resolve,reject)=>{const p=execFile(path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',peerProgram],{windowsHide:true,env,timeout:nativePeerTimeoutMs,maxBuffer:16384,signal},(error,stdout)=>{if(!error){resolve(stdout);return;}const category=signal.aborted||error.code==='ABORT_ERR'?'cancelled':error.killed?'timeout':typeof error.code==='number'?'exit':'launch';reject(Error('Original first-boot console unavailable ('+category+', '+Math.round(performance.now()-started)+'ms)'));});p.stdin.on('error',()=>{});p.stdin.end(JSON.stringify(packet));});
  const v=JSON.parse(raw);
  if(!v||Object.keys(v).sort().join(',')!=='engine,engineBorn,parent,parentBorn,security'||v.engine!==d.engine||v.parent!==d.parent||typeof v.engineBorn!=='string'||typeof v.parentBorn!=='string'||typeof v.security!=='string'||v.security.length<16||v.security.length>8192)stop('Original native console proof required');
  return JSON.stringify([v.engine,v.parent,v.engineBorn,v.parentBorn,v.security]);
@@ -79,7 +81,7 @@ let profile,root,machine,disk,recordPath,settingsPath,log,recordBytes,settingsBy
  diskFd=fs.openSync(disk,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);logFd=fs.openSync(log,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  logIdentity=fs.fstatSync(logFd,{bigint:true});if(!logIdentity.isFile()||logIdentity.nlink!==1n||fs.realpathSync(log).toLowerCase()!==log.toLowerCase()||logIdentity.size>67108864n)stop('Original bounded engine log required');logOffset=Number(logIdentity.size);
  const header=Buffer.alloc(8);if(fs.readSync(diskFd,header,0,8,0)!==8||header.toString()!=='vhdxfile'||!current())stop('Original blank VHDX required');
- const budget=setTimeout(()=>cancel.abort(),30000);
+ const budget=setTimeout(()=>cancel.abort(),2*nativePeerTimeoutMs+10000);
  try{
   const proof=await nativePeer(0);if(!current())stop('Original blank disk changed');
   socket=net.createConnection({host:'127.0.0.1',port:d.port});socket.setNoDelay(true);

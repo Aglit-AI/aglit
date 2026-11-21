@@ -205,7 +205,7 @@ already been provisioned.
 
 | Surface | Assigned computer | Execution policy |
 | --- | --- | --- |
-| Windows Store Host | Iris | Isolated native Windows build profile; preserve the employee runtime |
+| Windows Desktop/CLI and Store Host | Joe | Isolated native Windows build profile; preserve the employee runtime |
 | Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
 | iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
 | Android / Google Play | Mike | Separate bounded Android lane; preserve existing desktop/Mac Store ownership and use Mike's own compiler caches |
@@ -223,8 +223,7 @@ never share mutable compiler outputs between computers. Keep one pipeline/run
 view and one publication owner for each exact source, version and store target.
 A runner must finish with positive native closure before its work is reassigned.
 Mike needs disk headroom before admission. CLI installation on Miki must preserve
-its submitted TestFlight Host and original canary identity. Joe remains the
-reserved Windows installer canary; this assignment does not change it.
+its submitted TestFlight Host and original canary identity. Joe runs the Windows Demo Host and released-installer acceptance alongside its separate native Pipeline build profile.
 
 ## Installed-app regression gates
 
@@ -544,3 +543,7 @@ delivery. Installer canaries remain reserved for released-app acceptance, never
 source builds or repair development.
 
 Native Mac builds allocate an output directory for the build under the existing artifact root. Retained artifacts and publication readers do not consume a global four-slot admission pool. Existing outputs, receipts and reader records stay intact; native disk and workload admission still apply. Production promotion continues to require the candidate approval.
+
+### Independent schedules with older native controllers
+
+For a canonical `.aglit/pipelines.yaml` containing one root `parallel` stage, a sibling `.aglit/schedules.json` can name each branch as an independent pipeline. The file takes `{"version":1,"branches":{"mac":"Desktop and CLI (Mac)","windows":"Desktop and CLI (Windows)"}}`. Every branch must be listed and each must contain a straight sequence. Branch IDs preserve the pipeline identities of the equivalent `pipelines` list. Native commands, employees, approvals, and workflow dependencies come from the canonical YAML. Install coordinator support before enabling this format on an existing split schedule.

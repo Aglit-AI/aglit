@@ -7,10 +7,11 @@ type Props = {
   request: NativeUserInputRequest;
   onAnswer: (answers: NativeUserInputAnswers) => Promise<void>;
   answerInPlace?: boolean;
+  allowCustomAnswers?: boolean;
 };
 
 /** One compact presentation for every native request. */
-export function NativeUserInputCard({ request, onAnswer, answerInPlace = false }: Props) {
+export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, allowCustomAnswers = false }: Props) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
@@ -50,18 +51,18 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false }
         <div key={question.id} role="group" aria-labelledby={`${questionId}-${index}`} className="min-w-0 space-y-1.5">
           <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-xs leading-4">{question.question}</p>
           {question.options?.length ? (
-            <div className="flex flex-nowrap gap-1.5 overflow-x-auto">
+            <div className="flex flex-wrap gap-1.5">
               {question.options.map(option => (
                 <button key={option.label} type="button" disabled={sending} title={option.description}
                   aria-pressed={answers[question.id] === option.label}
-                  className={`min-h-7 shrink-0 whitespace-nowrap rounded-lg border px-2 py-1 text-left text-xs font-medium text-neutral-800 transition-colors hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 disabled:opacity-50 ${answers[question.id] === option.label ? 'border-neutral-700 bg-neutral-200' : 'border-neutral-300 bg-white'}`}
+                  className={`min-h-7 max-w-full whitespace-normal break-words rounded-lg border px-2 py-1 text-left text-xs font-medium text-neutral-800 transition-colors hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 disabled:opacity-50 ${answers[question.id] === option.label ? 'border-neutral-700 bg-neutral-200' : 'border-neutral-300 bg-white'}`}
                   onClick={() => choose(question.id, option.label)}>
                   {option.label.replace(/\s*\(recommended\)\s*$/i, '')}
                 </button>
               ))}
             </div>
           ) : null}
-          {question.isSecret || (!chatReply && (!question.options?.length || question.isOther)) ? (
+          {question.isSecret || (!chatReply && (allowCustomAnswers || !question.options?.length || question.isOther)) ? (
             <label className="block text-xs">
               {question.isSecret ? 'Private answer' : 'Your answer'}
               <input type={question.isSecret ? 'password' : 'text'} autoComplete="off" disabled={sending}

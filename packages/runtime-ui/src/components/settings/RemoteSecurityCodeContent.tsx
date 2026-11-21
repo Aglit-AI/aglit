@@ -70,7 +70,7 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,s
               )}
             </div>
             {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
-            <div className={`flex ${standalone ? 'mt-auto shrink-0 justify-end' : 'justify-end'} gap-3 pt-4 border-t border-neutral-200`}>
+            {!approved && <div className={`flex ${standalone ? 'mt-auto shrink-0 justify-end' : 'justify-end'} gap-3 pt-4 border-t border-neutral-200`}>
               <button
                 type="button"
                 onClick={onCancel}
@@ -78,11 +78,11 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,s
               >
                 Reject
               </button>
-              <button type="button" disabled={approving || approved} onClick={() => void approve()}
+              <button type="button" disabled={approving} onClick={() => void approve()}
                 className="rounded-full bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50">
                 Approve
               </button>
-            </div>
+            </div>}
           </div>
  );
 }

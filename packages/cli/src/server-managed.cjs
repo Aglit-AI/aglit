@@ -14,7 +14,7 @@ const releaseRecipes = {
     setting: 'connectionFile',
     privateFile: ['.aglit-ai', 'staging', 'target.json'],
     command: 'deploy:staging:artifact',
-    script: 'node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared',
+    script: 'node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared --shared-open-orange',
   },
   production: {
     provider: 'cloudflare',
@@ -102,7 +102,7 @@ function prepareManagedRelease(name, env, config) {
       throw Error('The existing private staging connection is invalid.');
     }
     plan.connectionMode = operator.mode;
-    plan.action = 'Install the prepared server, renderer and private TLS ingress through the existing staging recipe';
+    plan.action = 'Install the prepared OpenOrange server, renderer and private TLS ingress using the shared Staging engine';
   } else {
     if (operator?.version !== 1 || !operator.workers || typeof operator.workers !== 'object' ||
         Array.isArray(operator.workers) || process.env.AGLIT_PUBLIC_API_ROUTING_CONFIG &&
@@ -114,4 +114,15 @@ function prepareManagedRelease(name, env, config) {
   return { plan, deploy: () => runRecipe(directory, recipe, name === 'production' ? original : undefined) };
 }
 
-module.exports = { prepareManagedRelease };
+function prepareDefaultStagingRelease() {
+  const recipe = releaseRecipes.staging;
+  const connectionFile = path.join(os.homedir(), ...recipe.privateFile);
+  return prepareManagedRelease('staging', {
+    AGLIT_MANAGED_RELEASE: 'public-api', AGLIT_INGRESS: recipe.ingress,
+  }, {
+    publicOrigin: recipe.origin,
+    deployment: { provider: recipe.provider, connectionFile },
+  });
+}
+
+module.exports = { prepareManagedRelease, prepareDefaultStagingRelease };

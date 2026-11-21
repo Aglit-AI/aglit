@@ -2,6 +2,7 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
 import { manualTodoActor } from '../chat/todo-manual-completion';
+import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
@@ -2030,6 +2031,7 @@ export class EmployeeToolExecution {
       const onExecutionDisconnect = () => cancellationController.abort(
         new ToolExecutionCancelledError('The original tool request disconnected')
       );
+      let authenticatedTodoEdit = false;
       req.once?.('aborted', onExecutionDisconnect);
       res.once?.('close', onExecutionDisconnect);
       if (req.aborted || res.destroyed) onExecutionDisconnect();
@@ -2091,14 +2093,17 @@ export class EmployeeToolExecution {
             : typeof (req as any).userEmail === 'string'
               ? (req as any).userEmail.trim()
               : '';
-        const executionContext = {
-          [manualTodoActor]: toolName === 'p1_todo' && args.action === 'mark_done' &&
-            args.manualCompletion === true && args.__userInitiated === true &&
+        const authenticatedTodoActor = toolName === 'p1_todo' && args.__userInitiated === true &&
             _meta.source === 'user' && !isAuthenticatedLocalSdkRequest(req) &&
             (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))) &&
             /^[^\s@]+@[^\s@]+$/u.test(authenticatedSenderEmail) && authenticatedSenderEmail.length <= 254 &&
-            !(await import('../../middleware/remote-api-access-security-middleware')).isWorkerApiKeyIdentityEmail(authenticatedSenderEmail)
-              ? authenticatedSenderEmail : undefined,
+            !(await import('../../middleware/remote-api-access-security-middleware')).isWorkerApiKeyIdentityEmail(authenticatedSenderEmail);
+        authenticatedTodoEdit = authenticatedTodoActor &&
+          (args.action === 'add' ||
+            (args.action === 'mark_done' && typeof args.cancelledType === 'string'));
+        const executionContext = {
+          [manualTodoActor]: authenticatedTodoActor && args.action === 'mark_done' &&
+            args.manualCompletion === true ? authenticatedSenderEmail : undefined,
           // Only the native approval resolution above may authorize credential consumption.
           approvedExecution: approvalStatusForMetadata === 'approved',
           employeeTaskDelegation: undefined,
@@ -2329,6 +2334,21 @@ export class EmployeeToolExecution {
         result: resultWithAutopilot,
       };
 
+      if (authenticatedTodoEdit && requestSessionId && !result?.isError && resultMeta) {
+        const followUp = readTodoEditFollowUp(args.action, resultMeta.result);
+        if (followUp) {
+          const sessionId = requestSessionId;
+          await import('../chat/follow-up-dispatch-runtime')
+            .then(({ queueTodoEditFollowUp }) => queueTodoEditFollowUp({
+              employeeId,
+              sessionId,
+              sessionPath: resolveSessionPath(this.ports.storageManager, { employeeId, sessionId }),
+              message: followUp.message,
+              messageId: `todo-edit:${toolExecutionId ?? followUp.key}`,
+            }))
+            .catch(error => console.warn('[TodoEditFollowUp] Failed to queue todo edit hint', error));
+        }
+      }
       res.json(response);
     } catch (error: any) {
       console.error('Execute tool error:', error);

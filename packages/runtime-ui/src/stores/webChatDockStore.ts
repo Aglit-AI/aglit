@@ -55,11 +55,16 @@ export const resolveExplicitMiniChatTitle = (
 export const resolveMiniChatTitle = (
   title: string | null | undefined,
   sessionContext: unknown,
-  options?: { taskId?: string | null; fallback?: string | null }
+  options?: {
+    taskId?: string | null;
+    fallback?: string | null;
+    messages?: SessionConversation['messages'];
+  }
 ): { title: string; hasExplicitTitle: boolean } => {
   const resolved = projectCanonicalSessionMetadata({
     sessionId: '',
     title,
+    messages: options?.messages,
     sessionContext: sessionContext as SessionConversation['sessionContext'],
     taskId: options?.taskId,
     fallbackTitle: options?.fallback,

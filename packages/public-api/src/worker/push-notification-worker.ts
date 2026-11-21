@@ -16,6 +16,7 @@ import { Hono } from 'hono';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 
 interface Env {
+  AGLIT_DEPLOYMENT_MODE?: string;
   APNS_KEY: string;
   APNS_KEY_ID: string;
   APNS_TEAM_ID: string;
@@ -151,7 +152,7 @@ async function sendAPNsNotification(
 
     let transportUrl = url;
     const transportHeaders: Record<string, string> = {};
-    if (env.ENVIRONMENT === 'development' && env.AGLIT_DEV_APNS_URL) {
+    if ((env.ENVIRONMENT === 'development' || env.AGLIT_DEPLOYMENT_MODE === 'self-hosted') && env.AGLIT_DEV_APNS_URL) {
       const bridge = new URL(env.AGLIT_DEV_APNS_URL);
       if (bridge.protocol !== 'http:' || bridge.hostname !== '127.0.0.1' ||
           bridge.pathname !== '/' || bridge.search || bridge.hash || bridge.username ||

@@ -377,6 +377,7 @@ const authenticateManagedDeviceApiRequest = async (
 
   const signedNonce = c.req.header('x-aglit-request-nonce')?.trim() ?? '';
   if (isDeviceRelay) {
+    if (!c.env.AGLIT_REVERSE_RELAY) return c.json({error:'relay_unavailable'},503);
     const identity = await enrolledComputerIdentity(c.env,deviceAuth.deviceId,{requireEnabled:true});
     if (!identity || identity.publicKeyFingerprint !== deviceAuth.publicKeyFingerprint) return c.json({error:'device_not_enabled'},403);
     if (new URL(c.req.url).search || c.req.header('Origin')) return c.json({error:'invalid_relay_request'},400);

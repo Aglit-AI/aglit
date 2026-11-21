@@ -40,7 +40,8 @@ async function supervise(file) {
       AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
       AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1'};
     if(plan.cliAcceptanceControlPath!==undefined){
-      if(!(['deploy','deploy:verify-production'].includes(plan.script)&&path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')==='packages/cli'||['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(plan.script)&&['packages/desktop-app','packages/cli'].includes(path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')))||typeof plan.cliAcceptanceControlPath!=='string'||!path.isAbsolute(plan.cliAcceptanceControlPath)||path.basename(plan.cliAcceptanceControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(plan.cliAcceptanceControlPath))!=='ipc')throw Error('Invalid original CLI acceptance SDK context');
+      const commandPackage=path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/');
+      if(!(['deploy','deploy:verify-production'].includes(plan.script)&&commandPackage==='packages/cli'||require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(commandPackage,plan.script))||typeof plan.cliAcceptanceControlPath!=='string'||!path.isAbsolute(plan.cliAcceptanceControlPath)||path.basename(plan.cliAcceptanceControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(plan.cliAcceptanceControlPath))!=='ipc')throw Error('Invalid original CLI acceptance SDK context');
       environment.AGLIT_SDK_IPC_CONFIG_PATH=plan.cliAcceptanceControlPath;
     }
     const androidCustody = androidIntermediates.begin(plan, environment);

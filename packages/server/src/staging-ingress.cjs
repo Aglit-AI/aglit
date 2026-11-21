@@ -247,9 +247,9 @@ function createDrain(file) {
     } catch (error) {
       request = error.code === 'ENOENT' ? undefined : '';
     }
-    if (!request || finite.size || request === acknowledged) return;
+    if (!request || request === acknowledged) return;
     for (const close of streams) close();
-    if (streams.size) return;
+    if (streams.size || finite.size) return;
     const temporary = file + '.' + randomUUID();
     try {
       createPrivate(temporary, request);
@@ -364,6 +364,7 @@ function startIngress(config) {
           port: Number(client.origin.port) || 443, agent: false, method: request.method,
           path: route.path, headers: incomingHeaders(request, route),
         }, result => {
+          if (response.destroyed || response.writableEnded) { result.destroy(); return; }
           if (request.method === 'GET' &&
               /^text\/event-stream\b/i.test(String(result.headers['content-type'] || ''))) {
             untrack();

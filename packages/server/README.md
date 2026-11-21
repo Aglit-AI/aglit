@@ -60,8 +60,9 @@ secret. Set `RIVET_NAMESPACE` and `RIVET_POOL` if the operator uses a named
 namespace or pool. Keep installation keys and provider configuration consistent
 across runners. Provision and back up engine storage separately.
 
-OpenOrange requires direct device routing. The standalone server supports the
-outbound reverse relay and the native APNs transport. An existing installation
+OpenOrange requires direct device routing. The standalone server provides the
+outbound reverse relay. With native Apple push configured, the OpenOrange
+runner starts an authenticated loopback adapter for HTTP/2 delivery to APNs. An existing installation
 needs a separate data migration before switching runtimes. The packaged path is
 locally exercised. AWS and authenticated Tailscale desktop streaming are still
 unverified. [Self-host Rivet Engine and its runners](https://openorange.dev/docs/deploy/#self-host)

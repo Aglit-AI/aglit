@@ -2,7 +2,8 @@
 'use strict';
 // Qualification export only. Per-database backups are not a global cutover snapshot.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
-const {DatabaseSync,backup}=require('node:sqlite');
+const {backup}=require('node:sqlite');
+const {withSourceDatabase}=require('./snapshot-source-sqlite.cjs');
 const {createRequire}=require('node:module');
 const {pathToFileURL}=require('node:url');
 const {randomBytes,createHash}=require('node:crypto');
@@ -51,8 +52,7 @@ async function main(){
    if(/\.(sqlite|sqlite3|db)-(wal|shm)$/.test(file))continue;
    if(!/\.(sqlite|sqlite3|db)$/.test(file))throw Error('Unknown Durable Object storage file');
    if(++copied>100)throw Error('Durable Object database limit exceeded');
-   const database=new DatabaseSync(full,{readOnly:true});
-   try{await backup(database,path.join(destination,file));}finally{database.close();}
+   await withSourceDatabase(full,out,process.env.AGLIT_FROZEN_CAPTURE==='1',database=>backup(database,path.join(destination,file)));
    const id=file.replace(/\.(sqlite|sqlite3|db)$/,'');
    if(/^[a-f0-9]{64}$/.test(id))objects.push({binding:classes.get(className),className,archived:!Object.values(manifest.durableObjects).some(value=>value.className===className),id});
    else if(file!=='metadata.sqlite')throw Error('Unknown persisted Durable Object identity');
