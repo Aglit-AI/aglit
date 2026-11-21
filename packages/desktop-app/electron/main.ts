@@ -6512,17 +6512,28 @@ const registerAppLevelIpcHandlers = () => {
     getSession: sessionId => container.resolve(RemoteDesktopWebRtcService).getSession(sessionId),
   });
 
-  +ipcMain.removeHandler('remote-desktop:webrtc-list-pending-sessions');
+  // Renderer waits are bounded; old renderers that send no waitMs answer immediately.
+  const clampWebRtcWaitMs = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(value, 25_000)) : 0;
+  ipcMain.removeHandler('remote-desktop:webrtc-list-pending-sessions');
   ipcMain.handle(
     'remote-desktop:webrtc-list-pending-sessions',
-    async (_event: IpcMainInvokeEvent, payload?: { since?: number }) => {
+    async (_event: IpcMainInvokeEvent, payload?: { since?: number; waitMs?: number }) => {
       try {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
         const since =
           typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
-        const sessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(
+        const deadline = Date.now() + clampWebRtcWaitMs(payload?.waitMs);
+        let sessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(
           webrtc.listSessionsSince(since)
         );
+        // Hold discovery until a session changes instead of the renderer re-asking every second.
+        while (!sessions.length && Date.now() < deadline) {
+          await webrtc.waitForChange(deadline - Date.now());
+          sessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(
+            webrtc.listSessionsSince(since)
+          );
+        }
         return {
           success: true,
           sessions,
@@ -6540,7 +6551,10 @@ const registerAppLevelIpcHandlers = () => {
   ipcMain.removeHandler('remote-desktop:webrtc-get-host-events');
   ipcMain.handle(
     'remote-desktop:webrtc-get-host-events',
-    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; since?: number }) => {
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: { sessionId?: string; since?: number; waitMs?: number }
+    ) => {
       const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
       if (!sessionId) {
         return { success: false, error: 'sessionId is required' };
@@ -6549,7 +6563,12 @@ const registerAppLevelIpcHandlers = () => {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
         const since =
           typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
-        const result = webrtc.getEventsSince(sessionId, since, 'host');
+        const deadline = Date.now() + clampWebRtcWaitMs(payload?.waitMs);
+        let result = webrtc.getEventsSince(sessionId, since, 'host');
+        while (result && !result.events.length && Date.now() < deadline) {
+          await webrtc.waitForChange(deadline - Date.now());
+          result = webrtc.getEventsSince(sessionId, since, 'host');
+        }
         if (!result) {
           return { success: false, error: 'Session not found' };
         }

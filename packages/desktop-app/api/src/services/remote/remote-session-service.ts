@@ -544,6 +544,12 @@ export class RemoteSessionService {
     return this.buildSummarySnapshot(true, null, snapshot).challenges;
   }
 
+  /** Committed remote-access changes from any runtime process (internal invalidation only;
+   * readers still go through readApprovalChallenges). */
+  subscribeCommittedChanges(listener: () => void): Promise<() => void> {
+    return this.storageManager.subscribeNamespace(STORAGE_DB, listener);
+  }
+
   subscribe(listener: (summary: RemoteSessionSummary) => void): () => void {
     this.summaryListeners.add(listener);
     console.log(

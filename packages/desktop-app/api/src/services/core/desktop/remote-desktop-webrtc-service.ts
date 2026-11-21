@@ -1032,6 +1032,7 @@ export class RemoteDesktopWebRtcService {
     } catch (error) {
       console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to persist sessions:', error);
     }
+    this.emitChange();
   }
 
   private syncSessions(now = Date.now()): void {
@@ -1349,6 +1350,69 @@ export class RemoteDesktopWebRtcService {
     });
     this.persistSessionsToDisk();
     return session;
+  }
+
+  private readonly changeListeners = new Set<() => void>();
+  private changeWatcher: fs.FSWatcher | null = null;
+
+  private emitChange(): void {
+    for (const listener of [...this.changeListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtcService] Change listener failed:', error);
+      }
+    }
+  }
+
+  /** Signaling and discovery waiters wake on a committed session change: an in-process
+   * write, or another runtime generation replacing the shared session file. */
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    if (!this.changeWatcher && this.storageFilePath) {
+      const file = path.basename(this.storageFilePath);
+      try {
+        fs.mkdirSync(path.dirname(this.storageFilePath), { recursive: true });
+        // Writers replace the file by rename, which directory watches report reliably.
+        this.changeWatcher = fs.watch(
+          path.dirname(this.storageFilePath),
+          { persistent: false },
+          (_event, name) => {
+            if (!name || String(name) === file) this.emitChange();
+          }
+        );
+        this.changeWatcher.on('error', () => {
+          this.changeWatcher?.close();
+          this.changeWatcher = null;
+        });
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtcService] Session file watch unavailable:', error);
+      }
+    }
+    return () => {
+      this.changeListeners.delete(listener);
+      if (!this.changeListeners.size) {
+        this.changeWatcher?.close();
+        this.changeWatcher = null;
+      }
+    };
+  }
+
+  /** Resolve on the next session change, the timeout, or abort. */
+  waitForChange(timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    return new Promise(resolve => {
+      if (signal?.aborted || timeoutMs <= 0) return resolve();
+      let release = () => {};
+      const timer = setTimeout(done, timeoutMs);
+      function done() {
+        clearTimeout(timer);
+        release();
+        signal?.removeEventListener('abort', done);
+        resolve();
+      }
+      release = this.onChange(done);
+      signal?.addEventListener('abort', done, { once: true });
+    });
   }
 
   getEventsSince(
