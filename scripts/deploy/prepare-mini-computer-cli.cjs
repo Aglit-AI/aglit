@@ -262,7 +262,15 @@ function prepareHostCliBootstrap(sourceRoot) {
       fs.rmSync(qualification,{recursive:true});
     }
     prepared={archive,manifest,descriptor};
-  } else prepared=prepareBootstrapArchive(output);
+  } else {
+    // Prepare beside the cache and publish it with one rename. An interrupted
+    // preparation then never leaves a folder that later builds read as a capsule.
+    const pending=path.join(path.dirname(output),'p-'+crypto.randomUUID());
+    try{prepareBootstrapArchive(pending);fs.renameSync(pending,output);}
+    catch(error){fs.rmSync(pending,{recursive:true,force:true});throw error;}
+    const archive=path.join(output,contract.archiveName),manifest=path.join(output,contract.descriptorName);
+    prepared={archive,manifest,descriptor:contract.parseCustomerCliBootstrap(JSON.parse(fs.readFileSync(manifest,'utf8')))};
+  }
   const manifestBytes=fs.readFileSync(prepared.manifest);
   require('./host-release-privacy.cjs').assertPublicHostBytes(manifestBytes);
   return {...prepared,
