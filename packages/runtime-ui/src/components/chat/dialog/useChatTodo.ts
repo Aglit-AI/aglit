@@ -99,6 +99,8 @@ export const useChatTodo = ({
         (items ?? []).filter(item => isTodoPendingLikeStatus(item.status)).length;
 
       const updateFromResult = (items: SessionTodoItem[], pendingCountOverride?: number) => {
+        const visibleSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+        if (visibleSessionId !== activeSessionId) return;
         const pendingCount =
           typeof pendingCountOverride === 'number'
             ? pendingCountOverride
@@ -150,9 +152,8 @@ export const useChatTodo = ({
             const dataRecord = asRecord(result.data);
             const rawTodos = Array.isArray(dataRecord?.todos)
               ? dataRecord.todos
-              : Array.isArray(dataRecord?.items)
-                ? dataRecord.items
-                : [];
+              : dataRecord?.items;
+            if (!Array.isArray(rawTodos)) return null;
             const todos = normalizeTodos(rawTodos);
             const pendingCount = deriveQueuedTodoPendingCount({
               items: todos,

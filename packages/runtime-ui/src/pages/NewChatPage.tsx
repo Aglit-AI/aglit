@@ -1981,11 +1981,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
   const [todoDialogMounted, setTodoDialogMounted] = React.useState(false);
   React.useEffect(() => { if (todoDialogOpen) setTodoDialogMounted(true); }, [todoDialogOpen]);
-  const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
-  const queuedPendingCount = React.useMemo(
-    () => deriveQueuedTodoPendingCount({ items: queuedMessages }) ?? 0,
-    [queuedMessages]
-  );
   const [focusedLiveStreamId, setFocusedLiveStreamId] = React.useState<string | null>(null);
   const [participantDesktopOpenScope, setParticipantDesktopOpenScope] = React.useState<
     string | null
@@ -2080,6 +2075,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? preferredStreamSessionId
       : (preservedStreamSessionId ?? preferredStreamSessionId);
   const todoSessionId = activeRouteSessionId ?? draftSessionId;
+  const todoScope = JSON.stringify([employeeId, effectiveRemoteDeviceId, todoSessionId]);
+  const todoRefreshRef = React.useRef({ scope: todoScope, requestId: 0 });
+  const [todoSnapshot, setTodoSnapshot] = React.useState<{
+    scope: string;
+    items: SessionTodoItem[];
+  } | null>(null);
+  const queuedMessages = React.useMemo(
+    () => (todoSnapshot?.scope === todoScope ? todoSnapshot.items : []),
+    [todoScope, todoSnapshot]
+  );
+  const queuedPendingCount = React.useMemo(
+    () => deriveQueuedTodoPendingCount({ items: queuedMessages }) ?? 0,
+    [queuedMessages]
+  );
+  React.useLayoutEffect(() => {
+    todoRefreshRef.current = { scope: todoScope, requestId: 0 };
+    return () => {
+      todoRefreshRef.current = { scope: '', requestId: 0 };
+    };
+  }, [todoScope]);
   const attachmentSessionId =
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const attachmentKey = useAttachmentStorageKey(attachmentSessionId, effectiveRemoteDeviceId);
@@ -4021,10 +4036,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const refreshQueuedMessages = React.useCallback(
     async (sessionIdOverride?: string | null) => {
       const activeSessionId = sessionIdOverride ?? todoSessionId;
-      if (!activeSessionId) {
-        setQueuedMessages([]);
-        return;
-      }
+      const scope = JSON.stringify([employeeId, effectiveRemoteDeviceId, activeSessionId]);
+      const refresh = todoRefreshRef.current;
+      if (!activeSessionId || refresh.scope !== scope) return;
+      const requestId = ++refresh.requestId;
 
       try {
         const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos from Console', {
@@ -4034,26 +4049,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
           userInitiated: true,
           persistExecution: false,
         });
-        if (!result.success || !result.data) {
-          setQueuedMessages([]);
-          return;
-        }
-        const rawTodos =
-          (result.data as { todos?: unknown[]; items?: unknown[] }).todos ??
-          (result.data as { todos?: unknown[]; items?: unknown[] }).items ??
-          [];
-        const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
-        setQueuedMessages(todos);
+        if (todoRefreshRef.current !== refresh || refresh.requestId !== requestId) return;
+        if (!result.success || !result.data) return;
+        const { todos, items } = result.data as { todos?: unknown; items?: unknown };
+        const rawTodos = Array.isArray(todos) ? todos : items;
+        if (!Array.isArray(rawTodos)) return;
+        setTodoSnapshot({ scope, items: normalizeTodos(rawTodos) });
       } catch (error) {
         console.error('[NewChatPage] Failed to refresh todos:', error);
       }
     },
-    [employeeId, todoSessionId]
+    [effectiveRemoteDeviceId, employeeId, todoSessionId]
   );
 
   React.useEffect(() => {
     setDraftSessionId(null);
-    setQueuedMessages([]);
     draftSessionPromiseRef.current = null;
   }, [mobileComposerDraftStorageKey, selectedEmployee.id]);
 
@@ -4190,7 +4200,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               pendingAttachments
             );
           }
-          if (!concreteRouteSessionId) setQueuedMessages([]);
           setDraftModel(undefined);
           setDraftSessionId(null);
           retainSubmissionHandoff(
