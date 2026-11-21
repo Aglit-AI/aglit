@@ -101,10 +101,11 @@ const signing={identity:mode==='distribution'?team:identity,provisioningProfile:
     try{
     // The Electron framework signature seals these Chromium data resources.
     // osx-sign's binary-file heuristic would request a timestamp for each one.
-    const frameworkResources=path.join(options.app,'Contents/Frameworks/Electron Framework.framework/Versions/A/Resources');
+    // The pinned signer follows the framework's Current and Resources symlinks.
+    const frameworkResources=fs.realpathSync(path.join(options.app,'Contents/Frameworks/Electron Framework.framework/Versions/A/Resources'));
     const electronData=/^(?:[A-Za-z0-9_-]+\.lproj\/locale\.pak|chrome_(?:100|200)_percent\.pak|resources\.pak|icudtl\.dat|MainMenu\.nib|v8_context_snapshot\.arm64\.bin)$/;
     const inheritedIgnores=[].concat(options.ignore || []);
-    const ignore=file=>electronData.test(path.relative(frameworkResources,file)) ||
+    const ignore=file=>electronData.test(path.relative(frameworkResources,fs.realpathSync(file))) ||
       inheritedIgnores.some(rule=>typeof rule==='function'?rule(file):file.match(rule));
     const signApp=()=>osxSign.signAsync({...options,ignore,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
       optionsForFile:file=>({entitlements:path.resolve(file)===path.join(root,'store-vm-engine')?engine:path.resolve(file)===path.resolve(options.app)?entitlements:inherit,
