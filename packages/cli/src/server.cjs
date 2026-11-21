@@ -199,6 +199,19 @@ async function runServer(args, environment) {
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('Server configuration must be an object.');
   }
 
+  // A deployment manifest describes the whole host pool. It is not an account
+  // profile and must never fall through to starting one server on this machine.
+  if (Object.hasOwn(config, 'hosts')) {
+    if (!['validate', 'check', 'deploy'].includes(action) ||
+        Object.keys(values).some(key => !['config', 'apply'].includes(key)))
+      throw Error('Use server validate --config FILE or server deploy --config FILE for a deployment manifest.');
+    const plan = require('./server-topology.cjs').deploymentPlan(config);
+    if (action === 'deploy' && values.apply)
+      throw Error('Unified deployment execution is not implemented yet. No hosts were changed. Use deploy without --apply to preview the topology.');
+    process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
+    return 0;
+  }
+
   const provider = config.deployment?.provider;
   if (provider && !['local', 'open-orange'].includes(provider)) {
     throw Error('Unsupported server target. Choose local or open-orange for self-hosting.');

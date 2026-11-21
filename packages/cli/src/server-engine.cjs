@@ -1,0 +1,132 @@
+'use strict';
+
+// Internal deployment adapter. Operators never supply engine tokens or bind
+// addresses. The engine stays on loopback; the verified HTTPS gateway is separate.
+const fs = require('node:fs');
+const path = require('node:path');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+const { randomBytes, randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
+const { privateText } = require('./server-profile-file.cjs');
+
+function privateDirectory(directory) {
+  if (!path.isAbsolute(directory) || path.resolve(directory) !== directory)
+    throw Error('An absolute canonical managed engine directory is required.');
+  for (let current = directory; ; current = path.dirname(current)) {
+    if (fs.existsSync(path.join(current, '.git'))) throw Error('Managed engine state must stay outside source checkouts.');
+    if (fs.existsSync(current) && fs.realpathSync(current) !== current)
+      throw Error('The managed engine directory must be canonical.');
+    if (current === path.dirname(current)) break;
+  }
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(directory);
+  if (fs.realpathSync(directory) !== directory || !stat.isDirectory() ||
+      !process.getuid || stat.uid !== process.getuid() || stat.mode & 0o077)
+    throw Error('The managed engine directory must be private and canonical.');
+}
+
+function credentials(directory) {
+  const file = path.join(directory, 'engine.token');
+  try { fs.writeFileSync(file, randomBytes(32).toString('hex') + '\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  const token = privateText(file).trim();
+  if (!/^[a-f0-9]{64}$/.test(token)) throw Error('The retained managed engine credential is invalid.');
+  return { file, token };
+}
+
+async function availablePort() {
+  const socket = net.createServer();
+  await new Promise((resolve, reject) => socket.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const port = socket.address().port;
+  await new Promise((resolve, reject) => socket.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function startEngine({ directory, engineBinary, publicEndpoint, signal }) {
+  if (process.platform === 'win32') throw Error('The managed engine launcher requires Unix.');
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw Error('Managed engines refuse disabled TLS verification.');
+  const endpoint = new URL(publicEndpoint);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
+      endpoint.pathname !== '/' || endpoint.search || endpoint.hash)
+    throw Error('The managed engine requires a verified HTTPS gateway origin.');
+  if (!path.isAbsolute(engineBinary) || fs.realpathSync(engineBinary) !== engineBinary ||
+      !fs.statSync(engineBinary).isFile()) throw Error('The original installed engine binary is required.');
+  privateDirectory(directory);
+  const lockFile = path.join(directory, 'engine.lock');
+  const owner = JSON.stringify({ version: 1, pid: process.pid, owner: randomUUID() });
+  fs.writeFileSync(lockFile, owner, { flag: 'wx', mode: 0o600 });
+  let child, exited, stopPromise;
+  async function stop() {
+    return stopPromise ??= (async () => {
+      signal?.removeEventListener('abort', aborted);
+      if (child && child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM');
+        await Promise.race([exited, delay(15000, undefined, { ref: false })]);
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }
+      await exited;
+      if (privateText(lockFile) !== owner) throw Error('The managed engine owner changed; its lock was retained.');
+      fs.unlinkSync(lockFile);
+    })();
+  }
+  function aborted() { void stop().catch(() => {}); }
+  try {
+    signal?.throwIfAborted();
+    const secret = credentials(directory);
+    for (const name of ['log', 'objects']) privateDirectory(path.join(directory, name));
+    const ports = new Set();
+    while (ports.size < 3) ports.add(await availablePort());
+    const [guard, peer, metrics] = ports;
+    const localEndpoint = 'http://127.0.0.1:' + guard;
+    const configFile = path.join(directory, 'engine.json');
+    const next = configFile + '.' + randomUUID();
+    const config = { topology: { datacenter_label: 1, datacenters: { default: {
+      datacenter_label: 1, is_leader: true, peer_url: 'http://127.0.0.1:' + peer,
+      public_url: endpoint.origin,
+    } } } };
+    try {
+      fs.writeFileSync(next, JSON.stringify(config), { flag: 'wx', mode: 0o600 });
+      if (fs.existsSync(configFile)) privateText(configFile);
+      fs.renameSync(next, configFile);
+    } finally { try { fs.unlinkSync(next); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
+    child = spawn(engineBinary, ['--config', configFile], {
+      cwd: directory, stdio: 'ignore', env: {
+        HOME: directory, PATH: '/usr/bin:/bin', DO_NOT_TRACK: '1',
+        RIVET__AUTH__ADMIN_TOKEN: secret.token,
+        RIVET__GUARD__HOST: '127.0.0.1', RIVET__GUARD__PORT: String(guard),
+        RIVET__API_PEER__HOST: '127.0.0.1', RIVET__API_PEER__PORT: String(peer),
+        RIVET__METRICS__HOST: '127.0.0.1', RIVET__METRICS__PORT: String(metrics),
+        RIVET__STORAGE__LOG_DIRECTORY: path.join(directory, 'log'),
+        RIVET__OBJECT_STORAGE__PRIMARY__FILE_SYSTEM__PATH: path.join(directory, 'objects'),
+        RIVET__STORAGE__LOG_SHARD__MAX_DISK_BYTES: String(2 * 1024 ** 3),
+        RIVET__STORAGE__AUTO_PROVISION_PARTITIONS: '1',
+        RIVET__STORAGE__BALANCING__ENABLED: 'false',
+        RIVET__STORAGE__COLD_STORE__DISK_CACHE_BYTES: '0',
+        RIVET__STORAGE__WRITE_TO_COLD_AFTER_MS: '5000',
+        RIVET__STORAGE__STOP_TIMEOUT_MS: '6000', RIVET__STORAGE__STOP_TEARDOWN_MS: '2000',
+        RIVET__RUNTIME__WORKER_SHUTDOWN_DURATION: '1',
+        RIVET__RUNTIME__GUARD_SHUTDOWN_DURATION: '1', RIVET__RUNTIME__FORCE_SHUTDOWN_DURATION: '10',
+      },
+    });
+    let failure;
+    child.once('error', error => { failure = error; });
+    exited = new Promise(resolve => child.once('close', resolve));
+    signal?.addEventListener('abort', aborted, { once: true });
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline && !failure && child.exitCode === null && child.signalCode === null) {
+      signal?.throwIfAborted();
+      try {
+        const response = await fetch(localEndpoint + '/actors/names?namespace=default', {
+          headers: { authorization: 'Bearer ' + secret.token }, redirect: 'error', signal: AbortSignal.timeout(1000),
+        });
+        await response.arrayBuffer();
+        if (response.ok) return { localEndpoint, publicEndpoint: endpoint.origin, tokenFile: secret.file, stop, closed: exited };
+      } catch { /* The owned engine may still be starting. */ }
+      await delay(200, undefined, { signal });
+    }
+    throw Error('The managed engine did not become ready. Its retained data and credential were preserved.');
+  } catch (error) { await stop(); throw error; }
+}
+
+module.exports = { startEngine };
