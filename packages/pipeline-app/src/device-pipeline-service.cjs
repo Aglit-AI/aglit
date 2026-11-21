@@ -238,7 +238,9 @@ function createDevicePipelineService(options = {}) {
       try {
         const raw = await source(record,configPath,commit);
         // A listed pipeline's identity includes its list id; a single-pipeline file keeps its original identity.
-        for (const plan of compilePipelineFile(yaml(raw))) {
+        const schedulesPath = path.posix.join(path.posix.dirname(configPath), 'schedules.json');
+        const schedules = files.includes(schedulesPath) ? JSON.parse(await source(record,schedulesPath,commit)) : undefined;
+        for (const plan of compilePipelineFile(yaml(raw),schedules)) {
         id = plan.id === null ? fileId : 'pipeline-' + digest(record.id + '\0' + configPath + '\0' + plan.id).slice(0,32);
         const packagePath = path.posix.dirname(path.posix.dirname(configPath));
         const manifestFile = packagePath === '.' ? 'package.json' : packagePath + '/package.json';
