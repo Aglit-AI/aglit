@@ -370,7 +370,7 @@ class BrowserBackend {
   async createTab(params) {
     const session = await this.requireSession(params);
     const chromeTab = await createBackgroundTab();
-    await this.ensureSessionGroup(session.sessionId, chromeTab.id, "agent");
+    await this.ensureSessionGroup(session.sessionId, chromeTab, "agent");
     await this.setSessionActiveTab(session.sessionId, chromeTab.id);
     return { ...toBrowserTab(chromeTab), active: true };
   }
@@ -463,7 +463,7 @@ class BrowserBackend {
         throw new Error(`Tab ${tabId} is already part of browser session ${owner.sessionId}`);
       }
     }
-    await this.ensureSessionGroup(session.sessionId, tab.id, "user");
+    await this.ensureSessionGroup(session.sessionId, tab, "user");
     await this.setSessionActiveTab(session.sessionId, tab.id);
     return { ...toBrowserTab(tab), active: true };
   }
@@ -1203,7 +1203,7 @@ class BrowserBackend {
     return result.result?.value;
   }
 
-  async ensureSessionGroup(sessionId, tabId, origin) {
+  async ensureSessionGroup(sessionId, { id: tabId, windowId }, origin) {
     const session = await this.store.getSession(sessionId);
     let groupId = session.chromeGroupId;
     if (typeof groupId === "number") {
@@ -1215,7 +1215,7 @@ class BrowserBackend {
       }
     }
     if (typeof groupId !== "number") {
-      groupId = await chrome.tabs.group({ tabIds: [tabId] });
+      groupId = await chrome.tabs.group({ createProperties: { windowId }, tabIds: [tabId] });
       session.chromeGroupId = groupId;
     }
     session.tabOrigins[String(tabId)] = origin;
@@ -1345,7 +1345,7 @@ class BrowserBackend {
       }
 
       if (typeof primaryGroupId !== "number") {
-        primaryGroupId = await chrome.tabs.group({ tabIds: windowTabIds });
+        primaryGroupId = await chrome.tabs.group({ createProperties: { windowId }, tabIds: windowTabIds });
       }
 
       await chrome.tabGroups

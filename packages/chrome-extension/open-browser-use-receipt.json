@@ -9,9 +9,9 @@
     {
       "upstreamPath": "apps/chrome-extension/background.js",
       "path": "open-browser-use-background.js",
-      "bytes": 57558,
+      "bytes": 57634,
       "upstreamSha256": "cee121532e6ec6a3f52eb3ffd8ab2e36a1ce6ce5e750c2549d63f34de1633420",
-      "sha256": "5ce4e286f844e2d72bf1a383516b1c18b1f8d9a00d8957601a73f4e00ad047ae"
+      "sha256": "8faa5804e438feaabeed9e29684b0f7feeefde576b23f6ff80522dd69dc35882"
     },
     {
       "upstreamPath": "apps/chrome-extension/content-cursor.js",
