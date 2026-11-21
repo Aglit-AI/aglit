@@ -7312,6 +7312,16 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       if (needsNewTunnel) {
+        // After an app or server restart the saved access setting can outlive
+        // the in-memory transport policy. Recover the advertised route first.
+        if (!this.privateRoutePolicy && this.canDiscoverPrivateEnvironmentTransport()) {
+          const policy = await this.discoverPrivateRoutePolicy();
+          if (policy) {
+            this.privateRoutePolicy = policy;
+            // The next heartbeat uses the existing provider-specific recovery path.
+            return;
+          }
+        }
         try {
           if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
           this.logUserTunnelDiagnostics('monitor-starting-new-tunnel');
