@@ -365,6 +365,11 @@
             "attemptId": {
               "type": "string",
               "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "expectedCurrentRunId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$",
+              "description": "For a retained run, acknowledge the exact current run whose work must have confirmed closure before recovery."
             }
           }
         },

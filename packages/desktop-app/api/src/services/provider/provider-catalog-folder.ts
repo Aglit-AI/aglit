@@ -1,10 +1,25 @@
 import { createHash } from 'node:crypto';
+import { readdir, realpath, rmdir, stat, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { projectCatalog } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { projectFolderName, readPrivateDriveRecord, writePrivateDriveRecord } from '../devices/aglit-project-drive.cjs';
+
+// Folder services are recreated for individual requests. Serialize all writers to
+// the same profile index, including the cleanup that follows its atomic commit.
+const writes = new Map<string, Promise<void>>();
+const reconciled = new Map<string, string>();
+
+const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+async function directories(parent: string) {
+  try {
+    if (await realpath(parent) !== parent) return [];
+    const children = await readdir(parent, { withFileTypes: true });
+    return children.filter(child => child.isDirectory()).map(child => path.join(parent, child.name));
+  } catch (error) { if (missing(error)) return []; throw error; }
+}
 
 // Only metadata from the authenticated peer channel enters this projection.
 // A device key replacement or a new application login starts a separate projection.
@@ -25,6 +40,49 @@ export function providerCatalogFolder(profile: string, ownerId: string, sessionI
     const replica = digest([profile, ownerId, sessionId, teamId ?? '', endpoint.device_id, endpoint.identity_fingerprint, entry.id]);
     return path.join(accountRoot, entry.provider, entry.folder, 'devices', replica, 'manifest.json');
   };
+  function entryFor(account: Account, endpoint: RegisteredModelEndpoint): Entry {
+    const key = digest([ownerId, account.account_key ?? endpoint.device_id, account.account_key ?? account.id]);
+    return {
+      id: account.id,
+      provider: projectFolderName(account.models[0]?.provider || 'Custom'),
+      folder: projectFolderName(account.name).slice(0, 72) + ' (' + key.slice(0, 16) + ')',
+      digest: digest(account),
+    };
+  }
+  async function retire(endpoint: RegisteredModelEndpoint, entries: Entry[]) {
+    const live = new Map(entries.map(entry => [entry.id, manifest(entry, endpoint)]));
+    const paths = new Set(live.values());
+    for (const provider of await directories(accountRoot)) {
+      for (const account of await directories(provider)) {
+        const devices = path.join(account, 'devices');
+        for (const replica of await directories(devices)) {
+          const candidate = path.join(replica, 'manifest.json');
+          if (paths.has(candidate) || await realpath(replica).catch(() => '') !== replica) continue;
+          // Older versions dropped retired entries from the index without removing
+          // the file. Reconstruct its scope from the existing path and account ID.
+          const record = await readPrivateDriveRecord(candidate).catch(() => null) as Account | null;
+          if (typeof record?.id !== 'string' || !record.id.startsWith('local:')) continue;
+          if (typeof record.name !== 'string' || !Array.isArray(record.models)) continue;
+          const expected = manifest(entryFor(record, endpoint), endpoint);
+          if (expected !== candidate) continue;
+          const current = live.get(record.id);
+          if (current) {
+            const [active, old] = await Promise.all([stat(current), stat(candidate)]);
+            if (active.dev === old.dev && active.ino === old.ino) continue;
+          }
+          await unlink(candidate).catch(error => { if (!missing(error)) throw error; });
+          for (const dir of [replica, devices, account, provider]) {
+            try { await rmdir(dir); }
+            catch (error) {
+              if (missing(error)) continue;
+              if (['ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) break;
+              throw error;
+            }
+          }
+        }
+      }
+    }
+  }
   const roster = path.join(root, 'devices');
   return {
     async peers(): Promise<RegisteredModelEndpoint[]> {
@@ -49,20 +107,26 @@ export function providerCatalogFolder(profile: string, ownerId: string, sessionI
       return projectCatalog({ ...value.catalog, accounts });
     },
     async write(endpoint: RegisteredModelEndpoint, catalog: RuntimeApi.ModelEndpointCatalog) {
-      const { accounts, ...metadata } = projectCatalog(catalog);
-      if (!accounts) return writePrivateDriveRecord(file(endpoint), metadata);
-      const entries = await Promise.all(accounts.map(async account => {
-        const key = digest([ownerId, account.account_key ?? endpoint.device_id, account.account_key ?? account.id]);
-        const entry = {
-          id: account.id,
-          provider: projectFolderName(account.models[0]?.provider || 'Custom'),
-          folder: projectFolderName(account.name).slice(0, 72) + ' (' + key.slice(0, 16) + ')',
-          digest: digest(account),
-        };
-        await writePrivateDriveRecord(manifest(entry, endpoint), account);
-        return entry;
-      }));
-      await writePrivateDriveRecord(file(endpoint), { catalog: metadata, entries });
+      const index = file(endpoint);
+      const previous = writes.get(index) ?? Promise.resolve();
+      const pending = previous.catch(() => {}).then(async () => {
+        const { accounts, ...metadata } = projectCatalog(catalog);
+        const entries: Entry[] = [];
+        for (const account of accounts ?? []) {
+          const entry = entryFor(account, endpoint);
+          await writePrivateDriveRecord(manifest(entry, endpoint), account);
+          entries.push(entry);
+        }
+        await writePrivateDriveRecord(index, accounts ? { catalog: metadata, entries } : metadata);
+        const layout = digest(entries.map(entry => [entry.id, entry.provider, entry.folder]));
+        if (reconciled.get(index) !== layout) {
+          await retire(endpoint, entries);
+          if (reconciled.size >= 256) reconciled.clear();
+          reconciled.set(index, layout);
+        }
+      });
+      writes.set(index, pending);
+      try { await pending; } catch (error) { reconciled.delete(index); throw error; } finally { if (writes.get(index) === pending) writes.delete(index); }
     },
   };
 }

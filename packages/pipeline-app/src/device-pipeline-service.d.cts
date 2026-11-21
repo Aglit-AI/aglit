@@ -97,7 +97,7 @@ export interface DevicePipelineService {
   cancelRun(id:string,runId:string):Promise<DevicePipelineRun>;
   cancelCommand(id:string,runId:string,commandId:string,expectedAttemptId:string|null):Promise<DevicePipelineRun>;
   setGate(id:string,stageId:string,enabled:boolean,expectedRevision?:number):Promise<DevicePipeline>;
-  retryCommand(id:string,runId:string,commandId:string,attemptId:string):Promise<DevicePipelineRun>;
+  retryCommand(id:string,runId:string,commandId:string,attemptId:string,expectedCurrentRunId?:string):Promise<DevicePipelineRun>;
   tick():Promise<{checkedAt:string;pipelines:number}>;
   start():void;
   close():Promise<void>;

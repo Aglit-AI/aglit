@@ -54,7 +54,12 @@ function isTransientBuilderError(output, retryUnknownNsisSpawn = false) {
     /Resource temporarily unavailable\s+\(35\)/i.test(normalized) ||
     /The timestamp service is not available\./i.test(normalized) ||
     /A timestamp was expected but was not found\./i.test(normalized) ||
-    (isWindows && retryUnknownNsisSpawn && /spawn UNKNOWN/i.test(normalized))
+    (isWindows && retryUnknownNsisSpawn && /spawn UNKNOWN/i.test(normalized)) ||
+    (isWindows &&
+      (retryUnknownNsisSpawn || builderArgs.some((arg, index) => arg === '--publish' && builderArgs[index + 1] === 'never')) &&
+      /Error: read ENOTCONN/.test(normalized) &&
+      normalized.includes('ChildProcess.spawn') &&
+      normalized.includes('NsisTarget.executeMakensis'))
   );
 }
 

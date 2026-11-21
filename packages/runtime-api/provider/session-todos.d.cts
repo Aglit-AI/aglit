@@ -56,7 +56,7 @@ export declare class SessionTodoService {
     constructor(persistence: TodoPersistence, uuid: () => string);
     private getTodoPath;
     private loadTodoList;
-    private saveTodoList;
+    private mutateTodoList;
     /**
      * List all items in FIFO order
      */

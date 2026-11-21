@@ -43,7 +43,7 @@ export const DEFAULT_AGENT_HINTS: readonly AgentHint[] = [
   },
   {
     id: 'follow-up-suggestions', title: 'Refresh follow-up suggestions', enabled: true, trigger: 'periodic',
-    text: 'Before your final reply, use p1_system action="set_follow_up_suggestions" to replace the previous suggestions with useful next steps, or an empty list if there are none. Do not create a todo for this reminder. Suggest cleanup only for unused resources owned by this task; preserve shared resources, active work and handoffs.',
+    text: 'Before your final reply, use p1_system action="set_follow_up_suggestions" for next steps that advance the user’s requested outcome. Pass an empty list when there are none. Handle routine task-owned housekeeping yourself. Only suggest cleanup when the user requested it. Do not create a todo for this reminder.',
   },
   ...managedMessageHints as AgentHint[],
 ];

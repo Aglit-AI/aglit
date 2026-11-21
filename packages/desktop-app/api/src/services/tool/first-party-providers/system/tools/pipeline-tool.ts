@@ -99,7 +99,9 @@ export class PipelineTool extends BaseTool {
             approved:outcomes.every(outcome => outcome.status === 'approved'),releases:outcomes};
           break;
         }
-        case 'retry_command': result = await service.retryCommand(args.pipelineId, args.runId, args.commandId, args.attemptId); break;
+        case 'retry_command':
+          result = await service.retryCommand(args.pipelineId, args.runId, args.commandId, args.attemptId, args.expectedCurrentRunId);
+          break;
         case 'cancel_run': result = await service.cancelRun(args.pipelineId, args.runId); break;
         case 'cancel_command': result = await service.cancelCommand(args.pipelineId, args.runId, args.commandId, args.expectedAttemptId); break;
         case 'request_run':
