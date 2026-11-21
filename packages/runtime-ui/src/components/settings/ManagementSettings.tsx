@@ -1,3 +1,5 @@
+import { accountServerFetch, browserAccountServerOrigin } from '../../config/browserAccountServer';
+import { resolvePublicAccountOrigin } from '../../config/publicAccountOrigin';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { createTeamAccessClient, formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { getRemotePublicApiAuthHeaders } from '../../config/api';
@@ -88,6 +90,18 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       const current = () => active && !viewSignal.aborted;
       status.textContent = 'Loading teams…';
       root.querySelector('#message')!.textContent = '';
+      const origin = resolvePublicAccountOrigin(window.location.origin);
+      const selected = browserAccountServerOrigin();
+      const transport = selected ? accountServerFetch(selected) : fetch;
+      const fetchTeam: typeof fetch = (path, init) => {
+        if (typeof path !== 'string' || !path.startsWith('/api/') ||
+            selected !== browserAccountServerOrigin() || origin !== resolvePublicAccountOrigin(window.location.origin)) {
+          throw Error('Team account server changed. Refresh Teams.');
+        }
+        const url = new URL(path, origin);
+        if (url.origin !== origin) throw Error('Invalid team API route.');
+        return transport(url, { ...init, credentials: 'include', redirect: 'error' });
+      };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
         mountFolders: mountTeamFolders,
@@ -121,7 +135,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
             x_aglit_ai_tool_reason: 'Create the requested team on the selected computer' });
           if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Team setup needs approval or could not be confirmed. Check the original action before retrying.');
           return (result.data as { team_id: string }).team_id;
-        } }, createTeamAccessClient).then(() => {
+        } }, createTeamAccessClient, fetchTeam).then(() => {
         if (!current() || !navigationFocus) return;
         const { selected: detail, previous } = navigationFocus;
         navigationFocus = undefined;

@@ -267,11 +267,15 @@ export function createNativeAccountAuthRoutes(){
  app.post('/browser-session', async c => {
   if (!isAccountBrowserOrigin(installation(c.env).origin, c.req.header('Origin')))
     return c.json({error:'invalid_origin'},403);
-  const cookie = getCookie(c, BROWSER_ACCOUNT_COOKIE);
+  const accountCookie = getCookie(c, BROWSER_ACCOUNT_COOKIE);
   const auth = createAuthorizationService(c.env);
+  // Email-code login on the hosted Dev/Staging site sets its normal session cookie.
+  // A selected company installation continues to require its own account cookie.
+  const hosted = ['https://dev.aglit.ai', 'https://staging.aglit.ai'].includes(installation(c.env).origin);
+  const cookie = accountCookie ?? (hosted ? auth.extractSessionFromCookie(c.req.header('Cookie') ?? null) : null);
   const session = cookie ? await auth.validateSession(cookie) : null;
   if (!session) return c.json({error:'browser_session_unavailable'},401);
-  setCookie(c, BROWSER_ACCOUNT_COOKIE, auth.toSessionCookieValue(session),
+  if (accountCookie) setCookie(c, BROWSER_ACCOUNT_COOKIE, auth.toSessionCookieValue(session),
     { secure:true, httpOnly:true, sameSite:'Strict', path:'/', maxAge:BROWSER_COOKIE_AGE_SECONDS });
   return c.json({ sessionId:auth.toBrowserTransferSessionCookieValue(session), csrfToken:session.csrfToken,
     user:{ id:session.userId,email:session.email },
