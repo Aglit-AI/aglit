@@ -37,8 +37,9 @@ else {
     let status;
     try { status = await control(config,'status'); } catch { /* Start only this verified installation below. */ }
     if (!status?.running) {
-      require('../src/mini-computer-installation.cjs').assertNoLegacyRuntime(installation.miniComputer);
-      installation.start();
+      // A running runtime of this installation is still starting; wait for it
+      // rather than reporting it as a legacy Desktop or launching a second one.
+      if (!require('../src/mini-computer-installation.cjs').assertNoLegacyRuntime(installation.miniComputer)) installation.start();
       const deadline = Date.now()+120000;
       do {
         await new Promise(resolve=>setTimeout(resolve,1000));
