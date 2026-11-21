@@ -60,12 +60,11 @@ New installations and the live Staging deployment use OpenOrange 1.0.3. Existing
 binds the selected engine to the candidate. The revision endpoint reports that
 engine after readiness succeeds.
 
-Before switching an existing installation to OpenOrange, import and verify
-persisted state offline. Preserve the installation keys, legacy store and
-rollback release. With the service stopped, keep the verified legacy backup
-outside the active state directory before the first OpenOrange deployment.
-Deployment refuses to start if both storage engines are present in the active
-directory.
+The one-time Miniflare capture and cutover tools are archived at commit
+`c041c71ee952cef1ced093581d6f2a641a8054d5` under `scripts/staging/`.
+Use that revision with the original private snapshot and migration receipts
+for historical recovery. The running deployment uses its persistent OpenOrange
+engine. Keep the frozen backup outside that engine directory.
 
 ### Multiple OpenOrange clients with one device-hosted store
 
@@ -178,13 +177,9 @@ identity. Source and compilation checks alone are not fleet acceptance.
 
 ### Shared-engine migration acceptance
 
-Treat an existing Miniflare installation as a data migration, not a fresh engine
-configuration. Deployment never runs a Miniflare importer implicitly. The
-original-owner rehearsal tools in `scripts/staging/` explicitly archive KV,
-R2 and Durable Objects into private migration outputs, then qualify their restore
-against an isolated OpenOrange engine. These are bounded migration qualification
-tools, not a live cutover command. A missing `open-orange.json` must not be worked around by
-moving the legacy directories out of the way and starting an empty engine.
+Recover older snapshot formats with the versioned tools referenced above. A missing
+`open-orange.json` on a provisioned installation requires investigating its configuration
+and storage ownership before starting the server.
 
 Before scheduling activation, qualify an offline migration against a consistent
 copy on the original storage owner. Keep credentials and installation identity

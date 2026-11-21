@@ -1,11 +1,16 @@
 const assert = require('node:assert/strict');
 const { createHash, generateKeyPairSync, randomBytes } = require('node:crypto');
-const { readFile } = require('node:fs/promises');
+const { readFile, writeFile, mkdtemp, rm } = require('node:fs/promises');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const { tmpdir } = require('node:os');
+const { setTimeout: delay } = require('node:timers/promises');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 const test = require('node:test');
 const { build } = require('esbuild');
-const { Miniflare } = createRequire(require.resolve('wrangler/package.json'))('miniflare');
+const { openOrangeTools } = require('../../../../scripts/dev/open-orange-tools.cjs');
 const { encodeCBOR } = createRequire(require.resolve('@simplewebauthn/server'))('@levischuck/tiny-cbor');
 
 const origin = 'https://console.aglit.app';
@@ -38,6 +43,7 @@ function makeCredential(options) {
 }
 
 test('local D1 rejects older sessions after WebAuthn enrollment and serves routine requests without Durable Objects', async () => {
+  const migration = await readFile(path.join(__dirname, '../../migrations/session-authority/0001_sessions.sql'), 'utf8');
   const { outputFiles } = await build({
     stdin: {
       resolveDir: __dirname, loader: 'ts', contents: `
@@ -77,6 +83,11 @@ test('local D1 rejects older sessions after WebAuthn enrollment and serves routi
             };
             const action = new URL(request.url).pathname;
             const input = await request.json();
+            if (action === '/initialize') {
+              const statements = ${JSON.stringify(migration.split(';').map(sql => sql.trim()).filter(Boolean))};
+              await env.SESSION_AUTHORITY.batch(statements.map(sql => env.SESSION_AUTHORITY.prepare(sql)));
+              return new Response(null, { status: 204 });
+            }
             const auth = createAuthorizationService(action === '/validate' ? measured :
               action === '/validate-legacy' ? { ...measured, SESSION_AUTHORITY: undefined } : env);
             if (action === '/create') return Response.json(auth.toSessionCookieValue(await auth.createSession(user)));
@@ -93,7 +104,7 @@ test('local D1 rejects older sessions after WebAuthn enrollment and serves routi
                 sessionId: session.sessionId, version: session.passkeyVersion,
               });
               return passkeyRequest(env, accountId, '/issue', {
-                mode: 'enroll', origin: new URL(request.url).origin, email: user.email,
+                mode: 'enroll', origin: ${JSON.stringify(origin)}, email: user.email,
                 sessionId: session.sessionId, sessionToken: input.token, payload: { enabled: true },
               });
             }
@@ -104,20 +115,37 @@ test('local D1 rejects older sessions after WebAuthn enrollment and serves routi
     },
     bundle: true, format: 'esm', platform: 'node', write: false,
   });
-  const mf = new Miniflare({
-    modules: true, script: outputFiles[0].text,
-    compatibilityDate: '2024-09-23', compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
-    kvNamespaces: ['USER_SESSIONS'], d1Databases: ['SESSION_AUTHORITY'],
-    durableObjects: { PASSKEY_STATE: { className: 'PasskeyState', useSQLite: true } },
-    bindings: { SESSION_HMAC_SECRET: randomBytes(32).toString('hex'), ENVIRONMENT: 'development' },
-  });
+  const { cli } = openOrangeTools();
+  const directory = await mkdtemp(path.join(tmpdir(), 'aglit-session-authority-'));
+  let child, closed;
   try {
-    const db = await mf.getD1Database('SESSION_AUTHORITY');
-    const migration = await readFile(path.join(__dirname, '../../migrations/session-authority/0001_sessions.sql'), 'utf8');
-    await db.batch(migration.split(';').map(sql => sql.trim()).filter(Boolean).map(sql => db.prepare(sql)));
-    const send = (action, body = {}) => mf.dispatchFetch(origin + action, {
+    await writeFile(path.join(directory, 'worker.mjs'), outputFiles[0].text);
+    await writeFile(path.join(directory, 'worker.json'), JSON.stringify({
+      name: 'session-authority-fixture', main: 'worker.mjs', no_bundle: true,
+      compatibility_date: '2024-09-23', compatibility_flags: ['nodejs_compat', 'enable_request_signal'],
+      kv_namespaces: [{binding: 'USER_SESSIONS', id: 'sessions'}],
+      d1_databases: [{binding: 'SESSION_AUTHORITY', database_name: 'sessions', database_id: '2414d008-59b5-4aea-8159-cee7af6e29ad'}],
+      durable_objects: {bindings: [{name: 'PASSKEY_STATE', class_name: 'PasskeyState'}]},
+      migrations: [{tag: 'v1', new_sqlite_classes: ['PasskeyState']}],
+      vars: {SESSION_HMAC_SECRET: randomBytes(32).toString('hex'), ENVIRONMENT: 'development'},
+    }), {mode: 0o600});
+    child = spawn(process.execPath, [cli, 'dev', '-c', 'worker.json', '--ip', '127.0.0.1', '--port', '0', '--json'], {
+      cwd: directory, env: { HOME: directory, PATH: process.env.PATH, DO_NOT_TRACK: '1' }, stdio: ['ignore','pipe','inherit'],
+    });
+    closed = once(child, 'close');
+    const lines = createInterface({input: child.stdout});
+    const ready = new Promise(resolve => lines.on('line', line => {
+      try {
+        const event = JSON.parse(line);
+        if (event.type === 'ready' && /^http:\/\/127\.0\.0\.1:\d+$/.test(event.url)) resolve(event.url);
+      } catch { /* Other runner output. */ }
+    }));
+    const address = await Promise.race([ready, closed.then(() => null), delay(30000, null, {ref:false})]);
+    assert.ok(address, 'OpenOrange fixture must be listening on loopback');
+    const send = (action, body = {}) => fetch(address + action, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
+    assert.equal((await send('/initialize')).status, 204);
     const enrolling = await (await send('/create')).json();
     const older = await (await send('/create')).json();
     assert.equal((await send('/validate', { token: older })).status, 200);
@@ -156,6 +184,9 @@ test('local D1 rejects older sessions after WebAuthn enrollment and serves routi
     assert.equal(await (await send('/logout', { token: enrolling })).json(), true);
     assert.equal((await send('/validate', { token: enrolling })).status, 401);
   } finally {
-    await mf.dispose();
+    try {
+      if (child && child.exitCode === null && !child.signalCode) child.kill();
+      if (closed) await closed;
+    } finally { await rm(directory, {recursive: true, force: true}); }
   }
 });

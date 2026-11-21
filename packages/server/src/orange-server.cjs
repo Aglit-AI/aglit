@@ -103,7 +103,14 @@ async function startOrange({ packageDirectory, state, manifest, bindings, notifi
     });
     let failure, ready = false;
     const output = createInterface({ input: child.stdout });
+    const {marker, parseKvUsage} = require('./kv-usage.cjs');
+    const allowedBindings = new Set(manifest.kv);
     output.on('line', line => {
+      if (bindings.ENVIRONMENT === 'staging' && line.startsWith(marker)) {
+        const batch = parseKvUsage(line, allowedBindings);
+        if (batch) console.log(marker + JSON.stringify(batch));
+        return;
+      }
       if (serve) {
         ready ||= line === 'orange serve listening on ' + url + ' with 2 Workers';
       } else {
