@@ -362,7 +362,24 @@ export class BaseRouter {
                 `🔧 [IPC] Handling tool execution via IPC: ${toolName} on ${request.path}`
               );
             }
-            const result = await BaseRouter.handleApiRequest(request, { isIpc: true });
+            const args = request.body?.params?.arguments;
+            const sessionId = request.body?.context?.sessionId;
+            const employeeId = request.body?.context?.employeeId;
+            let review: Awaited<ReturnType<typeof import('../services/sdk/native-access-review').prepareNativeAccessReview>> | undefined;
+            if (process.argv.includes('--computer-use') && matched?.operationId === 'executeAgentTool' &&
+                request.body?.params?.name === 'p1_system' && args?.__userInitiated === true &&
+                Object.keys(args).every(key => ['action', '__userInitiated', 'x_aglit_ai_risk_score',
+                  'x_aglit_ai_approval_request', 'x_aglit_ai_tool_reason'].includes(key)) &&
+                args.x_aglit_ai_risk_score === 85 && typeof sessionId === 'string' &&
+                /^[a-f0-9-]{36}$/i.test(sessionId) && typeof employeeId === 'string' &&
+                (args.action === 'enable_anywhere_access' || args.action === 'disable_anywhere_access') &&
+                ownsSettingsFrame?.(event.sender, event.senderFrame)) {
+              const frame = event.senderFrame;
+              const { prepareNativeAccessReview } = await import('../services/sdk/native-access-review');
+              review = await prepareNativeAccessReview(event.sender, () => ownsSettingsFrame(event.sender, frame),
+                employeeId, sessionId, args.action === 'enable_anywhere_access');
+            }
+            const result = await BaseRouter.handleApiRequest(request, { isIpc: true, review });
             if (request.path.includes('tools/execute')) {
               console.log(`✅ [IPC] Tool execution completed for path: ${request.path}`);
             }
@@ -408,7 +425,8 @@ export class BaseRouter {
       params?: Record<string, string>;
       headers?: Record<string, string>;
     },
-    options?: { isIpc?: boolean; allowError?: boolean; signal?: AbortSignal }
+    options?: { isIpc?: boolean; allowError?: boolean; signal?: AbortSignal;
+      review?: Awaited<ReturnType<typeof import('../services/sdk/native-access-review').prepareNativeAccessReview>> }
   ): Promise<any> {
     if (!canUseCustomerVmHostRoute(request.method, request.path))
       throw Object.assign(new Error('Run employee chats and computer tools inside your VM.'), { status: 403, code: 'customer_host_vm_only' });
@@ -468,6 +486,10 @@ export class BaseRouter {
     );
     const mockRes = BaseRouter.createStaticMockResponse(undefined, route.streaming || false);
     if (options?.isIpc) bindNativeHistoryIpcRequest(mockReq);
+    if (options?.review) {
+      const { nativeAccessReviews } = await import('../services/sdk/native-access-review');
+      nativeAccessReviews.set(mockReq, options.review);
+    }
 
     const operation = options?.isIpc ? matchRoute(request.method, resolvedPath)?.operationId : undefined;
     if (operation === 'getAgentDevices' || operation === 'attachAgentDevice') {

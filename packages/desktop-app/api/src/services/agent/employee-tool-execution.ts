@@ -1577,6 +1577,14 @@ export class EmployeeToolExecution {
           }
         ).finally(() => approvalRequestLifetime.dispose());
         if (approvalRequestLifetime.signal.aborted || req.aborted || res.destroyed) return;
+        if (process.argv.includes('--computer-use') && toolName === 'p1_system' &&
+            (args.action === 'enable_anywhere_access' || args.action === 'disable_anywhere_access')) {
+          const { nativeAccessReviews } = await import('../sdk/native-access-review');
+          const review = nativeAccessReviews.get(req);
+          nativeAccessReviews.delete(req);
+          if (review) void review(pendingEntry, this.ports.toolApprovalService).catch(error =>
+            console.warn('[Anywhere Access] Could not deliver local decision', error instanceof Error ? error.name : 'Error'));
+        }
 
         if (requestSessionId) {
           const pendingToolStartTimestamp = new Date().toISOString();

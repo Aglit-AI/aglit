@@ -1,17 +1,14 @@
 import { useEffect, useId, useState } from 'react';
 import { getRuntimeAPI } from '../../api/runtime-api';
-import { useRemoteRouteStore } from '../../stores/remoteRouteStore';
-import { usePageStore } from '../../stores/pageStore';
 import { typedApi } from '../../api/desktop-api';
 import { useAuth } from '../../hooks/useAuth';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 
 /** Uses the existing device setting and OAuth boundary; agent IDs grant no access. */
-export function AnywhereAccessSettings({ onChange, onSignInRequired, onOpenReview, securityOnly = false }: {
+export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnly = false }: {
   onChange?: (enabled: boolean) => void;
   onSignInRequired?: () => Promise<void>;
-  onOpenReview: () => void;
   securityOnly?: boolean;
 }) {
   const { user, signIn, isSigningIn } = useAuth();
@@ -54,11 +51,6 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, onOpenRevie
         const session = await api.initSession({ employeeId, userInitiated: true, autoApproveTools: false, focus: false });
         if (!session.success || !session.sessionId) throw new Error('Unable to open approval chat');
         review = { employeeId, sessionId: session.sessionId };
-        useRemoteRouteStore.getState().pushRoute({
-          ...review, deviceId: null, view: 'chat', sessionInitEmployeeId: employeeId, mode: 'text',
-        });
-        usePageStore.getState().setCurrentView('new-chat');
-        onOpenReview();
       }
       const execution = await executeTool({
         ...(review && { ...review, userHidden: false }),
