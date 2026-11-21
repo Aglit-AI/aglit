@@ -810,6 +810,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
           await storage.delete('security/team-client-workflows', key);
         }
         return { complete: result.complete, activated: result.activated,
+          requested: (result.requested ?? []).map(deviceId => ({ deviceId, name: workflow.computerNames[deviceId] || deviceId })),
           pending: result.pending.map(value => ({ computer: workflow.computerNames[value.deviceId] || value.deviceId, reason: value.reason })),
           managementUrl: `${getAppBaseUrl()}/?settings=teams` };
       }
