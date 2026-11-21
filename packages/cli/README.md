@@ -460,8 +460,8 @@ Keep the topology in one file, for example `aglit.deploy.json`:
 {
   "version": 1,
   "origin": "https://aglit.example.com",
-  "hosts": ["api-a.tail12345.ts.net", "api-b.tail12345.ts.net"],
-  "storage": "api-a.tail12345.ts.net"
+  "hosts": ["api-a.example.com", "api-b.example.com"],
+  "storage": "api-a.example.com"
 }
 ```
 
