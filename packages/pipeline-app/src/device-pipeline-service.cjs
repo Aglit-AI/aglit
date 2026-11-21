@@ -769,6 +769,7 @@ function createDevicePipelineService(options = {}) {
     if(adapter?.tracksSubmission===true)attempt.admissionSubmitted=false;
     const beforeSubmit=()=>{if(attempt.admissionSubmitted===false){attempt.admissionSubmitted=true;saveRun(run);}};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
+    delete command.retainedRetryAttemptId;
     command.attempts.push(attempt);command.status='running';delete command.waitReason;delete command.admissionNotStarted;saveRun(run);
     const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
     const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
@@ -945,8 +946,9 @@ function createDevicePipelineService(options = {}) {
         (value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key))return false;
       if(command.status==='running')return hasAdmission(command);
       const unavailable=command.waitReason && !['Awaiting manual approval','Stage paused'].includes(command.waitReason);
+      const retainedRetry=command.retainedRetryAttemptId && command.retainedRetryAttemptId===command.attempts.at(-1)?.id;
       return command.status==='pending' && !unavailable && !(command.capacityRetryAt>Date.now()) &&
-        command.admissionNotStarted!==true && node.needs.length>0 &&
+        command.admissionNotStarted!==true && (node.needs.length>0 || retainedRetry) &&
         node.needs.every(key=>canFinish(commandsByKey.get(key)));
     });
     const newerSource=value.pendingSourceCommit && value.pendingSourceCommit!==run.sourceCommit;
