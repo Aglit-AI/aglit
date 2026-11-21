@@ -32,6 +32,7 @@ export interface ApprovalOversightDialogProps {
   items: readonly OversightItem[];
   teamInvitations?: ReturnType<typeof useTeamInvitations>;
   notice?: string;
+  onRetry?: () => void;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<OversightResult>;
   onResolved: (row: OversightItem) => void;
 }
@@ -125,7 +126,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 }
 
 export function ApprovalOversightDialog({
-  isOpen, onClose, items, teamInvitations, notice, onDecision, onResolved,
+  isOpen, onClose, items, teamInvitations, notice, onRetry, onDecision, onResolved,
 }: ApprovalOversightDialogProps) {
   const [tab, setTab] = useState<'attention' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -238,6 +239,7 @@ export function ApprovalOversightDialog({
           </>
         ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">Nothing needs attention.</p>}
         {notice && <p role="status" className="text-xs text-neutral-500">{notice}</p>}
+        {onRetry && <button type="button" className={button} onClick={onRetry}>Try again</button>}
       </div>
       </DialogTabs>
     </Dialog>

@@ -4315,7 +4315,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   const followUpSuggestionsSlot = followUpSuggestionsRef ? (
-    <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 empty:hidden ${timelineMessagePaddingClass}`} />
+    <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 bg-white empty:hidden dark:bg-transparent ${timelineMessagePaddingClass}`} />
   ) : null;
 
   if (displayItems.length === 0) {

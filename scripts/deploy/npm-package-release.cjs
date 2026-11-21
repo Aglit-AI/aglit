@@ -11,6 +11,8 @@ files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
 files.push('src/management.cjs', 'src/setup-team.cjs', 'src/setup-repair.cjs');
 const serverFiles = ['src/server.cjs', 'src/server-profile-file.cjs', 'src/server-env.cjs', 'src/server-managed.cjs', 'src/server-tsidp.cjs'];
+const consoleRoutes = 'src/console-routes.generated.cjs';
+files.push(consoleRoutes);
 const optionalServerFiles = ['src/server-open-orange.cjs', 'src/server-topology.cjs'];
 files.push(...serverFiles, ...optionalServerFiles);
 const installers = ['bin/install.sh', 'bin/install.ps1'];
@@ -18,7 +20,7 @@ const vendorFile = 'src/npm-vendors.json';
 files.push(...installers, 'LICENSE');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs','src/setup-repair.cjs',...serverFiles,...optionalServerFiles,...installers,'LICENSE']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs','src/setup-repair.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...installers,'LICENSE']);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;
@@ -476,6 +478,8 @@ async function main() {
   try {
     const preparation = check && !staging ? {} : {revision};
     const manifest = prepare(stage, preparation);
+    // Production platform tags and shared latest contain only production runtime pins.
+    if (productionPlatform || sharedLatest) delete manifest.aglitDesktopRuntimeEnvironmentsVersion;
     if(promotionCandidate?.tag==='staging')manifest.version=promotionCandidate.version;
     if (productionPlatform) {
       const target = productionPlatform === 'mac' ? { os: 'darwin', cpu: 'arm64' } : { os: 'win32', cpu: 'x64' };

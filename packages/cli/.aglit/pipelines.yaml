@@ -1,11 +1,6 @@
 version: 1
 name: Desktop and CLI
-# Mac and Windows release independently. Each lane builds its Desktop app,
-# deploys Staging and publishes its own Staging CLI (staging-<platform> tag).
-# After Promote it deploys Desktop production and publishes its own production
-# CLI (latest-<platform> tag). Nothing joins the lanes, so one platform never
-# waits for or blocks the other. Installs and self-update follow the
-# platform tags (packages/cli/src/runtime-download.cjs, updates.cjs).
+# The coordinator schedules each release branch independently using schedules.json.
 stages:
   - parallel:
       mac:

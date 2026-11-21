@@ -147,7 +147,7 @@ diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
              try {
                  await nsisUtil_1.UninstallerReader.exec(installerPath, uninstallerPath);
              }
-@@ -371,7 +383,7 @@
+@@ -371,12 +383,12 @@
          }
          else {
              const wineVm = new WineVm_1.WineVmManager((_a = packager.config.toolsets) === null || _a === void 0 ? void 0 : _a.wine);
@@ -156,6 +156,12 @@ diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
          }
          await packager.signIf(uninstallerPath);
          delete defines.BUILD_UNINSTALLER;
+         // platform-specific path, not wine
+-        defines.UNINSTALLER_OUT_FILE = uninstallerPath;
++        defines.UNINSTALLER_OUT_FILE = isWin ? path.toNamespacedPath(uninstallerPath) : uninstallerPath;
+         return { script, isCustomScript: false };
+     }
+     computeVersionKey(short = false) {
 @@ -555,7 +567,8 @@
          const makensis = await (0, windows_1.getMakeNsisPath)((_a = this.packager.config.toolsets) === null || _a === void 0 ? void 0 : _a.nsis, this.options.customNsisBinary);
          const { stdout, stderr } = await (0, builder_util_1.spawnAndWriteWithOutput)(makensis.path, args, script, {

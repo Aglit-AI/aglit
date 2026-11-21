@@ -99,7 +99,15 @@ const signing={identity:mode==='distribution'?team:identity,provisioningProfile:
     if(mode==='distribution')require('../../scripts/deploy/mac-store-unlock-existing.cjs').unlockExisting(process.env.CSC_KEYCHAIN||options.keychain);
     const previousMask=process.umask(0o022);
     try{
-    const signApp=()=>osxSign.signAsync({...options,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
+    // The Electron framework signature seals these Chromium data resources.
+    // osx-sign's binary-file heuristic would request a timestamp for each one.
+    // The pinned signer follows the framework's Current and Resources symlinks.
+    const frameworkResources=fs.realpathSync(path.join(options.app,'Contents/Frameworks/Electron Framework.framework/Versions/A/Resources'));
+    const electronData=/^(?:[A-Za-z0-9_-]+\.lproj\/locale\.pak|chrome_(?:100|200)_percent\.pak|resources\.pak|icudtl\.dat|MainMenu\.nib|v8_context_snapshot\.arm64\.bin)$/;
+    const inheritedIgnores=[].concat(options.ignore || []);
+    const ignore=file=>electronData.test(path.relative(frameworkResources,fs.realpathSync(file))) ||
+      inheritedIgnores.some(rule=>typeof rule==='function'?rule(file):file.match(rule));
+    const signApp=()=>osxSign.signAsync({...options,ignore,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
       optionsForFile:file=>({entitlements:path.resolve(file)===path.join(root,'store-vm-engine')?engine:path.resolve(file)===path.resolve(options.app)?entitlements:inherit,
         hardenedRuntime:false,...(mode==='development'?{timestamp:'none'}:{}),
         ...(path.resolve(file)===path.join(root,'store-vm-engine')?{additionalArguments:['--identifier',bundle+'.vm-engine']}:

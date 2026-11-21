@@ -184,7 +184,26 @@ function compilePipelineConfig(input) {
 }
 /** Every pipeline a file defines. A listed pipeline keeps its own one-entry
  * file form as its config, so it recompiles to the same step keys. */
-function compilePipelineFile(input) {
+function compilePipelineFile(input, schedules) {
+  if (schedules !== undefined) {
+    object(schedules, ['version', 'branches'], 'independent schedules');
+    if (schedules.version !== 1 || !schedules.branches || typeof schedules.branches !== 'object' || Array.isArray(schedules.branches))
+      throw Error('Invalid independent Pipeline schedules');
+    // The native destination authenticates every step against this complete graph.
+    // A single root fork has no shared predecessors or successors to discard.
+    parsePipelineConfig(input);
+    const branches = input.stages?.length === 1 && input.stages[0].parallel;
+    if (!branches || Object.keys(schedules.branches).length !== Object.keys(branches).length ||
+        Object.keys(branches).some(id => !Object.hasOwn(schedules.branches, id)))
+      throw Error('Independent schedules must name every branch of a single root parallel group');
+    const pipelines = Object.entries(branches).map(([id, stages]) => ({
+      id, name: schedules.branches[id], stages,
+      ...(input.watch ? {watch:input.watch} : {}),
+      ...(input.description ? {description:input.description} : {}),
+    }));
+    // Listed-pipeline validation also rejects nested forks and invalid display names.
+    return compilePipelineFile({version:1, pipelines});
+  }
   return pipelineEntries(input).map(entry => {
     const config = entry.id === null ? input : { version: 1, pipelines: [input.pipelines.find(value => value.id === entry.id)] };
     return { id: entry.id, name: entry.config.name, ...compilePipelineConfig(config) };
