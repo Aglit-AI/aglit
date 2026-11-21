@@ -1,3 +1,4 @@
+import { folderSyncJson } from './folder-sync-response';
 import { AglitProjectDrive } from './aglit-project-drive.cjs';
 import { ensureAglitDrive } from './aglit-drive-discovery.cjs';
 import { managementRecords } from './folder-sync-management.cjs';
@@ -50,12 +51,7 @@ export class FolderSyncService {
               headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
             });
             if (!inventory.ok) throw Error('Authorized source computer inventory is unavailable');
-            const reader = inventory.body?.getReader(); if (!reader) throw Error('Source inventory is unavailable');
-            const chunks: Uint8Array[] = []; let size = 0;
-            try { for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength;
-              if (size > 4 * 1024 * 1024) throw Error('Source inventory exceeds limits'); chunks.push(next.value); } }
-            finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-            const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const data = await folderSyncJson(inventory, 4 * 1024 * 1024, 'Source inventory');
             if (!Array.isArray(data.devices)) throw Error('Invalid source inventory');
             const current = await currentModelOwner(storage);
             if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Synchronization account changed');
@@ -66,12 +62,7 @@ export class FolderSyncService {
             if (!devices.has(deviceId)) throw Error('Source must be an authorized personal computer on the same account');
           },
         }, 'exchangeFolderSync', input, AbortSignal.timeout(60000), authentication);
-        const reader = response.body?.getReader(); if (!reader) throw Error('Missing source response');
-        let size = 0; const chunks: Uint8Array[] = [];
-        try { for (;;) { const next = await reader.read(); if (next.done) break; size += next.value.byteLength;
-          if (size > 512 * 1024) throw Error('Source response exceeds synchronization limits'); chunks.push(next.value); } }
-        finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-        const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const result = await folderSyncJson(response, 512 * 1024, 'Source response');
         if (!response.ok) throw Error(typeof result.error === 'string' && /budget/i.test(result.error)
           ? 'Source daily transfer budget reached; resumes tomorrow' : 'Source denied folder synchronization');
         return result;
