@@ -16,7 +16,6 @@ import { TaskService } from '../task/task-service';
 import { TaskExecutionService } from '../task/task-execution-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
-import { readLocalEmployeeCapacity } from './employee-capacity';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { parseTaskReassignmentHistory } from './task-reassignment-state';
 import { parseReassignmentProject, resolveReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY, type ReassignmentProject } from './task-reassignment-project';
@@ -73,9 +72,8 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     const tasks = container.resolve(TaskService);
     if (body.operation === 'preflight') {
       if (await tasks.getTaskForExecution(body.task_id)) throw fail('Destination task identity already exists', 'task_identity');
-      const capacity = await readLocalEmployeeCapacity(employee.id);
-      if (capacity.incomplete || capacity.device.load_status !== 'nominal' ||
-          capacity.device.disk_free_bytes === null || capacity.device.disk_free_bytes < 1024 * 1024 * 1024)
+      const space = await fs.promises.statfs(directory);
+      if (space.bavail * space.bsize < 1024 ** 3)
         throw fail('Destination computer resource readiness is unavailable', 'capacity');
       await resolveProject();
       // Provider admission remains canonical at activation; a full provider pool
