@@ -945,6 +945,10 @@ function createDevicePipelineService(options = {}) {
       if(!command || command.cancelRequestedAt ||
         (value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key))return false;
       if(command.status==='running')return hasAdmission(command);
+      // A closed, successful native pending result owns its next observation.
+      // Its delay controls when it can resume, not whether newer source replaces it.
+      const previous=command.attempts.at(-1);
+      if(command.status==='pending'&&previous?.status==='pending'&&previous.closureConfirmed===true&&previous.exitCode===0)return true;
       const unavailable=command.waitReason && !['Awaiting manual approval','Stage paused'].includes(command.waitReason);
       const retainedRetry=command.retainedRetryAttemptId && command.retainedRetryAttemptId===command.attempts.at(-1)?.id;
       return command.status==='pending' && !unavailable && !(command.capacityRetryAt>Date.now()) &&
