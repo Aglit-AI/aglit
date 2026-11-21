@@ -3,24 +3,21 @@ import { useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
-import { useNotificationActionCount } from '../hooks/useNotificationActionCount';
+import { useNotificationActionCount, type NotificationDevice } from '../hooks/useNotificationActionCount';
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { CountBadge } from './CountBadge';
 import { ApprovalOversightDialog } from './ApprovalOversightDialog';
 
 export function ApprovalOversightLauncher({
-  employeeId,
-  deviceId,
+  devices,
 }: {
-  employeeId?: string | null;
-  deviceId?: string | null;
+  devices: readonly NotificationDevice[];
 }) {
-  const { count, items, incomplete, loading, refresh } =
-    useNotificationActionCount(deviceId, employeeId);
+  const { count, items, incomplete, loading, refresh, scope } =
+    useNotificationActionCount(devices);
   const teamInvitations = useTeamInvitations();
   const actionCount = (count ?? 0) + teamInvitations.invitations.length;
   const [open, setOpen] = useState(false);
-  const scope = JSON.stringify([deviceId, employeeId]);
   useEffect(() => setOpen(false), [scope]);
   return (
     <>
@@ -37,7 +34,7 @@ export function ApprovalOversightLauncher({
             document.activeElement.blur();
           }
           setOpen(true);
-          void refresh();
+          void refresh({ cancelRefetch: false });
           void teamInvitations.refresh();
         }}
       >
@@ -51,8 +48,8 @@ export function ApprovalOversightLauncher({
         items={items}
         teamInvitations={teamInvitations}
         notice={
-          !deviceId
-            ? 'Select a connected computer to review requests.'
+          !devices.length
+            ? 'No connected computers are available to review requests.'
             : incomplete ? 'Some requests could not be loaded. Reopen Notifications to try again.'
               : loading && !items.length ? 'Loading requests…' : ''
         }

@@ -1640,6 +1640,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
+        const oversightMatch = /^\/chats\/([^/]+)\/approval-oversight(?:\/decision)?$/.exec(
+          normalizedSecurityPath
+        );
         const isSuggestionAcknowledgement = req.method === 'POST' &&
           /^\/chats\/[^/]+\/follow-up-suggestions\/displayed\/?$/.test(normalizedSecurityPath);
         const isAgentSettingsOwnerRequest = (req.method === 'POST' && /^\/(?:chats|sessions)\/init\/?$/.test(normalizedSecurityPath) && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'workingDirectory')) || (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
@@ -1650,7 +1653,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         try {
           if (
             mode === 'remote' &&
-            (viewedUpdateMatch || isSuggestionAcknowledgement || /^\/chats\/[^/]+\/notification-presentation\//.test(normalizedSecurityPath) || /^\/chats\/[^/]+\/voice\/(?:offer|stop)\/?$/.test(normalizedSecurityPath) || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest || isPasswordSettingsRequest)
+            (viewedUpdateMatch || oversightMatch || isSuggestionAcknowledgement || /^\/chats\/[^/]+\/notification-presentation\//.test(normalizedSecurityPath) || /^\/chats\/[^/]+\/voice\/(?:offer|stop)\/?$/.test(normalizedSecurityPath) || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest || isPasswordSettingsRequest)
           ) {
             localOwnerEmail = await resolveLocalAttentionOwner(
               attentionStorage,
@@ -1780,9 +1783,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               return;
             }
           }
-          const oversightMatch = /^\/chats\/([^/]+)\/approval-oversight(?:\/decision)?$/.exec(
-            normalizedSecurityPath
-          );
           if (oversightMatch) {
             if (mode !== 'remote' || !req.remoteUser?.email ||
                 req.remoteUser.email === WORKER_API_KEY_IDENTITY_EMAIL || !requestedDeviceId ||
