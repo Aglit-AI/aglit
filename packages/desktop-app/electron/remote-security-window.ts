@@ -20,7 +20,10 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
     entry.teamLabel = undefined;
     teamLookup ??= readTeamLabel().catch(() => undefined).finally(() => { teamLookup = undefined; });
     void teamLookup.then(label => {
-      if (!entry.window.isDestroyed() && entry.challenge.challengeId === challengeId) entry.teamLabel = label;
+      if (!entry.window.isDestroyed() && entry.challenge.challengeId === challengeId) {
+        entry.teamLabel = label;
+        notify(entry);
+      }
     });
   };
   const key = (challenge: Challenge) => JSON.stringify([
@@ -44,6 +47,10 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
     } finally {
       if (process.platform === 'win32' && !wasOnTop && !window.isDestroyed()) window.setAlwaysOnTop(false);
     }
+  };
+  // The approval window re-reads its state through the protected 'get' action on this notice.
+  const notify = (entry: ApprovalWindow) => {
+    if (entry.loaded && !entry.window.isDestroyed()) entry.window.webContents.send('remote-security-window:changed');
   };
   const close = (identity: string, entry: ApprovalWindow) => {
     if (windows.get(identity) !== entry) return;
@@ -84,6 +91,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
           refreshTeamLabel(entry);
           showApproval(entry);
         }
+        notify(entry);
       }
     }
     for (const [identity, challenge] of pending) {
@@ -128,6 +136,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
         if (windows.get(identity) !== entry) return;
         entry.loaded = true;
         showApproval(entry);
+        notify(entry);
       }).catch(error => {
         console.error('[RemoteSecurityWindow] Failed to load local approval window', { code: typeof error?.code === 'string' ? error.code : 'unknown' });
         close(identity, entry);
@@ -137,12 +146,25 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
   const unsubscribe = sessions.subscribe(summary => updateWindows(summary.challenges));
   sessions.publishSummaryUpdate();
   let refreshing = false;
+  let refreshAgain = false;
   let disposed = false;
-  const expiry = setInterval(() => {
-    for (const [identity, entry] of windows) if (!valid(entry.challenge)) close(identity, entry);
-    if (refreshing || disposed) return;
-    // A separate API process can start or finish pairing without notifying
-    // Electron's in-memory listeners. Reconcile against the committed state.
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  // Close each window exactly when its challenge expires instead of checking every second.
+  const armExpiry = () => {
+    clearTimeout(expiry);
+    expiry = undefined;
+    let next = Infinity;
+    for (const [identity, entry] of windows) {
+      if (!valid(entry.challenge)) close(identity, entry);
+      else next = Math.min(next, Date.parse(entry.challenge.expiresAt));
+    }
+    if (Number.isFinite(next) && !disposed) expiry = setTimeout(armExpiry, Math.max(250, next - Date.now() + 50));
+  };
+  // A separate API process can start or finish pairing without notifying Electron's
+  // in-memory listeners. Reconcile against committed state when that state changes.
+  const reconcile = () => {
+    if (disposed) return;
+    if (refreshing) { refreshAgain = true; return; }
     const candidates = [...windows.entries()].map(([identity, entry]) => ({
       identity, entry, challengeId: entry.challenge.challengeId,
     }));
@@ -158,13 +180,23 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
         if (entry.challenge.challengeId === challengeId && !pendingIds.has(challengeId)) close(identity, entry);
       }
       updateWindows(challenges, true);
+      armExpiry();
     }).catch(() => {
       // A failed read is not evidence that a pending approval was completed.
-    }).finally(() => { refreshing = false; });
-  }, 1000);
+    }).finally(() => {
+      refreshing = false;
+      if (refreshAgain) { refreshAgain = false; reconcile(); }
+    });
+  };
+  const unsubscribeExpiry = sessions.subscribe(() => armExpiry());
+  let releaseCommitted: (() => void) | undefined;
+  void sessions.subscribeCommittedChanges(reconcile).then(release => {
+    if (disposed) release(); else releaseCommitted = release;
+  }).catch(error => console.warn('[RemoteSecurityWindow] Committed approval changes unavailable', error));
+  reconcile();
   app.once('before-quit', () => {
     disposed = true;
-    unsubscribe(); clearInterval(expiry);
+    unsubscribe(); unsubscribeExpiry(); releaseCommitted?.(); clearTimeout(expiry);
     for (const [identity, entry] of windows) close(identity, entry);
     ipcMain.removeHandler('remote-security-window');
   });

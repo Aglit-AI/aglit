@@ -1,3 +1,4 @@
+import { publishDeviceChange } from '../core/device-change-bus';
 import { folderSyncJson } from './folder-sync-response';
 import { AglitProjectDrive } from './aglit-project-drive.cjs';
 import { ensureAglitDrive } from './aglit-drive-discovery.cjs';
@@ -21,7 +22,7 @@ const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
 
 export class FolderSyncService {
-  readonly engineVersion = 'automerge-flat-drive-v34';
+  readonly engineVersion = 'automerge-flat-drive-v35';
   readonly engine: FolderSyncCore;
   readonly account: AccountFolderSync;
   readonly drive: AglitProjectDrive;
@@ -29,6 +30,7 @@ export class FolderSyncService {
   constructor(private readonly storage: FileStorageManager) {
     this.drive = new AglitProjectDrive();
     this.engine = new FolderSyncCore({ profile: storage.userDataPath, root:this.drive.stateRoot, layout:this.drive,
+      onChange: () => publishDeviceChange('folder-sync'),
       authorize: scope => this.authorize(scope),
       selectPeers: (record,peers) => record.folder.account_group_id ? this.account.peers(record,peers) : Promise.resolve(peers),
       connection: async (scope, folderId) => ({ device_id: scope.deviceId, employee_id: scope.employeeId, folder_id: folderId,
@@ -117,7 +119,7 @@ export class FolderSyncService {
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
   let service = services.get(storage.userDataPath);
-  if (service && service.engineVersion !== 'automerge-flat-drive-v34' && service.engine.activeTransfers === 0) { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
+  if (service && service.engineVersion !== 'automerge-flat-drive-v35' && service.engine.activeTransfers === 0) { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }

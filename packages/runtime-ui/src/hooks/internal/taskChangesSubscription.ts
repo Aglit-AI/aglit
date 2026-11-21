@@ -1,5 +1,6 @@
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
+import { subscribeDeviceChanges } from './deviceChangesSubscription';
 
 type Scope = { deviceId: string; workspaceId?: string };
 type Transport = {
@@ -143,4 +144,10 @@ export function createTaskChangesSubscriptions(io: Transport = transport) {
     };
   };
 }
-export const subscribeTaskChanges = createTaskChangesSubscriptions();
+/** Task notices ride the shared per-device change stream (one connection per device for
+ * every live surface). Devices without it fall back to the task stream inside that hub. */
+export const subscribeTaskChanges = (
+  identity: string,
+  scope: Scope | undefined,
+  listener: () => void
+): (() => void) => subscribeDeviceChanges(identity, scope, 'tasks', listener);

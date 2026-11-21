@@ -316,7 +316,14 @@ ipcRenderer.on('remote-desktop:webrtc-request', (_event, payload: Record<string,
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
-  remoteSecurity: Object.freeze({ request: (action: 'get' | 'approve' | 'copy' | 'hide' | 'cancel' | 'requests' | 'select', challengeId?: string) => ipcRenderer.invoke('remote-security-window', action, challengeId) }),
+  remoteSecurity: Object.freeze({
+    request: (action: 'get' | 'approve' | 'copy' | 'hide' | 'cancel' | 'requests' | 'select', challengeId?: string) => ipcRenderer.invoke('remote-security-window', action, challengeId),
+    onChanged: (listener: () => void) => {
+      const handler = () => listener();
+      ipcRenderer.on('remote-security-window:changed', handler);
+      return () => { ipcRenderer.removeListener('remote-security-window:changed', handler); };
+    },
+  }),
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
 

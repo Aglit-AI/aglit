@@ -1,3 +1,4 @@
+import { useDeviceChanges } from '../../hooks/useDeviceChanges';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Monitor, ShieldOff } from 'lucide-react';
 import type { RemoteClientSession } from '@aglit-ai/types';
@@ -17,27 +18,28 @@ export function RemoteAccessDevices() {
   const [revoking, setRevoking] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const detailId = useId();
-  const loadingRef = useRef(false);
+  const requestVersion = useRef(0);
   const load = useCallback(async (signal?: AbortSignal) => {
-    if (loadingRef.current) return;
-    loadingRef.current = true;
+    const version = ++requestVersion.current;
     try {
       const result = await typedApi.call<{ success: boolean; revocationProtocolVersion?: number; pendingRevocations?: number; error?: string; summary?: { sessions: RemoteClientSession[] } }>({
         method: 'GET', path: '/system/security/remote-sessions', skipCache: true,
       });
       if (!result.summary) throw Error(result.error || 'Unable to load trusted devices.');
-      if (!signal?.aborted) { setSessions(result.summary.sessions); setCanRevoke(result.revocationProtocolVersion === 1); setPendingRevocation((result.pendingRevocations ?? 0) > 0); setError(null); }
+      if (!signal?.aborted && requestVersion.current === version) { setSessions(result.summary.sessions); setCanRevoke(result.revocationProtocolVersion === 1); setPendingRevocation((result.pendingRevocations ?? 0) > 0); setError(null); }
     } catch (failure) {
-      if (!signal?.aborted) setError(failure instanceof Error ? failure.message : 'Unable to load trusted devices.');
-    } finally { loadingRef.current = false; if (!signal?.aborted) setLoading(false); }
+      if (!signal?.aborted && requestVersion.current === version) setError(failure instanceof Error ? failure.message : 'Unable to load trusted devices.');
+    } finally { if (!signal?.aborted && requestVersion.current === version) setLoading(false); }
   }, []);
   useEffect(() => {
     if (!localDesktop) return;
     const controller = new AbortController();
     void load(controller.signal);
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(controller.signal); }, 5000);
-    return () => { controller.abort(); clearInterval(timer); };
+    return () => { controller.abort(); requestVersion.current++; };
   }, [load, localDesktop]);
+  useDeviceChanges('remote-devices', () => void load(), {
+    enabled: localDesktop && !isCustomerHostGuestView(), minIntervalMs: 1000,
+  });
   if (!localDesktop) return null;
   const devices = new Map<string, RemoteClientSession>();
   for (const session of [...sessions].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))) {
@@ -66,6 +68,7 @@ export function RemoteAccessDevices() {
   }
   return <section aria-label="Trusted devices" className="text-neutral-950">
     <h3 className="text-sm font-semibold">Trusted devices</h3>
+    <button type="button" onClick={() => void load()} className="text-xs underline">Refresh devices</button>
     <p className="mt-1 text-xs leading-5 text-neutral-500">Devices allowed to connect to this computer.</p>
     {!loading && !canRevoke && <p role="status" className="mt-3 text-xs leading-5 text-amber-700">Update this computer to enable device revocation.</p>}
     {pendingRevocation && <p role="status" className="mt-3 text-xs leading-5 text-amber-700">Access is revoked here. Waiting for confirmation from other trusted computers.</p>}

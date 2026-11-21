@@ -1,3 +1,4 @@
+import { useDeviceChanges } from '../../hooks/useDeviceChanges';
 import { ProjectSyncStatus } from './ProjectSyncStatus';
 import { PhoneFolderSyncSettings } from './PhoneFolderSyncSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -22,9 +23,11 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
   const [folderExclusions, setFolderExclusions] = useState<Record<string, string>>({});
   const [sourceCodes, setSourceCodes] = useState<Record<string, string>>({});
   const pending = useRef<AbortController | null>(null);
+  const requestVersion = useRef(0);
   const load = useCallback(async (signal?: AbortSignal) => {
+    const version = ++requestVersion.current;
     const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, signal });
-    if (!signal?.aborted) setView(result);
+    if (!signal?.aborted && requestVersion.current === version) setView(result);
     return result;
   }, [employeeId]);
   useEffect(() => {
@@ -33,9 +36,10 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
     setBusy(true);
     void load(controller.signal).catch(failure => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t load synced folders.'); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
-    const refresh = setInterval(() => { void load(controller.signal).catch(() => undefined); }, 10000);
-    return () => { clearInterval(refresh); controller.abort(); pending.current?.abort(); };
+    return () => { requestVersion.current++; controller.abort(); pending.current?.abort(); };
   }, [load]);
+  const refresh = () => { void load(pending.current?.signal).catch(() => undefined); };
+  useDeviceChanges('folder-sync', refresh, { minIntervalMs: 1000 });
   const perform = async (action: (signal: AbortSignal) => Promise<void>) => {
     if (busy) return;
     const controller = new AbortController(); pending.current = controller;
@@ -60,6 +64,7 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
   return <div className="space-y-6 text-neutral-900">
     <div className="space-y-2">
       <h3 className="text-sm font-semibold">Synced folders</h3>
+      <button type="button" onClick={refresh} className={button}>Refresh folders</button>
       <p className="text-xs leading-5 text-neutral-600">Registered projects sync automatically across computers. Remove a project to stop syncing it. Every participant can make changes; updates flow both ways through Aglit’s existing encrypted connection. Synchronization runs inside Aglit.</p>
       <p className="text-xs leading-5 text-neutral-600">Dependencies, Git metadata, credentials and build outputs stay on each computer. Concurrent edits retain every version for explicit resolution.</p>
     </div>

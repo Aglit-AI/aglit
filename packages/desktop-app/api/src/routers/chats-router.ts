@@ -15,6 +15,7 @@ import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
+import { streamDeviceChanges } from './device-changes-stream';
 import {
   resolveEmployeeDeviceInventory,
 } from '../services/devices/registered-device-service';
@@ -533,6 +534,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       applyRemoteSseHeaders(remoteReq, res);
 
+      if (String(req.query.changes) === 'true') {
+        streamDeviceChanges(req, res, container.resolve(FileStorageManager));
+        return;
+      }
       if (String(req.query.tasksOnly) === 'true') {
         await streamTaskChanges(req, res, container.resolve(FileStorageManager));
         return;

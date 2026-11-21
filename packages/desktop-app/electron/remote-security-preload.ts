@@ -6,4 +6,9 @@ contextBridge.exposeInMainWorld('aglitRemoteSecurity', Object.freeze({
     if (!actions.has(action)) return Promise.reject(new Error('Invalid security window action'));
     return ipcRenderer.invoke('remote-security-window', action, challengeId);
   },
+  onChanged(listener: () => void) {
+    const handler = () => listener();
+    ipcRenderer.on('remote-security-window:changed', handler);
+    return () => { ipcRenderer.removeListener('remote-security-window:changed', handler); };
+  },
 }));

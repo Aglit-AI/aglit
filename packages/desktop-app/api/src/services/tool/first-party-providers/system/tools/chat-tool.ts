@@ -31,8 +31,7 @@ import {
 } from '@aglit-ai/types';
 import {
   hasSessionTimelineEntries,
-  readRecentSessionTimelineEntries,
-} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+  readRecentSessionTimelineEntries, subscribeToSessionTimelineChanges } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { clearSessionTerminalState } from '../../../../../runtime/desktop-conversation-lifecycle';
@@ -85,7 +84,9 @@ type DispatchTimelineBaseline = {
 };
 type ChatCompletionMode = 'queued' | 'response' | 'finalized';
 const AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT = 'Timed out waiting for final response.';
-const FINAL_MESSAGE_TIMELINE_POLL_INTERVAL_MS = 2_000;
+// Timeline writes in this process resolve immediately through the change subscription; this
+// slow re-read only covers a final message committed by another runtime generation.
+const FINAL_MESSAGE_TIMELINE_POLL_INTERVAL_MS = 15_000;
 const FINAL_MESSAGE_TIMELINE_FORCED_READ_INTERVAL_MS = 10_000;
 
 const normalizeEmailRelayFallbackText = (value: string): string =>
@@ -2585,21 +2586,34 @@ export class ChatTool extends ChatInvocationTool {
       }, delayMs);
     };
 
+    let releaseTimelineWatch = null as (() => void) | null;
     const startTimelinePolling = () => {
       if (timelinePollIntervalId) {
         clearInterval(timelinePollIntervalId);
+        releaseTimelineWatch?.();
+        releaseTimelineWatch = null;
       }
-      timelinePollIntervalId = setInterval(() => {
+      releaseTimelineWatch?.();
+      let resolving = false;
+      const attempt = () => {
+        if (finalMessage || resolving) return;
+        resolving = true;
         void (async () => {
-          if (finalMessage) {
-            return;
+          try {
+            if (await tryResolveFromAssistantMessage()) return;
+            await tryResolveFromTimeline();
+          } finally {
+            resolving = false;
           }
-          if (await tryResolveFromAssistantMessage()) {
-            return;
-          }
-          await tryResolveFromTimeline();
         })();
-      }, FINAL_MESSAGE_TIMELINE_POLL_INTERVAL_MS);
+      };
+      const watchedPath = options.sessionPath ? path.resolve(options.sessionPath) : null;
+      releaseTimelineWatch = watchedPath
+        ? subscribeToSessionTimelineChanges(changed => {
+            if (path.resolve(changed) === watchedPath) attempt();
+          })
+        : null;
+      timelinePollIntervalId = setInterval(attempt, FINAL_MESSAGE_TIMELINE_POLL_INTERVAL_MS);
     };
 
     const subscriber = (
@@ -2748,6 +2762,8 @@ export class ChatTool extends ChatInvocationTool {
       unsubscribeFromGlobalSessionEvents(subscriber);
       if (timelinePollIntervalId) {
         clearInterval(timelinePollIntervalId);
+        releaseTimelineWatch?.();
+        releaseTimelineWatch = null;
       }
       return {
         finalMessage,
@@ -2774,6 +2790,8 @@ export class ChatTool extends ChatInvocationTool {
     }
     if (timelinePollIntervalId) {
       clearInterval(timelinePollIntervalId);
+        releaseTimelineWatch?.();
+        releaseTimelineWatch = null;
     }
     unsubscribeFromGlobalSessionEvents(subscriber);
 

@@ -277,7 +277,7 @@ export async function admitLocalSdkRequestScope(req:Request,res:Response,operati
 
   }
   if(operationId==='providerStreamPublic' && req.body && Object.keys(req.body).some(key=>!['employeeId','query','message','sessionId','voiceMode','attachments','queuedMessageId'].includes(key)))throw Error('Unknown native chat input');
-  if(operationId==='activeChatsStream' && req.query.tasksOnly!==undefined)throw Error('Task stream requires separate canonical task scope');
+  if(operationId==='activeChatsStream' && (req.query.tasksOnly!==undefined||req.query.changes!==undefined))throw Error('Task stream requires separate canonical task scope');
   if(operationId==='providerStreamPublic' && !sources.some(source=>source.employeeId===receipt.employeeId))throw Error('Configured guest agent required');
   if(operationId==='initSession' && !sources.some(source=>source.employeeId===receipt.employeeId))throw Error('Configured guest agent required');
   // Request-local binding established only from an admitted original pending

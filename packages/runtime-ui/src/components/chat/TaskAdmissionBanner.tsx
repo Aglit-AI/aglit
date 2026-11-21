@@ -72,12 +72,17 @@ export function TaskAdmissionBanner({
   const queryKey = taskId
     ? taskAdmissionKey(taskId, deviceId, sessionId, identity.key, employeeId)
     : ['task-admission', 'disabled'];
+  // Rendered from the same cached query below, so this follows every read.
+  const reassigning = ['pending', 'staged'].includes(
+    record(record(queryClient.getQueryData(queryKey)).task?.reassignment).status
+  );
   // Three p1_task reads per refresh in every visible dock card: refresh from the
-  // task stream at most every 10s. Reassignment polling below stays as-is.
+  // task stream at most every 10s.
   useLiveTaskChanges(
     Boolean(taskId) && identity.ready,
     identity.key,
-    [{ deviceId: deviceId || '', queryKey, minIntervalMs: 10_000 }],
+    // A pending reassignment re-reads on the next task notice instead of every 2.5s.
+    [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 10_000 }],
     queryClient
   );
   const query = useQuery({
@@ -85,10 +90,6 @@ export function TaskAdmissionBanner({
     enabled: Boolean(taskId) && identity.ready,
     staleTime: 15_000,
     retry: 1,
-    refetchInterval: current => {
-      const status = record(current.state.data?.task?.reassignment).status;
-      return status === 'pending' || status === 'staged' ? 2_500 : false;
-    },
     queryFn: async () => {
       if (!taskId) return null;
       const scope = {

@@ -1954,7 +1954,8 @@ const queryTaskDiscovery = runSqliteStartup(() =>
 const storageRevisions = require('./sqlite-storage-revisions.cjs')(
   database,
   change => parentPort.postMessage({ change }),
-  runSqliteStartup
+  runSqliteStartup,
+  workerData.databasePath
 );
 
 const { queryTaskCapacity, requireReadOnlyNamespace } = require('./sqlite-task-capacity-reader.cjs')(database, {

@@ -1,5 +1,7 @@
 export type RemoteSecurityBridge = {
   request(action: 'get' | 'approve' | 'copy' | 'hide' | 'cancel', challengeId?: string): Promise<unknown>;
+  /** Main pushes a notice when this window's challenge changes. */
+  onChanged?(listener: () => void): () => void;
 };
 
 /** Both native preloads use the same window-bound, protected IPC handler.

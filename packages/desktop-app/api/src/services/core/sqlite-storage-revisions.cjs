@@ -1,11 +1,15 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 // Revisions are committed in the same transaction as their records. Watching them is
 // a point read, not a catalogue scan, and sees writes from other runtime generations.
 module.exports = function createStorageRevisions(
   database,
   notify,
-  execSchema = sql => database.exec(sql)
+  execSchema = sql => database.exec(sql),
+  databasePath = null
 ) {
   execSchema(`
     CREATE TABLE IF NOT EXISTS storage_revisions (
@@ -72,6 +76,74 @@ module.exports = function createStorageRevisions(
       failed = true;
     }
   };
+  // Same-worker writes are checked after every request (see the worker loop). Commits by
+  // other runtime generations sharing this WAL database append to its -wal file, so a
+  // file watch (kqueue/inotify) replaces the old once-a-second revision poll. Directory
+  // watches are not enough: macOS FSEvents does not report in-place page writes.
+  const startCommitWatch = () => {
+    let pending = null;
+    let closed = false;
+    let fileWatch = null;
+    let dirWatch = null;
+    let fallback = null;
+    const schedule = () => {
+      if (pending || closed) return;
+      pending = setTimeout(() => {
+        pending = null;
+        check();
+      }, 25);
+      pending.unref?.();
+    };
+    const useFallback = error => {
+      if (fallback || closed) return;
+      console.warn('[StorageRevisions] Commit watch unavailable; using slow fallback:', error);
+      fallback = setInterval(check, 5000);
+      fallback.unref?.();
+    };
+    const wal = databasePath ? databasePath + "-wal" : null;
+    const arm = () => {
+      if (closed || !wal) return;
+      fileWatch?.close();
+      fileWatch = null;
+      try {
+        fileWatch = fs.watch(wal, { persistent: false }, event => {
+          schedule();
+          // Checkpoint truncation keeps the inode; a replaced file needs a new watch.
+          if (event === 'rename') setImmediate(arm);
+        });
+        fileWatch.on('error', () => setImmediate(arm));
+        dirWatch?.close();
+        dirWatch = null;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') return useFallback(error);
+        // No -wal yet: wait for the first writer to create it.
+        if (!dirWatch) {
+          try {
+            const base = path.basename(wal);
+            dirWatch = fs.watch(path.dirname(wal), { persistent: false }, (_event, file) => {
+              if (String(file || '') === base) {
+                schedule();
+                setImmediate(arm);
+              }
+            });
+          } catch (dirError) {
+            useFallback(dirError);
+          }
+        }
+      }
+    };
+    if (wal) arm();
+    else useFallback(new Error('no database file'));
+    return {
+      close() {
+        closed = true;
+        clearTimeout(pending);
+        fileWatch?.close();
+        dirWatch?.close();
+        if (fallback) clearInterval(fallback);
+      },
+    };
+  };
   return {
     watch(namespace, enabled) {
       if (typeof namespace !== 'string' || !namespace || namespace.length > 256)
@@ -80,14 +152,11 @@ module.exports = function createStorageRevisions(
         if (!watched.has(namespace) && watched.size >= 64)
           throw new Error('Storage subscription limit reached');
         if (!watched.has(namespace)) watched.set(namespace, revision(namespace));
-        if (!timer) {
-          timer = setInterval(check, 1000);
-          timer.unref?.();
-        }
+        if (!timer) timer = startCommitWatch();
       } else {
         watched.delete(namespace);
         if (!watched.size && timer) {
-          clearInterval(timer);
+          timer.close();
           timer = null;
         }
       }

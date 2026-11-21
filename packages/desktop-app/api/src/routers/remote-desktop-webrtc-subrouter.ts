@@ -1084,9 +1084,23 @@ export function addRemoteDesktopWebRtcRoutes(
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
+      const cursor = Number.isFinite(since) ? since : 0;
+      const requestedWait = Number.parseInt(String(req.query?.waitMs ?? '0'), 10);
+      const deadline =
+        Date.now() + (Number.isFinite(requestedWait) ? Math.max(0, Math.min(requestedWait, 25_000)) : 0);
       const webrtc = getRemoteDesktopWebRtcService();
-      const sessions = webrtc.listSessionsSince(Number.isFinite(since) ? since : 0);
-      const routedSessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(sessions);
+      const closed = new AbortController();
+      req.once('close', () => closed.abort());
+      let routedSessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(
+        webrtc.listSessionsSince(cursor)
+      );
+      while (!routedSessions.length && Date.now() < deadline && !closed.signal.aborted) {
+        await webrtc.waitForChange(deadline - Date.now(), closed.signal);
+        routedSessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(
+          webrtc.listSessionsSince(cursor)
+        );
+      }
+      if (closed.signal.aborted) return;
       return res.json({ success: true, sessions: routedSessions });
     }
   );
@@ -1431,8 +1445,11 @@ export function addRemoteDesktopWebRtcRoutes(
       const cursor = Number.isFinite(since) ? since : 0;
       const deadline = Date.now() + waitMs;
       let result = webrtc.getEventsSince(webrtcSessionId, cursor, role);
-      while (result && result.events.length === 0 && Date.now() < deadline && !req.destroyed) {
-        await new Promise(resolve => setTimeout(resolve, Math.min(200, deadline - Date.now())));
+      // Long-poll on session changes; a closed request stops waiting immediately.
+      const closed = new AbortController();
+      req.once('close', () => closed.abort());
+      while (result && result.events.length === 0 && Date.now() < deadline && !closed.signal.aborted) {
+        await webrtc.waitForChange(deadline - Date.now(), closed.signal);
         result = webrtc.getEventsSince(webrtcSessionId, cursor, role);
       }
       if (!result || result.session.chatSessionId !== chatSessionId) {

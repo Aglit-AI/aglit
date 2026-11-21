@@ -44,7 +44,6 @@ import { buildWebRtcCaptureTargetKey } from './remoteDesktopWebRtcCaptureKey';
 import { StreamCollaborationRoom } from '../../../../desktop-app/shared/remote-media/streamCollaboration';
 import {
   resolveRemoteDesktopPeerPinReleaseState,
-  resolveWebRtcDiscoveryPollDelayMs,
   shouldHandlePushedRemoteDesktopWebRtcRequest,
 } from './remoteDesktopWebRtcHostLifecycle';
 import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostStats';
@@ -270,7 +269,13 @@ const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_EVENT_POLL_FAILURE_LIMIT = 24;
 const HOST_EVENT_POLL_FAILURE_BASE_DELAY_MS = 500;
 const HOST_EVENT_POLL_FAILURE_MAX_DELAY_MS = 5_000;
-const HOST_EVENT_CONNECTED_IPC_POLL_GAP_MS = 1_000;
+// Signaling waits are held by the device until a session changes.
+const HOST_EVENT_IPC_WAIT_MS = 20_000;
+const HOST_EVENT_IPC_MIN_HELD_MS = 50;
+const HOST_EVENT_IPC_RETRY_MS = 1_000;
+const WEBRTC_DISCOVERY_WAIT_MS = 25_000;
+const WEBRTC_DISCOVERY_MIN_HELD_MS = 1_000;
+const WEBRTC_DISCOVERY_RETRY_MS = 2_000;
 const HOST_EVENT_HTTP_LONG_POLL_WAIT_MS = 25_000;
 const HOST_EVENT_HTTP_POLL_GAP_MS = 2_000;
 const HOST_EVENT_HTTP_HEARTBEAT_GAP_MS = 5_000;
@@ -1609,7 +1614,6 @@ export function RemoteDesktopWebRtcHostProvider({
   const seenPendingSessionIdsRef = useRef<Set<string>>(new Set());
   const startingHostSessionIdsRef = useRef<Set<string>>(new Set());
   const closedHostSessionIdsRef = useRef<Set<string>>(new Set());
-  const emptyDiscoveryPollCountRef = useRef(0);
 
   const buildNoCacheHeaders = useCallback(
     (headers?: Record<string, string>): Record<string, string> => ({
@@ -2446,16 +2450,6 @@ export function RemoteDesktopWebRtcHostProvider({
     }
   }, []);
 
-  const getNextDiscoveryPollDelay = useCallback((): number => {
-    return resolveWebRtcDiscoveryPollDelayMs({
-      hasActiveHosts: activeHostsRef.current.size > 0,
-      isIsolatedHost:
-        !sessionIdRef.current ||
-        isIsolatedRemoteDesktopHostRenderer(typeof window === 'undefined' ? null : window.location),
-      visibilityState: typeof document === 'undefined' ? null : document.visibilityState,
-      emptyDiscoveryPollCount: emptyDiscoveryPollCountRef.current,
-    });
-  }, []);
 
   function isHostConnectionActive(connection: ActiveWebRtcHostConnection): boolean {
     const peerTransportConnected =
@@ -4100,7 +4094,7 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           const useElectronBridge = canUseElectronWebRtcSignalingBridge();
-          let nextPollDelayMs = useElectronBridge ? 80 : HOST_EVENT_HTTP_POLL_GAP_MS;
+          let nextPollDelayMs = useElectronBridge ? 0 : HOST_EVENT_HTTP_POLL_GAP_MS;
           const pollStartedAt = Date.now();
           try {
             const payload = useElectronBridge
@@ -4112,6 +4106,7 @@ export function RemoteDesktopWebRtcHostProvider({
                   return electronInvoke('remote-desktop:webrtc-get-host-events', {
                     sessionId: request.webrtcSessionId,
                     since: connection.since,
+                    waitMs: HOST_EVENT_IPC_WAIT_MS,
                   });
                 })()) as LocalWebRtcEventsResult)
               : await getRuntimeAPI().requestEndpoint(
@@ -4153,10 +4148,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 receivedEvents: events.length > 0,
                 busyWaitBackoffMs: HOST_EVENT_HTTP_HEARTBEAT_GAP_MS,
               });
-            } else if (events.length === 0 && peer.connectionState === 'connected') {
-              // Media and input use peer channels. Idle signaling needs no
-              // 80 ms IPC/disk-auth loop after negotiation has completed.
-              nextPollDelayMs = HOST_EVENT_CONNECTED_IPC_POLL_GAP_MS;
+            } else if (events.length === 0 && Date.now() - pollStartedAt < HOST_EVENT_IPC_MIN_HELD_MS) {
+              // Main returned without holding the wait (older generation): do not spin.
+              nextPollDelayMs = HOST_EVENT_IPC_RETRY_MS;
             }
             const viewerLastSeenAt =
               typeof eventsPayload?.session?.viewerLastSeenAt === 'number'
@@ -4419,6 +4413,7 @@ export function RemoteDesktopWebRtcHostProvider({
       return;
     }
     pendingSessionPollInFlightRef.current = true;
+    const discoveryStartedAt = Date.now();
 
     try {
       const payload = canUseElectronWebRtcSignalingBridge()
@@ -4429,6 +4424,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }
             return electronInvoke('remote-desktop:webrtc-list-pending-sessions', {
               since: discoverySinceRef.current,
+              waitMs: WEBRTC_DISCOVERY_WAIT_MS,
             }) as Promise<LocalWebRtcPendingSessionsResult>;
           })()
         : await getRuntimeAPI().requestEndpoint(
@@ -4437,6 +4433,7 @@ export function RemoteDesktopWebRtcHostProvider({
               input: {
                 since: discoverySinceRef.current,
               },
+              query: { since: discoverySinceRef.current, waitMs: WEBRTC_DISCOVERY_WAIT_MS },
               headers: buildNoCacheHeaders(),
               cache: 'no-store',
             }
@@ -4452,11 +4449,6 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       if (payload) {
         const sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
-        if (sessions.length === 0) {
-          emptyDiscoveryPollCountRef.current += 1;
-        } else {
-          emptyDiscoveryPollCountRef.current = 0;
-        }
         let nextDiscoverySince = discoverySinceRef.current;
         for (const sessionRecord of sessions) {
           const createdAt =
@@ -4599,7 +4591,10 @@ export function RemoteDesktopWebRtcHostProvider({
       pendingSessionPollInFlightRef.current = false;
       pendingSessionPollTimerRef.current = null;
       if (canRunLocalWebRtcHost()) {
-        const nextDelay = getNextDiscoveryPollDelay();
+        // The device holds discovery open until a session changes. Only a device that
+        // answers immediately (an older generation, or an error) needs a pause here.
+        const nextDelay =
+          Date.now() - discoveryStartedAt >= WEBRTC_DISCOVERY_MIN_HELD_MS ? 0 : WEBRTC_DISCOVERY_RETRY_MS;
         pendingSessionPollTimerRef.current = window.setTimeout(() => {
           void pollPendingSessions();
         }, nextDelay);
@@ -4607,7 +4602,6 @@ export function RemoteDesktopWebRtcHostProvider({
     }
   }, [
     buildNoCacheHeaders,
-    getNextDiscoveryPollDelay,
     isSessionActivelyHandled,
     startHostForRequest,
     stopPendingSessionPolling,
@@ -4684,7 +4678,6 @@ export function RemoteDesktopWebRtcHostProvider({
       if (!data?.webrtcSessionId || !data?.streamId) {
         return;
       }
-      emptyDiscoveryPollCountRef.current = 0;
       void startHostForRequest(data).then(handled => {
         if (handled) {
           seenPendingSessionIdsRef.current.add(data.webrtcSessionId);
@@ -4732,7 +4725,6 @@ export function RemoteDesktopWebRtcHostProvider({
       if (!data?.webrtcSessionId || !data?.streamId) {
         return;
       }
-      emptyDiscoveryPollCountRef.current = 0;
       void startHostForRequest(data).then(handled => {
         if (handled) {
           seenPendingSessionIdsRef.current.add(data.webrtcSessionId);
