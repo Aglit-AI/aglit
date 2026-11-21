@@ -3,6 +3,7 @@ import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { prepareNativeHistoryExecutionHome, prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
 import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
+import { resolveCodexDefaultSettings } from '@aglit-ai/runtime-api/provider/codex-config';
 import { resolveNativeModelConnection, prepareNativeCodexResumeEnvironment } from '@aglit-ai/runtime-api/provider/model-connections';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
@@ -5424,7 +5425,15 @@ configEnv.OPENAI_MODEL = requestedModel;
                     run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))
                   throw new Error('Current native task owner required before turn submission');
               },
-              input: nativeInput,
+              input: {
+                ...nativeInput,
+                turnModel: {
+                  model: requestedModel ?? undefined,
+                  effort: resolveCodexDefaultSettings({
+                    AGLIT_CODEX_REASONING_EFFORT: request.additionalEnv?.AGLIT_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
+                  }).reasoningEffort,
+                },
+              },
               mailbox: container.resolve(PendingUserMessageService),
               onTurnCompleted: async () => {
                 const { getFollowUpDispatcher } = await import('./follow-up-dispatch-runtime');

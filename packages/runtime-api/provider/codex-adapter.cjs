@@ -29,12 +29,14 @@ class CodexAdapter {
     return response;
   }
 
-  async submit({ threadId, turnId, input, clientUserMessageId, additionalContext }, onLateResult) {
+  async submit({ threadId, turnId, input, clientUserMessageId, additionalContext, model, effort }, onLateResult) {
     // A steer acknowledgement is only enqueueing, not a durable user-message receipt.
     // Outbox owners still wait for the matching native item before acknowledging it.
     const response = await this.request(turnId ? 'turn/steer' : 'turn/start', {
       threadId,
       ...(turnId ? { expectedTurnId: turnId } : {}),
+      ...(!turnId && model ? { model } : {}),
+      ...(!turnId && effort ? { effort } : {}),
       ...(clientUserMessageId !== undefined ? { clientUserMessageId } : {}),
       ...(additionalContext !== undefined ? { additionalContext } : {}),
       input,

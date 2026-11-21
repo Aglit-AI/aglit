@@ -1,7 +1,9 @@
-import { SlidersHorizontal } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, ChevronDown, Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { PROVIDER_REASONING_EFFORTS, normalizeProviderReasoningEffort, type Provider, type ProviderModelSettings, type RuntimeApi } from '@aglit-ai/types';
 import { modelProxyAction } from '../../setup/model-proxy-action';
+import { AnchoredMenu } from '../../AnchoredMenu';
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { p1_chatTools } from '../../../generated/tool-client';
 
@@ -25,34 +27,68 @@ export async function saveChatModelSelection(employeeId: string, deviceId: strin
   if (!result.success || result.isError) throw new Error(result.error || 'Could not save chat model settings.');
 }
 
-export function ChatModelFields({ employeeId, deviceId, value, defaults, disabled, onChange }: ChatModelPickerProps) {
+const effortLabel = (effort: string) => effort === 'xhigh' ? 'Extra high' : effort.charAt(0).toUpperCase() + effort.slice(1);
+const effectiveEffort = (value?: ProviderModelSettings | null, defaults?: ProviderModelSettings | null) =>
+  value?.reasoningEffort ?? defaults?.reasoningEffort;
+
+function useChatModelCatalog(employeeId: string, deviceId?: string | null) {
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
-  const scope = JSON.stringify([employeeId, deviceId, epoch]);
-  const [catalog, setCatalog] = useState<{ scope: string; data?: RuntimeApi.GetAgentModelCatalogOutput }>();
+  const authReady = useRemoteScopeStore(state => state.authReady);
+  const remoteEnabled = useRemoteScopeStore(state => state.enabled);
+  const connectionPending = remoteEnabled && !authReady;
+  const scope = JSON.stringify([employeeId, deviceId, epoch, connectionPending]);
+  const [catalog, setCatalog] = useState<{ scope: string; data?: RuntimeApi.GetAgentModelCatalogOutput; complete: boolean; failed?: boolean }>();
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (connectionPending) return;
+    let active = true;
+    const read = (localOnly: boolean) => modelProxyAction({ model_action: 'catalog', employee_id: employeeId,
+      ...(localOnly ? { local_only: true } : {}) }, deviceId ?? undefined).then(({ catalog_result: data }) => {
+      if (!data?.success) throw new Error('Model catalog unavailable');
+      if (active) setCatalog(previous => {
+        if (!localOnly) return { scope, data, complete: true };
+        if (previous?.scope === scope && previous.complete && !previous.failed) return previous;
+        return { scope, data, complete: previous?.scope === scope && previous.complete, failed: previous?.scope === scope && previous.failed };
+      });
+    });
+    if (!isMobileNativeRuntimeView()) void read(true).catch(() => {});
+    void read(false).catch(() => {
+      if (active) setCatalog(previous => ({ scope, data: previous?.scope === scope ? previous.data : undefined, complete: true, failed: true }));
+    });
+    return () => { active = false; };
+  }, [employeeId, deviceId, scope, attempt, connectionPending]);
+
+  return {
+    data: catalog?.scope === scope ? catalog.data : undefined,
+    connectionPending,
+    loading: catalog?.scope !== scope || !catalog.complete,
+    failed: catalog?.scope === scope && catalog.failed,
+    retry: () => { setCatalog(undefined); setAttempt(count => count + 1); },
+  };
+}
+
+export function ChatModelFields(props: ChatModelPickerProps) {
+  const catalog = useChatModelCatalog(props.employeeId, props.deviceId);
+  return <ChatModelFieldsContent {...props} catalog={catalog} />;
+}
+
+function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, menu = false }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; menu?: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  useEffect(() => {
-    let active = true;
-    void modelProxyAction({ model_action: 'catalog', employee_id: employeeId }, deviceId ?? undefined)
-      .then(({ catalog_result: data }) => {
-        if (active) setCatalog({ scope, data: data?.success ? data : undefined });
-      }, () => { if (active) setCatalog({ scope }); });
-    return () => { active = false; };
-  }, [employeeId, deviceId, scope, attempt]);
-
-  const data = catalog?.scope === scope ? catalog.data : undefined;
+  const [query, setQuery] = useState('');
+  const { data, connectionPending, loading, failed, retry } = catalog;
   const options = (data?.accounts ?? []).flatMap(account => account.models.map(model => ({
     key: modelKey(model.provider, model.id, account.id),
     provider: model.provider as Provider,
     model: model.id,
-    label: `${model.name || model.id} · ${account.name}`,
+    label: model.name || model.id,
+    accountName: account.name,
     accountId: account.id,
     available: account.available && data?.proxyingEnabled === true,
   }))).filter(option => option.provider && !['mock', 'aglit'].includes(option.provider));
   const key = modelKey(value?.chatProvider, value?.chatModel, value?.chatEndpointId);
-  const provider = value?.chatProvider ?? defaults?.chatProvider ?? data?.settings?.provider;
-  const defaultModel = defaults?.chatModel ?? data?.settings?.model;
+  const provider = value?.chatProvider ?? data?.settings?.provider ?? defaults?.chatProvider;
+  const defaultModel = data?.settings?.model ?? defaults?.chatModel;
   const save = async (next: ProviderModelSettings) => {
     setSaving(true);
     setError(undefined);
@@ -61,51 +97,113 @@ export function ChatModelFields({ employeeId, deviceId, value, defaults, disable
     finally { setSaving(false); }
   };
   const selectClass = 'block w-full min-w-0 rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-950 disabled:opacity-60';
+  const selectModel = (nextKey: string) => {
+    const selected = options.find(option => option.key === nextKey);
+    if (selected?.available) {
+      void save({ chatProvider: selected.provider, chatModel: selected.model,
+        chatEndpointId: selected.accountId, useModelProxy: true });
+    } else if (!nextKey) void save({});
+  };
+  const selectEffort = (effort: string) => void save({ ...value, reasoningEffort: normalizeProviderReasoningEffort(effort) ?? undefined });
+  const status = connectionPending ? <p role="status">Connect to this computer to load its account models.</p> :
+    loading ? <p role="status">Loading account models…</p> : failed || !data ?
+    <p role="status">Could not load account models. <button type="button" className="underline" onClick={retry}>Retry</button></p> :
+    !options.length ? <p role="status">No models in the account pool.</p> : null;
+
+  if (menu) {
+    const search = query.trim().toLowerCase();
+    const visibleOptions = options.filter(option => `${option.label} ${option.model} ${option.accountName}`.toLowerCase().includes(search));
+    const secondaryText = 'text-current opacity-60';
+    const rowClass = 'flex min-h-9 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-current/5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50';
+    return <div className="text-sm" aria-busy={saving}>
+      <div className="border-b border-border p-1.5" role="group" aria-label="Model">
+        <button type="button" className={rowClass} aria-pressed={!key} disabled={disabled || saving} onClick={() => selectModel('')}>
+          <span className="min-w-0 flex-1 truncate">{defaultModel || 'Use configured model'}</span>
+          {defaultModel ? <span className={`shrink-0 text-xs ${secondaryText}`}>Configured</span> : null}
+          <Check size={14} aria-hidden="true" className={!key ? 'shrink-0' : 'invisible shrink-0'} />
+        </button>
+        {options.length > 7 ? <label className={`mx-2 my-1 flex items-center gap-2 border-b border-border py-1.5 ${secondaryText}`}>
+          <Search size={14} aria-hidden="true" />
+          <input type="search" aria-label="Search models" placeholder="Search models" value={query}
+            onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
+            className="w-full min-w-0 bg-transparent text-xs text-neutral-950 outline-none placeholder:text-neutral-500 focus-visible:ring-1 focus-visible:ring-ring dark:text-neutral-50 dark:placeholder:text-neutral-400" />
+        </label> : null}
+        <div className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
+          {key && !options.some(option => option.key === key) && !search ? <div className={`${rowClass} ${secondaryText}`}>
+            <span className="min-w-0 flex-1 truncate">{value?.chatModel}</span><Check size={14} aria-hidden="true" />
+          </div> : null}
+          {visibleOptions.map(option => <button type="button" key={option.key} className={rowClass}
+            aria-pressed={key === option.key} disabled={disabled || saving || !option.available} onClick={() => selectModel(option.key)}>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{option.label}</span>
+              <span className={`block truncate text-xs ${secondaryText}`}>{option.accountName}{option.available ? '' : ' · Unavailable'}</span>
+            </span>
+            <Check size={14} aria-hidden="true" className={key === option.key ? 'shrink-0' : 'invisible shrink-0'} />
+          </button>)}
+          {search && !visibleOptions.length ? <p className={`px-2 py-3 text-xs ${secondaryText}`}>No matching models.</p> : null}
+        </div>
+        {status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : null}
+      </div>
+      {provider === 'codex' ? <div className="px-3 py-2" role="group" aria-label="Reasoning effort">
+        <p className={`mb-1 text-xs ${secondaryText}`}>Reasoning effort</p>
+        <div className="flex flex-wrap gap-0.5">
+          {PROVIDER_REASONING_EFFORTS.map(effort => {
+            const selected = effectiveEffort(value, defaults) === effort;
+            return <button type="button" key={effort} aria-pressed={selected} disabled={disabled || saving} onClick={() => selectEffort(effort)}
+              className={`min-h-8 rounded-md px-1.5 text-xs focus-visible:outline focus-visible:outline-2 disabled:opacity-50 ${selected ? 'bg-current/10 font-medium' : `${secondaryText} hover:bg-current/5`}`}>
+              {effortLabel(effort)}
+            </button>;
+          })}
+        </div>
+        {value?.reasoningEffort ? <button type="button" className={`mt-1 text-xs ${secondaryText}`} disabled={disabled || saving} onClick={() => selectEffort('')}>Reset effort</button> : null}
+      </div> : null}
+      {error ? <p role="alert" className="px-3 pb-2 text-xs text-red-600">{error}</p> : null}
+    </div>;
+  }
 
   return <div className="space-y-2 text-neutral-950" aria-busy={saving}>
     <label className="block space-y-1 text-xs font-medium">Model
       <select className={selectClass} value={key} disabled={disabled || saving}
-        onChange={event => {
-          const selected = options.find(option => option.key === event.target.value);
-          if (selected?.available) {
-            void save({ chatProvider: selected.provider, chatModel: selected.model,
-              chatEndpointId: selected.accountId, useModelProxy: true });
-          } else if (!event.target.value) void save({});
-        }}>
-        <option value="">{defaultModel ? `Agent default · ${defaultModel}` : 'Agent default'}</option>
+        onChange={event => selectModel(event.target.value)}>
+        <option value="">{defaultModel ? `${defaultModel} · Default` : 'Use configured model'}</option>
         {key && !options.some(option => option.key === key) ? <option value={key}>{value?.chatModel}</option> : null}
         {options.map(option => <option key={option.key} value={option.key} disabled={!option.available}>
-          {option.label}{option.available ? '' : ' (unavailable on this device)'}
+          {option.label} · {option.accountName}{option.available ? '' : ' (unavailable on this device)'}
         </option>)}
       </select>
     </label>
     {provider === 'codex' ? <label className="block space-y-1 text-xs font-medium">Reasoning effort
       <select className={selectClass} value={value?.reasoningEffort ?? ''} disabled={disabled || saving}
-        onChange={event => void save({ ...value, reasoningEffort: normalizeProviderReasoningEffort(event.target.value) ?? undefined })}>
-        <option value="">{defaults?.reasoningEffort && !value?.chatModel ? `Default · ${defaults.reasoningEffort}` : 'Default'}</option>
+        onChange={event => selectEffort(event.target.value)}>
+        <option value="">{defaults?.reasoningEffort ? `${effortLabel(defaults.reasoningEffort)} (configured)` : 'Use configured effort'}</option>
         {PROVIDER_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{effort}</option>)}
       </select>
     </label> : null}
-    {catalog?.scope !== scope ? <p role="status" className="text-xs text-neutral-500">Loading account models…</p> : !data ?
-      <p role="status" className="text-xs text-neutral-600">Could not load account models. <button type="button" className="underline" onClick={() => { setCatalog(undefined); setAttempt(count => count + 1); }}>Retry</button></p> :
-      !options.length ? <p role="status" className="text-xs text-neutral-500">No models in the account pool.</p> : null}
+    {status ? <div className="text-xs text-neutral-600">{status}</div> : null}
     {error ? <p role="alert" className="text-xs text-red-700">{error}</p> : null}
   </div>;
 }
 
 export function ChatModelPicker(props: ChatModelPickerProps) {
   const [open, setOpen] = useState(false);
-  return <div className="relative min-w-0"
-    onKeyDown={event => { if (open && event.key === 'Escape') { event.stopPropagation(); setOpen(false); } }}>
-    <button type="button" aria-expanded={open} aria-label="Chat model and reasoning effort"
-      className="flex h-9 max-w-full items-center gap-1.5 rounded-md px-2 text-xs font-medium text-current hover:bg-neutral-500/10 focus-visible:outline focus-visible:outline-2"
-      onClick={() => setOpen(value => !value)}>
-      <SlidersHorizontal size={14} aria-hidden="true" />
-      <span className="max-w-36 truncate">{props.value?.chatModel || 'Agent default'}</span>
-      {props.value?.reasoningEffort ? <span>{props.value.reasoningEffort}</span> : null}
+  const catalog = useChatModelCatalog(props.employeeId, props.deviceId);
+  const modelLabel = props.value?.chatModel || catalog.data?.settings?.model || props.defaults?.chatModel;
+  const provider = props.value?.chatProvider ?? catalog.data?.settings?.provider ?? props.defaults?.chatProvider;
+  const effort = provider === 'codex' ? effectiveEffort(props.value, props.defaults) : undefined;
+  const effortText = effort ? effortLabel(effort) : undefined;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => { setOpen(false); trigger.current?.focus({ preventScroll: true }); };
+  return <div className="relative min-w-0">
+    <button ref={trigger} type="button" aria-expanded={open} aria-label="Chat model and reasoning effort"
+      title={modelLabel ? (effortText ? `${modelLabel} · ${effortText}` : modelLabel) : 'Choose model'}
+      className="flex h-10 max-w-36 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-medium text-current hover:bg-neutral-500/10 focus-visible:outline focus-visible:outline-2 aria-expanded:bg-neutral-500/10"
+      onClick={() => setOpen(!open)}>
+      {modelLabel ? <span className="min-w-0 truncate">{modelLabel}</span> : <ChevronDown size={14} aria-hidden="true" />}
+      {modelLabel && effortText ? <span className="shrink-0 opacity-65">{effortText}</span> : null}
     </button>
-    {open ? <div className="absolute bottom-full left-0 z-30 mb-2 max-h-[55dvh] w-[min(20rem,calc(100vw-2rem))] overflow-auto rounded-lg border border-neutral-200 bg-white p-3 shadow-lg">
-      <ChatModelFields {...props} />
-    </div> : null}
+    <AnchoredMenu isOpen={open} onClose={close} anchorRef={trigger} side="top" align="start"
+      mobilePresentation="popover" widthClassName="w-[min(18rem,calc(100vw-3rem))]" bodyClassName="p-0">
+      <ChatModelFieldsContent {...props} catalog={catalog} menu />
+    </AnchoredMenu>
   </div>;
 }

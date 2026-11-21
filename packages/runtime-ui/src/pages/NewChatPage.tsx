@@ -5215,9 +5215,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       onOpenChange={setProjectPickerOpen}
                     />
                     <NewChatComposer
-                      modelPicker={draftModelEmployeeId ? <ChatModelPicker key={draftModelScope}
+                      modelPicker={routeView === 'new-chat' && draftModelEmployeeId ? <ChatModelPicker key={draftModelScope}
                         employeeId={draftModelEmployeeId} deviceId={effectiveRemoteDeviceId}
-                        value={draftModelSelection} disabled={launchingText || launchingVoice}
+                        value={draftModelSelection} defaults={draftModelEmployeeId === sessionLaunchEmployeeId ? currentVoiceSettings : undefined} disabled={launchingText || launchingVoice}
                         onChange={async selection => setDraftModel({ scope: draftModelScope, selection })} /> : undefined}
                       employeeId={sessionLaunchEmployeeId || employeeId}
                       agentDisplayName={agentDisplayName}

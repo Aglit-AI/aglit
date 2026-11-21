@@ -1,3 +1,7 @@
+export type CodexTurnModelOptions = {
+  model?: string;
+  effort?: import('./codex-config.cjs').CodexReasoningEffort;
+};
 export type CodexRequest = (
   method: string,
   params: Record<string, unknown>,
@@ -21,7 +25,7 @@ export class CodexAdapter {
     input: unknown[];
     clientUserMessageId?: string;
     additionalContext?: Record<string, unknown>;
-  }, onLateResult?: (value: any) => void): Promise<any>;
+  } & CodexTurnModelOptions, onLateResult?: (value: any) => void): Promise<any>;
   listSkills(options?: { cwds?: string[]; forceReload?: boolean; perCwdExtraUserRoots?: { cwd:string;extraUserRoots:string[] }[] }): Promise<any>;
   setSkillEnabled(path: string, enabled: boolean): Promise<any>;
   listThreads(options?: Record<string, unknown>): Promise<any>;

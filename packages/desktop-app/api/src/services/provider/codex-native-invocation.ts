@@ -9,6 +9,7 @@ import type { CodexRuntimeTools } from './codex-runtime-tools';
 import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-native-ambient-context';
 import { createNativeCodexAccount, type NativeCodexTokens } from './codex-model-account';
 import { CodexAdapter, codexTextInput, resolveCodexUserInput, submitCodexFollowUp } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import type { CodexTurnModelOptions } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { CODEX_LIFECYCLE_HOOK_FILENAME, drainCodexLifecycleHooks, writeCodexConnectorDecision, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
@@ -84,6 +85,7 @@ export interface NativeUserMailbox {
 }
 export interface CodexNativeInput {
   ambientContext?: CodexAmbientContext;
+  turnModel?: CodexTurnModelOptions;
   coldDeveloperInstructions?: string;
   prompt: string;
   clientUserMessageId?: string;
@@ -705,6 +707,7 @@ export class CodexNativeConversation {
           threadId: this.threadId!,
           input,
           clientUserMessageId: this.options.input.clientUserMessageId,
+          ...this.options.input.turnModel,
           ...codexAmbientTurnContext(this.options.input.ambientContext),
         });
         this.turnId = started.turn.id;
@@ -967,6 +970,7 @@ export class CodexNativeConversation {
             threadId: this.threadId!,
             turnId: activeTurnId,
             clientUserMessageId: key,
+            ...this.options.input.turnModel,
             ...codexAmbientTurnContext(this.options.input.ambientContext),
             input: [codexTextInput(entry.message)],
           };
