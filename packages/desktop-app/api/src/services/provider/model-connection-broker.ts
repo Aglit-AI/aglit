@@ -39,7 +39,7 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
   const preferred = candidates.find(value => value.id === requested || value.connection_ids?.includes(requested ?? ''));
   const selection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
   const selected = candidates.find(value => value.id === selection.connection_id);
-  if (requested && !selected) throw Error('Selected model account is unavailable for this provider');
+  if (requested && !selected) throw Error(endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider');
   if (!selected) throw Error('Connect a '+provider+' account to use its models');
   return selected;
 }
