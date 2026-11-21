@@ -85,7 +85,7 @@ secret files do not establish whole-database end-to-end encryption; verify and
 document which data is encrypted before reaching storage and which metadata the
 API must read before claiming the security acceptance complete.
 
-The Public API Staging recipe uses `--shared-open-orange`. The engine runs on one
+The Public API Staging pipeline deploys to the configured targets. A single client keeps its configured engine. Multiple clients require shared OpenOrange. Use `--shared-open-orange` to require that engine on a single client after migration. The engine runs on one
 original storage device; each API device runs `orange serve` against that same
 engine over private HTTPS. No cloud service or shared filesystem is required.
 The engine's persistent disk and backups remain on its original device. Losing
