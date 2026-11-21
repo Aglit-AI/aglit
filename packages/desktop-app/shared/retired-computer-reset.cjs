@@ -5,6 +5,8 @@ const os = require('node:os');
 const { createHash, randomUUID } = require('node:crypto');
 const { drivePaths } = require('../api/src/services/devices/folder-sync-storage.cjs');
 
+const {nativeIdentityRecord, rotateRetiredComputerIdentity} = require('./native-computer-identity.cjs');
+
 const markerName = 'confirmed-team-reset.json';
 function identity(file) {
   const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
@@ -56,10 +58,12 @@ function inspect(profile, environment, ownerId, protectedPaths) {
   return dirs.map(identity);
 }
 
-function prepare(root, profile, environment, ownerId, protectedPaths, expected) {
+function prepare(root, profile, environment, ownerId, protectedPaths, expected, origin, deviceId) {
   const ids = inspect(profile, environment, ownerId, protectedPaths);
   if (JSON.stringify(ids) !== JSON.stringify(expected)) throw Error('The Drive or profile changed during reset');
-  const marker = { version: 1, environment, id: randomUUID(), ids, pid: process.pid };
+  const device = nativeIdentityRecord(profile, origin).read();
+  if (device.deviceId !== deviceId) throw Error('Original native device identity changed');
+  const marker = { version: 2, origin: device.origin, deviceId, environment, id: randomUUID(), ids, pid: process.pid };
   const target = path.join(root, markerName);
   const temp = target + '.' + marker.id;
   fs.writeFileSync(temp, JSON.stringify(marker), { flag:'wx', mode:0o600 });
@@ -73,11 +77,16 @@ function finish(root, profile, environment) {
   if (!stat.isFile() || fs.realpathSync(marker) !== marker || stat.size > 2048 ||
       process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077))) throw Error('Private local reset confirmation required');
   const receipt = JSON.parse(fs.readFileSync(marker, 'utf8'));
-  if (receipt.version !== 1 || receipt.environment !== environment || !/^[a-f0-9-]{36}$/.test(receipt.id) ||
+  if (![1, 2].includes(receipt.version) || receipt.environment !== environment || !/^[a-f0-9-]{36}$/.test(receipt.id) ||
       !Array.isArray(receipt.ids) || receipt.ids.length !== 3 || !Number.isSafeInteger(receipt.pid) || receipt.pid <= 0)
     throw Error('Invalid local reset confirmation');
   try { process.kill(receipt.pid,0); throw Error('Quit the previous Computer Use process before resetting'); }
   catch (error) { if (error.code !== 'ESRCH') throw error; }
+  if (receipt.version === 2) {
+    const current = nativeIdentityRecord(profile, receipt.origin).read().deviceId;
+    if (current !== receipt.deviceId && current !== receipt.id)
+      throw Error('Original native device identity changed before reset');
+  }
   const dirs = resetRoots(profile, environment);
   for (const [index,dir] of dirs.entries()) {
     const previous = receipt.ids[index], pending = dir + '.erasing-' + receipt.id;
@@ -93,6 +102,7 @@ function finish(root, profile, environment) {
     }
   }
   fs.mkdirSync(profile,{recursive:true,mode:0o700});
+  if (receipt.version === 2) rotateRetiredComputerIdentity(profile, receipt.origin, receipt.deviceId, receipt.id);
   fs.unlinkSync(marker);
 }
 module.exports = { inspect, prepare, finish, resetRoots };
