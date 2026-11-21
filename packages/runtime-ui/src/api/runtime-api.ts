@@ -11,6 +11,12 @@ import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
+import {
+  chatReadGeneration,
+  invalidateChatReadsForWrite,
+  readCachedChat,
+  rememberChatRead,
+} from './chatReadCache';
 import { extractRemoteDeviceRouteParams, isLocalDesktopRoute } from '../config/remote-route-paths';
 import { commitNativeRemoteBootstrap, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { decodeVerifiedEstablishedBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
@@ -2087,6 +2093,7 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
+  invalidateChatReadsForWrite(method, path);
   const nativeScope = nativeWorkspaceRequestScope(options?.signal);
   if (nativeScope) {
     const response = await nativeWorkspaceResponse(nativeScope.peer.deviceId, method, path, body, { signal: nativeScope.signal });
@@ -3603,6 +3610,8 @@ export class RuntimeAPI {
       silentReconnect?: boolean;
       timeoutMs?: number;
       signal?: AbortSignal;
+      /** Skip the short-lived read cache, e.g. to confirm a just-sent message. */
+      fresh?: boolean;
     }
   ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
@@ -3721,14 +3730,28 @@ export class RuntimeAPI {
       }
       return request();
     }
+    const cacheAccount = getRemoteUserEmail()?.trim().toLowerCase() ?? null;
+    const cacheKey = `${this.context}:${scopedPath}`;
+    if (!readPolicy?.fresh) {
+      const cached = readCachedChat<GetChatResponse>(cacheAccount, cacheKey);
+      if (cached) return cached;
+    }
+    const generation = chatReadGeneration(cacheAccount, targetSessionId);
+    const remember = (result: GetChatResponse): GetChatResponse => {
+      if (result && result.success !== false) {
+        rememberChatRead(cacheAccount, cacheKey, targetSessionId, result, generation);
+      }
+      return result;
+    };
     // A caller-owned cancellation must not abort a different coalesced reader
     // or let a still-running transfer survive that caller's cancellation.
-    if (readPolicy?.signal) return request();
+    // A fresh read must not join one that started before the change it confirms.
+    if (readPolicy?.signal || readPolicy?.fresh) return request().then(remember);
     // A bounded reader cannot join an older request with an unlimited lifetime.
     return coalesceChatRead(
       `${this.context}:${scopedPath}:${timeoutMs}`,
       request
-    );
+    ).then(remember);
   }
 
   /**

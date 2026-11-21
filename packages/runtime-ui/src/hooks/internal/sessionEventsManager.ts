@@ -16,6 +16,7 @@ import {
 } from '../../utils/symmetricCrypto';
 import { AsyncSubscriptionClaims } from './asyncSubscriptionClaims';
 import { scheduleSessionNotification } from './sessionNotificationThrottle';
+import { invalidateChatReads } from '../../api/chatReadCache';
 import {
   hasConnectionStateChanged,
   snapshotConnectionStateListeners,
@@ -1035,6 +1036,8 @@ class SessionEventsManager {
    * Handle an event from a session
    */
   private handleEvent(sessionId: string, event: SessionEvent): void {
+    // Any live event means a cached read of this chat is stale.
+    invalidateChatReads(sessionId);
     const store = this.sessions.get(sessionId);
     if (!store) {
       if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {

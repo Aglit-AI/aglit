@@ -948,7 +948,8 @@ export const useChatInputStream = (
                   resolvedSessionId,
                   normalizedInvocationEmployeeId,
                   { includeMessages: true, includeToolExecutions: false, messageLimit: 256 },
-                  invocationDeviceId
+                  invocationDeviceId,
+                  { fresh: true }
                 );
                 const conversation = resolveRuntimeChatConversation(receipt);
                 const receiptDeviceId = conversation

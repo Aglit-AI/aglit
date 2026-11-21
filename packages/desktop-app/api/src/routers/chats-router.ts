@@ -112,6 +112,7 @@ import {
 } from './remote-access-sse';
 import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
 import { createSessionEventsSseLifecycle } from './session-events-sse-lifecycle';
+import { admitChatRead, ChatReadBusyError } from '../services/chat/chat-read-admission';
 
 type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
 type DesktopStartInteractiveResult = Awaited<
@@ -1399,9 +1400,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const messageCursor = typeof req.query.messageCursor === 'string' ? req.query.messageCursor : undefined;
       const initialCompactHistory = compactHistory && !messageCursor &&
         messageOffset === 0 && toolExecutionOffset === 0;
-      let conversation = await chatHistoryService.getConversationById(
-        sessionId,
-        explicitEmployeeId,
+      const historyReadOptions =
         {
           allowOwnedEmptySession: Boolean(selectedNative) || nativeScope?.canReadSession(
             sessionId, explicitEmployeeId ?? nativeScope.employeeId
@@ -1414,9 +1413,25 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           messageOffset,
           toolExecutionLimit: parsePositiveIntQuery('toolExecutionLimit') ?? 100,
           toolExecutionOffset,
-        },
-        `${sessionId.slice(0, 8)}-${startedAtMs}`
-      );
+        };
+      // Identical concurrent loads share one read within the device-wide budget.
+      const admittedRead = await admitChatRead(
+        JSON.stringify([sessionId, explicitEmployeeId ?? null, historyReadOptions]),
+        () => chatHistoryService.getConversationById(
+          sessionId,
+          explicitEmployeeId,
+          historyReadOptions,
+          `${sessionId.slice(0, 8)}-${startedAtMs}`
+        )
+      ).catch((error: unknown) => {
+        if (error instanceof ChatReadBusyError) return error;
+        throw error;
+      });
+      if (admittedRead instanceof ChatReadBusyError) {
+        res.setHeader('Retry-After', '1');
+        return res.status(503).json({ success: false, error: admittedRead.message });
+      }
+      let conversation = admittedRead;
 
       if (!conversation) {
         return res.status(404).json({

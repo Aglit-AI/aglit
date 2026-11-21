@@ -13,6 +13,7 @@ import {
   getRemoteUserEmail,
 } from '../config/api';
 import { buildRemoteDeviceAuthQuery } from './remoteWorkspaceAuthParams';
+import { deviceCooldownRemaining, noteDeviceResponse } from './deviceReachability';
 
 export type RemoteSurfaceAuthPayload = {
   authenticated?: boolean;
@@ -132,6 +133,11 @@ const requestRemoteSurfaceAuthEndpoint = async (
       (window as any).__AGLIT_NATIVE_REVERIFICATION_DEVICE__ === options.deviceId) {
     options = { ...options, pairDevice: true, includeRemoteSessionToken: false };
   }
+  // The tunnel to this device just failed; answer locally instead of re-probing.
+  if (deviceCooldownRemaining(options.deviceId)) {
+    return { ok: false, status: 502, payload: { authenticated: false, reason: 'tunnel_unreachable',
+      error: 'tunnel_unreachable' } as RemoteSurfaceAuthPayload };
+  }
   const includeRemoteSessionToken =
     options.includeRemoteSessionToken ?? endpoint !== RuntimeApiEndpoint.AUTHENTICATE;
   const establishedSessionRead =
@@ -164,6 +170,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
       signal: authSignal.signal,
     })) as RemoteSurfaceAuthPayload | null | undefined;
 
+    noteDeviceResponse(options.deviceId, 200);
     return {
       ok: true,
       status: 200,
@@ -177,6 +184,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
     if (status <= 0) {
       throw error;
     }
+    noteDeviceResponse(options.deviceId, status);
     const body = (error as { body?: unknown }).body;
     const payload = body && typeof body === 'object' && !Array.isArray(body)
       ? (body as RemoteSurfaceAuthPayload)

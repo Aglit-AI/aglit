@@ -384,7 +384,8 @@ export const useChatInputQueue = (runtime: any) => {
             activeSessionId,
             activeEmployeeId,
             { includeMessages: true, includeToolExecutions: false, messageLimit: 256 },
-            actionDeviceId
+            actionDeviceId,
+            { fresh: true }
           );
           const conversation = resolveRuntimeChatConversation(receipt);
           if (

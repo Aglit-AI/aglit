@@ -10,7 +10,20 @@ import { deleteRecentChatSnapshot, readRecentChatSnapshot } from './recentChatSn
 export type AuthorizedChatHistorySnapshot = {
   conversation: SessionConversation;
   freshHistory: boolean;
+  /** The device could not be reached; this is the last snapshot this account was authorized to read. */
+  offline?: boolean;
 };
+
+/** A failure that says nothing about authorization: the device or relay was briefly unavailable. */
+export function isTransientChatReadFailure(error: unknown): boolean {
+  const failure = error as { status?: number; name?: string; message?: string } | null;
+  if (!failure) return false;
+  const networkFailure = failure.name === 'NetworkError' ||
+    (failure.name === 'TypeError' && /^(?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? ''));
+  return failure.status == null
+    ? failure.name === 'TimeoutError' || networkFailure
+    : [500, 502, 503, 504].includes(failure.status);
+}
 
 export function readChatForwardingTarget(
   conversation: SessionConversation,
@@ -48,6 +61,7 @@ export async function readChatRouteSession(
     history?.account && scope.employeeId
       ? { account: history.account, deviceId: scope.deviceId, employeeId: scope.employeeId, sessionId }
       : null;
+  let offlineFallback: SessionConversation | null = null;
   try {
     let cached = history?.cachedConversation ?? null;
     if (!cached && identity && !history?.skipPersistedSnapshot) {
@@ -71,6 +85,7 @@ export async function readChatRouteSession(
       cached.sessionContext?.__aglitPlaceholderSnapshot
     )
       cached = null;
+    offlineFallback = cached;
     let includeHistory = Boolean(history && !cached);
     // Native guest reads share the bridge's bounded 30s request budget. The dock
     // disables transient retries, so an 8s deadline discarded healthy late history.
@@ -90,13 +105,8 @@ export async function readChatRouteSession(
       try {
         return await read(employeeId);
       } catch (error) {
-        const failure = error as { status?: number; name?: string; message?: string };
-        const networkFailure = failure.name === 'NetworkError' ||
-          (failure.name === 'TypeError' && /^(?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? ''));
-        const timedOut = failure.name === 'TimeoutError';
-        const transient = failure.status == null
-          ? timedOut || networkFailure
-          : [500, 502, 503, 504].includes(failure.status);
+        const timedOut = (error as { name?: string }).name === 'TimeoutError';
+        const transient = isTransientChatReadFailure(error);
         if (retried || history?.retryTransient === false || !transient) throw error;
         retried = true;
         await new Promise(resolve => setTimeout(resolve, 250));
@@ -180,6 +190,12 @@ export async function readChatRouteSession(
       if (identity) void deleteRecentChatSnapshot(identity);
     }
     if ((error as { status?: number }).status === 404) return false;
+    // Only an unreachable device keeps the last authorized snapshot on screen.
+    // Any denial was handled above and still fails; nothing new is trusted here.
+    if (history && offlineFallback && !shouldRevokeChatRead(error) && isTransientChatReadFailure(error)) {
+      history.onAuthorized({ conversation: offlineFallback, freshHistory: false, offline: true });
+      return true;
+    }
     throw error;
   }
 }
