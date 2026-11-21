@@ -129,7 +129,7 @@ diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
          const isWin = process.platform === "win32";
 +        // Do not overwrite an executed Windows image with the final installer.
 +        // Keep this job-local intermediate separate from emitted release artifacts.
-+        const extractorPath = isWin ? path.join(this.outDir, `${path.basename(installerPath, ".exe")}.__uninstaller-builder.exe`) : installerPath;
++        const extractorPath = isWin ? path.join(this.outDir, `${path.basename(installerPath, ".exe")}.ub.exe`) : installerPath;
 +        const extractorCommands = isWin ? { ...commands, OutFile: `"${extractorPath}"` } : commands;
          defines.BUILD_UNINSTALLER = null;
          defines.UNINSTALLER_OUT_FILE = isWin ? uninstallerPath : path.win32.join("Z:", uninstallerPath);
