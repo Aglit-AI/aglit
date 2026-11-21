@@ -113,6 +113,7 @@ const validateExecutionEnvelope = (
     });
   }
   delete actionArgs.x_aglit_ai_tool_approval_image;
+  delete actionArgs.x_aglit_ai_approval_resource;
 
   const requestedChatTitle = actionArgs.x_aglit_ai_set_chat_title;
   if (

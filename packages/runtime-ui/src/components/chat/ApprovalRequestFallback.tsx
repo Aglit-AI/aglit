@@ -86,12 +86,14 @@ export const hasApprovalRequestFallback = (
 export function ApprovalRequestFallback({
   args,
   reason,
+  showApprovalQuestion = true,
   previewUnavailable = false,
   nativeComputer = false,
   actionLabel,
 }: {
   args: Record<string, unknown>;
   reason?: string | null;
+  showApprovalQuestion?: boolean;
   previewUnavailable?: boolean;
   nativeComputer?: boolean;
   actionLabel?: string | null;
@@ -106,7 +108,7 @@ export function ApprovalRequestFallback({
     : args;
   const argumentRows = buildSafeApprovalRequestRows(safeArgs).slice(0, 10);
   const requestTitle = nativeComputer && typeof args.title === 'string' ? args.title.trim() : '';
-  const approvalRequest = nativeComputer && typeof args.x_aglit_ai_approval_request === 'string'
+  const approvalRequest = showApprovalQuestion && nativeComputer && typeof args.x_aglit_ai_approval_request === 'string'
     ? args.x_aglit_ai_approval_request.trim().slice(0, 1_000)
     : '';
   const nativeRows = argumentRows.filter(row => row.label !== 'Action');

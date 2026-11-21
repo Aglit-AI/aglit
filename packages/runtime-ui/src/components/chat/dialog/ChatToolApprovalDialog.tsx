@@ -41,6 +41,8 @@ type ChatToolApprovalDialogProps = {
   approvalRequestText: string | null;
   approvalPreview: ToolApprovalPreview | null;
   sessionId: string | null;
+  employeeId?: string | null;
+  deviceId?: string | null;
   isApproving: boolean;
   isRejecting: boolean;
   trackChatInteraction: TrackChatInteraction;
@@ -59,6 +61,8 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
   approvalRequestText,
   approvalPreview,
   sessionId,
+  employeeId,
+  deviceId,
   isApproving,
   isRejecting,
   trackChatInteraction,
@@ -111,6 +115,8 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
       approvalContext={[ticketId || taskId, taskTitle].filter(Boolean).join(' · ')}
       execution={approvalExecution}
       pendingApproval={pendingApproval}
+      employeeId={employeeId ?? undefined}
+      deviceId={deviceId ?? undefined}
       onClose={handleClose}
       approvalRequest={approvalRequestText}
       streamPreview={

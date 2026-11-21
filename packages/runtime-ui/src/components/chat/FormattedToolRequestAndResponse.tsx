@@ -18,7 +18,7 @@ import {
 
 import { isTerminalStream, useLiveStreamStore } from '../../stores/liveStreamStore';
 import { useToolPresentationStore } from '../../stores/toolPresentationStore';
-import { ApprovalRequestFallback } from './ApprovalRequestFallback';
+import { ApprovalRequestFallback, buildSafeApprovalRequestRows } from './ApprovalRequestFallback';
 import { resolveDesktopPlatformIconDataUri } from './shared/DesktopPlatformIcon';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolIcon } from './shared/ToolIcon';
@@ -1011,6 +1011,36 @@ function FormattedToolRequestAndResponseComponent({
       standardVisualAction === 'execute') {
     return renderBrowserExecuteJavascript();
   }
+  if (['p1_browser_use', 'p1_computer_use', 'p1_codex_computer'].includes(typedToolId) &&
+      standardVisualAction === 'capture') {
+    if (!showResponse) return fallbackRequest;
+    const captureOutput = extractTypedOutput<{
+      imageAssetUri?: string;
+      screenshotPath?: string;
+    }>(result, previewMeta);
+    const captureSrc = !execution.isError && resolveSessionAssetSrc([
+      toTrimmedString(captureOutput?.imageAssetUri),
+      toTrimmedString(previewMeta?.imageAssetUri),
+      toTrimmedString(resultEnvelopeMeta?.imageAssetUri),
+      toTrimmedString(captureOutput?.screenshotPath),
+      toTrimmedString(previewMeta?.screenshotPath),
+      toTrimmedString(resultEnvelopeMeta?.screenshotPath),
+    ]);
+    if (!captureSrc) {
+      return renderFallbackSummary(
+        fallbackTitle,
+        execution.isError,
+        execution.isError
+          ? resolveToolResponsePreviewSummary(result, previewMeta?.result)
+          : resolveToolResponseFallbackSummary(result, previewMeta?.result, execution.metadata?.isExecuting === true)
+      );
+    }
+    return (
+      <ExpandableSecureImage src={captureSrc} alt={fallbackTitle} dialogTitle={fallbackTitle}
+        containerClassName="w-full"
+        className={`h-auto w-full bg-neutral-100 object-contain ${timelinePreview ? TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS : ''}`} />
+    );
+  }
   if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
     const structuredBrowserAction = typedToolId === 'p1_browser_use' &&
       ['click', 'move', 'drag', 'scroll', 'type'].includes(standardVisualAction);
@@ -1412,6 +1442,35 @@ function FormattedToolRequestAndResponseComponent({
     // System - Chat (unified: send_message, send_messages, view, publish, unpublish)
     case 'p1_chat': {
       const chatAction = (args as { action?: string }).action;
+      if (chatAction === 'send_message' && !showResponse) {
+        const { action: _action, message, ...details } = argsRecord;
+        if (typeof message !== 'string' || !message.trim()) return fallbackRequest;
+        const rows = buildSafeApprovalRequestRows(details).slice(0, 10);
+
+        return (
+          <div className="min-w-0 space-y-2 text-[10px] leading-[14px]">
+            <div className="rounded-md border border-border/70 bg-muted/20 px-2.5 py-2">
+              <p className="mb-1 font-medium text-muted-foreground">Message</p>
+              <p className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words text-foreground" dir="auto">{message}</p>
+            </div>
+            {rows.length > 0 && (
+              <details className="min-w-0">
+                <summary className="cursor-pointer rounded px-1 py-1.5 font-medium text-muted-foreground hover:text-foreground">
+                  Delivery details
+                </summary>
+                <dl className="space-y-1 px-1 pb-1">
+                  {rows.map(({ label, value }, index) => (
+                    <div key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
+                      <dt className="break-words text-muted-foreground">{label}</dt>
+                      <dd className="break-words text-right text-foreground">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )}
+          </div>
+        );
+      }
       if (['get', 'list', 'search', 'view'].includes(chatAction ?? '')) {
         if (showResponse) {
           return (

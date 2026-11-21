@@ -3181,6 +3181,25 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     );
   }, [effectiveMobileWebChatTarget, isMobileWebViewRenderReady, mobileWebViewReadySessionId]);
 
+  useEffect(() => {
+    const target = effectiveMobileWebChatTarget;
+    if (!target?.approvalResourceId || !target.sessionId || !target.deviceId ||
+        !isMobileWebViewRenderReady || mobileWebViewReadySessionId !== target.sessionId ||
+        target.deviceId !== mobileWebChatDeviceId || !chatWebViewRef.current) return;
+    const intent = {
+      id: target.approvalResourceId,
+      sessionId: target.sessionId,
+      deviceId: target.deviceId,
+      employeeId: parseCompositeEmployeeId(target.employeeId).employeeId,
+      revision: externalLaunchRevision,
+    };
+    injectSafeMobileJavaScript(chatWebViewRef.current, 'notification-approval-resource', `
+      window.__AGLIT_MOBILE_APPROVAL_RESOURCE__ = ${JSON.stringify(intent)};
+      window.dispatchEvent(new Event('aglitMobileApprovalResource'));
+      true;
+    `);
+  }, [effectiveMobileWebChatTarget, isMobileWebViewRenderReady, mobileWebViewReadySessionId, mobileWebChatDeviceId, externalLaunchRevision]);
+
   const handleReturnToSignIn = useCallback(() => {
     if (accountSwitchInFlightRef.current) return;
     accountSwitchInFlightRef.current = true;

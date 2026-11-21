@@ -12,6 +12,7 @@ export type NotificationChatTarget = ChatSessionTarget & {
   mode: ChatModeParam | null;
   audit: boolean;
   loginToken: string | null;
+  approvalResourceId?: string;
 };
 
 type OpenPipelineAction = { kind: 'open_pipeline'; target: PipelineNavigationTarget & { deviceId: string; employeeId: string } };
@@ -144,6 +145,13 @@ export function readMobileNotificationAction(
   const type = readNonEmptyString(data, 'type');
   const text = typeof userText === 'string' ? userText.trim() : '';
   const scope = readChatSessionTarget(data);
+
+  if (actionIdentifier === 'open_approval_resource') {
+    const approvalResourceId = readNonEmptyString(data, 'id');
+    if (type !== 'tool_approval_required' || !scope || !approvalResourceId ||
+        (data.hasApprovalResource !== true && data.hasApprovalResource !== 'true')) return null;
+    return { kind: 'open', target: { ...scope, mode: 'chat', audit: false, loginToken: null, approvalResourceId }, followUp: null };
+  }
 
   if (actionIdentifier === 'approve' || actionIdentifier === 'reject') {
     const toolExecutionId = readNonEmptyString(data, 'id');

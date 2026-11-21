@@ -170,6 +170,7 @@ export type ActiveChatTarget = {
   audit?: boolean;
   loginToken?: string | null;
   initialSessionSnapshot?: SessionConversation | null;
+  approvalResourceId?: string;
   pendingLaunchMessage?: string | null;
   pendingSessionReply?: {
     id: string;
