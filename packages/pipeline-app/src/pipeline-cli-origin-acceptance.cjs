@@ -8,7 +8,8 @@ function isPairedDesktopRun(run) {
  if (run?.packagePath !== 'packages/cli') return false;
  if (Object.values(run.config?.sources || {}).includes('packages/desktop-app')) return true;
  // Current definitions record working directories on the compiled command graph.
- return Array.isArray(run.nodes) && ['mac', 'windows'].every(branch => run.nodes.some(node =>
+ // Each platform is its own pipeline, so one platform's Desktop build pairs its CLI.
+ return Array.isArray(run.nodes) && ['mac', 'windows'].some(branch => run.nodes.some(node =>
    node.branch === branch && node.command === 'build' && node.packageSource === 'packages/desktop-app'));
 }
 function project({run,pipeline,repository,node,attempt,request,verified,binding,readResult}){
