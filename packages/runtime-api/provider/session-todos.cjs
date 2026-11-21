@@ -330,7 +330,7 @@ class SessionTodoService {
         return this.mutateTodoList(employeeId, sessionId, async (todoList, save) => {
             const now = new Date().toISOString();
             const item = todoList.items.find(item => item.id === itemId);
-            if (!item)
+            if (!item || item.status === 'completed' || item.status === 'cancelled')
                 return null;
             item.status = 'cancelled';
             item.updatedAt = now;
