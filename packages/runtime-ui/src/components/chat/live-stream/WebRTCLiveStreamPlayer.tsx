@@ -2235,7 +2235,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 alt={`${streamType} live stream last rendered frame`}
                 data-aglit-remote-stream-last-decoded-frame="true"
                 className={`pointer-events-none absolute inset-0 h-full w-full select-none bg-black ${
-                  streamType === 'desktop' ? 'object-contain' : 'object-cover'
+                  isPreview || streamType === 'desktop' ? 'object-contain' : 'object-cover'
                 } ${streamSurfaceRadiusClass}`}
                 draggable={false}
               />
@@ -2247,7 +2247,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 data-aglit-remote-stream-fallback-media={mobileClient ? undefined : 'true'}
                 data-aglit-mobile-remote-stream-fallback-media={mobileClient ? 'true' : undefined}
                 className={`pointer-events-none absolute inset-0 h-full w-full select-none bg-black ${
-                  streamType === 'desktop' ? 'object-contain' : 'object-cover'
+                  isPreview || streamType === 'desktop' ? 'object-contain' : 'object-cover'
                 } ${streamSurfaceRadiusClass}`}
                 draggable={false}
               />
@@ -2263,7 +2263,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               data-aglit-remote-stream-media={mobileClient ? undefined : 'true'}
               data-aglit-mobile-remote-stream-media={mobileClient ? 'true' : undefined}
               className={`pointer-events-none relative z-10 select-none bg-black ${streamSurfaceRadiusClass} ${
-                useStableDesktopMediaSurface
+                isPreview || useStableDesktopMediaSurface
                   ? 'h-full w-full object-contain'
                   : shouldUseTinyLandscapeStreamLayout
                     ? streamType === 'desktop'
