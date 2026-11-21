@@ -2,6 +2,7 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 
 import type { SessionConversation, SessionTodoItem } from '@aglit-ai/types';
 import { p1_todoTools } from '../../../generated/tool-client';
+import { publishSessionTodoProgress } from '../../../stores/sessionTodoProgressStore';
 import { deriveQueuedTodoPendingCount, isTodoPendingLikeStatus } from './todoPendingCount';
 
 const QUEUED_TODO_REFRESH_CACHE_MS = 1500;
@@ -107,6 +108,7 @@ export const useChatTodo = ({
             : computeRemainingCount(items);
         setQueuedMessages(items);
         setQueuedPendingCount(pendingCount);
+        publishSessionTodoProgress(effectiveEmployeeId, activeSessionId, items);
       };
 
       const refreshKey = `${effectiveEmployeeId}:${activeSessionId}`;
