@@ -112,8 +112,7 @@ export class ModelConnectionService {
     const requested = connectionId ?? state.preferred_connection_id;
     const local = await this.local(requested?.startsWith('local:') ? requested : undefined);
     const pool = local.find(value => value.id === requested && value.acquireNativeVoice);
-    if (pool) {
-      if (!pool.available || pool.native_voice !== true) throw unavailable();
+    if (pool?.available && pool.native_voice === true) {
       const account = await pool.acquireNativeVoice!();
       const assertCurrent = async () => {
         await this.deps.assertOwner();
@@ -130,7 +129,8 @@ export class ModelConnectionService {
       connectionId = account.routing_connection_id;
     }
     const nativeOnly = connectionId && local.find(value => value.id === connectionId && value.readNativeVoice && nativeVoiceAccountAvailable(value));
-    const selected = nativeOnly ? { status: 'selected', connection_id: nativeOnly.id } : selectModelConnection(local, connectionId ?? state.preferred_connection_id);
+    const voiceCandidates = requested?.startsWith('local:team-pool:') ? local.filter(nativeVoiceAccountAvailable) : local;
+    const selected = nativeOnly ? { status: 'selected', connection_id: nativeOnly.id } : selectModelConnection(voiceCandidates, connectionId ?? state.preferred_connection_id);
     if (selected.status !== 'selected') throw unavailable();
     connectionId = selected.connection_id!;
     const accountId = connectionId;
@@ -205,8 +205,11 @@ export class ModelConnectionService {
   private async local(connectionId?: string, codexModel?: string) {
     await this.deps.assertOwner();
     const teamOnly = connectionId?.startsWith('local:team-pool:');
-    const values = teamOnly ? [] : await this.readLocalAccounts(connectionId ? [connectionId] : undefined, codexModel);
-    const teamPool = !connectionId || teamOnly ? await this.deps.teamPool?.(connectionId) : undefined;
+    const readLocal = this.readLocalAccounts(connectionId && !teamOnly ? [connectionId] : undefined, codexModel);
+    const [values, teamPool] = await Promise.all([
+      !connectionId || teamOnly ? readLocal.catch(async () => { await this.deps.assertOwner(); return []; }) : readLocal,
+      !connectionId || teamOnly ? this.deps.teamPool?.(connectionId) : undefined,
+    ]);
     await this.deps.assertOwner();
     return teamPool ? [...values, teamPool] : values;
   }
@@ -407,6 +410,7 @@ export class ModelConnectionService {
     const state = await this.state();
     const preferred = state.preferred_connection_id;
     const chosen = body.connection_id ?? (serving && (!preferred?.startsWith('local:') || preferred.startsWith('local:team-pool:')) ? null : preferred);
+    if (serving && chosen?.startsWith('local:team-pool:')) throw unavailable();
     if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
     const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined)
       : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined);

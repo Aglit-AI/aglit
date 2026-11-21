@@ -58,7 +58,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
       await assertOwner();
       await system.updateSettings({ providerSettings: { ...settings.providerSettings, chatEndpointId: poolId, useModelProxy: true } });
     }
-  });
+  }).catch(async () => { await assertOwner(); });
   const local = async (connectionIds?: readonly string[], codexModel?: string) => {
     await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
     const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
@@ -100,8 +100,8 @@ export async function userModelConnections(storage: FileStorageManager, expected
     teamPool: async connectionId => {
       try { return await createTeamPoolConnection({ storage, owner, assertOwner, local, connectionId, readOwnerToken: async () => (await identity()).token,
         acquireNativeVoice: id => service.acquireNativeVoiceAccount(id) }); }
-      catch (error) {
-        if (connectionId) throw error;
+      catch {
+        await assertOwner();
         return undefined;
       }
     },
