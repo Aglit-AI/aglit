@@ -2361,8 +2361,19 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   color: rgba(191, 219, 254, 0.96);
 }
 
-.aglit-new-chat-primary-loading-card:not(.is-error) .aglit-new-chat-primary-loading-icon svg {
-  animation: aglit-new-chat-stream-pending-spin 900ms linear infinite;
+/* Rotate the HTML wrapper (compositor-animated) rather than the SVG, whose
+   transform repaints on the main thread and recomposites the whole window
+   every frame (~50% of a core in the desktop app's GPU process). A connection
+   that is still pending after ~18s keeps its "Connecting..." text but stops
+   spinning, so a stuck stream cannot keep the display busy indefinitely. */
+.aglit-new-chat-primary-loading-card:not(.is-error) .aglit-new-chat-primary-loading-icon {
+  animation: aglit-new-chat-stream-pending-spin 900ms linear 20;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aglit-new-chat-primary-loading-card:not(.is-error) .aglit-new-chat-primary-loading-icon {
+    animation: none;
+  }
 }
 
 .aglit-new-chat-primary-loading-card.is-error .aglit-new-chat-primary-loading-icon {
