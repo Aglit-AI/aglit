@@ -42,9 +42,7 @@ export function openRegisteredDeviceStream(
   url.searchParams.set('deviceId', deviceId);
   url.searchParams.set('desktopFullscreen', '1');
   if (!openExternalUrl(url.href)) {
-    // A stable name reuses this device's viewer without navigating the source chat.
-    const viewer = window.open(url.href, `aglit-device-${encodeURIComponent(employeeId)}-${encodeURIComponent(deviceId)}`);
-    if (viewer) viewer.opener = null;
+    window.location.assign(`${url.pathname}${url.search}`);
   }
   return true;
 }

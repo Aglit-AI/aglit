@@ -656,7 +656,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
                 alt=""
                 onError={() => setFailedPreviewFrameSrc(displayFrameSrc)}
                 draggable={false}
-                className={`h-full w-full ${!isNativeDesktopPreview && (previewImageSrc || isDesktopPreviewStream) ? 'object-cover' : 'object-contain'}`}
+                className="h-full w-full object-contain"
                 fallback={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
               />
             </DeferredStreamFrame>
