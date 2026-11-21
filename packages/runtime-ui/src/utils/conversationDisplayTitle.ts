@@ -236,8 +236,8 @@ const readMessageDerivedTitle = (sessionContext: unknown): string => {
   }
   return (
     extractTaskTitleFromMessage(readTrimmedString(context.firstUserMessage)) ||
-    extractTaskTitleFromMessage(readTrimmedString(context.recentPreviewFirstMessage)) ||
     buildTitleFromMessage(readTrimmedString(context.firstUserMessage)) ||
+    extractTaskTitleFromMessage(readTrimmedString(context.recentPreviewFirstMessage)) ||
     buildTitleFromMessage(readTrimmedString(context.recentPreviewFirstMessage))
   );
 };
@@ -284,11 +284,13 @@ export const resolveConversationDisplayTitle = (
 ): { title: string; hasExplicitTitle: boolean } => {
   const context = asRecord(input.sessionContext);
   const candidateTitle = readTrimmedString(input.title);
+  const hasNamedTitleSource = context?.titleSource === 'explicit' || context?.titleSource === 'agent';
   const isNotificationHeading =
     context?.titleSource !== 'explicit' &&
     (context?.__aglitPlaceholderSnapshot === true ||
       REPLY_NOTIFICATION_TITLE_PATTERN.test(candidateTitle));
-  const rawTitle = isNotificationHeading ? '' : candidateTitle;
+  const isDefaultTitle = !hasNamedTitleSource && /^(?:aglit ai|assistant)$/i.test(candidateTitle);
+  const rawTitle = isNotificationHeading || isDefaultTitle ? '' : candidateTitle;
   const taskLabel = readContextTaskLabel(input.sessionContext, input.taskId);
   const taskTitle =
     readTrimmedString(input.persistedTaskTitle) || readAuthoritativeTaskTitle(input.sessionContext);
@@ -305,11 +307,8 @@ export const resolveConversationDisplayTitle = (
     return { title: resolveTitle(taskTitle), hasExplicitTitle: true };
   }
 
-  const explicitTitle =
-    (context?.titleSource === 'explicit' || context?.titleSource === 'agent') &&
-    !isGenericConversationTitle(rawTitle)
-      ? rawTitle
-      : '';
+  const explicitTitle = context?.titleSource === 'explicit' ||
+    (context?.titleSource === 'agent' && !isGenericConversationTitle(rawTitle)) ? rawTitle : '';
   if (explicitTitle) {
     return { title: resolveTitle(explicitTitle), hasExplicitTitle: true };
   }

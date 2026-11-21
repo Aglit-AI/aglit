@@ -85,7 +85,7 @@ export const resolveMessageSenderLabel = ({
     if (email) return email;
     if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)) return id;
   }
-  if (speaker?.displayName) {
+  if (speaker?.displayName && speaker.kind !== 'unknown') {
     return speaker.displayName;
   }
   // Native history can retain a display-only sender from its exact input envelope.

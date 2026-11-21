@@ -1593,11 +1593,10 @@ function ResolvedRemoteChatPage({
     const taskId = resolveSessionTaskId(conversationRecord) || null;
     const ticketLabel = ticketLabelFromSession(conversationRecord?.sessionContext);
     const requestedByEmail = requesterEmailFromSession(conversationRecord?.sessionContext);
-    const firstUserMessage = conversationRecord?.messages?.find(message => message.role === 'user');
     const title = resolveMiniChatTitle(
       conversationRecord?.title,
       conversationRecord?.sessionContext,
-      { taskId, fallback: typeof firstUserMessage?.content === 'string' ? firstUserMessage.content.trim() : '' }
+      { taskId, messages: conversationRecord?.messages }
     );
     const existing = dockChats.find(
       chat =>
@@ -1605,32 +1604,49 @@ function ResolvedRemoteChatPage({
         chat.deviceId === remoteRouteDeviceId &&
         chat.employeeId === authenticatedScopeEmployeeId
     );
+    const ownerEmployeeId = existing?.employeeId || (remoteRouteDeviceId
+      ? authenticatedScopeEmployeeId
+      : conversationRecord?.employeeId);
+    if (!ownerEmployeeId) return null;
+    const employeeId = ownerEmployeeId;
+    const knownParticipantName = [
+      agent?.id === employeeId ? agent.name : null,
+      nativeAgent?.id === employeeId ? nativeAgent.name : null,
+      conversationRecord?.employeeId === employeeId ? conversationRecord.agentName : null,
+    ].map(name => name?.trim()).find(name => name && name.toLowerCase() !== 'assistant');
+    const savedParticipants = existing?.participants.length ? existing.participants : chatParticipants;
+    const participants = savedParticipants?.length ? savedParticipants : [{ id: employeeId, name: 'Assistant' }];
+    const resolvedParticipants = !knownParticipantName
+      ? participants
+      : participants.some(participant => participant.id === employeeId)
+        ? participants.map(participant => participant.id === employeeId
+          ? { ...participant, name: knownParticipantName }
+          : participant)
+        : [...participants, { id: employeeId, name: knownParticipantName }];
     if (existing) {
+      const cachedTitle = resolveMiniChatTitle(
+        existing.title,
+        existing.hasExplicitTitle ? { titleSource: 'explicit' } : null
+      );
+      const displayTitle = title.title && (title.hasExplicitTitle || !cachedTitle.hasExplicitTitle)
+        ? title
+        : cachedTitle;
       return {
         ...existing,
-        title: existing.title.trim() || title.title,
+        ...displayTitle,
+        participants: resolvedParticipants,
         deviceId: existing.deviceId ?? mobileNativeRuntimeDeviceId(),
         taskId: existing.taskId?.trim() || taskId,
         ticketLabel: existing.ticketLabel?.trim() || ticketLabel,
         requestedByEmail: existing.requestedByEmail?.trim() || requestedByEmail,
       };
     }
-    const ownerEmployeeId = remoteRouteDeviceId
-      ? authenticatedScopeEmployeeId
-      : conversationRecord?.employeeId;
-    if (!ownerEmployeeId) return null;
-    const employeeId = ownerEmployeeId;
-    const participantName =
-      conversationRecord?.agentName?.trim() || agent?.name?.trim() || 'Assistant';
-
     return {
       sessionId,
       employeeId,
       title: title.title,
       hasExplicitTitle: title.hasExplicitTitle,
-      participants: chatParticipants?.length
-        ? chatParticipants
-        : [{ id: employeeId, name: participantName }],
+      participants: resolvedParticipants,
       taskId,
       ticketLabel,
       requestedByEmail,
@@ -1640,6 +1656,8 @@ function ResolvedRemoteChatPage({
   }, [
     agent?.id,
     agent?.name,
+    nativeAgent?.id,
+    nativeAgent?.name,
     dockChats,
     chatParticipants,
     authenticatedScopeEmployeeId,
