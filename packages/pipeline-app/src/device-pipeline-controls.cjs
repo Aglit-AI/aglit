@@ -327,16 +327,25 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(!node||!attempt||attempt.id!==attemptId)throw conflict('Pipeline attempt changed; refresh before retrying');
       if(command.cancelRequestedAt)throw conflict('Cancelled steps are preserved; start a new build instead');
       if(command.status==='pending'&&value.activeRunId===runId)return publicRun(run);
-      if(!['failed','interrupted'].includes(command.status)||attempt.closureConfirmed!==true||attempt.historicalOnly)throw conflict('Original attempt must have confirmed closure before retrying');
+      // Older controllers could skip a retained retry before creating an attempt.
+      const supersededReason='Superseded by latest queued source';
+      const skippedRetry=retained&&command.status==='skipped'&&command.reason===supersededReason&&['failed','interrupted'].includes(attempt.status);
+      if((!['failed','interrupted'].includes(command.status)&&!skippedRetry)||attempt.closureConfirmed!==true||attempt.historicalOnly)throw conflict('Original attempt must have confirmed closure before retrying');
       if(replaced){
         retireIdleRun(replaced,now,'Superseded by explicit retained-command recovery');saveRun(replaced);
         value.pendingSourceCommit=value.sourceCommit;
+        command.retainedRetryAttemptId=attemptId;
+        delete run.supersededBy;delete run.waitReason;
       }
-      command.status='pending';
+      command.status='pending';delete command.admissionNotStarted;
       for(const key of ['retryAt','reason','waitReason','capacityRetryAt'])delete command[key];
       const descendants=new Set([node.key]);let changed=true;
       while(changed){changed=false;for(const item of run.nodes)if(!descendants.has(item.key)&&item.needs.some(key=>descendants.has(key))){descendants.add(item.key);changed=true;}}
-      for(const item of run.commands)if(descendants.has(item.id)&&item.status==='skipped'&&item.reason==='Dependency did not succeed'){item.status='pending';delete item.reason;}
+      for(const item of run.commands){
+        if(!descendants.has(item.id)||item.cancelRequestedAt||item.status!=='skipped')continue;
+        const skippedBeforeAdmission=retained&&item.reason===supersededReason&&!item.attempts.length;
+        if(item.reason==='Dependency did not succeed'||skippedBeforeAdmission){item.status='pending';delete item.reason;}
+      }
       run.status='running';delete run.completedAt;value.activeRunId=runId;value.status='running';
       saveRun(run);save();return publicRun(run);
     },
