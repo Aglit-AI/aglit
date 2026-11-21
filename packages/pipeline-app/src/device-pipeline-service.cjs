@@ -1110,20 +1110,30 @@ function createDevicePipelineService(options = {}) {
       // this same process lease. Receipt admission remains synchronous while
       // slow Git/source work is in flight; it never waits on a network clone.
       await readOnly(()=>external().tick());
-      return exclusive(async()=>{
-      for(const record of state.controllerDrain?[]:Object.values(state.repositories)){
-        if(closed)break;
-        if(record.lastCheckedAt && Date.now()-Date.parse(record.lastCheckedAt)<30000)continue;
-        record.lastCheckedAt=now();
-        try{await refresh(record);}catch(error){record.lastError=String(error.message||error).slice(0,1000);save();}
+      // Each repository refresh and pipeline advance is atomic. Allow queued
+      // receipt notifications and user operations to run between them.
+      for (const id of Object.keys(state.repositories)) {
+        if (closed) break;
+        await exclusive(async () => {
+          const record = state.repositories[id];
+          if (!record || closed || state.controllerDrain) return;
+          if (record.lastCheckedAt && Date.now() - Date.parse(record.lastCheckedAt) < 30000) return;
+          record.lastCheckedAt = now();
+          try { await refresh(record); }
+          catch (error) { record.lastError = String(error.message || error).slice(0, 1000); save(); }
+        });
       }
-      for(const value of Object.values(state.pipelines)){
-        if(closed)break;
-        try{await recoverInterruptedBuilds(value);}catch{}
-        try{await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
+      for (const id of Object.keys(state.pipelines)) {
+        if (closed) break;
+        await exclusive(async () => {
+          const value = state.pipelines[id];
+          if (!value || closed) return;
+          try { await recoverInterruptedBuilds(value); } catch {}
+          try { await admit(value); await advance(value); }
+          catch (error) { value.lastError = String(error.message || error).slice(0, 1000); value.status = 'attention'; save(); }
+        });
       }
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
-      });
     })();
     try{return await ticking;}finally{ticking=undefined;}
   }
