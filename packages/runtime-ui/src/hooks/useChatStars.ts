@@ -59,6 +59,9 @@ const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
 // account and reuse it briefly; local star changes clear it via STARS_CHANGED.
 const SHARED_READ_REUSE_MS = 30_000;
 const sharedReads = new Map<string, { at: number; promise: Promise<{ choices: Choice[] }> }>();
+// A failed read keeps the stars already shown and retries on this schedule.
+const STAR_READ_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000];
+
 function readRemoteStarChoices(accountKey: string): Promise<{ choices: Choice[] }> {
   const cached = sharedReads.get(accountKey);
   if (cached && Date.now() - cached.at < SHARED_READ_REUSE_MS) return cached.promise;
@@ -116,9 +119,13 @@ export function useChatStars(
   const acknowledged = useRef(new Map<string, { choice: Choice; at: number }>());
   const accountRef = useRef(accountKey);
   accountRef.current = accountKey;
+  const loadedAccount = useRef('');
+  const retryAttempt = useRef(0);
+  const retryTimer = useRef<number | undefined>(undefined);
   const refresh = useCallback(async () => {
     if (!enabled || !accountKey) return;
     const epoch = ++generation.current;
+    window.clearTimeout(retryTimer.current);
     setLoadingAccountKey(accountKey);
     try {
       const response = localDeviceId
@@ -138,10 +145,20 @@ export function useChatStars(
         }
       }
       setState({ accountKey, choices: [...next.values()], ready: true });
+      loadedAccount.current = accountKey;
+      retryAttempt.current = 0;
       setError(null);
     } catch {
-      if (epoch === generation.current && accountRef.current === accountKey)
-        setError('Could not load starred chats. Try again.');
+      if (epoch !== generation.current || accountRef.current !== accountKey) return;
+      // A network blip or device reconnect must not flash an error on every
+      // chat row. Keep what is loaded, retry, and report only when nothing is.
+      if (loadedAccount.current !== accountKey) setError('Could not load starred chats. Try again.');
+      const delay = STAR_READ_RETRY_DELAYS_MS[retryAttempt.current++];
+      if (delay !== undefined) {
+        retryTimer.current = window.setTimeout(() => {
+          if (epoch === generation.current && accountRef.current === accountKey) void refresh();
+        }, delay);
+      }
     } finally {
       if (epoch === generation.current && accountRef.current === accountKey) setLoadingAccountKey(null);
     }
@@ -153,6 +170,8 @@ export function useChatStars(
     setError(null);
     setLoadingAccountKey(null);
     acknowledged.current.clear();
+    loadedAccount.current = '';
+    retryAttempt.current = 0;
     void refresh();
     const resume = () => {
       if (document.visibilityState === 'visible') void refresh();
@@ -180,6 +199,7 @@ export function useChatStars(
     window.addEventListener(STARS_CHANGED, changed);
     return () => {
       ++generation.current;
+      window.clearTimeout(retryTimer.current);
       window.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener(STARS_CHANGED, changed);

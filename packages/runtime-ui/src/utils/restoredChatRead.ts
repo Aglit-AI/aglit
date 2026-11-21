@@ -17,6 +17,26 @@ export function isConfirmedMissingChatError(error: unknown): boolean {
 
 export const SCOPED_CHAT_SESSION_REJECTED = 'scoped_chat_session_rejected';
 
+// 401s that report the transport, not the reader's access: the request raced
+// the encrypted channel setup, or the Worker could not reach the device tunnel.
+// Observed on Staging alongside every device reconnect. They retry and never
+// revoke a chat this browser already read; they grant nothing new either.
+const TRANSIENT_UNAUTHORIZED_CODES = new Set(['encrypted_channel_required', 'tunnel_unreachable']);
+
+function isTransientUnauthorizedRead(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const value = error as { status?: unknown; code?: unknown; body?: unknown };
+  if (value.status !== 401) return false;
+  const body = value.body && typeof value.body === 'object'
+    ? value.body as Record<string, unknown> : null;
+  const nested = body?.error && typeof body.error === 'object'
+    ? body.error as Record<string, unknown> : null;
+  const codes = [value.code, body?.code, body?.reason, body?.error, nested?.code]
+    .filter((code): code is string => typeof code === 'string' && Boolean(code.trim()))
+    .map(code => code.trim());
+  return codes.length > 0 && codes.every(code => TRANSIENT_UNAUTHORIZED_CODES.has(code));
+}
+
 export function chatReadReconnectDelay(error: unknown, attempt: number): number | null {
   if (!error || typeof error !== 'object') return null;
   const failure = error as { status?: number; code?: string; name?: string; message?: string; retryAfterMs?: number };
@@ -26,7 +46,7 @@ export function chatReadReconnectDelay(error: unknown, attempt: number): number 
   const networkFailure = failure.name === 'NetworkError' ||
     (failure.name === 'TypeError' && /^(?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? '')) ||
     (failure.name === 'Error' && /^Fetch failed for GET https?:\/\/[^\s]+: (?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? ''));
-  if (!networkFailure && failure.name !== 'TimeoutError' &&
+  if (!networkFailure && failure.name !== 'TimeoutError' && !isTransientUnauthorizedRead(error) &&
       ![408, 429, 500, 502, 503, 504, 524, 530].includes(failure.status ?? 0)) {
     return null;
   }
@@ -42,7 +62,7 @@ export function chatReadReconnectDelay(error: unknown, attempt: number): number 
 /** Transient reads cannot revoke an earlier successful read of the same scope. */
 export function shouldRevokeChatRead(error: unknown): boolean {
   if (isConfirmedMissingChatError(error)) return true;
-  if (!error || typeof error !== 'object') return false;
+  if (!error || typeof error !== 'object' || isTransientUnauthorizedRead(error)) return false;
   const value = error as { status?: unknown; code?: unknown };
   return value.status === 401 || value.status === 403 || value.code === 'chat_identity_mismatch';
 }
