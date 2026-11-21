@@ -197,7 +197,8 @@ async function managementCommand(configPath, control, command, argument, values,
     if (sessionId) await ensureSourceSession('CLI Pipeline promotion');
     process.stderr.write('One-time promotion '+requestId+' for run '+run.id+' to '+values.to+'\n');
     const result=await call('p1_pipeline',{action:'promote',pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,
-      environment:values.to,expected_revision:expectedRevision,request_id:requestId},85);
+      environment:values.to,expected_revision:expectedRevision,request_id:requestId,
+      x_aglit_ai_approval_request:'Promote this run to the selected stage?'},85);
     return {request_id:requestId,pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
   }
   if (command.startsWith('soul-')) {
