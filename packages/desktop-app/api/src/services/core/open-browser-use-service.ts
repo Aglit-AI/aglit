@@ -55,7 +55,6 @@ export class OpenBrowserUseService {
 
   private create(key: string): Session {
     // Focus needs only a scoped native connection, not a JavaScript runtime.
-    // Keep those short-lived connections bounded alongside the eight workers.
     if (this.sessions.size >= 16) throw new Error('Browser connection capacity reached.');
     const session: Session = { id: randomUUID(), closed: false, queue: Promise.resolve(),
       nativeQueue: Promise.resolve(), queued: 0, tabs: new Map() };
@@ -65,8 +64,6 @@ export class OpenBrowserUseService {
 
   private worker(key: string, session: Session): Worker {
     if (session.worker) return session.worker;
-    if ([...this.sessions.values()].filter(value => value.worker).length >= 8)
-      throw new Error('Browser runtime capacity reached; close an idle session.');
     const worker = new Worker(OPEN_BROWSER_WORKER_SOURCE, { eval: true });
     session.worker = worker;
     worker.on('message', message => {
