@@ -1837,6 +1837,28 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           reason: readTrimmedString(payload?.reason),
           authenticated: payload?.authenticated === true,
         });
+      } else if (
+        !ok &&
+        status === 401 &&
+        effectiveDeviceId &&
+        !readTrimmedString(payload?.reason) &&
+        payload?.requiresTwoFactor !== true &&
+        payload?.requiresEmail !== true
+      ) {
+        // A fresh Console tab can probe the selected device before its public
+        // account is restored. Confirm the account, then make one fresh device
+        // check. Only the device response can authorize access or require 2FA.
+        const accountEmail = await verifyAccount();
+        if (!isCurrentAuthCheck() || recheckIfBindingWasReplaced()) return;
+        if (accountEmail) {
+          ({ ok, status, payload } = await runCheckAuthRequest(false));
+          logHydrationPhase('auth-response-after-account-restore', {
+            ok,
+            status,
+            reason: readTrimmedString(payload?.reason),
+            authenticated: payload?.authenticated === true,
+          });
+        }
       }
 
       const currentRouteDeviceId = getCurrentRouteDeviceId();
