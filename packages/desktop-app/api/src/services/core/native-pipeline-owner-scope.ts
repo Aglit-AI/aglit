@@ -45,8 +45,9 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
   const owner = await currentModelOwner(storage), client = createDesktopPublicApiClient();
   const request = async (url: string) => {
     try {
+      // The Staging relay can spend more than five seconds establishing TLS.
       const response = await fetch(url, {
-        headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+        headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(30_000),
       });
       if (response.status === 408 || response.status === 429 || response.status >= 500) {
         await response.body?.cancel().catch(() => undefined);
