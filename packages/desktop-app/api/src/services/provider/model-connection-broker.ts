@@ -102,7 +102,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       if (req.method === 'GET' && pathname === '/v1/models') {
         const snapshot = await service.snapshot(undefined, { connectionId });
         if (!connectionId && snapshot.selection.status !== 'selected') { res.writeHead(409);res.end(JSON.stringify({error:snapshot.selection.status}));return; }
-        const selected = snapshot.connections.find(value=>value.id===(connectionId ?? snapshot.selection.connection_id));
+        const selected = snapshot.connections.find(value=>value.id===snapshot.selection.connection_id);
         if (!selected?.available) throw Error('Selected model connection unavailable');
         res.setHeader('content-type','application/json');res.end(JSON.stringify({object:'list',default_model:selected.models[0]?.id??null,
           data:selected.models.map(model=>({...model,object:'model',owned_by:model.provider}))}));return;
