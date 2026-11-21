@@ -35,6 +35,7 @@ import {
 import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
 import { withRemoteReadBackoff } from './remote-read-backoff';
 import { SCOPED_CHAT_SESSION_REJECTED } from '../utils/restoredChatRead';
+import { deviceCooldownRemaining, noteDeviceResponse } from '../utils/deviceReachability';
 
 export function bindScopedRemoteDevicePath(deviceScope: string, path: string, body?: unknown, headers?: Record<string, string>): string {
   const requestUrl = new URL(path, window.location.origin);
@@ -102,6 +103,8 @@ type Session = ScopedConnection;
 // Explicit request scopes cannot borrow the selected page's mutable credentials.
 // Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
 const sessions = new Map<string, Promise<Session>>();
+// Chats whose runtime generation refused the shared device connection (an app swap).
+const chatPinnedConnections = new Set<string>();
 let sessionAccount: string | null = null;
 let rosterRefresh: { account: string; issuer: string; epoch: number; at: number; pending: Promise<unknown> } | undefined;
 
@@ -229,6 +232,10 @@ async function authenticate(
     const endpoint = new URL(url);
     if (pairingChallenge) endpoint.searchParams.set('pairDevice', '1');
     const requestNonce = body ? createRemoteBootstrapNonce() : null;
+    if (deviceCooldownRemaining(scope.deviceId)) {
+      throw Object.assign(new Error('The device is not reachable right now. Check that Aglit is running on it, then retry.'),
+        { status: 502, code: 'device_unreachable' });
+    }
     const response = await fetch(endpoint, {
       method: body ? 'POST' : 'GET', ...remoteRequestPriority(endpoint.pathname),
       credentials: browserAccountServerRequestCredentials(), signal: AbortSignal.timeout(30_000),
@@ -239,6 +246,7 @@ async function authenticate(
         'X-Aglit-Remote-Session': '', 'X-Requested-With': 'XMLHttpRequest' },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+    noteDeviceResponse(scope.deviceId, response.status);
     const payload = await responsePayload(response);
     if (requestNonce) {
       bootstrapNonce = requestNonce;
@@ -350,18 +358,25 @@ async function requestScopedRemote<T>(
   };
   if (account !== sessionAccount) {
     sessions.clear();
+    chatPinnedConnections.clear();
     if (sessionAccount !== null) clearWarmChatReads();
     sessionAccount = account;
   }
   // The supervisor can keep a running chat on an older generation during a swap.
   // Authenticate on the same generation as its protected requests, including cold starts.
   const runtimeSessionId = options?.sessionId?.trim() || undefined;
-  const interactiveKey = JSON.stringify([scope.deviceId, runtimeSessionId ?? null]);
+  // One verified connection per device serves all of its chats: the runtime
+  // session header only routes a request to its generation and grants nothing.
+  // A chat that generation refuses (during a swap) falls back to its own handshake.
+  const pinKey = runtimeSessionId ? JSON.stringify([scope.deviceId, runtimeSessionId]) : null;
+  const pinnedToChat = Boolean(pinKey && chatPinnedConnections.has(pinKey));
+  const connectionSessionId = pinnedToChat ? runtimeSessionId : undefined;
+  const interactiveKey = JSON.stringify([scope.deviceId, connectionSessionId ?? null]);
   // A failed passive handshake must not block explicit navigation to the device.
   const key = options?.enrollmentOnly && !sessions.has(interactiveKey)
-    ? JSON.stringify([scope.deviceId, runtimeSessionId ?? null, 'enrollment'])
+    ? JSON.stringify([scope.deviceId, connectionSessionId ?? null, 'enrollment'])
     : interactiveKey;
-  const diskId = account ? connectionCacheId(account, scope.deviceId, runtimeSessionId) : null;
+  const diskId = account ? connectionCacheId(account, scope.deviceId, connectionSessionId) : null;
   let pending = sessions.get(key);
   if (!pending) {
     pending = (async () => {
@@ -371,7 +386,7 @@ async function requestScopedRemote<T>(
       // The handshake is shared by all readers in this scope. Each reader waits
       // within its own budget below; a short reader must not cancel the connection
       // that another reader or foreground retry is still waiting for.
-      const session = await authenticate(scope, account, runtimeSessionId, options?.enrollmentOnly === true);
+      const session = await authenticate(scope, account, connectionSessionId, options?.enrollmentOnly === true);
       if (diskId) void persistScopedConnectionCache(diskId, session);
       return session;
     })();
@@ -429,6 +444,8 @@ async function requestScopedRemote<T>(
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
   assertAccount();
+  // Data-path 502s can be a hidden device denial, so they only clear the cooldown.
+  if (response.ok) noteDeviceResponse(scope.deviceId, response.status);
   // A relay or tunnel blip on a read is retried with a freshly signed request
   // (new nonce and timestamp) before it becomes an error or trips the read backoff.
   if ((method === 'GET' || method === 'HEAD') && TRANSIENT_READ_STATUSES.has(response.status) &&
@@ -442,6 +459,15 @@ async function requestScopedRemote<T>(
   }
   if (response.ok && response.status !== 204 && !response.headers.get('content-type')?.includes('json') && !response.headers.get('content-type')?.includes('text/event-stream')) {
     throw new Error('Unencrypted remote response refused');
+  }
+  if (response.status === 401 && authRecoveryAttempted && pinKey && !pinnedToChat) {
+    // The device connection was just repaired and this chat still refused it:
+    // the chat runs on another runtime generation. Authenticate on that one.
+    // A 401 means the request was not accepted, so retrying it is safe.
+    chatPinnedConnections.add(pinKey);
+    if (chatPinnedConnections.size > 256) chatPinnedConnections.delete(chatPinnedConnections.values().next().value!);
+    await response.body?.cancel().catch(() => undefined);
+    return requestScopedRemote<T>(scope, path, method, body, options, true, transientRetry);
   }
   if (response.status === 401) {
     if (sessions.get(key) === pending) {
@@ -567,6 +593,7 @@ async function rememberVerifiedTeamConnection(account: string, session: Session)
     throw Error('Remote approval account changed.');
   if (sessionAccount !== account) {
     sessions.clear();
+    chatPinnedConnections.clear();
     if (sessionAccount !== null) clearWarmChatReads();
     sessionAccount = account;
   }
