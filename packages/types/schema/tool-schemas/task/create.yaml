@@ -50,16 +50,11 @@ $defs:
         description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'
       kind:
         type: string
-        enum: [task, project]
-        description: Project creates a task-backed project with its own persistent chat.
+        const: task
       icon:
         type: string
         enum: [folder, meeting, briefcase, rocket, code, chart, task]
-        description: Task/project header icon; null clears the custom choice on update.
-      project_color:
-        type: string
-        pattern: '^#[0-9A-Fa-f]{6}$'
-        description: Stable project accent color.
+        description: Task header icon.
       description:
         type: string
         description: Task description.
@@ -92,10 +87,6 @@ $defs:
       parentTaskId:
         type: string
         description: Optional parent task/session ticket id or task id. Set this when creating a subtask for a larger user request so delegated work stays grouped on the Tasks page.
-      project_id:
-        type: string
-        minLength: 1
-        description: Existing Project task or ticket id owned by this agent in the task workspace. Rejected if parentTaskId is also supplied.
       cycle_start_date:
         type: string
         format: date

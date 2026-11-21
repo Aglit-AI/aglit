@@ -75,8 +75,6 @@ type TaskBoardPanelProps = {
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
   compactCards?: boolean;
-  projectLabel?: { name: string; color: string };
-  projectLabels?: Map<string, { name: string; color: string }>;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   assigneeNames?: Map<string, string>;
   onOpenParentTask?: (parentId: string) => void;
@@ -91,6 +89,7 @@ type TaskBoardPanelProps = {
   onViewChange?: (view: 'board' | 'list') => void;
   onTasksChanged?: () => void | Promise<void>;
   onRunTask?: (summary: P1ChatConversationSummary) => void;
+  onMoveTask?: (summary: P1ChatConversationSummary, source: TaskStatusBucket, destination: TaskStatusBucket) => Promise<void>;
   runningTaskId?: string | null;
 };
 
@@ -784,8 +783,6 @@ export function TaskBoardPanel({
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
   compactCards = false,
-  projectLabel,
-  projectLabels,
   parentTaskLabels,
   assigneeNames,
   onOpenParentTask,
@@ -798,6 +795,7 @@ export function TaskBoardPanel({
   onViewChange,
   onTasksChanged,
   onRunTask,
+  onMoveTask,
   runningTaskId,
   loading = false,
 }: TaskBoardPanelProps) {
@@ -830,13 +828,24 @@ export function TaskBoardPanel({
     [issueKeyBySummaryId, searchQuery, sourceSummaries]
   );
   const dependencySummaries = dependencySummariesOverride ?? summaries;
-  const columns = buildColumns(
+  const [pendingMove, setPendingMove] = React.useState<{
+    summary: P1ChatConversationSummary;
+    destination: TaskBoardColumnId;
+  } | null>(null);
+  const derivedColumns = buildColumns(
     summaries,
     issueKeyBySummaryId,
     dependencySummaries,
     columnSortModes,
     conversations
   );
+  const columns = pendingMove ? derivedColumns.map(column => {
+    const remaining = column.items.filter(summary => summary.id !== pendingMove.summary.id);
+    return {
+      ...column,
+      items: column.id === pendingMove.destination ? [pendingMove.summary, ...remaining] : remaining,
+    };
+  }) : derivedColumns;
   const showRefreshStatus = loading;
   const refreshStatusLabel = 'Loading tasks';
   const visibleColumnIdSet = React.useMemo(
@@ -853,6 +862,9 @@ export function TaskBoardPanel({
   );
   const [activeMobileColumnId, setActiveMobileColumnId] =
     React.useState<TaskBoardColumnId>('active');
+  const draggedTask = React.useRef<{ summary: P1ChatConversationSummary; source: TaskStatusBucket } | null>(null);
+  const movingTask = React.useRef(false);
+  const [dropTarget, setDropTarget] = React.useState<TaskBoardColumnId | null>(null);
   React.useEffect(() => {
     if (visibleColumns.some(column => column.id === activeMobileColumnId)) {
       return;
@@ -1243,7 +1255,35 @@ export function TaskBoardPanel({
         {visibleColumns.map(column => (
           <section
             key={column.id}
-            className={`${compactCards ? 'min-h-0' : 'min-h-[220px]'} min-w-0 flex-col rounded-lg border border-neutral-200 bg-white/82 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
+            onDragOver={event => {
+              if (!draggedTask.current || draggedTask.current.source === column.id) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              if (dropTarget !== column.id) setDropTarget(column.id);
+            }}
+            onDragLeave={event => {
+              if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+              setDropTarget(current => current === column.id ? null : current);
+            }}
+            onDrop={event => {
+              const task = draggedTask.current;
+              if (!task) return;
+              event.preventDefault();
+              draggedTask.current = null;
+              setDropTarget(null);
+              if (!onMoveTask || movingTask.current || task.source === column.id) return;
+              movingTask.current = true;
+              setPendingMove({ summary: task.summary, destination: column.id });
+              void Promise.resolve()
+                .then(() => onMoveTask(task.summary, task.source, column.id))
+                .catch(error => showError(error instanceof Error ? error.message : 'Unable to move task.'))
+                .finally(() => {
+                  setPendingMove(null);
+                  movingTask.current = false;
+                });
+            }}
+            data-drop-target={dropTarget === column.id ? 'true' : undefined}
+            className={`${compactCards ? 'min-h-0' : 'min-h-[220px]'} min-w-0 flex-col rounded-lg border ${dropTarget === column.id ? 'border-neutral-500 bg-neutral-100 ring-1 ring-neutral-400' : 'border-neutral-200 bg-white/82'} shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
               column.id === activeMobileColumnId ? 'flex' : 'hidden'
             }`}
           >
@@ -1372,10 +1412,6 @@ export function TaskBoardPanel({
                     const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
                     const triggerTags = getTaskTriggerTags(summary);
                     const requesterEmail = getRequesterEmail(summary);
-                    const task = asRecord(getSummaryContext(summary)?.task);
-                    const parentId = pickNonEmptyString(task?.parentTaskId);
-                    const cardProject =
-                      projectLabel ?? (parentId ? projectLabels?.get(parentId) : undefined);
                     const taskActionId = getTaskActionId(summary);
                     const lastAgentUpdateLabel = formatRelativeTimestamp(
                       getTaskLastAgentUpdateMs(summary, conversation),
@@ -1390,6 +1426,22 @@ export function TaskBoardPanel({
                         key={summary.id}
                         role="button"
                         tabIndex={0}
+                        draggable={Boolean(showActions && onMoveTask && taskActionId)}
+                        onDragStart={event => {
+                          const target = event.target;
+                          if (!showActions || !onMoveTask || !taskActionId || movingTask.current ||
+                            (target instanceof Element && target.closest('button, a, input, [draggable="true"]') !== event.currentTarget)) {
+                            event.preventDefault();
+                            return;
+                          }
+                          draggedTask.current = { summary, source: column.id };
+                          event.dataTransfer.effectAllowed = 'move';
+                          event.dataTransfer.setData('application/x-aglit-task', taskActionId);
+                        }}
+                        onDragEnd={() => {
+                          draggedTask.current = null;
+                          setDropTarget(null);
+                        }}
                         onClick={() => onTaskClick?.(summary)}
                         onKeyDown={event => {
                           if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
@@ -1398,7 +1450,7 @@ export function TaskBoardPanel({
                           }
                         }}
                         data-focused-task={isFocusedTask ? 'true' : undefined}
-                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} ${showActions && onMoveTask && taskActionId ? 'cursor-grab select-none active:cursor-grabbing' : ''} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                           isFocusedTask
                             ? 'border-cyan-400 ring-2 ring-cyan-200'
                             : 'border-neutral-200'
@@ -1480,7 +1532,6 @@ export function TaskBoardPanel({
                           summary={summary}
                           conversation={conversation}
                           progressLoading={loading}
-                          project={cardProject?.name === 'No Project' ? undefined : cardProject}
                           requesterEmail={requesterEmail ?? undefined}
                           showStatus={compactCards}
                           onOpenParentTask={onOpenParentTask}

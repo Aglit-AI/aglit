@@ -35,16 +35,11 @@ function fixture(t: TestContext, tasks: Task[]) {
     async list() { return [...records.keys()]; },
     async entries() { return [...records]; },
   };
-  const opened: string[] = [];
   const service: TaskService = Object.assign(Object.create(TaskService.prototype), {
     storageManager: storage,
-    async openProjectChat(id: string) {
-      opened.push(id);
-      return records.get('task:' + id);
-    },
     async listTaskRuns() { return []; },
   });
-  return { service, opened, storage, tool: new TaskTool(service, {} as never) };
+  return { service, storage, tool: new TaskTool(service, {} as never) };
 }
 
 test('case-insensitive lookup prioritizes current tickets over stored previous tickets', async t => {
@@ -60,10 +55,9 @@ test('case-insensitive lookup prioritizes current tickets over stored previous t
   assert.equal((await service.getTaskForLifecycle(old.id))?.ticketId, 'TEAM-41');
 });
 
-test('task continuation and project actions use the authenticated canonical task ID', async t => {
-  const project = task('the-project', { kind: 'project', ticketId: 'TEAM-4', previousTicketIds: ['AGLE-8'] });
+test('task continuation uses the authenticated canonical task ID', async t => {
   const existing = task('the-task', { ticketId: 'TEAM-5', previousTicketIds: ['AGLE-9'], chatSessionId: 'ExactSession' });
-  const { tool, opened, storage } = fixture(t, [project, existing]);
+  const { tool, storage } = fixture(t, [existing]);
   container.registerInstance(FileStorageManager, storage as unknown as FileStorageManager);
   const context = { employeeId: owner, sessionId: 'caller' };
   const continueArgs = { action: 'continue', objective: 'Finish the task', send_follow_up: false };
@@ -80,12 +74,6 @@ test('task continuation and project actions use the authenticated canonical task
   const foreign = await tool.execute({ ...continueArgs, task_id: 'agle-9' }, { ...context, employeeId: 'peer' });
   assert.equal(foreign.isError, true);
 
-  const openArgs = { action: 'open_project_chat', task_id: 'agle-8' };
-  const projectChat = await tool.execute(openArgs, context);
-  assert.equal(projectChat.isError, false, JSON.stringify(projectChat.content));
-  assert.equal(projectChat._meta?.result.task.id, project.id);
-  assert.equal((await tool.execute(openArgs, { ...context, employeeId: 'peer' })).isError, true);
-  assert.deepEqual(opened, [project.id]);
 });
 
 test('SQLite exact task search prefers current tickets and then previous tickets above prose', t => {

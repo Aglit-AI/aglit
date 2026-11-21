@@ -13,10 +13,10 @@ export function buildMessageOrigin(
   const sessionTask =
     task && config.taskId === task.id && task.chatSessionId === identity.sessionId ? task : null;
   if (!text(config.title) && !sessionTask) return undefined;
-  const boundTask = sessionTask;
+  const boundTask = sessionTask?.kind === 'chat' ? null : sessionTask;
   return {
     ...identity,
-    kind: boundTask ? (boundTask.kind === 'project' ? 'project' : 'task') : 'chat',
+    kind: boundTask ? 'task' : 'chat',
     title: (text(boundTask?.name) ?? text(config.title) ?? 'Untitled chat').slice(0, 300),
     ...(boundTask
       ? { taskId: boundTask.id, ...(boundTask.ticketId ? { ticketId: boundTask.ticketId } : {}) }

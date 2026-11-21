@@ -326,7 +326,7 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
   };
 }
 
-type TaskListFilterSupport = { cycles: boolean; category: boolean; projectScope: boolean };
+type TaskListFilterSupport = { cycles: boolean; category: boolean };
 type TaskListContinuation = { cursor: string; filters?: TaskListFilterSupport };
 
 export function useTasks(options?: {
@@ -340,12 +340,12 @@ export function useTasks(options?: {
   includeCycleless?: boolean;
   cycleStartDates?: readonly string[];
   category?: string;
-  projectId?: string;
+  subtasksOf?: { taskId?: string; sessionId?: string };
   search?: string;
   rangeStart?: string;
   rangeEnd?: string;
   dateField?: 'activity' | 'created' | 'updated';
-  kind?: 'task' | 'project';
+  kind?: 'task';
   paginate?: boolean;
 }) {
   const identity = useTaskQueryIdentity();
@@ -357,7 +357,8 @@ export function useTasks(options?: {
   const loadingMoreRef = useRef(false);
   const search = options?.search?.trim().toLowerCase() || undefined;
   const category = options?.category?.trim() || undefined;
-  const projectId = options?.projectId?.trim() || undefined;
+  const parentTaskId = options?.subtasksOf?.taskId?.trim() || undefined;
+  const originSessionId = options?.subtasksOf?.sessionId?.trim() || undefined;
   const cycleStartDates = options?.cycleStartDates;
   const live = options?.live === true;
   const employeeId =
@@ -396,7 +397,7 @@ export function useTasks(options?: {
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
     if (!remoteWorkspaceAuthReady || !identity.principal || !employeeId) return null;
-    if (employeeScopes.length > 0 || options?.scopeDeviceIds || options?.cycleStartDate || cycleStartDates || category || projectId || search || options?.rangeStart || options?.rangeEnd || options?.kind)
+    if (employeeScopes.length > 0 || options?.scopeDeviceIds || options?.cycleStartDate || cycleStartDates || category || parentTaskId || originSessionId || search || options?.rangeStart || options?.rangeEnd || options?.kind)
       return null;
     if (!remoteWorkspaceContext && !deviceId) return null;
     return loadPersistedRemoteTasks(deviceId, employeeId, identity.principal);
@@ -410,7 +411,8 @@ export function useTasks(options?: {
     options?.cycleStartDate,
     cycleStartDates,
     category,
-    projectId,
+    parentTaskId,
+    originSessionId,
     search,
     remoteWorkspaceContext,
     options?.rangeStart,
@@ -444,7 +446,8 @@ export function useTasks(options?: {
     options?.includeCycleless === true,
     cycleStartDates ?? null,
     category ?? null,
-    projectId ?? null,
+    parentTaskId ?? null,
+    originSessionId ?? null,
     search ?? null,
   ];
   const executionScope = (scope: TaskEmployeeScope) => ({
@@ -452,7 +455,7 @@ export function useTasks(options?: {
     ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
   });
   const readFilterSupport = async (scope: TaskEmployeeScope) => {
-    if (!cycleStartDates && !category && (!projectId || projectId === 'unassigned')) return undefined;
+    if (!cycleStartDates && !category) return undefined;
     const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId];
     const lastAttempt = queryClient.getQueryState(key);
     if (lastAttempt?.error instanceof Error && /\bagent unavailable\b/i.test(lastAttempt.error.message) &&
@@ -478,7 +481,6 @@ export function useTasks(options?: {
           return {
             cycles: supports('cycle_start_dates'),
             category: supports('category'),
-            projectScope: supports('empty_if_project_unavailable'),
           };
         },
       });
@@ -503,12 +505,8 @@ export function useTasks(options?: {
         } : {}),
         ...(capabilities?.cycles && cycleStartDates ? { cycle_start_dates: [...cycleStartDates] } : {}),
         ...(capabilities?.category && category ? { category } : {}),
-        ...(projectId && (projectId === 'unassigned' || capabilities?.projectScope)
-          ? {
-              project_id: projectId,
-              ...(capabilities?.projectScope ? { empty_if_project_unavailable: true } : {}),
-            }
-          : {}),
+        ...(parentTaskId ? { parent_task_id: parentTaskId } : {}),
+        ...(originSessionId ? { origin_session_id: originSessionId } : {}),
         ...(search ? { search } : {}),
         ...(cursor ? { cursor } : {}),
       },
@@ -516,6 +514,7 @@ export function useTasks(options?: {
       x_aglit_ai_tool_reason: 'List tasks from Console',
       x_aglit_ai_risk_score: 10,
       ...executionScope(scope),
+      ...(originSessionId ? { sessionId: originSessionId } : {}),
       signal,
     });
   const result = useQueries({
@@ -635,7 +634,8 @@ export function useTasks(options?: {
             !options?.cycleStartDate &&
             !cycleStartDates &&
             !category &&
-            !projectId &&
+            !parentTaskId &&
+            !originSessionId &&
             !search &&
             employeeScopes.length === 0 &&
             (remoteWorkspaceContext || devId)
@@ -749,13 +749,12 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
         }
       }
       const normalizedPayload = normalizeCreateTaskPayload(payload);
-      const { projectColor, ...toolPayload } = normalizedPayload;
+      const { projectColor: _legacyProjectColor, ...toolPayload } = normalizedPayload;
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
           action: 'create',
           ...toolPayload,
-          ...(projectColor ? { project_color: projectColor } : {}),
         },
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'Create task from Console',
@@ -770,28 +769,6 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
     onSuccess: task => {
       syncTaskListCaches(queryClient, task);
     },
-  });
-}
-
-export function useOpenProjectChat(scope?: TaskActionScope, ready = true) {
-  const queryClient = useQueryClient();
-  const requireMutationScope = useTaskMutationScope(scope, ready);
-  return useMutation({
-    mutationFn: async (taskId: string): Promise<Task> => {
-      const result = await executeTool({
-        toolName: 'p1_task',
-        args: { action: 'open_project_chat', task_id: taskId },
-        ...requireMutationScope(),
-        x_aglit_ai_tool_reason: 'Open Project chat from Console',
-        x_aglit_ai_risk_score: 40,
-      });
-      const task = (result.data as { task?: Task } | undefined)?.task;
-      if (!result.success || !task?.chatSessionId || task.id !== taskId) {
-        throw new Error(result.error || 'Project chat could not be opened');
-      }
-      return task;
-    },
-    onSuccess: task => syncTaskListCaches(queryClient, task),
   });
 }
 
@@ -857,11 +834,6 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
     },
     onSuccess: task => {
       syncTaskListCaches(queryClient, task);
-      if (task.kind === 'project') {
-        // Project color and identity are also shown in authorized descendant chat headers.
-        // Refresh each scoped lookup instead of copying metadata between scopes.
-        queryClient.invalidateQueries({ queryKey: ['tasks', 'display-title'] });
-      }
     },
   });
 }

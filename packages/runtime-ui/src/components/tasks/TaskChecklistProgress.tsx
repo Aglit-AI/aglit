@@ -1,6 +1,7 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { ListChecks, Loader2 } from 'lucide-react';
 
+import { useSessionTodoProgress } from '../../stores/sessionTodoProgressStore';
 import { getTaskTodoProgress } from './taskMetadata';
 
 type Props = {
@@ -32,13 +33,27 @@ function describeMeasure(name: string, measure: Record<string, unknown> | null):
 // Acceptance progress comes from the bounded task list, never mutable checklist counts or status.
 export function TaskChecklistProgress(props: Props) {
   const { summary, conversation, loading = false, compact = false } = props;
-  const checklist = getTaskTodoProgress(summary, conversation);
-  const checklistMetadata = checklist ? (
+  const context = record(summary.sessionContext);
+  const task = record(context?.task);
+  const chatTarget = record(task?.chatTarget);
+  const chatEmployeeId =
+    typeof chatTarget?.employeeId === 'string' ? chatTarget.employeeId : summary.employeeId;
+  const chatSessionId = typeof chatTarget?.sessionId === 'string'
+    ? chatTarget.sessionId
+    : typeof context?.chatSessionId === 'string'
+      ? context.chatSessionId
+      : task ? undefined : summary.id;
+  const liveCounts = useSessionTodoProgress(chatEmployeeId, chatSessionId);
+  const savedCounts = getTaskTodoProgress(summary, conversation);
+  const checklist =
+    liveCounts && liveCounts.latestTodoUpdate >= (savedCounts?.latestTodoUpdate ?? 0)
+      ? liveCounts
+      : savedCounts;
+  const checklistMetadata = checklist && checklist.total > 0 ? (
     <span className="block text-[10px] text-neutral-500">
       Checklist: {checklist.completed}/{checklist.total} resolved
     </span>
   ) : null;
-  const task = record(record(summary.sessionContext)?.task);
   const progress = record(task?.progress);
   const percentage = validPercentage(task?.percentageComplete);
   const completed = progress?.completed;
@@ -54,26 +69,25 @@ export function TaskChecklistProgress(props: Props) {
       ? { completed, total }
       : null;
   if (compact) {
-    const isProject =
-      task?.kind === 'project' || progress?.basis === 'accepted_canonical_deliverables';
-    const counts = acceptanceCounts;
-    const percent = percentage ?? (counts ? (counts.completed / counts.total) * 100 : null);
+    const tracksAcceptance = progress?.basis === 'accepted_canonical_deliverables';
+    const counts = tracksAcceptance ? acceptanceCounts : checklist;
+    const countPercent = counts && counts.total > 0 ? (counts.completed / counts.total) * 100 : null;
+    const percent = tracksAcceptance ? percentage ?? countPercent : countPercent;
     if (percent === null) return null;
-    const unit = isProject ? 'tasks' : 'items';
+    const unit = tracksAcceptance ? 'tasks' : 'todos';
     const label = counts ? `${counts.completed}/${counts.total} ${unit}` : `${percent}%`;
     return (
       <span
         role="progressbar"
-        aria-label={isProject ? 'Project task progress' : 'Task progress'}
+        aria-label={tracksAcceptance ? 'Task acceptance progress' : 'Todo progress'}
         aria-valuemin={0}
         aria-valuemax={counts?.total ?? 100}
         aria-valuenow={counts?.completed ?? percent}
         aria-valuetext={
           counts
-            ? `${counts.completed} of ${counts.total} ${unit} ${isProject ? 'accepted' : 'completed'}`
+            ? `${counts.completed} of ${counts.total} ${unit} ${tracksAcceptance ? 'accepted' : 'resolved'}`
             : `${percent}% complete`
         }
-        title={checklist ? `Checklist: ${checklist.completed}/${checklist.total} resolved. Task progress uses its original scope.` : undefined}
         className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-neutral-600"
       >
         <svg aria-hidden="true" viewBox="0 0 56 6" className="h-1.5 w-14 shrink-0">

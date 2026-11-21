@@ -7,6 +7,7 @@ export type TaskTodoProgress = {
   completed: number;
   total: number;
   percent: number;
+  latestTodoUpdate: number;
 };
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
@@ -40,7 +41,11 @@ export const getTaskTodoProgress = (
     asRecord(context?.todoSummary),
     asRecord(task?.todoSummary),
   ].filter((candidate): candidate is Record<string, unknown> => Boolean(candidate));
-  const todoSummary = candidates[0];
+  const todoSummary = candidates.reduce<Record<string, unknown> | undefined>((latest, candidate) => {
+    if (!latest) return candidate;
+    return (readNonNegativeCount(candidate.latestTodoUpdate) ?? 0) >
+      (readNonNegativeCount(latest.latestTodoUpdate) ?? 0) ? candidate : latest;
+  }, undefined);
   if (!todoSummary) {
     return null;
   }
@@ -67,6 +72,7 @@ export const getTaskTodoProgress = (
     completed: boundedCompleted,
     total,
     percent: Math.round((boundedCompleted / total) * 100),
+    latestTodoUpdate: readNonNegativeCount(todoSummary.latestTodoUpdate) ?? 0,
   };
 };
 

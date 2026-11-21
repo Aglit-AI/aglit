@@ -8,7 +8,6 @@ export type TaskFilterPreference = {
   status?: TaskStatusScope;
   cycleStartDates?: string[];
   creatorScope?: 'mine' | 'all';
-  projectId?: string;
   teamId?: string;
 };
 
@@ -65,9 +64,6 @@ export function readTaskFilterPreferences(): Record<string, TaskFilterPreference
                     : {}),
                   ...(preference.creatorScope === 'mine' || preference.creatorScope === 'all'
                     ? { creatorScope: preference.creatorScope }
-                    : {}),
-                  ...(typeof preference.projectId === 'string' && preference.projectId.trim()
-                    ? { projectId: preference.projectId }
                     : {}),
                   ...(typeof preference.teamId === 'string' && preference.teamId.trim()
                     ? { teamId: preference.teamId }

@@ -1,17 +1,31 @@
 import type { P1ChatConversationSummary, Task } from '@aglit-ai/types';
-import { groupTasksByProject } from './taskProjectGrouping';
 import { sanitizeTaskPresentationText } from './taskPresentation';
 
-export function projectSettingsTasks(
+export function sessionSubtasks(
   tasks: Task[],
-  projectId: string,
-  employeeId: string
+  scope: { taskId?: string; sessionId?: string; employeeId: string; deviceId?: string | null }
 ): P1ChatConversationSummary[] {
-  const summaries: P1ChatConversationSummary[] = tasks
-    .filter(task => task.kind !== 'project' && task.kind !== 'chat')
+  return tasks
+    .filter(task => {
+      if (task.kind === 'chat' || task.id === scope.taskId) return false;
+      const parentId = task.parentTaskReference?.parentId ?? task.parentTaskId;
+      if (scope.taskId && parentId === scope.taskId) return true;
+      if (
+        scope.sessionId && task.creationOrigin?.sessionId === scope.sessionId &&
+        task.creationOrigin.employeeId === scope.employeeId
+      ) return true;
+      const delegation = task.delegatedExecution;
+      return Boolean(
+        scope.sessionId && scope.deviceId &&
+          delegation?.role === 'manager' &&
+          delegation.originSessionId === scope.sessionId &&
+          delegation.managerEmployeeId === scope.employeeId &&
+          delegation.managerDeviceId === scope.deviceId
+      );
+    })
     .map(task => ({
       id: task.id,
-      employeeId: task.chatTarget?.employeeId || employeeId,
+      employeeId: task.chatTarget?.employeeId || scope.employeeId,
       agentName: '',
       title: sanitizeTaskPresentationText(task.name) || task.id,
       preview: sanitizeTaskPresentationText(task.description),
@@ -31,9 +45,4 @@ export function projectSettingsTasks(
         recentPreviewLatestKind: task.status === 'draft' ? 'draft_task' : 'task_definition',
       } as P1ChatConversationSummary['sessionContext'],
     }));
-  return (
-    groupTasksByProject(summaries, [{ id: projectId, name: 'Project' }], true).find(
-      group => group.id === projectId
-    )?.summaries || []
-  );
 }

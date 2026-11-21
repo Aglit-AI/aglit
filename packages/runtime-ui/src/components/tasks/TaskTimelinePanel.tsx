@@ -4,15 +4,11 @@ import { useSessionConversationStore } from '../../stores/sessionConversationSto
 import { VirtualList } from '../shared/VirtualList';
 import { TaskCardDetails } from './TaskCardDetails';
 import { type ParentTaskLabel, TaskCompactMetadata } from './TaskCompactMetadata';
-import { TaskProjectHeading } from './TaskProjectHeading';
-import { groupTasksByProject } from './taskProjectGrouping';
 import { getTaskStatusBucket } from './taskStatus';
 
 type Summary = P1ChatConversationSummary;
 type Props = {
   summaries: Summary[];
-  projects: { id: string; name: string; projectColor?: string }[];
-  organizeByProjects: boolean;
   cycleStartDate: string;
   days: string[];
   loading?: boolean;
@@ -38,56 +34,28 @@ const statusLabel = (summary: Summary) =>
   })[getTaskStatusBucket(summary)];
 
 export function TaskTimelinePanel(props: Props) {
-  const { summaries, projects, organizeByProjects, cycleStartDate, days, onOpenTask } = props;
+  const { summaries, cycleStartDate, days, onOpenTask } = props;
   const conversations = useSessionConversationStore(state => state.conversations);
   const selected = summaries.filter(summary => cycleOf(summary) === cycleStartDate);
   const other = summaries.filter(
     summary => cycleOf(summary) && cycleOf(summary) !== cycleStartDate
   );
   const backlog = summaries.filter(summary => !cycleOf(summary));
-  const groupsFor = (tasks: Summary[]) => groupTasksByProject(tasks, projects, organizeByProjects);
 
-  const metadata = (summary: Summary) => {
-    const group = groupTasksByProject([summary], projects, true)[0];
-    return (
-      <>
+  const metadata = (summary: Summary) => (
         <TaskCompactMetadata
           summary={summary}
           conversation={conversations[summary.id]}
           progressLoading={props.loading}
           issueKey={props.issueKeyBySummaryId.get(summary.id)}
-          project={
-            group && group.id !== 'unassigned'
-              ? { name: group.name, color: group.color }
-              : undefined
-          }
           parentTaskLabels={props.parentTaskLabels}
           onOpenParentTask={props.onOpenParentTask}
         />
-      </>
-    );
-  };
+  );
 
-  const cards = (tasks: Summary[], showCycle: boolean) =>
-    groupsFor(tasks).map(group => (
-      <section
-        key={group.id}
-        className="mb-4 min-w-0"
-        aria-label={organizeByProjects ? `${group.name} tasks` : undefined}
-      >
-        {organizeByProjects ? (
-          <TaskProjectHeading
-            name={group.name}
-            color={group.color}
-            count={group.summaries.length}
-            onOpen={
-              projects.some(project => project.id === group.id)
-                ? () => props.onOpenParentTask(group.id)
-                : undefined
-            }
-          />
-        ) : null}
-        <VirtualList items={group.summaries} itemKey={summary => summary.id} estimatedHeight={220}
+  const cards = (tasks: Summary[], showCycle: boolean) => (
+      <section className="mb-4 min-w-0">
+        <VirtualList items={tasks} itemKey={summary => summary.id} estimatedHeight={220}
           minColumnWidth={280} gap={8}>
           {summary => (
             <div
@@ -112,7 +80,7 @@ export function TaskTimelinePanel(props: Props) {
           )}
         </VirtualList>
       </section>
-    ));
+  );
 
   return (
     <div
@@ -160,7 +128,7 @@ export function TaskTimelinePanel(props: Props) {
           <div style={{ minWidth: `${256 + days.length * 112}px` }}>
             <div className="flex border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
               <span className="w-64 shrink-0 border-r border-neutral-200 px-3 py-2">
-                {organizeByProjects ? 'Project / task' : 'Task'}
+                Task
               </span>
               <div
                 className="grid flex-1"
@@ -176,29 +144,8 @@ export function TaskTimelinePanel(props: Props) {
                 ))}
               </div>
             </div>
-            {groupsFor(selected).map(group => (
-              <section
-                key={group.id}
-                aria-label={organizeByProjects ? `${group.name} tasks` : undefined}
-              >
-                {organizeByProjects ? (
-                  <div className="px-3 pt-3">
-                    <TaskProjectHeading
-                      name={group.name}
-                      color={group.color}
-                      count={group.summaries.length}
-                      onOpen={
-                        projects.some(project => project.id === group.id)
-                          ? () => props.onOpenParentTask(group.id)
-                          : undefined
-                      }
-                    />
-                  </div>
-                ) : null}
-                <VirtualList items={group.summaries} itemKey={summary => summary.id} estimatedHeight={160}>
-                {summary => {
-                  const project = groupTasksByProject([summary], projects, true)[0];
-                  return (
+                <VirtualList items={selected} itemKey={summary => summary.id} estimatedHeight={160}>
+                {summary => (
                     <div
                       key={summary.id}
                       className="flex border-b border-neutral-100 text-sm last:border-b-0"
@@ -230,11 +177,7 @@ export function TaskTimelinePanel(props: Props) {
                           <button
                             type="button"
                             onClick={() => onOpenTask(summary)}
-                            className="w-full rounded-md px-3 py-1.5 text-left text-xs font-semibold text-white shadow-sm hover:opacity-85"
-                            style={{
-                              backgroundColor:
-                                project?.id === 'unassigned' ? '#6366f1' : project?.color,
-                            }}
+                            className="w-full rounded-md bg-indigo-500 px-3 py-1.5 text-left text-xs font-semibold text-white shadow-sm hover:opacity-85"
                             aria-label={`Open ${summary.title}, planned for week of ${cycleStartDate}`}
                           >
                             {statusLabel(summary)}
@@ -242,11 +185,8 @@ export function TaskTimelinePanel(props: Props) {
                         </div>
                       </div>
                     </div>
-                  );
-                }}
+                )}
                 </VirtualList>
-              </section>
-            ))}
           </div>
         </div>
       </div>

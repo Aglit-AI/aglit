@@ -11,7 +11,7 @@ import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity'
 import { Dialog } from '../../Dialog';
 import { ChatApprovalSettings } from '../ChatApprovalSettings';
 import { SecureImage } from '../../shared/SecureMedia';
-import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
+import { SessionSubtasksTab } from '../SessionSubtasksTab';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import type { SessionConfigSummary } from './SessionDetailsTab';
@@ -240,7 +240,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     { id: 'approval', label: 'Approval mode' },
     { id: 'participants', label: 'Participants' },
     { id: 'audit', label: 'Audit' },
-    ...(identity.kind === 'project' ? [{ id: 'tasks' as const, label: 'Tasks' }] : []),
+    { id: 'tasks', label: 'Subtasks' },
   ];
 
   // Legacy callers and persisted selections can still request retired tabs.
@@ -386,10 +386,11 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
               )}
             </div>
           ) : null}
-          {selectedTab === 'tasks' && identity.kind === 'project' ? (
-            <ProjectSettingsTasksTab
-              projectId={identity.taskId}
-              employeeId={identity.employeeId || 'root-agent'}
+          {selectedTab === 'tasks' && sessionId && identity.employeeId ? (
+            <SessionSubtasksTab
+              taskId={identity.taskId}
+              sessionId={sessionId}
+              employeeId={identity.employeeId}
               deviceId={deviceId}
               onClose={onClose}
             />

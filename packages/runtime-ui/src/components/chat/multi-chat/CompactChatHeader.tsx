@@ -4,7 +4,6 @@ import { CircleAlert, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
-import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
 import {
   type MiniChatDescriptor,
   type MiniChatParticipant,
@@ -13,7 +12,6 @@ import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ChatGroupAvatar } from '../shared/ChatGroupAvatar';
 import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
-import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
@@ -92,13 +90,7 @@ export function CompactChatHeader({
   });
   const employeeName =
     chat.participants.find(participant => participant.id === chat.employeeId)?.name?.trim() || '';
-  const project = persistedTaskMetadata?.project;
   const taskIcon = persistedTaskMetadata?.icon;
-  const { openProject, pending: projectPending } = useTaskProjectChat({
-    project,
-    deviceId: chat.deviceId,
-    employeeId: chat.employeeId,
-  });
   const title = formatTaskConversationTitle(
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel || '',
     persistedTaskMetadata?.title?.trim() || chat.title.trim()
@@ -170,9 +162,7 @@ export function CompactChatHeader({
                   {ATTENTION_LABELS[attention]}
                 </span>
                 <span className={`flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight ${showDarkAttention ? 'text-neutral-300' : 'text-neutral-600'}`}>
-                  {project?.isSelf ? (
-                    <ProjectHeaderIcon project={project} />
-                  ) : taskIcon ? (
+                  {taskIcon ? (
                     <TaskHeaderIcon icon={taskIcon} />
                   ) : null}
                   <HoverScrollTitle>{title}</HoverScrollTitle>
@@ -185,9 +175,7 @@ export function CompactChatHeader({
                 }`}
                 title={title || undefined}
               >
-                {project?.isSelf ? (
-                  <ProjectHeaderIcon project={project} />
-                ) : taskIcon ? (
+                {taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
                 <HoverScrollTitle>{title}</HoverScrollTitle>
@@ -195,9 +183,7 @@ export function CompactChatHeader({
             ) : (
               <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
                 className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} hover:underline ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
-                {project?.isSelf ? (
-                  <ProjectHeaderIcon project={project} />
-                ) : taskIcon ? (
+                {taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
                 <HoverScrollTitle>{title}</HoverScrollTitle>
@@ -211,15 +197,6 @@ export function CompactChatHeader({
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >
-            {project && !project.isSelf && ticketLabel ? (
-              <span className="mr-1.5 inline-flex shrink-0">
-                <ProjectHeaderIcon
-                  project={project}
-                  onOpen={openProject}
-                  pending={projectPending}
-                />
-              </span>
-            ) : null}
             {fixedMetaLabel ? <span className="shrink-0">{fixedMetaLabel}</span> : null}
             {fixedMetaLabel && requesterEmail ? (
               <span className="shrink-0 px-1" aria-hidden="true">
