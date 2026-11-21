@@ -18,6 +18,7 @@ export async function queueProviderFollowUp(options: {
   logMessage: (metadata: UserMessageInput['metadata']) => Promise<void>;
   deliver: (message: string) => void;
   dispatcher: FollowUpDispatcher;
+  dispatchInBackground?: boolean;
 }): Promise<void> {
   const { employeeId, sessionId, sessionPath, messageId, message } = options;
   await runIdempotentQueuedChatMessage(
@@ -63,9 +64,10 @@ export async function queueProviderFollowUp(options: {
         ...(attachments.length ? { attachments } : {}),
       });
       await options.dispatcher.ready(intent);
-      await options.dispatcher.dispatch(intent).catch(error => {
+      const dispatch = options.dispatcher.dispatch(intent).catch(error => {
         console.warn('[ProviderFollowUp] Follow-up remains durably pending', error);
       });
+      if (!options.dispatchInBackground) await dispatch;
       return { content: [] };
     }
   );
