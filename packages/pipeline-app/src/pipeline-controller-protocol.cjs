@@ -9,6 +9,7 @@ const runnerWaitReasons=Object.freeze([
  'Original installed pipeline employee unavailable',
  'Sign in to the Pipeline controller as the original account owner',
  'The Pipeline controller cannot read the enrolled device inventory',
+ 'Waiting for the enrolled Pipeline owner inventory',
  'The Pipeline controller cannot reach every enrolled device',
  'The selected Pipeline employee is absent from the enrolled device roster',
  'Multiple enrolled devices report the selected Pipeline employee',

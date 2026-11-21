@@ -222,7 +222,11 @@ async function readNativePublication(){
  const read=()=>control(input.configPath,'pipelines-cli-acceptance',{run_id:input.runId,source:input.source});
  let value;
  try{value=await read();}catch(error){
-  if(!publicationTransportUnavailable(error))throw controlRejected(error);
+  // Older controllers mask transient owner inventory failures in their callback.
+  // One fresh read is safe even when that generic acknowledgement was a denial:
+  // no publication can proceed without a newly validated positive projection.
+  const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence';
+  if(!uncertain&&!publicationTransportUnavailable(error))throw controlRejected(error);
   // Only replay this read. A fresh authenticated reply still has to match the
   // original projection, active run, native supervisor and frozen source.
   await pause(nativePublicationReadRetryDelayMs);
@@ -244,6 +248,7 @@ function controlRejected(error){
 function publicationTransportUnavailable(error){
  const message=error?.message??'';
  return ['ECONNRESET','ECONNREFUSED','EPIPE'].includes(error?.code)||message==='fetch failed'||
+   message==='Waiting for the enrolled Pipeline owner inventory'||
    message==='Native connection closed before command acknowledgement'||
    /^Managed-device Realtime request timed out after \d+ms$/.test(message)||
    /^Managed-device (?:transport rejected encrypted request|Realtime request failed) \((?:408|429|5\d\d)\)(?::|$)/.test(message);
