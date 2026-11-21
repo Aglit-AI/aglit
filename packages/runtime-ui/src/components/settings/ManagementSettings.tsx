@@ -91,11 +91,11 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       status.textContent = 'Loading teams…';
       root.querySelector('#message')!.textContent = '';
       const origin = resolvePublicAccountOrigin(window.location.origin);
-      const selected = browserAccountServerOrigin();
-      const transport = selected ? accountServerFetch(selected) : fetch;
+      const accountServer = browserAccountServerOrigin();
+      const transport = accountServer ? accountServerFetch(accountServer) : fetch;
       const fetchTeam: typeof fetch = (path, init) => {
         if (typeof path !== 'string' || !path.startsWith('/api/') ||
-            selected !== browserAccountServerOrigin() || origin !== resolvePublicAccountOrigin(window.location.origin)) {
+            accountServer !== browserAccountServerOrigin() || origin !== resolvePublicAccountOrigin(window.location.origin)) {
           throw Error('Team account server changed. Refresh Teams.');
         }
         const url = new URL(path, origin);
