@@ -70,7 +70,7 @@ async function startEngineTls({ engine, certificateFile, privateKeyFile }) {
     socket.pipe(backend).pipe(socket);
   });
   server.on('connection', socket => {
-    if (stopped || sockets.size >= 128) { socket.destroy(); return; }
+    if (stopped) { socket.destroy(); return; }
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
     socket.on('error', () => {});
