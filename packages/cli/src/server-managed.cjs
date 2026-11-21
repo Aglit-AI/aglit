@@ -14,7 +14,10 @@ const releaseRecipes = {
     setting: 'connectionFile',
     privateFile: ['.aglit-ai', 'staging', 'target.json'],
     command: 'deploy:staging:artifact',
-    script: 'node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared --shared-open-orange',
+    // Promotion preserves the target's installed storage engine. The deployer
+    // requires shared OpenOrange automatically when the connection has >1 client;
+    // forcing it here would turn every single-host release into a data migration.
+    script: 'node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared',
   },
   production: {
     provider: 'cloudflare',
