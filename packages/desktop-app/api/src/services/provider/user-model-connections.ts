@@ -49,7 +49,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
   const installed=await employees.getInstalledEmployeeScope(getLocalSessionDeviceId());
   const employee=installed?await employees.getAgent(installed.employeeId,{skipProviderHydration:true}):null;
   await assertOwner();
-  if (!expectedEmail) await migrateTeamAccountPool(storage, owner, assertOwner, async (poolIds, poolId) => {
+  const migrateLegacyPool = () => migrateTeamAccountPool(storage, owner, assertOwner, async (poolIds, poolId) => {
     await employees.migrateModelPoolSelections(poolIds, poolId, assertOwner);
     const system = container.resolve(SystemSettingsService);
     const settings = await system.getSettings();
@@ -58,7 +58,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
       await assertOwner();
       await system.updateSettings({ providerSettings: { ...settings.providerSettings, chatEndpointId: poolId, useModelProxy: true } });
     }
-  }).catch(async () => { await assertOwner(); });
+  });
   const local = async (connectionIds?: readonly string[], codexModel?: string) => {
     await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
     const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
@@ -93,6 +93,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
     nativeVoiceConnection: async () => { await assertOwner(); return selectedConsumerVoiceConnection(storage, owner); },
     prepareNativeVoice: id => prepareConsumerVoiceConnection(storage, owner, id, assertOwner),
     syncTeamCatalogs: async () => {
+      await migrateLegacyPool().catch(async () => { await assertOwner(); });
       await createTeamPoolConnection({ storage, owner, assertOwner, local, syncCatalogs: true, acquireNativeVoice: id => service.acquireNativeVoiceAccount(id), readOwnerToken: async () => (await identity()).token });
     },
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
