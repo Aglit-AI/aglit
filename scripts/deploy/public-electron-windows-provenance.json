@@ -331,8 +331,8 @@
   ],
   "builderPatch": {
     "path": "patches/app-builder-lib@26.15.3.patch",
-    "bytes": 12255,
-    "sha256": "e861e6a93887b6a09a0aa80f0c62138409147367966177422572683bfdbba6b5"
+    "bytes": 12236,
+    "sha256": "66b9407e9e278eeac0c27fc4a24ba59ea5700a58be33bec5de62fab93c48b688"
   },
   "observedSourceLock": {
     "sourceCommit": "029825d4f4d2378e28c54d31429b3228fb2c33cb",
