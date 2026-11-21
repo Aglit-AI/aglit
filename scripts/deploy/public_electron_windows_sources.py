@@ -20,7 +20,7 @@ import urllib.request
 from urllib.parse import urlsplit
 import zipfile
 
-PACKET_SHA256 = '73b70723639cba0eed31a1489bbdd6d0940ac9aedb230aebbf90f1a34c7f7b42'
+PACKET_SHA256 = '28b62f5fc24e141de41a1fc753006a1335a25e32c073dbf4d3cbca108bd723d2'
 MAX_HEADER = 32 * 1024**2
 MAX_LOCK = 4 * 1024**2
 

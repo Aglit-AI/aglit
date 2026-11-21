@@ -156,6 +156,16 @@ diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
          }
          await packager.signIf(uninstallerPath);
          delete defines.BUILD_UNINSTALLER;
+@@ -555,7 +567,8 @@
+         const makensis = await (0, windows_1.getMakeNsisPath)((_a = this.packager.config.toolsets) === null || _a === void 0 ? void 0 : _a.nsis, this.options.customNsisBinary);
+         const { stdout, stderr } = await (0, builder_util_1.spawnAndWriteWithOutput)(makensis.path, args, script, {
+             env: { ...process.env, ...((_b = makensis.env) !== null && _b !== void 0 ? _b : {}) },
+-            cwd: nsisUtil_1.nsisTemplatesDir,
++            // Win32 process creation needs an extended path for deep pnpm workspaces.
++            cwd: process.platform === "win32" ? path.toNamespacedPath(nsisUtil_1.nsisTemplatesDir) : nsisUtil_1.nsisTemplatesDir,
+         });
+         (0, nsisValidation_1.checkMakensisOutput)(stdout, stderr);
+         // Only verify output size for the final, non-web installer.
 diff --git a/out/targets/archive.js b/out/targets/archive.js
 --- a/out/targets/archive.js
 +++ b/out/targets/archive.js
