@@ -37,7 +37,7 @@ export function ExpandableText({ text, title, className = '', children, image }:
         }}
       >
         <div className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</div>
-        {image ? <SecureImage src={image.src} alt={image.alt} loading="lazy" className="h-10 w-14 shrink-0 rounded border border-neutral-200 object-cover" /> : null}
+        {image ? <SecureImage src={image.src} alt={image.alt} loading="lazy" className="h-auto w-auto max-h-10 max-w-[40%] shrink-0 rounded border border-neutral-200 object-contain" /> : null}
       </div>
       {isOpen ? (
         <Dialog isOpen onClose={() => setIsOpen(false)} title={title} showHeaderIcon={false} maxWidth={image ? "4xl" : "lg"}>
