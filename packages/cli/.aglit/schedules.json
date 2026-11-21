@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "branches": {
+    "mac": "Desktop and CLI (Mac)",
+    "windows": "Desktop and CLI (Windows)"
+  }
+}
