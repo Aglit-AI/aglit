@@ -411,6 +411,7 @@ export class CodexNativeConversation {
   private nativeChildIsLive?: () => boolean;
   private completedTurns = new Set<string>();
   private completingTurn = false;
+  private waitingForNativeGoal = false;
   private pendingTurnCompletion = false;
 
   constructor(
@@ -1276,6 +1277,7 @@ export class CodexNativeConversation {
         return;
       }
       if (message.method === 'turn/started') {
+        this.waitingForNativeGoal = false;
         if (this.turnSubmittedAt !== undefined)
           this.reportProtocolTiming('turn-started', Math.round(performance.now() - this.turnSubmittedAt));
         if (this.voiceLease && this.idle) {
@@ -1347,6 +1349,11 @@ export class CodexNativeConversation {
         }
         this.pendingTurnCompletion = true;
         void this.completeTurn();
+      } else if (message.method === 'thread/goal/updated' || message.method === 'thread/goal/cleared') {
+        if (this.waitingForNativeGoal && this.turnId === null) {
+          this.pendingTurnCompletion = true;
+          void this.completeTurn();
+        }
       } else if (message.method === 'error') {
         if (!params.willRetry) this.fail(new Error(params.error?.message ?? 'Codex native error'));
       }
@@ -1436,31 +1443,48 @@ export class CodexNativeConversation {
       this.sending ||
       this.completingTurn ||
       this.pendingMcpCalls.size ||
-      (this.options.resident === true && this.turnId !== null) ||
+      this.turnId !== null ||
       !this.pendingTurnCompletion
     )
       return;
     this.pendingTurnCompletion = false;
+    this.completingTurn = true;
+    this.waitingForNativeGoal = false;
+    const completedTurnId = this.lifecycleTurnId;
+    const superseded = () => this.stopped || this.turnId !== null || this.lifecycleTurnId !== completedTurnId;
+    const hasQueuedInput = () => this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length > 0;
+    let deliverQueuedInput = false;
     try {
       await this.lifecycleWrite;
-      if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
-        await this.deliverFollowUps();
+      if (superseded()) return;
+      if (hasQueuedInput()) {
+        deliverQueuedInput = true;
         return;
       }
-      this.completingTurn = true;
-      try {
-        if (!this.voiceTurn) await this.options.onTurnCompleted?.();
-      } finally {
-        this.completingTurn = false;
+      if (this.threadId && !this.voiceTurn) {
+        this.waitingForNativeGoal = true;
+        const state = await this.request('thread/goal/get', { threadId: this.threadId }).catch(error => {
+          if (error instanceof Error && error.message === 'goals feature is disabled') return null;
+          throw error;
+        });
+        if (superseded()) return;
+        if (state?.goal?.status === 'active' && !hasQueuedInput()) return;
+        this.waitingForNativeGoal = false;
       }
-      if (this.stopped) return;
-      if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
-        await this.deliverFollowUps();
+      if (!this.voiceTurn && !hasQueuedInput()) await this.options.onTurnCompleted?.();
+      if (superseded()) return;
+      if (hasQueuedInput()) {
+        deliverQueuedInput = true;
         return;
       }
-      if (this.lifecycleTurnId) {
-        this.persistLifecycle('set', this.lifecycleTurnId, 'completed');
+      if (completedTurnId) {
+        this.persistLifecycle('set', completedTurnId, 'completed');
         await this.lifecycleWrite;
+        if (superseded()) return;
+        if (hasQueuedInput()) {
+          deliverQueuedInput = true;
+          return;
+        }
       }
       if (this.threadId && this.rolloutPath && this.options.historyHome && this.options.memoryTemplate) {
         const completedCount = this.completedTurns.size;
@@ -1484,6 +1508,10 @@ export class CodexNativeConversation {
       this.options.finish(false);
     } catch (error) {
       this.fail(error);
+    } finally {
+      this.completingTurn = false;
+      if (this.pendingTurnCompletion) void this.completeTurn();
+      else if (deliverQueuedInput) await this.deliverFollowUps();
     }
   }
 
