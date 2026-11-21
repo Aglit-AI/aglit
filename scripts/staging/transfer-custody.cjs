@@ -347,11 +347,30 @@ function createCustody({hardwareUuid,processIdentity}={}){
   need(owner.version===1&&owner.transferOwner===saved.value.owner&&owner.sourceSha===saved.value.sourceSha&&owner.artifactSha256===saved.value.artifactSha256,'Original rolled-back candidate binding differs');
   const previous=path.join(lease,'ingress.previous.plist');
   const plist=path.join(require('node:os').homedir(),'Library/LaunchAgents/ai.aglit.staging.tls-gateway.plist');
-  for(const file of [previous,plist]){
+  const early=!fs.existsSync(previous);
+  for(const file of early?[plist]:[previous,plist]){
    canonical(file);const stat=fs.lstatSync(file);
    need(stat.isFile()&&stat.uid===process.getuid()&&stat.nlink===1&&stat.size<=65536,'Original ingress configuration required');
   }
-  need(fs.readFileSync(previous).equals(fs.readFileSync(plist)),'Previous ingress configuration must be restored');
+  if(early){
+   // Package installation can fail in the inactive slot before ingressRelease
+   // snapshots its plist. Verify the still-serving original package directly.
+   const slot=path.basename(live), inactive=slot==='a'?'b':'a';
+   const prior=read(path.join(state,'server-install-'+slot,'installation.json')).value;
+   const candidate=path.join(state,'releases',inactive);
+   const plan=read(path.join(state,'open-orange-cutover.json')).value;
+   need(prior.serverRuntime==='miniflare'&&prior.sourceSha===current.value.sourceSha&&prior.artifactSha256===current.sha256&&
+     plan.previousSourceSha===prior.sourceSha&&plan.previousArtifactSha256===prior.artifactSha256&&
+     !fs.existsSync(path.join(lease,'primary-activation.json'))&&!fs.existsSync(path.join(state,'ingress-maintenance'))&&
+     !fs.existsSync(path.join(state,'server-install-'+inactive,'installation.json'))&&
+     read(path.join(candidate,'manifest.json'),{publishedManifest:true}).sha256===saved.value.artifactSha256,
+     'Original release and unactivated failed package required');
+   const cli=path.join(state,'server-install-'+slot,'node_modules/@aglit-ai/server/dist/cli.cjs');
+   const service=JSON.parse(require('node:child_process').execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));
+   const args=[process.execPath,cli,'ingress','--config',path.join(require('node:os').homedir(),'.aglit-ai/development/private-dev-access/gateway.json'),'--drain-file',path.join(state,'ingress-maintenance')];
+   need(service.Label==='ai.aglit.staging.tls-gateway'&&same(service.ProgramArguments,args)&&
+     sha(fs.readFileSync(cli))===prior.packageFiles['dist/cli.cjs'],'Original packaged Staging ingress required');
+  }else need(fs.readFileSync(previous).equals(fs.readFileSync(plist)),'Previous ingress configuration must be restored');
   const probe=require('node:child_process').execFileSync('/usr/bin/curl',['--fail','--silent','--max-time','6','https://staging.aglit.ai/__aglit_staging_revision'],{encoding:'utf8',maxBuffer:8192,timeout:8000});
   const served=JSON.parse(probe);
   need(served.sourceSha===current.value.sourceSha&&served.artifactSha256===current.sha256,'Restored Staging revision is not yet serving');
@@ -359,7 +378,7 @@ function createCustody({hardwareUuid,processIdentity}={}){
     read(path.join(live,'manifest.json'),{publishedManifest:true}).sha256===current.sha256,'Staging rollback evidence changed');
   if(lease===expected){fs.renameSync(lease,archived);syncDirectory(root);syncDirectory(state);}
   else need(!fs.existsSync(expected),'Unexpected replacement candidate lease');
-  return {sourceSha:served.sourceSha,artifactSha256:served.artifactSha256,receiver};
+  return {sourceSha:served.sourceSha,artifactSha256:served.artifactSha256,receiver:decision.value.receiver};
  }
  function recover(state,owner,hash,proof,replacement){
   host(state);need(uuid.test(owner)&&hex.test(hash));

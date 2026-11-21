@@ -79,7 +79,7 @@ async function prepare({reuseOnly=false}={}){
   verifyWebsiteEnvironment(fs.readFileSync(path.join(artifact,'website/web-environment.js'),'utf8'),ORIGIN);
   for(const name of ['http-front.cjs','console-routes.generated.cjs'])fs.copyFileSync(path.join(server,'src',name),path.join(artifact,name));
   for(const name of [
-   'runtime.cjs','install.cjs','transfer-custody.cjs',
+   'runtime.cjs','install.cjs','transfer-custody.cjs','open-orange-package-lock.json',
    'cutover-primary.cjs','cutover-account.cjs','cutover-plan.cjs','cutover-transaction.cjs','cutover-journal.cjs','cutover-ingress.cjs','cutover-storage.cjs',
    'cutover-legacy.cjs','cutover-stripe.cjs','cutover-import.cjs','cutover-engine.cjs','capture-consistent-snapshot.cjs',
    'archive-r2-snapshot.cjs','archive-kv-snapshot.cjs','snapshot-source-sqlite.cjs',
