@@ -292,7 +292,7 @@ export class OnDeviceComputer {
   }
   async providerStatus() {
     const provider = this.selectedProvider;
-    const connected = await this.adapter.connected();
+    const connected = await this.adapter.connected(undefined, {});
     if (provider !== this.selectedProvider) return false;
     this.providerConnected = connected; return connected;
   }
