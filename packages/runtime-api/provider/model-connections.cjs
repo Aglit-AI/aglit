@@ -4,9 +4,13 @@ function selectModelConnection(connections, preferred, model) {
     (!model || connection.models.some(entry => entry.id === model));
   if (preferred) {
     const selected = connections.find(connection => connection.id === preferred);
-    return selected && eligible(selected)
-      ? { status: 'selected', connection_id: selected.id }
-      : { status: 'preferred-unavailable', connection_id: null };
+    if (selected && eligible(selected)) return { status: 'selected', connection_id: selected.id };
+    if (preferred.startsWith('local:team-pool:')) {
+      const local = connections.filter(connection => connection.kind === 'local' &&
+        !connection.id.startsWith('local:team-pool:') && eligible(connection));
+      if (local.length) return selectModelConnection(local, null, model);
+    }
+    return { status: 'preferred-unavailable', connection_id: null };
   }
   const available = connections.filter(eligible);
   const isTeamPool = connection => (connection.source_connection_id ?? connection.id).startsWith('local:team-pool:');

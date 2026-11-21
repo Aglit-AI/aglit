@@ -223,7 +223,7 @@ export async function createTeamPoolConnection(deps: {
       if (cache.pending === pending) cache.pending = undefined;
     }
   };
-  const snapshot = await readPool(true);
+  let snapshot = await readPool(!deps.syncCatalogs);
   const refKey = (ref: AccountRef) => JSON.stringify([ref.deviceId, ref.connectionId]);
   const channel = (target: string) => {
     const peer = computers.find(computer => computer.deviceId === target);
@@ -237,6 +237,32 @@ export async function createTeamPoolConnection(deps: {
 
   const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, teamId);
   if (deps.syncCatalogs) {
+    if (snapshot.canManage) {
+      try {
+        const seenKey = JSON.stringify([owner.ownerId, teamId, deviceId]);
+        const seen = new Set(await storage.get<string[]>('model-account-pool-discovery', seenKey) ?? []);
+        const detected = (await deps.local()).filter(account => account.available &&
+          (account.expiresAt ?? Infinity) > Date.now() && (account.credentialInfo || account.readCredential || account.readNativeVoice) &&
+          !seen.has(account.id));
+        const newRefs = detected.filter(account => !snapshot.accounts.some(ref =>
+          ref.deviceId === deviceId && ref.connectionId === account.id)).map(account => ({ deviceId, connectionId: account.id }));
+        if (detected.length) {
+          await assertOwner();
+          if (newRefs.length) {
+            snapshot = await readTeamAccountPool(await deps.readOwnerToken?.() ?? owner.token, teamId, {
+              expectedRevision: snapshot.revision, accounts: [...snapshot.accounts, ...newRefs],
+            });
+            cache.confirmed = { snapshot, confirmedAt: Date.now() };
+          }
+          await assertOwner();
+          for (const account of detected) seen.add(account.id);
+          await storage.put('model-account-pool-discovery', seenKey, [...seen]);
+        }
+      } catch {
+        // A concurrent pool edit or offline registry can be retried on the next catalog refresh.
+        await assertOwner();
+      }
+    }
     for (const target of new Set(snapshot.accounts.map(ref => ref.deviceId))) {
       if (target === deviceId) continue;
       try {
