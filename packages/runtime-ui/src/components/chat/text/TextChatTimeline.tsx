@@ -4604,7 +4604,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       ) : null}
 
       </div>
-      {todoProgress}
       {/* Assistant Chain Dialog */}
       {assistantDialogPayload && (
         <AssistantReasoningDialog
