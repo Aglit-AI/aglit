@@ -5514,6 +5514,10 @@ ${toolsList}
       : undefined;
 
     const sessionChatProvider = sessionConfig?.providerSettings?.chatProvider;
+    const inheritsChatModel =
+      sessionConfig?.providerSource === 'session' &&
+      sessionChatProvider === null &&
+      sessionConfig.providerSettings?.chatModel === null;
 
     if (sessionChatProvider && typeof sessionChatProvider === 'string') {
       const normalizedProvider = normalizeProviderInput(sessionChatProvider);
@@ -5615,7 +5619,7 @@ ${toolsList}
                 ? entryMetadata.model
                 : undefined;
 
-            if (metaProvider || metaModel) {
+            if (!inheritsChatModel && (metaProvider || metaModel)) {
               const normalizedProvider = normalizeProviderInput(metaProvider || null) || undefined;
               if (normalizedProvider || metaModel) {
                 await updateSessionProviderSettings(sessionPath, {

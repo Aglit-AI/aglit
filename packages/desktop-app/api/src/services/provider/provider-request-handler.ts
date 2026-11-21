@@ -3293,6 +3293,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionReasoningEffortOverride: ProviderReasoningEffort | null = null;
       let hasSessionReasoningEffortOverride = false;
       let sessionConfigProviderSource: string | undefined;
+      let inheritsChatModel = false;
       let sessionConfigUseModelProxy: boolean | undefined;
       let sessionChatEndpointId: string | undefined;
       let sessionModelConnectionSource: 'device' | undefined;
@@ -3310,8 +3311,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
           const parsed = JSON.parse(rawConfig) as {
             providerSettings?: {
-              chatProvider?: string;
-              chatModel?: string;
+              chatProvider?: string | null;
+              chatModel?: string | null;
               useModelProxy?: boolean;
               chatEndpointId?: string;
               reasoningEffort?: string | null;
@@ -3332,6 +3333,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
+          inheritsChatModel =
+            sessionConfigProviderSource === 'session' &&
+            parsed.providerSettings?.chatProvider === null &&
+            parsed.providerSettings.chatModel === null;
           hasSessionReasoningEffortOverride = Object.prototype.hasOwnProperty.call(
             parsed,
             'reasoningEffortOverride'
@@ -3534,7 +3539,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const connectionSettings: ProviderModelSettings | undefined = useSystemConnectionSettings
         ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
         : effectiveAgentProviderSettings;
-      const useModelProxy=resolveModelProxyPreference({session:sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
+      const useModelProxy = resolveModelProxyPreference({
+        session: sessionConfigUseModelProxy,
+        agent: connectionSettings?.useModelProxy ??
+          (sessionModelConnectionSource === 'device' && hasUserModelConnectionBroker()),
+      });
       let selectedAccountProvider = effectiveProviderForAgent;
       const configuredAccountModel = sourceModel &&
         /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(sourceModel) && !isProviderDefaultModelSelection(sourceModel)
@@ -4076,15 +4085,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
               : {}),
             providerSettings: {
-              chatProvider: selectedAccountProvider,
-              useModelProxy,
-              ...(sessionChatEndpointId ? { chatEndpointId: sessionChatEndpointId } : {}),
-              chatModel: selectedModelForSession ?? effectiveModelForAgent,
+              ...(inheritsChatModel
+                ? { chatProvider: null, chatModel: null }
+                : {
+                    chatProvider: selectedAccountProvider,
+                    useModelProxy,
+                    ...(sessionChatEndpointId ? { chatEndpointId: sessionChatEndpointId } : {}),
+                    chatModel: selectedModelForSession ?? effectiveModelForAgent,
+                  }),
               ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
               visionProvider: effectiveVisionProvider,
               visionModel: effectiveVisionModel,
             },
-            providerSource,
+            providerSource: inheritsChatModel ? 'session' : providerSource,
             ...(normalizedRequestBodyReasoningEffort
               ? { reasoningEffortOverride: normalizedRequestBodyReasoningEffort }
               : {}),
