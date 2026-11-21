@@ -17,6 +17,7 @@ function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(va
 function validScope(value){return value.scopeKind==='owner-account'&&value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId);}
 function createExternalNodeService(deps,options){
   const root=path.join(deps.stateRoot,'external'),indexFile=path.join(root,'index.json');
+  const commandsAwaitingReceipt = new Set();
   let index, activeAtSave, receiptDelivery;const held=new Map(), receiptRetries=new Map();
   let receiptDeliveryStopped=false;
   function init(){
@@ -145,6 +146,11 @@ function createExternalNodeService(deps,options){
       saveRow(row);return;
     }
     const receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
+    // Status and log reads can arrive during source admission or immediately
+    // after spawn. Only the controller that owns this exact launch can vouch
+    // for it until its supervisor writes the first durable receipt.
+    if (!receipt && commandsAwaitingReceipt.has(row.attemptDirectory)) return;
+    commandsAwaitingReceipt.delete(row.attemptDirectory);
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
     if(receipt.token!==row.token){row.status='interrupted';row.reason='Native receipt ownership differs';saveRow(row);return;}
     retainResult(row,receipt);
@@ -330,6 +336,7 @@ function createExternalNodeService(deps,options){
       row.token=crypto.randomUUID();row.admissions=(row.admissions||0)+1;
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
+      if (input.kind === 'command') commandsAwaitingReceipt.add(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
       try{verify(authorization(row.authorizationId),verified);if(node.employeeId&&await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node),destinationOnly:true}))throw Error('Original selected employee changed before native execution');if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       if(input.kind==='agent'){
@@ -365,9 +372,12 @@ function createExternalNodeService(deps,options){
         nativeEnvironment:admittedEnvironment,commandContext:executionContext.context,logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
       row.executionStarted=true;saveRow(row);
       const child=spawn(executionContext.executable,[supervisorEntry,launch],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,env:{...executionContext.environment,...(executionContext.context?{}:{ELECTRON_RUN_AS_NODE:'1'})}});
+      const directory = row.attemptDirectory;
+      child.once('exit', () => commandsAwaitingReceipt.delete(directory));
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
       return publicReceipt(row);
     }catch(error){
+      commandsAwaitingReceipt.delete(row.attemptDirectory);
       // A measured reserve shortage before acquiring any native custody is
       // temporary admission pressure, not a failed package command. Keep the
       // original request queued so recovery does not need a new source commit.
