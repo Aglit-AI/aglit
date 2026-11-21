@@ -57,6 +57,98 @@ function patchPermissions(source) {
         return [PermissionClientRecord(identifier: identifier, type: 0)]`);
   return source;
 }
+function patchStatusItems(source) {
+  source = replaceOnce(source,
+`        var treeLines = renderer.lines
+        if let occlusionNote {`,
+`        let statusBarStartIndex = renderer.lines.count
+        if let statusBar = copyElement(appElement, attribute: "AXExtrasMenuBar"),
+           !CFEqual(statusBar, rootElement)
+        {
+            var ownerPID: pid_t = 0
+            if AXUIElementGetPid(statusBar, &ownerPID) == .success, ownerPID == app.pid {
+                renderer.statusBarOwnerPID = ownerPID
+                AXSnapshotReadCache.withSnapshot { renderer.render(statusBar) }
+                renderer.statusBarOwnerPID = nil
+            }
+        }
+        var treeLines = renderer.lines
+        if treeLines.count > statusBarStartIndex {
+            treeLines.insert("Status bar items (macOS tray):", at: statusBarStartIndex)
+        }
+        if let occlusionNote {`);
+  source = replaceOnce(source, 'final class ElementRecord {',
+    'final class ElementRecord {\n    var isStatusBarElement = false');
+  source = replaceOnce(source, 'private func boolValue(of element: AXUIElement, attribute: String) -> Bool? {',
+    'func boolValue(of element: AXUIElement, attribute: String) -> Bool? {');
+  source = replaceOnce(source, 'private struct TreeRenderer {',
+    'private struct TreeRenderer {\n    var statusBarOwnerPID: pid_t?');
+  source = replaceOnce(source,
+    '    mutating func render(_ root: AXUIElement, depth: Int = 0, ancestors: [AXUIElement] = []) {',
+`    mutating func render(_ root: AXUIElement, depth: Int = 0, ancestors: [AXUIElement] = []) {
+        if let statusBarOwnerPID {
+            var elementPID: pid_t = 0
+            guard AXUIElementGetPid(root, &elementPID) == .success, elementPID == statusBarOwnerPID else { return }
+        }`);
+  source = replaceOnce(source,
+`        records[index] = record
+
+        if let axIdentifier, let localFrame {`,
+`        record.isStatusBarElement = statusBarOwnerPID != nil
+        records[index] = record
+
+        if let axIdentifier, let localFrame {`);
+  return replaceOnce(source,
+`        if hidesChildren {
+            return
+        }
+
+        for child in childElements {`,
+`        if statusBarOwnerPID != nil, role == kAXMenuBarItemRole as String {
+            guard boolValue(of: root, attribute: kAXSelectedAttribute) == true else { return }
+            for menu in copyArray(root, attribute: kAXChildrenAttribute) ?? [] where
+                stringValue(of: menu, attribute: kAXRoleAttribute) == kAXMenuRole as String
+            {
+                render(menu, depth: depth + 1, ancestors: nextAncestors)
+            }
+            return
+        }
+        if hidesChildren {
+            return
+        }
+
+        for child in childElements {`);
+}
+function patchStatusItemPress(source) {
+  return replaceOnce(source,
+`        if let elementIndex {
+            let record = try lookupElement(snapshot: snapshot, index: elementIndex)
+            guard let windowPoint = clickPoint(for: record, snapshot: snapshot) else {`,
+`        if let elementIndex {
+            let record = try lookupElement(snapshot: snapshot, index: elementIndex)
+            if record.isStatusBarElement {
+                var ownerPID: pid_t = 0
+                guard clickMethod == .accessibility, button == .left, clickCount == 1,
+                      let element = record.element,
+                      AXUIElementGetPid(element, &ownerPID) == .success, ownerPID == snapshot.app.pid,
+                      boolValue(of: element, attribute: kAXEnabledAttribute) != false,
+                      record.rawActions.contains(kAXPressAction as String)
+                else {
+                    throw ComputerUseError.message("App-owned status elements require a single accessibility press on an enabled item")
+                }
+                try requireUsableComputerUseSession()
+                let isMenuBarItem = record.role == kAXMenuBarItemRole as String
+                let wasSelected = isMenuBarItem && boolValue(of: element, attribute: kAXSelectedAttribute) == true
+                let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+                let openedMenu = result == .cannotComplete && isMenuBarItem && !wasSelected
+                    && boolValue(of: element, attribute: kAXSelectedAttribute) == true
+                guard result == .success || openedMenu else {
+                    throw ComputerUseError.message("Status item accessibility press returned \\(result.rawValue); read app state before deciding what to do next")
+                }
+                return try actionResult(for: query)
+            }
+            guard let windowPoint = clickPoint(for: record, snapshot: snapshot) else {`);
+}
 function prepare(helperSourceDir) {
   const build = path.join(helperSourceDir, '.build');
   fs.mkdirSync(build, {recursive:true});
@@ -77,6 +169,10 @@ function prepare(helperSourceDir) {
     execFileSync('/usr/bin/tar', ['-xzf', archive, '--strip-components=1', '-C', temporary]);
     const permissions = path.join(temporary, 'packages/OpenComputerUseKit/Sources/OpenComputerUseKit/Permissions.swift');
     fs.writeFileSync(permissions, patchPermissions(fs.readFileSync(permissions, 'utf8')));
+    const snapshot = path.join(temporary, 'packages/OpenComputerUseKit/Sources/OpenComputerUseKit/AccessibilitySnapshot.swift');
+    fs.writeFileSync(snapshot, patchStatusItems(fs.readFileSync(snapshot, 'utf8')));
+    const service = path.join(temporary, 'packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ComputerUseService.swift');
+    fs.writeFileSync(service, patchStatusItemPress(fs.readFileSync(service, 'utf8')));
     const cursor = path.join(temporary, 'packages/OpenComputerUseKit/Sources/OpenComputerUseKit/SoftwareCursorGlyphRenderer.swift');
     let cursorSource = replaceOnce(fs.readFileSync(cursor, 'utf8'),
       '    let fileURL = URL(fileURLWithPath: #filePath).standardizedFileURL',

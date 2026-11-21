@@ -316,7 +316,7 @@ function writeHelperAppBundle(appPath, appBinaryPath, compiledBinaryPath = binar
   fs.writeFileSync(path.join(notices, 'SOURCE.txt'),
     'Open Computer Use 1.1.3\nhttps://github.com/ifuryst/open-computer-use\nRevision: ' +
     require('./utils/screen-control-upstream.cjs').revision +
-    '\nAglit modifications: process-local permission diagnostics, current-bundle-only permission clients, release-only bundled cursor lookup, and libwebp revision pin from upstream Package.resolved.\n');
+    '\nAglit modifications: process-local permission diagnostics, current-bundle-only permission clients, app-owned macOS status items, release-only bundled cursor lookup, and libwebp revision pin from upstream Package.resolved.\n');
   signIfConfigured(appPath, 'screen-capture-helper.app');
 }
 
