@@ -370,8 +370,11 @@ const MiniChat = memo(function MiniChat({
   useLayoutEffect(() => {
     // Keep a displayed transcript while its transport renews or its optimistic
     // launch hands off to history. Account or chat revocation changes this key.
-    if (hasWarmHistory || hasPendingLaunch) presentedScopeRef.current = hydrationScopeKey;
-  }, [hasWarmHistory, hasPendingLaunch, hydrationScopeKey]);
+    if (hasWarmHistory || hasPendingLaunch || hasAuthoritativeConversation) {
+      presentedScopeRef.current = hydrationScopeKey;
+      rememberPresentedHydrationScope(hydrationScopeKey);
+    }
+  }, [hasWarmHistory, hasPendingLaunch, hasAuthoritativeConversation, hydrationScopeKey]);
   const needsHistoryNow = isRuntimeInRange || hasPendingLaunch;
   const canReadHistory = isDocumentVisible && (
     hasPendingLaunch || !minimized && (needsHistoryNow || shouldPrefetch)
@@ -390,7 +393,8 @@ const MiniChat = memo(function MiniChat({
     hasAuthoritativeConversation ||
     hasWarmHistory ||
     hasPendingLaunch ||
-    presentedScopeRef.current === hydrationScopeKey
+    presentedScopeRef.current === hydrationScopeKey ||
+    (conversation != null && presentedHydrationScopes.has(hydrationScopeKey))
   );
 
   useEffect(() => {
@@ -883,6 +887,20 @@ const MiniChat = memo(function MiniChat({
     </article>
   );
 });
+
+// Scopes whose transcript this tab already presented. A remount (shell
+// reconnect, dock re-layout, WebView resume) must not blank a card while the
+// same authorized scope revalidates. The key carries the account, auth epoch
+// and per-chat revocation generation, so sign-out, account switch and a denied
+// read still hide the transcript immediately. In memory only.
+const presentedHydrationScopes = new Set<string>();
+function rememberPresentedHydrationScope(scopeKey: string): void {
+  presentedHydrationScopes.delete(scopeKey);
+  presentedHydrationScopes.add(scopeKey);
+  while (presentedHydrationScopes.size > 64) {
+    presentedHydrationScopes.delete(presentedHydrationScopes.values().next().value!);
+  }
+}
 
 export function WebChatDock({
   chats,
