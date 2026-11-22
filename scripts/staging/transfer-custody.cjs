@@ -120,6 +120,26 @@ function requireReplacement(previous,next){
  need(previous.pipelineId===next.pipelineId&&previous.deviceId===next.deviceId&&previous.attemptId!==next.attemptId,
   'A new attempt on the original Staging Pipeline runner is required');
 }
+function candidateReplacementProof(state,previous,next){
+ producerShape(previous);producerShape(next);
+ const proof={kind:'staging-candidate-replaced-v1',producer:previous,completedAt:new Date().toISOString()};
+ if(previous.deviceId===next.deviceId)return proof;
+ need(previous.pipelineId===next.pipelineId&&previous.runId!==next.runId,'Same Staging Pipeline with a new run required');
+ const run=read(path.join(state,'runs',previous.pipelineId,previous.runId+'.json')).value;
+ const step=run.commands.find(c=>c.key==='staging');
+ const attempt=step?.attempts.find(a=>a.execution?.receiptId===previous.attemptId);
+ const e=attempt?.execution, binding=e?.binding;
+ need(run.id===previous.runId&&run.pipelineId===previous.pipelineId&&run.sourceCommit===previous.sourceSha&&
+  run.configRevision===previous.configRevision&&step?.status==='succeeded'&&attempt?.kind==='remote'&&
+  attempt.status==='succeeded'&&attempt.closureConfirmed===true&&attempt.exitCode===0&&
+  e.pipelineId===run.pipelineId&&e.runId===run.id&&e.nodeKey===step.key&&e.sourceAttemptId===attempt.id&&
+  e.sourceCommit===previous.sourceSha&&e.configRevision===previous.configRevision&&
+  binding?.sourcePipelineId===run.pipelineId&&binding.sourceDeviceId===next.deviceId&&
+  binding.targetDeviceId===previous.deviceId&&binding.authorizationId===e.authorizationId&&uuid.test(e.authorizationId),
+  'Original controller must confirm the closed remote Staging deployment');
+ return {...proof,controllerHandover:{controllerDeviceId:next.deviceId,authorizationId:e.authorizationId,
+  sourceAttemptId:attempt.id,receiptId:e.receiptId,completedAt:attempt.completedAt}};
+}
 function createCustody({hardwareUuid,processIdentity}={}){
  hardwareUuid??=()=>require('node:child_process').execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
  processIdentity??=()=>({pid:process.pid,birth:require('node:child_process').execFileSync('/bin/ps',['-p',String(process.pid),'-o','lstart='],{encoding:'utf8'}).trim()});
@@ -177,7 +197,15 @@ function createCustody({hardwareUuid,processIdentity}={}){
   host(state);
   need(hex.test(leaseSha256)&&!fs.existsSync(path.join(state,'transfer.lock')),'Transfer custody must close before candidate recovery');
   const candidate=installedCandidate(state),previous=candidate.binding.producer;
-  requireReplacement(previous,next);
+  if(previous.deviceId===next.deviceId)requireReplacement(previous,next);
+  else {
+   producerShape(next);
+   const handover=proof?.controllerHandover;
+   need(previous.pipelineId===next.pipelineId&&previous.attemptId!==next.attemptId&&
+    handover?.controllerDeviceId===next.deviceId&&handover.receiptId===previous.attemptId&&
+    uuid.test(handover.authorizationId)&&uuid.test(handover.sourceAttemptId)&&Number.isFinite(Date.parse(handover.completedAt)),
+    'Matching original controller handover required');
+  }
   // A newer Staging deploy always replaces the previous candidate. Pipeline
   // workflows and checks never hold Staging.
   need(previous.runId!==next.runId&&candidate.leaseSha256===leaseSha256&&proof?.kind==='staging-candidate-replaced-v1'&&
@@ -422,4 +450,4 @@ function createCustody({hardwareUuid,processIdentity}={}){
  }
  return {identity,inspect,pending,reserve,claim,candidate,assertInstaller,claimCutoverRecovery,abortUpload,complete,completeCutover,recover,recoverCandidate,installed};
 }
-module.exports={createCustody,currentProducer,nativeProducer,requireReplacement,sha};
+module.exports={createCustody,currentProducer,nativeProducer,requireReplacement,candidateReplacementProof,sha};

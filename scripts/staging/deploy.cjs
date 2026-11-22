@@ -273,8 +273,7 @@ function recoverClosedFailures(selected,producer){
  }
  if(held?.candidate){
   const {binding,leaseSha256}=held.candidate;
-  transfer.requireReplacement(binding.producer,producer);
-  const proof={kind:'staging-candidate-replaced-v1',producer:binding.producer,completedAt:new Date().toISOString()};
+  const proof=transfer.candidateReplacementProof(stateRoot,binding.producer,producer);
   onTarget(selected,remote('recoverCandidate',[leaseSha256,producer,proof]));
  }
 }
