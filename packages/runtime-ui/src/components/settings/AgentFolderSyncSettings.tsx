@@ -65,8 +65,8 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
     <div className="space-y-2">
       <h3 className="text-sm font-semibold">Synced folders</h3>
       <button type="button" onClick={refresh} className={button}>Refresh folders</button>
-      <p className="text-xs leading-5 text-neutral-600">Registered projects sync automatically across computers. Remove a project to stop syncing it. Every participant can make changes; updates flow both ways through Aglit’s existing encrypted connection. Synchronization runs inside Aglit.</p>
-      <p className="text-xs leading-5 text-neutral-600">Dependencies, Git metadata, credentials and build outputs stay on each computer. Concurrent edits retain every version for explicit resolution.</p>
+      <p className="text-xs leading-5 text-neutral-600">Enrolled devices open shared projects over an encrypted connection to the source computer. Changes save directly to that computer.</p>
+      <p className="text-xs leading-5 text-neutral-600">Source exclusions apply whenever a device opens a project.</p>
     </div>
     {view?.account_error && <p role="status" className="text-xs text-amber-800">{view.account_error}</p>}
     {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
@@ -119,7 +119,7 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
     {view && <PhoneFolderSyncSettings employeeId={employeeId} folders={view.folders} />}
     {view && view.folders.length < 16 && <form className="space-y-4 border-t border-neutral-200 pt-5" onSubmit={event => { event.preventDefault(); void add(); }}>
       <h4 className="text-sm font-semibold">Add folder</h4>
-      <p className="text-xs leading-5 text-neutral-600">Choose the source folder once. All enrolled computers on this account automatically receive a writable copy, including computers added later.</p>
+      <p className="text-xs leading-5 text-neutral-600">Choose the source folder once. Enrolled devices can open the shared folder while this computer is online.</p>
       <label className="block space-y-2 text-xs"><span>Name</span><input required maxLength={100} value={name} disabled={busy} onChange={event => setName(event.target.value)} className={field} /></label>
       <label className="block space-y-2 text-xs"><span>Existing folder path</span><input required maxLength={4096} value={sourcePath} disabled={busy} onChange={event => setSourcePath(event.target.value)} className={field} /><span className="block leading-5 text-neutral-500">Use the full path on this computer. Other computers receive the project in aglit-ai; existing checkouts stay in place.</span></label>
       <label className="block space-y-2 text-xs"><span>Additional exclusions, one per line</span><textarea value={exclusions} disabled={busy} rows={3} maxLength={12800} onChange={event => setExclusions(event.target.value)} className={field} /></label>

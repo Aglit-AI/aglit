@@ -43,7 +43,9 @@ const writable = (path: string) => path.startsWith('/home/mobile/') || path.star
 export class MobileTerminal {
   cwd = '/home/mobile';
   constructor(private readonly workspace: MobileWorkspace, private readonly open: (url: string) => Promise<string>,
-    private readonly driveWorkspace?: ComputerWorkspace, private readonly driveChanged: () => void = () => {}) {}
+    private driveWorkspace?: ComputerWorkspace, private readonly driveChanged: () => void = () => {}) {}
+
+  setProjectDrive(workspace?: ComputerWorkspace) { this.driveWorkspace = workspace; }
 
   async execute(command: string, signal?: AbortSignal): Promise<string> {
     if (!command.trim() || command.length > 16000 || command.includes('\0')) throw new Error('Enter a command (maximum 16000 characters)');

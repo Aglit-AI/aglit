@@ -1,6 +1,5 @@
 import { NativeWorkspaceBoundary } from './components/setup/NativeWorkspaceBoundary';
 import { DesktopWebPage } from './pages/DesktopWebPage';
-import { useMobileFolderSync } from './services/mobile-folder-sync';
 import { NativeAppLinkHandoff } from './components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from './utils/nativeAppLinks';
 import { detectMobileEmbed } from './utils/mobileEmbed';
@@ -361,7 +360,6 @@ function AppShell({
   remoteScoped = false,
   initialView,
 }: AppProps = {}) {
-  useMobileFolderSync();
   const { t } = useTypedTranslation();
   const storeInitialView = useRemoteBootstrapStore(state => state.initialView);
   const storeRemoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);

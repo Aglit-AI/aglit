@@ -52,12 +52,7 @@ export async function authenticateAccountFolderExchange(req:Request,res:Response
     if(!await guard.claim(proof.deviceId,String(req.headers['x-aglit-request-nonce']),Date.now()+300000))return deny(409);
     stage='payload';
     if(!valid(opened.payload)||(opened.payload as {folder_id?:string}).folder_id!==record.folder.id)return deny(400);
-    // Recheck owner, local execution and exact group binding before filesystem access.
-    stage='recheck';
-    const current=await service.account.admission(route[1]);
-    if(JSON.stringify(current.record)!==JSON.stringify(record))return deny();
-    stage='exchange';
-    const result=await service.engine.exchange(record.scope,opened.payload as any);
-    res.json(result);return true;
+    res.status(410).json({error:'File replication has been retired. Open the registered SMB project.'});
+    return true;
   }catch{return deny();}
 }

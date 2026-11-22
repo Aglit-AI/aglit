@@ -111,7 +111,7 @@ test('synchronization admits only original installed employee UUID and canonical
 test('migration startup pause creates no engine/account and rejects registry entry',()=>{
  let allocations=0;
  const file=path.resolve(__dirname,'../../../desktop-app/api/src/services/devices/folder-sync-service.ts');
- const service=load(file,{'./folder-sync-core.cjs':{FolderSyncCore:class{constructor(){allocations++;}}},'./account-folder-sync':{AccountFolderSync:class{constructor(){allocations++;}}}},{process:{env:{AGLIT_FOLDER_SYNC_PAUSED:'1'}}});
+ const service=load(file,{'./project-share-registry.cjs':{ProjectShareRegistry:class{constructor(){allocations++;}}},'./account-folder-sync':{AccountFolderSync:class{constructor(){allocations++;}}}},{process:{env:{AGLIT_FOLDER_SYNC_PAUSED:'1'}}});
  assert.throws(()=>new service.FolderSyncService({userDataPath:'original-profile'}),/paused for migration/);
  assert.throws(()=>service.folderSync({userDataPath:'original-profile'}),/paused for migration/);
  assert.equal(allocations,0);

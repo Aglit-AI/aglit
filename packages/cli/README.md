@@ -161,9 +161,18 @@ aglit ssh status
 aglit ssh list
 aglit ssh DEVICE_ID
 aglit ssh DEVICE_ID --command "hostname"
+aglit ssh DEVICE_ID --smb-port 1445 --smb-share SHARE --smb-user USER
+aglit repos mount PROJECT_ID
 ```
 
-Use SSH only for computers you’re authorized to access.
+Use SSH only for computers you’re authorized to access. On macOS, the SMB command
+mounts an existing share on the enrolled computer through its private tunnel.
+macOS prompts for the share password and requires session encryption. The
+command prints the new mount directory. Keep it running while using the share
+and eject the volume to close the tunnel. For an enrolled project, use
+`aglit repos mount PROJECT_ID` on the receiving Mac. The app resolves its
+original computer, checks project membership, and starts a private share for
+that session. Complete Remote Access verification when prompted.
 
 ### Devices
 

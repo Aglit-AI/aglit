@@ -1,0 +1,65 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import net from 'node:net';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import type { Duplex } from 'node:stream';
+import { privateStreamFrames } from '../remote/private-stream-frames';
+
+export async function mapWindowsProject(stream: Duplex, share: string, user: string, password: string) {
+  if (!/^[a-f0-9-]{36}$/.test(share) || user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(password)) throw Error('Invalid project session');
+  if (process.platform !== 'win32') throw Error('Windows SMB mapping required');
+  const host = '127.0.0.1';
+  let connection: net.Socket | undefined;
+  const server = net.createServer(socket => {
+    if (connection) { socket.destroy(); return; }
+    connection = socket;
+    server.close();
+    socket.on('error', () => stream.destroy());
+    socket.on('close', () => stream.destroy());
+    socket.pipe(privateStreamFrames()).pipe(stream);
+    stream.pipe(socket);
+  });
+  const stop = () => { server.close(); connection?.destroy(); };
+  try {
+    server.listen(0, host);
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('Private SMB listener unavailable');
+    const powershell = path.join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    // Invoke the installed SMB cmdlets with data on stdin. The connection is
+    // nonpersistent and belongs to the current user's interactive logon.
+    const command = [
+      "$ErrorActionPreference = 'Stop'",
+      "$request = [Console]::ReadLine() | ConvertFrom-Json",
+      "$remote = $request.directory",
+      "if (!(Get-Command New-SmbMapping).Parameters.ContainsKey('TcpPort')) { [Console]::WriteLine('PORT_UNSUPPORTED'); exit 1 }",
+      "if (Get-SmbMapping -RemotePath $remote -ErrorAction SilentlyContinue) { throw 'Mapping already exists' }",
+      "$used = [Environment]::GetLogicalDrives()",
+      "$drive = (90..68 | ForEach-Object { ([char]$_).ToString() + ':' } | Where-Object { $used -notcontains ($_ + [char]92) } | Select-Object -First 1)",
+      "if (!$drive) { throw 'No drive letter available' }",
+      "New-SmbMapping -LocalPath $drive -RemotePath $remote -UserName $request.user -Password $request.password -TcpPort $request.port -RequirePrivacy $true -Persistent $false | Out-Null",
+      "try { $request=$null; [Console]::WriteLine($drive); [void][Console]::ReadLine() } finally { Get-SmbMapping -LocalPath $drive -ErrorAction SilentlyContinue | Where-Object { $_.RemotePath -eq $remote } | Remove-SmbMapping -Force -Confirm:$false }",
+    ].join('; ');
+    const child = spawn(powershell, ['-NoProfile','-NonInteractive','-Command',command], { windowsHide:true, stdio:['pipe','pipe','pipe'] });
+    child.stderr.resume();
+    child.stdin.on('error', () => stream.destroy());
+    const closed = once(child, 'close').finally(() => { stop(); stream.destroy(); });
+    const end = () => { child.stdin.end(); stop(); };
+    stream.once('close', end);
+    const reader = createInterface({input:child.stdout});
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_,reject) => { timer = setTimeout(() => { end(); reject(Error('Windows SMB mapping timed out')); },30000); });
+    try {
+      if (stream.destroyed) throw Error('Project stream disconnected');
+      const ready = once(reader,'line');
+      const directory = '\\\\' + host + '\\' + share;
+      child.stdin.write(JSON.stringify({directory,port:address.port,user,password})+'\n');
+      const line = await Promise.race([ready.then(([line]) => line), closed.then(() => undefined), deadline]);
+      if (line === 'PORT_UNSUPPORTED') throw Error('Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).');
+      if (typeof line !== 'string' || !/^[D-Z]:$/.test(line)) throw Error('Windows could not connect the encrypted project share');
+      return {directory:line+'\\',closed,close:end};
+    } catch (error) { end(); throw error; }
+    finally { clearTimeout(timer); reader.close(); }
+  } catch (error) { stop(); stream.destroy(); throw error; }
+}

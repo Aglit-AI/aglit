@@ -113,17 +113,27 @@ extern "C" JNIEXPORT jboolean JNICALL Java_ai_aglit_mobile_MobileProviderProxyMo
 #endif
 }
 #ifdef AGLIT_PROXY_EMBEDDED
-static jstring proxyResult(JNIEnv* env, char* response) {
+extern "C" char* aglit_project_smb(char*);
+static jstring proxyResult(JNIEnv* env, char* response, size_t limit = 8192) {
   if (!response) return env->NewStringUTF("{\"ok\":false}");
   jstring result = nullptr;
   try {
     auto value = std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>().from_bytes(response);
-    if (value.size() <= 8192) result = env->NewString(reinterpret_cast<const jchar*>(value.data()), value.size());
+    if (value.size() <= limit) result = env->NewString(reinterpret_cast<const jchar*>(value.data()), value.size());
   } catch (...) {}
   aglit_proxy_free(response);
   return result ? result : env->NewStringUTF("{\"ok\":false}");
 }
 #endif
+extern "C" JNIEXPORT jstring JNICALL Java_ai_aglit_mobile_MobileProviderProxyModule_nativeProjectFile(JNIEnv* env, jobject, jstring request) {
+#ifdef AGLIT_PROXY_EMBEDDED
+  try {
+    auto value = utf8(env, request);
+    return proxyResult(env, aglit_project_smb(value.data()), 24 * 1024 * 1024);
+  } catch (...) {}
+#endif
+  return env->NewStringUTF("{\"error\":\"Native project files unavailable\"}");
+}
 extern "C" JNIEXPORT jstring JNICALL Java_ai_aglit_mobile_MobileProviderProxyModule_nativeProxyStart(JNIEnv* env, jobject, jstring root, jstring provider, jstring nonce) {
 #ifdef AGLIT_PROXY_EMBEDDED
   try {

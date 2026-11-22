@@ -7,15 +7,13 @@ import { createHash, createPublicKey, randomUUID } from 'node:crypto';
 import { configurationBatches, managementRecords } from './folder-sync-management.cjs';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { PublicApiSchemaResponseBody } from '@aglit-ai/types/generated/public-api-types';
-import { requestPrivateDevice } from '../provider/remote-model-connection-client';
-import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner, userModelConnections } from '../provider/user-model-connections';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
-import type { FolderSyncCore, FolderSyncScope, FolderSyncRecord } from './folder-sync-core.cjs';
+import type { ProjectShareRegistry, FolderSyncScope, FolderSyncRecord } from './project-share-registry.cjs';
 
 type Registry = PublicApiSchemaResponseBody<'/api/users/me/folder-sync/groups','get'>;
 type Group = Registry['groups'][number];
@@ -50,8 +48,7 @@ export class AccountFolderSync {
   private driveWatch?:FSWatcher;
   private discoveryTimer?:ReturnType<typeof setTimeout>;
   private queue:Promise<unknown>=Promise.resolve();
-  private peerEmployees=new Map<string,{id:string;until:number}>();
-  constructor(private storage:FileStorageManager,private engine:FolderSyncCore,
+  constructor(private storage:FileStorageManager,private engine:ProjectShareRegistry,
     private localScope:()=>Promise<FolderSyncScope>, private drive?:AglitProjectDrive){}
   private async api(method:'GET'|'PUT',group?:string,body?:unknown) {
     const owner=await currentModelOwner(this.storage);
@@ -205,7 +202,7 @@ export class AccountFolderSync {
       const name=projectFolderName(await drive.discoveredName(scope.ownerId,entry.knownGroup,entry));
       const records=managementRecords(await this.engine.records(),scope);
       const knownGroup=entry.knownGroup;
-      let existing=records.find(record=>record.folder.account_group_id===knownGroup);
+      let existing=knownGroup ? records.find(record=>record.folder.account_group_id===knownGroup) : undefined;
       if(!existing)for(const record of records) {
         if(record.folder.account_group_id&&!knownGroup)continue;
         try {if(await realpath(record.folder.path||this.engine.locations(record.employeeId,record.folder.id).source)===entry.path){existing=record;break;}}catch { /* A renamed directory is matched by its retained inode above. */ }
@@ -278,54 +275,6 @@ export class AccountFolderSync {
     if(!group||!record)throw Error('Account folder is not enabled on this computer');
     if(group.team_id&&!registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(scope.deviceId)))throw Error('Computer is not enrolled in the project team');
     return {registry,record};
-  }
-  async peers(record:FolderSyncRecord,peers:RuntimeApi.FolderSyncSource[]){
-    const {registry}=await this.admission(record.folder.account_group_id!);
-    const registered=new Map(registry.devices.map(device=>[device.device_id,device.identity_fingerprint]));
-    const source=record.folder.source;
-    if(source&&registered.get(source.device_id)!==source.identity_fingerprint)throw Error('Configured source identity is no longer enrolled');
-    const unique=new Map<string,RuntimeApi.FolderSyncSource>();
-    for(const peer of peers)if(peer.device_id!==record.scope.deviceId&&registered.get(peer.device_id)===peer.identity_fingerprint)
-      if(!unique.has(peer.device_id)||peer===source)unique.set(peer.device_id,peer);
-    // A new replica has not learned the document's members yet. Discover other
-    // enrolled account computers without requiring the original source online.
-    // The receiving device still admits the exact account group and resolves its
-    // own installed employee and local folder before accepting any file bytes.
-    const group=registry.groups.find(group=>group.id===record.folder.account_group_id);
-    const team=group?.team_id?registry.teams.find(team=>team.team_id===group.team_id):undefined;
-    for(const device of registry.devices) {
-      if(device.device_id===record.scope.deviceId||unique.has(device.device_id)||
-        group?.team_id&&!team?.device_ids.includes(device.device_id))continue;
-      unique.set(device.device_id,{device_id:device.device_id,identity_fingerprint:device.identity_fingerprint,
-        employee_id:record.scope.employeeId,folder_id:record.folder.account_group_id!+'.'+device.device_id});
-    }
-    return [...unique.values()];
-  }
-  async request(record:FolderSyncRecord,input:unknown,authentication?:{challenge_id:string;code:string}){
-    const {registry}=await this.admission(record.folder.account_group_id!);
-    const peer=record.folder.source;
-    const target=peer&&registry.devices.find(d=>d.device_id===peer.device_id&&d.identity_fingerprint===peer.identity_fingerprint);
-    if(!target)throw Error('Enrolled account peer is unavailable');
-    const endpoint={device_id:target.device_id,identity_fingerprint:target.identity_fingerprint};
-    const key=record.scope.ownerId+':'+target.device_id+':'+target.identity_fingerprint;
-    let employee=this.peerEmployees.get(key);
-    if(!employee||employee.until<Date.now()){
-      const roster=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,endpoint),'listAgents',{},AbortSignal.timeout(15000),authentication);
-      if(!roster.ok){await roster.body?.cancel();throw Error('Private peer employee discovery denied (HTTP '+roster.status+')');}
-      const view=await folderSyncJson(roster,256*1024,'Private peer employee inventory');
-      const installed=view.installedEmployeeId??(Array.isArray(view.agents)&&view.agents.length===1?view.agents[0]?.id:undefined);
-      if(typeof installed!=='string'||!installed||installed.length>128||!Array.isArray(view.agents)||view.agents.length>100||
-        !view.agents.some((value:{id?:unknown})=>value?.id===installed))throw Error('Original installed peer employee unavailable');
-      employee={id:installed,until:Date.now()+15000};this.peerEmployees.set(key,employee);
-    }
-    const response=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,endpoint,{employeeId:employee.id}),
-      'exchangeFolderSync',{...input as Record<string,unknown>,account_group_id:record.folder.account_group_id},AbortSignal.timeout(60000),authentication);
-    const result=await folderSyncJson(response,512*1024,'Private folder response');
-    if(!response.ok){
-      const reason=typeof result?.error==='string'&&/^[A-Za-z ;]{1,160}$/.test(result.error)?': '+result.error:'';
-      throw Error('Private tunnel rejected folder synchronization (HTTP '+response.status+')'+reason);
-    }
-    return result;
   }
   private catalogUpdate?: Promise<void>;
   private syncProviderCatalogs() {

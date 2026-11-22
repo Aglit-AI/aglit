@@ -1,0 +1,102 @@
+import { fork } from 'node:child_process';
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { PathManager } from '../../utils/path-manager';
+import type { FolderSyncRecord } from './project-share-registry.cjs';
+
+type Authentication = { challenge_id: string; code: string };
+type Mount = { ready: Promise<string>; directory?: string; volume?: number };
+type Challenge = { message: string; challengeId?: string; consoleUrl?: string; until: number };
+
+export class ProjectSmbMounts {
+  private mounts = new Map<string, Mount>();
+  private failures = new Map<string, Challenge>();
+  constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager) {}
+
+  supports(record: FolderSyncRecord) {
+    return ['darwin','win32'].includes(process.platform) && record.folder.role === 'follow' &&
+      Boolean(record.folder.account_group_id && record.folder.source);
+  }
+  private key(record: FolderSyncRecord) {
+    return JSON.stringify([record.scope, record.folder.account_group_id, record.folder.source]);
+  }
+  status(record: FolderSyncRecord) {
+    const key = this.key(record);
+    const failure = this.failures.get(key);
+    return { directory: this.mounts.get(key)?.directory, failure: failure && failure.until > Date.now() ? failure : undefined };
+  }
+  async open(record: FolderSyncRecord, authentication?: Authentication): Promise<string> {
+    if (!this.supports(record) || !record.folder.enabled) throw Error('Enabled SMB project required');
+    const key = this.key(record);
+    const existing = this.mounts.get(key);
+    if (existing) {
+      const directory = await existing.ready;
+      if ((await stat(directory)).dev !== existing.volume) throw Error('Project share disconnected. Open it again.');
+      return directory;
+    }
+    const failure = this.status(record).failure;
+    if (failure && !authentication) throw Error(failure.message);
+    if (authentication && authentication.challenge_id !== failure?.challengeId) throw Error('Project confirmation expired');
+    this.failures.delete(key);
+    if (process.platform === 'win32') {
+      const ready = Promise.resolve().then(async () => {
+        const {sshTunnels} = await import('../remote/ssh-tunnel-service');
+        const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication);
+        void volume.closed.finally(() => { if (this.mounts.get(key) === mount) this.mounts.delete(key); }).catch(() => undefined);
+        mount.directory = volume.directory;
+        try { mount.volume = (await stat(volume.directory)).dev; }
+        catch (error) { volume.close(); throw error; }
+        return volume.directory;
+      });
+      const mount: Mount = {ready};
+      this.mounts.set(key,mount);
+      try { return await ready; }
+      catch (error) {
+        this.mounts.delete(key);
+        const {RemoteModelAuthenticationRequired} = await import('../provider/remote-model-connection-client');
+        if (error instanceof RemoteModelAuthenticationRequired) {
+          const message = 'Enter the Remote Access code in project Sync settings.';
+          this.failures.set(key,{message,challengeId:error.challengeId,consoleUrl:error.consoleUrl,until:Date.now()+180000});
+          throw Error(message);
+        }
+        throw error;
+      }
+    }
+    const source = process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT;
+    const script = source ? path.join(source, 'packages/cli/src/project-mount-worker.cjs')
+      : path.join(process.resourcesPath, 'project-smb/client/project-mount-worker.cjs');
+    const child = fork(script, [], {
+      execPath: PathManager.getNodeExecutablePath(), execArgv: [],
+      env: { ...process.env, AGLIT_PROJECT_MOUNT_PROFILE: this.profile },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    });
+    const ready = new Promise<string>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', () => {
+        if (this.mounts.get(key) === mount) this.mounts.delete(key);
+        reject(Error('Project share closed before it was mounted'));
+      });
+      child.once('message', async (message: { directory?: string; error?: string; challengeId?: string; consoleUrl?: string }) => {
+        if (message.error) {
+          this.failures.set(key, { message: message.error, challengeId: message.challengeId,
+            consoleUrl: message.consoleUrl, until: Date.now() + (message.challengeId ? 180000 : 5000) });
+          reject(Error(message.error));
+          return;
+        }
+        try {
+          if (!message.directory || !path.isAbsolute(message.directory)) throw Error('Missing mounted project directory');
+          const volume = await stat(message.directory);
+          if (!volume.isDirectory() || volume.dev === (await stat(path.dirname(message.directory))).dev)
+            throw Error('Project volume is unavailable');
+          mount.directory = message.directory;
+          mount.volume = volume.dev;
+          resolve(message.directory);
+        } catch (error) { child.kill(); reject(error); }
+      });
+    });
+    const mount: Mount = { ready };
+    this.mounts.set(key, mount);
+    child.send({ groupId: record.folder.account_group_id, authentication });
+    return ready;
+  }
+}

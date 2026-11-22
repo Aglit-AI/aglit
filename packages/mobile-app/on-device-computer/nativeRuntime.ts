@@ -543,10 +543,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             if (!input.query.deviceId && input.pathParams.employeeId !== sessions.employeeId) throw Error('Original phone employee required');
             return response(200,await options.employeeTool.projectSync.list(input.pathParams.employeeId,input.query.deviceId as string | undefined,input.query.teamId as string | undefined));
           }
-          case 'exchangeFolderSync': {
-            if (!options.employeeTool?.projectSync || !input.query.deviceId) throw Error('Verified project source required');
-            return response(200,await options.employeeTool.projectSync.exchange(input.query.deviceId as string,input.pathParams.employeeId,input.body as import('@aglit-ai/types').RuntimeApi.FolderSyncExchangeInput,input.query.teamId as string | undefined));
-          }
+          case 'exchangeFolderSync': return response(410,{error:'File replication has been retired. Open the registered SMB project.'});
           case 'getSshAccess': return response(200, describeMobileSshAccess());
           case 'getOnDeviceComputer':
             if (!options.computer) throw new Error('Native computer unavailable');

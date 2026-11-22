@@ -22,13 +22,24 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
     args.commit_sha !== undefined && (action !== 'review_dev_swarm' || typeof args.commit_sha !== 'string' || !/^[a-f0-9]{40}$/.test(args.commit_sha)) ||
-    args.project_id !== undefined && !['remove_project','rebind_project'].includes(action) ||
+    args.project_id !== undefined && !['remove_project','rebind_project','get_team_projects'].includes(action) ||
     action === 'rename_project' && args.name === undefined) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
   const principal = projectPreferencePrincipal(owner,context);
   const assertOwner = async () => {const now = await currentModelOwner(storage); if (now.ownerId !== owner.ownerId || now.sessionId !== owner.sessionId) throw Error('Project account changed');};
   if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) throw Error('Employee unavailable');
   const deviceId = getLocalSessionDeviceId();
+  if (action === 'get_team_projects' && args.project_id !== undefined) {
+    if (principal.ownerId !== owner.ownerId || typeof args.project_id !== 'string' ||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) throw Error('Registered owner project required');
+    const sync = folderSync(storage);
+    const {record} = await sync.account.admission(args.project_id);
+    if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
+        record.folder.team_id !== (teamId || undefined)) throw Error('Project is outside the selected employee or team');
+    const selected = await sync.mounts.open(record);
+    await assertOwner();
+    return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
+  }
   let folders: RuntimeApi.FolderSyncFolderView[] = [];
   let syncUnavailable = false;
   {
@@ -39,7 +50,10 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     folders = [...personal.folders,...settings.folders.filter((folder:RuntimeApi.FolderSyncFolderView)=>!personal.folders.some((value:RuntimeApi.FolderSyncFolderView)=>value.id===folder.id))];
     syncUnavailable = !!settings.account_error || !!personal.account_error;
   }
-  const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled}));
+  const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({
+    id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
+    ...(['darwin','win32'].includes(process.platform) && folder.role === 'follow' ? {requires_mount:true} : {}),
+  }));
   if(action==='rebind_project'){
     if(principal.ownerId!==owner.ownerId)throw Error('Only the computer owner can adopt a project source');
     if(typeof args.project_id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)||typeof args.path!=='string'||!isAbsolute(args.path)||args.path.length>4096||/[\u0000\r\n]/.test(args.path))throw Error('An exact registered project and canonical target directory are required');
@@ -123,8 +137,13 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const path = await realpath(args.path);
     if (!(await stat(path)).isDirectory()) throw Error('Project directory unavailable');
     let folder: RuntimeApi.FolderSyncFolderView | undefined;
+    const sync = folderSync(storage);
+    const mountedRecords = (await sync.engine.records()).filter(record =>
+      record.scope.ownerId === owner.ownerId && record.scope.employeeId === employeeId && sync.mounts.supports(record));
     for (const candidate of folders) {
-      try { if (await realpath(candidate.local_path) === path) {folder=candidate;break;} } catch { /* Unavailable project is never selected by name. */ }
+      const record = mountedRecords.find(item => item.folder.id === candidate.id);
+      const mounted = record && sync.mounts.status(record).directory;
+      try { if ((mounted && await realpath(mounted) === path) || await realpath(candidate.local_path) === path) {folder=candidate;break;} } catch { /* Unavailable project is never selected by name. */ }
     }
     // Selection also registers new folders; explicit initialization enables sync.
     if (action !== 'select_project' || !folder?.account_group_id) {
@@ -159,6 +178,17 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   await assertOwner();
   const resolved=resolveProjectChoices(data.projects,deviceId,employeeId,folders);
   const selectedProject=folders.find(folder=>folder.local_path===resolved.selected && folder.account_group_id);
+  if (['darwin','win32'].includes(process.platform) && selectedProject?.role === 'follow' && selectedProject.account_group_id) {
+    if (principal.ownerId !== owner.ownerId) throw Error('Open the project from its enrolled owner session');
+    const sync = folderSync(storage);
+    const {record} = await sync.account.admission(selectedProject.account_group_id);
+    if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
+        record.folder.id !== selectedProject.id) throw Error('Selected project registration changed');
+    const mounted = await sync.mounts.open(record);
+    await assertOwner();
+    resolved.projects = resolved.projects.map(directory => directory === resolved.selected ? mounted : directory);
+    resolved.selected = mounted;
+  }
   return {action,success:true,...resolved,...(selectedProject?{project_id:selectedProject.account_group_id,project_name:selectedProject.name}:{}),
     team_projects:folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled})),
     sync_unavailable:syncUnavailable};

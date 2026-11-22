@@ -1,4 +1,3 @@
-import { mobileFolderSyncPlugin } from '../../scripts/mobile/folder-sync-vite-plugin.cjs';
 import productCopy from '../types/src/product-copy.json';
 import productIntro from '../host-setup-shared/src/ui/product-intro-copy.json';
 import react from '@vitejs/plugin-react-swc';
@@ -215,7 +214,7 @@ export default defineConfig(({ mode, command }) => {
   return {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('app'),
-  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline).replaceAll('%AGLIT_MARKETING_HEADLINE%', productIntro.marketingHeadline).replaceAll('%AGLIT_MARKETING_DESCRIPTION%', productIntro.marketingDescription) } }, mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
+  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline).replaceAll('%AGLIT_MARKETING_HEADLINE%', productIntro.marketingHeadline).replaceAll('%AGLIT_MARKETING_DESCRIPTION%', productIntro.marketingDescription) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,

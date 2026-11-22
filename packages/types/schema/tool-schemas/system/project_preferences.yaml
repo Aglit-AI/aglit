@@ -7,7 +7,7 @@ $defs:
       action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
-      project_id: {type: string, format: uuid, description: 'Stable registered project ID for removal or local source adoption. Adoption preserves group membership and retains the previous source without overwriting target files or Git state.'}
+      project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
       commit_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Optional commit from the current dev swarm review. Omit for all changes.'}
       name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Initialization with only name creates the folder in this computer''s aglit-ai drive. Renaming preserves the project ID and local directory on every device.'}
@@ -60,6 +60,7 @@ $defs:
             name: {type: string}
             path: {type: string}
             enabled: {type: boolean}
+            requires_mount: {type: boolean}
       sync_unavailable: {type: boolean}
       swarm_review:
         type: object

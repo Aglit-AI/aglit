@@ -23,7 +23,6 @@
     "@aglit-ai/runtime-api": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
-    "@automerge/automerge": "3.5.0",
     "@excalidraw/excalidraw": "^0.18.0",
     "@faker-js/faker": "^10.6.0",
     "@fontsource/dancing-script": "^5.2.8",

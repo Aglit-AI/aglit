@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { privateStreamFrames } from './private-stream-frames';
 import { createWebSocketStream, WebSocketServer } from 'ws';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -58,10 +59,13 @@ export async function handlePrivateSshUpgrade(request: IncomingMessage, socket: 
         const stream = createWebSocketStream(ws, { highWaterMark: 16384 });
         stream.on('error', stop); stream.on('close', stop);
         owned.socket.on('error', stop); owned.socket.on('close', stop); owned.socket.on('data', owned.touch);
-        if (owned.initialData.length) stream.write(owned.initialData);
+        const frames = privateStreamFrames();
+        frames.pipe(stream);
+        if (owned.initialData.length) frames.write(owned.initialData);
         // ws and Node streams provide framing and backpressure; payloads remain
         // ordinary SSH bytes. Never interpret commands or implement SSH crypto.
-        owned.socket.pipe(stream).pipe(owned.socket);
+        owned.socket.pipe(frames);
+        stream.pipe(owned.socket);
       });
     } finally { if (!upgraded) { server.close(); await owned.close(); } }
   } catch {

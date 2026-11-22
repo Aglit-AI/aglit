@@ -1,0 +1,47 @@
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+// Use the same Go bootstrap locations as the native mobile builders. Go checks
+// the requested toolchain and dependencies against its module checksum database.
+function buildProjectSmb(arch) {
+  const goarch = { arm64: 'arm64', x64: 'amd64' }[arch];
+  if (!goarch || process.platform !== 'darwin') throw Error('Expected a Mac project SMB build target');
+  const desktop = path.resolve(__dirname, '..');
+  const directory = path.join(desktop, '.build', 'project-smb', arch);
+  fs.mkdirSync(directory, { recursive: true });
+  const build = fs.mkdtempSync(path.join(directory, '.build-'));
+  const tools = path.join(os.homedir(), '.aglit-ai/toolchains/go1.26.10');
+  const go = [path.join(tools,'bin/go'), path.join(tools,'go/bin/go')].find(file => fs.existsSync(file)) || 'go';
+  try {
+    const source = path.join(desktop, 'native/project-smb');
+    const env = { ...process.env, GOOS:'darwin', GOARCH:goarch, GOWORK:'off', CGO_ENABLED:'0', GOTOOLCHAIN:'go1.27.4' };
+    for (const name of ['go.mod','go.sum','main_darwin.go']) {
+      fs.copyFileSync(path.join(source,name),path.join(build,name));
+    }
+    // A canonical SMB2 WRITE pays credits for Length. The pinned server
+    // includes the 48-byte fixed WRITE header in that calculation, rejecting
+    // normal Windows writes exactly on a 64 KiB boundary. Keep its original
+    // conservative accounting for every other request and body layout.
+    execFileSync(go,['mod','vendor'],{cwd:build,env,stdio:'inherit'});
+    const creditFile = path.join(build,'vendor/github.com/go-filesystems/smb/credit.go');
+    const original = fs.readFileSync(creditFile,'utf8');
+    const anchor = 'size := uint32(len(body))';
+    if (original.split(anchor).length !== 2) throw Error('Review credit accounting in the pinned SMB dependency');
+    const canonicalWrite = [
+      anchor,
+      'if h.command == cmdWrite && len(body) >= 48 &&',
+      '    binary.LittleEndian.Uint16(body[0:]) == 49 && binary.LittleEndian.Uint16(body[2:]) == 112 &&',
+      '    uint64(binary.LittleEndian.Uint32(body[4:])) == uint64(len(body)-48) {',
+      '    size = uint32(len(body)-48)',
+      '}',
+    ].join('\n');
+    fs.writeFileSync(creditFile,original.replace(anchor,canonicalWrite));
+    execFileSync(go,['build','-mod=vendor','-trimpath','-o',path.join(build,'project-smb'),'.'],{cwd:build,env,stdio:'inherit'});
+    fs.renameSync(path.join(build, 'project-smb'), path.join(directory, 'project-smb'));
+  } finally { fs.rmSync(build, { recursive: true, force: true }); }
+}
+module.exports = { buildProjectSmb };
+if (require.main === module) buildProjectSmb(process.argv[2] || process.arch);

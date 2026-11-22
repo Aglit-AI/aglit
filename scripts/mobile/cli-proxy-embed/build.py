@@ -133,7 +133,13 @@ def main():
                    CGO_CFLAGS='-target ' + target + ' -isysroot ' + sdk_path,
                    CGO_LDFLAGS='-target ' + target + ' -isysroot ' + sdk_path)
         artifact = args.output / ('aglit-oauth-proxy-' + args.target + '-arm64.a')
-    command = [str(args.go), 'build', '-p', '2', '-buildmode=' + ('c-shared' if args.target == 'android' else 'c-archive'), '-o', str(artifact), './cmd/aglit-mobile-embed']
+    project_module = Path(__file__).resolve().parents[3] / 'packages/mobile-app/native/project-smb'
+    subprocess.run([str(args.go), 'mod', 'edit', '-require=aglit.ai/mobile-project-smb@v0.0.0',
+                    '-replace=aglit.ai/mobile-project-smb=' + str(project_module)], cwd=source, env=env, check=True)
+    sums = source / 'go.sum'
+    sums.write_text('\n'.join(sorted(set(sums.read_text().splitlines()) |
+                                     set((project_module / 'go.sum').read_text().splitlines()))) + '\n')
+    command = [str(args.go), 'build', '-mod=mod', '-p', '2', '-buildmode=' + ('c-shared' if args.target == 'android' else 'c-archive'), '-o', str(artifact), './cmd/aglit-mobile-embed']
     if args.target == 'android':
         # anet's Android interface workaround requires this with Go >= 1.23:
         # https://github.com/wlynxg/anet#go-1230-support

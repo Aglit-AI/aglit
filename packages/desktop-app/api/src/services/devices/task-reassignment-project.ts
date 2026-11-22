@@ -52,7 +52,9 @@ export async function findSyncedProjectForDirectory(storage: FileStorageManager,
   const projects = identityRecords(await sync.engine.records(), scope).filter(record => record.folder.account_group_id);
   const matches = [];
   for (const record of projects) {
-    const root = await realpath(record.folder.path || sync.engine.locations(record.employeeId, record.folder.id).source).catch(() => null);
+    const directory = sync.mounts.supports(record) ? sync.mounts.status(record).directory :
+      record.folder.path || sync.engine.locations(record.employeeId, record.folder.id).source;
+    const root = directory && await realpath(directory).catch(() => null);
     if (!root) continue;
     const relative = path.relative(root, selected);
     if (inside(relative)) matches.push({ record, root, relative });

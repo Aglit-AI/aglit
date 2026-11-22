@@ -26,11 +26,7 @@
       "{workspaceRoot}/packages/crypto/**/*",
       "{workspaceRoot}/packages/public-api/company-assets/**/*",
       "{workspaceRoot}/packages/runtime-api/provider/**/*",
-      "{workspaceRoot}/scripts/mobile/folder-sync-vite-plugin.cjs",
-      "{workspaceRoot}/scripts/mobile/build-folder-sync-browser.cjs",
-      "{workspaceRoot}/scripts/mobile/folder-sync-browser/**/*",
-      "{projectRoot}/api/src/services/devices/folder-sync-core.cjs",
-      "{projectRoot}/api/src/services/devices/folder-sync-document.cjs",
+      "{projectRoot}/api/src/services/devices/project-share-registry.cjs",
       "{projectRoot}/api/src/services/devices/aglit-project-drive.cjs",
       "{workspaceRoot}/scripts/dev/vite-worktree-config.cjs",
       "{workspaceRoot}/scripts/deploy/vite-first-party-obfuscation.cjs",
@@ -41,8 +37,7 @@
       "!{workspaceRoot}/packages/**/dist/**",
       "!{workspaceRoot}/packages/**/dist-*/**",
       "!{workspaceRoot}/packages/**/node_modules/**",
-      "!{workspaceRoot}/packages/**/.cache/**",
-      "!{workspaceRoot}/packages/runtime-ui/src/generated/mobile-folder-sync-engine.js"
+      "!{workspaceRoot}/packages/**/.cache/**"
     ],
     "apiInputs": [
       "{workspaceRoot}/packages/root-workspace/**/*",
@@ -230,8 +225,7 @@
       },
       "inputs": ["uiInputs", "^production"],
       "outputs": [
-        "{projectRoot}/dist",
-        "{workspaceRoot}/packages/runtime-ui/src/generated/mobile-folder-sync-engine.js"
+        "{projectRoot}/dist"
       ]
     },
     "build-api": {

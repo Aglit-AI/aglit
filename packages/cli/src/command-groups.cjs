@@ -28,6 +28,7 @@ function commandGroups(positionals) {
   }
   if (group === 'repos') {
     if (action === 'list' && positionals.length === 2) return ['projects-list'];
+    if (action === 'mount' && argument && positionals.length === 3) return ['projects-mount',argument];
     if (['init','register'].includes(action) && positionals.length <= 3) return ['projects-register', argument || '.'];
     if (action === 'rename' && argument && positionals.length === 3) return ['projects-rename',argument];
     if (action === 'remove' && argument && positionals.length === 3) return ['projects-remove',argument];

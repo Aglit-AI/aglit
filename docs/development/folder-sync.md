@@ -1,4 +1,10 @@
-# Team project synchronization
+# Shared project files
+
+A registered project lives on its source Mac. Windows and Mac desktops open an encrypted SMB volume. Android and iOS access the share through the mobile Files client. Changes go directly to the original folder. Access requires the source to be online. See [mobile project access](mobile-folder-sync.md).
+
+## Retired replication design
+
+The remainder of this document describes the previous implementation for historical reference.
 
 Use the project chip above the chat input to choose a project for the selected
 team, then open Sync to manage that team’s project across computers. There is
