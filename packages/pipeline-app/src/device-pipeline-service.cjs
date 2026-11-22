@@ -878,7 +878,7 @@ function createDevicePipelineService(options = {}) {
           scope:clone(attempt.notificationScope),pipelineId:run.pipelineId,runId:run.id,
           attemptId:attempt.id,nodeKey:command.key,
           stepName:run.nodes.find(node=>node.key===command.key)?.name || command.key,
-          pipelineName:run.config.name,status:command.status,completedAt:attempt.completedAt,
+          pipelineName:run.config.pipelines?.[0]?.name ?? run.config.name,status:command.status,completedAt:attempt.completedAt,
           ...(attempt.task ? {task:clone(attempt.task)} : {}),
           ...(attempt.error ? {error:attempt.error} : {}),
           ...(read(path.join(attemptDirectory(run,attempt),'result.json'),null) ?
