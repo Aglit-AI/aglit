@@ -1477,11 +1477,13 @@ const isRuntimeRemoteSessionSetupRequiredReason = (reason: string | null): boole
 let remoteSessionRepairInflight: Promise<boolean> | null = null;
 let remoteSessionRepairInflightBindingKey: string | null = null;
 let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
-let remoteSessionRepairFailure: {
-  bindingKey: string;
+// One cooldown per device binding. A single shared slot let each device's failure
+// overwrite the others' cooldowns, so a Console with several unreachable devices
+// re-requested /auth for them continuously.
+const remoteSessionRepairFailures = new Map<string, {
   reason?: string | null;
   retryAfter: number;
-} | null = null;
+}>();
 
 const getRepairBindingKey = () =>
   JSON.stringify([
@@ -1497,15 +1499,16 @@ const REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS = 5 * 60_000;
 if (typeof window !== 'undefined') {
   const onRemoteCredentialsChanged = (event: Event) => {
     const changedKey = event instanceof CustomEvent ? event.detail?.key : null;
+    // New credentials end the cooldown for the binding they belong to only.
     if (changedKey === REMOTE_SESSION_TOKEN_STORAGE_KEY) {
       clearDerivedKeyCache();
-      remoteSessionRepairFailure = null;
+      remoteSessionRepairFailures.delete(getRepairBindingKey());
     }
     if (
       changedKey === REMOTE_SESSION_CLIENT_ID_STORAGE_KEY ||
       changedKey === REMOTE_SESSION_BINDING_STORAGE_KEY
     ) {
-      remoteSessionRepairFailure = null;
+      remoteSessionRepairFailures.delete(getRepairBindingKey());
     }
   };
   window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, onRemoteCredentialsChanged);
@@ -1646,15 +1649,11 @@ const repairRemoteSessionAuth = async (
   const clientInstanceId = getRemoteSessionClientId();
   const repairBindingKey = getRepairBindingKey();
   const credentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
-  if (
-    remoteSessionRepairFailure?.bindingKey === repairBindingKey &&
-    remoteSessionRepairFailure.retryAfter > Date.now()
-  ) {
+  const repairFailure = remoteSessionRepairFailures.get(repairBindingKey);
+  if (repairFailure && repairFailure.retryAfter > Date.now()) {
     return false;
   }
-  if (remoteSessionRepairFailure && remoteSessionRepairFailure.retryAfter <= Date.now()) {
-    remoteSessionRepairFailure = null;
-  }
+  if (repairFailure) remoteSessionRepairFailures.delete(repairBindingKey);
 
   if (remoteSessionRepairInflight && remoteSessionRepairInflightBindingKey === repairBindingKey) {
     return remoteSessionRepairInflight;
@@ -1779,7 +1778,7 @@ const repairRemoteSessionAuth = async (
           sessionToken: committedSessionToken,
         });
       }
-      remoteSessionRepairFailure = null;
+      remoteSessionRepairFailures.delete(repairBindingKey);
       clearDerivedKeyCache();
       // Pre-warm the derived AES key under the (possibly new) storage key so the
       // immediate retry picks up the freshly stored client+server key material
@@ -1798,15 +1797,14 @@ const repairRemoteSessionAuth = async (
         afterCommit: await collectRemoteCryptoLogContext(),
       });
     } else {
-      remoteSessionRepairFailure = {
-        bindingKey: repairBindingKey,
+      remoteSessionRepairFailures.set(repairBindingKey, {
         reason: authFailureReason,
         retryAfter:
           Date.now() +
           (authFailureReason === 'challenge_required'
             ? REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS
             : REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS),
-      };
+      });
       if (authFailureReason === 'challenge_required' && deviceId) {
         window.dispatchEvent(new CustomEvent('remoteSessionChallengeRequired', { detail: { deviceId } }));
       } else if (authFailureReason === 'public_session_expired' || authFailureReason === 'csrf_invalid' ||
@@ -1817,10 +1815,9 @@ const repairRemoteSessionAuth = async (
     return repaired;
   })
     .catch(error => {
-      remoteSessionRepairFailure = {
-        bindingKey: repairBindingKey,
+      remoteSessionRepairFailures.set(repairBindingKey, {
         retryAfter: Date.now() + REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS,
-      };
+      });
       throw error;
     })
     .finally(() => {
@@ -5352,8 +5349,8 @@ export const runtimeAPI = {
     if (remoteSessionRepairInflightBindingKey === bindingKey) {
       await remoteSessionRepairInflight?.catch(() => false);
     }
-    const failure = remoteSessionRepairFailure;
-    return failure?.bindingKey === bindingKey &&
+    const failure = remoteSessionRepairFailures.get(bindingKey);
+    return failure !== undefined &&
       getRepairBindingKey() === bindingKey &&
       failure.retryAfter > Date.now() ? failure.reason ?? null : null;
   },
