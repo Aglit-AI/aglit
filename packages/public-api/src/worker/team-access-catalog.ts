@@ -12,10 +12,25 @@ export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDi
   if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
   return teams;
 }
+// Every device-signed request checks retirement against the single account directory.
+// Retirement is permanent (rows are only inserted; a retired device needs a fresh
+// enrollment), so a retired answer is kept, which can only deny. A not-retired answer is
+// never kept, so a retirement applies to the very next request. No promise is shared
+// across requests.
+const retiredPairs = new Map<string, string>();
+const RETIRED_PAIR_LIMIT = 4096;
 export async function retiredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string) {
   if (!env.TEAM_ACCESS_STATE) throw Error('Account team directory unavailable');
+  const key = ownerId + '\n' + deviceId;
+  const retired = retiredPairs.get(key);
+  if (retired) return retired;
   const registry = env.TEAM_ACCESS_STATE.get(env.TEAM_ACCESS_STATE.idFromName('account-teams:v1')) as unknown as DurableObjectStub<TeamAccessDurableObject>;
-  return registry.retiredEnrollment(ownerId, deviceId);
+  const teamId = await registry.retiredEnrollment(ownerId, deviceId);
+  if (typeof teamId === 'string' && teamId) {
+    if (retiredPairs.size >= RETIRED_PAIR_LIMIT) retiredPairs.clear();
+    retiredPairs.set(key, teamId);
+  }
+  return teamId;
 }
 export async function provisionLoginTeam(env: TeamAccessEnv, session: { userId: string; email: string }) {
   // Some standalone authentication services have no team registry.

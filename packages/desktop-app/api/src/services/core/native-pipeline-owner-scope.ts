@@ -39,6 +39,7 @@ async function boundedJson(response: globalThis.Response) {
   } } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
+let sharedOwnerInventory: { key: string; promise: Promise<[any, any]> } | null = null;
 export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager, deviceIds: string[]) {
   if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
     throw Error('Native pipeline owner scope requires personal Computer Use');
@@ -64,10 +65,18 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
       throw error;
     }
   };
-  const [membership, catalog] = await Promise.all([
-    request(client.resolveUrl('/users/me/devices', {})),
-    request(new URL('/users/me/remote-pipeline-devices', getAppBaseUrl()).toString()),
-  ]);
+  // Every sealed pipeline request (authorizations, admissions, receipts, logs) resolves
+  // this inventory. Concurrent requests for the same owner session share one in-flight
+  // pair of reads; nothing is kept after it settles, so the next request reads again.
+  const inventoryKey = JSON.stringify([owner.ownerId, owner.email, owner.sessionId]);
+  if (sharedOwnerInventory?.key !== inventoryKey) {
+    const promise = Promise.all([
+      request(client.resolveUrl('/users/me/devices', {})),
+      request(new URL('/users/me/remote-pipeline-devices', getAppBaseUrl()).toString()),
+    ]).finally(() => { if (sharedOwnerInventory?.promise === promise) sharedOwnerInventory = null; });
+    sharedOwnerInventory = { key: inventoryKey, promise };
+  }
+  const [membership, catalog] = await sharedOwnerInventory.promise;
   const keys = ownerPipelineKeys(membership, catalog, owner.email, deviceIds);
   const current = await currentModelOwner(storage);
   if (current.ownerId !== owner.ownerId || current.email !== owner.email || current.sessionId !== owner.sessionId)

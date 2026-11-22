@@ -6,6 +6,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { currentEnrollmentTeam } from './team-enrollment-trust';
 import type { EnrollmentTeam } from './remote-client-enrollment';
+import { teamEnrollmentBroadcastPath } from './team-enrollment-route';
 
 const outbox = 'security/team-enrollment-delivery';
 type PendingGrant = { certificate: RemoteClientEnrollment; remaining: string[] };
@@ -37,7 +38,7 @@ async function deliverGrant(storage: FileStorageManager, key: string, grant: Pen
       const peer = peers[cursor++];
       try {
         const result = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
-          path: `/remote-access/api/teams/${encodeURIComponent(team.teamId)}/enrollment-broadcast`, method: 'POST',
+          path: teamEnrollmentBroadcastPath(team.teamId), method: 'POST',
           deviceId: certificate.issuerDeviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(),
           targetDeviceId: peer.deviceId, targetPublicKey: peer.publicKey,
           body: { type: 'client_enrollment', certificate }, fetchImpl,
