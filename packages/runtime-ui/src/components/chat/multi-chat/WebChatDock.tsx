@@ -475,7 +475,7 @@ const MiniChat = memo(function MiniChat({
             ...INITIAL_CHAT_HISTORY_READ,
           },
           chat.deviceId,
-          { revalidateAuthorization: true, timeoutMs: 15_000, ...(silentReconnect ? { silentReconnect } : {}) }
+          { revalidateAuthorization: true, ...(silentReconnect ? { silentReconnect } : {}) }
         );
       })
       .then(result => {

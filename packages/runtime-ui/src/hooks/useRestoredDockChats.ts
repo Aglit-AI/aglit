@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../api/runtime-api';
-import { customerHostChatDeviceMatches, isCustomerHostGuestView, subscribeCustomerHostTransport } from '../api/customer-host-transport';
+import { customerHostChatDeviceMatches, subscribeCustomerHostTransport } from '../api/customer-host-transport';
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
 import { chatReadReconnectDelay, isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
@@ -226,7 +226,6 @@ export function useRestoredDockChatState(
                 {
                   revalidateAuthorization: true,
                   ...(silentReconnect ? { silentReconnect } : {}),
-                  timeoutMs: isCustomerHostGuestView() ? 30_000 : 8_000,
                   signal: controller.signal,
                 }
               );

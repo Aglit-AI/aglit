@@ -1,7 +1,7 @@
 import { hasWarmChatRead, revokeWarmChatRead } from './warmChatRead';
 import { shouldRevokeChatRead } from './restoredChatRead';
 import type { getRuntimeAPI } from '../api/runtime-api';
-import { customerHostChatDeviceMatches, isCustomerHostGuestView } from '../api/customer-host-transport';
+import { customerHostChatDeviceMatches } from '../api/customer-host-transport';
 import type { ChatRouteScope, ChatRouteTarget } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
 import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
@@ -87,10 +87,9 @@ export async function readChatRouteSession(
       cached = null;
     offlineFallback = cached;
     let includeHistory = Boolean(history && !cached);
-    // Native guest reads share the bridge's bounded 30s request budget. The dock
-    // disables transient retries, so an 8s deadline discarded healthy late history.
-    const readTimeoutMs = isCustomerHostGuestView() ? 30_000 : 8_000;
-    const read = (employeeId: string | null, timeoutMs = readTimeoutMs) =>
+    // Reads share the device channel, so a slow device delays only this chat. A short
+    // deadline only discarded late history and made the device redo the read.
+    const read = (employeeId: string | null) =>
       api.getChat(
         sessionId,
         employeeId,
@@ -98,19 +97,18 @@ export async function readChatRouteSession(
           ? INITIAL_CHAT_HISTORY_READ
           : { includeMessages: false, includeToolExecutions: false },
         scope.deviceId,
-        { revalidateAuthorization: true, timeoutMs }
+        { revalidateAuthorization: true }
       );
     let retried = false;
     const readWithRetry = async (employeeId: string | null) => {
       try {
         return await read(employeeId);
       } catch (error) {
-        const timedOut = (error as { name?: string }).name === 'TimeoutError';
         const transient = isTransientChatReadFailure(error);
         if (retried || history?.retryTransient === false || !transient) throw error;
         retried = true;
         await new Promise(resolve => setTimeout(resolve, 250));
-        return read(employeeId, timedOut ? 30_000 : readTimeoutMs);
+        return read(employeeId);
       }
     };
     let result;
