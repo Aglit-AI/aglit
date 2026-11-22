@@ -45,14 +45,6 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   const questionIndex = Object.keys(previousAnswers).length;
   const question = questions[questionIndex];
   const lastQuestion = questionIndex === questions.length - 1;
-  const previousQuestion = questions[questionIndex - 1];
-  const goBack = () => {
-    if (!previousQuestion || inFlight.current) return;
-    const { [previousQuestion.id]: previousAnswer, ...remainingAnswers } = previousAnswers;
-    setPreviousAnswers(remainingAnswers);
-    setAnswer(previousQuestion.isSecret ? '' : previousAnswer?.answers[0] ?? '');
-    setError('');
-  };
   const submitReply = (text: string) => {
     const reply = text.trim();
     if (!question || !reply || inFlight.current) return;
@@ -91,7 +83,6 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
           placeholder="Write your answer…" />}
       </label>
       <div className="flex items-center gap-2">
-        {previousQuestion && <button type="button" disabled={busy} onClick={goBack} className={secondaryApprovalActionClass}>Back</button>}
         {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={secondaryApprovalActionClass}>Skip</button>}
         <button type="submit" disabled={busy || !answer.trim()}
           className={`flex-1 ${primaryApprovalActionClass}`}>

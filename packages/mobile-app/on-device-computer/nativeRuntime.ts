@@ -540,7 +540,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             } else if (name === 'p1_employee') {
               if (!options.employeeTool) throw new Error('Employee communication unavailable');
               data = await options.employeeTool.execute(values);
-            } else data = name === 'p1_todo' ? await sessions.todo(selectors[0] as string, values) : await options.tasks!.execute(values);
+            } else if (name === 'p1_todo') {
+              const sessionId = selectors[0] as string;
+              data = await sessions.todo(sessionId, values);
+              if (values.action !== 'view') await options.tasks?.reconcileTodoReview(sessionId, values.action === 'add');
+            } else data = await options.tasks!.execute(values);
             if (projectPreferences || projectRead || projectSchemaRead) admit(input);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
           }
@@ -639,7 +643,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               ticketId: tickets.get(session.id), openTodoCount,
             } : null;
           }))).filter(Boolean);
-          send({ type: 'sessions', sessions: sessions.activeSummaries(), openTodoChats });
+          send({ type: 'sessions', sessions: sessions.activeSummaries(), openTodoChats, reviewChats: options.tasks?.reviewChats() ?? [] });
         } catch {
           send({ type: 'sessions', sessions: sessions.activeSummaries(), todoAttentionIncomplete: true });
         } finally {

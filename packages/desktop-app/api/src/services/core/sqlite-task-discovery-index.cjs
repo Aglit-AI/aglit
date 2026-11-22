@@ -162,7 +162,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       throw new Error('Unknown task discovery input');
     if (
       query.status !== undefined &&
-      !['draft', 'active', 'paused', 'completed'].includes(query.status)
+      !['draft', 'active', 'paused', 'ready_for_review', 'completed'].includes(query.status)
     )
       throw new Error('Invalid task status');
     for (const [field, max] of [

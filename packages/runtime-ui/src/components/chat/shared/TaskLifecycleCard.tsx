@@ -5,6 +5,7 @@ export function TaskLifecycleCard({ metadata, employeeName }: { metadata: unknow
   const meta = metadata && typeof metadata === 'object' ? metadata as Record<string, unknown> : {};
   const event = meta.taskLifecycle && typeof meta.taskLifecycle === 'object'
     ? meta.taskLifecycle as Record<string, unknown> : {};
+  if (event.action === 'completed' && meta.reportedTaskCompletion !== true) return null;
   if (meta.source !== 'task_lifecycle' ||
       !['created', 'paused', 'completed'].includes(String(event.action)) ||
       typeof event.actorLabel !== 'string' || !event.actorLabel ||

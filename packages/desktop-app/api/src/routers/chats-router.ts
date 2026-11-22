@@ -585,11 +585,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             });
           }
           const tasks = await taskService.listTasks({ includeLatestRuns: false });
+          const reviewChats: TodoCandidate[] = [];
           for (const task of tasks) {
             const employeeId = getTaskDefinitionEmployeeId(task);
             const sessionIds = [task.chatSessionId, task.latestRunChatSessionId];
             for (const sessionId of sessionIds) {
               if (typeof sessionId !== 'string' || !sessionId || !employeeId || !canDeliverSession(sessionId, employeeId)) continue;
+              if (task.status === 'ready_for_review') {
+                terminal.add(sessionId);
+                if (sessionId === (task.chatSessionId || task.latestRunChatSessionId) && !reviewChats.some(row => row.taskId === task.id)) {
+                  reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId });
+                }
+                continue;
+              }
               if (task.status === 'completed'
                 || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
                 terminal.add(sessionId);
@@ -617,7 +625,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               openTodoChats.push({ ...candidate, openTodoCount });
             }));
           }
-          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats });
+          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats, reviewChats });
         } catch {
           writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, todoAttentionIncomplete: true });
         }

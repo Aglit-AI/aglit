@@ -1172,7 +1172,7 @@ components:
           description: Exact canonical ticket or task UUID, or title search. Descriptions are not searched.
         status:
           type: string
-          enum: [draft, active, paused, completed]
+          enum: [draft, active, paused, ready_for_review, completed]
         project_id:
           type: string
           maxLength: 256

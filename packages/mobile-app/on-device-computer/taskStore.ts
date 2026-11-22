@@ -65,7 +65,7 @@ export class NativeTaskStore {
       if (value.version !== 1 || !Number.isSafeInteger(value.counter) || value.counter < 0 || !Array.isArray(value.tasks) || value.tasks.length > 200 || !Array.isArray(value.runs) || value.runs.length > 500 || JSON.stringify(value).length > 4_000_000) throw new Error('Saved local tasks are invalid');
       const ids = new Set<string>();
       for (const task of value.tasks) {
-        if (!task.id || ids.has(task.id) || !task.ticketId || !task.name || !['draft', 'active', 'paused', 'completed'].includes(task.status)) throw new Error('Saved task identity is invalid');
+        if (!task.id || ids.has(task.id) || !task.ticketId || !task.name || !['draft', 'active', 'paused', 'ready_for_review', 'completed'].includes(task.status)) throw new Error('Saved task identity is invalid');
         ids.add(task.id); validateNativeTaskTriggers(task.trigger);
         if (task.sequence.tool.config.employeeId !== options.sessions.employeeId) throw new Error('Saved task belongs to another agent');
       }
@@ -85,10 +85,36 @@ export class NativeTaskStore {
     return store;
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  reviewChats() {
+    return this.snapshot.tasks.flatMap(task => {
+      const sessionId = task.latestRunChatSessionId ?? task.chatSessionId;
+      return sessionId && task.status === 'ready_for_review'
+        ? [{ sessionId, employeeId: this.options.sessions.employeeId, ticketId: task.ticketId, taskName: task.name, taskId: task.id }] : [];
+    });
+  }
+  async reconcileTodoReview(sessionId: string, addedTodo: boolean) {
+    const owners = this.snapshot.tasks.filter(task => task.kind === 'task' &&
+      (task.latestRunChatSessionId ?? task.chatSessionId) === sessionId);
+    if (owners.length !== 1 || (owners[0].status === 'completed' && !addedTodo)) return;
+    const { items } = await this.options.sessions.todo(sessionId, { action: 'view' });
+    if (!Array.isArray(items)) return;
+    const todos = items.filter(item => !item.type || item.type === 'todo');
+    const ready = todos.length > 0 && todos.every(item => item.status === 'completed' || item.status === 'cancelled');
+    const current = owners[0].status;
+    if (ready ? current === 'ready_for_review' || current === 'completed' : current !== 'ready_for_review' && current !== 'completed') return;
+    await this.mutate(() => {
+      const task = this.task(owners[0].id);
+      if (task.status !== current || (task.latestRunChatSessionId ?? task.chatSessionId) !== sessionId) return;
+      delete task.resolution;
+      delete task.resolutionNote;
+      task.status = ready ? 'ready_for_review' : 'active';
+      task.updatedAt = new Date(this.now()).toISOString();
+    });
+  }
   openTaskChats() {
     return this.snapshot.tasks.flatMap(task => {
       const sessionId = task.latestRunChatSessionId ?? task.chatSessionId;
-      return sessionId && task.status !== 'completed' && task.latestRunStatus !== 'cancelled'
+      return sessionId && task.status !== 'completed' && task.status !== 'ready_for_review' && task.latestRunStatus !== 'cancelled'
         ? [{ sessionId, ticketId: task.ticketId }] : [];
     });
   }
@@ -255,7 +281,7 @@ export class NativeTaskStore {
   private async enqueue(taskId: string) {
     const task = this.task(taskId);
     if (task.kind === 'project') throw new Error('Open the Project chat instead of running a Project');
-    if (task.status === 'paused' || task.status === 'completed') throw new Error('Activate the task before running it');
+    if (task.status === 'paused' || task.status === 'ready_for_review' || task.status === 'completed') throw new Error('Activate the task before running it');
     for (const id of task.blockedByTaskIds ?? []) if (this.task(id).status !== 'completed') throw new Error('This task is waiting for its dependencies');
     const existing = this.snapshot.runs.find(run => run.taskId === task.id && ['pending', 'running'].includes(run.status));
     if (existing) return { taskId: task.id, runId: existing.id, sessionId: existing.sessionId, employeeId: existing.employeeId, status: 'started', completionPending: true, run: copy(existing) };
@@ -295,14 +321,14 @@ export class NativeTaskStore {
         try { const admission = this.requests.then(() => this.enqueue(id)); this.requests = admission.catch(() => {}); await admission; await this.mutate(() => { const current = this.task(id); current.nextRunAt = this.next(current) ?? undefined; }); }
         catch (error) { this.options.report?.(String(error)); }
       }
-      const pending = this.snapshot.runs.find(run => run.status === 'pending' && !['paused', 'completed'].includes(this.task(run.taskId).status));
+      const pending = this.snapshot.runs.find(run => run.status === 'pending' && !['paused', 'ready_for_review', 'completed'].includes(this.task(run.taskId).status));
       if (!pending || !this.options.canStart() || this.options.sessions.isBusy()) return;
       const runId = pending.id, taskId = pending.taskId, sessionId = pending.sessionId;
       const message = String(this.task(taskId).sequence.tool.config.arguments!.message);
       this.currentRun = runId;
       const admitted = await this.mutate(() => {
         const run = this.run(taskId, runId), task = this.task(taskId);
-        if (run.status !== 'pending' || ['paused', 'completed'].includes(task.status)) return false;
+        if (run.status !== 'pending' || ['paused', 'ready_for_review', 'completed'].includes(task.status)) return false;
         run.status = 'running'; run.startedAt = new Date(this.now()).toISOString(); task.latestRunStatus = 'running'; task.lastRunAt = run.startedAt; task.latestRunStartedAt = run.startedAt;
         return true;
       });
@@ -310,12 +336,12 @@ export class NativeTaskStore {
       // Finish any cancellation admitted while the running receipt was saving.
       await this.requests;
       if (this.closed || this.run(taskId, runId).status !== 'running') return;
-      if (['paused', 'completed'].includes(this.task(taskId).status)) { await this.cancel(taskId); return; }
+      if (['paused', 'ready_for_review', 'completed'].includes(this.task(taskId).status)) { await this.cancel(taskId); return; }
       if (!this.options.canStart() || this.options.sessions.isBusy()) {
         await this.mutate(() => {
           const run = this.run(taskId, runId), task = this.task(taskId);
           if (run.status !== 'running') return;
-          run.status = ['paused', 'completed'].includes(task.status) ? 'cancelled' : 'pending';
+          run.status = ['paused', 'ready_for_review', 'completed'].includes(task.status) ? 'cancelled' : 'pending';
           if (run.status === 'cancelled') { run.finishedAt = new Date(this.now()).toISOString(); run.summary = 'Stopped before execution'; }
           task.latestRunStatus = run.status;
         });
@@ -331,7 +357,7 @@ export class NativeTaskStore {
         run.status = failed ? 'failed' : 'succeeded'; run.finishedAt = new Date(this.now()).toISOString(); run.summary = failed ?? String(response?.content || 'Task finished');
         task.latestRunStatus = run.status; task.latestRunFinishedAt = run.finishedAt; task.latestRunSummary = run.summary; task.updatedAt = run.finishedAt;
         if (failed) task.attentionReason = failed;
-        else if (task.status !== 'completed' && !task.nextRunAt) task.attentionReason = 'Run finished. Review the result or mark this task completed.';
+        else if (task.status !== 'completed' && task.status !== 'ready_for_review' && !task.nextRunAt) task.attentionReason = 'Run finished. Review the result or mark this task completed.';
         else delete task.attentionReason;
       });
       const run = copy(this.run(taskId, runId)), task = copy(this.task(taskId));

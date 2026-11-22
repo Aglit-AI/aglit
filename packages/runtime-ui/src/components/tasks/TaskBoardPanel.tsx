@@ -14,6 +14,7 @@ import {
   ArrowUpWideNarrow,
   Bot,
   CheckCircle2,
+  CircleX,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -700,7 +701,9 @@ const buildColumns = (
   const notStarted: P1ChatConversationSummary[] = [];
   const inProgress: P1ChatConversationSummary[] = [];
   const blocked: P1ChatConversationSummary[] = [];
-  const done: P1ChatConversationSummary[] = [];
+  const readyForReview: P1ChatConversationSummary[] = [];
+  const completed: P1ChatConversationSummary[] = [];
+  const cancelled: P1ChatConversationSummary[] = [];
 
   for (const summary of sorted) {
     const conversation = conversations[getChatSessionId(summary)] ?? conversations[summary.id];
@@ -716,8 +719,14 @@ const buildColumns = (
       case 'paused':
         blocked.push(summary);
         break;
+      case 'ready_for_review':
+        readyForReview.push(summary);
+        break;
       case 'completed':
-        done.push(summary);
+        completed.push(summary);
+        break;
+      case 'cancelled':
+        cancelled.push(summary);
         break;
       case 'active':
       default:
@@ -764,10 +773,22 @@ const buildColumns = (
       items: sortItems(blocked, 'paused'),
     },
     {
+      id: 'ready_for_review',
+      title: 'Ready for review',
+      icon: <CheckCircle2 className="h-4 w-4" />,
+      items: sortItems(readyForReview, 'ready_for_review'),
+    },
+    {
       id: 'completed',
       title: 'Completed',
       icon: <CheckCircle2 className="h-4 w-4" />,
-      items: sortItems(done, 'completed'),
+      items: sortItems(completed, 'completed'),
+    },
+    {
+      id: 'cancelled',
+      title: 'Cancelled',
+      icon: <CircleX className="h-4 w-4" />,
+      items: sortItems(cancelled, 'cancelled'),
     },
   ];
   return columns;
@@ -1384,6 +1405,7 @@ export function TaskBoardPanel({
                       'No agent update'
                     );
                     const canRunTask = Boolean(onRunTask && taskActionId && column.id === 'draft');
+                    const canMoveTask = Boolean(showActions && onMoveTask && taskActionId && column.id !== 'cancelled');
                     const isRunningTask =
                       isTaskRunActive(summary) ||
                       Boolean(taskActionId && runningTaskId === taskActionId);
@@ -1392,10 +1414,10 @@ export function TaskBoardPanel({
                         key={summary.id}
                         role="button"
                         tabIndex={0}
-                        draggable={Boolean(showActions && onMoveTask && taskActionId)}
+                        draggable={canMoveTask}
                         onDragStart={event => {
                           const target = event.target;
-                          if (!showActions || !onMoveTask || !taskActionId || movingTask.current ||
+                          if (!canMoveTask || !taskActionId || movingTask.current ||
                             (target instanceof Element && target.closest('button, a, input, [draggable="true"]') !== event.currentTarget)) {
                             event.preventDefault();
                             return;
@@ -1416,7 +1438,7 @@ export function TaskBoardPanel({
                           }
                         }}
                         data-focused-task={isFocusedTask ? 'true' : undefined}
-                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} ${showActions && onMoveTask && taskActionId ? 'cursor-grab select-none active:cursor-grabbing' : ''} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                        className={`block w-full rounded-lg border bg-white ${compactCards ? 'p-3' : 'p-4'} ${canMoveTask ? 'cursor-grab select-none active:cursor-grabbing' : ''} text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                           isFocusedTask
                             ? 'border-cyan-400 ring-2 ring-cyan-200'
                             : 'border-neutral-200'

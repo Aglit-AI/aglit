@@ -4,7 +4,7 @@ import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai
 
 import { runtimeAPI } from '../api/runtime-api';
 import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
-import { oversightKey, type OpenTodoChat, type OversightItem } from '../components/approvalOversightModel';
+import { oversightKey, type OpenTodoChat, type ReviewChat, type OversightItem } from '../components/approvalOversightModel';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
@@ -60,6 +60,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     queryFn: async ({ signal }) => {
       const items = new Map<string, OversightItem>();
       const openTodoChats = new Map<string, OpenTodoChat>();
+      const reviewChats: ReviewChat[] = [];
       let incomplete = false;
       await Promise.all(deviceScopes.map(async ({ deviceId }) => {
         let discovered: Array<{ sessionId: string; employeeId?: string }> = targets.filter(target => target.deviceId === deviceId);
@@ -74,7 +75,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           // Read one authorized snapshot and release the stream. Provider liveness
           // must not decide whether a pending approval or clarification is counted.
           const sessions = await readActiveChatSnapshot(response, async event => {
-            const frame = event as { openTodoChats?: Array<Omit<OpenTodoChat, 'deviceId'>>; todoAttentionIncomplete?: boolean };
+            const frame = event as { reviewChats?: Array<Omit<ReviewChat, 'deviceId'>>; openTodoChats?: Array<Omit<OpenTodoChat, 'deviceId'>>; todoAttentionIncomplete?: boolean };
+            for (const row of frame.reviewChats ?? []) {
+              if (row.sessionId && row.employeeId && row.taskId) reviewChats.push({ ...row, deviceId });
+            }
             if (frame.todoAttentionIncomplete) incomplete = true;
             if (Array.isArray(frame.openTodoChats)) {
               for (const row of frame.openTodoChats) {
@@ -117,7 +121,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       const chatsWithInput = new Set([...items.values()].filter(row => row.kind !== 'approval')
         .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
       const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
-      return { count: items.size + todoChats.length, items: [...items.values()], todoChats, incomplete };
+      return { count: items.size + todoChats.length, items: [...items.values()], todoChats, reviewChats, incomplete };
     },
   });
   const refresh = query.refetch;
@@ -138,6 +142,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     // A failed chat read must not hide requests verified in the other chats.
     count: query.data?.count,
     items: query.data?.items ?? [],
+    reviewChats: query.data?.reviewChats ?? [],
     todoChats: query.data?.todoChats ?? [],
     incomplete: query.data?.incomplete === true || query.isError,
     loading: query.isFetching,

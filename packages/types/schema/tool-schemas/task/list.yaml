@@ -38,6 +38,7 @@ $defs:
           - draft
           - active
           - paused
+          - ready_for_review
           - completed
         description: Optional task status filter.
       needs_attention:
@@ -108,7 +109,7 @@ $defs:
       ticketId: { type: string }
       name: { type: string }
       kind: { type: string, const: task }
-      status: { type: string, enum: [ draft, active, paused, completed ] }
+      status: { type: string, enum: [ draft, active, paused, ready_for_review, completed ] }
       attentionReason: { type: [ string, 'null' ] }
       description: { type: string, maxLength: 1200 }
       descriptionTruncated: { type: boolean }

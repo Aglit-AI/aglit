@@ -408,6 +408,7 @@ p1_task:
               - draft
               - active
               - paused
+              - ready_for_review
               - completed
             description: Status.
           priority:
