@@ -689,7 +689,7 @@ export function useTasks(options?: {
     setPageError(null);
     const requestIdentity = identity.key;
     try {
-      await Promise.all(scopesToLoad.map(async scope => {
+      const outcomes = await Promise.allSettled(scopesToLoad.map(async scope => {
         const queryKey = scopeQueryKey(scope);
         const cursorKey = [...queryKey, 'next-page'];
         const continuation = queryClient.getQueryData<TaskListContinuation | null>(cursorKey);
@@ -710,8 +710,11 @@ export function useTasks(options?: {
         queryClient.setQueryData<Task[]>(queryKey, previous =>
           sortTasksByActivity(dedupeTasks([...tasks, ...(previous ?? [])])));
       }));
-    } catch (error) {
-      setPageError(error instanceof Error ? error : new Error('Failed to load more tasks'));
+      const failure = outcomes.find(outcome => outcome.status === 'rejected');
+      if (failure?.status === 'rejected' && currentIdentity.current === requestIdentity) {
+        const error: unknown = failure.reason;
+        setPageError(error instanceof Error ? error : new Error('Failed to load more tasks'));
+      }
     } finally {
       loadingMoreRef.current = false;
       setLoadingMore(false);
