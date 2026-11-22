@@ -37,35 +37,28 @@ encryption, same revocation guarantees.
 
 ## Design
 
-One persistent, multiplexed connection per (client, device) pair carries requests,
-responses and subscriptions. It is opened once, authorized once, and reused for everything.
+One persistent, multiplexed connection per (tab, device) pair carries requests, responses
+and subscriptions. It is opened once, authorized once, and reused for everything.
 
 ```mermaid
 flowchart LR
   C[Console / mobile] -- 1. authenticated signaling (existing HTTPS) --> W[Public API]
   W -- channel grant --> C
-  C <-- 2. WebRTC data channel, direct only --> D[Device runtime]
+  C <-- 2. WebRTC data channel --> D[Device runtime]
   C -. fallback: same frames over relay WebSocket .-> W -. existing transport .-> D
 ```
 
-### Transports, in order of preference
+### Two transports, one protocol
 
-1. **WebRTC data channel, direct.** Reuses the authenticated direct WebRTC session machinery
-   the desktop streams already use (`createRemoteDesktopWebRtcSession` /
-   `connectRemoteDesktopWebRtcHost`, STUN-only ICE by default, and
-   `remote-media-transport-policy.ts`, which keeps provider-terminated paths disabled). When a
-   desktop stream is already open to that device, the channel can share its peer connection.
+1. **WebRTC data channel**, peer to peer. Reuses the authenticated signaling the desktop
+   streams already use (`createRemoteDesktopWebRtcSession` / `connectRemoteDesktopWebRtcHost`)
+   and `remote-media-transport-policy.ts`, which keeps provider-terminated paths disabled.
 2. **Relay WebSocket** through the Public API's existing WebSocket proxy, carrying the same
-   frames, when no direct pair forms (strict NAT, corporate networks). This alone removes
-   per-request auth and connection setup, even without WebRTC.
-3. **Plain HTTPS**, today's path, as the last resort and for anything not yet migrated.
+   frames, when no peer-to-peer connection forms.
 
-There is no TURN server. Nothing configures one today: the desktop app defaults to a public
-STUN server, and its TURN settings are optional environment variables no pipeline sets. The
-relay WebSocket covers the cases TURN would, over infrastructure that already exists.
-
-No new Cloudflare resources: signaling uses existing Public API routes, and the fallback uses
-the existing WebSocket proxy.
+Both carry identical frames, so everything above the transport is written once. HTTPS remains
+only for issuing and renewing the channel grant, and for routes until they move onto the channel;
+it is not a third transport to keep working. No new Cloudflare resources.
 
 ### Framing
 
@@ -89,25 +82,22 @@ type DeviceFrame =
   and device keys in `runtime-api.ts`). The channel's DTLS is a second layer, never a
   replacement, so the relay fallback and the direct path carry identical ciphertext.
 - Mutations keep their existing per-request nonce and signature.
-- Large payloads (screenshots, files) are chunked with backpressure on `bufferedAmount`, so
-  one big transfer cannot block chat frames; they get a separate ordered channel.
+- Frames are capped at chat size. Screenshots and files keep their existing asset routes, so
+  the channel needs no chunked-transfer or priority scheme.
 
 ### Subscriptions instead of polling
 
 | Topic | Replaces |
 | --- | --- |
-| `chat:<sessionId>` (events after a cursor) | `GET /chats/:id` re-fetches and the per-chat SSE |
+| `chat:<sessionId>` (events after a cursor, including its live streams) | `GET /chats/:id` re-fetches, the per-chat SSE and `GET /chats/:id/live-streams/devices` |
 | `chats:<workspaceId>` (list deltas) | recent-conversations refresh and polling |
-| `attention` | the device's half of chat-attention fan-out |
-| `streams:<sessionId>` | `GET /chats/:id/live-streams/devices` |
 
 Opening a chat becomes one `sub` with the cached cursor. The device answers with only what
 changed. `viewed-update` becomes a fire-and-forget frame that the device coalesces.
 
-Chat-attention fan-out to participants keeps the account-wide notification stream
-(`/me/push/attention` → each recipient's notification stream), because a participant may
-have no channel open to that device. A participant who does have one also gets the event
-directly over it. The client de-duplicates both copies by `eventId`, as it does today.
+Chat-attention fan-out to participants stays on the account-wide notification stream
+(`/me/push/attention` → each recipient's notification stream) and nowhere else, because a
+participant may have no channel open to that device. One fan-out path, no duplicate copies.
 
 ### Client cache
 
@@ -146,9 +136,8 @@ once, then enforced by the device". These rules make that at least as strict as 
    full check over HTTPS.
 5. **Same payload encryption.** Every body stays sealed with the existing end-to-end envelope,
    and mutations stay signed per request.
-6. **Bounded resources.** At most 8 channels per principal per device, 64 concurrent requests
-   per channel and a frame size cap. Channels close after 5 minutes idle, or when the tab has
-   been hidden for that long.
+6. **Bounded resources.** One channel per tab per device, 64 concurrent requests per channel
+   and a frame size cap. A channel closes after 5 minutes idle or hidden.
 
 ## Where the code goes
 
@@ -156,7 +145,7 @@ once, then enforced by the device". These rules make that at least as strict as 
 | --- | --- |
 | Channel grant issue and renewal | `packages/public-api/src/worker/remote-access/` (new route on existing auth middleware) |
 | Client transport and frame codec | `packages/runtime-ui/src/api/` behind `runtime-api.ts` `request()` |
-| Device channel host | Device side of the existing direct WebRTC session; frames dispatch into the local API in-process, not over loopback HTTP |
+| Device channel host | Next to the existing WebRTC host; frames dispatch into the local API in-process, not over loopback HTTP |
 | Shared frame types | `packages/types` |
 | Relay WebSocket fallback | Existing Public API WebSocket proxy, new allowlisted path |
 
@@ -167,14 +156,12 @@ Each phase ships on its own and is measured on Staging before the next one start
 0. **Quick wins, no new transport.** De-duplicate concurrent `getChat` calls (27 calls for 5
    docks), fold `live-streams/devices` into the chat response, coalesce `viewed-update`, and
    render cached transcripts first. Expected to roughly halve chat-open time.
-1. **Transport seam.** Route `runtime-api.ts` requests through a `DeviceTransport` interface,
-   with HTTPS as the only implementation. No behavior change.
-2. **Relay WebSocket transport.** Same frames over the existing WebSocket proxy. This removes
-   per-request auth and connection cost on the Public API, which should cut Milly's load sharply.
-3. **WebRTC data channel.** Direct, falling back to the WebSocket. Takes the Public API out of
-   the data path whenever a direct pair forms.
-4. **Subscriptions.** Move chat events, chat lists, attention and stream lists to `sub` topics.
-   Retire the matching polling and SSE.
+1. **Channel over the relay WebSocket.** `runtime-api.ts` sends requests and the `chat:` and
+   `chats:` subscriptions over one WebSocket per device, and the matching polling and SSE are
+   retired. This removes per-request auth and connection cost on the Public API, which should
+   cut Milly's load sharply.
+2. **WebRTC data channel.** The same frames peer to peer, keeping the WebSocket as the
+   fallback. This takes the Public API out of the data path whenever a direct connection forms.
 
 Success measure per phase: p50 and p95 time from dock open to first rendered message, requests
 per minute on the Staging Public API, and the device runtime's CPU use while 5 chats are open.
