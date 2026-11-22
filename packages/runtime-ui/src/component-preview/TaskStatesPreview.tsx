@@ -1,21 +1,33 @@
 import { useState } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
+import { ApprovalOversightDialog } from '../components/ApprovalOversightDialog';
 import { TaskBoardPanel } from '../components/tasks/TaskBoardPanel';
+import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
+import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
+import { shiftCalendarWeek, timelineDayKey } from '../components/tasks/taskTimelineDate';
+import type { TaskStatusScope } from '../stores/taskFilterPreference';
+
+const previewWeek = '2026-09-28';
+const previewQueryClient = new QueryClient();
+previewQueryClient.setQueryData(['stuck-employee-destinations', 'preview-device', 'preview-agent', 'preview-review'],
+  [['preview-receiver', { name: 'Preview Employee', deviceId: 'preview-receiver-device' }]]);
 
 const taskCases = [
   {
-    id: 'preview-cycleless',
+    id: 'preview-review',
     title: 'Review delivery recovery',
     preview: 'Ready for the manager to review',
     status: 'active',
     sessionContext: {
       task: {
-        id: 'preview-cycleless',
+        id: 'preview-review',
         status: 'active',
-        categories: ['Unscheduled'],
+        categories: ['Review'],
+        workDays: ['2026-09-28', '2026-09-29', '2026-10-01'],
         requestedByEmail: 'team@example.com',
       },
     },
@@ -31,21 +43,23 @@ const taskCases = [
         status: 'active',
         latestRunStatus: 'running',
         parentTaskId: 'preview-project',
-        categories: ['Current cycle'],
+        categories: ['Recurring'],
+        workDays: ['2026-09-29'],
         trigger: [{ type: 'time', frequency: 'hourly' }],
       },
     },
   },
   {
     id: 'preview-other',
-    title: 'Publish next cycle plan',
+    title: 'Publish delivery plan',
     preview: 'Waiting for an earlier task',
     status: 'paused',
     sessionContext: {
       task: {
         id: 'preview-other',
         status: 'paused',
-        categories: ['Other cycle'],
+        categories: ['Delivery'],
+        workDays: ['2026-10-02'],
         blockedByTaskIds: ['preview-current'],
       },
     },
@@ -62,11 +76,31 @@ const taskCases = [
 
 export default function TaskStatesPreview() {
   const [compactRows, setCompactRows] = useState(true);
-  const [view, setView] = useState<'list' | 'grid'>('list');
+  const [view, setView] = useState<'list' | 'grid' | 'calendar'>('list');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [status, setStatus] = useState<TaskStatusScope>('all');
+  const [participants, setParticipants] = useState<'mine' | 'all'>('all');
+  const [teamId, setTeamId] = useState('all');
+  const [tag, setTag] = useState('all');
+  const [week, setWeek] = useState(previewWeek);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const days = Array.from({ length: 7 }, (_, offset) => {
+    const date = new Date(`${week}T12:00:00`);
+    date.setDate(date.getDate() + offset);
+    return timelineDayKey(date.toISOString())!;
+  });
 
   return (
     <div className="space-y-3">
-      <div className="flex gap-2">
+      <div className="relative flex w-full min-w-0 flex-wrap items-center gap-2">
+        <button type="button" className="rounded-md border border-slate-600 px-3 py-1.5 text-xs"
+          aria-expanded={filtersOpen} aria-controls="task-filters" onClick={() => setFiltersOpen(open => !open)}>
+          Filter tasks
+        </button>
+        <TaskFilterPanel open={filtersOpen} status={status} participants={participants} teamId={teamId} tag={tag}
+          teams={[{ id: 'delivery', name: 'Delivery QA' }]} tags={['Review', 'Recurring', 'Delivery']}
+          onStatusChange={setStatus} onParticipantsChange={setParticipants} onTeamChange={setTeamId} onTagChange={setTag}
+          onClose={() => setFiltersOpen(false)} />
         <button
           type="button"
           className="rounded-md border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
@@ -74,6 +108,10 @@ export default function TaskStatesPreview() {
         >
           {view === 'list' ? 'Show recurring grid' : 'Show compact list'}
         </button>
+        <button type="button" className="rounded-md border border-slate-600 px-3 py-1.5 text-xs"
+          aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}>Calendar view</button>
+        <button type="button" className="rounded-md border border-slate-600 px-3 py-1.5 text-xs"
+          onClick={() => setNotificationsOpen(true)}>Notifications</button>
         {view === 'list' ? (
           <button
             type="button"
@@ -90,11 +128,15 @@ export default function TaskStatesPreview() {
             summaries={taskCases}
             compactRows={compactRows}
             issuePrefix="PREVIEW"
-            projectLabels={
+            parentTaskLabels={
               new Map([['preview-project', { name: 'Delivery recovery', color: '#0284c7' }]])
             }
             onRunTask={() => undefined}
           />
+        ) : view === 'calendar' ? (
+          <TaskTimelinePanel summaries={taskCases} days={days} issueKeyBySummaryId={new Map()}
+            parentTaskLabels={new Map()} onOpenTask={() => undefined} onOpenParentTask={() => undefined}
+            onChangeWeek={offset => setWeek(current => shiftCalendarWeek(current, offset))} onCurrentWeek={() => setWeek(previewWeek)} />
         ) : (
           <TaskBoardPanel
             summaries={taskCases}
@@ -105,6 +147,14 @@ export default function TaskStatesPreview() {
           />
         )}
       </div>
+      {notificationsOpen ? (
+        <QueryClientProvider client={previewQueryClient}>
+          <ApprovalOversightDialog isOpen onClose={() => setNotificationsOpen(false)} items={[]}
+            todoChats={[{ deviceId: 'preview-device', employeeId: 'preview-agent', sessionId: 'preview-review',
+              taskId: 'preview-task', taskName: 'Review delivery recovery', ticketId: 'PREVIEW-1', openTodoCount: 3 }]}
+            onDecision={() => Promise.reject(new Error('Preview does not run approvals.'))} onResolved={() => undefined} />
+        </QueryClientProvider>
+      ) : null}
     </div>
   );
 }

@@ -80,20 +80,14 @@ type TaskChatProject = {
 const SESSION_CONFIG_FILENAME = 'session-config.json';
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
-const normalizeCycleStartDate = (value: unknown): string | undefined => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new Error('Cycle start must be a Monday ISO date');
-  }
-  const date = new Date(`${value}T00:00:00.000Z`);
-  if (
-    !Number.isFinite(date.getTime()) ||
-    date.toISOString().slice(0, 10) !== value ||
-    date.getUTCDay() !== 1
-  ) {
-    throw new Error('Cycle start must be a Monday ISO date');
-  }
-  return value;
+const taskWorkDay = (timestamp: string): string | undefined => {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return undefined;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+const readTaskWorkDays = (task: Task): string[] => {
+  const dates = (task as Task & { workDays?: string[] }).workDays;
+  return Array.isArray(dates) ? dates.filter(date => typeof date === 'string') : [];
 };
 const TASK_COUNTER_KEY_PREFIX = 'counter:';
 const TASK_COUNTER_LOCK_STALE_MS = 30_000;
@@ -2981,9 +2975,14 @@ export class TaskService {
     ) {
       throw new Error('Invalid task kind');
     }
-    const cycleStartDate = normalizeCycleStartDate(payloadRecord.cycleStartDate);
     const suppliedChatSessionId = toTrimmedString(payloadRecord.chatSessionId);
-    const chatSessionId = suppliedChatSessionId ?? randomUUID();
+    const deferScheduledChat =
+      !trustedIdentity &&
+      !chatProject &&
+      payload.reportHandoffPolicy !== 'hourly_persistent_chat' &&
+      (payload.sequence?.tool?.config?.toolId ?? TOOL_IDS.chat) === TOOL_IDS.chat &&
+      payload.trigger?.some(trigger => trigger.type === 'time');
+    const chatSessionId = suppliedChatSessionId ?? (deferScheduledChat ? undefined : randomUUID());
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
     let participantParent: Task | null = null;
     if (parentTaskId) {
@@ -3050,7 +3049,6 @@ export class TaskService {
         ? { allowedNotificationRecipientEmails }
         : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
-      ...(cycleStartDate ? { cycleStartDate } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       ...(priority ? { priority } : {}),
       complexity: taskComplexity(payload.complexity),
@@ -3093,7 +3091,7 @@ export class TaskService {
     // active delegated task. The existing chatSessionId is its durable link.
     if (chatProject) await this.ensureTaskChatSession(provisionedTask, chatProject);
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), provisionedTask);
-    if (!chatProject && !suppliedChatSessionId && provisionedTask.reportHandoffPolicy !== 'hourly_persistent_chat') {
+    if (!chatProject && !suppliedChatSessionId && !deferScheduledChat && provisionedTask.reportHandoffPolicy !== 'hourly_persistent_chat') {
       await this.ensureTaskChatSession(provisionedTask);
     }
     this.clearTaskListCache();
@@ -3318,22 +3316,14 @@ export class TaskService {
     const parentTaskId = toOptionalTaskId(params.parentTaskId);
     const blockedByTaskIds = toTaskIdList(params.blockedByTaskIds);
     const now = new Date().toISOString();
-    const monday = new Date();
-    monday.setHours(0, 0, 0, 0);
-    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    const currentCycle = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
-    const shouldAssignCycle = (task: Task) =>
+    const workDay = taskWorkDay(now)!;
+    const shouldRecordWork = (task: Task) =>
       params.startedByUserTurn === true &&
       task.kind !== 'project' && task.kind !== 'chat' &&
-      (!task.cycleStartDate || !task.workedCycleStartDates?.includes(currentCycle));
-    const cycleUpdates = (task: Task): Partial<Task> =>
-      shouldAssignCycle(task)
-        ? {
-            ...(!task.cycleStartDate ? { cycleStartDate: currentCycle } : {}),
-            workedCycleStartDates: [
-              ...new Set([...(task.workedCycleStartDates ?? []), currentCycle]),
-            ],
-          }
+      !readTaskWorkDays(task).includes(workDay);
+    const workUpdates = (task: Task) =>
+      shouldRecordWork(task)
+        ? { workDays: [...readTaskWorkDays(task), workDay] }
         : {};
     const sourceTaskId = toOptionalTaskId(params.taskId);
     const sourceTask = sourceTaskId ? await this.getTask(sourceTaskId) : null;
@@ -3345,7 +3335,7 @@ export class TaskService {
       const shouldPatch =
         !existingSourceChatSessionId ||
         shouldRepairSequence ||
-        shouldAssignCycle(sourceTask) ||
+        shouldRecordWork(sourceTask) ||
         (requestedByEmail && toTrimmedString(sourceRecord.requestedByEmail) !== requestedByEmail) ||
         (parentTaskId && sourceRecord.parentTaskId !== parentTaskId) ||
         (blockedByTaskIds !== undefined &&
@@ -3355,7 +3345,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...sourceTask,
-              ...cycleUpdates(sourceTask),
+              ...workUpdates(sourceTask),
               chatSessionId: canonicalChatSessionId,
               ...(shouldRepairSequence
                 ? {
@@ -3408,7 +3398,7 @@ export class TaskService {
         !getTaskTicketId(existing) ||
         !getTaskTicketNumber(existing) ||
         shouldRepairSequence ||
-        shouldAssignCycle(existing) ||
+        shouldRecordWork(existing) ||
         (requestedByEmail &&
           toTrimmedString((existingRecord as Record<string, unknown>).requestedByEmail) !==
             requestedByEmail) ||
@@ -3421,7 +3411,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...existing,
-              ...cycleUpdates(existing),
+              ...workUpdates(existing),
               ...(shouldRepairSequence
                 ? {
                     sequence: this.createDefaultSequence({
@@ -3476,7 +3466,7 @@ export class TaskService {
       status: 'active',
       source: 'chat-session',
       ...(params.startedByUserTurn
-        ? { cycleStartDate: currentCycle, workedCycleStartDates: [currentCycle] }
+        ? { workDays: [workDay] }
         : {}),
       ...(requestedByEmail ? { requestedByEmail } : {}),
       chatSessionId: sessionId,
@@ -3595,11 +3585,6 @@ export class TaskService {
           throw new Error('Move child tasks before changing this item’s type.');
       }
     }
-    const cycleStartDate = normalizeCycleStartDate(
-      updateRecord.cycleStartDate === undefined
-        ? existing.cycleStartDate
-        : updateRecord.cycleStartDate
-    );
     const requestedProjectColor = toTrimmedString(
       updateRecord.projectColor === undefined ? existing.projectColor : updateRecord.projectColor
     );
@@ -3724,7 +3709,6 @@ export class TaskService {
         ? { allowedNotificationRecipientEmails }
         : {}),
       parentTaskId: parentTaskId ?? undefined,
-      cycleStartDate,
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       priority,
       complexity: taskComplexity(updates.complexity ?? existing.complexity),
@@ -4030,11 +4014,18 @@ export class TaskService {
     const recordedLastRunAt = shouldRecordLastRunAt
       ? (run.finishedAt ?? run.startedAt)
       : task.lastRunAt;
+    const runWorkDays = shouldRecordLastRunAt && task.kind !== 'project' && task.kind !== 'chat'
+      ? [run.startedAt, run.finishedAt].flatMap(timestamp => {
+          const day = timestamp && taskWorkDay(timestamp);
+          return day ? [day] : [];
+        })
+      : [];
     let updatedTask: Task;
 {
       updatedTask = {
         ...task,
         lastRunAt: recordedLastRunAt,
+        ...(runWorkDays.length ? { workDays: [...new Set([...readTaskWorkDays(task), ...runWorkDays])] } : {}),
         latestRunStatus: run.status,
         latestRunStartedAt: run.startedAt,
         ...(run.finishedAt

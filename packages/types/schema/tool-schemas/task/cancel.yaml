@@ -13,6 +13,10 @@ $defs:
       taskId:
         type: string
         description: Task ID to cancel.
+      complete_session_id:
+        type: string
+        minLength: 1
+        description: With explicit termination intent, stop this exact owning chat, cancel its remaining to-dos, and mark the task completed.
   P1TaskCancelOutput:
     type: object
     required:

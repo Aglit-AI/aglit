@@ -9174,20 +9174,17 @@ export class TaskExecutionService {
         createdAt: new Date().toISOString(),
       };
       const idempotencyKey = `task_chat_ready:${context.runId}:${sessionId}${continuationId ? `:${continuationId}` : ''}`;
-      await this.durableRuntime.appendEvent({
+      const claimed = await this.durableRuntime.claimEvent({
         runId: context.runId,
         type: 'task_chat_ready',
         idempotencyKey,
-        payload: { ...data },
       });
-      // A launch retry must reuse the first durable timestamp, including after handover.
-      const persisted = await this.durableRuntime.getEvent(idempotencyKey);
-      if (!persisted?.payload) throw new Error('Task chat attention was not persisted');
+      if (!claimed) return;
       broadcastSessionEventGlobally(sessionId, employeeId, {
         type: 'task_chat_ready',
         sessionId,
-        data: persisted.payload,
-        timestamp: persisted.payload.createdAt,
+        data,
+        timestamp: data.createdAt,
       });
       // The requester can be watching the manager device, so its SSE connection
       // cannot receive this employee's local event. Reuse the authenticated push

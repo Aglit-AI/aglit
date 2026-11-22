@@ -13,15 +13,15 @@ export const timelineDayKey = (value: string): string | null => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 
-export const planningCycleDate = (date: Date): string => {
+export const calendarWeekStart = (date: Date): string => {
   const monday = new Date(date);
   monday.setHours(0, 0, 0, 0);
   monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
   return `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
 };
 
-export const shiftPlanningCycle = (cycleStartDate: string, weeks: number): string => {
-  const date = new Date(`${cycleStartDate}T12:00:00`);
+export const shiftCalendarWeek = (weekStart: string, weeks: number): string => {
+  const date = new Date(`${weekStart}T12:00:00`);
   date.setDate(date.getDate() + weeks * 7);
-  return planningCycleDate(date);
+  return calendarWeekStart(date);
 };

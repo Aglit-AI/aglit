@@ -48,7 +48,7 @@ function taskServiceFixture(t, failWrite = false) {
   vm.runInNewContext(compiled, {
     exports, randomUUID, path, TASK_DATABASE: 'tasks', TASK_DEFINITION_SCHEMA_VERSION: 1,
     SESSION_CONFIG_FILENAME: 'session-config.json', taskHeaderIcon: omitted,
-    normalizeCycleStartDate: omitted, toTrimmedString: value => typeof value === 'string' ? value : undefined,
+    toTrimmedString: value => typeof value === 'string' ? value : undefined,
     toOptionalTaskId: omitted, toTaskIdList: omitted, toOptionalTaskPriority: omitted,
     toOptionalTaskResolution: omitted, toOptionalResolutionNote: omitted, ensureTaskId: identity,
     normalizeTaskCategories: value => value ?? [], normalizeNotificationRecipientEmails: () => [],
