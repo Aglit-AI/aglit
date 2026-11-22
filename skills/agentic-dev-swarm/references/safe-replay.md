@@ -1,12 +1,14 @@
-# Reconcile dev-swarm after a merge commit
+# Reconcile the integration branch
 
-Fetch the current default and dev-swarm refs. Verify the approved PR head is present in the default branch with `git merge-base --is-ancestor <approved-head> <default-tip>`. A successful check preserves the original commit IDs for review and attribution.
+Resolve the integration and base branches from the committed `.aglit/dev-swarm.json` as described in the skill. Fetch their exact origin refs and record both tip SHAs. Before publishing or merging, preview the two committed trees with `git merge-tree --write-tree --name-only <integration-tip> <base-tip>` (Git 2.38+). It does not change the checkout, index, or refs. Exit 1 reports merge conflicts; another failure is not a clean preview. Do not include uncommitted files implicitly. For an uncommitted candidate, preview the reviewed candidate tree separately.
+
+After the GitHub merge, fetch both tips again and verify the approved PR head is present in the base with `git merge-base --is-ancestor <approved-head> <base-tip>`. A successful check confirms that review and attribution can still refer to the original commit IDs.
 
 | Ancestry after fetching | Action |
 | --- | --- |
 | Both tips match | The branches are synchronized. |
-| The default branch contains the dev-swarm tip | Fast-forward dev-swarm to the default tip with an ordinary push. |
-| Dev-swarm contains the default tip | Keep the newer dev-swarm commits for the next rolling PR. |
-| Each branch has new commits | Merge the default branch into dev-swarm, resolve overlapping changes against both tips, and verify the resulting diff. |
+| The base contains the integration tip | Fast-forward integration to the base with an ordinary push. |
+| Integration contains the base tip | Keep the newer integration commits for the next rolling PR. |
+| Each branch has new commits | Merge the base into integration under one owner, resolve overlaps against both pinned tips, and verify the resulting diff. |
 
 Use the shared Git mutex for the short mutation window. Check the local branch, index and remote tips again before publication. A rejected push means a ref advanced. Fetch and repeat the ancestry checks. Preserve unpublished commits and active edits when updating the canonical checkout.

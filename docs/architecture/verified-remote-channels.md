@@ -46,7 +46,7 @@ File bodies use bounded authenticated frames with index/length binding and a man
 
 ## Media and push
 
-Remote screen media uses direct peer WebRTC with TURN fallback and signaling through the verified encrypted channel. The cloud-terminated SFU/WHIP/WHEP path is retired; its public operations return an unavailable response, and persistent publishers cannot start that path. DTLS-SRTP terminates at the endpoints, including when TURN relays packets.
+Remote screen media uses direct peer WebRTC with STUN and signaling through the verified encrypted channel. There is no TURN fallback: a network that prevents a direct connection may prevent live streaming. The cloud-terminated SFU/WHIP/WHEP path is retired; its public operations return an unavailable response, and persistent publishers cannot start that path. DTLS-SRTP terminates at the endpoints.
 
 Browser voice WebSocket upgrades offer a fixed `aglit-voice-v1` subprotocol followed by encoded session and user credentials. The public worker uses the session credential for device routing, then removes credential subprotocols and forwards scoped headers to the endpoint. The endpoint still checks the active session, one-use signed URL proof, and voice E2EE key. Native mobile voice sends those credentials in request headers. Voice upgrades reject credentials in URL query parameters; older installed mobile bridges that cannot send scoped headers must update before remote voice works. Never log upgrade URLs or protocol headers containing credentials.
 

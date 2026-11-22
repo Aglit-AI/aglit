@@ -1,7 +1,7 @@
 # Desktop stream audio
 
 Desktop streams use the authenticated direct WebRTC session for both audio directions.
-Media travels between viewer and host over DTLS-SRTP, including when TURN relays packets;
+Media travels directly between viewer and host over DTLS-SRTP;
 the provider-terminated fanout paths stay disabled by `remote-media-transport-policy.ts`.
 
 - **Speaker audio** requests native desktop loopback only after the viewer enables sound.
