@@ -24,6 +24,28 @@ import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
 
+// A send that fails in transport (dropped connection, network change, release swap,
+// busy gateway) is re-posted with the same message ID. The owning device recognizes
+// an accepted ID and reattaches to that turn instead of starting a second one.
+const SEND_REATTACH_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
+const TRANSIENT_SEND_FAILURE =
+  /failed to fetch|load failed|network ?error|network request failed|net::err_|timed out|connection (?:reset|closed)|switching releases|service (?:busy|unavailable)|temporarily unavailable/i;
+const isTransientSendFailure = (error: unknown): boolean =>
+  (error instanceof ProviderInvocationHttpError && [408, 425, 429, 502, 503, 504].includes(error.status)) ||
+  (error instanceof Error &&
+    (error.name === 'TypeError' || error.name === 'TimeoutError' || TRANSIENT_SEND_FAILURE.test(error.message)));
+const waitUnlessAborted = (ms: number, signal: AbortSignal) =>
+  new Promise<void>(resolve => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
+  });
+
 export const useChatInputStream = (
   runtime: any,
   effectiveStreamPreferences: {
@@ -886,6 +908,9 @@ export const useChatInputStream = (
       try {
         const maxRetries = 1;
         const retryDelayMs = 10000;
+        // Only an existing session with a recorded message ID is deduplicated by the device.
+        const canReattach = Boolean(resolvedSessionId && normalizedClientMessageId && !suppressUserMessageLog);
+        let reattachAttempt = 0;
 
         for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
           try {
@@ -936,6 +961,14 @@ export const useChatInputStream = (
             if (isAbortError) {
               handleError(error);
               break;
+            }
+
+            if (canReattach && reattachAttempt < SEND_REATTACH_DELAYS_MS.length &&
+                isTransientSendFailure(error)) {
+              await waitUnlessAborted(SEND_REATTACH_DELAYS_MS[reattachAttempt++], controller.signal);
+              if (controller.signal.aborted) return;
+              attempt -= 1; // A reattach does not use the ordinary retry.
+              continue;
             }
 
             // A tunneled response can fail after the owning runtime accepted this
