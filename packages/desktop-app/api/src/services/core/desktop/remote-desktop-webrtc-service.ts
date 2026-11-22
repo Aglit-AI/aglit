@@ -226,7 +226,8 @@ const splitDelimitedEnvList = (value: string | undefined): string[] =>
         .filter(Boolean)
     : [];
 
-const isValidIceServerUrl = (url: string): boolean => /^(stun|stuns|turn|turns):/i.test(url);
+
+const isValidIceServerUrl = (url: string): boolean => /^stuns?:/i.test(url);
 
 const normalizeIceUrls = (urls: unknown): string | string[] | null => {
   if (typeof urls === 'string') {
@@ -240,51 +241,21 @@ const normalizeIceUrls = (urls: unknown): string | string[] | null => {
     .filter((url): url is string => typeof url === 'string')
     .map(url => url.trim())
     .filter(isValidIceServerUrl);
-  if (normalized.length === 0) {
-    return null;
-  }
-  return normalized;
+  return normalized.length > 0 ? normalized : null;
 };
 
 const normalizeIceServer = (server: unknown): RemoteDesktopWebRtcIceServer | null => {
   if (!server || typeof server !== 'object') {
     return null;
   }
-  const record = server as Record<string, unknown>;
-  const urls = normalizeIceUrls(record.urls);
-  if (!urls) {
-    return null;
-  }
-  const normalized: RemoteDesktopWebRtcIceServer = { urls };
-  if (typeof record.username === 'string' && record.username.length > 0) {
-    normalized.username = record.username;
-  }
-  if (typeof record.credential === 'string' && record.credential.length > 0) {
-    normalized.credential = record.credential;
-  }
-  if (record.credentialType === 'oauth' || record.credentialType === 'password') {
-    normalized.credentialType = record.credentialType;
-  }
-  return normalized;
+  const urls = normalizeIceUrls((server as Record<string, unknown>).urls);
+  return urls ? { urls } : null;
 };
-
-const iceServerHasTurnUrl = (server: RemoteDesktopWebRtcIceServer): boolean => {
-  const urls = typeof server.urls === 'string' ? [server.urls] : server.urls;
-  return urls.some(url => /^turns?:/i.test(url));
-};
-
-const isRemoteDesktopTurnRequired = (): boolean =>
-  process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN === '1';
 
 const cloneIceServers = (
   iceServers: readonly RemoteDesktopWebRtcIceServer[]
 ): RemoteDesktopWebRtcIceServer[] =>
-  iceServers.map(server => ({
-    urls: Array.isArray(server.urls) ? [...server.urls] : server.urls,
-    ...(server.username ? { username: server.username } : {}),
-    ...(server.credential ? { credential: server.credential } : {}),
-    ...(server.credentialType ? { credentialType: server.credentialType } : {}),
-  }));
+  iceServers.map(normalizeIceServer).filter(server => server !== null);
 
 const parseIceServersJson = (value: string | undefined): RemoteDesktopWebRtcIceServer[] | null => {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -298,18 +269,16 @@ const parseIceServersJson = (value: string | undefined): RemoteDesktopWebRtcIceS
       );
       return null;
     }
-    const normalized = parsed
-      .map(normalizeIceServer)
-      .filter(Boolean) as RemoteDesktopWebRtcIceServer[];
+    const normalized = parsed.map(normalizeIceServer).filter(server => server !== null);
     if (normalized.length === 0) {
       console.warn(
-        '[RemoteDesktopWebRtcService] Ignoring ICE server JSON because no valid ICE server URLs remained'
+        '[RemoteDesktopWebRtcService] Ignoring ICE server JSON because no valid STUN URLs remained'
       );
       return null;
     }
     return normalized;
-  } catch (error) {
-    console.warn('[RemoteDesktopWebRtcService] Ignoring invalid ICE server JSON:', error);
+  } catch {
+    console.warn('[RemoteDesktopWebRtcService] Ignoring invalid ICE server JSON');
     return null;
   }
 };
@@ -319,58 +288,23 @@ export const getRemoteDesktopWebRtcIceServers = (): RemoteDesktopWebRtcIceServer
     parseIceServersJson(process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_ICE_SERVERS_JSON) ??
     parseIceServersJson(process.env.AGLIT_WEBRTC_ICE_SERVERS_JSON);
   if (jsonConfigured) {
-    return cloneIceServers(jsonConfigured);
+    return jsonConfigured;
   }
 
   const stunUrls = [
     ...splitDelimitedEnvList(process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_STUN_URLS),
     ...splitDelimitedEnvList(process.env.AGLIT_WEBRTC_STUN_URLS),
   ].filter(isValidIceServerUrl);
-  const turnUrls = [
-    ...splitDelimitedEnvList(process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_URLS),
-    ...splitDelimitedEnvList(process.env.AGLIT_WEBRTC_TURN_URLS),
-  ].filter(isValidIceServerUrl);
-  const turnUsername =
-    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME ?? process.env.AGLIT_WEBRTC_TURN_USERNAME;
-  const turnCredential =
-    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL ??
-    process.env.AGLIT_WEBRTC_TURN_CREDENTIAL;
-
-  const configured: RemoteDesktopWebRtcIceServer[] = [
-    ...(stunUrls.length > 0 ? [{ urls: stunUrls }] : []),
-    ...(turnUrls.length > 0 && turnUsername && turnCredential
-      ? [
-          {
-            urls: turnUrls,
-            username: turnUsername,
-            credential: turnCredential,
-          },
-        ]
-      : []),
-  ];
-
-  return configured.length > 0
-    ? cloneIceServers([...DEFAULT_WEBRTC_ICE_SERVERS, ...configured])
+  return stunUrls.length > 0
+    ? cloneIceServers([...DEFAULT_WEBRTC_ICE_SERVERS, { urls: stunUrls }])
     : cloneIceServers(DEFAULT_WEBRTC_ICE_SERVERS);
 };
 
 export const summarizeRemoteDesktopWebRtcIceServers = (
   iceServers: readonly RemoteDesktopWebRtcIceServer[]
-): Array<Record<string, unknown>> =>
-  iceServers.map(server => ({
-    urls: server.urls,
-    hasUsername: Boolean(server.username),
-    hasCredential: Boolean(server.credential),
-    credentialType: server.credentialType ?? null,
-  }));
+): Array<Record<string, unknown>> => iceServers.map(server => ({ urls: server.urls }));
 
-export const resolveRemoteDesktopWebRtcIceServers = (): RemoteDesktopWebRtcIceServer[] => {
-  const servers = getRemoteDesktopWebRtcIceServers();
-  if (isRemoteDesktopTurnRequired() && !servers.some(iceServerHasTurnUrl)) {
-    throw new Error('Remote desktop WebRTC requires TURN, but no TURN ICE servers are configured');
-  }
-  return servers;
-};
+export const resolveRemoteDesktopWebRtcIceServers = getRemoteDesktopWebRtcIceServers;
 
 const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) {

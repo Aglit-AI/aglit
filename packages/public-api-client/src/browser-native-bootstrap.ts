@@ -20,6 +20,8 @@ type NativeDeviceReadInput = {
   deviceId: string;
   signal?: AbortSignal;
 };
+type NativeDeviceAssetInput = NativeDeviceReadInput & { path: string };
+
 const nativeDeviceReads = new Map<string, {
   accept(value: unknown): void;
   reject(error: Error): void;
@@ -93,9 +95,10 @@ async function requestNativeDeviceRead(
 
 /** Only native-held, account-pinned device sessions can serve this bounded image read. */
 export async function requestNativeDeviceAssetRead(
-  input: NativeDeviceReadInput & { path: string }
+  input: NativeDeviceAssetInput
 ): Promise<{ dataBase64: string; contentType: string }> {
-  const value = await requestNativeDeviceRead(input, { type: 'nativeDeviceAssetRead', path: input.path }) as {
+  const result = await requestNativeDeviceRead(input, { type: 'nativeDeviceAssetRead', path: input.path });
+  const value = result as {
     dataBase64?: unknown; contentType?: unknown;
   };
   if (!value || typeof value.dataBase64 !== 'string' || value.dataBase64.length === 0 ||

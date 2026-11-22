@@ -46,11 +46,9 @@ import {
 import { nextWebRtcHttpSignalingPollDelayMs } from './webRtcSignalingPollDelay';
 
 import {
-  compactMobileWebRtcIceServers as compactMobileWebRtcIceServersForClient,
   createWebRtcPeerConnectionConfiguration,
   getWebRtcErrorMessage,
   formatWebRtcDebugPayload,
-  hasWebRtcTurnIceServer,
   isHardWebRtcPollingFailure,
   isScopedRemoteChat,
   shouldScheduleWebRtcPollingFailureReconnect,
@@ -422,9 +420,6 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver, nativ
     console.warn('[WebRTCLiveStreamWindow] Failed to set video codec preference', error);
   }
 };
-
-const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer[] =>
-  isMobileWebRtcClient() ? compactMobileWebRtcIceServersForClient(iceServers) : iceServers;
 
 const createViewerPeerConnectionConfiguration = (iceServers: RTCIceServer[]): RTCConfiguration => {
   return createWebRtcPeerConnectionConfiguration(iceServers);
@@ -1604,19 +1599,12 @@ export const useWebRtcLiveStreamViewer = ({
         ...(deviceId ? { deviceId } : {}),
         employeeId: resolvedWebRtcEmployeeId,
       };
-      const rawIceServers = normalizeWebRtcIceServers((createBody as any)?.iceServers);
-      const iceServers = compactMobileWebRtcIceServers(rawIceServers);
+      const iceServers = normalizeWebRtcIceServers((createBody as any)?.iceServers);
       logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
         sessionId: resolvedWebRtcChatSessionId,
         streamId,
         webrtcSessionId,
         iceServers: summarizeWebRtcIceServers(iceServers),
-        mobileRelayOnly: false,
-        compactedMobileIceServers:
-          isMobileWebRtcClient() && hasWebRtcTurnIceServer(rawIceServers)
-            ? summarizeWebRtcIceServers(rawIceServers).length !==
-              summarizeWebRtcIceServers(iceServers).length
-            : false,
       });
       recordViewerDebugStep('after-session-create', { webrtcSessionId });
       // Only the admitted native response may turn a registered surface into

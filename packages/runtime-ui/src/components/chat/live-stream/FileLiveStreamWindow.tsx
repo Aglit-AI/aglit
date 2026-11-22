@@ -1090,6 +1090,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           sessionId,
           source: 'user',
           userInitiated: true,
+          userHidden: hideUserActionsFromAgent === true,
         }
       );
       // Reset edited content after successful save
@@ -1124,12 +1125,13 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           sessionId: sessionId ?? undefined,
           source: 'user',
           userInitiated: true,
+          userHidden: hideUserActionsFromAgent === true,
         }
       );
     } catch (error) {
       console.error('[FileLiveStreamWindow] Failed to open file:', error);
     }
-  }, [filePath, employeeId, sessionId]);
+  }, [filePath, employeeId, sessionId, hideUserActionsFromAgent]);
 
   const canRevertToSelectedFrame = Boolean(
     hasInteractionContext && filePath && selectedFrameIndex >= 0 && currentFrame
@@ -1156,6 +1158,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           sessionId,
           source: 'user',
           userInitiated: true,
+          userHidden: hideUserActionsFromAgent === true,
         }
       );
       setEditedContent(null);

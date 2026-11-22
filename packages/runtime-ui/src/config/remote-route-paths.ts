@@ -2,7 +2,7 @@ import {
   REMOTE_ROUTE_PATTERNS as GENERATED_REMOTE_ROUTE_PATTERNS,
   isHostedEnvironmentAppHostname,
   isLocalDevHostname,
-  matchRemoteBrowserRoute,
+  matchRemoteBrowserRoute as matchGeneratedBrowserRoute,
   parseChatRoute,
   type RemoteBrowserRouteId,
   type RemoteBrowserRoutePage,
@@ -13,6 +13,11 @@ import { isElectronDesktopContext } from './electron-desktop-context';
 declare const __AGLIT_SUBDOMAIN_PROXY_PORT__: string | undefined;
 
 export const REMOTE_DEVICE_PATH_PREFIX = GENERATED_REMOTE_ROUTE_PATTERNS.deviceHome;
+
+const matchRemoteBrowserRoute = (pathname: string, search?: string) =>
+  /^\/(projects|code)\/*$/.test(pathname)
+    ? matchGeneratedBrowserRoute(pathname) ?? matchGeneratedBrowserRoute('/code')
+    : matchGeneratedBrowserRoute(pathname, search);
 
 const currentSearchForPath = (pathname: string): string =>
   typeof window !== 'undefined' && pathname === window.location.pathname ? window.location.search : '';
