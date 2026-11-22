@@ -103,6 +103,9 @@ type Session = ScopedConnection;
 // Explicit request scopes cannot borrow the selected page's mutable credentials.
 // Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
 const sessions = new Map<string, Promise<Session>>();
+// A background thumbnail or restored chat can share a recent enrollment denial.
+// Interactive connections always get their own attempt.
+const passiveDenials = new Map<string, { epoch: number; until: number; error: unknown }>();
 // Chats whose runtime generation refused the shared device connection (an app swap).
 const chatPinnedConnections = new Set<string>();
 let sessionAccount: string | null = null;
@@ -358,6 +361,7 @@ async function requestScopedRemote<T>(
   };
   if (account !== sessionAccount) {
     sessions.clear();
+    passiveDenials.clear();
     chatPinnedConnections.clear();
     if (sessionAccount !== null) clearWarmChatReads();
     sessionAccount = account;
@@ -386,7 +390,20 @@ async function requestScopedRemote<T>(
       // The handshake is shared by all readers in this scope. Each reader waits
       // within its own budget below; a short reader must not cancel the connection
       // that another reader or foreground retry is still waiting for.
-      const session = await authenticate(scope, account, connectionSessionId, options?.enrollmentOnly === true);
+      const passive = options?.enrollmentOnly === true;
+      const denial = passiveDenials.get(interactiveKey);
+      if (passive && denial && denial.epoch === authorizationEpoch && Date.now() < denial.until) {
+        throw denial.error;
+      }
+      const session = await authenticate(scope, account, connectionSessionId, passive).catch(error => {
+        if (passive && sessionAccount === account && getAuthorizationEpoch() === authorizationEpoch &&
+            (error?.status === 401 || error?.status === 403)) {
+          passiveDenials.set(interactiveKey, { epoch: authorizationEpoch, until: Date.now() + 30_000, error });
+          if (passiveDenials.size > 128) passiveDenials.delete(passiveDenials.keys().next().value!);
+        }
+        throw error;
+      });
+      passiveDenials.delete(interactiveKey);
       if (diskId) void persistScopedConnectionCache(diskId, session);
       return session;
     })();
@@ -593,6 +610,7 @@ async function rememberVerifiedTeamConnection(account: string, session: Session)
     throw Error('Remote approval account changed.');
   if (sessionAccount !== account) {
     sessions.clear();
+    passiveDenials.clear();
     chatPinnedConnections.clear();
     if (sessionAccount !== null) clearWarmChatReads();
     sessionAccount = account;
