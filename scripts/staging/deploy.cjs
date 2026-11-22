@@ -280,7 +280,7 @@ function recoverClosedFailures(selected,producer){
 function readPreflight(selected,script){
  try{return readOnTarget(selected,script);}
  catch(error){
-  const disconnected=/^(?:Connection closed by [^\r\n]+|Connection timed out during banner exchange|aglit: Unexpected server response: 502)\r?$/m.test(String(error.stderr||''));
+  const disconnected=/^(?:Connection closed by [^\r\n]+|Connection timed out during banner exchange)\r?$/m.test(String(error.stderr||''));
   if(selected.mode!=='aglit-ssh'||!disconnected)throw error;
   console.warn('[staging] SSH disconnected during preflight; retrying the read on the same device.');
   return readOnTarget(selected,script);
