@@ -19,11 +19,25 @@ const consoleHost = 'console.staging.aglit.ai';
 const stagingAuthority = /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai(?::443)?$/;
 const accountPage = /^\/(?:chats|tasks|pipelines|settings|agents|setup)(?:\/[^/.\\]+)*\/?$/i;
 const immutableAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
-const limits = {finite: 48, assets: 16, events: 128, health: 4, upgrades: 16};
-const eventsPerSession = 32;
+// Bump when the gateway's own behavior changes: the Staging installer restarts the
+// running gateway only for a new revision, so routine releases never drop connections.
+const INGRESS_REVISION = 2;
+// Relayed requests mostly wait on devices, not on this host, so finite capacity is sized
+// for concurrent device round trips. Streams release their finite slot once they stream.
+const limits = {finite: 256, assets: 32, events: 512, health: 8, upgrades: 32, preflight: 128};
+const eventsPerSession = 64;
 const maxBufferedResponseBytes = 512 * 1024;
 const maxBufferedIngressBytes = 8 * 1024 * 1024;
 const retryHeaders = {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '2'};
+const corsOrigins = new Set(['https://' + 'console.staging.aglit.ai', 'https://' + 'staging.aglit.ai']);
+// The gateway's own refusals carry the same CORS grant the API gives these first-party
+// origins, so a page sees a retryable 503 instead of an opaque network failure.
+function refusalHeaders(request) {
+  const origin = request.headers.origin;
+  return corsOrigins.has(origin)
+    ? {...retryHeaders, 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true', vary: 'Origin'}
+    : retryHeaders;
+}
 const hopHeaders = ['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
 function loadIngress(filename) {
@@ -93,11 +107,11 @@ function isRetired(pathname) {
 }
 
 function createAdmission(metrics) {
-  const active = {finite: 0, assets: 0, events: 0, health: 0, upgrades: 0};
+  const active = {finite: 0, assets: 0, events: 0, health: 0, upgrades: 0, preflight: 0};
   const eventsBySession = new WeakMap();
   const queues = {
     assets: {waiting: new Set(), maxWaiting: 32, timeoutMs: 10_000},
-    finite: {waiting: new Set(), maxWaiting: 8, timeoutMs: 2_000},
+    finite: {waiting: new Set(), maxWaiting: 256, timeoutMs: 10_000},
   };
   function admit(kind, session) {
     const sessionEvents = session ? eventsBySession.get(session) ?? 0 : 0;
@@ -320,7 +334,7 @@ function startIngress(config) {
     if (!route) { response.writeHead(421).end(); return; }
     if (drain.isDraining()) {
       request.resume();
-      response.writeHead(503, retryHeaders).end('Staging service is switching releases. Retry shortly.');
+      response.writeHead(503, refusalHeaders(request)).end('Staging service is switching releases. Retry shortly.');
       return;
     }
     if (route.redirect) {
@@ -330,7 +344,8 @@ function startIngress(config) {
     const health = ['GET', 'HEAD'].includes(request.method) && route.pathname === '/health';
     const asset = request.method === 'GET' && immutableAsset.test(route.pathname);
     const events = request.method === 'GET' && /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
-    const kind = health ? 'health' : asset ? 'assets' : events ? 'events' : 'finite';
+    const preflight = request.method === 'OPTIONS';
+    const kind = health ? 'health' : asset ? 'assets' : events ? 'events' : preflight ? 'preflight' : 'finite';
     const close = () => {
       if (response.stream) response.stream.close(http2.constants.NGHTTP2_CANCEL);
       else response.destroy();
@@ -343,15 +358,18 @@ function startIngress(config) {
       if (!release) {
         if (kind === 'events') metrics.eventRejections++;
         request.resume();
-        response.writeHead(503, retryHeaders).end('Staging service busy. Retry shortly.');
+        response.writeHead(503, refusalHeaders(request)).end('Staging service busy. Retry shortly.');
         return;
       }
+      const admitted = release;
+      let held = true;
+      release = () => { if (held) { held = false; admitted(); } };
       let upstream;
       const client = pool.pick();
       if (!client) {
         release();
         request.resume();
-        response.writeHead(503, retryHeaders).end('Staging service unavailable. Retry shortly.');
+        response.writeHead(503, refusalHeaders(request)).end('Staging service unavailable. Retry shortly.');
         return;
       }
       let untrackClient = pool.track(client, close, false);
@@ -360,7 +378,7 @@ function startIngress(config) {
       function fail() {
         if (request.aborted || response.destroyed) return;
         if (response.headersSent) response.destroy();
-        else response.writeHead(503, retryHeaders).end('Staging service unavailable. Retry shortly.');
+        else response.writeHead(503, refusalHeaders(request)).end('Staging service unavailable. Retry shortly.');
       }
       try {
         const transport = client.origin.protocol === 'https:' ? https : http;
@@ -370,8 +388,10 @@ function startIngress(config) {
           path: route.path, headers: incomingHeaders(request, route),
         }, result => {
           if (response.destroyed || response.writableEnded) { result.destroy(); return; }
-          if (request.method === 'GET' &&
-              /^text\/event-stream\b/i.test(String(result.headers['content-type'] || ''))) {
+          // Any streamed response (GET subscriptions and POST chat turns alike) is a
+          // stream for drain, pool and admission: it no longer holds a finite slot.
+          if (/^text\/event-stream\b/i.test(String(result.headers['content-type'] || ''))) {
+            release();
             untrack();
             untrack = drain.track(close, true);
             untrackClient();
@@ -407,7 +427,7 @@ function startIngress(config) {
         pool.failed(client);
         untrackClient();
         release();
-        response.writeHead(502, {'cache-control': 'no-store'}).end('Staging service unavailable.');
+        response.writeHead(502, {...refusalHeaders(request), 'retry-after': '2'}).end('Staging service unavailable.');
         return;
       }
       upstream.once('close', () => {
@@ -422,14 +442,8 @@ function startIngress(config) {
       request.pipe(upstream);
     }
     const slot = admit(kind, kind === 'events' ? request.stream?.session : undefined);
-    // Hold the original request briefly before forwarding. Never replay a write.
-    const interactive = kind === 'finite' && (
-      (request.method === 'GET' && (request.headers['sec-fetch-dest'] === 'document' ||
-        /\btext\/html\b/i.test(String(request.headers.accept || '')))) ||
-      (request.method === 'POST' &&
-        /\/(?:chats\/(?:init|stream|[^/]+\/pending-message)|tools\/approval\/[^/]+\/approve)$/.test(route.pathname))
-    );
-    if (slot || (kind !== 'assets' && !interactive) || !waitForSlot(kind, request, response, connect)) {
+    // Finite requests and assets wait briefly for capacity before forwarding; nothing is replayed.
+    if (slot || (kind !== 'assets' && kind !== 'finite') || !waitForSlot(kind, request, response, connect)) {
       connect(slot);
     }
   });
@@ -525,7 +539,9 @@ async function runIngress(args) {
     const {values} = parseArgs({args, options: {
       config: {type: 'string'}, 'drain-file': {type: 'string'}, check: {type: 'boolean'},
       'drain-client': {type: 'string'}, 'resume-client': {type: 'string'}, 'drain-token': {type: 'string'},
+      revision: {type: 'boolean'},
     }});
+    if (values.revision) { console.log(String(INGRESS_REVISION)); return; }
     const config = loadIngress(values.config);
     const client = values['drain-client'] || values['resume-client'];
     if (client) {
