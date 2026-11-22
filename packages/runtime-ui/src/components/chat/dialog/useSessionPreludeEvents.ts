@@ -247,7 +247,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
         }
 
         if (items) {
-          const cacheKey = `${employeeId ?? 'unknown'}:${trackedSessionId}`;
+          const cacheKey = JSON.stringify([deviceId ?? null, employeeId ?? 'unknown', trackedSessionId]);
           queuedTodoRefreshCache.set(cacheKey, {
             items,
             pendingCount:
@@ -257,7 +257,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
             fetchedAt: Date.now(),
           });
         } else {
-          const cacheKey = `${employeeId ?? 'unknown'}:${trackedSessionId}`;
+          const cacheKey = JSON.stringify([deviceId ?? null, employeeId ?? 'unknown', trackedSessionId]);
           const cached = queuedTodoRefreshCache.get(cacheKey);
           if (cached && typeof nextPendingCount === 'number') {
             queuedTodoRefreshCache.set(cacheKey, {

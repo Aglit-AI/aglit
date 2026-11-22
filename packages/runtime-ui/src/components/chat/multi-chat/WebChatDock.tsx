@@ -250,8 +250,8 @@ const MiniChat = memo(function MiniChat({
   const [runtimeOpenedInViewport, setRuntimeOpenedInViewport] = useState(false);
   const isViewportRuntimeActive = isRuntimeInRange && (!isDockScrolling || runtimeOpenedInViewport);
   useLayoutEffect(() => {
-    if (!isRuntimeInRange || minimized) setRuntimeOpenedInViewport(false);
-    else if (isDocumentVisible && !isDockScrolling) setRuntimeOpenedInViewport(true);
+    if (minimized) setRuntimeOpenedInViewport(false);
+    else if (isRuntimeInRange && isDocumentVisible && !isDockScrolling) setRuntimeOpenedInViewport(true);
   }, [isRuntimeInRange, isDocumentVisible, isDockScrolling, minimized]);
   const rosterEmployeeName = useRemoteBootstrapStore(state => state.remoteHeaderDevices.find(device =>
     device.deviceId === chat.deviceId && device.employeeId === chat.employeeId
@@ -713,10 +713,10 @@ const MiniChat = memo(function MiniChat({
 
   const shouldActivateRuntimeSurface =
     !minimized && (hasActiveVoice || hasPendingLaunch ||
-      (isDocumentVisible && isRuntimeInRange));
-  // Suspend live effects in a background tab while retaining visible dialog state.
+      (isDocumentVisible && isViewportRuntimeActive));
+  // Keep visited dialogs and their local state while Activity suspends offscreen effects.
   const shouldMountRuntimeSurface = shouldActivateRuntimeSurface ||
-    (!minimized && (runtimeOpenedInViewport || (isDocumentVisible && shouldPrefetch)));
+    (!minimized && runtimeOpenedInViewport);
   const desktopPreviewParticipants = !isViewportRuntimeActive && !hasActiveVoice && !hasPendingApproval && !hasPendingLaunch
     ? []
     : participantInventory.participants.length > 0

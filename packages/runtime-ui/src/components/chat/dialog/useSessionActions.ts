@@ -6,6 +6,7 @@ import { executeTool } from '../../../hooks/useToolsAPI';
 import { p1_todoTools } from '../../../generated/tool-client';
 
 interface UseSessionActionsParams {
+  deviceId?: string | null;
   currentSession: SessionConversation | null;
   employeeId?: string | null;
   sessionId?: string | null;
@@ -26,6 +27,7 @@ interface UseSessionActionsParams {
 }
 
 export function useSessionActions({
+  deviceId,
   currentSession,
   employeeId,
   sessionId,
@@ -64,18 +66,19 @@ export function useSessionActions({
           {
             action: 'mark_done',
             todoId,
-            cancelledType: 'other',
+            cancelledType: 'no_longer_needed',
             cancelledReason: 'Cancelled by user',
           },
           'User cancelled todo item',
           {
+            deviceId: deviceId ?? undefined,
             employeeId: targetEmployeeId,
             sessionId: targetSessionId,
             source: 'user',
             userInitiated: true,
           }
         );
-        if (!result.success) {
+        if (!result.success || result.isError) {
           throw new Error(result.error || 'Failed to cancel todo');
         }
         await refreshQueuedMessages?.(targetSessionId, { afterMutation: true });
@@ -85,6 +88,7 @@ export function useSessionActions({
       }
     },
     [
+      deviceId,
       employeeId,
       currentSession?.employeeId,
       currentSession?.id,
@@ -121,13 +125,14 @@ export function useSessionActions({
           },
           'User added todo item',
           {
+            deviceId: deviceId ?? undefined,
             employeeId: targetEmployeeId,
             sessionId: targetSessionId,
             source: 'user',
             userInitiated: true,
           }
         );
-        if (!result.success) {
+        if (!result.success || result.isError) {
           throw new Error(result.error || 'Failed to add todo');
         }
         await refreshQueuedMessages?.(targetSessionId, { afterMutation: true });
@@ -137,6 +142,7 @@ export function useSessionActions({
       }
     },
     [
+      deviceId,
       employeeId,
       currentSession?.employeeId,
       currentSession?.id,
@@ -158,16 +164,16 @@ export function useSessionActions({
         const result = await p1_todoTools.todo(
           { action: 'mark_done', todoId, manualCompletion: true },
           'User marked todo complete',
-          { employeeId: targetEmployeeId, sessionId: targetSessionId, source: 'user', userInitiated: true }
+          { deviceId: deviceId ?? undefined, employeeId: targetEmployeeId, sessionId: targetSessionId, source: 'user', userInitiated: true }
         );
-        if (!result.success) throw new Error(result.error || 'Failed to complete todo');
+        if (!result.success || result.isError) throw new Error(result.error || 'Failed to complete todo');
         await refreshQueuedMessages?.(targetSessionId, { afterMutation: true });
       } catch (error) {
         console.error('[ChatDialog] Failed to complete todo:', error);
         showError('Failed to complete todo. Please try again.');
       }
     },
-    [currentSession?.employeeId, currentSession?.id, employeeId, sessionId, refreshQueuedMessages, showError, trackChatInteraction]
+    [deviceId, currentSession?.employeeId, currentSession?.id, employeeId, sessionId, refreshQueuedMessages, showError, trackChatInteraction]
   );
 
   const handleCloseResources = useCallback(async () => {

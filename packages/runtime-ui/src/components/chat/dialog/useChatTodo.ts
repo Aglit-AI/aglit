@@ -16,6 +16,7 @@ type QueuedTodoSnapshot = {
 };
 
 type UseChatTodoParams = {
+  deviceId?: string | null;
   employeeId?: string | null | undefined;
   sessionId: string | null;
   sessionIdRef: MutableRefObject<string | null>;
@@ -73,6 +74,7 @@ const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
 };
 
 export const useChatTodo = ({
+  deviceId,
   employeeId,
   sessionId,
   sessionIdRef,
@@ -111,7 +113,7 @@ export const useChatTodo = ({
         publishSessionTodoProgress(effectiveEmployeeId, activeSessionId, items);
       };
 
-      const refreshKey = `${effectiveEmployeeId}:${activeSessionId}`;
+      const refreshKey = JSON.stringify([deviceId ?? null, effectiveEmployeeId, activeSessionId]);
       const forceRefresh = options?.force === true;
       if (options?.afterMutation) {
         queuedTodoRefreshCache.delete(refreshKey);
@@ -141,6 +143,7 @@ export const useChatTodo = ({
         if (!inflight) {
           const request: Promise<QueuedTodoSnapshot | null> = (async () => {
             const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos from Console', {
+              deviceId: deviceId ?? undefined,
               employeeId: effectiveEmployeeId,
               sessionId: activeSessionId,
               source: 'user',
@@ -191,6 +194,7 @@ export const useChatTodo = ({
       }
     },
     [
+      deviceId,
       currentSession?.id,
       currentSession?.employeeId,
       employeeId,
