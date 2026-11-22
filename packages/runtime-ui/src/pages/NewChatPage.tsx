@@ -5249,7 +5249,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
                 {activeChatSessionId ? (
                   <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} /> : null}><RemoteChatPage
-                    key={activeChatIdentityKey}
+                    key={JSON.stringify([submissionAccount, routeDeviceId ?? effectiveRemoteDeviceId, activeChatSessionId])}
                     localSubmissionPreview={localSubmittedTurn ? (
                       <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} />
                     ) : undefined}

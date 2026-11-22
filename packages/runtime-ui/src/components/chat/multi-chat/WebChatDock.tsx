@@ -1,5 +1,5 @@
 import { subscribeWarmChatReads, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
-import { chatReadReconnectDelay, shouldRevokeChatRead } from '../../../utils/restoredChatRead';
+import { chatReadReconnectDelay, isInterruptedChatRead, shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
   type RefObject,
   memo,
@@ -154,6 +154,7 @@ function classifyChatHydrationFailure(error: unknown): ChatHydrationFailureReaso
     if (Number.isInteger(failure.status) && failure.status! >= 500 && failure.status! < 600) return 'http-5xx';
     if (failure.code === 'unencrypted_remote_response') return 'invalid-response';
     if (failure.name === 'TimeoutError') return 'timeout';
+    if (isInterruptedChatRead(error)) return 'scope-changed';
     if (failure.name === 'AbortError') return 'cancelled';
     if (failure.name === 'SyntaxError') return 'invalid-json';
     switch (failure.message) {
@@ -162,8 +163,6 @@ function classifyChatHydrationFailure(error: unknown): ChatHydrationFailureReaso
       case 'Chat history owner does not match the requested scope': return 'owner-mismatch';
       case 'Original native mini computer unavailable':
       case 'Native mini computer state unavailable': return 'native-unavailable';
-      case 'Remote request scope changed':
-      case 'Remote channel scope changed': return 'scope-changed';
       case 'Native runtime response unavailable':
       case 'Closed native response headers required':
       case 'Bounded native response required':
@@ -195,7 +194,7 @@ function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, s
     'invalid-response': 'The chat response could not be verified.',
     unknown: 'This chat could not be loaded for an unknown reason.',
   };
-  return `Opening chat: ${explanations[failure.reason]}`;
+  return explanations[failure.reason];
 }
 
 type WebChatDockProps = {
@@ -411,14 +410,17 @@ const MiniChat = memo(function MiniChat({
   useEffect(() => {
     const resumed = isDocumentVisible && !wasDocumentVisible.current;
     wasDocumentVisible.current = isDocumentVisible;
-    if (!resumed || minimized || !isRuntimeInRange || !(hasAuthoritativeConversation || hasWarmHistory) ||
+    const interrupted = hydrationFailure?.scopeKey === chatReadScopeKey &&
+      (hydrationFailure.reason === 'scope-changed' || hydrationFailure.reason === 'native-unavailable' ||
+        (hydrationFailure.reason === 'http-404' && deniedHydrationScopeKey !== chatReadScopeKey));
+    if (!resumed || minimized || !isRuntimeInRange || !(hasAuthoritativeConversation || hasWarmHistory || interrupted) ||
         pendingHistoryRead.current === chatReadScopeKey) return;
     const now = Date.now();
     if (now - lastForegroundRead.current < 5000) return;
     lastForegroundRead.current = now;
     // Reuse the bounded history queue and leave the loaded transcript on screen.
     setHydrationAttempt(attempt => attempt + 1);
-  }, [isDocumentVisible, minimized, isRuntimeInRange, hasAuthoritativeConversation, hasWarmHistory, chatReadScopeKey]);
+  }, [isDocumentVisible, minimized, isRuntimeInRange, hasAuthoritativeConversation, hasWarmHistory, chatReadScopeKey, hydrationFailure, deniedHydrationScopeKey]);
 
   useEffect(() => {
     if (historyRetry?.scopeKey !== chatReadScopeKey || !canReadHistory || !needsHistoryNow) return;
@@ -834,14 +836,10 @@ const MiniChat = memo(function MiniChat({
           >
             {hydrationError === chatReadScopeKey ? (
               <>
-                <p role="status">Couldn't load this chat.</p>
+                <p role="status">{chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey) ?? "Couldn't load this chat."}</p>
                 <button
                   type="button"
                   className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100"
-                  title={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
-                  aria-description={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
-                  aria-label={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)
-                    ? `${chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)} Retry loading chat.` : undefined}
                   onClick={retryHistory}
                 >
                   Retry loading chat
