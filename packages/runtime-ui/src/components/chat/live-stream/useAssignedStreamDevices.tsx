@@ -2,7 +2,7 @@ import { p1_employeeTools } from '../../../generated/tool-client';
 import { selectEmployeeDeviceInventory } from '../../aglit/employee-device-menu.model';
 import type { CurrentDeviceSummary } from './CurrentDevicePill';
 import { readDeviceViewLaunchIntent } from '../../../utils/deviceViewLaunchIntent';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { type RuntimeApi, RuntimeApiEndpoint } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
@@ -12,6 +12,8 @@ import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { getRemotePublicApiAuthHeaders } from '../../../config/api';
+import { useDeviceChanges } from '../../../hooks/useDeviceChanges';
+import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
@@ -46,9 +48,8 @@ export function useAssignedStreamDevices(scope: {
   employeeId?: string | null;
   deviceId?: string | null;
   initialDeviceId?: string | null;
-  refreshIntervalMs?: number;
 }) {
-  const { enabled, sessionId, deviceId, initialDeviceId, refreshIntervalMs = 15_000 } = scope;
+  const { enabled, sessionId, deviceId, initialDeviceId } = scope;
   const desktopOwner = useDeviceDesktopEmployeeId({ deviceId });
   // Device-only sessions follow the registered desktop owner. A chat may
   // still carry the previous employee while the selected device is changing.
@@ -58,7 +59,10 @@ export function useAssignedStreamDevices(scope: {
     : scope.employeeId;
   const isVisible = useDocumentVisibility();
   // Selecting another peripheral keeps the same authorized employee inventory.
-  const scopeKey = JSON.stringify([sessionId, employeeId, deviceId]);
+  const identity = useTaskQueryIdentity(deviceId);
+  const scopeKey = JSON.stringify([identity.key, sessionId, employeeId, deviceId]);
+  const refreshInventory = useRef<(() => void) | null>(null);
+  useDeviceChanges('stream-devices', () => refreshInventory.current?.(), { enabled, deviceId, fallbackIntervalMs: 60_000 });
   const [inventory, setInventory] = useState<{
     scopeKey: string;
     devices: RegisteredDeviceDescriptor[];
@@ -117,8 +121,11 @@ export function useAssignedStreamDevices(scope: {
     if (!isVisible || !enabled || !sessionId || !employeeId ||
       (!deviceId && !isCustomerHostGuestView() && !isElectronDesktopContext())) return;
     const controller = new AbortController();
-    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let running = false;
+    let pending = false;
     const refresh = async () => {
+      if (running) { pending = true; return; }
+      running = true;
       try {
         const result = await inventoryRequests.run(
           JSON.stringify([scopeKey, getRemotePublicApiAuthHeaders()]),
@@ -174,16 +181,20 @@ export function useAssignedStreamDevices(scope: {
       } catch {
         if (!controller.signal.aborted) setError('Assigned devices are unavailable');
       } finally {
-        // Refresh metadata only, with one request in flight and no native probes.
-        if (!controller.signal.aborted) refreshTimer = setTimeout(refresh, refreshIntervalMs);
+        running = false;
+        if (pending && !controller.signal.aborted) {
+          pending = false;
+          void refresh();
+        }
       }
     };
+    refreshInventory.current = refresh;
     void refresh();
     return () => {
       controller.abort();
-      if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+      refreshInventory.current = null;
     };
-  }, [isVisible, enabled, sessionId, employeeId, deviceId, initialDeviceId, scopeKey, refreshIntervalMs]);
+  }, [isVisible, enabled, sessionId, employeeId, deviceId, initialDeviceId, scopeKey]);
 
   const primaryLaptopDeviceId = enabled && inventory.scopeKey === scopeKey ? inventory.primaryLaptopDeviceId : undefined;
   const defaultDeviceId = devices.find(device => device.deviceId === deviceId)?.deviceId ??

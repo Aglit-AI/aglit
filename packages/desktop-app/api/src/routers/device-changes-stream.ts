@@ -3,10 +3,10 @@ import { subscribeSessionTodoChanges } from '@aglit-ai/runtime-api/node/conversa
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import {
+  deviceChangeCheckpoint,
   parseDeviceChangeTopics,
   registerDeviceChangeSource,
   subscribeDeviceChanges,
-  type DeviceChangeTopic,
 } from '../services/core/device-change-bus';
 import { writeRemoteSseComment, writeRemoteSseData } from './remote-access-sse';
 
@@ -24,6 +24,17 @@ function registerStorageSources(storage: FileStorageManager): void {
       throw error;
     }
   });
+  registerDeviceChangeSource('stream-devices', async emit => {
+    const releases: Array<() => void> = [];
+    try {
+      for (const namespace of ['employee-phone-attachments', 'employee-device-descriptions', 'customer-local-guest-configuration-v1', 'agents'])
+        releases.push(await storage.subscribeNamespace(namespace, emit));
+    } catch (error) {
+      releases.forEach(release => release());
+      throw error;
+    }
+    return () => releases.forEach(release => release());
+  });
   registerDeviceChangeSource('tasks', async emit => {
     const releases = [subscribeSessionTodoChanges(emit)];
     try {
@@ -39,8 +50,8 @@ function registerStorageSources(storage: FileStorageManager): void {
 
 /** Metadata-free change notices on the existing authenticated/encrypted SSE boundary.
  * A notice carries only coarse topic names; clients re-read each surface through its
- * normal authorized endpoint. The first frame asks the client to reconcile every
- * requested topic so a reconnect never depends on a missed notice.
+ * normal authorized endpoint. A reconnect reconciles changed topics or every
+ * admitted topic when its checkpoint has expired.
  */
 export function streamDeviceChanges(req: Request, res: Response, storage: FileStorageManager): void {
   registerStorageSources(storage);
@@ -51,14 +62,12 @@ export function streamDeviceChanges(req: Request, res: Response, storage: FileSt
   let closed = false;
   let flush: ReturnType<typeof setTimeout> | undefined;
   let keepAlive: ReturnType<typeof setInterval> | undefined;
-  const pending = new Set<DeviceChangeTopic>();
   let release: (() => void) | undefined;
   const cleanup = () => {
     if (closed) return;
     closed = true;
     clearTimeout(flush);
     clearInterval(keepAlive);
-    pending.clear();
     release?.();
   };
   const end = () => {
@@ -67,22 +76,22 @@ export function streamDeviceChanges(req: Request, res: Response, storage: FileSt
   };
   req.once('aborted', cleanup);
   res.once('close', cleanup);
-  const write = (changed: DeviceChangeTopic[], reconcile = false) => {
+  let after = typeof req.query.after === 'string' ? req.query.after : undefined;
+  const write = (reconcile = false) => {
     if (closed) return;
-    if (!writeRemoteSseData(remoteReq, res, { type: 'changed', topics: changed, reconcile }))
+    const { cursor, changed } = deviceChangeCheckpoint(topics, after);
+    after = cursor;
+    if (!writeRemoteSseData(remoteReq, res, { type: 'changed', topics: changed, reconcile, cursor, ...(reconcile ? { supportedTopics: topics } : {}) }))
       end();
   };
-  release = subscribeDeviceChanges(topics, topic => {
+  release = subscribeDeviceChanges(topics, () => {
     if (closed) return;
-    pending.add(topic);
     flush ??= setTimeout(() => {
       flush = undefined;
-      const changed = [...pending];
-      pending.clear();
-      if (changed.length) write(changed);
+      write();
     }, 100);
   });
-  write(topics, true);
+  write(true);
   if (closed) return;
   // Proxy keep-alive only; no device state is read on this timer.
   keepAlive = setInterval(() => {

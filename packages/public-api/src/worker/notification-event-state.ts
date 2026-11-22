@@ -15,6 +15,8 @@ const CONNECTION_MS = 4 * 60_000;
 const isLiveAttention = (record: PushNotificationAuditRecord) =>
   typeof record.id === 'string' && record.id.startsWith('attention:');
 const encoder = new TextEncoder();
+const invitationFrame = 'event: invitations_changed\ndata: {}\n\n';
+const invitationReadyFrame = 'event: invitations_ready\ndata: {}\n\n';
 const notificationFrame = (record: PushNotificationAuditRecord) =>
   `id: ${record.id}\nevent: notification\ndata: ${JSON.stringify(record)}\n\n`;
 
@@ -85,7 +87,7 @@ export const notificationEventStub = (env: NotificationEventEnv, userId: string)
 export class UserNotificationEventState {
   private history: PushNotificationAuditRecord[] = [];
   private auditHistory: PushNotificationAuditRecord[] = [];
-  private listeners = new Set<(event: PushNotificationAuditRecord) => void>();
+  private listeners = new Set<(frame: string) => void>();
   private liveAttentionIds = new Set<string>();
   private historyLoaded = false;
   private readonly notificationHistory: NotificationHistoryIndex;
@@ -131,6 +133,10 @@ export class UserNotificationEventState {
       this.notificationHistory.prune(new Date(Date.now() - AUDIT_RETENTION_MS).toISOString());
       return Response.json(this.notificationHistory.list(limit, scope as NotificationHistoryScope, before));
     }
+    if (url.pathname === '/invitations-changed' && request.method === 'POST') {
+      this.broadcastFrame(invitationFrame);
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === '/attention' && request.method === 'POST') {
       const record = (await request.json().catch(() => null)) as PushNotificationAuditRecord | null;
       if (!record || !isLiveAttention(record) || !record.attention || !Number.isFinite(Date.parse(record.createdAt))) {
@@ -166,6 +172,7 @@ export class UserNotificationEventState {
       const pair = new WebSocketPair();
       const server = pair[1] as unknown as WorkerWebSocket;
       this.ctx.acceptWebSocket(server);
+      server.send(invitationReadyFrame);
       const events = this.recent();
       const after = url.searchParams.get('after');
       const index = after ? events.findIndex(event => event.id === after) : -1;
@@ -178,7 +185,7 @@ export class UserNotificationEventState {
     const stream = new ReadableStream<Uint8Array>({
       start: controller => {
         let closed = false;
-        const send = (record: PushNotificationAuditRecord) => {
+        const send = (frame: string) => {
           if (closed) return;
           // Bound slow/disconnected readers independently of the persisted replay buffer.
           if ((controller.desiredSize ?? 0) < -256) {
@@ -186,7 +193,7 @@ export class UserNotificationEventState {
             return;
           }
           try {
-            controller.enqueue(encoder.encode(notificationFrame(record)));
+            controller.enqueue(encoder.encode(frame));
           } catch {
             close();
           }
@@ -214,11 +221,11 @@ export class UserNotificationEventState {
         const expiry = setTimeout(close, CONNECTION_MS);
         cleanup = close;
         request.signal.addEventListener('abort', close, { once: true });
-        controller.enqueue(encoder.encode(': connected\n\n'));
+        controller.enqueue(encoder.encode(': connected\n\n' + invitationReadyFrame));
         const events = this.recent();
         const after = url.searchParams.get('after');
         const index = after ? events.findIndex(event => event.id === after) : -1;
-        for (const event of events.slice(index + 1)) send(event);
+        for (const event of events.slice(index + 1)) send(notificationFrame(event));
         this.listeners.add(send);
         if (request.signal.aborted) close();
       },
@@ -250,9 +257,12 @@ export class UserNotificationEventState {
       if (this.liveAttentionIds.size > 256)
         this.liveAttentionIds.delete(this.liveAttentionIds.values().next().value!);
     }
-    for (const listener of this.listeners) listener(record);
-    const frame = notificationFrame(record);
-    for (const socket of sockets) {
+    this.broadcastFrame(notificationFrame(record));
+  }
+
+  private broadcastFrame(frame: string): void {
+    for (const listener of this.listeners) listener(frame);
+    for (const socket of this.ctx.getWebSockets()) {
       try {
         socket.send(frame);
       } catch {

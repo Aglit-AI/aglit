@@ -8,8 +8,11 @@ import { stripPastedTags } from './history-text-utils';
 import {
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
-  readRecentSessionTimelineEntries,
+  getSessionTimelineDir,
+  getSessionTimelineManifest,
+  readSessionSearchChunk,
 } from './session-timeline-log';
+import { buildChunkFileName } from './session-timeline-manifest';
 import { readSessionEmployeeIdFromPath } from './session-path-resolver';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
@@ -23,6 +26,10 @@ const MAX_INDEXED_ENTRY_CHARS = 8 * 1024;
 const MAX_INDEXED_SESSION_CHARS = 512 * 1024;
 const BACKFILL_YIELD_EVERY = 1;
 const BACKFILL_YIELD_MS = 20;
+
+type SearchMessage = { role: string; text: string; userTitle: string };
+type SearchChunk = { version: string; rows: SearchMessage[]; cost: number };
+const MAX_SEARCH_CACHE_CHARS = 4 * 1024 * 1024;
 
 export interface SearchResult {
   sessionId: string;
@@ -48,6 +55,8 @@ interface IndexedSession {
  * Indexes session timeline logs and provides fast search capabilities.
  */
 export class ConversationSearchIndex {
+  private readonly searchChunks = new Map<string, SearchChunk>();
+  private searchCacheChars = 0;
   private db: DatabaseType | null = null;
   private dbPath: string;
   private indexingInProgress = false;
@@ -447,64 +456,59 @@ export class ConversationSearchIndex {
     return 'indexed';
   }
 
-  /**
-   * Extract all text content from a session timeline.
-   */
-  private extractConversationText(sessionPath: string): string {
-    try {
-      const textParts: string[] = [];
-      let indexedChars = 0;
-
-      const appendBoundedText = (value: unknown): void => {
-        if (typeof value !== 'string' || indexedChars >= MAX_INDEXED_SESSION_CHARS) {
-          return;
-        }
-        const remaining = MAX_INDEXED_SESSION_CHARS - indexedChars;
-        const bounded = stripPastedTags(value.slice(0, MAX_INDEXED_ENTRY_CHARS))
-          .trim()
-          .slice(0, Math.min(MAX_INDEXED_ENTRY_CHARS, remaining));
-        if (!bounded) {
-          return;
-        }
-        textParts.push(bounded);
-        indexedChars += bounded.length + 1;
-      };
-
-      const entries = readRecentSessionTimelineEntries(sessionPath, {
-        limit: MAX_INDEXED_ENTRIES_PER_SESSION,
-        newestFirst: false,
-        predicate: entry => entry.role === 'user' || entry.role === 'assistant',
-      });
-      for (const entry of entries) {
-        try {
-          // Extract content from messages (strip pasted content tags)
-          if (entry.content) {
-            if (typeof entry.content === 'string') {
-              appendBoundedText(entry.content);
-            } else if (typeof entry.content === 'object' && entry.content) {
-              const contentRecord = entry.content as Record<string, unknown>;
-              if (contentRecord.content !== undefined) {
-                appendBoundedText(String(contentRecord.content));
-              }
-            }
-          }
-
-          // Tool results and arguments intentionally remain out of the conversation index. They
-          // commonly contain entire terminal buffers, generated build trees, coverage files, or
-          // nested task payloads and are not human chat content.
-        } catch {
-          // Skip malformed lines
-        }
+  private recentSearchMessages(sessionPath: string, limit: number, usersOnly = false): SearchMessage[] {
+    const chunks = getSessionTimelineManifest(sessionPath)?.chunks ?? [];
+    const recent: SearchMessage[] = [];
+    for (let index = chunks.length - 1; index >= 0 && recent.length < limit; index--) {
+      const chunk = chunks[index]!;
+      if (!chunk.counts.user && (usersOnly || !chunk.counts.assistant)) continue;
+      const file = path.join(getSessionTimelineDir(sessionPath), buildChunkFileName(chunk.chunkId));
+      const stat = fs.statSync(file, { bigint: true });
+      const version = [stat.ino, stat.ctimeNs, stat.size, chunk.lastSequence].join('/');
+      let cached = this.searchChunks.get(file);
+      if (cached) {
+        this.searchChunks.delete(file);
+        this.searchCacheChars -= cached.cost;
       }
-
-      return textParts.join('\n');
-    } catch (error) {
-      console.warn(
-        `⚠️ [ConversationSearchService] Failed to read session timeline: ${sessionPath}`,
-        error
-      );
-      return '';
+      if (cached?.version !== version) {
+        const rows = readSessionSearchChunk(file).map(entry => {
+          const content = entry.content;
+          const nested = content && typeof content === 'object' ?
+            (content as Record<string, unknown>).content : undefined;
+          const value = typeof content === 'string' ? content : nested !== undefined ? String(nested) : '';
+          const text = stripPastedTags(value.slice(0, MAX_INDEXED_ENTRY_CHARS)).trim();
+          const userTitle = entry.role === 'user' && typeof content === 'string'
+            ? stripPastedTags(content).trim().split(/\s+/, 6).join(' ').slice(0, 51) : '';
+          return { role: entry.role, text, userTitle };
+        });
+        cached = { version, rows, cost: rows.reduce((n, row) => n + row.text.length + row.userTitle.length + 64, 64) };
+      }
+      this.searchChunks.set(file, cached);
+      this.searchCacheChars += cached.cost;
+      while (this.searchCacheChars > MAX_SEARCH_CACHE_CHARS || this.searchChunks.size > 1024) {
+        const oldest = this.searchChunks.keys().next().value!;
+        this.searchCacheChars -= this.searchChunks.get(oldest)!.cost;
+        this.searchChunks.delete(oldest);
+      }
+      for (let row = cached.rows.length - 1; row >= 0 && recent.length < limit; row--) {
+        const message = cached.rows[row]!;
+        if (!usersOnly || message.role === 'user') recent.push(message);
+      }
     }
+    return recent.reverse();
+  }
+
+  private extractConversationText(sessionPath: string): string {
+    const parts: string[] = [];
+    let remaining = MAX_INDEXED_SESSION_CHARS;
+    for (const message of this.recentSearchMessages(sessionPath, MAX_INDEXED_ENTRIES_PER_SESSION)) {
+      if (!message.text) continue;
+      const text = message.text.slice(0, remaining);
+      parts.push(text);
+      remaining -= text.length + 1;
+      if (remaining <= 0) break;
+    }
+    return parts.join('\n');
   }
 
   private isGenericSearchTitle(title?: string | null): boolean {
@@ -564,21 +568,7 @@ export class ConversationSearchIndex {
       try {
         lastActivity = getSessionTimelineLastModified(sessionPath);
         if (this.isGenericSearchTitle(title)) {
-          const entries = readRecentSessionTimelineEntries(sessionPath, {
-            limit: 20,
-            newestFirst: false,
-            predicate: entry => entry.role === 'user',
-          });
-
-          for (const entry of entries) {
-            if (entry.role !== 'user' || typeof entry.content !== 'string') {
-              continue;
-            }
-            const preview = stripPastedTags(entry.content)
-              .trim()
-              .split(/\s+/)
-              .slice(0, 6)
-              .join(' ');
+          for (const { userTitle: preview } of this.recentSearchMessages(sessionPath, 20, true)) {
             if (!preview || this.isGenericSearchTitle(preview)) {
               continue;
             }

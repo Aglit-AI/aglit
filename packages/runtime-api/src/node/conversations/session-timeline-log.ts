@@ -336,6 +336,61 @@ export const appendSessionTimelineEntry = (
   return normalizedEntry;
 };
 
+/** Read only message bodies for the worker's bounded search projection. */
+export function readSessionSearchChunk(chunkPath: string): SessionTimelineLogEntry[] {
+  const reader = createCodexTranscriptReader(path.dirname(path.dirname(chunkPath)));
+  try {
+    const entries: SessionTimelineLogEntry[] = [];
+    for (const line of fs.readFileSync(chunkPath, 'utf8').split('\n')) {
+      let raw;
+      try { raw = JSON.parse(line); } catch { continue; }
+      if (raw?.role !== 'user' && raw?.role !== 'assistant') continue;
+      const entry = parseTimelineLine(line, chunkPath, reader.read);
+      if (entry) entries.push(entry);
+    }
+    return entries;
+  } finally { reader.close(); }
+}
+
+const toolChunkIds = new Map<string, { version: string; ids: Set<string> }>();
+
+/** Exact lookup in the original session. Keep only IDs, never full tool bodies.
+ * The cold path indexes index lines once. Warm misses open no transcript bodies. */
+export async function readSessionExecutionEntries(sessionPath: string, executionId: string) {
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  const entries: SessionTimelineLogEntry[] = [];
+  for (const chunk of manifest.chunks) {
+    if (!chunk.counts.tool) continue;
+    const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
+    const stat = await fs.promises.stat(chunkPath, { bigint: true });
+    const version = [stat.ino, stat.ctimeNs, stat.size, chunk.lastSequence].join('/');
+    const previous = toolChunkIds.get(chunkPath);
+    if (previous?.version === version && !previous.ids.has(executionId)) continue;
+    const ids = new Set<string>();
+    for (const line of (await fs.promises.readFile(chunkPath, 'utf8')).split('\n')) {
+      let raw;
+      try { raw = JSON.parse(line); } catch { continue; }
+      if (raw?.role !== 'tool') continue;
+      // Legacy large receipts can carry the camel-case ID only in the lossless body.
+      let id = raw.tool_use_id ?? raw.toolUseId;
+      let entry: SessionTimelineLogEntry | null = null;
+      if (id == null && raw.timelineToolEntryDigest) {
+        entry = parseTimelineLine(line, chunkPath);
+        id = entry && (entry.tool_use_id ?? (entry as { toolUseId?: string }).toolUseId);
+      }
+      if (typeof id !== 'string') continue;
+      ids.add(id);
+      if (id !== executionId) continue;
+      entry ??= parseTimelineLine(line, chunkPath);
+      if (entry) entries.push(entry);
+    }
+    toolChunkIds.delete(chunkPath);
+    toolChunkIds.set(chunkPath, { version, ids });
+    if (toolChunkIds.size > 512) toolChunkIds.delete(toolChunkIds.keys().next().value!);
+  }
+  return entries;
+}
+
 export const readAllSessionTimelineEntries = (sessionPath: string): SessionTimelineLogEntry[] => {
   const manifest = loadSessionTimelineManifest(sessionPath);
   const entries: SessionTimelineLogEntry[] = [];

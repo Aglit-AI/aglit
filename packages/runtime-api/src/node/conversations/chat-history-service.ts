@@ -63,6 +63,7 @@ import {
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
   readAllSessionTimelineEntriesAsync,
+  readSessionExecutionEntries,
   readFirstSessionTimelineEntriesAsync,
   readFirstSessionTimelineMatchesAsync,
   readRecentSessionTimelineEntriesAsync,
@@ -1869,6 +1870,36 @@ export class ChatHistoryService {
       metadataGroup.find(metadata => metadata.employeeId === requestedEmployeeId) ??
       (metadataGroup.length === 1 ? metadataGroup[0] : undefined);
     return owner ? this.reconstructConversation(owner, options) : null;
+  }
+
+  async getSessionExecutionById(sessionId: string, employeeId: string, executionId: string) {
+    if (!employeeId.trim() || !sessionId.trim() || !executionId.trim()) return undefined;
+    let sessionPath = resolveSessionPath(this.storageManager, { sessionId, employeeId });
+    if (!fs.existsSync(sessionPath)) {
+      const legacy = this.storageManager.getFullFilePath(['sessions', sessionId], { ensureParent: false });
+      if (readSessionEmployeeIdFromPath(legacy) !== employeeId) return undefined;
+      sessionPath = legacy;
+    }
+    const entries = await readSessionExecutionEntries(sessionPath, executionId);
+    const [execution] = await this.loadToolExecutions(sessionPath, { includeFullToolData: true, entries });
+    if (execution?.id !== executionId) return undefined;
+    // Older approvals can be resolved by a separate equivalent execution. Only
+    // these receipts need the conversation's cross-execution reconciliation.
+    if (!execution.requiresApproval && execution.approvalStatus !== 'pending' &&
+        execution.toolExecutionContext?.status !== 'pending') return execution;
+    let offset = 0;
+    while (true) {
+      const page = await this.getConversationById(sessionId, employeeId, {
+        includeMessages: false, includeToolExecutions: true, includeFullToolData: true,
+        toolExecutionLimit: 40, toolExecutionOffset: offset,
+      });
+      if (!page || page.employeeId !== employeeId) return undefined;
+      const resolved = page.toolExecutions.find(item => item.id === executionId);
+      if (resolved) return resolved;
+      const next = page.sessionContext?.nextToolExecutionOffset;
+      if (!page.sessionContext?.hasOlderToolExecutions || typeof next !== 'number' || next <= offset) return undefined;
+      offset = next;
+    }
   }
 
   /**
@@ -3734,7 +3765,7 @@ ${toolsList}
 
   private async loadToolExecutions(
     sessionPath: string,
-    options: { includeFullToolData: boolean; readLimit?: number }
+    options: { includeFullToolData: boolean; readLimit?: number; entries?: SessionTimelineLogEntry[] }
   ): Promise<ToolExecutionRecord[]> {
     const executions: ToolExecutionRecord[] = [];
     const isBlankResult = (value: unknown): boolean => {
@@ -3781,13 +3812,12 @@ ${toolsList}
       recordWithMeta._meta = { ...meta, ...recordWithMeta._meta };
     };
 
-    const timelineEntries =
-      options.readLimit !== undefined
+    const timelineEntries = options.entries ?? (options.readLimit !== undefined
         ? await readRecentSessionTimelineEntriesAsync(sessionPath, {
             limit: options.readLimit,
             predicate: entry => entry.role === 'tool',
           })
-        : await this.readSessionTimelineEntries(sessionPath);
+        : await this.readSessionTimelineEntries(sessionPath));
     if (timelineEntries.length === 0) {
       return executions;
     }
