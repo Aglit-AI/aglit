@@ -219,7 +219,7 @@ async function start() {
   try {
     await require('./open-orange-d1.cjs').prepareDevDatabase({cli, project, config: runtimeConfig, environment: engineEnv});
     worker = spawn(process.execPath, [cli, 'serve', '-c', orangeConfig, '--ip', '127.0.0.1', '--port', '58887'],
-      {cwd: project, env: engineEnv, stdio: 'inherit'});
+      {cwd: project, env: engineEnv, stdio: 'inherit', detached: process.platform === 'darwin'});
   } catch (error) {
     await engine.stop();
     await apns?.stop();
@@ -241,11 +241,24 @@ async function start() {
     stopReason = reason;
     logHealth('warn', 'worker_stop_requested', {reason, signal, ...fields});
     worker.kill(signal);
+    // OpenOrange's CLI owns an HTTP runner. Long-lived requests can keep the
+    // runner draining indefinitely after it closes the listening socket.
+    if (process.platform === 'darwin') {
+      const deadline = setTimeout(() => {
+        try { process.kill(-worker.pid, 'SIGKILL'); }
+        catch (error) { if (error.code !== 'ESRCH') logHealth('error', 'worker_stop_failed', {errorCode: error.code}); }
+      }, 15000);
+      deadline.unref();
+      worker.once('exit', () => clearTimeout(deadline));
+    }
   };
   worker.once('spawn', () => logHealth('log', 'worker_spawned'));
   const {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
   const healthPolicy = createPrivateDevApiHealthPolicy();
   const {inspectPrivateDevApiSockets} = require('./private-dev-api-socket-budget.cjs');
+  const {createPrivateDevApiMemoryBudget, readWorkerdFootprints, MEMORY_SAMPLE_INTERVAL_MS} = require('./private-dev-api-memory-budget.cjs');
+  const memoryBudget = createPrivateDevApiMemoryBudget();
+  let nextMemorySampleAt = workerStartedAt + MEMORY_SAMPLE_INTERVAL_MS;
   const inspectHealth = async () => {
     if (shuttingDown || checkingHealth) return;
     checkingHealth = true;
@@ -263,6 +276,21 @@ async function start() {
     } catch (error) {
       logHealth('warn', 'socket_budget_unavailable', {errorName: error?.name, errorCode: error?.code});
     }
+    if (process.platform === 'darwin' && healthReady && performance.now() >= nextMemorySampleAt) {
+      nextMemorySampleAt = performance.now() + MEMORY_SAMPLE_INTERVAL_MS;
+      try {
+        const exceeded = memoryBudget.observe(await readWorkerdFootprints(worker.pid));
+        if (shuttingDown) return;
+        if (exceeded) {
+          stopWorker('memory_budget', 'SIGTERM', exceeded);
+          return;
+        }
+      } catch (error) {
+        memoryBudget.observe([]);
+        logHealth('warn', 'memory_budget_unavailable', {errorName: error?.name, errorCode: error?.code});
+      }
+    }
+    if (shuttingDown) return;
     const probeStartedAt = performance.now();
     let httpStatus;
     const probeFields = () => ({httpStatus, socketCount, socketLimit,
