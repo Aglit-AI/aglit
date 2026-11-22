@@ -44,7 +44,7 @@ responses and subscriptions. It is opened once, authorized once, and reused for 
 flowchart LR
   C[Console / mobile] -- 1. authenticated signaling (existing HTTPS) --> W[Public API]
   W -- channel grant --> C
-  C <-- 2. WebRTC data channel, direct or TURN --> D[Device runtime]
+  C <-- 2. WebRTC data channel, direct only --> D[Device runtime]
   C -. fallback: same frames over relay WebSocket .-> W -. existing transport .-> D
 ```
 
@@ -52,14 +52,17 @@ flowchart LR
 
 1. **WebRTC data channel, direct.** Reuses the authenticated direct WebRTC session machinery
    the desktop streams already use (`createRemoteDesktopWebRtcSession` /
-   `connectRemoteDesktopWebRtcHost`, the configured ICE/TURN policy, and
+   `connectRemoteDesktopWebRtcHost`, STUN-only ICE by default, and
    `remote-media-transport-policy.ts`, which keeps provider-terminated paths disabled). When a
    desktop stream is already open to that device, the channel can share its peer connection.
-2. **WebRTC through TURN** when NAT prevents a direct pair. The data is still DTLS-encrypted
-   end to end; TURN only forwards packets.
-3. **Relay WebSocket** through the Public API's existing WebSocket proxy, carrying the same
-   frames. This alone removes per-request auth and connection setup, even without WebRTC.
-4. **Plain HTTPS**, today's path, as the last resort and for anything not yet migrated.
+2. **Relay WebSocket** through the Public API's existing WebSocket proxy, carrying the same
+   frames, when no direct pair forms (strict NAT, corporate networks). This alone removes
+   per-request auth and connection setup, even without WebRTC.
+3. **Plain HTTPS**, today's path, as the last resort and for anything not yet migrated.
+
+There is no TURN server. Nothing configures one today: the desktop app defaults to a public
+STUN server, and its TURN settings are optional environment variables no pipeline sets. The
+relay WebSocket covers the cases TURN would, over infrastructure that already exists.
 
 No new Cloudflare resources: signaling uses existing Public API routes, and the fallback uses
 the existing WebSocket proxy.
@@ -130,8 +133,8 @@ once, then enforced by the device". These rules make that at least as strict as 
    client signing key, remote session, `deviceId`, authorized workspace scopes and expiry.
 2. **No signaling man in the middle.** The device signs its DTLS fingerprint with its enrolled
    identity key, and the client signs its own with its client signing key. Each side checks
-   the other's signature before accepting any frame. A compromised signaling path or TURN
-   server cannot insert itself, which is stronger than today's proxied HTTPS.
+   the other's signature before accepting any frame. A compromised signaling path cannot
+   insert itself, which is stronger than today's proxied HTTPS.
 3. **Device-side enforcement.** The device verifies the grant's signature and applies its
    workspace scopes to every frame. It applies the same scope rules the Worker applies
    today (see [worker architecture](worker-architecture.md)), so a route identifier still
@@ -168,8 +171,8 @@ Each phase ships on its own and is measured on Staging before the next one start
    with HTTPS as the only implementation. No behavior change.
 2. **Relay WebSocket transport.** Same frames over the existing WebSocket proxy. This removes
    per-request auth and connection cost on the Public API, which should cut Milly's load sharply.
-3. **WebRTC data channel.** Direct, then TURN, then the WebSocket. Takes the Public API out of
-   the data path entirely.
+3. **WebRTC data channel.** Direct, falling back to the WebSocket. Takes the Public API out of
+   the data path whenever a direct pair forms.
 4. **Subscriptions.** Move chat events, chat lists, attention and stream lists to `sub` topics.
    Retire the matching polling and SSE.
 
