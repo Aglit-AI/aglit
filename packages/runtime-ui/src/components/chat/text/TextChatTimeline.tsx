@@ -51,6 +51,7 @@ import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { ToolIcon } from '../shared/ToolIcon';
+import { isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import {
@@ -179,6 +180,9 @@ const isActionableTimelineTool = (tool: ToolExecutionRecord): boolean => {
 };
 
 const isToolExecutionInProgress = isToolExecutionPendingOrExecuting;
+
+const isUserTimelineExecution = (tool: ToolExecutionRecord): boolean =>
+  (tool.source ?? tool.metadata?.source) === 'user';
 
 // ==================== Message Sanitization Helpers ====================
 
@@ -345,7 +349,19 @@ export function buildTimelineItems(
   const items: TextChatTimelineItem[] = [];
   const includeHiddenMessages = options?.includeHiddenMessages === true;
   const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
-  const allMessages = session.messages ?? [];
+  const userTools = filterExecuteToolsChildExecutions(session.toolExecutions ?? []).filter(
+    tool => isUserTimelineExecution(tool) && isActionableTimelineTool(tool)
+  );
+  const userToolKeys = new Set(userTools.map(tool => resolveToolExecutionKey(tool, 'user-tool')));
+  const isUserTool = (tool: ToolExecutionRecord) =>
+    userToolKeys.has(resolveToolExecutionKey(tool, 'user-tool'));
+  const agentTools = (session.toolExecutions ?? []).filter(tool => !isUserTool(tool));
+  const allMessages = (session.messages ?? []).map(message => {
+    const tools = (message as AssistantChainMessage).tools;
+    return message.role === 'assistant' && Array.isArray(tools) && tools.some(isUserTool)
+      ? { ...message, tools: tools.filter(tool => !isUserTool(tool)) }
+      : message;
+  });
   const hasOlderMessages =
     options?.hasOlderHistory === true || session.sessionContext?.hasOlderMessages === true;
   const visibleMessages = includeHiddenMessages
@@ -1095,7 +1111,7 @@ export function buildTimelineItems(
         hasOverlappingContent(message.text, text)
     );
   };
-  if (session.toolExecutions?.length) {
+  if (agentTools.length) {
     const persistedSpeechExecutionIds = new Set(
       sourceMessages.flatMap(message => {
         const metadata = message.metadata as Record<string, unknown> | undefined;
@@ -1105,7 +1121,7 @@ export function buildTimelineItems(
         return origins.flatMap(id => typeof id === 'string' && id.trim() ? [id.trim()] : []);
       })
     );
-    const assistantTextTools = filterExecuteToolsChildExecutions(session.toolExecutions);
+    const assistantTextTools = filterExecuteToolsChildExecutions(agentTools);
     const filteredAssistantTextTools = hidePrewarmGreeting
       ? assistantTextTools.filter(tool => !shouldSuppressPrewarmTool(tool))
       : assistantTextTools;
@@ -1316,11 +1332,9 @@ export function buildTimelineItems(
   let hasAssistantMessage = items.some(
     item => item.type === 'message' && item.data?.role === 'assistant'
   );
-  const visibleTools = session.toolExecutions?.length
-    ? filterExecuteToolsChildExecutions(
-        session.toolExecutions.filter(tool => !isComposerDeliveryExecution(tool))
-      )
-    : [];
+  const visibleTools = filterExecuteToolsChildExecutions(
+    agentTools.filter(tool => !isComposerDeliveryExecution(tool))
+  );
   // Greeting suppression applies to assistant greeting text, not the audited
   // action history. SDK/native actions may legitimately precede the first user
   // message and must remain inspectable when this chat is opened directly.
@@ -1636,6 +1650,30 @@ export function buildTimelineItems(
     }
   }
 
+  for (const tool of userTools) {
+    const key = resolveToolExecutionKey(tool, 'user-tool');
+    if (
+      attachedToolKeys.has(key) ||
+      tool.metadata?.userHidden === true ||
+      tool.userHidden === true ||
+      isToolExecutionHiddenFromPill(tool)
+    ) continue;
+    attachedToolKeys.add(key);
+    const timestamp = new Date(resolveToolTimestamp(tool));
+    items.push({
+      type: 'message',
+      timestamp,
+      data: {
+        id: `user-tool:${key}`,
+        role: 'user',
+        content: '',
+        timestamp,
+        metadata: { source: 'user_tool_execution', author: tool.metadata?.author },
+        tools: [tool],
+      },
+    });
+  }
+
   const resolveItemTimestamp = (item: TextChatTimelineItem): number => {
     const ms = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
     return Number.isFinite(ms) ? ms : 0;
@@ -1666,6 +1704,11 @@ export interface TextChatTimelineItem {
   timestamp: Date;
   data: any;
 }
+
+const isTimelineUserPrompt = (item: TextChatTimelineItem): boolean =>
+  item.type === 'message' &&
+  item.data?.role === 'user' &&
+  item.data.metadata?.source !== 'user_tool_execution';
 
 /**
  * TextChatTimeline Props - Simplified with store-based data fetching.
@@ -1858,7 +1901,7 @@ const SubtasksDialog = memo(function SubtasksDialog({
             setSelectedTool(null);
           }}
           messages={childMessages}
-          fallbackToolExecutions={childConversation.toolExecutions ?? []}
+          fallbackToolExecutions={childConversation.toolExecutions?.filter(tool => !isUserTimelineExecution(tool)) ?? []}
           formatTimestamp={formatTimestamp}
           sessionId={childConversation.id}
           onStreamPreviewClick={onStreamPreviewClick}
@@ -2789,7 +2832,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (pendingNativeRequest || (isAssistantTurnActive && !effectiveIsAwaitingUserMessage)) {
       for (let index = collapsed.length - 1; index >= 0; index--) {
         const item = collapsed[index];
-        if (item.type === 'message' && item.data.role === 'user') break;
+        if (isTimelineUserPrompt(item)) break;
         if (item.type === 'message' && getChatCardKind(item.data) === 'thought') {
           activeThoughtIndex = index;
           break;
@@ -2913,6 +2956,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const start = userTimestamps.filter(timestamp => timestamp <= anchor).at(-1) ?? -Infinity;
     const end = userTimestamps.find(timestamp => timestamp > anchor) ?? Infinity;
     return (session.toolExecutions ?? []).filter(tool => {
+      if (isUserTimelineExecution(tool)) return false;
       const timestamp = resolveToolTimelineTimestamp(tool);
       return Number.isFinite(timestamp) && timestamp >= start && timestamp < end;
     });
@@ -4147,8 +4191,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   // Check if we have meaningful streaming text to display
   const lastUserIndex = displayItems.reduce<number>(
-    (lastIndex, item, index) =>
-      item.type === 'message' && item.data?.role === 'user' ? index : lastIndex,
+    (lastIndex, item, index) => (isTimelineUserPrompt(item) ? index : lastIndex),
     -1
   );
   const lastAssistantIndex = displayItems.reduce<number>(

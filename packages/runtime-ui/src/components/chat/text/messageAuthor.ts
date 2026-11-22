@@ -105,6 +105,7 @@ export const resolveMessageSenderLabel = ({
   }
   if (source === 'tool_rejection_reason') return 'Approval decision';
   if (source === 'agent_tool_withdrawal') return 'Agent';
+  if (source === 'user_tool_execution') return 'User';
   // The backend marks scheduler dispatches separately from authenticated authors.
   // Present their origin without inventing a person or changing persisted identity.
   if (source === 'p1_chat' && message.metadata?.sourceDetail === 'background_task_execution') {

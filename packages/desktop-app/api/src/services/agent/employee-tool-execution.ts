@@ -3,6 +3,7 @@ import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
 import { manualTodoActor } from '../chat/todo-manual-completion';
 import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
+import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
@@ -1827,7 +1828,14 @@ export class EmployeeToolExecution {
       );
       const persistToolExecution = persistToolExecutionRequested;
       persistToolExecutionForNonStreaming = persistToolExecution;
-      const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
+      const toolSource = _meta?.source === 'user' && !isAuthenticatedLocalSdkRequest(req) &&
+        (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req)))
+        ? 'user' : 'automation';
+      const userHidden = toolSource === 'user' && req.body?.context?.userHidden === true;
+      const userAuthor = toolSource === 'user' && !userHidden &&
+        getAuthenticatedRemoteChannel(req)?.kind === 'viewer'
+        ? await resolveAuthenticatedMessageAuthor(this.ports.storageManager, (req as RemoteAccessRequest).remoteUser?.email)
+        : null;
       let toolDisplayName = tool.displayName || toolName;
       let resolvedToolIdForMetadata = tool.id;
       let toolWebsite = normalizeOptionalString(tool.website);
@@ -1902,6 +1910,8 @@ export class EmployeeToolExecution {
         sessionId: requestSessionId ?? null,
         isExecuting: true,
         source: toolSource,
+        ...(userAuthor ? { author: userAuthor } : {}),
+        ...(userHidden ? { userHidden } : {}),
         displayName: toolDisplayName,
         resolvedToolId: resolvedToolIdForMetadata,
         ...(toolActionLabel ? { actionLabel: toolActionLabel } : {}),
@@ -1924,6 +1934,9 @@ export class EmployeeToolExecution {
         ...(approvalBypassReason ? { approvalBypassReason } : {}),
       };
       const toolMetadataForLogs: Record<string, unknown> = {
+        ...(toolSource === 'user' ? { source: toolSource } : {}),
+        ...(userAuthor ? { author: userAuthor } : {}),
+        ...(userHidden ? { userHidden } : {}),
         resolvedToolId: resolvedToolIdForMetadata,
         ...(toolActionLabel ? { actionLabel: toolActionLabel } : {}),
         ...(toolAppId ? { appId: toolAppId } : {}),
