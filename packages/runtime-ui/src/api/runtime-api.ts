@@ -699,6 +699,22 @@ const throwIfRequestAborted = (signal?: AbortSignal): void => {
   }
 };
 
+/** Stop waiting when this caller aborts, without cancelling work other callers share. */
+const raceRequestAbort = <T,>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
+  if (!signal) return promise;
+  throwIfRequestAborted(signal);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      try { throwIfRequestAborted(signal); } catch (error) { reject(error); }
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      error => { signal.removeEventListener('abort', onAbort); reject(error); }
+    );
+  });
+};
+
 const sleepForRemoteTunnelRetry = async (delayMs: number, signal?: AbortSignal): Promise<void> => {
   throwIfRequestAborted(signal);
   await new Promise<void>((resolve, reject) => {
@@ -4192,14 +4208,14 @@ export class RuntimeAPI {
       const establishedToken = effectiveContext === 'remote' && !shouldUseLightweightSharedAuth
         ? getRemoteSessionToken()
         : null;
-      const authCacheKey = options?.signal
-        ? null
-        : shouldUseLightweightSharedAuth
-          ? getPublicAuthCacheKey(scopedAuthPath)
-          : establishedToken
-            ? ['established', getPublicAuthCacheKey(scopedAuthPath), establishedToken,
-                getRemoteUserEmail()?.trim().toLowerCase() ?? ''].join('\n')
-            : null;
+      // Callers with an abort signal (the stream viewer primes auth this way) share the
+      // same cached and in-flight check; their signal only ends their own wait.
+      const authCacheKey = shouldUseLightweightSharedAuth
+        ? getPublicAuthCacheKey(scopedAuthPath)
+        : establishedToken
+          ? ['established', getPublicAuthCacheKey(scopedAuthPath), establishedToken,
+              getRemoteUserEmail()?.trim().toLowerCase() ?? ''].join('\n')
+          : null;
       if (authCacheKey) {
         const cached = publicAuthCheckCache.get(authCacheKey);
         if (cached && cached.expiresAt > Date.now()) {
@@ -4210,7 +4226,7 @@ export class RuntimeAPI {
         }
         const inflight = publicAuthCheckInflight.get(authCacheKey);
         if (inflight) {
-          return await inflight;
+          return await raceRequestAbort(inflight, options?.signal);
         }
       }
 
@@ -4219,14 +4235,16 @@ export class RuntimeAPI {
         'GET',
         scopedAuthPath,
         undefined,
-        options
+        authCacheKey ? undefined : options
       );
       if (authCacheKey) {
         publicAuthCheckInflight.set(authCacheKey, requestPromise);
         registeredAuthInflightKey = authCacheKey;
+        // An aborted first caller leaves the shared check running for the others.
+        requestPromise.catch(() => undefined);
       }
 
-      const response = await requestPromise;
+      const response = await raceRequestAbort(requestPromise, options?.signal);
       throwIfRequestAborted(options?.signal);
       if (authCacheKey && (establishedToken ? response.authenticated === true : response.authenticated !== false)) {
         publicAuthCheckCache.set(authCacheKey, {
