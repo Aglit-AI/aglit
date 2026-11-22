@@ -1498,6 +1498,20 @@ const getRepairBindingKey = () =>
 
 const REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS = 15_000;
 const REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS = 5 * 60_000;
+// An unpaired computer refuses every bootstrap until someone pairs it; pairing commits new
+// credentials, which clears this cooldown at once.
+const REMOTE_SESSION_PAIRING_REPAIR_COOLDOWN_MS = 10 * 60_000;
+
+/** The selected computer must be paired first: say so instead of reporting an encryption failure. */
+function pairingRequiredRepairError(): Error | null {
+  const failure = remoteSessionRepairFailures.get(getRepairBindingKey());
+  if (failure?.reason !== 'enrollment_pairing_required' || failure.retryAfter <= Date.now()) return null;
+  return Object.assign(new Error('Pair this computer using its local code.'), {
+    status: 401,
+    code: 'device_pairing_required',
+    body: { reason: 'enrollment_pairing_required' },
+  });
+}
 
 if (typeof window !== 'undefined') {
   const onRemoteCredentialsChanged = (event: Event) => {
@@ -1806,7 +1820,9 @@ const repairRemoteSessionAuth = async (
           Date.now() +
           (authFailureReason === 'challenge_required'
             ? REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS
-            : REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS),
+            : authFailureReason === 'enrollment_pairing_required'
+              ? REMOTE_SESSION_PAIRING_REPAIR_COOLDOWN_MS
+              : REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS),
       });
       if (authFailureReason === 'challenge_required' && deviceId) {
         window.dispatchEvent(new CustomEvent('remoteSessionChallengeRequired', { detail: { deviceId } }));
@@ -2023,6 +2039,8 @@ const buildHeaders = async (
   if (isRemoteSessionContext && !isPublicAuthPath(_path)) {
     const sessionToken = options?.remoteSessionTokenOverride ?? getRemoteSessionToken();
     if (!sessionToken) {
+      const pairingError = pairingRequiredRepairError();
+      if (pairingError) throw pairingError;
       dispatchRemoteSessionAuthRequired('runtime-api', 'missing_session');
       const error = new Error('Remote session required - please re-authenticate');
       (error as any).status = 401;
@@ -2321,6 +2339,8 @@ const makeRequest = async <T>(
       }
       // The scoped bootstrap owns any explicit device challenge.
       assertRequestScope();
+      const pairingError = pairingRequiredRepairError();
+      if (pairingError) throw pairingError;
       const error = new Error('Could not establish encryption with this computer. Try again.');
       (error as any).status = 401;
       (error as any).body = { reason: 'no_encryption_key' };
@@ -2544,6 +2564,8 @@ const makeRequest = async <T>(
       }
       assertRequestScope();
       revokeRejectedChatRead();
+      const pairingError = pairingRequiredRepairError();
+      if (pairingError) throw pairingError;
       const authError = new Error('Could not read the encrypted response from this computer. Try again.');
       (authError as any).status = 401;
       (authError as any).body = { reason: 'e2e_decrypt_failed' };
@@ -3062,6 +3084,8 @@ const makeRawRequest = async (
         }
       }
       assertRequestScope();
+      const pairingError = pairingRequiredRepairError();
+      if (pairingError) throw pairingError;
       const error = new Error('Could not establish encryption with this computer. Try again.');
       (error as any).status = 401;
       (error as any).body = { reason: 'no_encryption_key' };
