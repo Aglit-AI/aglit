@@ -19,24 +19,20 @@ export type DeviceChangeTopic =
   | 'storybook';
 
 type Scope = { deviceId: string; workspaceId?: string };
-export type DeviceChangesStreamMode = 'changes' | 'tasks';
 export type DeviceChangesTransport = {
-  open(mode: DeviceChangesStreamMode, scope: Scope | undefined, signal: AbortSignal, after?: string): Promise<Response>;
+  open(scope: Scope | undefined, signal: AbortSignal, after?: string): Promise<Response>;
   decode(event: unknown, response: Response): Promise<unknown>;
 };
 
-const streamPath = (mode: DeviceChangesStreamMode) =>
-  mode === 'changes' ? '/chats/active?changes=true' : '/chats/active?tasksOnly=true';
+const STREAM_PATH = '/chats/active?changes=true';
 
 const transport: DeviceChangesTransport = {
-  async open(mode, scope, signal, after) {
-    const cursorQuery = after && mode === 'changes' ? '&after=' + encodeURIComponent(after) : '';
-    const url = runtimeAPI
-      .getTaskChangesStreamUrl(scope)
-      .replace('tasksOnly=true', mode === 'changes' ? 'changes=true' : 'tasksOnly=true') + cursorQuery;
+  async open(scope, signal, after) {
+    const cursorQuery = after ? '&after=' + encodeURIComponent(after) : '';
+    const url = runtimeAPI.getTaskChangesStreamUrl(scope).replace('tasksOnly=true', 'changes=true') + cursorQuery;
     const parsed = new URL(url, window.location.origin);
     if (runtimeAPI.getContext() === 'desktop' && typeof window.electronAPI?.invoke === 'function') {
-      return runtimeAPI.fetchRaw('GET', streamPath(mode) + cursorQuery, undefined, {
+      return runtimeAPI.fetchRaw('GET', STREAM_PATH + cursorQuery, undefined, {
         headers: { Accept: 'text/event-stream' },
         signal,
       });
@@ -80,9 +76,6 @@ type Listener = () => void;
  * surface that renders device state. Notices never contain data: a listener re-reads
  * its surface through the normal authorized request. Each (re)connect starts with a
  * reconcile frame, so a dropped connection never leaves a surface stale.
- *
- * Devices from before the change stream only offer the task stream; they keep task
- * notices and get one reconcile per connection for other surfaces.
  */
 export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = transport) {
   type Entry = {
@@ -90,11 +83,7 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
     controller: AbortController;
     retry?: ReturnType<typeof setTimeout>;
     attempt: number;
-    mode: DeviceChangesStreamMode;
     cursor?: string;
-    supported?: Set<string>;
-    denied?: boolean;
-    availability: Set<() => void>;
   };
   const entries = new Map<string, Entry>();
   const size = (entry: Entry) => [...entry.listeners.values()].reduce((n, set) => n + set.size, 0);
@@ -106,32 +95,26 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
     identity: string,
     scope: Scope | undefined,
     topic: DeviceChangeTopic,
-    listener: Listener,
-    setFallback?: (needed: boolean) => void
+    listener: Listener
   ) {
     const key = JSON.stringify([identity, scope?.deviceId ?? null]);
     let entry = entries.get(key);
     const start = !entry;
     if (!entry) {
-      entry = { listeners: new Map(), availability: new Set(), controller: new AbortController(), attempt: 0, mode: 'changes' };
+      entry = { listeners: new Map(), controller: new AbortController(), attempt: 0 };
       entries.set(key, entry);
     }
     const own = entry;
     let set = own.listeners.get(topic);
     if (!set) own.listeners.set(topic, (set = new Set()));
     set.add(listener);
-    const updateAvailability = () => setFallback?.(!own.denied && !own.supported?.has(topic));
-    if (setFallback) {
-      own.availability.add(updateAvailability);
-      updateAvailability();
-    }
     const connect = async () => {
       const controller = own.controller;
       let watchdog: ReturnType<typeof setTimeout> | undefined;
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       let forbidden = false;
       try {
-        const response = await io.open(own.mode, scope, controller.signal, own.cursor);
+        const response = await io.open(scope, controller.signal, own.cursor);
         if (response.status === 401 || response.status === 403) forbidden = true;
         if (!response.ok || !response.body) throw new Error('Device change stream unavailable');
         reader = response.body.getReader();
@@ -163,33 +146,15 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
               type?: string;
               topics?: unknown;
               cursor?: unknown;
-              supportedTopics?: unknown;
             };
             if (controller.signal.aborted) return;
             const reconcile = first;
             first = false;
             if (event?.type === 'changed' && Array.isArray(event.topics)) {
               // A reconcile-only connection that keeps dropping must still back off.
-              if (reconcile) {
-                const topics = Array.isArray(event.supportedTopics) ? event.supportedTopics : event.topics;
-                own.supported = new Set(topics.filter((topic): topic is string => typeof topic === 'string'));
-                own.availability.forEach(update => update());
-              } else own.attempt = 0;
+              if (!reconcile) own.attempt = 0;
               notify(own, event.topics.filter((t): t is string => typeof t === 'string'));
               own.cursor = typeof event.cursor === 'string' && event.cursor.length <= 64 ? event.cursor : undefined;
-            } else if (event?.type === 'tasks_changed') {
-              if (!reconcile) own.attempt = 0;
-              notify(own, reconcile ? [...own.listeners.keys()] : ['tasks']);
-            } else if (event?.type === 'sessions') {
-              // This device predates the requested stream and ignored the query.
-              if (own.mode === 'changes') {
-                own.mode = 'tasks';
-                own.attempt = 0;
-                throw new Error('Device change stream unsupported; using task stream');
-              }
-              own.attempt = 5;
-              notify(own, [...own.listeners.keys()]);
-              throw new Error('Task streaming is unavailable on this device generation');
             }
           }
         }
@@ -197,9 +162,6 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
         if (!controller.signal.aborted && size(own) && !forbidden)
           console.warn('[DeviceChanges] Stream interrupted; reconnecting', error);
       } finally {
-        own.supported = undefined;
-        own.denied = forbidden;
-        own.availability.forEach(update => update());
         clearTimeout(watchdog);
         await reader?.cancel().catch(() => undefined);
         if (!forbidden && size(own) && entries.get(key) === own) {
@@ -217,7 +179,6 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
     return () => {
       if (released) return;
       released = true;
-      own.availability.delete(updateAvailability);
       own.listeners.get(topic)?.delete(listener);
       if (!own.listeners.get(topic)?.size) own.listeners.delete(topic);
       if (size(own)) return;

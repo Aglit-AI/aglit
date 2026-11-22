@@ -50,10 +50,8 @@ export function UpgradeToProButton() {
     refresh();
     const foreground = () => { if (document.visibilityState === 'visible') refresh(); };
     window.addEventListener('focus', foreground);
-    const timer = window.setInterval(foreground, 60000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
       window.removeEventListener('focus', foreground);
     };
   }, [billingEnabled, isAuthResolved, user?.id, settingsOpen]);

@@ -216,7 +216,6 @@ import { useChatTitleRename } from './useChatTitleRename';
 import { useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
-import { useLiveStreamReconcilePoll } from './useLiveStreamReconcilePoll';
 import { useLiveStreamUI } from './useLiveStreamUI';
 import {
   getCompactPublicCollapsedStreams,
@@ -2165,25 +2164,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   };
 
   useEffect(() => {
-    if (!isOpen || !isPublicLayout || windowed || typeof window === 'undefined') {
-      return;
-    }
-    // An SSE connection can remain open after losing its final events. Reconcile
-    // only the visible primary chat with durable history, without restarting the
-    // provider or reconnecting every docked chat. Hydration is already single-flight.
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') {
-        return;
-      }
-      const targetSessionId = sessionIdRef.current;
-      if (targetSessionId) {
-        hydrateSessionRequestRef.current(targetSessionId);
-      }
-    }, 30000);
-    return () => window.clearInterval(timer);
-  }, [isOpen, isPublicLayout, windowed]);
-
-  useEffect(() => {
     if (!normalizedRouteSessionId) {
       return;
     }
@@ -2366,17 +2346,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     };
 
+    // One snapshot read when the chat opens or its stream (re)connects; the streams
+    // carry every later live-stream change.
     maybeHydrate();
-    // SSE is the steady-state source of live-stream updates. Full snapshot hydration is
-    // only a recovery mechanism while that subscription is degraded or disconnected.
-    if (activeSessionsConnectionState === 'connected') {
-      return;
-    }
-    const interval = window.setInterval(maybeHydrate, 15_000);
-
-    return () => {
-      window.clearInterval(interval);
-    };
   }, [
     activeSessionsConnectionState,
     employeeId,
@@ -2523,18 +2495,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setSessionId,
     currentSession,
     getConversationHistoryHydrationSignature,
-  });
-  useLiveStreamReconcilePoll({
-    isOpen,
-    sessionId,
-    currentSession,
-    storeSessionKey,
-    storeSessionEnded,
-    storeSessionStopped,
-    employeeId,
-    resolvedEmployeeId: agent?.id,
-    sseConnectionState: activeSessionsConnectionState,
-    hydrateSessionLiveStreams,
   });
   useSessionEventProcessor({
     sessionId,

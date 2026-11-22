@@ -1,21 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo } from 'react';
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
-import { hasInvitationStream, invitationStreamEvent } from './useUserNotificationAttention';
-
-const subscribe = (notify: () => void) => {
-  window.addEventListener(invitationStreamEvent, notify);
-  return () => window.removeEventListener(invitationStreamEvent, notify);
-};
+import { invitationStreamEvent } from './useUserNotificationAttention';
 
 /** Account invitations remain available before a computer is connected. */
 export function useTeamInvitations() {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const client = useMemo(() => createDesktopPublicApiClient(), [account]);
   const cache = useQueryClient();
-  const connected = useSyncExternalStore(subscribe, () => hasInvitationStream(account), () => false);
   useEffect(() => {
     if (!account) return;
     const queryKey = ['team-invitations', account];
@@ -31,7 +25,6 @@ export function useTeamInvitations() {
     queryKey: ['team-invitations', account],
     enabled: Boolean(account),
     retry: false,
-    refetchInterval: connected ? false : 30_000,
     queryFn: async ({ signal }) => {
       const result = await client.invoke('/companies/me/team-invitations', {}, { signal });
       return result.invitations.filter(invitation => invitation.status === 'pending');
