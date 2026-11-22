@@ -1,5 +1,6 @@
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
+import { isMobileAppBackgrounded, subscribeMobileAppBackground } from '../../utils/mobileAppLifecycle';
 
 /** Coarse surfaces a device announces changes for (see device-change-bus.ts). */
 export type DeviceChangeTopic =
@@ -75,6 +76,11 @@ type Listener = () => void;
  * surface that renders device state. Notices never contain data: a listener re-reads
  * its surface through the normal authorized request. Each (re)connect starts with a
  * reconcile frame, so a dropped connection never leaves a surface stale.
+ *
+ * While the native mobile app is in the background every stream is closed and nothing
+ * retries: each one otherwise wakes the radio for a keep-alive every 30s per device.
+ * Foreground reconnects with the saved cursor, and the reconcile frame refreshes every
+ * surface (security and team changes included) before the user sees it.
  */
 export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = transport) {
   type Entry = {
@@ -83,8 +89,27 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
     retry?: ReturnType<typeof setTimeout>;
     attempt: number;
     cursor?: string;
+    /** Closed because the mobile app is in the background; reconnects on foreground. */
+    paused?: boolean;
+    connect?: () => Promise<void>;
   };
   const entries = new Map<string, Entry>();
+  subscribeMobileAppBackground(backgrounded => {
+    for (const entry of entries.values()) {
+      if (backgrounded) {
+        if (entry.paused) continue;
+        entry.paused = true;
+        clearTimeout(entry.retry);
+        entry.retry = undefined;
+        entry.controller.abort();
+      } else if (entry.paused) {
+        entry.paused = false;
+        entry.attempt = 0;
+        entry.controller = new AbortController();
+        void entry.connect?.();
+      }
+    }
+  });
   const size = (entry: Entry) => [...entry.listeners.values()].reduce((n, set) => n + set.size, 0);
   const notify = (entry: Entry, topics: readonly string[]) => {
     for (const topic of topics)
@@ -163,7 +188,10 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
       } finally {
         clearTimeout(watchdog);
         await reader?.cancel().catch(() => undefined);
-        if (!forbidden && size(own) && entries.get(key) === own) {
+        // Only the connection that still owns the entry retries; a pause or a
+        // foreground resume has already replaced or stopped it.
+        if (!forbidden && size(own) && entries.get(key) === own && !own.paused &&
+            own.controller === controller) {
           const delay = own.attempt === 0 ? 250 : Math.min(30_000, 1000 * 2 ** Math.min(own.attempt, 5));
           own.attempt++;
           own.retry = setTimeout(() => {
@@ -173,7 +201,11 @@ export function createDeviceChangeSubscriptions(io: DeviceChangesTransport = tra
         }
       }
     };
-    if (start) void connect();
+    if (start) {
+      own.connect = connect;
+      if (isMobileAppBackgrounded()) own.paused = true;
+      else void connect();
+    }
     let released = false;
     return () => {
       if (released) return;

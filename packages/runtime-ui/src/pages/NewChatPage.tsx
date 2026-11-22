@@ -1102,7 +1102,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const { visible: vmDisplayVisible, setVisible: setVmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
   const [deviceSelectorHost, setDeviceSelectorHost] = React.useState<HTMLDivElement | null>(null);
   React.useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('desktopFullscreen') === '1') setVmDisplayVisible?.(true);
+    // In-app navigation (a stream thumbnail elsewhere) changes the route without a remount.
+    const reveal = () => {
+      if (new URLSearchParams(window.location.search).get('desktopFullscreen') === '1') setVmDisplayVisible?.(true);
+    };
+    reveal();
+    window.addEventListener('popstate', reveal);
+    return () => window.removeEventListener('popstate', reveal);
   }, [setVmDisplayVisible]);
   // Keep the header anchored even while connection/loading replaces the composer.
   useMobileChatViewport();
