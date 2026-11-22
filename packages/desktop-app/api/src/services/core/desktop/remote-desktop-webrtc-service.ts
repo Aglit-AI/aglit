@@ -458,6 +458,14 @@ export class RemoteDesktopWebRtcService {
         if (session.remoteClientSessionId && !active.has(session.remoteClientSessionId)) this.deleteSession(session.sessionId);
       }
     });
+    // Account revocation (team removal) also ends streams opened through the Worker without a
+    // device client session; the viewer email is the only binding those sessions carry.
+    container.resolve(RemoteSessionService).onAccountRevoked(email => {
+      this.syncSessions();
+      for (const session of this.sessions.values()) {
+        if (session.viewerEmail?.trim().toLowerCase() === email) this.deleteSession(session.sessionId);
+      }
+    });
     if (this.explicitProcessStartedAt) {
       this.sessions.clear();
     }

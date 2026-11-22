@@ -3,6 +3,8 @@ import { devicePairingContext, startDevicePairingServer, type DevicePairingBindi
 import { signRemoteDeviceBootstrap } from './remote-device-identity';
 import * as path from 'node:path';
 import { RemoteRequestReplayGuard } from './remote-request-replay-guard';
+import { ClientKeyUseRecorder, recordClientKeyAudit } from './client-key-audit';
+import { closeRemoteResponses } from './live-remote-responses';
 import { verifyRemoteRequestProof, type RemoteRequestProofContext } from '@aglit-ai/crypto';
 import {
   EncryptionKeyAlgorithm,
@@ -225,6 +227,8 @@ export class RemoteSessionService {
   private activityPersistTimer: ReturnType<typeof setTimeout> | null = null;
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
   private revocationHandlers = new Set<(summary: RemoteSessionSummary) => void | Promise<void>>();
+  private accountRevocationHandlers = new Set<(email: string, cutoffMs: number) => void | Promise<void>>();
+  private readonly keyUses = new ClientKeyUseRecorder(() => this.storageManager?.userDataPath);
 
   // Durable atomic claims survive restart and are retained until signed expiry.
   private requestReplayGuard: RemoteRequestReplayGuard | null = null;
@@ -443,6 +447,9 @@ export class RemoteSessionService {
 
     this.applyIpMetadata(session, normalizedIp);
     this.sessions.set(session.sessionId, session);
+    recordClientKeyAudit(this.storageManager.userDataPath, { event: 'enrolled', email: normalizedEmail,
+      signingPublicKey: validatedSigningKey, sessionId, deviceLabel: session.deviceLabel ?? null,
+      ipAddress: session.ipAddress ?? null, userAgentSummary: session.userAgentSummary ?? null });
 
     // Device-based keys (primary, not tied to this sessionId).
     // Always set/overwrite for the deviceFingerprint with the freshly generated pair from this bootstrap.
@@ -718,6 +725,7 @@ export class RemoteSessionService {
     };
 
     matched.lastAccessedAt = nowIso;
+    this.keyUses.note(matched);
     this.applyIpMetadata(matched, context.ipAddress);
     matched.userAgent = this.sanitizeUserAgent(context.userAgent) ?? matched.userAgent ?? null;
     matched.userAgentSummary =
@@ -808,6 +816,7 @@ export class RemoteSessionService {
     };
 
     matched.lastAccessedAt = nowIso;
+    this.keyUses.note(matched);
     this.applyIpMetadata(matched, context.ipAddress);
     matched.userAgent = this.sanitizeUserAgent(context.userAgent) ?? matched.userAgent ?? null;
     matched.userAgentSummary =
@@ -896,6 +905,7 @@ export class RemoteSessionService {
     };
 
     matched.lastAccessedAt = nowIso;
+    this.keyUses.note(matched);
     this.applyIpMetadata(matched, context.ipAddress);
     matched.userAgent = this.sanitizeUserAgent(context.userAgent) ?? matched.userAgent ?? null;
     matched.userAgentSummary =
@@ -1337,9 +1347,10 @@ export class RemoteSessionService {
     return true;
   }
 
-  private async revokeMintedSession(sessionId: string): Promise<void> {
+  private async revokeMintedSession(sessionId: string, by = 'local'): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) return;
+    if (session.status !== 'revoked') this.auditRevoked(session, by);
     markRemoteClientLeaseRevoked(this.storageManager.userDataPath, sessionId);
     session.status = 'revoked';
     session.revokedAt = this.now();
@@ -1352,7 +1363,7 @@ export class RemoteSessionService {
 
   /** Revoke the device identity, including every token and pending pairing for it.
    * Tombstones outlive session expiry so carried enrollment cannot restore trust. */
-  async revokeClientKey(userEmail: string, signingPublicKey: string, revokedAt: number): Promise<void> {
+  async revokeClientKey(userEmail: string, signingPublicKey: string, revokedAt: number, by = 'local'): Promise<void> {
     await this.ensureInitialized();
     const email = this.normalizeEmail(userEmail);
     if (!email || !signingPublicKey || !Number.isSafeInteger(revokedAt) || revokedAt <= 0 || revokedAt > Date.now() + 30000)
@@ -1370,7 +1381,7 @@ export class RemoteSessionService {
           (!fresh && Date.parse(candidate.createdAt) > receivedAt)) continue;
       markRemoteClientLeaseRevoked(this.storageManager.userDataPath, candidate.sessionId);
       fingerprints.add(candidate.deviceFingerprint);
-      if (candidate.status !== 'revoked') modified = true;
+      if (candidate.status !== 'revoked') { modified = true; this.auditRevoked(candidate, by); }
       candidate.status = 'revoked';
       candidate.revokedAt = new Date(receivedAt).toISOString();
       this.clearNoncesForSession(candidate.sessionId);
@@ -1399,6 +1410,49 @@ export class RemoteSessionService {
       await this.persistState();
     }
     await this.finishRevocation();
+  }
+
+  private auditRevoked(session: StoredSession, by: string): void {
+    this.keyUses.forget(session.sessionId);
+    recordClientKeyAudit(this.storageManager.userDataPath, { event: 'revoked', email: session.userEmail,
+      signingPublicKey: session.signingPublicKey, sessionId: session.sessionId, by,
+      createdAt: session.createdAt, lastAccessedAt: session.lastAccessedAt ?? null,
+      deviceLabel: session.deviceLabel ?? null, ipAddress: session.ipAddress ?? null });
+  }
+
+  /** Fires when every key of an account is revoked (for example team removal). */
+  onAccountRevoked(handler: (email: string, cutoffMs: number) => void | Promise<void>): () => void {
+    this.accountRevocationHandlers.add(handler);
+    return () => { this.accountRevocationHandlers.delete(handler); };
+  }
+
+  /**
+   * Revoke every client key and session this account enrolled here at or before the cutoff,
+   * then end its open responses and live streams. Never used for this computer's owner.
+   */
+  async revokeAccount(userEmail: string, cutoffMs: number, by: string): Promise<number> {
+    await this.ensureInitialized();
+    const email = this.normalizeEmail(userEmail);
+    if (!email || !Number.isFinite(cutoffMs) || cutoffMs <= 0) throw new Error('Invalid account revocation');
+    const keys = new Set<string>();
+    const minted: string[] = [];
+    for (const session of this.sessions.values()) {
+      if (session.userEmail !== email || session.status === 'revoked' || Date.parse(session.createdAt) > cutoffMs) continue;
+      if (session.signingPublicKey) keys.add(session.signingPublicKey);
+      else minted.push(session.sessionId);
+    }
+    for (const key of keys) await this.revokeClientKey(email, key, await this.nextRevocationTimestamp(email, key), by);
+    for (const sessionId of minted) await this.revokeMintedSession(sessionId, by);
+    recordClientKeyAudit(this.storageManager.userDataPath, { event: 'account_revoked', email, by,
+      cutoff: new Date(cutoffMs).toISOString(), sessions: keys.size + minted.length });
+    // Worker-verified responses carry no device session, so they are ended by account.
+    closeRemoteResponses(email);
+    for (const handler of this.accountRevocationHandlers) {
+      try { await handler(email, cutoffMs); } catch (error) {
+        console.warn('[RemoteSessionService] Account revocation handler failed', (error as Error)?.message);
+      }
+    }
+    return keys.size + minted.length;
   }
 
   /**

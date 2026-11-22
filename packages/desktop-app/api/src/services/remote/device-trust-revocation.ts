@@ -6,7 +6,6 @@ import type { RemoteSessionService } from './remote-session-service';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { currentEnrollmentTeam } from './team-enrollment-trust';
 import { approvedEnrollmentTeam } from './team-enrollment-state';
-import { currentModelOwner } from '../provider/user-model-connections';
 import { teamEnrollmentBroadcastPath } from './team-enrollment-route';
 
 export type ClientKeyRevocation = {
@@ -37,13 +36,14 @@ export function parseClientKeyRevocation(value: unknown): ClientKeyRevocation {
     throw Error('Canonical revoked key required');
   return v;
 }
-/** Called only after sealed peer authentication, current team and nonce admission. */
-export async function receiveClientKeyRevocation(storage: FileStorageManager, sessions: RemoteSessionService, value: unknown) {
+/** Called only after sealed peer authentication, current team and nonce admission.
+ * A revocation can only deny, so a current team peer may revoke any account's key here:
+ * team members' sessions carry their own email, not this computer's owner. */
+export async function receiveClientKeyRevocation(storage: FileStorageManager, sessions: RemoteSessionService,
+  value: unknown, sourceDeviceId?: string) {
   const revocation = parseClientKeyRevocation(value);
-  const approved = await approvedEnrollmentTeam(storage);
-  const account = approved?.account ?? (await currentModelOwner(storage)).email;
-  if (account.trim().toLowerCase() !== revocation.account) throw Error('Revocation account mismatch');
-  await sessions.revokeClientKey(revocation.account, revocation.signingPublicKey, revocation.revokedAt);
+  await sessions.revokeClientKey(revocation.account, revocation.signingPublicKey, revocation.revokedAt,
+    sourceDeviceId ? `peer:${sourceDeviceId}` : 'peer');
 }
 async function deliver(storage: FileStorageManager, deviceId: string, pending: Pending,
   sessions: RemoteSessionService): Promise<number> {
@@ -143,6 +143,7 @@ export function startClientKeyRevocationRetries(storage: FileStorageManager,
     work = Promise.allSettled([
       retryClientKeyRevocations(storage, deviceId, sessions),
       import('./team-enrollment-broadcast').then(module => module.retryEnrollmentDelivery(storage, deviceId)),
+      import('./team-member-removal').then(module => module.reconcileRemovedTeamMembersWhenDue(storage, deviceId, sessions)),
     ])
       .then(async () => { const { retryTeamSecurity } = await import('./team-security'); await retryTeamSecurity(storage, await deviceId()); })
       .catch(() => { console.warn('[DeviceTrust] Pending revocation retry unavailable'); })

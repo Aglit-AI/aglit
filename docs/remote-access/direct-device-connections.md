@@ -1,6 +1,7 @@
 # Direct device connections and team-removal audit
 
-Status: design and audit only, November 22, 2026. No code has changed. Nothing here is deployed.
+Status: November 22, 2026. The direct path (section 2) is a design only. Fixes for audit gaps
+G1–G7 are in the code but not deployed or checked on Staging yet: see [3.5](#35-fixes-in-the-code).
 This builds on [device data channel](device-data-channel.md) (Phase 2 there) and
 [worker architecture](worker-architecture.md).
 
@@ -328,6 +329,36 @@ SDP goes through Worker signaling, and no identity signs the fingerprints.
 G3 is a small, isolated bug fix. Then G1 + G2 (one protocol: a signed removal notice plus a
 reconcile cursor), then G4, G6 and G5. G7 ships with the direct path's helper. All of these fit
 existing routes and storage. None needs a new Cloudflare resource.
+
+### 3.5 Fixes in the code
+
+Not deployed and not checked on Staging. The Worker and the desktop runtime ship separately.
+Until the Worker change is live, computers read `removed-members` once a minute and get 403.
+
+| Gap | Change | Code |
+| --- | --- | --- |
+| G3 | A team peer's revocation is accepted for any account's key. A revocation can only deny. The audit records `peer:<deviceId>` as its source. | `device-trust-revocation.ts`, `team-enrollment-broadcast-auth.ts` |
+| G1, G2 | The team policy records `revokedAt` on revoke, leave, decline and retire. It has a new read action, `removed_members`. The device-signed route `GET /remote-access/api/teams/:teamId/removed-members` returns `{removedMembers: [{email, revokedAt}]}`. Each team computer reads it on start-up and then every 2 minutes, from the existing 5-second security loop. After a failure it retries in 60 s. The computer then calls `RemoteSessionService.revokeAccount(email, revokedAt, 'team_removal:<teamId>')` for each removal it has not applied yet. That revokes every key and session the account enrolled there before the removal. The computer never revokes its own owner. Members removed before `revokedAt` existed are revoked once, as of the moment the computer reads the list. Each applied removal is stored in `security/team-member-removals`, so a re-invited member is not revoked again. An offline computer catches up on its first read. | `team-access-state.ts`, `enrolled-team.ts`, `employee-task-delegation-auth.ts`, `team-member-removal.ts`, `remote-session-service.ts` |
+| G4 | The remote-worker gate registers every Worker-verified response by account. `revokeAccount` ends that account's open responses. A new `onAccountRevoked` handler deletes desktop WebRTC sessions whose viewer email matches. The host then closes the peer after its usual bounded lookup retries. The existing `onClientRevoked` handlers (SSH, desktop streams) now fire on team removal too, because removal revokes the keys. | `live-remote-responses.ts`, `remote-worker-api-gate.ts`, `remote-desktop-webrtc-service.ts` |
+| G5 | The canonical remote-API gate already verifies the full Worker identity before the email assertion is used: method, path, body hash, email and nonce. So the email assertion cannot be moved to another request. The remaining hole was the in-memory nonce cache, which a restart or HMR reload clears. Signatures issued before the module loaded are now refused as expired. | `remote-worker-identity.ts` |
+| G6 | New append-only journal `<userData>/security/client-key-audit.jsonl`, at most 5 MB, plus one previous `.1` file. It records `enrolled`, `used` (one row per session per hour, with a count), `revoked` (with source, created and last-used times, device label and IP) and `account_revoked`. Keys appear only as SHA-256 fingerprints. | `client-key-audit.ts`, `remote-session-service.ts` |
+| G7 | A key-bound remote session must seal any desktop-stream signaling body that carries `sdp`, `candidate` or `candidates`. Plaintext gets 400. Sealed, the DTLS fingerprints are protected by the device-signed session key. The signed fingerprint tuple of §2.2 ships with the direct path. | `remote-desktop-webrtc-subrouter.ts` |
+
+Still open:
+- **G5:** check `isKeyRevoked` on requests the Worker asserts. Today a key revoked only on the
+  device can still make *plaintext* requests while its account is still authorized. Sealed
+  requests already fail.
+- **G4:** cut voice WebSockets on account revocation.
+- **G4:** push removals to computers instead of reading every 2 minutes.
+- **G6:** add a "Key history" view in settings.
+
+Check on Staging after deploying:
+- Remove a member. Their open chat stream and desktop stream should end within about
+  2 minutes, `client-key-audit.jsonl` should show `account_revoked`, and their next request
+  should need a new handshake.
+- Revoke a team member's key from the owner's settings. It should return success, not 503.
+- Open a desktop stream from the Console and from mobile, to confirm the G7 sealing
+  requirement did not reject a client that sends plaintext signaling.
 
 ### 3.4 To verify before implementing
 

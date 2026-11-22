@@ -172,8 +172,14 @@ function getWorkerIdentityTimeSkew(issuedAt: number, now = Date.now()) {
   };
 }
 
+// Seen nonces live in memory, so a signature issued before this module loaded (a restart or
+// HMR reload) could not be checked for replay. Refuse it as expired; only requests already in
+// transit across a restart are affected, and a new request carries a new signature.
+const NONCE_MEMORY_STARTED_AT = Date.now();
+
 function isWorkerIdentityExpired(issuedAt: number, now = Date.now()): boolean {
   return (
+    issuedAt < NONCE_MEMORY_STARTED_AT ||
     issuedAt < now - WORKER_IDENTITY_MAX_AGE_MS ||
     issuedAt > now + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS
   );
