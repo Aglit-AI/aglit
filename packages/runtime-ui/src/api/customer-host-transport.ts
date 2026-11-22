@@ -17,7 +17,7 @@ async function requestHost(bridge: HostBridge, request: NativeRequest, signal?: 
  } catch (error) {
   // Only the initial read can negotiate the v1 parameter name. The native
   // validator reports this mismatch before dispatching anything to the guest.
-  if (request.operationId !== 'getAgent' || !Object.hasOwn(request.pathParams, 'employeeId') ||
+  if (request.operationId !== 'getAgent' || !Object.prototype.hasOwnProperty.call(request.pathParams, 'employeeId') ||
       signal?.aborted || !String(error).endsWith('Exact operation parameters required')) throw error;
   const result = await bridge.request(legacyPathParams(request));
   if (result.status === 200) legacyEmployeeParam.add(bridge);
@@ -146,7 +146,7 @@ function bytes(value:string,maximum:number):Uint8Array {
 export async function customerHostResponse(method:string,path:string,body:unknown,options:{signal?:AbortSignal;stream?:boolean;protectedChatRead?:boolean}={}):Promise<Response>{
  const bridge=customerHostBridge();if(!isCustomerHostGuestView()||!bridge)throw Error('Original native mini computer unavailable');
  if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');const canonical=await normalizeFormBody(operation(method,path,typeof FormData!=='undefined'&&body instanceof FormData?undefined:body),body);
- const request=legacyEmployeeParam.has(bridge)&&Object.hasOwn(canonical.pathParams,'employeeId')?legacyPathParams(canonical):canonical;
+ const request=legacyEmployeeParam.has(bridge)&&Object.prototype.hasOwnProperty.call(canonical.pathParams,'employeeId')?legacyPathParams(canonical):canonical;
  if(options.protectedChatRead&&(method.toUpperCase()!=='GET'||request.operationId!=='getChat'||options.stream))throw Error('Protected native getChat required');
  if(!options.stream){const protectedRead=options.protectedChatRead&&customerHostChatReadAvailable();
   const result=await requestHost(bridge,protectedRead?{...request,chatRead:true}:request,options.signal);if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
