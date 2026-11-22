@@ -238,21 +238,7 @@ const MiniChat = memo(function MiniChat({
   const authEpoch = useRemoteScopeStore(state => state.cacheEpoch);
   const articleRef = useRef<HTMLElement | null>(null);
   const isDocumentVisible = useDocumentVisibility();
-  const [{ visible: isRuntimeInRange, prefetch: shouldPrefetch }, setCardRange] = useState({
-    visible: false,
-    prefetch: false,
-  });
-  const isDockScrolling = useSyncExternalStore(
-    dockViewport.subscribeScroll,
-    () => isRuntimeInRange && dockViewport.isScrolling(),
-    () => false
-  );
-  const [hasApproachedViewport, setHasApproachedViewport] = useState(false);
-  const isViewportRuntimeActive = isRuntimeInRange && (!isDockScrolling || hasApproachedViewport);
-  useLayoutEffect(() => {
-    if (minimized) setHasApproachedViewport(false);
-    else if (isDocumentVisible && (isRuntimeInRange || shouldPrefetch)) setHasApproachedViewport(true);
-  }, [minimized, isDocumentVisible, isRuntimeInRange, shouldPrefetch]);
+  const [isRuntimeInRange, setInViewport] = useState(false);
   const rosterEmployeeName = useRemoteBootstrapStore(state => state.remoteHeaderDevices.find(device =>
     device.deviceId === chat.deviceId && device.employeeId === chat.employeeId
   )?.deviceName?.trim() || null);
@@ -286,7 +272,7 @@ const MiniChat = memo(function MiniChat({
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
-    enabled: automaticTask || isViewportRuntimeActive,
+    enabled: automaticTask || isRuntimeInRange,
     taskId: linkedTaskId,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
@@ -313,11 +299,11 @@ const MiniChat = memo(function MiniChat({
   // Collapsed bars still need the lightweight unread receipt that makes fresh
   // replies black; their transcript runtime intentionally remains inactive.
   const viewedUpdate = useChatViewedUpdate(
-    chat, (minimized || isViewportRuntimeActive) && !hideAutomaticTask
+    chat, (minimized || isRuntimeInRange) && !hideAutomaticTask
   );
   const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const participantInventory = useAssignedStreamDevices({
-    enabled: isDocumentVisible && isViewportRuntimeActive && !minimized && !hideAutomaticTask,
+    enabled: isDocumentVisible && isRuntimeInRange && !minimized && !hideAutomaticTask,
     refreshIntervalMs: isSessionActive || hasPendingApproval || hasActiveVoice ? undefined : 45_000,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
@@ -376,9 +362,7 @@ const MiniChat = memo(function MiniChat({
     }
   }, [hasWarmHistory, hasPendingLaunch, hasAuthoritativeConversation, hydrationScopeKey]);
   const needsHistoryNow = isRuntimeInRange || hasPendingLaunch;
-  const canReadHistory = isDocumentVisible && (
-    hasPendingLaunch || !minimized && (needsHistoryNow || shouldPrefetch)
-  );
+  const canReadHistory = isDocumentVisible && !hideAutomaticTask && (hasPendingLaunch || !minimized);
   const historyAdmission = useRef<{ scope: string; readScope: string; allowed: boolean; foreground: boolean } | null>(null);
   const pendingHistoryRead = useRef<string | null>(null);
   const launchHistoryScopeRef = useRef<string | null>(null);
@@ -399,8 +383,8 @@ const MiniChat = memo(function MiniChat({
 
   useEffect(() => {
     if (!articleRef.current || hideAutomaticTask) return;
-    return dockViewport.observe(viewportRootRef.current, articleRef.current, !minimized, setCardRange);
-  }, [dockViewport, viewportRootRef, chat.sessionId, minimized, hideAutomaticTask]);
+    return dockViewport.observe(viewportRootRef.current, articleRef.current, setInViewport);
+  }, [dockViewport, viewportRootRef, chat.sessionId, hideAutomaticTask]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (activeSession?.hasPendingApproval === true) {
@@ -487,7 +471,8 @@ const MiniChat = memo(function MiniChat({
         readAttemptRef.current = hydrationAttempt;
         setHydrationError(null);
         const reconnect = reconnectAttemptRef.current;
-        const silentReconnect = reconnect?.scopeKey === chatReadScopeKey && reconnect.attempt === hydrationAttempt;
+        const silentReconnect = historyAdmission.current?.foreground === false ||
+          (reconnect?.scopeKey === chatReadScopeKey && reconnect.attempt === hydrationAttempt);
         // One protected read supplies both authorization and the latest history.
         // Warm history can remain visible while it runs; no second loader replaces it.
         return getRuntimeAPI().getChat(
@@ -714,10 +699,7 @@ const MiniChat = memo(function MiniChat({
   // Horizontal movement should only clip an open transcript. Changing Activity
   // mode tears down its effects and hides its DOM until React commits again.
   const shouldActivateRuntimeSurface = isDocumentVisible || hasActiveVoice || hasPendingLaunch;
-  const shouldMountRuntimeSurface = !minimized && (
-    hasApproachedViewport || isRuntimeInRange || shouldPrefetch || hasActiveVoice || hasPendingLaunch
-  );
-  const desktopPreviewParticipants = !shouldMountRuntimeSurface
+  const desktopPreviewParticipants = minimized
     ? []
     : participantInventory.participants.length > 0
       ? participantInventory.participants
@@ -778,7 +760,7 @@ const MiniChat = memo(function MiniChat({
       tabIndex={-1}
       data-chat-session-id={chat.sessionId}
       data-chat-identity={miniChatIdentityKey(chat)}
-      data-chat-runtime-mounted={shouldMountRuntimeSurface ? 'true' : 'false'}
+      data-chat-runtime-mounted={!minimized && hasRenderableConversation ? 'true' : 'false'}
       style={{ viewTransitionName: chatPresentationTransitionName(miniChatIdentityKey(chat)) }}
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
         minimized
@@ -790,7 +772,7 @@ const MiniChat = memo(function MiniChat({
       <CompactChatHeader
         chat={renderedChat}
         density="mini"
-        loadTaskMetadata={isViewportRuntimeActive}
+        loadTaskMetadata={isRuntimeInRange}
         attention={attention}
         active={
           isSessionActive ||
@@ -815,7 +797,7 @@ const MiniChat = memo(function MiniChat({
             Couldn't refresh this chat. Retry
           </button>
         ) : null}
-        {shouldMountRuntimeSurface && hasRenderableConversation ? (
+        {!minimized && hasRenderableConversation ? (
           <Activity key={hydrationScopeKey} mode={shouldActivateRuntimeSurface ? 'visible' : 'hidden'}>
             <div className="min-h-0 flex-1">
               <ChatDialog
@@ -855,7 +837,7 @@ const MiniChat = memo(function MiniChat({
             </div>
           </Activity>
         ) : null}
-        {shouldMountRuntimeSurface && !hasRenderableConversation ? (
+        {!minimized && !hasRenderableConversation ? (
           <div
             className={`flex min-h-0 flex-1 flex-col overflow-hidden text-sm text-neutral-600 ${
               hydrationError === chatReadScopeKey
@@ -937,10 +919,9 @@ export function WebChatDock({
       const motion = scrollMotion.current;
       if (motion.timer !== null) window.clearTimeout(motion.timer);
       motion.timer = null;
-      dockViewport.setScrolling(false);
       flushScrollPosition();
     };
-  }, [dockViewport, flushScrollPosition]);
+  }, [flushScrollPosition]);
   useEffect(() => {
     if (isDocumentVisible) dockViewport.refresh();
   }, [isDocumentVisible, dockViewport]);
@@ -1031,7 +1012,6 @@ export function WebChatDock({
       motion.timer = null;
       motion.pendingLeft = null;
       motion.lastLeft = scrollContainer.scrollLeft;
-      dockViewport.setScrolling(false);
       persistDockScrollLeft(scrollContainer.scrollLeft, accountScopeKey);
       if (chatRevealRequest.highlight && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
         const highlightId = 'mini-chat-reveal-highlight';
@@ -1073,7 +1053,6 @@ export function WebChatDock({
     reservePendingPositions,
     chatRevealRequest,
     acknowledgeChatReveal,
-    dockViewport,
   ]);
 
   if (
@@ -1113,12 +1092,10 @@ export function WebChatDock({
         motion.lastLeft = left;
         // Do not overwrite a saved position with a clamp during initial restoration.
         if (!reservePendingPositions || hasUserScrollIntentRef.current) motion.pendingLeft = left;
-        if (motion.timer === null) dockViewport.setScrolling(true);
-        else window.clearTimeout(motion.timer);
+        if (motion.timer !== null) window.clearTimeout(motion.timer);
         motion.timer = window.setTimeout(() => {
           motion.timer = null;
           flushScrollPosition();
-          dockViewport.setScrolling(false);
         }, DOCK_SCROLL_SETTLE_MS);
       }}
     >
