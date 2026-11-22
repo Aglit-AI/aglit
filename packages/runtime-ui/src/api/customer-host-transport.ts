@@ -11,6 +11,27 @@ function legacyPathParams(request: NativeRequest): NativeRequest {
  return {...request, pathParams: {...params, agentId: employeeId}};
 }
 
+// The Store v1 WebRTC routes name their employee query and body fields agentId.
+function legacyHostRequest(request: NativeRequest): NativeRequest {
+ const result = Object.prototype.hasOwnProperty.call(request.pathParams, 'employeeId') ? legacyPathParams(request) : request;
+ if (!configuredLocalAgent || !legacyRtcEmployeeQuery.has(result.operationId)) return result;
+ const {employeeId, ...query} = result.query;
+ const body = result.body;
+ let nativeBody = body;
+ if (legacyRtcEmployeeBody.has(result.operationId) && body && typeof body === 'object' && !Array.isArray(body)) {
+  const {employeeId: selected, ...fields} = body as Record<string, unknown>;
+  if (selected === configuredLocalAgent && !Object.prototype.hasOwnProperty.call(fields, 'agentId')) nativeBody = {...fields, agentId: selected};
+ }
+ return {...result, query: employeeId === configuredLocalAgent && !Object.prototype.hasOwnProperty.call(query, 'agentId')
+  ? {...query, agentId: employeeId} : result.query, ...(nativeBody === undefined ? {} : {body: nativeBody})};
+}
+
+const legacyRtcEmployeeBody = new Set(['connectRemoteDesktopWebRtcHost', 'createRemoteDesktopWebRtcSession',
+ 'setRemoteDesktopWebRtcOffer', 'setRemoteDesktopWebRtcAnswer', 'addRemoteDesktopWebRtcIceCandidate']);
+const legacyRtcEmployeeQuery = new Set([...legacyRtcEmployeeBody, 'listRemoteDesktopWebRtcSessions',
+ 'getRegisteredDeviceWebRtcVideo', 'getRegisteredDeviceWebRtcFrame', 'getRemoteDesktopWebRtcClipboard',
+ 'getRemoteDesktopWebRtcEvents', 'getRemoteDesktopWebRtcSession', 'deleteRemoteDesktopWebRtcSession']);
+
 async function requestHost(bridge: HostBridge, request: NativeRequest, signal?: AbortSignal): Promise<NativeResponse> {
  try {
   return await bridge.request(request);
@@ -146,7 +167,7 @@ function bytes(value:string,maximum:number):Uint8Array {
 export async function customerHostResponse(method:string,path:string,body:unknown,options:{signal?:AbortSignal;stream?:boolean;protectedChatRead?:boolean}={}):Promise<Response>{
  const bridge=customerHostBridge();if(!isCustomerHostGuestView()||!bridge)throw Error('Original native mini computer unavailable');
  if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');const canonical=await normalizeFormBody(operation(method,path,typeof FormData!=='undefined'&&body instanceof FormData?undefined:body),body);
- const request=legacyEmployeeParam.has(bridge)&&Object.prototype.hasOwnProperty.call(canonical.pathParams,'employeeId')?legacyPathParams(canonical):canonical;
+ const request=legacyEmployeeParam.has(bridge)?legacyHostRequest(canonical):canonical;
  if(options.protectedChatRead&&(method.toUpperCase()!=='GET'||request.operationId!=='getChat'||options.stream))throw Error('Protected native getChat required');
  if(!options.stream){const protectedRead=options.protectedChatRead&&customerHostChatReadAvailable();
   const result=await requestHost(bridge,protectedRead?{...request,chatRead:true}:request,options.signal);if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
