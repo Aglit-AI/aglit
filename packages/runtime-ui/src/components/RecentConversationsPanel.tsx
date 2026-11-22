@@ -1514,17 +1514,47 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           Boolean(conversationAttentionLabel(summary, activeSessionsMap[summary.id])))
       : [];
 
+    const historyKey = (sessionId: string, employeeId: string, deviceId: unknown) =>
+      JSON.stringify([deviceId ?? null, employeeId, sessionId]);
+    const historyByKey = new Map(sourceSummaries.map(summary => [
+      historyKey(summary.id, summary.employeeId, summary.sessionContext?.deviceId), summary,
+    ] as const));
+    const selectedHistoryBySource = new Map<string, P1ChatConversationSummary>();
     for (const summary of sourceSummaries) {
-      const sourceSessionId = summary.sessionContext?.nativeSelected === true && typeof summary.sessionContext?.nativeSourceSessionId === 'string'
-        ? summary.sessionContext.nativeSourceSessionId : summary.id;
+      const context = summary.sessionContext;
+      if (context?.nativeHistory === true && context.nativeSelected === true &&
+          typeof context.nativeSourceSessionId === 'string' && context.nativeSourceSessionId !== summary.id) {
+        selectedHistoryBySource.set(
+          historyKey(context.nativeSourceSessionId, summary.employeeId, context.deviceId), summary
+        );
+      }
+    }
+
+    for (const summary of sourceSummaries) {
+      const deviceId = summary.sessionContext?.deviceId;
+      if (summary.sessionContext?.nativeHistory !== true &&
+          selectedHistoryBySource.has(historyKey(summary.id, summary.employeeId, deviceId))) continue;
+      const nativeSourceSessionId = summary.sessionContext?.nativeSourceSessionId;
+      const sourceSessionId = summary.sessionContext?.nativeSelected === true && typeof nativeSourceSessionId === 'string'
+        ? nativeSourceSessionId : summary.id;
+      const sourceKey = historyKey(sourceSessionId, summary.employeeId, deviceId);
+      const sourceSummary = selectedHistoryBySource.get(sourceKey) === summary
+        ? historyByKey.get(sourceKey) : undefined;
       const cached = conversations[sourceSessionId] ?? conversations[summary.id];
       const liveConversation = cached?.employeeId === summary.employeeId &&
-        cached.sessionContext?.deviceId === summary.sessionContext?.deviceId ? cached : undefined;
-      const activeEntry = activeSessionsMap[sourceSessionId] ?? activeSessionsMap[summary.id];
+        cached.sessionContext?.deviceId === deviceId ? cached : undefined;
+      const lifecycleSessionId = activeSessionsMap[sourceSessionId] || endedSessionsMap[sourceSessionId]
+        ? sourceSessionId : summary.id;
+      const activeEntry = activeSessionsMap[lifecycleSessionId];
       const taskPresentation = taskPresentationBySessionId[summary.id];
       const taskTitle = taskPresentation?.title?.trim() || '';
       const normalizedSummary: P1ChatConversationSummary = {
         ...summary,
+        ...(sourceSummary && conversationAttentionLabel(sourceSummary) ? {
+          pausedAction: sourceSummary.pausedAction,
+          hasPendingApproval: sourceSummary.hasPendingApproval ?? sourceSummary.sessionContext?.hasPendingApproval === true,
+          awaitingUserMessage: sourceSummary.awaitingUserMessage ?? sourceSummary.sessionContext?.awaitingUserMessage === true,
+        } : {}),
         ...(liveConversation ? {
           pausedAction: liveConversation.pausedAction,
           hasPendingApproval: liveConversation.sessionContext?.hasPendingApproval === true,
@@ -1537,8 +1567,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         summary: normalizedSummary,
         activeEntry,
         isActive:
-          activeSessionsMap[summary.id] || endedSessionsMap[summary.id]
-            ? getStoreActivityState(summary.id).isRunActive
+          activeSessionsMap[lifecycleSessionId] || endedSessionsMap[lifecycleSessionId]
+            ? getStoreActivityState(lifecycleSessionId).isRunActive
             : isActiveFromSummary,
         isSynthetic: false,
         source: 'history',
@@ -1554,10 +1584,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     if (includeActiveSessions) {
       visibleStreamingSessionEntries.forEach(([sessionId, activeEntry]) => {
+        const activeDeviceId = activeEntry.deviceId?.trim() || conversations[sessionId]?.sessionContext?.deviceId;
+        if (activeEntry.employeeId && selectedHistoryBySource.has(historyKey(sessionId, activeEntry.employeeId, activeDeviceId))) return;
         if (includeRecentHistory && isRemoteWorkspaceContext &&
-            (sourceSummaries.some(summary => summary.sessionContext?.nativeSourceSessionId === sessionId) ||
-             conversations[sessionId]?.sessionContext?.nativeHistory !== true && !entries.has(sessionId) &&
-             !activeEntry.awaitingUserMessage && !activeEntry.hasPendingApproval)) return;
+            conversations[sessionId]?.sessionContext?.nativeHistory !== true && !entries.has(sessionId) &&
+            !activeEntry.awaitingUserMessage && !activeEntry.hasPendingApproval) return;
         const existing = entries.get(sessionId);
         const persistedContext = existing?.summary.sessionContext ?? conversations[sessionId]?.sessionContext;
         const ownerDeviceId = activeEntry.deviceId?.trim() ||
