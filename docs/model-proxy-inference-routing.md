@@ -85,6 +85,13 @@ native broker; a public Console bearer is owner authentication, not a provider
 inference credential. Old sessions carrying `public-model-proxy` no longer select a transport. An
 explicit `useModelProxy` setting controls new dispatch; provider identity never selects proxying or an automatic fallback. Chats using system-default provider/model settings also inherit the system proxy preference and endpoint selection; an explicit session preference still takes precedence. Agent-selected settings retain their own connection configuration.
 
+The Desktop model connection broker translates Codex Responses compaction v2
+into a tool-free summary request on the same connection and model. It returns
+one compaction item and restores that summary as conversation context on later
+requests, including after a restart. Failed summaries do not replace history.
+This keeps the existing Codex thread and its provider ID; direct native Codex
+traffic that bypasses the broker still uses native compaction.
+
 Voice negotiation uses the authenticated existing chat’s runtime offer/stop routes,
 so the native conversation retains its selected model connection and account pool.
 New-chat Speak uses the runtime’s transcription-only channel before a chat exists;

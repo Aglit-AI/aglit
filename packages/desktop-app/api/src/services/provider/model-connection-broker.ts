@@ -9,6 +9,7 @@ import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
+import { codexCompactionResponse, codexCompactionSummaryRequest, isCodexRemoteCompaction, restoreCodexCompactionInput } from './codex-compaction-compat';
 
 const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
@@ -119,10 +120,15 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         res.end(JSON.stringify({ error: 'Invalid model response request' }));
         return;
       }
-      result=await service.dispatch({...body,...(connectionId ? {connection_id:connectionId} : {})},caller.signal);
-      res.writeHead(result.response.status,{'content-type':result.response.headers.get('content-type')??'application/json'});
-      if(!result.response.body)throw Error('Model response missing');
-      for await(const bytes of result.response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{
+      const compact = isCodexRemoteCompaction(req.headers['x-codex-turn-metadata']);
+      const input = restoreCodexCompactionInput(body.input);
+      const request = compact ? codexCompactionSummaryRequest(body.model, input, connectionId ?? body.connection_id)
+        : {...body,input,...(connectionId ? {connection_id:connectionId} : {})};
+      result=await service.dispatch(request,caller.signal);
+      const response = compact ? await codexCompactionResponse(result.response) : result.response;
+      res.writeHead(response.status,{'content-type':response.headers.get('content-type')??'application/json'});
+      if(!response.body)throw Error('Model response missing');
+      for await(const bytes of response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{
         const done=()=>{res.off('drain',drain);res.off('close',close)},drain=()=>{done();resolve()},close=()=>{done();reject(Error('Closed'))};res.once('drain',drain);res.once('close',close);
       })}res.end();
     } catch (error) {
