@@ -6831,6 +6831,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .join(' ')
     .trim();
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
+  const projectFolderName = currentSession && normalizeSessionId(currentSession.id) === effectiveSessionId
+    ? currentSession.sessionContext?.projectFolderName
+    : undefined;
   const chatModelSettings = currentSession?.sessionContext?.providerSettings;
   const chatModelDefaults = resolvedApiAgent?.providerSettings ?? agent?.providerSettings;
   const hasChatModelSelection = Boolean(chatModelSettings?.chatEndpointId || (
@@ -7288,6 +7291,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
+        {projectFolderName !== undefined && (
+          <p className={`mb-1 truncate px-1 text-xs ${isPublicLayout ? 'text-neutral-600' : 'text-slate-300'}`} title={projectFolderName ?? undefined}>
+            Project: {projectFolderName ?? 'None'}
+          </p>
+        )}
         {!nativeHistoryReadOnly && linkedTaskId && persistedTaskMetadata?.status === 'ready_for_review' && (
           <div className="mb-2 flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-3 py-2 text-emerald-950">
             <span className="text-sm font-semibold">Ready for review</span>

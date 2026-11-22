@@ -70,7 +70,7 @@ import {
 } from '../services/chat/chat-stop-request-policy';
 import { persistSessionTerminalState } from '../runtime/desktop-conversation-lifecycle';
 import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context';
-import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
+import { readSessionConfig, updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
@@ -1528,6 +1528,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           conversation.sessionContext = {
             ...conversation.sessionContext,
             taskReassignmentHistory: history,
+          };
+        }
+      }
+      if (ownsDelivery && sessionPath) {
+        const config = readSessionConfig(sessionPath);
+        if (config) {
+          const directory = config.workingDirectorySource === 'user' || config.syncedProject || config.reassignedProject
+            ? toTrimmedString(config.workingDirectory) ?? toTrimmedString(config.project)
+            : undefined;
+          conversation = {
+            ...conversation,
+            sessionContext: {
+              ...conversation.sessionContext,
+              projectFolderName: directory ? path.basename(directory) || null : null,
+            },
           };
         }
       }

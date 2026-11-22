@@ -2132,13 +2132,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const projectDeviceId = isCodePage ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedEmployee.id]);
   const projectScopeKey = isCodePage ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isCodePage});
-  const [projectAvailability, setProjectAvailability] = React.useState({ scope: '', available: false });
-  const reportProjectAvailability = React.useCallback((available: boolean) => {
-    setProjectAvailability({ scope: projectScopeKey, available });
-  }, [projectScopeKey]);
-  const selectedProjectDirectory = projectAvailability.scope === projectScopeKey && projectAvailability.available
-    ? projectDirectoryPreference : null;
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isCodePage});
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const createdSessionDirectoriesRef = React.useRef<Record<string, string | null>>({});
   const draftProjectDirectoryRef = React.useRef<string | null>(null);
@@ -4111,7 +4105,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }
   const draftModelSelection = draftModel.scope === draftModelScope ? draftModel.selection : undefined;
   const startLocalCommitChat = async (path: string) => {
-    if (!isCodePage || !projectEmployeeId || path !== projectDirectoryPreference ||
+    if (!isCodePage || !projectEmployeeId || path !== selectedProjectDirectory ||
       (isRemoteScopedRoute && (!remoteScopeAuthReady || !projectDeviceId || projectDeviceId !== remoteScopeDeviceId))) {
       throw new Error('The project checkout is no longer available on this computer. Reopen Local review and try again.');
     }
@@ -4267,6 +4261,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               agentName: agentDisplayName,
             }
           );
+          clearDraftProject();
           openLaunchedTextChat(resolvedSessionId, launchEmployeeId, trimmedDraft);
           hideSubmission();
           await dispatch;
@@ -4314,6 +4309,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       endSubmission,
       retainSubmissionHandoff,
       clearSubmissionHandoff,
+      clearDraftProject,
       selectedEmployee.id,
       effectiveRemoteDeviceId,
       shouldOpenNewChatAsMiniChat,
@@ -4380,6 +4376,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             rememberMobileVoiceLaunch(mobileLaunch, voiceSessionId, currentVoiceSettings ?? undefined, agentDisplayName);
           }
           markOptimisticRemoteSessionActive(voiceSessionId, voiceEmployeeId, agentDisplayName);
+          clearDraftProject();
           openChatViewForSession(voiceSessionId, { mode: 'voice', employeeId: voiceEmployeeId });
           const voiceModeResult = await runtimeAPI.updateVoiceMode(
             voiceEmployeeId,
@@ -4409,6 +4406,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentDisplayName,
 
       createSession,
+      clearDraftProject,
       composerVoiceAvailable,
       currentVoiceSettings,
       getCreatedSessionEmployeeId,
@@ -5056,7 +5054,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               employeeId={projectEmployeeId}
               deviceId={projectDeviceId ?? undefined}
               teamId={selectedEmployee.teamId || undefined}
-              path={projectDirectoryPreference}
+              path={selectedProjectDirectory}
               projectLabel={projectDirectoryLabel}
               projects={registeredProjects}
               preferenceError={projectPreferenceError}
@@ -5264,11 +5262,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       deviceId={effectiveRemoteDeviceId ?? undefined}
                       teamId={selectedEmployee.teamId || undefined}
                       teamName={selectedEmployee.label}
-                      value={projectDirectoryPreference}
+                      value={selectedProjectDirectory}
                       projectLabel={projectDirectoryLabel}
                       projects={registeredProjects}
                       preferenceError={projectPreferenceError}
-                      onAvailabilityChange={reportProjectAvailability}
                       disabled={launchingText || launchingVoice || initializingSession}
                       onSelect={selectProjectDirectory}
                       onOpenChange={setProjectPickerOpen}

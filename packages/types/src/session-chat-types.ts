@@ -280,6 +280,8 @@ export type TaskReassignmentActivity = {
 };
 
 export interface SessionContext {
+  /** Folder name for the saved project binding, or null when no project was selected. */
+  projectFolderName?: string | null;
   /** The initial messages and latest tool preview were read together. */
   compactHistory?: boolean;
   /** Authenticated routing hint; the destination must be independently authorized. */
