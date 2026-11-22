@@ -1871,7 +1871,8 @@ function MarketingHomePage() {
     [closeLoginDialog, handleDemoEmailVerify]
   );
 
-  const useDevHero = import.meta.env.DEV && window.location.hostname === 'dev.aglit.ai';
+  const showProductTour = window.location.hostname === 'staging.aglit.ai' ||
+    (import.meta.env.DEV && window.location.hostname === 'dev.aglit.ai');
 
 
   return (
@@ -1919,11 +1920,11 @@ function MarketingHomePage() {
             <HomeHeroNavigation consoleHref={getAppEntryUrl()} onConsoleClick={() => { void handleConsoleClick(); }} />
             <HomeHeroTerrain />
           </div>
-          {useDevHero && <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />}
+          {showProductTour && <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />}
         </section>
 
-        {useDevHero && <Suspense fallback={null}><HomeProductTour /></Suspense>}
-        {!useDevHero && (
+        {showProductTour && <Suspense fallback={null}><HomeProductTour /></Suspense>}
+        {!showProductTour && (
           <section
             id="product-showcase"
             className="home-capabilities w-full max-w-[1600px]"
@@ -1962,7 +1963,7 @@ function MarketingHomePage() {
           </section>
         )}
 
-        {!useDevHero && (
+        {!showProductTour && (
           <section
             className="home-manifesto w-full max-w-[1600px]"
             data-analytics-section="trust_features"
@@ -1989,7 +1990,7 @@ function MarketingHomePage() {
           </section>
         )}
 
-        {!useDevHero && (
+        {!showProductTour && (
           <section
             className="home-proof-register w-full max-w-[1600px]"
             data-analytics-section="security_resources"
@@ -2027,7 +2028,7 @@ function MarketingHomePage() {
           </section>
         )}
 
-        {!useDevHero && (
+        {!showProductTour && (
           <section className="home-workforce w-full max-w-[1600px]">
             <div className="home-section-index">
               WORKFORCE ORCHESTRATION <span>005</span>
@@ -2063,7 +2064,7 @@ function MarketingHomePage() {
           </section>
         )}
 
-        {!useDevHero && (
+        {!showProductTour && (
           <section className="home-system-map w-full max-w-[1600px]">
             <div className="home-system-map-copy">
               <div className="home-section-index">
@@ -2092,9 +2093,9 @@ function MarketingHomePage() {
             </div>
           </section>
         )}
-        {!useDevHero && <HomeOperationsSections />}
+        {!showProductTour && <HomeOperationsSections />}
 
-        {useDevHero && (
+        {showProductTour && (
           <section id="try-aglit" aria-labelledby="try-aglit-title" className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
             <h2 id="try-aglit-title" className="home-try-title">Put your first virtual employee to work.</h2>
             <p className="mb-7 mt-3 max-w-xl text-neutral-600">Choose where your employee works and what it can access.</p>
