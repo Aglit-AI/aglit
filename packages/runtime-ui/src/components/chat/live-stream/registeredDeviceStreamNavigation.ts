@@ -2,6 +2,7 @@ import { buildEmployeeChatPath, type LiveStream } from '@aglit-ai/types';
 
 import { getPublicAppOrigin } from '../../../config/service-endpoints';
 import { openExternalUrl } from '../../../utils/externalLinks';
+import { navigateWithinApp } from '../../../utils/appNavigation';
 
 /** Reveal the chat's existing device stage, or reuse the owning device's viewer. */
 export function openLiveStreamDesktop(
@@ -41,6 +42,9 @@ export function openRegisteredDeviceStream(
   const url = new URL(buildEmployeeChatPath(employeeId), getPublicAppOrigin());
   url.searchParams.set('deviceId', deviceId);
   url.searchParams.set('desktopFullscreen', '1');
+  // Same-origin pages open the device's stream on the new-chat page in place; a full
+  // reload drops every open chat, stream and the device channel.
+  if (url.origin === window.location.origin && navigateWithinApp(`${url.pathname}${url.search}`)) return true;
   if (!openExternalUrl(url.href)) {
     window.location.assign(`${url.pathname}${url.search}`);
   }
