@@ -77,6 +77,21 @@ const formatPendingUserMessage = (pendingMessages: string[]): string | null => {
 export class ToolsProviderService extends ToolRegistry {
   private dependencyInjectionComplete = false;
 
+  private readonly autonomyHintProgress = new Map<string, number>();
+
+  private shouldAttachAutonomyHint(employeeId: string, sessionId: string): boolean {
+    const key = JSON.stringify([employeeId, sessionId]);
+    const count = (this.autonomyHintProgress.get(key) ?? 0) + 1;
+    this.autonomyHintProgress.delete(key);
+    if (count === 3) return true;
+    this.autonomyHintProgress.set(key, count);
+    if (this.autonomyHintProgress.size > 1024) {
+      const oldest = this.autonomyHintProgress.keys().next();
+      if (!oldest.done) this.autonomyHintProgress.delete(oldest.value);
+    }
+    return false;
+  }
+
   constructor(
     @inject(FirstPartyToolsProviderService)
     private readonly firstPartyProvider: FirstPartyToolsProviderService,
@@ -558,6 +573,7 @@ export class ToolsProviderService extends ToolRegistry {
           toolId,
           action,
           hints,
+          includeAutonomyHint: this.shouldAttachAutonomyHint(enrichedContext.employeeId, enrichedContext.sessionId),
           hasUnresolvedTodos:
             this.sessionTodoService?.hasUnresolvedTodosSync(
               enrichedContext.employeeId,

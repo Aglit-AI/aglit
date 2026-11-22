@@ -3240,6 +3240,23 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     );
   }, [filteredTaskSummaries, tasksView]);
   const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError } = tasksQuery;
+  const taskListScrollRef = React.useRef<HTMLDivElement>(null);
+  const taskListEndRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const root = taskListScrollRef.current;
+    const end = taskListEndRef.current;
+    if (!active || currentView !== 'tasks' || tasksView !== 'list' || !root || !end ||
+        !hasNextPage || isFetching || isFetchingNextPage || nextPageError ||
+        typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void fetchNextPage();
+    }, { root, rootMargin: '0px 0px 160px 0px' });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [active, currentView, tasksView, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError]);
   const [taskLookAheadCount, setTaskLookAheadCount] = React.useState(0);
   const shouldLookAheadForTasks =
     statusFilteredTaskSummaries.length === 0 &&
@@ -3596,7 +3613,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 />
               </div>
             ) : tasksView === 'list' ? (
-              <div className="h-full overflow-y-auto" aria-label="Task list">
+              <div ref={taskListScrollRef} className="h-full overflow-y-auto" aria-label="Task list">
                 <TaskListPanel
                   focusedTaskId={focusedTaskId}
                   onTaskClick={handleTaskClick}
@@ -3612,6 +3629,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   compactRows
                   loading={tasksLoading}
                 />
+                {hasNextPage ? (
+                  <div ref={taskListEndRef} className={isMobileNativeRuntimeView() ? 'h-px' : 'h-px sm:hidden'} aria-hidden="true" />
+                ) : null}
               </div>
             ) : (
               <TaskTimelinePanel
@@ -3634,7 +3654,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               <button type="button" disabled={tasksQuery.isFetching || tasksQuery.isFetchingNextPage}
                 onClick={() => void tasksQuery.fetchNextPage()}
                 className="rounded-lg border border-neutral-200 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-50">
-                {tasksQuery.isFetchingNextPage ? 'Loading tasks…' : 'Load more tasks'}
+                {tasksQuery.isFetchingNextPage ? 'Loading tasks…' : nextPageError ? 'Retry loading tasks' : 'Load more tasks'}
               </button>
             </div>
           ) : null}

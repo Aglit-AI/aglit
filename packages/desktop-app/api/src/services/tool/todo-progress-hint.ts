@@ -29,7 +29,7 @@ export const appendTodoProgressHint = (
 
 export const attachTodoProgressHints = (
   result: CallToolResult,
-  options: { toolId: string; action?: string; hasUnresolvedTodos: boolean; hints?: AgentHint[] },
+  options: { toolId: string; action?: string; hasUnresolvedTodos: boolean; hints?: AgentHint[]; includeAutonomyHint?: boolean },
   todoRandomValue = Math.random(),
   proofRandomValue = Math.random()
 ): CallToolResult => {
@@ -37,6 +37,7 @@ export const attachTodoProgressHints = (
   const selected = resolveAgentHints(options.hints).filter((hint, index) => {
     if (!hint.enabled || hint.trigger === 'message_send' ||
       !matchesAgentHintCondition(hint, options.hasUnresolvedTodos)) return false;
+    if (hint.id === 'autonomous-computer-control') return options.includeAutonomyHint === true;
     if (hint.id === 'live-stream-thumbnail') {
       const hasFocusableThumbnail = result.structuredContent?.focusSupported === true &&
         typeof result.structuredContent.imageAssetUri === 'string';

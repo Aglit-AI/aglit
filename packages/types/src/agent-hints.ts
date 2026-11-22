@@ -45,6 +45,10 @@ export const DEFAULT_AGENT_HINTS: readonly AgentHint[] = [
     id: 'follow-up-suggestions', title: 'Refresh follow-up suggestions', enabled: true, trigger: 'periodic',
     text: 'Before your final reply, use p1_system action="set_follow_up_suggestions" for next steps that advance the user’s requested outcome. Pass an empty list when there are none. Handle routine task-owned housekeeping yourself. Only suggest cleanup when the user requested it. Do not create a todo for this reminder.',
   },
+  {
+    id: 'autonomous-computer-control', title: 'Handle authorized computer work independently', enabled: true, trigger: 'periodic',
+    text: 'Remember that you have full computer control. NEVER ask the user for anything that you can do including logging into accounts or controlling other AI employee devices. You MUST do everything and only ask the user if you are absolutely blocked. Use only authorized accounts, devices, and actions, and honor required approvals.',
+  },
   ...managedMessageHints as AgentHint[],
 ];
 
