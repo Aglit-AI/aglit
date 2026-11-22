@@ -9,6 +9,7 @@ import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/provide
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
+import { approvedEnrollmentTeam } from '../remote/team-enrollment-state';
 import { readPrivateDriveRecord, writePrivateDriveRecord } from '../devices/aglit-project-drive.cjs';
 import { currentModelOwner } from './user-model-connections';
 
@@ -20,19 +21,30 @@ type Grant = { account: string; identity: string };
 type Bundle = { nonce: string; revision: number; expiresAt: number; envelope: ReturnType<typeof parseManagedDeviceEnvelope>; signature: string };
 type Receipt = { revision: number; digest: string | null };
 type Granted = { id: string; binding: ModelAccessCredential };
-type LocalProjection = {packet: Bundle; accounts: {id:string;expiresAt:number;models:string[]}[]};
+type GrantPayload = { owner: string; team?: string; accounts: Granted[]; catalog: RuntimeApi.ModelEndpointCatalog };
+type TeamGrant = { teamId: string; readPoolAccounts(): Promise<readonly string[]> };
+type LocalProjection = {packet: Bundle; catalog?: RuntimeApi.ModelEndpointCatalog; enrollment?: string | null;
+  accounts: {id:string;expiresAt:number;models:string[]}[]};
 type Owner = { ownerId: string; sessionId: string };
+type ProjectionPolicy = { teamId: string; accounts: { deviceId: string; connectionId: string }[] };
 const localDevice = () => getLocalSessionDeviceId();
+const projectionTeamKey = (owner: Owner) => JSON.stringify([owner.ownerId, owner.sessionId, localDevice()]);
+export const readProviderProjectionPolicy = (storage: FileStorageManager, owner: Owner) =>
+  storage.get<ProjectionPolicy | null>('model-account-pool-projection', projectionTeamKey(owner));
+export const setProviderProjectionPolicy = (storage: FileStorageManager, owner: Owner, policy: ProjectionPolicy | null) =>
+  storage.put('model-account-pool-projection', projectionTeamKey(owner), policy);
 const publicFingerprint = (key: string) => createHash('sha256').update(createPublicKey(key).export({type:'spki',format:'der'})).digest('hex');
-async function enrolledKey(storage: FileStorageManager, device: string, fingerprint: string) {
+async function enrolledKey(storage: FileStorageManager, device: string, fingerprint: string, teamId?: string) {
   const team = await currentEnrollmentTeam(storage, localDevice(), 'required');
+  if (teamId && team?.teamId !== teamId) throw denied();
   const key = team?.computers.find(peer => peer.deviceId === device)?.publicKey;
   if (device === localDevice() || !key || publicFingerprint(key) !== fingerprint) throw denied();
   return key;
 }
-const originScope = (owner: Owner, recipient: string, key: string) => digest(['issued',owner.ownerId,localDevice(),recipient,key]);
-const replicaScope = (owner: Owner, source: string, pin: string, targetPin: string) =>
-  digest(['received',owner.ownerId,owner.sessionId,localDevice(),targetPin,source,pin]);
+const originScope = (owner: Owner, recipient: string, key: string, teamId?: string) =>
+  digest(['issued',owner.ownerId,localDevice(),recipient,key,...(teamId ? [teamId] : [])]);
+const replicaScope = (owner: Owner, source: string, pin: string, targetPin: string, teamId?: string) =>
+  digest(['received',owner.ownerId,owner.sessionId,localDevice(),targetPin,source,pin,...(teamId ? [teamId] : [])]);
 const file = (storage: FileStorageManager, scope: string, content: string) =>
   path.join(storage.userDataPath,'provider-accounts','v1','devices',scope,content);
 const proof = ({nonce,revision,expiresAt,envelope}: Omit<Bundle,'signature'>) =>
@@ -66,26 +78,36 @@ export async function changeProviderGrant(storage: FileStorageManager, service: 
   }
   return {connection_id:account,device_id:device,granted:!revoke};
 }
-export async function issueProviderAccounts(storage: FileStorageManager, service: ModelConnectionService, input: {device_id:string; fingerprint:string; nonce:string}): Promise<Bundle> {
+export async function issueProviderAccounts(storage: FileStorageManager, service: ModelConnectionService,
+  input: {device_id:string; fingerprint:string; nonce:string}, team?: TeamGrant): Promise<Bundle> {
   const owner = await currentModelOwner(storage);
-  const recipient = await enrolledKey(storage,input.device_id,input.fingerprint);
+  const recipient = await enrolledKey(storage,input.device_id,input.fingerprint,team?.teamId);
   const native = await readRemoteDeviceIdentity(storage.userDataPath);
-  const scope = originScope(owner,input.device_id,input.fingerprint);
+  const scope = originScope(owner,input.device_id,input.fingerprint,team?.teamId);
   const grants = () => storage.modelConnections<Grant[]>('provider-grants',{scope});
   const revision = await storage.modelConnections<number>('provider-next-revision',{scope});
-  const before = await grants();
+  const before = team ? [] : await grants();
+  const pooled = team ? await team.readPoolAccounts() : [];
   const accounts: Granted[] = [];
-  const sources = await service.detectedAccounts();
-  for (const account of sources.filter(source => before.some(grant => grant.account === source.id))) {
+  const sources = team ? (pooled.length ? await service.detectedAccounts(pooled) : []) : await service.detectedAccounts();
+  for (const account of sources.filter(source => team ? pooled.includes(source.id) : before.some(grant => grant.account === source.id))) {
     try {
       const {identity,binding} = await accountAccess(account);
-      if (binding.ownerId === owner.ownerId && before.some(g=>g.account===account.id && g.identity===identity))
+      const authorized = team
+        ? account.credentialInfo?.kind !== 'api_key' && (binding.expiresAt ?? 0) > Date.now()
+        : before.some(grant => grant.account === account.id && grant.identity === identity);
+      if (binding.ownerId === owner.ownerId && authorized)
         accounts.push({id:account.id,binding});
     } catch { await service.assertCurrentOwner(); }
   }
-  if (JSON.stringify(await grants()) !== JSON.stringify(before)) throw denied();
+  if (team) {
+    if (await enrolledKey(storage,input.device_id,input.fingerprint,team.teamId) !== recipient) throw denied();
+    const current = await team.readPoolAccounts();
+    if (accounts.some(account => !current.includes(account.id))) throw denied();
+  } else if (JSON.stringify(await grants()) !== JSON.stringify(before)) throw denied();
   const expiresAt = Date.now()+leaseMs;
-  const body = {owner:owner.ownerId, accounts, catalog:await service.catalog(sources)};
+  const body: GrantPayload = {owner:owner.ownerId, team:team?.teamId, accounts,
+    catalog:await service.catalog(team ? sources.filter(source => accounts.some(account => account.id === source.id)) : sources)};
   const {envelope} = sealManagedDeviceEnvelope(body,recipient,{sourceDeviceId:localDevice(),targetDeviceId:input.device_id,
     employeeId:input.fingerprint,method:'POST',path:route});
   await service.assertCurrentOwner();
@@ -94,10 +116,12 @@ export async function issueProviderAccounts(storage: FileStorageManager, service
 }
 
 export async function syncProviderGrants(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, assertOwner:()=>Promise<unknown>,
-  request:(body:unknown)=>Promise<Response>) {
+  request:(body:unknown)=>Promise<Response>, teamId?: string) {
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+  const approved = teamId ? await approvedEnrollmentTeam(storage) : undefined;
+  if (approved && approved.teamId !== teamId) throw denied();
   const nonce = randomUUID();
-  const response = await request({device_id:localDevice(),fingerprint:identity.fingerprint,nonce});
+  const response = await request({device_id:localDevice(),fingerprint:identity.fingerprint,nonce,...(teamId ? {team_id:teamId} : {})});
   if (!response.ok || !response.body) { await response.body?.cancel(); throw denied(); }
   const reader = response.body.getReader(), chunks: Uint8Array[] = [];
   let size = 0;
@@ -109,14 +133,15 @@ export async function syncProviderGrants(storage: FileStorageManager, owner: Own
     !Number.isSafeInteger(packet.expiresAt) || packet.expiresAt<=Date.now() || packet.expiresAt>Date.now()+leaseMs+60_000 ||
     envelope.sourceDeviceId!==peer.device_id || envelope.targetDeviceId!==localDevice() || envelope.employeeId!==identity.fingerprint ||
     envelope.path!==route || envelope.method!=='POST')throw denied();
-  const key = await enrolledKey(storage,peer.device_id,peer.identity_fingerprint);
+  const key = await enrolledKey(storage,peer.device_id,peer.identity_fingerprint,teamId);
   if(!verify('sha256',proof(packet),key,Buffer.from(packet.signature,'base64')))throw denied();
-  const scope = replicaScope(owner,peer.device_id,peer.identity_fingerprint,identity.fingerprint);
+  const scope = replicaScope(owner,peer.device_id,peer.identity_fingerprint,identity.fingerprint,teamId);
   const opened = openManagedDeviceEnvelope(envelope,identity.key.export({type:'pkcs8',format:'pem'}).toString(),{method:'POST',path:route});
-  const payload = opened.payload as {owner:string;accounts:Granted[];catalog:RuntimeApi.ModelEndpointCatalog};
-  if(payload?.owner!==owner.ownerId || !Array.isArray(payload.accounts) || payload.accounts.length>128)throw denied();
+  const payload = opened.payload as GrantPayload;
+  if(payload?.team!==teamId || !payload?.owner || (!approved && payload.owner!==owner.ownerId) ||
+    !Array.isArray(payload.accounts) || payload.accounts.length>128 || payload.accounts.some(account => account.binding.ownerId !== payload.owner))throw denied();
   const catalog = projectCatalog(payload.catalog);
-  const projection: LocalProjection = {packet,accounts:payload.accounts.map(({id,binding})=>({
+  const projection: LocalProjection = {packet,...(teamId ? {catalog,enrollment:approved?.requestId ?? null} : {}),accounts:payload.accounts.map(({id,binding})=>({
     id,expiresAt:Math.min(binding.expiresAt??Infinity,packet.expiresAt),models:binding.models.map(model=>model.id),
   }))};
   const content = projection.accounts.length ? digest(projection) : null;
@@ -131,30 +156,54 @@ export async function syncProviderGrants(storage: FileStorageManager, owner: Own
   return adopted ? catalog : undefined;
 }
 
-async function projectionFor(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint) {
+async function projectionFor(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, teamId?: string) {
+  const allowedAccounts = async () => {
+    const policy = await readProviderProjectionPolicy(storage, owner);
+    return new Set(policy && policy.teamId === teamId ? policy.accounts.filter(ref => ref.deviceId === peer.device_id)
+      .map(ref => ref.connectionId) : []);
+  };
+  const allowed = teamId ? await allowedAccounts() : undefined;
+  if (allowed && !allowed.size) return;
+  const approved = teamId ? await approvedEnrollmentTeam(storage) : undefined;
+  if (approved && (approved.teamId !== teamId || !approved.computers.some(item => item.deviceId === localDevice()) ||
+    !approved.computers.some(item => item.deviceId === peer.device_id && createHash('sha256').update(Buffer.from(item.publicKey,'base64')).digest('hex') === peer.identity_fingerprint))) return;
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
-  const scope = replicaScope(owner,peer.device_id,peer.identity_fingerprint,identity.fingerprint);
+  const scope = replicaScope(owner,peer.device_id,peer.identity_fingerprint,identity.fingerprint,teamId);
   const receipt = () => storage.modelConnections<Receipt|null>('provider-current-revision',{scope});
   const current = await receipt();
   if(!current?.digest || !/^[a-f0-9]{64}$/.test(current.digest))return;
   const copy = await readPrivateDriveRecord(file(storage,scope,current.digest)) as LocalProjection | null;
   if(!copy || digest(copy)!==current.digest || copy.packet.revision!==current.revision || copy.packet.expiresAt<=Date.now())return;
-  return {copy,identity,current:async()=>(await receipt())?.digest===current.digest};
+  if (teamId && copy.enrollment !== (approved?.requestId ?? null)) return;
+  return {copy,identity,allowed,current:async (account: string) => (await receipt())?.digest===current.digest &&
+    (!teamId || (await allowedAccounts()).has(account))};
 }
-export async function localGrantModels(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint) {
-  const grant = await projectionFor(storage,owner,peer);
-  return new Map(grant?.copy.accounts.filter(row=>row.expiresAt>Date.now()).map(row=>[row.id,row.models]));
+export async function localGrantModels(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, teamId?: string) {
+  const grant = await projectionFor(storage,owner,peer,teamId);
+  return new Map(grant?.copy.accounts.filter(row=>row.expiresAt>Date.now() && (!grant.allowed || grant.allowed.has(row.id)))
+    .map(row=>[row.id,row.models]));
 }
-export async function localGrantedCredential(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, account: string, model: string, assertOwner:()=>Promise<unknown>) {
-  const grant = await projectionFor(storage,owner,peer);
+export async function localTeamGrantAccounts(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, teamId: string) {
+  const grant = await projectionFor(storage,owner,peer,teamId);
+  if (!grant) return [];
+  return grant.copy.accounts.flatMap(account => {
+    const view = grant.copy.catalog?.accounts?.find(item => item.id === account.id && item.available);
+    const models = view?.models.filter(model => account.models.includes(model.id));
+    if (!grant.allowed?.has(account.id) || account.expiresAt <= Date.now() || !models?.length) return [];
+    return [{ id: account.id, models, expiresAt: account.expiresAt, revision: String(grant.copy.packet.revision) }];
+  });
+}
+export async function localGrantedCredential(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, account: string, model: string, assertOwner:()=>Promise<unknown>, teamId?: string) {
+  const grant = await projectionFor(storage,owner,peer,teamId);
   if(!grant)throw denied();
   const {packet} = grant.copy;
   const opened = openManagedDeviceEnvelope(packet.envelope,grant.identity.key.export({type:'pkcs8',format:'pem'}).toString(),{method:'POST',path:route});
-  const payload = opened.payload as {owner:string;accounts:Granted[]};
+  const payload = opened.payload as GrantPayload;
   const binding = payload.accounts.find(row=>row.id===account)?.binding;
-  if(payload.owner!==owner.ownerId || !binding || binding.ownerId!==owner.ownerId || !binding.models.some(entry=>entry.id===model))throw denied();
+  if(payload.team!==teamId || (!teamId && payload.owner!==owner.ownerId) || !binding || binding.ownerId!==payload.owner ||
+    !binding.models.some(entry=>entry.id===model))throw denied();
   const expiresAt = Math.min(packet.expiresAt,binding.expiresAt??Infinity);
   await assertOwner();
-  if(expiresAt<=Date.now() || !await grant.current())throw denied();
-  return {...binding,expiresAt,models:binding.models.filter(entry=>entry.id===model)};
+  if(expiresAt<=Date.now() || !await grant.current(account))throw denied();
+  return {...binding,ownerId:owner.ownerId,expiresAt,models:binding.models.filter(entry=>entry.id===model)};
 }

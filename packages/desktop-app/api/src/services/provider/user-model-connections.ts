@@ -7,7 +7,8 @@ import { SystemSettingsService } from '../system-settings-service';
 import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { customModelConnections } from './custom-model-connections';
-import { ModelConnectionService } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import { ModelConnectionService, type ModelAccessCredential } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import type { RuntimeApi } from '@aglit-ai/types';
 import { readLocalModelConnections } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -67,6 +68,16 @@ export async function userModelConnections(storage: FileStorageManager, expected
     return [...accounts, ...endpoints];
   };
   const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId);
+  const dispatchCredential = async (body: RuntimeApi.ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>) => {
+    const binding = await readBinding();
+    const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: binding.accountId,
+      provider: binding.provider, python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime,
+      signal, assertOwner, readBinding });
+    try {
+      const result = await transport.dispatch(Buffer.from(JSON.stringify(body)), signal);
+      return { response: result.response, release: async () => { try { await result.release(); } finally { transport.close(); } } };
+    } catch (error) { transport.close(); throw error; }
+  };
   const service: ModelConnectionService = new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
     syncGrants: endpoint => syncProviderGrants(storage, owner, endpoint, assertOwner,
       body => requestPrivateDevice({...privateAccountDeviceChannel(storage,endpoint), identity}, 'syncProviderAccountFolder', body, AbortSignal.timeout(15000))),
@@ -80,16 +91,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
       return { id: 'remote:' + device, device_id: device, name: 'This computer', identity_fingerprint: fingerprint };
     },
     state: (action,payload) => storage.modelConnections(action,payload),
-    dispatchCredential: async (body, signal, readBinding) => {
-      const binding = await readBinding();
-      const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: binding.accountId,
-        provider: binding.provider, python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime,
-        signal, assertOwner, readBinding });
-      try {
-        const result = await transport.dispatch(Buffer.from(JSON.stringify(body)), signal);
-        return { response: result.response, release: async () => { try { await result.release(); } finally { transport.close(); } } };
-      } catch (error) { transport.close(); throw error; }
-    },
+    dispatchCredential,
     nativeVoiceConnection: async () => { await assertOwner(); return selectedConsumerVoiceConnection(storage, owner); },
     prepareNativeVoice: id => prepareConsumerVoiceConnection(storage, owner, id, assertOwner),
     syncTeamCatalogs: async () => {
@@ -98,9 +100,9 @@ export async function userModelConnections(storage: FileStorageManager, expected
     },
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
     local,
-    teamPool: async connectionId => {
+    teamPool: async (connectionId, requestedModel) => {
       try { return await createTeamPoolConnection({ storage, owner, assertOwner, local, connectionId, readOwnerToken: async () => (await identity()).token,
-        acquireNativeVoice: id => service.acquireNativeVoiceAccount(id) }); }
+        requestedModel, dispatchCredential, acquireNativeVoice: id => service.acquireNativeVoiceAccount(id) }); }
       catch {
         await assertOwner();
         return undefined;

@@ -99,7 +99,8 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       return res.json(teamPoolCatalog(accounts.filter(account => ids.includes(account.id) && current.includes(account.id))));
     }
     const { issueProviderAccounts } = await import('../services/provider/provider-account-grants');
-    return res.json(await issueProviderAccounts(container.resolve(FileStorageManager),service,req.body));
+    return res.json(await issueProviderAccounts(container.resolve(FileStorageManager),service,req.body,
+      req.team ? { teamId: req.body.team_id, readPoolAccounts: req.team.read } : undefined));
   }));
   // Original req/res are retained for abort and backpressure; the existing sole
   // response writer seals all JSON and SSE records after this handler writes them.

@@ -55,7 +55,7 @@ export type ModelConnectionDependencies = {
   grantModels(endpoint: RegisteredModelEndpoint): Promise<Map<string,string[]>>;
   readGrant(endpoint: RegisteredModelEndpoint, account: string, model: string): Promise<ModelAccessCredential>;
   endpoints?(): Promise<RegisteredModelEndpoint[]>;
-  teamPool?(connectionId?: string): Promise<LocalModelConnection | undefined>;
+  teamPool?(connectionId?: string, model?: string): Promise<LocalModelConnection | undefined>;
   remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
 const unavailable = () => Object.assign(Error('Model connection unavailable'), { code: 'MODEL_CONNECTION_UNAVAILABLE' });
@@ -202,13 +202,13 @@ export class ModelConnectionService {
     };
   }
   private async state() { await this.deps.assertOwner(); return this.deps.state('read', { ownerId: this.deps.ownerId }); }
-  private async local(connectionId?: string, codexModel?: string) {
+  private async local(connectionId?: string, codexModel?: string, model?: string) {
     await this.deps.assertOwner();
     const teamOnly = connectionId?.startsWith('local:team-pool:');
     const readLocal = this.readLocalAccounts(connectionId && !teamOnly ? [connectionId] : undefined, codexModel);
     const [values, teamPool] = await Promise.all([
       !connectionId || teamOnly ? readLocal.catch(async () => { await this.deps.assertOwner(); return []; }) : readLocal,
-      !connectionId || teamOnly ? this.deps.teamPool?.(connectionId) : undefined,
+      !connectionId || teamOnly ? this.deps.teamPool?.(connectionId, model) : undefined,
     ]);
     await this.deps.assertOwner();
     return teamPool ? [...values, teamPool] : values;
@@ -256,7 +256,8 @@ export class ModelConnectionService {
       const pool = await this.deps.teamPool?.();
       if (pool) localViews = [...localViews, this.accountView(pool)];
     } else {
-      const local = requestedRemote ? [] : await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined, codexModel);
+      const local = requestedRemote ? [] : await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined, codexModel,
+        model ?? (routing && chosen?.startsWith('local:team-pool:') ? '' : undefined));
       localViews = local.map(connection => this.accountView(connection));
     }
     const localAccount = routing && chosen?.startsWith('account:') &&
@@ -317,12 +318,14 @@ export class ModelConnectionService {
     }));
   }
   async syncPeerCatalogs() {
-    await Promise.all([this.syncOwnerCatalogs(), this.deps.syncTeamCatalogs?.(),
+    const results = await Promise.allSettled([this.syncOwnerCatalogs(), this.deps.syncTeamCatalogs?.(),
       this.deps.originalEndpoint && this.deps.originalEndpoint().then(async endpoint => {
         const catalog = await this.catalog(undefined, true);
         await this.deps.assertOwner();
         await this.deps.catalogFolder.write(endpoint, catalog);
       })]);
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed?.status === 'rejected') throw failed.reason;
   }
   private async syncOwnerCatalogs() {
     const state = await this.state();
@@ -413,7 +416,7 @@ export class ModelConnectionService {
     if (serving && chosen?.startsWith('local:team-pool:')) throw unavailable();
     if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
     const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined)
-      : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined);
+      : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined, undefined, body.model);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const localSelection = selectModelConnection(localCandidates, chosen, body.model);
     const candidates = serving || chosen?.startsWith('local:') || localSelection.status === 'selected'
@@ -481,7 +484,7 @@ export class ModelConnectionService {
     // Only local native execution can use an exact-model read. Remote credential
     // requests still pass through the original device's publication checks.
     const preferred = connectionId ?? (await this.state()).preferred_connection_id;
-    const local = await this.local(connectionId, configuredLocalCodex ? model : undefined);
+    const local = await this.local(connectionId, configuredLocalCodex ? model : undefined, model);
     const selection = selectModelConnection(local.filter(value => (value.expiresAt ?? Infinity) > Date.now()),
       connectionId ?? (preferred?.startsWith('local:') ? preferred : null), model);
     if (selection.status !== 'selected') throw unavailable();
