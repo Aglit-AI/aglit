@@ -8,78 +8,30 @@ export const restoredDockScrollLeft = (
   scrollWidth: number
 ): number => (savedScrollLeft && savedScrollLeft > 0 ? savedScrollLeft : scrollWidth);
 
-type ChatCardRange = { visible: boolean; prefetch: boolean };
-
+// Visibility prioritizes reads and previews. It never controls transcript rendering.
 export function createChatDockViewport(isDocumentVisible: () => boolean) {
-  const cards = new Map<Element, {
-    canPrefetch: boolean;
-    range: ChatCardRange;
-    publish: (range: ChatCardRange) => void;
-  }>();
-  const visibleCards = new Set<Element>();
-  const scrollListeners = new Set<() => void>();
-  let scrolling = false;
+  const cards = new Map<Element, (visible: boolean) => void>();
   let observer: IntersectionObserver | null = null;
 
-  const publishRanges = () => {
-    const nearby = new Set<Element>();
-    const row = visibleCards.values().next().value?.parentElement;
-    if (row) {
-      const ordered = Array.from(row.children);
-      const visibleIndices = ordered.flatMap((card, index) => visibleCards.has(card) ? [index] : []);
-      const collect = (edge: number | undefined, step: -1 | 1) => {
-        if (edge === undefined) return;
-        for (let i = edge + step, count = 0; i >= 0 && i < ordered.length && count < 2; i += step) {
-          if (!cards.get(ordered[i])?.canPrefetch) continue;
-          nearby.add(ordered[i]);
-          count++;
-        }
-      };
-      collect(visibleIndices[0], -1);
-      collect(visibleIndices.at(-1), 1);
-    }
-    for (const [card, entry] of cards) {
-      const visible = visibleCards.has(card);
-      const prefetch = nearby.has(card);
-      if (entry.range.visible === visible && entry.range.prefetch === prefetch) continue;
-      entry.range = { visible, prefetch };
-      entry.publish(entry.range);
-    }
-  };
-
   return {
-    subscribeScroll(listener: () => void) {
-      scrollListeners.add(listener);
-      return () => { scrollListeners.delete(listener); };
-    },
-    isScrolling: () => scrolling,
-    setScrolling(next: boolean) {
-      if (scrolling === next) return;
-      scrolling = next;
-      scrollListeners.forEach(listener => listener());
-    },
-    observe(root: HTMLElement | null, card: HTMLElement, canPrefetch: boolean, publish: (range: ChatCardRange) => void) {
+    observe(root: HTMLElement | null, card: HTMLElement, publish: (visible: boolean) => void) {
       if (typeof IntersectionObserver === 'undefined') {
-        publish({ visible: true, prefetch: false });
+        publish(true);
         return () => {};
       }
       if (!observer) {
         observer = new IntersectionObserver(entries => {
           if (!isDocumentVisible()) return;
           for (const entry of entries) {
-            if (!cards.has(entry.target)) continue;
-            if (entry.intersectionRatio >= 0.01) visibleCards.add(entry.target);
-            else visibleCards.delete(entry.target);
+            cards.get(entry.target)?.(entry.intersectionRatio >= 0.01);
           }
-          publishRanges();
         }, { root, threshold: 0.01 });
       }
-      cards.set(card, { canPrefetch, range: { visible: false, prefetch: false }, publish });
+      cards.set(card, publish);
       observer.observe(card);
       return () => {
         observer?.unobserve(card);
         cards.delete(card);
-        visibleCards.delete(card);
         if (cards.size === 0) {
           observer?.disconnect();
           observer = null;
@@ -87,7 +39,6 @@ export function createChatDockViewport(isDocumentVisible: () => boolean) {
       };
     },
     refresh() {
-      // A tab returning from the background may have ignored intersection entries.
       for (const card of cards.keys()) {
         observer?.unobserve(card);
         observer?.observe(card);
