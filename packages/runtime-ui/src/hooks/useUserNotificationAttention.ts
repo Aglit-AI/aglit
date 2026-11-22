@@ -7,6 +7,10 @@ import { readNotificationEvents } from '../utils/notificationEventStream';
 const MAX_EVENT_AGE_MS = 10 * 60 * 1_000;
 const publicApiClient = createDesktopPublicApiClient();
 
+let invitationStreamAccount: string | null = null;
+export const hasInvitationStream = (account: string | null) => Boolean(account && account === invitationStreamAccount);
+export const invitationStreamEvent = 'aglit:invitation-stream';
+
 /** User-global attention over authenticated SSE, including cross-device events. */
 export function useUserNotificationAttention(enabled: boolean, accountScopeKey: string | null): void {
   useEffect(() => {
@@ -73,13 +77,21 @@ export function useUserNotificationAttention(enabled: boolean, accountScopeKey: 
         );
         // Authentication errors wait for focus/auth recovery instead of hammering the API.
         if (response.status === 401 || response.status === 403) return;
-        await readNotificationEvents(response, receive);
+        await readNotificationEvents(response, receive, () => {
+          if (cancelled || controller.signal.aborted) return;
+          invitationStreamAccount = accountScopeKey;
+          window.dispatchEvent(new CustomEvent(invitationStreamEvent, { detail: accountScopeKey }));
+        });
       } catch (error) {
         if (!controller.signal.aborted)
           console.warn('[UserNotificationAttention] Stream disconnected', error);
       } finally {
         clearTimeout(expiry);
         if (connection === controller) connection = null;
+        if (!cancelled && invitationStreamAccount === accountScopeKey) {
+          invitationStreamAccount = null;
+          window.dispatchEvent(new Event(invitationStreamEvent));
+        }
       }
       if (Date.now() - startedAt > 30_000) retryDelay = 3_000;
       if (!cancelled && !document.hidden) {
@@ -105,6 +117,10 @@ export function useUserNotificationAttention(enabled: boolean, accountScopeKey: 
     window.addEventListener('online', resume);
     return () => {
       cancelled = true;
+      if (invitationStreamAccount === accountScopeKey) {
+        invitationStreamAccount = null;
+        window.dispatchEvent(new Event(invitationStreamEvent));
+      }
       clearTimeout(retryTimer);
       connection?.abort();
       document.removeEventListener('visibilitychange', resume);

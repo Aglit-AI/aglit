@@ -1149,26 +1149,11 @@ export class TodoTool extends BaseTool {
     caption?: string,
     completionStartedAt = Date.now()
   ): Promise<ProofResolutionResult> {
-    let offset = 0;
-    let execution: ToolExecutionRecord | undefined;
-    while (true) {
-      const page = await this.chatHistoryService.getConversationById(sessionId, employeeId, {
-        includeMessages: false,
-        includeToolExecutions: true,
-        includeFullToolData: true,
-        toolExecutionLimit: 40,
-        toolExecutionOffset: offset,
-      });
-      execution = page?.toolExecutions?.find(item => item.id === executionId);
-      if (execution || !page?.sessionContext?.hasOlderToolExecutions) break;
-      const nextOffset = page.sessionContext.nextToolExecutionOffset;
-      if (!page.toolExecutions.length || typeof nextOffset !== 'number' || nextOffset <= offset)
-        break;
-      offset = nextOffset;
-    }
+    const execution = await this.chatHistoryService.getSessionExecutionById(sessionId, employeeId, executionId);
     if (
       !execution ||
       execution.isError ||
+      execution.approvalStatus === 'rejected' ||
       (execution.toolExecutionContext?.status &&
         execution.toolExecutionContext.status !== 'completed') ||
       execution.metadata?.isExecuting === true

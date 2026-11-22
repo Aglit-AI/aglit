@@ -3,7 +3,8 @@ import type { PushNotificationAuditRecord } from '@aglit-ai/types';
 /** Read SSE frames across arbitrary network chunk boundaries. Never fetch audit history. */
 export async function readNotificationEvents(
   response: Response,
-  onEvent: (record: PushNotificationAuditRecord) => void
+  onEvent: (record: PushNotificationAuditRecord) => void,
+  onInvitations?: () => void
 ): Promise<void> {
   if (
     !response.ok ||
@@ -27,6 +28,10 @@ export async function readNotificationEvents(
         const frame = buffer.slice(0, match.index);
         buffer = buffer.slice(match.index + match[0].length);
         const lines = frame.split(/\r?\n/);
+        if (lines.includes('event: invitations_ready') || lines.includes('event: invitations_changed')) {
+          onInvitations?.();
+          continue;
+        }
         if (!lines.includes('event: notification')) continue;
         const data = lines
           .filter(line => line.startsWith('data:'))

@@ -1,5 +1,7 @@
+import { UserInformationService } from '../core/services/user-information-service';
+import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
 import { createHash } from 'node:crypto';
-import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
+import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
 import { uniqueNamesGenerator } from 'unique-names-generator';
 import type { TeamDefinition } from './team-access-catalog';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
@@ -10,7 +12,9 @@ import {
   type OpenAiCodexRealtimeVoice,
 } from '@aglit-ai/types';
 
-export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
+export type TeamAccessEnv = NotificationEventEnv & {
+  TEAM_ACCESS_STATE?: DurableObjectNamespace; USER_REGISTRY?: KVNamespace; EMAIL_TO_USER_ID?: KVNamespace;
+};
 export type TeamAccountPoolReference = { deviceId: string; connectionId: string };
 export type TeamAccountPoolOperation = { email: string } & (
   | { action: 'read' }
@@ -841,6 +845,13 @@ export class TeamAccessState {
           if (archived && !requests.some(request => request.id === archived.id))
             requests.push(archived);
         }
+        const target = ['invite', 'approve_invite', 'revoke', 'retry_invitation', 'resend_invitation'].includes(operation.action)
+          ? operation.value : ['accept', 'decline', 'leave'].includes(operation.action) ? operation.email : undefined;
+        const pendingInvitation = () => {
+          const member = target && policy.members.find(row => row.email === normalizedEmail(target));
+          return Boolean(member && member.status === 'pending' && !Object.hasOwn(member, 'legacyAccess'));
+        };
+        const priorInvitation = pendingInvitation();
         let result = applyTeamOperation(policy, body.team, body.operation);
         if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
@@ -878,7 +889,8 @@ export class TeamAccessState {
         }
         if (operation.action === 'view')
           result = applyTeamOperation(policy, body.team, operation);
-        return Response.json(result);
+        const changed = priorInvitation !== pendingInvitation();
+        return Response.json(result, changed ? { headers: { 'x-invitation-changed': '1' } } : undefined);
       });
     } catch (error) {
       if (error instanceof TeamPolicyError)
@@ -917,6 +929,22 @@ export async function requestTeamPolicy<T = TeamPolicy>(
     const members = (data as { members?: TeamMember[] }).members;
     if (Array.isArray(members)) await accountTeamDirectory(env, { action: 'index_members', teamId: team.teamId,
       emails: members.filter(member => member.status !== 'revoked').map(member => member.email) });
+  }
+  if (response.headers.get('x-invitation-changed') === '1' && env.USER_NOTIFICATION_EVENTS &&
+      env.USER_REGISTRY && env.EMAIL_TO_USER_ID) {
+    try {
+      const email = ['accept', 'decline', 'leave'].includes(operation.action) ? operation.email : operation.value;
+      const user = email && await new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID)
+        .getUserByEmail(normalizedEmail(email));
+      if (user) {
+        const notice = await notificationEventStub(env, user.id)!.fetch('https://user.internal/invitations-changed',
+          { method: 'POST', signal: AbortSignal.timeout(3000) as unknown as import('@cloudflare/workers-types').AbortSignal });
+        if (!notice.ok) throw Error('Invitation stream unavailable');
+      }
+    } catch {
+      // Membership is already committed. The next connection reconciles missed changes.
+      console.warn('[TeamAccess] Invitation change notice unavailable');
+    }
   }
   return data;
 }

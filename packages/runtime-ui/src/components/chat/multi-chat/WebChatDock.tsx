@@ -304,7 +304,6 @@ const MiniChat = memo(function MiniChat({
   const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const participantInventory = useAssignedStreamDevices({
     enabled: isDocumentVisible && isRuntimeInRange && !minimized && !hideAutomaticTask,
-    refreshIntervalMs: isSessionActive || hasPendingApproval || hasActiveVoice ? undefined : 45_000,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
     deviceId: chat.deviceId,

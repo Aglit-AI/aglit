@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 /**
  * In-process change notices for device-owned state.
  *
@@ -11,6 +13,7 @@
  */
 export const DEVICE_CHANGE_TOPICS = [
   'tasks',
+  'stream-devices',
   'folder-sync',
   'remote-devices',
   'remote-security',
@@ -32,11 +35,25 @@ type Listener = (topic: DeviceChangeTopic) => void;
 type Release = () => void;
 type Source = (emit: () => void) => Release | Promise<Release>;
 
+// A checkpoint contains only revisions for the topics admitted on that connection.
+const revisions = new Map<DeviceChangeTopic, number>();
+const checkpoints = new Map<string, Map<DeviceChangeTopic, number>>();
+export function deviceChangeCheckpoint(topics: DeviceChangeTopic[], after?: string) {
+  const previous = after && checkpoints.get(after);
+  const snapshot = new Map(topics.map(topic => [topic, revisions.get(topic) ?? 0] as const));
+  const changed = topics.filter(topic => !previous || previous.get(topic) !== snapshot.get(topic));
+  const cursor = randomUUID();
+  checkpoints.set(cursor, snapshot);
+  if (checkpoints.size > 512) checkpoints.delete(checkpoints.keys().next().value!);
+  return { cursor, changed };
+}
+
 const listeners = new Map<DeviceChangeTopic, Set<Listener>>();
 const sources = new Map<DeviceChangeTopic, Source[]>();
 const running = new Map<DeviceChangeTopic, Array<Promise<Release | undefined>>>();
 
 export function publishDeviceChange(topic: DeviceChangeTopic): void {
+  revisions.set(topic, (revisions.get(topic) ?? 0) + 1);
   for (const listener of [...(listeners.get(topic) ?? [])]) {
     try {
       listener(topic);
@@ -48,13 +65,20 @@ export function publishDeviceChange(topic: DeviceChangeTopic): void {
 
 const startSource = (topic: DeviceChangeTopic, source: Source) =>
   Promise.resolve()
-    .then(() => source(() => publishDeviceChange(topic)))
+    .then(async () => {
+      const release = await source(() => publishDeviceChange(topic));
+      // Cover the interval between the connection snapshot and watcher registration.
+      publishDeviceChange(topic);
+      return release;
+    })
     .catch(error => {
       console.warn(`[DeviceChanges] ${topic} source unavailable:`, error);
       return undefined;
     });
 
 const stopSources = (topic: DeviceChangeTopic) => {
+  // A detached external watcher cannot attest to writes during the gap.
+  if (running.get(topic)?.length) revisions.set(topic, (revisions.get(topic) ?? 0) + 1);
   for (const pending of running.get(topic)?.splice(0) ?? [])
     void pending.then(release => release?.());
   running.delete(topic);
