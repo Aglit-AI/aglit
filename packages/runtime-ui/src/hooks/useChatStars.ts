@@ -1,3 +1,4 @@
+import { readChatStarMetadata } from './chatStarMetadata';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -5,7 +6,6 @@ import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { P1ChatConversationSummary, P1ChatConversation } from '@aglit-ai/types';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
-import { getRuntimeAPI } from '../api/runtime-api';
 import { useAuth } from './useAuth';
 import { isRemoteBrowserContext } from '../config/app-execution-context';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -243,12 +243,7 @@ export function useChatStars(
       for (const choice of missing) {
         if (cancelled) break;
         try {
-          const response = await getRuntimeAPI().getChat(
-            choice.sessionId,
-            choice.employeeId,
-            { includeMessages: false, includeToolExecutions: false },
-            choice.deviceId
-          );
+          const response = await readChatStarMetadata(choice);
           const chat = (response.conversation ?? response.chat) as
             | (P1ChatConversation & Partial<P1ChatConversationSummary>)
             | undefined;

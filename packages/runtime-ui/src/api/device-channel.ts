@@ -259,8 +259,11 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
     try {
       channel.socket.send(JSON.stringify({
         t: 'req', id, method: request.method, url: url.pathname + url.search, headers,
-        // Cross-origin fetch sends cookies only with credentials: 'include'; keep that contract.
-        ...(request.credentials === 'include' ? { cookies: true } : {}),
+        // Match fetch: cookies go with credentials: 'include', and with the default
+        // 'same-origin' only when the device URL is the page's own origin. 'omit' never.
+        ...(request.credentials === 'include' ||
+          (request.credentials === 'same-origin' && url.origin === window.location.origin)
+          ? { cookies: true } : {}),
         ...(body && body.byteLength ? { body: toBase64(body) } : {}),
       }));
     } catch {
