@@ -95,7 +95,10 @@ function isRetired(pathname) {
 function createAdmission(metrics) {
   const active = {finite: 0, assets: 0, events: 0, health: 0, upgrades: 0};
   const eventsBySession = new WeakMap();
-  const waitingAssets = new Set();
+  const queues = {
+    assets: {waiting: new Set(), maxWaiting: 32, timeoutMs: 10_000},
+    finite: {waiting: new Set(), maxWaiting: 8, timeoutMs: 2_000},
+  };
   function admit(kind, session) {
     const sessionEvents = session ? eventsBySession.get(session) ?? 0 : 0;
     if (active[kind] >= limits[kind] || sessionEvents >= eventsPerSession) return null;
@@ -105,30 +108,32 @@ function createAdmission(metrics) {
     return () => {
       active[kind]--;
       if (session) eventsBySession.set(session, eventsBySession.get(session) - 1);
-      if (kind === 'assets') waitingAssets.values().next().value?.(admit('assets'));
+      const next = queues[kind]?.waiting.values().next().value;
+      if (next) next(admit(kind));
     };
   }
-  function queueAsset(request, response, connect) {
-    if (waitingAssets.size >= 32) return false;
+  function waitForSlot(kind, request, response, connect) {
+    const queue = queues[kind];
+    if (!queue || queue.waiting.size >= queue.maxWaiting) return false;
     const stream = response.stream;
     const cancel = () => finish(null);
-    const timer = setTimeout(cancel, 10_000);
+    const timer = setTimeout(cancel, queue.timeoutMs);
     timer.unref();
     function finish(release) {
-      waitingAssets.delete(finish);
+      if (!queue.waiting.delete(finish)) return;
       clearTimeout(timer);
       request.off('aborted', cancel);
       response.off('close', cancel);
       stream?.off('close', cancel);
       connect(release);
     }
-    waitingAssets.add(finish);
+    queue.waiting.add(finish);
     request.once('aborted', cancel);
     response.once('close', cancel);
     stream?.once('close', cancel);
     return true;
   }
-  return {admit, queueAsset, active};
+  return {admit, waitForSlot, active};
 }
 
 function createBufferMonitor(metrics) {
@@ -281,7 +286,7 @@ function startIngress(config) {
   const drain = createDrain(config.drainFile);
   const metrics = {peakEvents: 0, peakResponseBytes: 0, peakBufferedBytes: 0, eventRejections: 0,
     eventCloses: 0, bufferLimit: 0, stalledWrites: 0};
-  const {admit, queueAsset, active} = createAdmission(metrics);
+  const {admit, waitForSlot, active} = createAdmission(metrics);
   const monitor = createBufferMonitor(metrics);
   const report = setInterval(() => {
     if (Object.values(metrics).some(Boolean)) {
@@ -417,8 +422,16 @@ function startIngress(config) {
       request.pipe(upstream);
     }
     const slot = admit(kind, kind === 'events' ? request.stream?.session : undefined);
-    // Only immutable renderer reads may wait. Protected POSTs are never retried.
-    if (slot || kind !== 'assets' || !queueAsset(request, response, connect)) connect(slot);
+    // Hold the original request briefly before forwarding. Never replay a write.
+    const interactive = kind === 'finite' && (
+      (request.method === 'GET' && (request.headers['sec-fetch-dest'] === 'document' ||
+        /\btext\/html\b/i.test(String(request.headers.accept || '')))) ||
+      (request.method === 'POST' &&
+        /\/(?:chats\/(?:init|stream|[^/]+\/pending-message)|tools\/approval\/[^/]+\/approve)$/.test(route.pathname))
+    );
+    if (slot || (kind !== 'assets' && !interactive) || !waitForSlot(kind, request, response, connect)) {
+      connect(slot);
+    }
   });
 
   server.on('upgrade', (request, socket, head) => {
