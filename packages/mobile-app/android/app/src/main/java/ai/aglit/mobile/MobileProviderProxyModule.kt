@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicLong
   companion object {
     private val projectWorker = Executors.newSingleThreadExecutor()
     private val worker = Executors.newSingleThreadExecutor()
+    private val poolReader = Executors.newSingleThreadExecutor()
+    private val poolWriter = Executors.newSingleThreadExecutor()
     private val ownership = Any()
     private var lease: Lease? = null
     private val channels = mapOf("claude" to "claude", "grok" to "xai", "muse" to "meta")
@@ -171,16 +173,76 @@ import java.util.concurrent.atomic.AtomicLong
   private external fun nativeProxyStart(directory: String, provider: String, nonce: String): String
   private external fun nativeProxyStop(handle: String): String
   private external fun nativeProxyHeader(nonce: String)
+  private external fun nativePoolStart(nonce: String): String
+  private external fun nativePoolTake(nonce: String): String
+  private external fun nativePoolSend(nonce: String, id: Long, chunk: String, status: Int): Boolean
+  private external fun nativePoolStop(nonce: String)
   private val available = try { System.loadLibrary("aglit_mobile_codex_jni"); nativeProxyAvailable() } catch (error: UnsatisfiedLinkError) {
     android.util.Log.w("MobileProviderProxy", "Native OAuth library unavailable", error); false
   }
   override fun getName() = "MobileProviderProxyModule"
-  override fun getConstants(): Map<String, Any> = mapOf("available" to available)
+  override fun getConstants(): Map<String, Any> = mapOf("available" to available, "poolAvailable" to available)
+  private fun stopLease(current: Lease) {
+    synchronized(ownership) { lease = current.copy(port = 0); nativeProxyHeader("") }
+    if (current.provider == "team-pool") nativePoolStop(current.nonce)
+    else check(JSONObject(nativeProxyStop(current.handle)).optBoolean("ok"))
+    synchronized(ownership) { if (lease?.handle == current.handle) lease = null }
+  }
   private fun stopOwned() {
     val current = synchronized(ownership) { lease?.takeIf { it.owner == owner } } ?: return
-    synchronized(ownership) { lease = current.copy(port = 0); nativeProxyHeader("") }
-    check(JSONObject(nativeProxyStop(current.handle)).optBoolean("ok"))
-    synchronized(ownership) { if (lease?.handle == current.handle) lease = null }
+    stopLease(current)
+  }
+  @ReactMethod fun startPool(namespace: String, promise: Promise) {
+    if (!available || invalidated || authorizing || !namespace.matches(Regex("[a-f0-9]{64}"))) {
+      promise.reject("POOL_SCOPE", "An owned account is required"); return
+    }
+    val epoch = authGeneration.get()
+    worker.execute {
+      try {
+        check(!invalidated && authGeneration.get() == epoch)
+        val old = synchronized(ownership) { lease }
+        if (old?.owner == owner && old.namespace == namespace && old.provider == "team-pool" && old.port > 0) {
+          promise.resolve(null); return@execute
+        }
+        old?.let(::stopLease)
+        val nonce = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it.toInt() and 255) }
+        val result = JSONObject(nativePoolStart(nonce))
+        val port = result.optInt("port")
+        if (!result.optBoolean("ok") || port !in 1..65535 || invalidated || authGeneration.get() != epoch) {
+          nativePoolStop(nonce); error("Model Account Pool stopped")
+        }
+        nativeProxyHeader(nonce)
+        synchronized(ownership) { lease = Lease(namespace, "team-pool", nonce, nonce, owner, port) }
+        promise.resolve(null)
+      } catch (_: Exception) { promise.reject("POOL_START", "Model Account Pool unavailable") }
+    }
+  }
+  @ReactMethod fun takePool(namespace: String, promise: Promise) {
+    poolReader.execute {
+      try {
+        val current = selected(owner)
+        check(current.namespace == namespace && current.provider == "team-pool")
+        val job = nativePoolTake(current.nonce)
+        if (job == "null") promise.resolve(null)
+        else {
+          val value = JSONObject(job)
+          check(value.opt("id") is Number && value.optJSONObject("body") != null)
+          promise.resolve(job)
+        }
+      } catch (_: Exception) { promise.reject("POOL_STOPPED", "Model Account Pool stopped") }
+    }
+  }
+  @ReactMethod fun sendPool(namespace: String, id: Double, chunk: String, status: Int, promise: Promise) {
+    if (!id.isFinite() || id <= 0 || id > 9007199254740991.0 || id.toLong().toDouble() != id || status !in 0..2 || chunk.toByteArray().size > (8 shl 20)) {
+      promise.resolve(false); return
+    }
+    poolWriter.execute {
+      try {
+        val current = selected(owner)
+        check(current.namespace == namespace && current.provider == "team-pool")
+        promise.resolve(nativePoolSend(current.nonce, id.toLong(), chunk, status))
+      } catch (_: Exception) { promise.resolve(false) }
+    }
   }
   @ReactMethod fun start(namespace: String, provider: String, promise: Promise) {
     if (!available || invalidated || !namespace.matches(Regex("[a-f0-9]{64}")) || !channels.containsKey(provider) || authorizing) { promise.reject("PROXY_SCOPE", "An owned account and supported OAuth provider are required"); return }
@@ -190,11 +252,7 @@ import java.util.concurrent.atomic.AtomicLong
         check(!invalidated && authGeneration.get() == epoch)
         val old = synchronized(ownership) { lease }
         if (old?.owner == owner && old.namespace == namespace && old.provider == provider && old.port > 0) { promise.resolve(null); return@execute }
-        if (old != null) {
-          synchronized(ownership) { lease = old.copy(port = 0); nativeProxyHeader("") }
-          check(JSONObject(nativeProxyStop(old.handle)).optBoolean("ok"))
-          synchronized(ownership) { lease = null }
-        }
+        old?.let(::stopLease)
         val root = File(context.noBackupFilesDir.canonicalFile, "OnDeviceProviderProxy/$namespace/$provider"); check(root.mkdirs() || root.isDirectory); android.system.Os.chmod(root.absolutePath, 448)
         val bytes = ByteArray(32); SecureRandom().nextBytes(bytes); val nonce = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
         val result = JSONObject(nativeProxyStart(root.absolutePath, provider, nonce))

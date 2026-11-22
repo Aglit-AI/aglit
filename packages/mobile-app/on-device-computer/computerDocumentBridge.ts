@@ -1,10 +1,13 @@
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { parseMobileComputerPageInput, parseMobileComputerSelection, parseMobileRemoteEmployeeSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
+import { isTrustedMobileWebUrl } from '../utils/mobileWebViewSecurity';
+
+export type NativeMobileComputersBridge = Omit<MobileComputersBridge, 'create'> & { create?(originUrl?: string): Promise<void> };
 
 /** Separate from runtime transport: selecting a local employee never redirects
  * an existing remote computer's API requests to the phone. */
 export function createComputerDocumentBridge(options: {
-  origin: string; token: string; computers: MobileComputersBridge; current(): boolean; send(script: string): void;
+  origin: string; token: string; computers: NativeMobileComputersBridge; current(): boolean; send(script: string): void;
 }) {
   let document: string | null = null, generation = 0;
   const pending = new Set<string>();
@@ -25,7 +28,7 @@ export function createComputerDocumentBridge(options: {
     function pump(){while(alive&&pending.size<4&&queued.length){const item=queued.shift(),timer=setTimeout(()=>{pending.delete(item.id);item.reject(new Error('Computer request timed out'));pump();},60000);pending.set(item.id,{resolve:item.resolve,reject:item.reject,timer});post('bootstrap','hello');post(item.id,item.method,item.payload);}}
     function call(method,payload){return new Promise((resolve,reject)=>{if(!alive){reject(new Error('Mobile account changed'));return;}if(pending.size+queued.length>=256){reject(new Error('Too many queued computer requests'));return;}queued.push({id:'computer-'+(++sequence),method,payload,resolve,reject});pump();});}
     window.__aglitMobileComputersReceive=frame=>{if(!alive||frame.token!==token||frame.document!==documentId)return;const item=pending.get(frame.id);if(!item)return;pending.delete(frame.id);clearTimeout(item.timer);if(frame.error)item.reject(new Error(frame.error));else item.resolve(frame.result);pump();};
-    Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input)${options.computers.syncStorage ? ",syncStorage:input=>call('syncStorage',input)" : ''}${options.computers.create ? ",create:()=>call('create')" : ''}${options.computers.delete ? ",delete:input=>call('delete',input)" : ''},select:input=>call('select',input)${options.computers.signIn ? ",signIn:()=>call('signIn')" : ''}${options.computers.edit ? ",edit:input=>call('edit',input)" : ''}${options.computers.editRemote ? ",editRemote:input=>call('editRemote',input)" : ''}${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:input=>call('listRemote',input),selectRemote:input=>call('selectRemote',input)" : ''}})});
+    Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input)${options.computers.syncStorage ? ",syncStorage:input=>call('syncStorage',input)" : ''}${options.computers.create ? ",create:()=>call('create',location.href)" : ''}${options.computers.delete ? ",delete:input=>call('delete',input)" : ''},select:input=>call('select',input)${options.computers.signIn ? ",signIn:()=>call('signIn')" : ''}${options.computers.edit ? ",edit:input=>call('edit',input)" : ''}${options.computers.editRemote ? ",editRemote:input=>call('editRemote',input)" : ''}${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:input=>call('listRemote',input),selectRemote:input=>call('selectRemote',input)" : ''}})});
     window.__aglitMobileComputersBootstrap=(candidate,id)=>{if(!alive||candidate!==token||id!==installationId)return false;post('bootstrap','hello');return true;};
     post('bootstrap','hello');
     window.dispatchEvent(new Event('aglit-mobile-computers-changed'));
@@ -49,7 +52,11 @@ export function createComputerDocumentBridge(options: {
         let result: unknown, error: string | undefined;
         try {
           if (frame.method === 'syncStorage' && options.computers.syncStorage) result = await options.computers.syncStorage(frame.payload);
-          else if (frame.method === 'create' && frame.payload === undefined && options.computers.create) result = await options.computers.create();
+          else if (frame.method === 'create' && options.computers.create) {
+            const route = frame.payload ?? event.nativeEvent.url;
+            if (typeof route !== 'string' || !isTrustedMobileWebUrl(route, options.origin)) throw new Error('Invalid employee setup return page');
+            result = await options.computers.create(route);
+          }
           else if (frame.method === 'delete' && options.computers.delete) result = await options.computers.delete(parseMobileComputerSelection(frame.payload));
           else if (frame.method === 'signIn' && frame.payload === undefined && options.computers.signIn) result = await options.computers.signIn();
           else if (frame.method === 'listRemote' && options.computers.listRemote) {
