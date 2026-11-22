@@ -3,6 +3,14 @@ import { Copy } from 'lucide-react';
 import type { RemoteTwoFactorChallenge } from '@aglit-ai/types';
 import { useTypedTranslation } from '../../i18n';
 
+export function getRemoteSecurityDeviceLabel(challenge: RemoteTwoFactorChallenge, fallback: string) {
+ const label = challenge.deviceLabel?.trim();
+ if (label && !/^unknown device$|^remote-device:|^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(label)) {
+   return label;
+ }
+ return challenge.userAgentSummary?.trim() || fallback;
+}
+
 export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,standalone=false}:{challenge:RemoteTwoFactorChallenge;onApprove?:()=>Promise<void>;onCopy:()=>void;onCancel:()=>void;standalone?:boolean}) {
  const {t}=useTypedTranslation();
  const [approvedId,setApprovedId]=useState<string|null>(null);
@@ -10,14 +18,7 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,s
  const [error,setError]=useState('');
  const approved=approvedId===challenge.challengeId;
  const approve=async()=>{if(approving)return;setApproving(true);setError('');try{await onApprove?.();setApprovedId(challenge.challengeId);}catch{setError('This sign-in request expired. Request a new code.');}finally{setApproving(false);}};
- const deviceLabel=challenge.deviceLabel?.trim();
- const clientLabel=challenge.userAgentSummary?.trim();
- const device=deviceLabel && deviceLabel.toLowerCase()!=='unknown device' ? deviceLabel : clientLabel || t('dialogs.remoteDevice.unnamedDevice');
- const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
- const clientParts=clientLabel?.split('·').map(part=>part.trim());
- const client=clientLabel && normalize(clientLabel)!==normalize(device)
-   ? (clientParts && normalize(clientParts[0])===normalize(device) ? clientParts.slice(1).join(' · ') : clientLabel)
-   : null;
+ const device=getRemoteSecurityDeviceLabel(challenge, t('dialogs.remoteDevice.unnamedDevice'));
  const requestedAt=new Date(challenge.createdAt);
  return (
           <div className={standalone ? "flex min-h-0 flex-1 flex-col gap-6" : "space-y-6"}>
@@ -52,14 +53,6 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,s
                   {device}
                 </span>
               </p>
-              {client ? (
-                <p>
-                  {t('dialogs.remoteDevice.client')}:{' '}
-                  <span className="font-medium text-neutral-900">
-                    {client}
-                  </span>
-                </p>
-              ) : null}
               {Number.isFinite(requestedAt.getTime()) && (
                 <p>
                   Requested at{' '}
