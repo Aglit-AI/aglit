@@ -1,3 +1,4 @@
+import { deviceFetch } from './device-channel';
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { getApiUrl } from '../config/api';
 import type { SessionConversation } from '@aglit-ai/types';
@@ -451,7 +452,7 @@ async function requestScopedRemote<T>(
     payload,
   });
   assertAccount();
-  const response = await fetch(getApiUrl(path), {
+  const response = await deviceFetch(getApiUrl(path), {
     method,
     ...remoteRequestPriority(path),
     headers,

@@ -1,3 +1,4 @@
+import { deviceFetch } from './device-channel';
 import { logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
 import { nativeWorkspaceRequestScope } from '../stores/nativeWorkspaceStore';
 import { nativeWorkspaceResponse } from './native-workspace-transport';
@@ -2411,7 +2412,7 @@ const makeRequest = async <T>(
   let response: Response;
   assertRequestScope();
   try {
-    response = await fetch(url, {
+    response = await deviceFetch(url, {
       method,
       ...remoteRequestPriority(path),
       headers,
@@ -3113,7 +3114,7 @@ const makeRawRequest = async (
   const responseKeySnapshot = isRemoteSessionContext && !isPublicAuthPath(path)
     ? remoteSessionAesKeyForEncryptedPayload ?? await tryGetDerivedAesKeyBase64() : null;
   assertRequestScope();
-  const response = await fetch(buildUrlForContext(context, path, options), {
+  const response = await deviceFetch(buildUrlForContext(context, path, options), {
     method,
     ...remoteRequestPriority(path),
     headers,

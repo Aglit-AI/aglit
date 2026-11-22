@@ -1,3 +1,4 @@
+import { deviceFetch } from '../../api/device-channel';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import {
@@ -861,7 +862,7 @@ class SessionEventsManager {
             });
           }
 
-          return fetch(url, {
+          return deviceFetch(url, {
             signal: controller.signal,
             credentials: 'include',
             headers: {

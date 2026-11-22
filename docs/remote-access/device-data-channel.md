@@ -1,6 +1,34 @@
 # Device data channel (design)
 
-Status: proposed, November 22, 2026. Nothing here is implemented yet.
+Status: Phase 0 and Phase 1 implemented, November 22, 2026. Subscriptions and WebRTC are not.
+
+## Phase 1 as built
+
+Every Console request to a device (`/remote-access/api/*`) goes over one WebSocket per API
+origin, `/remote-access/api/channel` (subprotocol `aglit-channel-v1`). There is no HTTP
+fallback for these requests.
+
+- **The channel ends at the Public API, not the device.** The Public API checks workspace
+  and team access on every HTTP request and the device relies on that, so each channel
+  message is rebuilt as a Request and dispatched through the whole Public API app: the same
+  authentication, scope checks, CSRF policy and signed hop to the device. The socket grants
+  nothing by itself; the browser's request headers, signatures and end-to-end sealed bodies
+  are unchanged. Ending the channel on the device would remove those per-request checks.
+- **Admission:** the upgrade must come from an allowed credentialed-CORS origin and offer the
+  channel subprotocol. Cookies and client IP headers are taken from the upgrade, never from
+  messages.
+- **Stays on HTTP:** the remote-session handshake (`/auth`, `/auth/*`, `/sessions`,
+  `/sessions/auth`) because it sets cookies, voice and SSH sockets, and account APIs
+  (`/api/*`). `Set-Cookie` never crosses the channel.
+- **Socket rotation:** the Console opens a new socket every 5 minutes so refreshed cookies
+  reach new requests; the old one closes after its last request.
+- **Limits:** 64 concurrent requests per socket, 16 MB per message, 64 KB response chunks.
+- **Code:** `packages/public-api/src/worker/remote-access/device-channel.ts` (mounted first in
+  `public-api-worker.ts`) and `packages/runtime-ui/src/api/device-channel.ts` (`deviceFetch`).
+- **Production caveat:** a stateless Cloudflare Worker holding a long socket may hit the
+  per-invocation subrequest limit, because every message makes a device subrequest. Check
+  this before promoting; hosting the channel in a Durable Object would be a new Cloudflare
+  resource and needs approval.
 
 ## Why
 

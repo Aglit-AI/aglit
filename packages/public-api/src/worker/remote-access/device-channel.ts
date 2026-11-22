@@ -1,0 +1,203 @@
+/**
+ * Device data channel: one browser WebSocket carries every Console request to a device.
+ *
+ * Each `req` message is rebuilt as an ordinary Request and dispatched through the full Public
+ * API pipeline in-process, so it gets exactly the HTTP path's authentication, scope checks,
+ * CSRF policy and signed relay hop. The socket itself grants nothing: it only removes
+ * per-request connection, CORS and ingress overhead. See docs/remote-access/device-data-channel.md.
+ */
+
+export const DEVICE_CHANNEL_PATH = '/remote-access/api/channel';
+export const DEVICE_CHANNEL_PROTOCOL = 'aglit-channel-v1';
+
+const MAX_MESSAGE_CHARS = 16 * 1024 * 1024;
+const MAX_IN_FLIGHT = 64;
+const CHUNK_BYTES = 64 * 1024;
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+// The remote-session handshake sets cookies and establishes the credentials the channel's
+// requests use, so it stays on HTTP. So do sockets and the channel itself.
+const HTTP_ONLY_PATH =
+  /^\/remote-access\/api\/(?:auth(?:\/|$)|sessions(?:\/auth)?$|channel$|voice\/ws$|ssh\/stream$)/;
+
+export const isDeviceChannelRequestPath = (pathname: string): boolean =>
+  pathname.startsWith('/remote-access/api/') && !HTTP_ONLY_PATH.test(pathname);
+
+// Headers the browser itself controls on a real request, or that the platform/Worker sets.
+// The channel copies the trustworthy ones from the authenticated upgrade request instead.
+const DROPPED_REQUEST_HEADERS = new Set([
+  'host', 'cookie', 'origin', 'referer', 'upgrade', 'connection', 'keep-alive',
+  'content-length', 'transfer-encoding', 'te', 'trailer', 'proxy-authorization',
+  'cf-connecting-ip', 'cf-ipcountry', 'cf-ray', 'cf-visitor', 'cf-worker', 'true-client-ip',
+  'x-real-ip', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded',
+]);
+const COPIED_UPGRADE_HEADERS = [
+  'cookie', 'origin', 'user-agent', 'cf-connecting-ip', 'cf-ipcountry', 'true-client-ip',
+  'x-real-ip', 'x-forwarded-for',
+];
+
+type RequestMessage = {
+  t: 'req';
+  id: number;
+  method: string;
+  url: string;
+  headers: [string, string][];
+  body?: string;
+};
+type ClientMessage = RequestMessage | { t: 'cancel'; id: number };
+
+type ChannelSocket = {
+  accept(): void;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+  addEventListener(type: 'close' | 'error', listener: () => void): void;
+};
+
+const toBase64 = (bytes: Uint8Array): string => {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return btoa(binary);
+};
+const fromBase64 = (value: string): Uint8Array => {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+};
+
+const parseMessage = (data: unknown): ClientMessage | null => {
+  if (typeof data !== 'string' || data.length > MAX_MESSAGE_CHARS) return null;
+  let value: unknown;
+  try { value = JSON.parse(data); } catch { return null; }
+  if (!value || typeof value !== 'object') return null;
+  const message = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(message.id) || (message.id as number) < 1) return null;
+  if (message.t === 'cancel') return { t: 'cancel', id: message.id as number };
+  if (message.t !== 'req' || typeof message.method !== 'string' || typeof message.url !== 'string' ||
+      !/^[A-Z]{3,7}$/.test(message.method) || !Array.isArray(message.headers) ||
+      (message.body !== undefined && typeof message.body !== 'string')) return null;
+  const headers: [string, string][] = [];
+  for (const entry of message.headers) {
+    if (!Array.isArray(entry) || entry.length !== 2 ||
+        typeof entry[0] !== 'string' || typeof entry[1] !== 'string') return null;
+    headers.push([entry[0], entry[1]]);
+  }
+  return { t: 'req', id: message.id as number, method: message.method, url: message.url, headers,
+    ...(message.body !== undefined ? { body: message.body as string } : {}) };
+};
+
+/**
+ * Accept the channel. `originAllowed` is the same exact-origin policy as credentialed CORS;
+ * `dispatch` runs a rebuilt request through the complete Public API app.
+ */
+export function openDeviceChannel(
+  upgrade: Request,
+  originAllowed: (origin: string) => boolean,
+  dispatch: (request: Request) => Promise<Response>
+): Response {
+  if (upgrade.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+    return new Response(JSON.stringify({ error: 'websocket_upgrade_required' }), { status: 426 });
+  // Browsers always send Origin on a WebSocket handshake; it is the channel's CSRF boundary.
+  const origin = upgrade.headers.get('origin');
+  if (!origin || !originAllowed(origin))
+    return new Response(JSON.stringify({ error: 'origin_not_allowed' }), { status: 403 });
+  const offered = (upgrade.headers.get('sec-websocket-protocol') ?? '').split(',').map(value => value.trim());
+  if (!offered.includes(DEVICE_CHANNEL_PROTOCOL))
+    return new Response(JSON.stringify({ error: 'channel_protocol_required' }), { status: 426 });
+
+  const base = new URL(upgrade.url);
+  const upgradeHeaders: [string, string][] = [];
+  for (const name of COPIED_UPGRADE_HEADERS) {
+    const value = upgrade.headers.get(name);
+    if (value) upgradeHeaders.push([name, value]);
+  }
+
+  const pair = new (globalThis as unknown as { WebSocketPair: new () => Record<0 | 1, ChannelSocket> })
+    .WebSocketPair();
+  const client = pair[0], socket = pair[1];
+  socket.accept();
+  const inFlight = new Map<number, AbortController>();
+  let open = true;
+  const send = (message: unknown) => {
+    if (!open) return;
+    try { socket.send(JSON.stringify(message)); } catch { open = false; }
+  };
+
+  const run = async (message: RequestMessage) => {
+    const controller = new AbortController();
+    inFlight.set(message.id, controller);
+    try {
+      const url = new URL(message.url, base);
+      if (url.origin !== base.origin || !isDeviceChannelRequestPath(url.pathname))
+        throw Object.assign(new Error('Path is not served over the device channel'), { status: 400 });
+      const headers = new Headers();
+      for (const [name, value] of message.headers) {
+        const lower = name.toLowerCase();
+        if (DROPPED_REQUEST_HEADERS.has(lower) || lower.startsWith('sec-') ||
+            lower.startsWith('x-aglit-worker-')) continue;
+        headers.append(name, value);
+      }
+      for (const [name, value] of upgradeHeaders) headers.set(name, value);
+      const hasBody = message.body !== undefined && message.method !== 'GET' && message.method !== 'HEAD';
+      const response = await dispatch(new Request(url, {
+        method: message.method,
+        headers,
+        ...(hasBody ? { body: fromBase64(message.body!) } : {}),
+        signal: controller.signal,
+      } as RequestInit));
+      const responseHeaders: [string, string][] = [];
+      // Cookies cannot cross the socket; credentials they carry stay on the HTTP handshake.
+      response.headers.forEach((value, name) => {
+        if (name.toLowerCase() !== 'set-cookie') responseHeaders.push([name, value]);
+      });
+      send({ t: 'res', id: message.id, status: response.status, statusText: response.statusText,
+        headers: responseHeaders });
+      if (response.body && !NULL_BODY_STATUSES.has(response.status)) {
+        const reader = response.body.getReader();
+        controller.signal.addEventListener('abort', () => { void reader.cancel().catch(() => {}); });
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done || !open || controller.signal.aborted) break;
+          for (let offset = 0; offset < value.byteLength; offset += CHUNK_BYTES)
+            send({ t: 'chunk', id: message.id, data: toBase64(value.subarray(offset, offset + CHUNK_BYTES)) });
+        }
+      }
+      send({ t: 'end', id: message.id });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const status = (error as { status?: number } | null)?.status;
+        send({ t: 'err', id: message.id, status: typeof status === 'number' ? status : 502,
+          message: error instanceof Error ? error.message : 'Device channel request failed' });
+      }
+    } finally {
+      inFlight.delete(message.id);
+    }
+  };
+
+  socket.addEventListener('message', event => {
+    const message = parseMessage(event.data);
+    if (!message) { open = false; socket.close(1008, 'Invalid channel message'); return; }
+    if (message.t === 'cancel') { inFlight.get(message.id)?.abort(); return; }
+    if (inFlight.has(message.id)) return;
+    if (inFlight.size >= MAX_IN_FLIGHT) {
+      send({ t: 'err', id: message.id, status: 429, message: 'Too many concurrent channel requests' });
+      return;
+    }
+    void run(message);
+  });
+  const shutdown = () => {
+    open = false;
+    for (const controller of inFlight.values()) controller.abort();
+    inFlight.clear();
+  };
+  socket.addEventListener('close', shutdown);
+  socket.addEventListener('error', shutdown);
+
+  return new Response(null, {
+    status: 101,
+    webSocket: client,
+    headers: { 'sec-websocket-protocol': DEVICE_CHANNEL_PROTOCOL },
+  } as unknown as ResponseInit);
+}

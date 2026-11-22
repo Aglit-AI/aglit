@@ -1,3 +1,4 @@
+import { deviceFetch } from '../api/device-channel';
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { withLocalUserMessageIdentity } from '../components/chat/dialog/localUserMessage';
 import { navigateWithinApp } from '../utils/appNavigation';
@@ -5501,7 +5502,7 @@ function ResolvedRemoteChatPage({
         return;
       }
       auditRefreshTriggeredRef.current = true;
-      void fetch(
+      void deviceFetch(
         `${remoteRuntimeApiBasePath}/chats/${encodeURIComponent(sessionIdParam)}/audit-link/refresh`,
         {
           method: 'POST',
