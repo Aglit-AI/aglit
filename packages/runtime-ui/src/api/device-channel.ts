@@ -11,6 +11,13 @@ const CONNECT_TIMEOUT_MS = 10_000;
 // The socket carries the cookies it opened with. Rotate it so a refreshed account session
 // cookie reaches new requests; the old socket closes once its last request finishes.
 const MAX_SOCKET_AGE_MS = 5 * 60_000;
+// A socket authenticates with the cookies of its handshake. The remote-session handshake
+// (HTTP) rotates the session cookie and its CSRF token, so each socket belongs to one CSRF
+// token, and an auth refusal retires the socket so the next request carries fresh cookies.
+const AUTH_REFUSED_STATUSES = new Set([401, 403]);
+const CSRF_COOKIE = /(?:^|;\s*)(?:aglit_csrf_token|_csrf)=([^;]*)/;
+const currentCsrfCookie = (): string =>
+  (typeof document !== 'undefined' ? CSRF_COOKIE.exec(document.cookie)?.[1] : undefined) ?? '';
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 // Must match the Public API's HTTP-only list: the remote-session handshake sets cookies.
 const HTTP_ONLY_PATH =
@@ -25,7 +32,7 @@ type Pending = {
 };
 
 type Channel = {
-  origin: string;
+  key: string;
   socket: WebSocket;
   ready: Promise<void>;
   pending: Map<number, Pending>;
@@ -77,22 +84,30 @@ const failAll = (channel: Channel, error: unknown) => {
   }
 };
 
+const retire = (channel: Channel) => {
+  channel.draining = true;
+  if (channels.get(channel.key) === channel) channels.delete(channel.key);
+  closeIfDrained(channel);
+};
+
 const closeIfDrained = (channel: Channel) => {
   if (channel.draining && channel.pending.size === 0) channel.socket.close(1000, 'rotated');
 };
 
-const openChannel = (origin: string): Channel => {
-  const existing = channels.get(origin);
+const openChannel = (origin: string, csrf: string): Channel => {
+  const key = origin + '\n' + csrf;
+  const existing = channels.get(key);
   if (existing && existing.socket.readyState <= WebSocket.OPEN) {
     if (Date.now() - existing.openedAt < MAX_SOCKET_AGE_MS) return existing;
-    existing.draining = true;
-    channels.delete(origin);
-    closeIfDrained(existing);
+    retire(existing);
   }
+  // Sockets for an older CSRF token finish their requests and close.
+  for (const other of [...channels.values()])
+    if (other.key !== key && other.key.startsWith(origin + '\n')) retire(other);
   const socket = new WebSocket(origin.replace(/^https:/, 'wss:') + CHANNEL_PATH, [CHANNEL_PROTOCOL]);
   const pending = new Map<number, Pending>();
   const channel: Channel = {
-    origin,
+    key,
     socket,
     pending,
     openedAt: Date.now(),
@@ -112,6 +127,7 @@ const openChannel = (origin: string): Channel => {
     if (!entry) return;
     if (message.t === 'res') {
       const status = message.status as number;
+      if (AUTH_REFUSED_STATUSES.has(status)) retire(channel);
       const headers = new Headers(message.headers as [string, string][]);
       if (NULL_BODY_STATUSES.has(status) || status < 200 || status > 599) {
         // A Response cannot carry these statuses with a body; the end/err message settles it.
@@ -154,10 +170,10 @@ const openChannel = (origin: string): Channel => {
     }
   });
   socket.addEventListener('close', () => {
-    if (channels.get(origin) === channel) channels.delete(origin);
+    if (channels.get(key) === channel) channels.delete(key);
     failAll(channel, transportError());
   });
-  channels.set(origin, channel);
+  channels.set(key, channel);
   return channel;
 };
 
@@ -170,7 +186,7 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
   const body = request.method === 'GET' || request.method === 'HEAD'
     ? undefined : new Uint8Array(await request.arrayBuffer());
   const url = new URL(request.url);
-  const channel = openChannel(url.origin);
+  const channel = openChannel(url.origin, currentCsrfCookie());
   await channel.ready;
   if (signal?.aborted) throw abortError(signal);
   if (channel.socket.readyState !== WebSocket.OPEN) throw transportError();
