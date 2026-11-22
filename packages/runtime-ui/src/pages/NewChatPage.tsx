@@ -214,6 +214,7 @@ const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 8;
 const DESKTOP_AUTOSTART_LEASE_TTL_MS = 30_000;
 const DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
 const MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX = 'aglit.mobile.composer-draft.v2';
+const NEW_CHAT_DRAFT_STORAGE_PREFIX = 'aglit.new-chat-draft.v1';
 
 const buildMobileComposerDraftStorageKey = (
   accountScopeKey: string | null,
@@ -228,27 +229,27 @@ const buildMobileComposerDraftStorageKey = (
   return `${MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX}:${encodeURIComponent(normalizedAccount)}:${encodeURIComponent(normalizedDeviceId)}`;
 };
 
-const readMobileComposerDraft = (storageKey: string | null): string => {
+const newChatDraftStorage = (): Storage =>
+  detectMobileEmbed() ? window.localStorage : window.sessionStorage;
+
+const readNewChatDraft = (storageKey: string | null, legacyKey: string | null): string | null => {
   if (typeof window === 'undefined' || !storageKey) {
-    return '';
+    return null;
   }
   try {
-    return window.localStorage.getItem(storageKey) ?? '';
+    return newChatDraftStorage().getItem(storageKey) ??
+      (legacyKey ? window.localStorage.getItem(legacyKey) : null);
   } catch {
-    return '';
+    return null;
   }
 };
 
-const persistMobileComposerDraft = (storageKey: string | null, draft: string): void => {
+const persistNewChatDraft = (storageKey: string | null, draft: string): void => {
   if (typeof window === 'undefined' || !storageKey) {
     return;
   }
   try {
-    if (draft.length > 0) {
-      window.localStorage.setItem(storageKey, draft);
-    } else {
-      window.localStorage.removeItem(storageKey);
-    }
+    newChatDraftStorage().setItem(storageKey, draft);
   } catch {
     // Draft persistence is best effort; the composer remains usable without storage.
   }
@@ -1873,32 +1874,40 @@ export const NewChatPage = React.memo(function NewChatPage() {
       window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileBridgeReady);
     };
   }, []);
-  const mobileComposerDraftStorageKey = React.useMemo(
+  const legacyComposerDraftStorageKey = React.useMemo(
     () =>
       buildMobileComposerDraftStorageKey(
         submissionAccount,
         routeDeviceId ?? remoteScopeDeviceId
       ),
     [
-      mobileEmbedRevision,
       submissionAccount,
       remoteScopeDeviceId,
       routeDeviceId,
     ]
   );
+  const newChatDraftStorageKey = submissionAccount
+    ? `${NEW_CHAT_DRAFT_STORAGE_PREFIX}:${encodeURIComponent(submissionAccount)}`
+    : null;
   const [draft, setDraft] = React.useState(() =>
-    readMobileComposerDraft(mobileComposerDraftStorageKey)
+    readNewChatDraft(newChatDraftStorageKey, legacyComposerDraftStorageKey) ?? ''
   );
+  const handleDraftChange = React.useCallback((nextDraft: string) => {
+    persistNewChatDraft(newChatDraftStorageKey, nextDraft);
+    setDraft(nextDraft);
+  }, [newChatDraftStorageKey]);
   const mobileDraftScopeRef = React.useRef({
-    key: mobileComposerDraftStorageKey, generation: 0, revision: 0, value: draft,
+    key: newChatDraftStorageKey, generation: 0, revision: 0, value: draft,
+    legacyKey: legacyComposerDraftStorageKey,
   });
-  if (mobileDraftScopeRef.current.key !== mobileComposerDraftStorageKey) {
-    const restoredDraft = readMobileComposerDraft(mobileComposerDraftStorageKey);
+  if (mobileDraftScopeRef.current.key !== newChatDraftStorageKey) {
+    const restoredDraft = readNewChatDraft(newChatDraftStorageKey, legacyComposerDraftStorageKey) ?? '';
     mobileDraftScopeRef.current = {
-      key: mobileComposerDraftStorageKey,
+      key: newChatDraftStorageKey,
       generation: mobileDraftScopeRef.current.generation + 1,
       revision: 0,
       value: restoredDraft,
+      legacyKey: legacyComposerDraftStorageKey,
     };
     // Reset before commit so the previous account's text cannot paint or persist in this scope.
     setDraft(restoredDraft);
@@ -1908,13 +1917,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }
   const [mobileDraftReadyGeneration, setMobileDraftReadyGeneration] = React.useState<number | null>(null);
   React.useEffect(() => {
-    const { generation, revision } = mobileDraftScopeRef.current;
-    if (!mobileComposerDraftStorageKey || readMobileComposerDraft(mobileComposerDraftStorageKey)) {
+    const { generation, legacyKey, revision } = mobileDraftScopeRef.current;
+    if (!newChatDraftStorageKey || readNewChatDraft(newChatDraftStorageKey, legacyKey) !== null) {
       setMobileDraftReadyGeneration(generation);
       return;
     }
     let cancelled = false;
-    void requestMobileComposerDraftFromNative(mobileComposerDraftStorageKey).then(restoredDraft => {
+    void requestMobileComposerDraftFromNative(newChatDraftStorageKey).then(async savedDraft => {
+      if (cancelled || mobileDraftScopeRef.current.generation !== generation) return;
+      const restoredDraft = savedDraft ?? (legacyKey ? await requestMobileComposerDraftFromNative(legacyKey) : null);
       if (cancelled || mobileDraftScopeRef.current.generation !== generation) return;
       if (mobileDraftScopeRef.current.revision === revision && restoredDraft !== null) {
         setDraft(restoredDraft);
@@ -1922,17 +1933,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setMobileDraftReadyGeneration(generation);
     });
     return () => { cancelled = true; };
-  }, [mobileComposerDraftStorageKey]);
+  }, [newChatDraftStorageKey]);
   React.useEffect(() => {
     // Do not overwrite native-only saved text with the empty initial composer while restoring.
     // A new user edit owns this scope immediately and supersedes any delayed restore.
     if (mobileDraftReadyGeneration !== mobileDraftScopeRef.current.generation &&
       mobileDraftScopeRef.current.revision === 0) return;
-    persistMobileComposerDraft(mobileComposerDraftStorageKey, draft);
-    if (mobileComposerDraftStorageKey) {
-      persistMobileComposerDraftToNative(mobileComposerDraftStorageKey, draft);
+    persistNewChatDraft(newChatDraftStorageKey, draft);
+    if (newChatDraftStorageKey) {
+      persistMobileComposerDraftToNative(newChatDraftStorageKey, draft);
     }
-  }, [draft, mobileComposerDraftStorageKey, mobileDraftReadyGeneration]);
+  }, [draft, newChatDraftStorageKey, mobileDraftReadyGeneration, mobileEmbedRevision]);
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
   const [desktopStreamStartState, setDesktopStreamStartState] = React.useState<
     'idle' | 'starting' | 'ready' | 'error'
@@ -2105,7 +2116,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const composerAttachmentKey = useAttachmentStorageKey(composerAttachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
   const requestedProjectEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
-  const isCodePage = window.location.pathname.replace(/\/+$/, '') === '/code';
+  const isCodePage = /^\/(projects|code)\/*$/.test(window.location.pathname);
   // Project arguments must use the same admitted device owner as their transport,
   // not the template that can be present while New Chat is bootstrapping.
   const projectEmployeeId = isRemoteScopedRoute && !remoteScopeAuthReady ? null
@@ -2113,8 +2124,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
       : requestedProjectEmployeeId;
   const projectDeviceId = isCodePage ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
-  const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedEmployee.id]);
-  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined});
+  const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedEmployee.id]);
+  const projectScopeKey = isCodePage ? `code:${newChatProjectScope}` : newChatProjectScope;
+  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isCodePage});
   const [projectAvailability, setProjectAvailability] = React.useState({ scope: '', available: false });
   const reportProjectAvailability = React.useCallback((available: boolean) => {
     setProjectAvailability({ scope: projectScopeKey, available });
@@ -2754,11 +2766,36 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const selectEmployeeDevice = (deviceId: string) => {
     if (onSelectRemoteHeaderDevice) {
       onSelectRemoteHeaderDevice(deviceId);
-    } else {
-      pushRemoteRoute({ deviceId, view: 'new-chat', sessionId: null, mode: 'text', employeeId: null, sessionInitEmployeeId: null });
-      setCurrentView('new-chat');
+      return;
     }
+    if (isCodePage) {
+      if (deviceId === effectiveRemoteDeviceId && projectEmployeeId) return;
+      window.history.pushState({ aglitRemoteRouteScope: { deviceId, employeeId: null, sessionId: null } }, '', '/projects');
+      window.dispatchEvent(new Event('aglit:remote-url-changed'));
+      return;
+    }
+    pushRemoteRoute({ deviceId, view: 'new-chat', sessionId: null, mode: 'text', employeeId: null, sessionInitEmployeeId: null });
+    setCurrentView('new-chat');
   };
+  const projectEmployeeSelector = <RemoteEmployeeSelector
+    devices={headerSelectorDevices}
+    selectedDeviceId={headerSelectorSelectedDeviceId}
+    onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
+    onSelectDevice={selectEmployeeDevice}
+    onDeleteDevice={onDeleteRemoteHeaderDevice ?? undefined}
+    devicePreviewSrcs={devicePreviewSrcs}
+    onOpenAgentSettings={target => openAgentConfigForTarget({
+      employeeId: target.employeeId,
+      agentName: target.agentName,
+      onDeleteEmployee: target.onDeleteEmployee,
+      device: useLocalDesktopTransport && target.device?.deviceId === headerSelectorSelectedDeviceId ? undefined : target.device,
+    })}
+  />;
+  React.useEffect(() => {
+    if (isCodePage && !effectiveRemoteDeviceId && headerSelectorSelectedDeviceId) {
+      onSelectRemoteHeaderDevice?.(headerSelectorSelectedDeviceId);
+    }
+  }, [isCodePage, effectiveRemoteDeviceId, headerSelectorSelectedDeviceId, onSelectRemoteHeaderDevice]);
   const newChatHref = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return '#';
@@ -3186,6 +3223,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       prepareVoice?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
       focus?: boolean;
+      reviewProject?: { path: string; employeeId: string };
     }): Promise<string> => {
       writeDevNewChatDebug({
         stage: 'createSessionStart',
@@ -3201,6 +3239,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const resolvedAutoApproveTools =
         typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : false;
       const resolvedInitEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId;
+      if (options?.reviewProject && options.reviewProject.employeeId !== resolvedInitEmployeeId) {
+        throw new Error('The review checkout and chat are on different computers. Open Review on the checkout’s computer.');
+      }
+      const workingDirectory = options?.reviewProject?.path ?? selectedProjectDirectory;
       if (
         !resolvedInitEmployeeId ||
         (resolvedInitEmployeeId === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady)
@@ -3218,7 +3260,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         userInitiated: true as const,
         autoApproveTools: resolvedAutoApproveTools,
         ...(options?.prepareVoice ? { prepareVoice: true } : {}),
-        ...(selectedProjectDirectory ? { workingDirectory: selectedProjectDirectory } : {}),
+        ...(workingDirectory ? { workingDirectory } : {}),
         // Presentation belongs to the caller; initialization must not open a full-screen chat.
         focus: options?.focus ?? false,
         ...(options?.provider ? { provider: options.provider } : {}),
@@ -3245,7 +3287,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         throw new Error(result.error || 'Failed to initialize chat session');
       }
       const normalizedSessionId = result.sessionId.trim();
-      createdSessionDirectoriesRef.current[normalizedSessionId] = selectedProjectDirectory;
+      createdSessionDirectoriesRef.current[normalizedSessionId] = workingDirectory;
       const resolvedSessionEmployeeId = normalizeSessionEmployeeId(result.employeeId) ?? resolvedInitEmployeeId;
       if (resolvedSessionEmployeeId) {
         createdSessionEmployeeIdsRef.current[normalizedSessionId] = resolvedSessionEmployeeId;
@@ -4045,7 +4087,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   React.useEffect(() => {
     setDraftSessionId(null);
     draftSessionPromiseRef.current = null;
-  }, [mobileComposerDraftStorageKey, selectedEmployee.id]);
+  }, [legacyComposerDraftStorageKey, selectedEmployee.id]);
 
   React.useEffect(() => {
     if (!todoSessionId) {
@@ -4062,6 +4104,33 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setDraftModel({ scope: draftModelScope });
   }
   const draftModelSelection = draftModel.scope === draftModelScope ? draftModel.selection : undefined;
+  const startLocalCommitChat = async (path: string) => {
+    if (!isCodePage || !projectEmployeeId || path !== projectDirectoryPreference ||
+      (isRemoteScopedRoute && (!remoteScopeAuthReady || !projectDeviceId || projectDeviceId !== remoteScopeDeviceId))) {
+      throw new Error('The project checkout is no longer available on this computer. Reopen Local review and try again.');
+    }
+    const scope = useRemoteScopeStore.getState().cacheEpoch;
+    const message = [
+      'Commit the uncommitted changes in this project as separate, focused commits and push the integration branch.',
+      'Read the repository instructions and resolve the configured base and integration branches from .aglit/dev-swarm.json (or the repository defaults). Verify the current checkout and branch before editing. If the tree is clean, the branch differs, or ownership of changes is unclear, stop and explain rather than switching branches or staging unrelated work.',
+      'Use a Conventional Commit subject for every commit. After a blank line, add `Guide: stable-key | Feature or fix`, an overview, and `* path/to/file` with an indented summary for every changed repository-relative path. Use the new path for a rename. Reuse the key for the same feature and use a different key for unrelated changes.',
+      'Validate the exact staged paths and commit messages. Preserve concurrent work, never force-push or rewrite published history, and stop on a non-fast-forward push. If the branch already had unpublished commits before this request, keep the new commits local and report that pushing would also publish earlier work. Report the commit hashes and Guide coverage.',
+    ].join('\n\n');
+    const sessionId = await createSession({ reviewProject: { path, employeeId: projectEmployeeId } });
+    const launchEmployeeId = getCreatedSessionEmployeeId(sessionId, projectEmployeeId);
+    if (launchEmployeeId !== projectEmployeeId || useRemoteScopeStore.getState().cacheEpoch !== scope) {
+      throw new Error('The chat target changed. No commit request was sent.');
+    }
+    const dispatch = queuePendingRemoteNewChatLaunch({
+      sessionId,
+      employeeId: launchEmployeeId,
+      agentName: resolveLaunchedAgentName(launchEmployeeId),
+      deviceId: projectDeviceId ?? undefined,
+      message,
+    });
+    openLaunchedTextChat(sessionId, launchEmployeeId, message);
+    await dispatch;
+  };
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
@@ -4098,7 +4167,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
 
       const restoreSubmittedDraft = () => {
-        if (!effectiveDraft) {
+        if (!effectiveDraft || useWebChatDockStore.getState().accountScopeKey !== submissionAccount) {
           return;
         }
         setDraft(currentDraft => (currentDraft.length === 0 ? effectiveDraft : currentDraft));
@@ -4123,7 +4192,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ) {
           return;
         }
-        setDraft('');
+        handleDraftChange('');
         setLaunchingText(true);
         let launchHandedOff = false;
         try {
@@ -4247,6 +4316,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       sessionLaunchEmployeeId,
       installedLaunchEmployeeId,
       draft,
+      handleDraftChange,
       draftModelSelection,
       draftModelEmployeeId,
       draftModelEpoch,
@@ -4912,6 +4982,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setChatsDrawerOpen(false);
   };
 
+
   return (
     <div
       className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName} ${
@@ -4973,9 +5044,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
           }`}
         >
           {isCodePage ? (
-            projectEmployeeId ? <ProjectSyncDialog
-              key={projectScopeKey}
+            <ProjectSyncDialog
               standalone
+              employeeSelector={projectEmployeeSelector}
               employeeId={projectEmployeeId}
               deviceId={projectDeviceId ?? undefined}
               teamId={selectedEmployee.teamId || undefined}
@@ -4984,8 +5055,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
               projects={registeredProjects}
               preferenceError={projectPreferenceError}
               onSelect={selectProjectDirectory}
+              onCommitLocalChanges={startLocalCommitChat}
               onClose={handleOpenNewChatPage}
-            /> : <div role="status" className="p-6 text-sm text-neutral-600">Connecting to the project’s computer…</div>
+            />
           ) : (
             <section
               data-aglit-mobile-stream-surface="true"
@@ -5174,24 +5246,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
                     <NewChatProjectCard
-                      employeeSelector={
-                        <RemoteEmployeeSelector
-                          devices={headerSelectorDevices}
-                          selectedDeviceId={headerSelectorSelectedDeviceId}
-                          onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-                          onSelectDevice={selectEmployeeDevice}
-                          onDeleteDevice={onDeleteRemoteHeaderDevice ?? undefined}
-                          devicePreviewSrcs={devicePreviewSrcs}
-                          onOpenAgentSettings={target => {
-                            openAgentConfigForTarget({
-                              employeeId: target.employeeId,
-                              agentName: target.agentName,
-                              onDeleteEmployee: target.onDeleteEmployee,
-                              device: useLocalDesktopTransport && target.device?.deviceId === headerSelectorSelectedDeviceId ? undefined : target.device,
-                            });
-                          }}
-                        />
-                      }
+                      employeeSelector={projectEmployeeSelector}
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       deviceSelector={(nativePeer && !participantPrimaryStream) || (useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
                         <AssignedStreamDeviceSelector devices={chatDesktopParticipants.devices.filter(device => device.deviceId === chatDesktopParticipants.primaryLaptopDeviceId)} selectedId={chatDesktopParticipants.primaryLaptopDeviceId}
@@ -5215,6 +5270,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     <NewChatComposer
                       modelPicker={routeView === 'new-chat' && draftModelEmployeeId ? <ChatModelPicker key={draftModelScope}
                         employeeId={draftModelEmployeeId} deviceId={effectiveRemoteDeviceId}
+                        connectForCatalog={isRemoteScopedRoute && effectiveRemoteDeviceId && effectiveRemoteDeviceId === getRemoteDeviceId() ? ensureRemoteScopedSession : undefined}
                         value={draftModelSelection} defaults={draftModelEmployeeId === sessionLaunchEmployeeId ? currentVoiceSettings : undefined} disabled={launchingText || launchingVoice}
                         onChange={async selection => setDraftModel({ scope: draftModelScope, selection })} /> : undefined}
                       employeeId={sessionLaunchEmployeeId || employeeId}
@@ -5223,7 +5279,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       attachmentSessionId={composerAttachmentSessionId}
                       attachmentStorageKey={composerAttachmentKey}
                       draft={draft}
-                      onDraftChange={setDraft}
+                      onDraftChange={handleDraftChange}
                       onSubmit={(draftOverride?: string) => {
                         reportDevVoice('chat-send-tap');
                         void handleSubmit(draftOverride);

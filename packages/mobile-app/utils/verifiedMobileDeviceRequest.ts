@@ -1,5 +1,6 @@
 import {
-  generateNonce, prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, signRaw,
+  createRemoteFrameDecoder, decryptPayload, deriveAESKey, generateNonce, isEncryptedEnvelope,
+  prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, signRaw,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -72,11 +73,50 @@ export type NativeDeviceAssetContext = {
 export type NativeDeviceReadObservation={phase:'before-pin'|'prepare'|'network'|'after-pin';edge:'start'|'complete'|'failed';elapsedMs:number;
   failure:'none'|'owner'|'session'|'transport'|'http'|'authentication'|'invalid'|'aborted'|'deadline'|'other';httpStatus:number|null};
 export type NativeDeviceReadObserver=(event:NativeDeviceReadObservation)=>void;
+type VerifiedStreamConsumer = (payload: unknown) => void | Promise<void>;
+
+async function consumeVerifiedDeviceStream(response: Response, nonce: string, key: Uint8Array,
+  assertCurrent: () => void, receive: VerifiedStreamConsumer) {
+  const reader = response.body?.getReader();
+  if (!reader) throw denied('authenticated_device_stream_required');
+  const frames = createRemoteFrameDecoder({ channel: 'http', direction: 'response', requestNonce: nonce, httpStatus: response.status });
+  const decoder = new TextDecoder();
+  let pending = '';
+  const accept = async (line: string) => {
+    if (!line.startsWith('data:')) return;
+    assertCurrent();
+    const envelope: unknown = JSON.parse(line.slice(5).trim());
+    if (!isEncryptedEnvelope(envelope)) throw denied('authenticated_device_stream_required');
+    const frame = frames.accept(decryptPayload(key, envelope));
+    if (!frame.done) await receive(frame.payload);
+  };
+  try {
+    for (;;) {
+      const next = await reader.read();
+      assertCurrent();
+      if (next.done) break;
+      pending += decoder.decode(next.value, { stream: true });
+      if (pending.length > 16 * 1024 * 1024) throw denied('device_read_too_large', 400);
+      let end: number;
+      while ((end = pending.indexOf('\n')) >= 0) {
+        await accept(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+      }
+    }
+    pending += decoder.decode();
+    if (pending) await accept(pending);
+    frames.assertComplete();
+    assertCurrent();
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
 
 /** Native callers construct closed operation requests; never expose this as a WebView HTTP proxy. */
 export async function performVerifiedMobileDeviceRequest(
   scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown; timeoutMs?: number },
-  getContext: () => NativeDeviceAssetContext, observe?: NativeDeviceReadObserver
+  getContext: () => NativeDeviceAssetContext, observe?: NativeDeviceReadObserver, receive?: VerifiedStreamConsumer
 ): Promise<Record<string, unknown>> {
   const measured=async<T,>(phase:NativeDeviceReadObservation['phase'],action:()=>Promise<T>):Promise<T>=>{
     if(!observe)return action();
@@ -117,6 +157,8 @@ export async function performVerifiedMobileDeviceRequest(
     assertCurrent();if(value!==session.verifiedIdentityFingerprint)throw denied('verified_device_session_required');return value;
   });
   const transportUrl = new URL(request.path, context.runtimeBaseUrl).toString();
+  if (receive && (request.method !== 'POST' || !url.pathname.endsWith('/models/responses')))
+    throw denied('invalid_device_stream_request', 400);
   const prepare = request.method === 'GET' ? prepareSignedRemoteSessionRequest : prepareEncryptedRemoteSessionRequest;
   const preparationStarted=Date.now();
   const reportPreparation=(edge:'start'|'complete'|'failed')=>{
@@ -146,9 +188,11 @@ export async function performVerifiedMobileDeviceRequest(
     const {response,encoded}=await measured('network',async()=>{
     let response: Response;
     try {
-      response = await fetch(transportUrl, {
-        method: request.method, headers: { ...prepared.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
+      const send = receive ? (await import('expo/fetch')).fetch as unknown as typeof fetch : fetch;
+      response = await send(transportUrl, {
+        method: request.method, headers: { ...prepared.headers, 'Content-Type': 'application/json', Accept: receive ? 'text/event-stream' : 'application/json' },
         ...(request.method === 'POST' ? { body: JSON.stringify(prepared.jsonBody) } : {}), signal: controller.signal,
+        ...(receive ? { redirect: 'error' as const } : {}),
       });
     } catch (error) {
       throw denied('native_device_read_transport_failed',
@@ -169,6 +213,18 @@ export async function performVerifiedMobileDeviceRequest(
       } catch { /* Preserve the HTTP status when an error body is unavailable. */ }
       throw Object.assign(denied(`native_asset_read_failed_${response.status}`, response.status), { diagnostic });
     }
+    if (receive) {
+      const privateKey = context.encryption.privateKeyBase64;
+      if (!privateKey || !response.headers.get('content-type')?.includes('text/event-stream'))
+        throw denied('authenticated_device_stream_required');
+      const key = deriveAESKey(privateKey, session.serverPublicKey);
+      await consumeVerifiedDeviceStream(response, prepared.headers['x-aglit-request-nonce'], key, () => {
+        assertCurrent();
+        if (controller.signal.aborted || SecureStore.getItem(mobileDeviceIdentityStorageKey(context.accountId!, deviceId)) !== pin)
+          throw denied('native_asset_scope_changed');
+      }, receive);
+      return {response,encoded:null};
+    }
     if (!response.headers.get('content-type')?.includes('application/json')) throw denied('authenticated_asset_required');
     return {response,encoded:await readBoundedResponse(response)};
     });
@@ -178,6 +234,7 @@ export async function performVerifiedMobileDeviceRequest(
       assertCurrent();
     });
     assertCurrent();
+    if (encoded === null) return {};
     if (encoded.length > 8 * 1024 * 1024) throw new Error('asset_too_large');
     const payload = prepared.decryptResponse?.(JSON.parse(encoded), response.status) as Record<string, unknown>;
     assertCurrent();

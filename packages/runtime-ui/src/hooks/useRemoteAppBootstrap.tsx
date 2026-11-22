@@ -2860,7 +2860,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const handleRemoteHeaderDeviceSelect = useCallback(
     (nextDeviceId: string) => {
       const normalized = nextDeviceId.trim();
-      if (!normalized || normalized === (deviceId || remoteHeaderSelectedDeviceId)) {
+      const projectsPage = /^\/(projects|code)\/*$/.test(window.location.pathname);
+      if (!normalized || (!projectsPage && normalized === (deviceId || remoteHeaderSelectedDeviceId))) {
         return;
       }
       // Invalidate the old employee's reads before changing the route. Its
@@ -2874,7 +2875,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       clearRemoteResolvedContext();
       persistPinnedRemoteDeviceId(normalized);
       setRemoteHeaderSelectedDeviceId(normalized);
-      pushRoute({
+      const selectRoute = projectsPage ? replaceRoute : pushRoute;
+      selectRoute({
         deviceId: normalized,
         view: 'new-chat',
         sessionId: null,
@@ -2882,7 +2884,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         sessionInitEmployeeId: null,
       });
     },
-    [clearRemoteResolvedContext, deviceId, remoteHeaderDevices, remoteHeaderSelectedDeviceId, pushRoute]
+    [clearRemoteResolvedContext, deviceId, remoteHeaderDevices, remoteHeaderSelectedDeviceId, pushRoute, replaceRoute]
   );
 
   const refreshRemoteHeaderDevices = useCallback(async () => {

@@ -187,7 +187,7 @@ export const navigateEmployeeChatLink = (
     !route.sessionId ||
     url.hash ||
     url.searchParams.get('fullScreen') === 'true' ||
-    [...url.searchParams.keys()].some(key => !['mode', 'deviceId', 'taskId', 'fullScreen'].includes(key))
+    [...url.searchParams.keys()].some(key => !['employeeId', 'sessionId', 'mode', 'deviceId', 'taskId', 'fullScreen'].includes(key))
   ) {
     return false;
   }

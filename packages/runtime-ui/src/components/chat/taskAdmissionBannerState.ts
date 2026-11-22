@@ -191,17 +191,12 @@ export const resolveTaskAdmissionBannerState = ({
       kind: 'retrying',
     };
   }
-  if (hasPreviousRun || hasStartedRun) {
+  if (hasPreviousRun || hasStartedRun || (!blockedForCapacity && !blockedForResource)) {
     return { visible: false, title: '' };
   }
   return {
     visible: true,
-    title: blockedForCapacity
-      ? 'Waiting for employee availability'
-      : blockedForResource
-        ? 'Waiting for the device'
-        : 'Waiting to start',
-    description: 'The employee will start this task when ready.',
+    title: blockedForCapacity ? 'Waiting for employee availability' : 'Waiting for the device',
     kind: 'queued',
   };
 };

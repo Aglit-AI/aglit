@@ -15,6 +15,7 @@ import { NativeSessionStore } from './sessionStore';
 type Schema = Record<string, unknown>;
 type RuntimeOptions = {
   sessions: NativeSessionStore;
+  chatAttachments?: ReturnType<typeof import('./nativeChatAttachments').createNativeChatAttachments>;
   accountNamespace?: string;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
@@ -139,13 +140,13 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if ((body.employeeId !== undefined && body.employeeId !== sessions.employeeId) || (input.operationId !== 'updateAgentModelSelection' && body.model !== undefined && body.model !== options.state().model) ||
           (input.operationId !== 'updateAgentModelSelection' && body.provider !== undefined && body.provider !== (options.state().provider ?? 'codex'))) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
-      if (Array.isArray(body.attachments) && body.attachments.length)
+      if (Array.isArray(body.attachments) && body.attachments.length && (input.operationId !== 'providerStreamPublic' || !options.chatAttachments))
         throw new Error('Attachments are not supported by this phone computer yet. Your message and attachments have not been sent.');
       if (body.forkSessionId !== undefined || body.context !== undefined || body.autoApproveTools === true)
         throw new Error('This mobile operation is not supported yet');
     }
   }
-  function prepareMessage(input: PrivateNativeRuntimeRequest) {
+  async function prepareMessage(input: PrivateNativeRuntimeRequest) {
     const body = input.body as Record<string, unknown>;
     const sessionId = body.sessionId;
     if (typeof sessionId !== 'string') throw new Error('Initialize this mobile chat first');
@@ -156,9 +157,14 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     if (!message.trim() || message.length > 16000) throw new Error('Invalid mobile chat message');
     const clientMessageId = body.queuedMessageId;
     if (clientMessageId !== undefined && (typeof clientMessageId !== 'string' || !clientMessageId.trim() || clientMessageId.length > 256)) throw new Error('Invalid client message identifier');
-    const duplicate = typeof clientMessageId === 'string' && sessions.hasAcceptedMessage(sessionId, clientMessageId, message);
+    const assertCurrent = () => { if (invalidated) throw new Error('Native chat changed before the message was sent'); };
+    const attachments = Array.isArray(body.attachments) && body.attachments.length
+      ? await options.chatAttachments!.save(sessionId, sessions.employeeId, sessions.deviceId, body.attachments, assertCurrent)
+      : undefined;
+    assertCurrent();
+    const duplicate = typeof clientMessageId === 'string' && sessions.hasAcceptedMessage(sessionId, clientMessageId, message, attachments);
     if (!duplicate) sessions.assertCanRun(sessionId, message);
-    return { sessionId, message, clientMessageId: clientMessageId as string | undefined, duplicate };
+    return { sessionId, message, clientMessageId: clientMessageId as string | undefined, duplicate, attachments };
   }
   function getConversation(input: PrivateNativeRuntimeRequest) {
     const conversation = sessions.conversation(input.pathParams.sessionId);
@@ -348,12 +354,12 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           return response(200, { success: true });
         }
         if (input.operationId === 'providerStreamPublic') {
-          const turn = prepareMessage(input);
+          const turn = await prepareMessage(input);
           if (!turn.duplicate) {
             // JSON acknowledgement follows the durable user receipt. Provider work
             // continues through canonical session/global streams after this returns.
             await new Promise<void>((resolve, reject) => {
-              void sessions.run(turn.sessionId, turn.message, turn.clientMessageId, resolve).catch(reject);
+              void sessions.run(turn.sessionId, turn.message, turn.clientMessageId, resolve, turn.attachments).catch(reject);
             });
           }
           return response(200, { success: true, sessionId: turn.sessionId, messageAcceptanceVersion: 1 });
@@ -588,14 +594,14 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       }
     },
     async openStream(input, listener) {
-      let turn: ReturnType<typeof prepareMessage> | undefined;
+      let turn: Awaited<ReturnType<typeof prepareMessage>> | undefined;
       try {
         // Admission happens before any subscription or durable session mutation.
         // Expose an explicit rejection just like request(), so the composer can
         // restore the unsent draft rather than retry an uncertain delivery.
         admit(input);
         if (!streams.has(input.operationId)) throw new Error('Unavailable mobile stream');
-        turn = input.operationId === 'providerStreamPublic' ? prepareMessage(input) : undefined;
+        turn = input.operationId === 'providerStreamPublic' ? await prepareMessage(input) : undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Mobile request failed';
         options.report?.({ operationId: input.operationId, status: 400, error: message });
@@ -620,6 +626,29 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       try { listener({ type: 'open', status: 200, headers: streamHeaders }); } catch (error) { close(); throw error; }
       const send = (value: unknown) => lifecycle.writeEvent(value);
       const tasksOnly = input.operationId === 'activeChatsStream' && bool(input.query.tasksOnly, false);
+      if (input.operationId === 'activeChatsStream' && !tasksOnly && bool(input.query.todoAttention, false)) {
+        try {
+          const tickets = new Map(options.tasks?.openTaskChats().map(task => [task.sessionId, task.ticketId]));
+          const candidates = sessions.summaries().filter(session => !session.awaitingUserMessage
+            && (session.status === 'active' || tickets.has(session.id)));
+          const openTodoChats = (await Promise.all(candidates.map(async session => {
+            const { items } = await sessions.todo(session.id, { action: 'view', statusFilter: 'unresolved' });
+            const openTodoCount = Array.isArray(items) ? items.filter(item => item.type !== 'message').length : 0;
+            return openTodoCount ? {
+              sessionId: session.id, employeeId: sessions.employeeId, taskName: session.title,
+              ticketId: tickets.get(session.id), openTodoCount,
+            } : null;
+          }))).filter(Boolean);
+          send({ type: 'sessions', sessions: sessions.activeSummaries(), openTodoChats });
+        } catch {
+          send({ type: 'sessions', sessions: sessions.activeSummaries(), todoAttentionIncomplete: true });
+        } finally {
+          if (!lifecycle.isDisconnected()) {
+            try { listener({ type: 'end' }); } finally { close(); }
+          }
+        }
+        return close;
+      }
       releaseTasks = tasksOnly ? options.tasks?.subscribe(() => send({ type: 'tasks_changed' })) : undefined;
       const forward = (event: import('./sessionStore').NativeSessionEvent) => {
         if (tasksOnly) return;
@@ -642,7 +671,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if (input.operationId === 'activeChatsStream') send(tasksOnly ? { type: 'tasks_changed' } : { type: 'sessions', sessions: sessions.activeSummaries() });
       if (turn) {
         if (turn.duplicate) { finish(); return close; }
-        void sessions.run(turn.sessionId, turn.message, turn.clientMessageId).then(finish, () => {
+        void sessions.run(turn.sessionId, turn.message, turn.clientMessageId, undefined, turn.attachments).then(finish, () => {
           // The store publishes the actual provider_error/session_stop receipt before ending.
           finish();
         });

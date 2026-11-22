@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -76,29 +76,15 @@ export function TaskAdmissionBanner({
   const reassigning = ['pending', 'staged'].includes(
     record(record(queryClient.getQueryData(queryKey)).task?.reassignment).status
   );
-  // Each refresh is three or four p1_task reads on the device, and task notices fire on
-  // every runtime tick. Only a task that is waiting, paused, scheduled or moving follows
-  // them closely; a running or finished task changes through its pushed execution status.
-  const cached = record(queryClient.getQueryData(queryKey));
-  const cachedTask = record(cached.task);
-  const cachedState = String(record(cached.durableState).status ?? '');
-  const followTaskNotices = reassigning || !cached.task ||
-    ['waiting', 'starting', 'paused'].includes(cachedState) ||
-    String(cachedTask.status ?? '').toLowerCase() === 'paused' ||
-    typeof cachedTask.nextRunAt === 'string';
+  // Three p1_task reads per refresh in every visible dock card: refresh from the
+  // task stream at most every 10s.
   useLiveTaskChanges(
     Boolean(taskId) && identity.ready,
     identity.key,
-    [{ deviceId: deviceId || '', queryKey,
-      minIntervalMs: reassigning ? 0 : followTaskNotices ? 10_000 : 120_000 }],
+    // A pending reassignment re-reads on the next task notice instead of every 2.5s.
+    [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 10_000 }],
     queryClient
   );
-  const lastExecutionStatus = useRef(executionStatus);
-  useEffect(() => {
-    if (lastExecutionStatus.current === executionStatus) return;
-    lastExecutionStatus.current = executionStatus;
-    if (taskId) void queryClient.invalidateQueries({ queryKey, exact: true });
-  }, [executionStatus, taskId, queryClient, queryKey]);
   const query = useQuery({
     queryKey,
     enabled: Boolean(taskId) && identity.ready,

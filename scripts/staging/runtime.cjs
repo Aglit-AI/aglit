@@ -107,34 +107,6 @@ const DRAIN_MS=2500,CHILD_EXIT_MS=8000;
 const HEAVY_FOREIGN_MB=512,FOREIGN_TOTAL_MB=4096,SWAP_DEGRADED_MB=4096,MEMORY_FREE_DEGRADED_PERCENT=15;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function log(message){console.log(new Date().toISOString()+' '+message);}
-function writePrivateAtomic(file,contents){
- const temporary=file+'.'+process.pid+'.'+crypto.randomUUID();
- const fd=fs.openSync(temporary,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
- try{
-  try{fs.writeFileSync(fd,contents);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-  fs.renameSync(temporary,file);
- }finally{try{fs.unlinkSync(temporary);}catch(error){if(error.code!=='ENOENT')throw error;}}
-}
-// The server CLI holds an exclusive state lock and removes it when it exits. A server
-// killed after its stop deadline (memory recycle, launchd timeout) leaves the lock
-// behind, and every later start refuses it. Reclaim it only when its recorded owner no
-// longer runs a server for this state directory.
-function reclaimStaleServerLock(directory){
- const file=path.join(directory,'server.lock');
- let bytes;
- try{
-  const s=fs.lstatSync(file);
-  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||(s.mode&0o077))throw Error('Owner-only Staging server lock required');
-  bytes=fs.readFileSync(file);
- }catch(error){if(error.code==='ENOENT')return;throw error;}
- const owner=JSON.parse(bytes.toString('utf8'));
- if(!Number.isInteger(owner?.pid)||owner.pid<=0||typeof owner.nonce!=='string')throw Error('Unrecognized Staging server lock');
- const holder=processTable().find(row=>row.pid===owner.pid);
- if(holder&&holder.args.includes('--state-dir '+directory))return;
- if(!fs.readFileSync(file).equals(bytes))return;
- fs.unlinkSync(file);
- log('Reclaimed Staging server lock left by exited server '+owner.pid);
-}
 function warn(message){console.error(new Date().toISOString()+' '+message);}
 function processTable(){
  const out=execFileSync('/bin/ps',['-axo','pid=,ppid=,uid=,rss=,args='],{encoding:'utf8',timeout:5000,maxBuffer:16<<20});
@@ -230,7 +202,6 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  const binPath=path.dirname(installedOpenOrange(install))+':';
  await freePort(58988); // Refuse adoption of an unrelated existing listener.
  function spawnServer(){
-  reclaimStaleServerLock(path.join(state,'server'));
   return spawn(process.execPath,[cli,'start','--open-orange','--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
    cwd:install,env:{...sharedEngine?.environment,PATH:binPath+path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
      AGLIT_DEVICE_TRANSPORT_PROVIDER:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??'tailscale',
@@ -325,22 +296,6 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  }
  const sendAsset=createAssetResponder(directory,artifact,mime);
  const sendRetained=createRetainedAssetResponder(state,slot,mime);
- // Per-minute request accounting by route shape (identifiers removed, no query or
- // body), so Staging load can be attributed to its callers' routes.
- const requestStats=new Map();
- function countRequest(method,pathname,status,ms){
-  const route=method+' '+String(pathname).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,':id')
-   .replace(/rdw-[A-Za-z0-9-]+/g,':rdw').replace(/[0-9a-f]{16,}/gi,':hex').replace(/[0-9]{3,}/g,':n').slice(0,120);
-  let entry=requestStats.get(route);
-  if(!entry){if(requestStats.size>=500)return;entry={count:0,ms:0,max:0,errors:0};requestStats.set(route,entry);}
-  entry.count++;entry.ms+=ms;entry.max=Math.max(entry.max,ms);if(status>=400)entry.errors++;
- }
- function logRequestStats(){
-  if(!requestStats.size)return;
-  const rows=[...requestStats].sort((a,b)=>b[1].count-a[1].count),total=rows.reduce((sum,[,v])=>sum+v.count,0);
-  log('Staging requests/min '+total+': '+rows.slice(0,20).map(([route,v])=>route+' x'+v.count+' avg'+Math.round(v.ms/v.count)+'ms max'+v.max+'ms'+(v.errors?' err'+v.errors:'')).join(' | '));
-  requestStats.clear();
- }
  server=http.createServer(async(req,res)=>{
   try{
    const pathname=requestPath(req);
@@ -357,8 +312,8 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    if(file){await sendAsset(req,res,file);return;}
    if(sendRetained&&await sendRetained(req,res,pathname))return;
    if(recycling||stopping){res.writeHead(503,{'cache-control':'no-store','retry-after':'5'});res.end('Staging server restarting');return;}
-   inflight++;let counted=true;const began=Date.now();
-   res.once('close',()=>{if(counted){counted=false;inflight--;countRequest(req.method,pathname,res.statusCode,Date.now()-began);}});
+   inflight++;let counted=true;
+   res.once('close',()=>{if(counted){counted=false;inflight--;}});
    proxyStagingRequest(req,res,proxyHeaders(req));
   }catch{res.writeHead(400,{'cache-control':'no-store'});res.end('Invalid staging request');}
  });
@@ -385,11 +340,11 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  });
  try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(58987,'127.0.0.1',resolve);});}catch(error){stop();throw error;}
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{shutdown(signal).catch(error=>{warn('Staging drain failed: '+error.message);process.exit(1);});});
- timers.push(setInterval(logRequestStats,60000),setInterval(sampleMemory,MEMORY_SAMPLE_MS),setInterval(()=>refreshCensus(true),HOST_CENSUS_MS));
+ timers.push(setInterval(sampleMemory,MEMORY_SAMPLE_MS),setInterval(()=>refreshCensus(true),HOST_CENSUS_MS));
  for(const t of timers)t.unref();
  log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
  refreshCensus(true);
  return {server,get child(){return child;},stop,shutdown,recycle};
 }
-module.exports={start,writePrivateAtomic,hostCensus,descendants,treeRssMb,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,ORIGIN};
+module.exports={start,hostCensus,descendants,treeRssMb,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,ORIGIN};
 if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});

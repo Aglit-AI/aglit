@@ -193,7 +193,7 @@ module.exports = function createTaskListIndex(database) {
 // definitions stay in storage_entries and are read only for the selected output page.
 module.exports.installCatalogue = function installCatalogue(database) {
   const fields = ['id', 'name', 'ticketId', 'previousTicketIds', 'status', 'kind',
-    'parentTaskId', 'createdAt', 'updatedAt', 'lastRunAt', 'cycleStartDate', 'workedCycleStartDates',
+    'parentTaskId', 'createdAt', 'updatedAt', 'lastRunAt', 'workDays',
     'attentionReason', 'managedSource', 'importSource', 'isSystemTask', 'systemTaskKey',
     'chatSessionId', 'chatTarget', 'icon', 'projectColor', 'categories', 'source', 'creationOrigin'];
   const projection = ref => `json_patch('{}', json_object(${fields.map(field =>

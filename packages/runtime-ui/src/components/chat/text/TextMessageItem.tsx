@@ -874,13 +874,15 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
 
   const { user: knownUser } = useAuth();
   const requesterEmail = requesterEmailFromSession(session.sessionContext);
-  const labelText = resolveMessageSenderLabel({
-    message,
-    isAssistantMessage,
-    agentName: agentName || session.agentName,
-    requesterEmail,
-    knownUser,
-  });
+  const labelText = message.role === 'user' && message.metadata?.source === 'user_tool_execution'
+    ? 'User'
+    : resolveMessageSenderLabel({
+        message,
+        isAssistantMessage,
+        agentName: agentName || session.agentName,
+        requesterEmail,
+        knownUser,
+      });
 
   const messageMetadata =
     message?.metadata && typeof message.metadata === 'object'
@@ -1040,7 +1042,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
     [toolPillEntries]
   );
   const rawFormattedPreviewTool = useMemo(() => {
-    if (!isAssistantMessage || truncateToOneLine) {
+    if (isSystemMessage || truncateToOneLine) {
       return null;
     }
     for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
@@ -1059,7 +1061,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
     // Timeline grouping owns tool-to-thought association. A nearby session tool may
     // belong to another thought or a todo update, so it is not a preview fallback.
     return null;
-  }, [isAssistantMessage, isFinalMessage, toolPillDisplayTargets, truncateToOneLine]);
+  }, [isSystemMessage, isFinalMessage, toolPillDisplayTargets, truncateToOneLine]);
   const rawFormattedPreviewToolKey = rawFormattedPreviewTool
     ? resolveToolExecutionKey(rawFormattedPreviewTool, 'formatted-preview')
     : null;

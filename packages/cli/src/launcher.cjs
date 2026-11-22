@@ -14,7 +14,12 @@ try {
     if (!lock.isFile() || lock.isSymbolicLink() || lock.size > 65536 || process.platform !== 'win32' && (lock.uid !== process.getuid() || lock.mode & 0o077)) throw Error();
     const owner = JSON.parse(fs.readFileSync(updating, 'utf8'));
     if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) throw Error();
-    try { process.kill(owner.pid, 0); process.stdout.write('Aglit update is active; startup is deferred.\n'); process.exit(0); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    try {
+      process.kill(owner.pid, 0);
+      const explicitCommand = process.argv.length > 2;
+      fs.writeSync(explicitCommand ? 2 : 1, 'Aglit update is active; startup is deferred.\n');
+      process.exit(explicitCommand ? 75 : 0);
+    } catch (error) { if (error.code !== 'ESRCH') throw error; }
   }
   const value = JSON.parse(fs.readFileSync(record, 'utf8')), current = value.current;
   if (value.kind !== 'aglit-cli-installation-v1' || !current || typeof current.directory !== 'string' ||

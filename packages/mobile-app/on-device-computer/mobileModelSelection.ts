@@ -3,13 +3,18 @@ import { validateNativeInput } from './schemaValidation';
 import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 
 export type MobileModelSelection = { provider: MobileOAuthProvider; model: string; useModelProxy: boolean; connectionId: string | null };
+export const isMobileTeamPoolId = (id?: string | null): id is string => /^local:team-pool:[a-f0-9]{32}$/.test(id ?? '');
 export function readMobileModelSelection(value: unknown): MobileModelSelection {
   validateNativeInput(schema, value);
   const selection = value as MobileModelSelection;
-  if (selection.useModelProxy ? selection.provider !== 'codex' || !selection.connectionId?.startsWith('remote:') : selection.connectionId !== null)
+  if (selection.useModelProxy ? selection.provider !== 'codex' ||
+      !(selection.connectionId?.startsWith('remote:') || isMobileTeamPoolId(selection.connectionId)) : selection.connectionId !== null)
     throw new Error('Choose an available shared model connection');
   return { ...selection };
 }
 export function mobileModelProxyDevice(selection: MobileModelSelection | null): string | undefined {
-  return selection?.useModelProxy ? selection.connectionId!.slice('remote:'.length) : undefined;
+  return selection?.useModelProxy && selection.connectionId?.startsWith('remote:') ? selection.connectionId.slice('remote:'.length) : undefined;
+}
+export function mobileModelPoolId(selection: MobileModelSelection | null): string | undefined {
+  return selection?.useModelProxy && isMobileTeamPoolId(selection.connectionId) ? selection.connectionId : undefined;
 }

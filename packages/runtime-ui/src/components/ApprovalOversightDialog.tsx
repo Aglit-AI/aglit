@@ -14,8 +14,11 @@ import { NotificationUpdates } from './NotificationUpdates';
 import { NotificationPreferencesSettings } from './settings/NotificationPreferencesSettings';
 import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
+import { OversightStuckEmployee } from './OversightStuckEmployee';
+import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
   type OversightApproval,
+  type OpenTodoChat,
   type OversightItem,
   type OversightResult,
   oversightKey,
@@ -29,13 +32,16 @@ export interface ApprovalOversightDialogProps {
   isOpen: boolean;
   onClose: () => void;
   items: readonly OversightItem[];
+  todoChats?: readonly OpenTodoChat[];
   teamInvitations?: ReturnType<typeof useTeamInvitations>;
   notice?: string;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<OversightResult>;
   onResolved: (row: OversightItem) => void;
+  onTodoChatChanged?: () => void;
 }
 
 const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+const queueAction = `${secondaryApprovalActionClass} min-w-0 flex-1 basis-0`;
 const pagerButton = 'inline-flex size-9 items-center justify-center rounded-full border border-neutral-300 text-neutral-700 hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
 function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, onResolved }: {
@@ -84,10 +90,16 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
   if (error) return (
     <div className="space-y-2">
       <p role="alert" className="text-sm text-red-700">{error}</p>
-      <button type="button" className={button} onClick={() => setRetry(count => count + 1)}>Retry request</button>
+      <div className="flex items-center gap-2">
+        <button type="button" className={queueAction} onClick={() => setRetry(count => count + 1)}>Retry request</button>
+      </div>
     </div>
   );
-  if (!pending) return <p role="status" className="text-sm text-neutral-600">Loading request…</p>;
+  if (!pending) return (
+    <div className="space-y-2">
+      <p role="status" className="text-sm text-neutral-600">Loading request…</p>
+    </div>
+  );
 
   if (row.kind === 'clarification') return (
     <>
@@ -103,7 +115,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
         inlineApproval
         execution={buildExecutionFromPendingApprovalModel(pending)}
         pendingApproval={pending}
-        approvalRequest={resolvePendingApprovalRequest(pending) || row.reason}
+        approvalRequest={resolvePendingApprovalRequest(pending)}
         sessionId={sessionId}
         employeeId={employeeId}
         deviceId={deviceId}
@@ -123,7 +135,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 }
 
 export function ApprovalOversightDialog({
-  isOpen, onClose, items, teamInvitations, notice, onDecision, onResolved,
+  isOpen, onClose, items, todoChats = [], teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
 }: ApprovalOversightDialogProps) {
   const [tab, setTab] = useState<'attention' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -210,7 +222,7 @@ export function ApprovalOversightDialog({
         setTab(value as typeof tab);
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
-        { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length + invitations.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length + invitations.length + todoChats.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
@@ -251,7 +263,11 @@ export function ApprovalOversightDialog({
               onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)} />
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           </>
-        ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">No requests to show.</p>}
+        ) : !notice && !invitations.length && !todoChats.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">No requests to show.</p>}
+        {todoChats.length > 0 && <section className="space-y-2" aria-label="Stuck employees">
+          {todoChats.map(row => <OversightStuckEmployee key={JSON.stringify([row.deviceId, row.employeeId, row.sessionId])}
+            row={row} onOpen={close} onResolved={() => onTodoChatChanged?.()} />)}
+        </section>}
         {notice && <p role="status" className="text-xs text-neutral-500">{notice}</p>}
       </div>
       </DialogTabs>

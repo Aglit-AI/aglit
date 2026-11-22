@@ -5,6 +5,7 @@ import type { View } from '../stores/pageStore';
 export const resolveInitialLocalView = (pathname: string): View | undefined => {
   switch (pathname) {
     case '/':
+    case '/projects':
     case '/code':
       return 'new-chat';
     case '/home':

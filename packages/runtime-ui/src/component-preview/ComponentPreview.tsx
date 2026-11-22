@@ -40,6 +40,13 @@ export function ComponentPreview() {
   }
 
   if (new URLSearchParams(window.location.search).get('surface') === 'tasks') {
+    if (new URLSearchParams(window.location.search).get('viewport') === 'phone') {
+      return (
+        <main className="min-h-screen bg-slate-950 p-4 text-slate-100">
+          <iframe title="Tasks at 390 CSS pixels" src="?surface=tasks" width={390} height={760} className="block border-0" />
+        </main>
+      );
+    }
     return (
       <main className="min-h-screen bg-slate-950 p-4 text-slate-100">
         <Suspense fallback={<p>Loading task preview…</p>}>

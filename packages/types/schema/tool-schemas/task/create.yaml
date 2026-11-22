@@ -87,10 +87,6 @@ $defs:
       parentTaskId:
         type: string
         description: Optional parent task/session ticket id or task id. Set this when creating a subtask for a larger user request so delegated work stays grouped on the Tasks page.
-      cycle_start_date:
-        type: string
-        format: date
-        description: Optional Monday date for a seven-day planning cycle. Omit for Backlog; not an execution schedule.
       blockedByTaskIds:
         type: array
         items:

@@ -50,7 +50,7 @@ export function VirtualList<T>({ items, itemKey, children, estimatedHeight, gap 
       frame = 0;
       const bounds = element.getBoundingClientRect();
       const parentBounds = parent?.getBoundingClientRect();
-      const top = (parentBounds?.top ?? 0) - bounds.top;
+      const top = Math.round((parentBounds?.top ?? 0) - bounds.top);
       const height = parent?.clientHeight ?? window.innerHeight;
       const width = element.clientWidth;
       setViewport(previous => previous.top === top && previous.height === height && previous.width === width ? previous : { top, height, width });
@@ -80,7 +80,7 @@ export function VirtualList<T>({ items, itemKey, children, estimatedHeight, gap 
     for (const row of element.querySelectorAll('[data-virtual-key]')) observer.observe(row);
     target.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
-    update();
+    schedule();
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();

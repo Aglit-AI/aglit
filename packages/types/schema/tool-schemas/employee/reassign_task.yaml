@@ -29,6 +29,16 @@ $defs:
         type: string
         format: uuid
         description: Stable idempotency key for this transfer. Reuse on retry.
+      model:
+        type: string
+        minLength: 1
+        maxLength: 120
+        pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]*$'
+        description: Optional Codex model for the resumed task on the destination.
+      reasoning_effort:
+        type: string
+        enum: [low, medium, high, xhigh]
+        description: Optional reasoning effort for the resumed task on the destination.
   P1EmployeeReassignTaskOutput:
     type: object
     additionalProperties: false

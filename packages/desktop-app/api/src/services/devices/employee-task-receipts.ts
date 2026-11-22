@@ -14,6 +14,7 @@ export interface EmployeeTaskReference {
   parentTaskId?: string;
   projectTaskId?: string | null;
   employeeDisplayName: string;
+  completionDelivery?: { ticketId: string; runId?: string; sessionId?: string };
   /** Immutable creation evidence; absent on older receipts. */
   createdAt?: string | null;
   creationIntent?: { arguments: Record<string, unknown>; confirmedAt?: string };
@@ -249,6 +250,40 @@ export async function saveEmployeeTaskReference(
 ) {
   const filename = referencePath(storage, employeeId, reference.delegation.employeeTaskId);
   await withReceiptWrite(filename, () => writeEmployeeTaskReference(filename, reference));
+}
+
+export async function linkEmployeeCompletionRun(
+  storage: FileStorageManager,
+  managerEmployeeId: string,
+  sourceDeviceId: string,
+  taskId: string,
+  requestedTaskId: string,
+  employeeId: string,
+  deviceId: string,
+  runId: string,
+  sessionId: string,
+) {
+  const filename = referencePath(storage, managerEmployeeId, taskId);
+  await withReceiptWrite(filename, async () => {
+    let current: EmployeeTaskReference;
+    try {
+      current = await readEmployeeTaskReference(storage, managerEmployeeId, taskId);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    const { delegation, completionDelivery } = current;
+    if (!completionDelivery || delegation.managerEmployeeId !== managerEmployeeId ||
+        delegation.sourceDeviceId !== sourceDeviceId ||
+        delegation.employeeTaskId !== taskId || delegation.employeeId !== employeeId ||
+        delegation.targetDeviceId !== deviceId ||
+        (requestedTaskId !== taskId && requestedTaskId !== completionDelivery.ticketId)) return;
+    await writeEmployeeTaskReference(filename, {
+      ...current,
+      completionDelivery: { ...completionDelivery, runId, sessionId },
+      updatedAt: new Date().toISOString(),
+    });
+  });
 }
 
 async function writeEmployeeTaskReference(

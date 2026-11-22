@@ -881,76 +881,6 @@ function verifiedBundleCode(bundle, sha256, expectedVersionCode) {
   return code;
 }
 
-async function uploadLargePlayBundle(uploadUrl, token, bytes) {
-  const endpoint = new URL(uploadUrl);
-  await authorizePipelineRelease();
-  const start = await fetch(endpoint.href + '?uploadType=resumable', {
-    method: 'POST', redirect: 'error',
-    headers: {
-      Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
-      'X-Upload-Content-Type': 'application/octet-stream',
-      'X-Upload-Content-Length': String(bytes.length),
-    },
-    body: '{}',
-  });
-  if (!start.ok) throw Error('Play upload initiation failed (HTTP ' + start.status + ')');
-  await start.body?.cancel();
-  const session = new URL(start.headers.get('location') || '', start.url);
-  const allowedHosts = ['https://androidpublisher.googleapis.com', 'https://www.googleapis.com'];
-  if (!start.headers.get('location') || !allowedHosts.includes(session.origin) || session.username ||
-      session.password || session.hash || ![endpoint.pathname, '/resumable' + endpoint.pathname].includes(session.pathname)) {
-    throw Error('Unexpected Play upload session for this edit');
-  }
-  const chunkSize = 8 * 1024 * 1024;
-  let position = 0;
-  let sentThrough = 0;
-  let queryStatus = false;
-  let stalls = 0;
-  while (true) {
-    const end = Math.min(position + chunkSize, bytes.length);
-    const headers = {Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream',
-      'Content-Range': queryStatus ? 'bytes */' + bytes.length : `bytes ${position}-${end - 1}/${bytes.length}`};
-    await authorizePipelineRelease();
-    if (!queryStatus) sentThrough = end;
-    let response;
-    try {
-      response = await fetch(session, {method: 'PUT', redirect: 'manual', headers,
-        body: queryStatus ? Buffer.alloc(0) : bytes.subarray(position, end)});
-    } catch (error) {
-      if (!(error instanceof TypeError)) throw error;
-    }
-    if (response?.status === 200 || response?.status === 201) {
-      if (sentThrough !== bytes.length) throw Error('Play completed the upload before the final bundle chunk');
-      return response.json();
-    }
-    if (response?.status === 308) {
-      const range = response.headers.get('range');
-      const match = range === null ? null : /^bytes=0-([0-9]+)$/.exec(range);
-      const next = match ? Number(match[1]) + 1 : 0;
-      if ((range !== null && !match) || !Number.isSafeInteger(next) || next < position || next > sentThrough) {
-        throw Error('Invalid Google Play upload offset');
-      }
-      await response.body?.cancel();
-      queryStatus = next === bytes.length;
-      if (next > position) {
-        position = next;
-        stalls = 0;
-        continue;
-      }
-    } else if (!response || [408,429,500,502,503,504].includes(response.status)) {
-      await response?.body?.cancel();
-      queryStatus = true;
-    } else {
-      const message = await response.text();
-      const duplicate = message.match(/Version code\s+\d+\s+has already been used/i);
-      throw Error(duplicate?.[0] || 'Play bundle upload failed (HTTP ' + response.status + ')');
-    }
-    if (++stalls > 5) throw Error('Play could not confirm further progress on the current upload');
-    await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** (stalls - 1)));
-  }
-}
-
-
 async function submitToGooglePlay(artifactPath, track, options = {}) {
   const { consoleAutomation = true, sendForReview = false } = options;
   log('Submitting Android app to Google Play...');
@@ -1026,11 +956,8 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     catch { log('Could not retain the Play upload timing'); }
   };
   try {
-    const bundleUrl = `${uploadBaseUrl}/edits/${editId}/bundles`;
-    const uploadResult = bundleData.length > 8 * 1024 * 1024
-      ? await uploadLargePlayBundle(bundleUrl, accessToken, bundleData)
-      : await googlePlayRequest(
-      `${bundleUrl}?uploadType=media`,
+    const uploadResult = await googlePlayRequest(
+      `${uploadBaseUrl}/edits/${editId}/bundles?uploadType=media`,
       accessToken,
       {
         method: 'POST',

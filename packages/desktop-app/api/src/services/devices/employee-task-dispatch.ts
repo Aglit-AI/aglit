@@ -3,6 +3,9 @@ import type { CallToolResult } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { privateEmployeeRoster, executePrivateEmployeeTool } from './private-employee-tools';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { isEmployeeTaskReceiptId, linkEmployeeCompletionRun, safeEmployeeReferenceId,
+  saveEmployeeTaskReference } from './employee-task-receipts';
 export { readEmployeeTaskReference, saveEmployeeTaskReference, resolveEmployeeTaskReceiptId,
   isEmployeeTaskReceiptId, employeeTaskIdFromResolvedTask, type EmployeeTaskReference } from './employee-task-receipts';
 export { listManagedEmployees, getManagedEmployeeComputerLoad } from './employee-directory';
@@ -36,6 +39,35 @@ export async function executeEmployeeTaskOperation(args: Record<string, unknown>
     : selected.context.abortSignal;
   const result = await executePrivateEmployeeTool(selected.storage, selected.employee, 'p1_task', canonical,
     { ...selected.context, abortSignal: signal });
+  const outcome = result._meta?.result;
+  const requestedTaskId = typeof args.task_id === 'string' ? args.task_id.trim() :
+    typeof args.taskId === 'string' ? args.taskId.trim() : undefined;
+  if (!result.isError && outcome?.success === true && outcome.action === args.action &&
+      isEmployeeTaskReceiptId(outcome.taskId) && safeEmployeeReferenceId(context?.employeeId) &&
+      safeEmployeeReferenceId(context?.sessionId)) {
+    const sourceDeviceId = getLocalSessionDeviceId();
+    try {
+      if (args.action === 'create' && sourceDeviceId && outcome.task?.id === outcome.taskId &&
+          outcome.task.kind !== 'project' && typeof outcome.task.ticketId === 'string') {
+        await saveEmployeeTaskReference(selected.storage, context.employeeId, {
+          delegation: { version: 1, managerEmployeeId: context.employeeId, sourceDeviceId,
+            targetDeviceId: selected.employee.deviceId, employeeId: selected.employee.employeeId,
+            originSessionId: context.sessionId, employeeTaskId: outcome.taskId },
+          employeeDisplayName: selected.employee.name,
+          completionDelivery: { ticketId: outcome.task.ticketId },
+          updatedAt: new Date().toISOString(),
+        });
+      } else if (args.action === 'run' && requestedTaskId && sourceDeviceId &&
+          outcome.employeeId === selected.employee.employeeId && safeEmployeeReferenceId(outcome.runId) &&
+          safeEmployeeReferenceId(outcome.sessionId)) {
+        await linkEmployeeCompletionRun(selected.storage, context.employeeId, sourceDeviceId,
+          outcome.taskId, requestedTaskId, selected.employee.employeeId, selected.employee.deviceId,
+          outcome.runId, outcome.sessionId);
+      }
+    } catch (error) {
+      console.warn('[EmployeeCompletion] Could not save the completion binding:', error);
+    }
+  }
   return { ...result, _meta: { ...result._meta, remoteEmployeeId:selected.employee.employeeId,
     remoteDeviceId:selected.employee.deviceId } } as CallToolResult;
 }

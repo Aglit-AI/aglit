@@ -43,6 +43,56 @@ html.aglit-chat-view-transition::view-transition-group(*) {
   z-index: 120;
 }
 
+.aglit-horizontal-scrollbar {
+  display: none;
+  flex-shrink: 0;
+  appearance: none;
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  background: transparent;
+}
+
+.aglit-horizontal-scrollbar:not(:disabled):is(:hover, :focus-visible, :active) {
+  opacity: 1;
+}
+
+.aglit-horizontal-scrollbar::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #e5e5e5;
+}
+
+.aglit-horizontal-scrollbar::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--aglit-scroll-thumb-width);
+  height: 8px;
+  border-radius: 999px;
+  background: #737373;
+}
+
+.aglit-horizontal-scrollbar::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #e5e5e5;
+}
+
+.aglit-horizontal-scrollbar::-moz-range-thumb {
+  width: var(--aglit-scroll-thumb-width);
+  height: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: #737373;
+}
+
+@media (any-hover: hover) and (any-pointer: fine) {
+  .aglit-horizontal-scrollbar {
+    display: block;
+  }
+}
+
 body.aglit-stream-fullscreen-active .aglit-web-chat-dock,
 html:has(.aglit-new-chat-desktop-frame.is-stream-fullscreen) .aglit-web-chat-dock {
   display: none;

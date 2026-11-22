@@ -4043,6 +4043,7 @@ export interface InvokeSessionOptions {
   employeeId: string;
   sessionId: string;
   query: string;
+  runtimeGeneratedAttribution?: boolean;
   model?: string | null;
   reasoningEffort?: ProviderReasoningEffort | null;
   /** Provider override (e.g., 'gemini', 'claude'). If not set, uses agent's default. */
@@ -4317,6 +4318,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     employeeId,
     sessionId,
     query,
+    runtimeGeneratedAttribution,
     model = null,
     reasoningEffort = null,
     provider,
@@ -4364,6 +4366,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     const requestBody = {
       employeeId,
       query,
+      ...(runtimeGeneratedAttribution === true ? { runtimeGeneratedAttribution: true } : {}),
       sessionId,
       streamId,
       model,

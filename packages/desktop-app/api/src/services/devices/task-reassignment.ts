@@ -20,7 +20,7 @@ import { requestPrivateDevice } from '../provider/remote-model-connection-client
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { privateEmployeeRoster } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, type TaskReassignment } from './task-reassignment-state';
+import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment } from './task-reassignment-state';
 
 import { readReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
 
@@ -106,10 +106,13 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
   const pending = admissions.get(key);
   if (pending) { await pending; return reassignEmployeeTask(args, context); }
   const admit = async () => {
+    const modelSettings = readReassignmentModel(args.model, args.reasoning_effort);
     const previous = readTaskReassignment(storage.userDataPath, task.id);
     if (previous) {
       if (previous.requestId !== args.request_id || previous.destination.employeeId !== args.employee_id)
         throw Error('This task already has a reassignment. Reuse its original request_id and destination.');
+      if (modelSettings && JSON.stringify(previous.modelSettings) !== JSON.stringify(modelSettings))
+        throw Error('The model settings for this reassignment are already fixed.');
       void advanceTaskReassignment(storage, previous).catch(() => undefined);
       return receipt(previous);
     }
@@ -146,10 +149,13 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       sourceName: roster.employees.find(entry => entry.local)?.name,
       destinationName: matches[0].name,
       fingerprint: matches[0].fingerprint, reason: args.reason as string, status: 'pending',
-      originalStatus: task.status, updatedAt: Date.now(), ...(project ? { project } : {}) };
+      originalStatus: task.status, updatedAt: Date.now(), ...(project ? { project } : {}),
+      ...(modelSettings ? { modelSettings } : {}) };
     // Unsupported/old/offline destinations fail before touching the source.
     const ready = await exchange(storage, value, 'preflight');
     if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
+    if (modelSettings && ready.model_settings_supported !== true)
+      throw Error('The destination does not support reassignment with model and effort overrides.');
     await assertSource(storage, value);
     // Persist the fence before pausing, so another direct chat or scheduler launch
     // cannot race the transfer. A restart recovers this same durable intent.
@@ -219,6 +225,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           ...(current.project ? { project: current.project } : {}),
           reassignmentHistory: [...sourceConfig.history, taskReassignmentActivity(current, Date.now())],
           ...(sourceConfig.useModelProxy === undefined ? {} : { useModelProxy: sourceConfig.useModelProxy }),
+          ...(current.modelSettings ? { modelSettings: current.modelSettings } : {}),
         })));
         if (bytes.length > 16 * 1024 * 1024) throw Error('Full task history exceeds the bounded transfer size; source remains fenced and preserved');
         const descriptor = fs.openSync(snapshotFile, 'wx', 0o600);

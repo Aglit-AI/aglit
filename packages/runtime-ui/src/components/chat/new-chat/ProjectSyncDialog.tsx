@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronDown, Folder, GitBranch, Plus } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
+import { ArrowLeft, ChevronDown, Folder, Plus } from 'lucide-react';
 import { Dialog } from '../../Dialog';
+import { ManagementSettings } from '../../settings/ManagementSettings';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { DevSwarmReview } from './DevSwarmReview';
+import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { projectName } from './projectDirectory';
 
 type Props = {
-  employeeId: string;
+  employeeId: string | null;
   deviceId?: string;
   teamId?: string;
   path: string | null;
@@ -16,13 +18,19 @@ type Props = {
   preferenceError?: string;
   supported?: boolean;
   standalone?: boolean;
+  employeeSelector?: ReactNode;
   onSelect(path: string): void;
+  onCommitLocalChanges?(path: string): Promise<void>;
   onClose(): void;
 };
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-neutral-200 px-3 py-2 text-sm text-neutral-900 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
+const projectViews = ['Review', 'Pipelines', 'Wiki'] as const;
 
-export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, onSelect, onClose }: Props) {
+export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onClose }: Props) {
+  const [projectView, setProjectView] = useState<typeof projectViews[number]>(() =>
+    new URLSearchParams(window.location.search).get('view') === 'pipelines' ? 'Pipelines' : 'Review');
+  const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
   const [view, setView] = useState<'changes' | 'projects' | 'new'>(path ? 'changes' : 'projects');
   const [previousView, setPreviousView] = useState<'changes' | 'projects'>(path ? 'changes' : 'projects');
   useEffect(() => {
@@ -33,11 +41,11 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     if (standalone && path) setView(previous => previous === 'projects' ? 'changes' : previous);
   }, [standalone, path]);
   const back = () => setView(view === 'new' ? previousView : path ? 'changes' : 'projects');
-  const select = (next: string) => { onSelect(next); setView('changes'); };
+  const select = (next: string) => { onSelect(next); setView('changes'); setProjectPicker(null); };
 
   const header = <div className="border-b border-neutral-200 px-4 py-3 sm:pr-12">
       <div className="flex flex-wrap items-center gap-2">
-        {view !== 'changes' && path && <button type="button" onClick={back} className={button} aria-label="Back to changes"><ArrowLeft size={16} /></button>}
+        {view !== 'changes' && path && <button type="button" onClick={back} className={button} aria-label={standalone ? 'Back to project' : 'Back to changes'}><ArrowLeft size={16} /></button>}
         <button type="button" onClick={() => setView(view === 'projects' && path ? 'changes' : 'projects')}
           aria-label="Switch project" aria-expanded={view === 'projects'} className={`${button} min-w-0 flex-1 justify-start`}>
           <Folder size={16} className="shrink-0" />
@@ -48,26 +56,44 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       </div>
       {path && <MiddleEllipsis text={path} className="mt-2 block text-xs text-neutral-500" />}
     </div>;
-  const content = <>
-    {preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-red-700">{preferenceError}</p>}
-    {path && <div hidden={view !== 'changes'} className="px-4 py-4 sm:px-6">
-      <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges={standalone} />
-    </div>}
-    {view !== 'changes' && <div className="px-4 py-4 sm:px-6">
+  const error = preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-red-700">{preferenceError}</p>;
+  const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className="px-4 py-4 sm:px-6">
+      <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges={standalone} onCommitLocalChanges={standalone ? onCommitLocalChanges : undefined} />
+    </div>;
+  const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
       <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}
         supported={supported} onSelect={select} onClose={back} embedded initiallyCreating={view === 'new'} />
-    </div>}
-  </>;
+    </div>;
   if (standalone) return <div className="h-full overflow-y-auto bg-white text-neutral-950">
-    <div className="mx-auto max-w-5xl">
-      <div className="flex items-center gap-3 px-4 pt-4 sm:px-6">
-        <h1 className="flex items-center gap-2 text-lg font-semibold"><GitBranch size={18} aria-hidden="true" /> Code</h1>
+    <div className="mx-auto max-w-6xl">
+      <div className="flex items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
+        <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
+        <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-neutral-700 hover:bg-neutral-100" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
       </div>
-      {header}
-      {content}
+      <div className="px-4 sm:px-6">
+        <div role="group" aria-label="Project views" className="flex gap-1 border-b border-neutral-200">
+          {projectViews.map(option => <button key={option} type="button" aria-pressed={option === projectView} disabled={!path || !employeeId}
+            onClick={() => setProjectView(option)} className="min-h-11 border-b-2 border-transparent px-3 text-sm font-medium text-neutral-600 hover:text-neutral-950 disabled:opacity-50 aria-pressed:border-neutral-950 aria-pressed:text-neutral-950">
+            {option}
+          </button>)}
+        </div>
+      </div>
+      {error}{review}
+      {!employeeId && <p role="status" className="px-4 py-4 text-sm text-neutral-600 sm:px-6">Connecting to your projects…</p>}
+      {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-neutral-600 sm:px-6">Select a project to open its review, pipelines, or wiki.</p>}
+      {employeeId && path && projectView === 'Pipelines' && <div className="px-4 py-4 sm:px-6"><ManagementSettings view="pipelines" /></div>}
+      {employeeId && path && projectView === 'Wiki' && <p className="px-4 py-4 text-sm text-neutral-600 sm:px-6">Project wiki is coming soon.</p>}
+      {projectPicker === 'select' && employeeId && <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}
+        supported={supported} onSelect={select} onAddProject={() => setProjectPicker('add')} onClose={() => setProjectPicker(null)} />}
+      {projectPicker === 'add' && <Dialog isOpen onClose={() => setProjectPicker(null)} title="Add project" description="Choose a computer and the folder to sync as a project." maxWidth="lg">
+        {employeeSelector && <div className="aglit-new-chat-employee-selector mb-4 w-44 max-w-full">{employeeSelector}</div>}
+        {employeeId ? <ProjectDirectoryPicker key={`${employeeId}:${deviceId ?? ''}`} employeeId={employeeId} teamId={teamId} value={null} projects={[]}
+          supported={supported} onSelect={select} onClose={() => setProjectPicker(null)} embedded initiallyCreating />
+          : <p role="status" className="text-sm text-neutral-600">Select a computer to browse its folders.</p>}
+      </Dialog>}
     </div>
   </div>;
   return <Dialog isOpen onClose={view === 'changes' || !path && view === 'projects' ? onClose : back}
     title={view === 'new' ? 'Add project' : view === 'projects' ? 'Switch project' : 'Projects'}
-    showHeaderIcon={false} maxWidth="3xl" contentClassName="p-0" headerContent={header}>{content}</Dialog>;
+    showHeaderIcon={false} maxWidth="3xl" contentClassName="p-0" headerContent={header}>{error}{review}{picker}</Dialog>;
 }

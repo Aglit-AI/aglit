@@ -155,6 +155,14 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       return { type: 'start', employeeId, deviceId: chatDeviceId, mode: mode ?? DEFAULT_TEXT_CHAT_MODE };
     }
 
+    if (host === 'employees' && /^\/[^/]+\/chats(?:\/[^/]+)?\/?$/.test(pathname)) {
+      const employeeId = pathParts[0].trim();
+      const sessionId = pathParts[2]?.trim();
+      if (!employeeId || (pathParts.length === 3 && !sessionId)) return null;
+      if (sessionId) return { type: 'session', employeeId, sessionId, mode, deviceId, audit, loginToken, followUp };
+      return { type: 'start', employeeId, deviceId, mode: mode ?? DEFAULT_TEXT_CHAT_MODE };
+    }
+
     if (host !== 'session' || pathParts.length < 2) {
       if (host === 'remote' && pathParts.length >= 2) {
         const surface = pathParts[0];

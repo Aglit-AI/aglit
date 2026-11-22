@@ -14,10 +14,8 @@ The manager requires an exact successful owner task response bound to the delega
 
 Thrshld AI's six accounting and tax-certificate on-demand templates retain their IDs and reference the code-owned `thrshld-ai-accounting-tax-operations-project` parent in the same workspace.
 
-## Planning cycles
+## Task calendar
 
-Opening a task chat does not plan it or start execution. When a real chat turn is persisted, a task without a planning cycle receives the local Monday date for the current seven-day cycle. Projects remain outside cycles, and existing explicit cycle membership, pauses, execution schedules, and prior run history are preserved.
+The task board and list do not limit results to a week. The calendar shows recorded work in the selected week; consecutive work dates share one card span. Opening a task chat does not record work.
 
-Every persisted task-chat turn also records its local Monday in the read-only `workedCycleStartDates` history, without duplicates. A task worked again in a later week appears in that week's filter while retaining its original explicit planning cycle and earlier worked weeks. Both the shared web/mobile filter and `p1_task list` match planned or worked cycle membership. Merely opening a chat records no work; Projects do not receive worked cycles.
-
-`p1_task list` accepts `cycle_start_date` as a Monday ISO date or `backlog`. With a Monday selected, `include_cycleless: true` also includes tasks that have no cycle. The flag is ignored without a cycle filter or when selecting Backlog, and it does not include Projects as cycleless tasks. The shared Tasks search filter uses the same checked “Show tasks without a cycle” choice.
+Task-chat turns record their local dates in the read-only `workDays` field. Older activity appears where actual run or chat timestamps are available; a previous week assignment alone does not identify a day of work.

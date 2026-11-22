@@ -33,6 +33,7 @@ type Packet = { id: string; seq: number; payload: PrivateNativeRuntimeStreamEven
 export type NativeRuntimeWebViewProps = {
   nativeRuntime: PrivateNativeRuntimeBridge;
   computers?: MobileComputersBridge;
+  readVerifiedAsset?: (input: { deviceId: string; path: string }) => Promise<{ dataBase64: string; contentType: string }>;
   active?: boolean;
   authorized?: boolean;
   agentSettingsRequest?: number;
@@ -163,7 +164,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onGetMemorySharing, onPrepareMemorySharing, onProjectSyncRequested, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, readVerifiedAsset, active = true, agentSettingsRequest = 0, onOpenComputer, onGetMemorySharing, onPrepareMemorySharing, onProjectSyncRequested, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const [startupError, setStartupError] = useState<string | null>(null);
 
@@ -191,7 +192,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     return true;
   })();true;`;
   const applyPendingRoute = () => {
-    if (!routePending.current || !settingsDocumentLoaded.current) return;
+    if (!routePending.current || !host.current.document) return;
     routePending.current = false;
     ref.current?.injectJavaScript(routeScript);
   };
@@ -436,6 +437,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       retainedDocumentReady.current = true;
       if (state.document !== frame.document) { diagnostic(state.document ? 'replaced' : 'connected'); reset(); onDocumentReset?.(); state.document = frame.document; }
       syncAppState();
+      applyPendingRoute();
+      requestAgentSettings();
       return;
     }
     if (frame.document !== state.document) return;
@@ -535,7 +538,23 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
         } finally { memorySharingPrompt.current = false; }
       }
       else if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
-      else if (frame.method === 'request') result = await nativeRuntime.request(frame.payload as PrivateNativeRuntimeRequest);
+      else if (frame.method === 'request') {
+        const request = frame.payload as PrivateNativeRuntimeRequest;
+        const body = request.body;
+        const deviceId = request.query.deviceId;
+        if (readVerifiedAsset && request.operationId === 'readSessionAsset' &&
+            Object.keys(request.pathParams).length === 0 && Object.keys(request.query).join(',') === 'deviceId' &&
+            typeof deviceId === 'string' && record(body) && Object.keys(body).sort().join(',') === 'reference,sessionId' &&
+            body.sessionId === 'device-latest-frame' && typeof body.reference === 'string' &&
+            /^\/session-assets\/(?:sessions|root-agent)\/device-latest-frame\/desktop\/latest\.png(?:\?|$)/.test(body.reference)) {
+          const localDeviceId = (await nativeRuntime.getConnectionState()).deviceId;
+          if (!current()) return;
+          if (localDeviceId && localDeviceId !== deviceId) {
+            const image = await readVerifiedAsset({ deviceId, path: `/remote-access/api${body.reference}` });
+            result = { status: 200, headers: { 'content-type': image.contentType }, bodyBase64: image.dataBase64 };
+          } else result = await nativeRuntime.request(request);
+        } else result = await nativeRuntime.request(request);
+      }
       else if (frame.method.startsWith('setup')) {
         if (!nativeRuntime.setup) throw new Error('Native setup is unavailable');
         if (frame.method === 'setupState') result = await nativeRuntime.setup.getState(parseMobileAgentSetupStateInput(frame.payload));
@@ -568,17 +587,18 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     } finally { if (state.generation === generation && state.document === document) state.requests.delete(frame.id); }
   }
 
-  const settingsDocumentLoaded = useRef(false);
-  const sentSettingsRequest = useRef(0);
+  const sentSettingsRequest = useRef<{ document: string; sequence: number } | null>(null);
   const requestAgentSettings = () => {
-    if (!authorized || !activeRef.current || !settingsDocumentLoaded.current || !ref.current ||
-      !Number.isSafeInteger(agentSettingsRequest) || agentSettingsRequest <= sentSettingsRequest.current) return;
+    const document = host.current.document;
+    const sent = sentSettingsRequest.current;
+    if (!authorized || !activeRef.current || !document || !ref.current ||
+      !Number.isSafeInteger(agentSettingsRequest) || agentSettingsRequest <= 0 ||
+      (sent?.document === document && sent.sequence >= agentSettingsRequest)) return;
     ref.current.injectJavaScript(`window.__aglitAgentSettingsRequest=${agentSettingsRequest};window.dispatchEvent(new Event('aglit-agent-settings-request'));true;`);
-    sentSettingsRequest.current = agentSettingsRequest;
+    sentSettingsRequest.current = { document, sequence: agentSettingsRequest };
   };
   useEffect(() => {
-    if (agentSettingsRequest === 0) sentSettingsRequest.current = 0;
-    else requestAgentSettings();
+    requestAgentSettings();
   }, [agentSettingsRequest, active, authorized, nativeRuntime]);
 
   const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn), Boolean(onPrepareMemorySharing)) +
@@ -586,11 +606,11 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   return <View style={{ flex: 1 }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
+    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); applyPendingRoute(); }}
     onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }}
     // Android reports SPA route changes here too. Only a new document handshake
     // replaces the capability; navigating within chat must retain its streams.
-    onLoadStart={() => { if (!retainedDocumentReady.current) { setStartupError(null); } diagnostic('load-start'); settingsDocumentLoaded.current = false; }}
+    onLoadStart={() => { if (!retainedDocumentReady.current) { setStartupError(null); } diagnostic('load-start'); }}
     // Recovery reuses the same document capabilities; neither bootstrap replaces a live installation.
     onLoadProgress={() => {
       if (Platform.OS === 'android') ref.current?.injectJavaScript(documentBootstrap);
@@ -618,7 +638,6 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       if (request.isTopFrame !== false && request.navigationType === 'reload' && isTrustedMobileWebUrl(request.url, origin)) {
         diagnostic('document-reload');
         retainedDocumentReady.current = false;
-        settingsDocumentLoaded.current = false;
         reset();
         return true;
       }

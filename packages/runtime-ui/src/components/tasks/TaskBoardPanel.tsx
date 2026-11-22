@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import React from 'react';
+import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
 
 import type {
   P1ChatConversationSummary,
@@ -860,18 +861,10 @@ export function TaskBoardPanel({
       ),
     [columns, visibleColumnIdSet]
   );
-  const [activeMobileColumnId, setActiveMobileColumnId] =
-    React.useState<TaskBoardColumnId>('active');
+  const boardScrollRef = React.useRef<HTMLDivElement>(null);
   const draggedTask = React.useRef<{ summary: P1ChatConversationSummary; source: TaskStatusBucket } | null>(null);
   const movingTask = React.useRef(false);
   const [dropTarget, setDropTarget] = React.useState<TaskBoardColumnId | null>(null);
-  React.useEffect(() => {
-    if (visibleColumns.some(column => column.id === activeMobileColumnId)) {
-      return;
-    }
-    setActiveMobileColumnId(visibleColumns[0]?.id ?? 'active');
-  }, [activeMobileColumnId, visibleColumns]);
-
   React.useEffect(() => {
     if (!hydrateConversations) return;
     if (getRemoteRuntime().enabled && !isRemoteAccessAuthReady()) {
@@ -1216,39 +1209,14 @@ export function TaskBoardPanel({
           <span>{refreshStatusLabel}</span>
         </div>
       ) : null}
-      <div className="mb-3 flex shrink-0 gap-2 overflow-x-auto pb-1 md:hidden">
-        {visibleColumns.map(column => {
-          const selected = column.id === activeMobileColumnId;
-          return (
-            <button
-              key={column.id}
-              type="button"
-              onClick={() => setActiveMobileColumnId(column.id)}
-              className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition ${
-                selected
-                  ? 'border-neutral-950 bg-neutral-950 text-white'
-                  : 'border-neutral-200 bg-white text-neutral-700'
-              }`}
-              aria-pressed={selected}
-            >
-              <span>{column.title}</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] ${
-                  selected ? 'bg-white/16 text-white' : 'bg-neutral-100 text-neutral-500'
-                }`}
-              >
-                {column.items.length}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <HorizontalScrollbar target={boardScrollRef} label="Scroll task columns" />
       <div
-        className={`grid min-w-0 max-w-full grid-cols-1 gap-5 pb-2 md:[grid-template-columns:repeat(var(--task-column-count),minmax(0,1fr))] ${compactCards ? 'overflow-visible' : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden md:overflow-x-auto md:overflow-y-auto'}`}
-        style={{ '--task-column-count': Math.max(visibleColumns.length, 1) } as React.CSSProperties}
+        ref={boardScrollRef}
+        className={`min-w-0 overflow-x-auto ${compactCards ? '' : 'min-h-0 flex-1'}`}
       >
+      <div className={`flex w-max min-w-full gap-5 pb-2 ${compactCards ? '' : 'h-full min-h-[220px]'}`}>
         {visibleColumns.length === 0 ? (
-          <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-neutral-200 bg-white text-sm text-neutral-400">
+          <div className="flex h-32 flex-1 items-center justify-center rounded-lg border border-dashed border-neutral-200 bg-white text-sm text-neutral-400">
             No columns selected
           </div>
         ) : null}
@@ -1283,9 +1251,7 @@ export function TaskBoardPanel({
                 });
             }}
             data-drop-target={dropTarget === column.id ? 'true' : undefined}
-            className={`${compactCards ? 'min-h-0' : 'min-h-[220px]'} min-w-0 flex-col rounded-lg border ${dropTarget === column.id ? 'border-neutral-500 bg-neutral-100 ring-1 ring-neutral-400' : 'border-neutral-200 bg-white/82'} shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
-              column.id === activeMobileColumnId ? 'flex' : 'hidden'
-            }`}
+            className={`flex min-h-0 w-[min(20rem,85vw)] shrink-0 flex-col rounded-lg border ${dropTarget === column.id ? 'border-neutral-500 bg-neutral-100 ring-1 ring-neutral-400' : 'border-neutral-200 bg-white/82'} shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]`}
           >
             <div className="relative flex h-14 shrink-0 items-center gap-2 border-b border-neutral-100 px-4 text-sm font-semibold text-neutral-900">
               <span className="text-neutral-500">{column.icon}</span>
@@ -1378,7 +1344,7 @@ export function TaskBoardPanel({
             </div>
             <div className="flex min-h-0 flex-1 flex-col">
               <div
-                className={`space-y-3 p-3 ${compactCards ? '' : 'min-h-0 flex-1 md:overflow-auto'}`}
+                className={`space-y-3 p-3 ${compactCards ? '' : 'min-h-0 flex-1 overflow-y-auto'}`}
               >
                 {column.items.length === 0 ? (
                   <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
@@ -1627,6 +1593,7 @@ export function TaskBoardPanel({
             </div>
           </section>
         ))}
+      </div>
       </div>
     </div>
   );

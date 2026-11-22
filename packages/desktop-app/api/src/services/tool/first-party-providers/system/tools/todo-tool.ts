@@ -812,7 +812,7 @@ export class TodoTool extends BaseTool {
       const summary = await this.todoService.getSummary(employeeId, sessionId);
       const chatOrchestratorModule =
         (await import('../../../../chat/chat-orchestrator-service')) as unknown as {
-          emitEventToSession?: (targetSessionId: string, event: Record<string, unknown>) => boolean;
+          emitEventToSession?: (targetSessionId: string, event: Record<string, unknown>, ownerEmployeeId: string) => boolean;
         };
       const emitEventToSession = chatOrchestratorModule.emitEventToSession;
       if (typeof emitEventToSession !== 'function') {
@@ -826,7 +826,7 @@ export class TodoTool extends BaseTool {
           pendingCount: summary.pending,
           summary,
         },
-      });
+      }, employeeId);
     } catch (error) {
       console.warn('⚠️ [TodoTool] Failed to emit todos_updated event:', error);
     }

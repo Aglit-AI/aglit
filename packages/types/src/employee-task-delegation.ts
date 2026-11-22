@@ -427,7 +427,7 @@ export function assertEmployeeTaskArguments(
     list_pending_approvals: ['task_id', 'session_id', 'limit'],
     approve_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
     reject_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
-    update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId', 'cycle_start_date'],
+    update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId'],
     resume: ['task_id', 'run_id'],
     pause_until: ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource'],
     continue: [
@@ -522,20 +522,6 @@ export function assertEmployeeTaskArguments(
   }
   if (
     action === 'update' &&
-    args.cycle_start_date !== undefined &&
-    args.cycle_start_date !== null &&
-    (typeof args.cycle_start_date !== 'string' ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(args.cycle_start_date) ||
-      !Number.isFinite(Date.parse(`${args.cycle_start_date}T00:00:00Z`)) ||
-      new Date(`${args.cycle_start_date}T00:00:00Z`).toISOString().slice(0, 10) !== args.cycle_start_date)
-  )
-    throw new EmployeeDelegationValidationError(
-      'Invalid planning cycle date',
-      'invalid_value',
-      '$.params.arguments.cycle_start_date'
-    );
-  if (
-    action === 'update' &&
     ((args.status !== undefined &&
       !['draft', 'active', 'paused', 'completed'].includes(String(args.status))) ||
       (args.status === undefined &&
@@ -543,8 +529,7 @@ export function assertEmployeeTaskArguments(
         args.complexity === undefined &&
         args.name === undefined &&
         args.description === undefined &&
-        args.parentTaskId === undefined &&
-        args.cycle_start_date === undefined))
+        args.parentTaskId === undefined))
   )
     throw new Error('Provide a valid task status or task update');
 }

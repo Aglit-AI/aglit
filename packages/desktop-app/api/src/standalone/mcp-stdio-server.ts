@@ -975,6 +975,9 @@ const mcpSessionId =
   process.env.AGLIT_SESSION_ID ||
   sessionPath?.split('/').pop() ||
   crypto.randomUUID();
+const embeddedChatSessionId = process.env.AGLIT_CLI_EMBEDDED === '1'
+  ? process.env.AGLIT_SESSION_ID?.trim()
+  : undefined;
 process.stderr.write(
   `📝 [MCP Stdio] Session ID: ${mcpSessionId}${process.env.AGLIT_SESSION_ID ? ' (from AGLIT_SESSION_ID env)' : sessionPath ? ' (from session path)' : ' (random UUID)'}\n`
 );
@@ -1383,6 +1386,13 @@ function setupMCPHandlers(server: Server) {
         // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
         // MCP clients (like Claude CLI) execute tools directly without approval checks.
         // The desktop app's ChatDialog detects tool_start events and shows approval UI when needed.
+
+        if (
+          !deployCanary && embeddedChatSessionId && embeddedChatSessionId !== mcpSessionId &&
+          (toolId === 'p1_computer_use' || toolId === 'p1_browser_use')
+        ) {
+          throw new Error('Native tool request has conflicting chat bindings. Use the originating chat session.');
+        }
 
         // Call the agent tool execution endpoint with version support
         const effectiveSessionPath = deployCanary ? undefined : await ensureSessionPath();

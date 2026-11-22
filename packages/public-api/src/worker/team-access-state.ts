@@ -101,6 +101,8 @@ export type TeamMember = {
   email: string;
   role: 'team_admin' | 'member';
   status: 'pending' | 'accepted' | 'revoked';
+  /** When access was last removed; devices revoke keys enrolled before it. */
+  revokedAt?: string;
   invitedBy?: string;
   inviterName?: string;
   acceptedAt?: string;
@@ -146,6 +148,7 @@ export type TeamOperation = {
     | 'authorize'
     | 'authorize_devices'
     | 'authorize_notification'
+    | 'removed_members'
     | 'mine'
     | 'accept'
     | 'retire'
@@ -248,6 +251,11 @@ export function applyTeamOperation(
     return { authorized: Boolean(op.deviceId && team.deviceIds.includes(op.deviceId) && hasAcceptedTeamAccess(member)),
       ...(hasAcceptedTeamAccess(member) && member?.acceptedAt ? { acceptedAt: member.acceptedAt } : {}) };
   }
+  if (op.action === 'removed_members') {
+    // Device-signed read for the device owner's own team; it only ever narrows access.
+    return { removedMembers: policy.members.filter(entry => entry.status === 'revoked')
+      .slice(0, 250).map(entry => ({ email: entry.email, revokedAt: entry.revokedAt ?? null })) };
+  }
   if (op.action === 'authorize_devices') {
     if (Object.keys(op).some(key => !['action', 'email', 'deviceIds'].includes(key)) ||
         !Array.isArray(op.deviceIds) || op.deviceIds.length > 50 ||
@@ -272,6 +280,7 @@ export function applyTeamOperation(
     if (member.role === 'team_admin') throw new TeamPolicyError('Team administrators cannot leave their team');
     if (accepted) throw new TeamPolicyError('Accepted membership cannot be rejected', 409);
     member.status = 'revoked';
+    member.revokedAt = new Date(now).toISOString();
     return { rejected: true };
   }
   if (op.action === 'leave' || op.action === 'decline') {
@@ -284,6 +293,7 @@ export function applyTeamOperation(
     if (member.status !== (op.action === 'leave' ? 'accepted' : 'pending'))
       throw new TeamPolicyError('Membership status changed', 409);
     member.status = 'revoked';
+    member.revokedAt = new Date(now).toISOString();
     delete member.conversation;
     return policy;
   }
@@ -423,6 +433,7 @@ export function applyTeamOperation(
         invitationId: crypto.randomUUID(),
         conversation: undefined,
         acceptedAt: undefined,
+        revokedAt: undefined,
         deliveryAttempt: undefined,
         deliveryStartedAt: undefined,
       });
@@ -443,12 +454,13 @@ export function applyTeamOperation(
     )
       throw new TeamPolicyError('Cannot revoke the last team administrator', 409);
     if (target) {
+      if (target.status !== 'revoked') target.revokedAt = new Date(now).toISOString();
       target.status = 'revoked';
       target.conversation = undefined;
       delete target.legacyAccess;
     } else {
       if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
-      policy.members.push({ email: value, role: 'member', status: 'revoked' });
+      policy.members.push({ email: value, role: 'member', status: 'revoked', revokedAt: new Date(now).toISOString() });
     }
     return policy;
   }
@@ -816,7 +828,7 @@ export class TeamAccessState {
             actor: { userId: body.operation.actorUserId, email } });
           await transaction.setAlarm(Date.now() + 30000);
           policy.retiredBy = email;
-          for (const member of policy.members) member.status = 'revoked';
+          for (const member of policy.members) { if (member.status !== 'revoked') member.revokedAt = new Date().toISOString(); member.status = 'revoked'; }
           policy.accessRevision = (policy.accessRevision ?? 0) + 1;
           await transaction.put('policy', policy);
           return Response.json({ retired: true });

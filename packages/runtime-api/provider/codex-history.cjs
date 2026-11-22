@@ -1,6 +1,6 @@
 'use strict';
 const { CodexAdapter } = require('./codex-adapter.cjs');
-const { visibleUserMessage, projectNativeUserMessage } = require('./prompt.cjs');
+const { visibleUserMessage, visibleNativeUserPreview } = require('./prompt.cjs');
 const { createCodexVoiceTranscript, codexVoiceMessage } = require('./codex-voice.cjs');
 
 /** Scope is supplied by the admitted runtime, never by HTTP input or the saved pointer itself. */
@@ -63,12 +63,7 @@ class CodexHistory {
 
   summary(thread, archived) {
     const id = string(thread.id, 'thread ID');
-    const rawPreview = typeof thread.preview === 'string' ? thread.preview : '';
-    const visiblePreview = visibleUserMessage(rawPreview);
-    // Native previews can be truncated inside a transport envelope. There is
-    // no user text to recover from that fragment; don't expose it as a title.
-    const projectedPreview = /^(ATTACHMENT CONTEXT:|Message context \(attribution; manager authority is scoped\):)/.test(visiblePreview)
-      ? '' : visiblePreview;
+    const projectedPreview = visibleNativeUserPreview(thread.preview);
     // Catalogue rows show a snippet. Keep native names and full detail reads.
     const preview = typeof archived === 'boolean' ? cataloguePreview(projectedPreview) : projectedPreview;
     return {
@@ -213,15 +208,13 @@ class CodexHistory {
       const content = item.type === 'agentMessage' ? item.text :
         (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
       if (typeof content !== 'string') throw new Error('Invalid native message');
-      const projected = item.type === 'userMessage' ? projectNativeUserMessage(content) : { content };
       messages.push({ id, role: item.type === 'userMessage' ? 'user' : 'assistant',
-        content: projected.content,
+        content: item.type === 'userMessage' ? visibleUserMessage(content) : content,
         timestamp: typeof (entry.startedAtMs ?? item.startedAtMs) === 'number'
           ? new Date(entry.startedAtMs ?? item.startedAtMs).toISOString() : date(thread.createdAt),
         finalized: true, messageType: 'message',
         ...(item.clientId ? { clientMessageId: item.clientId } : {}),
-        metadata: { nativeThreadId: threadId, nativeTurnId: entry.turnId, nativeItemId: id,
-          ...(projected.sender ? { nativeSender: projected.sender } : {}) },
+        metadata: { nativeThreadId: threadId, nativeTurnId: entry.turnId, nativeItemId: id },
       });
     }
     return { conversation: { ...this.summary(thread), messages },

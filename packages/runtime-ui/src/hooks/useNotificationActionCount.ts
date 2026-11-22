@@ -4,7 +4,7 @@ import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai
 
 import { runtimeAPI } from '../api/runtime-api';
 import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
-import { oversightKey, type OversightItem } from '../components/approvalOversightModel';
+import { oversightKey, type OpenTodoChat, type OversightItem } from '../components/approvalOversightModel';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
@@ -30,10 +30,12 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const deviceScopes = deviceIds.map(deviceId => ({ deviceId, employeeId: deviceOwners.get(deviceId) }));
   const enabled = Boolean(account && deviceIds.length);
   const scope = JSON.stringify([account, deviceScopes]);
-  // The active-sessions stream owns pending state. Reconcile only when the pending
-  // set (or a session's pending request id) changes — never per stream event and
-  // never on a timer: per-event refreshes re-read every pending chat while any
-  // session was streaming tokens.
+  const lifecycleKey = useSessionStreamingStore(state => JSON.stringify(
+    Object.entries(state.activeSessions)
+      .filter(([, row]) => row.deviceId ? deviceIds.includes(row.deviceId) : deviceIds.length === 1)
+      .map(([sessionId, row]) => [sessionId, row.deviceId, row.status, row.executionStatus])
+      .sort(([left], [right]) => (left ?? '').localeCompare(right ?? ''))
+  ));
   const targetsKey = useSessionStreamingStore(state => JSON.stringify(
     Object.entries(state.activeSessions)
       .filter(([, row]) => (row.deviceId ? deviceIds.includes(row.deviceId) : deviceIds.length === 1) &&
@@ -57,11 +59,13 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     refetchInterval: false,
     queryFn: async ({ signal }) => {
       const items = new Map<string, OversightItem>();
+      const openTodoChats = new Map<string, OpenTodoChat>();
       let incomplete = false;
       await Promise.all(deviceScopes.map(async ({ deviceId }) => {
         let discovered: Array<{ sessionId: string; employeeId?: string }> = targets.filter(target => target.deviceId === deviceId);
         try {
           const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
+          url.searchParams.set('todoAttention', 'true');
           const response = await requestScopedRemoteRaw({ deviceId }, url.pathname + url.search, {
             method: 'GET',
             signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
@@ -69,12 +73,23 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           });
           // Read one authorized snapshot and release the stream. Provider liveness
           // must not decide whether a pending approval or clarification is counted.
-          const sessions = await readActiveChatSnapshot(response, async event => event, session =>
+          const sessions = await readActiveChatSnapshot(response, async event => {
+            const frame = event as { openTodoChats?: Array<Omit<OpenTodoChat, 'deviceId'>>; todoAttentionIncomplete?: boolean };
+            if (frame.todoAttentionIncomplete) incomplete = true;
+            if (Array.isArray(frame.openTodoChats)) {
+              for (const row of frame.openTodoChats) {
+                if (!row.sessionId || !row.employeeId || !Number.isSafeInteger(row.openTodoCount) || row.openTodoCount < 1) continue;
+                openTodoChats.set(JSON.stringify([deviceId, row.employeeId, row.sessionId]), { ...row, deviceId });
+              }
+            }
+            return event;
+          }, session =>
             Boolean(session.hasPendingApproval || session.awaitingUserMessage ||
               session.pausedAction?.status === 'pending'));
           // A fresh snapshot owns absence too. Old client-only/native-thread rows
           // must not keep querying chats that are no longer pending.
-          discovered = sessions.filter(session => session.sessionId && session.employeeId);
+          discovered = sessions.flatMap(({ sessionId, employeeId }) =>
+            sessionId && employeeId ? [{ sessionId, employeeId }] : []);
         } catch {
           incomplete = true;
         }
@@ -99,7 +114,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           }
         }));
       }));
-      return { count: items.size, items: [...items.values()], incomplete };
+      const chatsWithInput = new Set([...items.values()].filter(row => row.kind !== 'approval')
+        .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
+      const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
+      return { count: items.size + todoChats.length, items: [...items.values()], todoChats, incomplete };
     },
   });
   const refresh = query.refetch;
@@ -111,7 +129,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       refreshTimer.current = null;
       void refresh({ cancelRefetch: false });
     }, 500);
-  }, [enabled, scope, targetsKey, refresh]);
+  }, [enabled, scope, targetsKey, lifecycleKey, refresh]);
   useEffect(() => () => {
     if (refreshTimer.current !== null) clearTimeout(refreshTimer.current);
     refreshTimer.current = null;
@@ -120,6 +138,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     // A failed chat read must not hide requests verified in the other chats.
     count: query.data?.count,
     items: query.data?.items ?? [],
+    todoChats: query.data?.todoChats ?? [],
     incomplete: query.data?.incomplete === true || query.isError,
     loading: query.isFetching,
     hasDevices: deviceIds.length > 0,

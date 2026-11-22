@@ -326,7 +326,7 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
   };
 }
 
-type TaskListFilterSupport = { cycles: boolean; category: boolean };
+type TaskListFilterSupport = { category: boolean };
 type TaskListContinuation = { cursor: string; filters?: TaskListFilterSupport };
 
 export function useTasks(options?: {
@@ -336,9 +336,6 @@ export function useTasks(options?: {
   deviceId?: string | null;
   scopes?: readonly TaskEmployeeScope[];
   scopeDeviceIds?: readonly string[];
-  cycleStartDate?: string;
-  includeCycleless?: boolean;
-  cycleStartDates?: readonly string[];
   category?: string;
   subtasksOf?: { taskId?: string; sessionId?: string };
   search?: string;
@@ -348,7 +345,7 @@ export function useTasks(options?: {
   kind?: 'task';
   paginate?: boolean;
 }) {
-  const identity = useTaskQueryIdentity();
+  const identity = useTaskQueryIdentity(options?.deviceId);
   const queryClient = useQueryClient();
   const [loadingMore, setLoadingMore] = useState(false);
   const [pageError, setPageError] = useState<Error | null>(null);
@@ -359,7 +356,6 @@ export function useTasks(options?: {
   const category = options?.category?.trim() || undefined;
   const parentTaskId = options?.subtasksOf?.taskId?.trim() || undefined;
   const originSessionId = options?.subtasksOf?.sessionId?.trim() || undefined;
-  const cycleStartDates = options?.cycleStartDates;
   const live = options?.live === true;
   const employeeId =
     typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0
@@ -389,7 +385,7 @@ export function useTasks(options?: {
   const remoteRuntime = getRemoteRuntime();
   const remoteWorkspaceContext = hasRemoteWorkspaceContext(remoteRuntime);
   const remoteWorkspaceAuthReady =
-    identity.ready && (!remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady);
+    identity.ready && (Boolean(deviceId) || !remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady);
   const isVisible = useDocumentVisibility();
 
   // Seed last-known remote tasks from the device/workspace-scoped localStorage key immediately.
@@ -397,7 +393,7 @@ export function useTasks(options?: {
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
     if (!remoteWorkspaceAuthReady || !identity.principal || !employeeId) return null;
-    if (employeeScopes.length > 0 || options?.scopeDeviceIds || options?.cycleStartDate || cycleStartDates || category || parentTaskId || originSessionId || search || options?.rangeStart || options?.rangeEnd || options?.kind)
+    if (employeeScopes.length > 0 || options?.scopeDeviceIds || category || parentTaskId || originSessionId || search || options?.rangeStart || options?.rangeEnd || options?.kind)
       return null;
     if (!remoteWorkspaceContext && !deviceId) return null;
     return loadPersistedRemoteTasks(deviceId, employeeId, identity.principal);
@@ -408,8 +404,6 @@ export function useTasks(options?: {
     remoteWorkspaceAuthReady,
     employeeScopes.length,
     options?.scopeDeviceIds,
-    options?.cycleStartDate,
-    cycleStartDates,
     category,
     parentTaskId,
     originSessionId,
@@ -442,9 +436,6 @@ export function useTasks(options?: {
     options?.dateField ?? 'activity',
     options?.kind ?? null,
     options?.paginate === true,
-    options?.cycleStartDate ?? null,
-    options?.includeCycleless === true,
-    cycleStartDates ?? null,
     category ?? null,
     parentTaskId ?? null,
     originSessionId ?? null,
@@ -455,7 +446,7 @@ export function useTasks(options?: {
     ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
   });
   const readFilterSupport = async (scope: TaskEmployeeScope) => {
-    if (!cycleStartDates && !category) return undefined;
+    if (!category) return undefined;
     const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId];
     const lastAttempt = queryClient.getQueryState(key);
     if (lastAttempt?.error instanceof Error && /\bagent unavailable\b/i.test(lastAttempt.error.message) &&
@@ -479,7 +470,6 @@ export function useTasks(options?: {
           const supports = (field: string) =>
             !!properties && typeof properties === 'object' && Object.prototype.hasOwnProperty.call(properties, field);
           return {
-            cycles: supports('cycle_start_dates'),
             category: supports('category'),
           };
         },
@@ -499,11 +489,6 @@ export function useTasks(options?: {
         ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
         date_field: options?.dateField ?? 'activity',
         ...(options?.kind ? { kind: options.kind } : {}),
-        ...(options?.cycleStartDate ? {
-          cycle_start_date: options.cycleStartDate,
-          include_cycleless: options.includeCycleless === true,
-        } : {}),
-        ...(capabilities?.cycles && cycleStartDates ? { cycle_start_dates: [...cycleStartDates] } : {}),
         ...(capabilities?.category && category ? { category } : {}),
         ...(parentTaskId ? { parent_task_id: parentTaskId } : {}),
         ...(originSessionId ? { origin_session_id: originSessionId } : {}),
@@ -631,8 +616,6 @@ export function useTasks(options?: {
             !options?.rangeEnd &&
             !options?.kind &&
             !options?.scopeDeviceIds &&
-            !options?.cycleStartDate &&
-            !cycleStartDates &&
             !category &&
             !parentTaskId &&
             !originSessionId &&

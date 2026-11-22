@@ -98,10 +98,6 @@ export function TaskSettingsCard({ taskId, sessionId, employeeId, deviceId }: Pr
           {accentColors.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
-      <div className="mt-3 flex items-center justify-between border-t border-white/20 pt-3 text-xs">
-        <span className="font-semibold">Planning cycle</span>
-        <span className="text-neutral-300">{task.cycleStartDate || 'Backlog'}</span>
-      </div>
       {error ? (
         <p role="alert" className="mt-1 text-xs text-rose-200">
           {error}

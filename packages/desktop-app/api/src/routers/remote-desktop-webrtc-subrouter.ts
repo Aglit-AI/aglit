@@ -124,6 +124,14 @@ const decryptRemoteAccessBodyIfNeeded = (
 
   const remoteSessionService = container.resolve(RemoteSessionService);
   if (!remoteSessionService.isEncryptedEnvelope(req.body)) {
+    // A key-bound remote session must seal its SDP and ICE candidates. Sealed, the DTLS
+    // fingerprints are protected end to end by the device-signed session key, so a relay
+    // cannot substitute its own; in plaintext anything on the signaling path could.
+    const body = req.body as Record<string, unknown> | null | undefined;
+    if (body && typeof body === 'object' && ['sdp', 'candidate', 'candidates'].some(key => key in body)) {
+      res.status(400).json({ success: false, error: 'Signaling for an encrypted session must be sealed.' });
+      return false;
+    }
     return true;
   }
 
