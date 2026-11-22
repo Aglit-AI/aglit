@@ -37,17 +37,28 @@ function isTransientUnauthorizedRead(error: unknown): boolean {
   return codes.length > 0 && codes.every(code => TRANSIENT_UNAUTHORIZED_CODES.has(code));
 }
 
+export function isInterruptedChatRead(error: unknown): boolean {
+  if (!(error && typeof error === 'object')) return false;
+  const { name, message } = error as { name?: string; message?: string };
+  return (name === 'AbortError' && message === 'Remote request scope changed') ||
+    (name === 'Error' && (message === 'Remote channel scope changed' ||
+      message === 'Verified remote device scope changed'));
+}
+
 export function chatReadReconnectDelay(error: unknown, attempt: number): number | null {
   if (!error || typeof error !== 'object') return null;
   const failure = error as { status?: number; code?: string; name?: string; message?: string; retryAfterMs?: number };
   if (failure.status === 401 && failure.code === SCOPED_CHAT_SESSION_REJECTED) {
     return attempt === 0 ? 5_100 : null;
   }
+  // A fresh scoped read may repair a rotated transport. A second interruption
+  // waits for a user retry or foreground transition.
+  if (isInterruptedChatRead(error)) return attempt === 0 ? 5_100 : null;
   const networkFailure = failure.name === 'NetworkError' ||
     (failure.name === 'TypeError' && /^(?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? '')) ||
     (failure.name === 'Error' && /^Fetch failed for GET https?:\/\/[^\s]+: (?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? ''));
   if (!networkFailure && failure.name !== 'TimeoutError' && !isTransientUnauthorizedRead(error) &&
-      ![408, 429, 500, 502, 503, 504, 524, 530].includes(failure.status ?? 0)) {
+      ![408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530].includes(failure.status ?? 0)) {
     return null;
   }
   // Keep visible chats recoverable through longer outages, with bounded traffic.

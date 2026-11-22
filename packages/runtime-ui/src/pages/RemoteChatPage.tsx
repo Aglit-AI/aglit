@@ -1329,7 +1329,9 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   }, [resolution, key, props.onLocalSubmissionResolved, accountScopeKey, deviceId, identifier]);
 
   if (identifier) {
-    if (resolution === 'loading' && scope.authReady && warmHistory)
+    // Transport readiness can drop on foreground. The scoped receipt itself
+    // checks the account, device, owner and revocation before history can paint.
+    if (resolution === 'loading' && warmHistory)
       return <ResolvedRemoteChatPage {...props} routeHistory={warmHistory} />;
     if (resolution === 'loading' && scope.authReady && props.localSubmissionPreview)
       return <>{props.localSubmissionPreview}</>;
