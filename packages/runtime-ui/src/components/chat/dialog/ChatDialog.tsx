@@ -189,7 +189,7 @@ import {
   resolveChatDialogDeviceId,
   resolveSessionActionDeviceId,
 } from './resolveSessionActionDeviceId';
-import { getPendingNativeInput } from '../nativeUserInputReply';
+import { canReplyToNativeInput as supportsNativeChatReply, getPendingNativeInput, NativeInputClosedError, submitNativeInputAnswer } from '../nativeUserInputReply';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -6375,10 +6375,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [readAttachmentAsBase64]
   );
 
-  const pendingNativeInput = getPendingNativeInput(
-    effectivePendingApproval ?? conversationFromStore?.pausedAction ?? sessionForTimeline.pausedAction,
-    sessionForTimeline.id, employeeId
-  );
+  const pendingNativeInput = getPendingNativeInput(effectivePendingApproval, sessionForTimeline.id, employeeId) ??
+    getPendingNativeInput(conversationFromStore?.pausedAction, sessionForTimeline.id, employeeId) ??
+    getPendingNativeInput(sessionForTimeline.pausedAction, sessionForTimeline.id, employeeId);
+  const canReplyToNativeInput = supportsNativeChatReply(pendingNativeInput?.userInputRequest);
+  const nativeReplyInFlightRef = useRef<string | null>(null);
+  const [nativeReplyDraft, setNativeReplyDraft] = useState<{
+    requestId: string; answers: Record<string, { answers: string[] }>;
+  } | null>(null);
+  const nativeReplyAnswers = nativeReplyDraft?.requestId === pendingNativeInput?.id
+    ? nativeReplyDraft?.answers ?? {} : {};
+  const nativeReplyQuestion = canReplyToNativeInput
+    ? pendingNativeInput?.userInputRequest?.questions.find(question => !nativeReplyAnswers[question.id])
+    : undefined;
   const suggestionSessionId = sessionForTimeline.id;
   const suggestionRevision = sessionForTimeline.sessionContext?.followUpSuggestionsUpdatedAt;
   const storedSuggestions = sessionForTimeline.sessionContext?.followUpSuggestions;
@@ -6408,6 +6417,57 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const trimmedMessage = (messageOverride ?? message).trim();
       const pendingAttachments = getPendingAttachments(attachmentKey);
       const hasPendingAttachments = pendingAttachments.length > 0;
+      if (nativeReplyInFlightRef.current) return;
+      if (!nativeHistoryReadOnly && canReplyToNativeInput && pendingNativeInput &&
+          trimmedMessage && !hasPendingAttachments) {
+        const { id, sessionId: replySessionId } = pendingNativeInput;
+        const replyDeviceId = resolveSessionActionDeviceId(
+          sessionForTimeline, null, effectiveRemoteDeviceId
+        );
+        if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !replyDeviceId) {
+          showError('Unable to answer because the session device could not be resolved.');
+          return;
+        }
+        const request = pendingNativeInput.userInputRequest!;
+        const question = nativeReplyQuestion;
+        if (!question) return;
+        const answers = { ...nativeReplyAnswers, [question.id]: { answers: [trimmedMessage] } };
+        if (request.questions.some(entry => !answers[entry.id])) {
+          setNativeReplyDraft({ requestId: id, answers });
+          setMessage('');
+          return;
+        }
+        nativeReplyInFlightRef.current = id;
+        const replyText = request.questions.map(entry => request.questions.length > 1
+          ? `${entry.header}: ${answers[entry.id].answers[0]}` : answers[entry.id].answers[0]).join('\n\n');
+        const optimisticReplyId = addLocalOptimisticTextMessage(replySessionId, replyText,
+          `native-input:${request.threadId}:${request.turnId}:${request.itemId}:answer`);
+        setMessage(current => current.trim() === trimmedMessage ? '' : current);
+        setLocalSendPending(true);
+        try {
+          await submitNativeInputAnswer(pendingNativeInput, answers, replyDeviceId);
+          setNativeReplyDraft(null);
+          void hydrateSession(replySessionId, { force: true });
+        } catch (error) {
+          if (optimisticReplyId) {
+            clearTimeout(localOptimisticTextMessageTimersRef.current[optimisticReplyId]);
+            delete localOptimisticTextMessageTimersRef.current[optimisticReplyId];
+            setLocalOptimisticTextMessages(previous => previous.filter(entry =>
+              entry.message.clientMessageId !== optimisticReplyId));
+          }
+          if (sessionIdRef.current === replySessionId) {
+            setMessage(current => current || (messageOverride ?? message));
+            showError(error instanceof NativeInputClosedError
+              ? 'This question has closed.'
+              : 'Unable to answer the question. Please try again.');
+            void hydrateSession(replySessionId, { force: true });
+          }
+        } finally {
+          if (nativeReplyInFlightRef.current === id) nativeReplyInFlightRef.current = null;
+          setLocalSendPending(false);
+        }
+        return;
+      }
       const pendingApproval = effectivePendingApproval ?? effectivePendingApproval ?? null;
       const canSubmitPendingApprovalMessage = Boolean(
         pendingApproval && trimmedMessage && !isPublicLayout
@@ -6635,6 +6695,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
     [
+      canReplyToNativeInput,
+      pendingNativeInput,
+      nativeReplyQuestion,
+      nativeReplyAnswers,
       nativeHistoryReadOnly,
       hydrateSession,
       sessionForTimeline,
@@ -7263,18 +7327,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           attachmentStorageKey={attachmentKey}
           showUnsafeWarning={false}
           followUpMessage={message}
-          suggestedFollowUpsContainer={suggestionContainer}
-          suggestedFollowUps={canShowStoredSuggestions
+          awaitingSuggestedReply={canReplyToNativeInput}
+          suggestedFollowUpsContainer={canReplyToNativeInput ? undefined : suggestionContainer}
+          suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
+            ? nativeReplyQuestion?.options?.map(option => option.label)
+            : canShowStoredSuggestions
             ? (storedSuggestions?.length ? storedSuggestions :
               displayedSuggestions?.sessionId === suggestionSessionId ? displayedSuggestions.phrases : undefined)
             : undefined}
           onSuggestedFollowUpsDisplayed={canShowStoredSuggestions ? acknowledgeDisplayedSuggestions : undefined}
+          followUpHelperText={canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
+            ? nativeReplyQuestion?.question : undefined}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
-          onAbort={!nativeHistoryReadOnly && stopAvailable ? abortStreaming : undefined}
+          onAbort={!nativeHistoryReadOnly && stopAvailable && !(canReplyToNativeInput && message.trim()) ? abortStreaming : undefined}
           onSendClick={messageOverride => void handleSend(messageOverride)}
-          followUpDisabled={nativeHistoryReadOnly || sendDisabled}
-          showEnqueueButtonOverride={showQueuePendingButton}
+          followUpDisabled={nativeHistoryReadOnly || (sendDisabled && !canReplyToNativeInput)}
+          showEnqueueButtonOverride={showQueuePendingButton && !canReplyToNativeInput}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
           voiceAvailable={voiceAvailable && !nativeHistoryReadOnly}
@@ -7292,8 +7361,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           quotaNotice={providerQuotaNotice ?? undefined}
           todo={{
-            onEnqueueClick: handleQueue,
-            onQueuePendingMessage: handleQueuePendingMessage,
+            onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
+            onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
             onOpenDialogRequest: () => {
               trackChatInteraction('chat_queue_dialog_opened', {
                 source: 'chat_input',

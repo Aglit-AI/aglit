@@ -370,7 +370,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
   const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) &&
-    !hasAttachment && Boolean(suggestedFollowUpsContainer && suggestedFollowUps?.length);
+    !hasAttachment && (awaitingSuggestedReply || Boolean(suggestedFollowUpsContainer)) && Boolean(suggestedFollowUps?.length);
   useEffect(() => {
     const row = suggestionsRef.current;
     if (!showSuggestedFollowUps || !row || !onSuggestedFollowUpsDisplayed) return;
@@ -668,7 +668,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         />
       )}
       <div className={isInlineLayout ? 'space-y-2' : 'space-y-2'}>
-        {suggestionsRow && suggestedFollowUpsContainer && createPortal(suggestionsRow, suggestedFollowUpsContainer)}
+        {suggestionsRow && (suggestedFollowUpsContainer
+          ? createPortal(suggestionsRow, suggestedFollowUpsContainer)
+          : suggestionsRow)}
         {quotaNotice && (
           <button
             type="button"
