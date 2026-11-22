@@ -1,4 +1,5 @@
-import { readDevSwarmReview } from './dev-swarm-review';
+import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
+import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
 import {resolveProjectChoices, projectPreferencePrincipal, type Choice} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
@@ -16,13 +17,23 @@ import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../uti
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
-  if (!['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project','remove_project','review_dev_swarm','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
-    !['select_project','initialize_project','rename_project','remove_project','review_dev_swarm','rebind_project'].includes(action) && args.path !== undefined ||
+  const publicationAction = action === 'record_dev_swarm_publication';
+  const feedbackAction = action === 'prepare_dev_swarm_feedback';
+  const reviewAction = action === 'review_dev_swarm';
+  const isReviewAction = reviewAction || publicationAction || feedbackAction;
+  const byProjectId = (reviewAction || feedbackAction) && args.project_id !== undefined;
+  const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+  if (!isReviewAction && !['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
+    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    !isReviewAction && !['select_project','initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
-    args.commit_sha !== undefined && (action !== 'review_dev_swarm' || typeof args.commit_sha !== 'string' || !/^[a-f0-9]{40}$/.test(args.commit_sha)) ||
-    args.project_id !== undefined && !['remove_project','rebind_project','get_team_projects'].includes(action) ||
+    args.commit_sha !== undefined && (!isReviewAction || !sha(args.commit_sha)) ||
+    (publicationAction || feedbackAction ? !sha(args.commit_sha) || !Number.isSafeInteger(args.pull_request) || args.pull_request < 1 : args.pull_request !== undefined) ||
+    (feedbackAction ? !sha(args.base_sha) || typeof args.file_path !== 'string' || !args.file_path || args.file_path.length > 4096 || /[\u0000\r\n]/.test(args.file_path) || !Number.isSafeInteger(args.head_line) || args.head_line < 1 :
+      args.base_sha !== undefined || args.file_path !== undefined || args.head_line !== undefined) ||
+    args.project_id !== undefined && !byProjectId && !['remove_project','rebind_project','get_team_projects'].includes(action) ||
+    byProjectId && (args.path !== undefined || typeof args.project_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) ||
     action === 'rename_project' && args.name === undefined) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
   const principal = projectPreferencePrincipal(owner,context);
@@ -71,18 +82,59 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       team_projects:listed.folders.filter(value=>value.account_group_id).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),
       recovery_path:adopted.recovery,sync_unavailable:!!listed.account_error};
   }
-  if (action === 'review_dev_swarm') {
+  if (isReviewAction) {
     if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can review this project.');
-    const matches = folders.filter(candidate => candidate.account_group_id && candidate.local_path === args.path);
+    const matches = folders.filter(candidate => candidate.account_group_id && (byProjectId
+      ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
+      : candidate.local_path === args.path));
     const folder = matches.find(candidate => candidate.team_id === (teamId || undefined)) ??
       (teamId ? matches.find(candidate => !candidate.team_id) : undefined);
-    if (!folder) throw Error('Choose a registered project in this team.');
+    if (!folder?.account_group_id) throw Error('Choose a registered project in this team.');
     await assertOwner();
-    const swarm_review = await readDevSwarmReview(folder.local_path, args.commit_sha).catch(() => {
-      throw Error('Could not load dev swarm changes. Check GitHub access on the project computer and try again.');
-    });
-    await assertOwner();
-    return { action, success: true, projects: [], swarm_review };
+    if (byProjectId) {
+      const { registry, record } = await folderSync(storage).account.admission(folder.account_group_id);
+      const source = registry.groups.find(group => group.id === folder.account_group_id)?.source;
+      if (!source || source.device_id !== deviceId || source.folder_id !== folder.id || source.employee_id !== record.scope.employeeId) {
+        throw Error('The registered project source changed. Refresh the review.');
+      }
+      await assertOwner();
+    }
+    const scope = { ownerId: owner.ownerId, deviceId, projectId: folder.account_group_id };
+    if (publicationAction) {
+      if (context?.source !== 'mcp_stdio' || context.isRemoteSession || context.persistExecution === false ||
+        context.employeeId !== employeeId || !context.sessionId) throw Error('Record publication from the chat that submitted the PR.');
+      const { resolveNativeChatPresentationScope } = await import('./codex-session-history');
+      const chat = await resolveNativeChatPresentationScope(storage, employeeId, context.sessionId);
+      const codexThreadId = chat.legacySessionId === context.sessionId ? chat.sessionId : undefined;
+      await recordReviewPublication(storage, scope, folder.local_path, args.pull_request, args.commit_sha,
+        { employeeId, sessionId: context.sessionId, codexThreadId }, assertOwner);
+      return { action, success: true, projects: [] };
+    }
+    if (feedbackAction) {
+      const review_feedback = await getReviewFeedbackDraft(storage, scope, folder.local_path,
+        { pullRequest: args.pull_request, base: args.base_sha, head: args.commit_sha },
+        { path: args.file_path, side: 'head', line: args.head_line });
+      await assertOwner();
+      return { action, success: true, projects: [], review_feedback };
+    }
+    try {
+      const swarm_review = await readDevSwarmReview(folder.local_path, args.commit_sha, !byProjectId);
+      await assertOwner();
+      return { action, success: true, projects: [], swarm_review };
+    } catch (error) {
+      if (!(error instanceof DevSwarmReviewError)) throw Error('Could not load dev swarm changes. Try again.');
+      if (byProjectId || folder.role !== 'follow' || !folder.enabled) throw error;
+      const { registry } = await folderSync(storage).account.admission(folder.account_group_id);
+      const group = registry.groups.find(value => value.id === folder.account_group_id);
+      const source = group?.source;
+      if (!group || !source || source.device_id === deviceId || !registry.devices.some(device =>
+        device.device_id === source.device_id && device.identity_fingerprint === source.identity_fingerprint) ||
+        group.team_id && !registry.teams.some(team => team.team_id === group.team_id && team.device_ids.includes(source.device_id))) throw error;
+      await assertOwner();
+      return { action, success: true, projects: [], review_source: {
+        project_id: folder.account_group_id, device_id: source.device_id, employee_id: source.employee_id,
+      } };
+    }
   }
   if (action === 'get_team_projects') {
     await assertOwner();

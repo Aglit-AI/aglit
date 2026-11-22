@@ -1,44 +1,184 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import { p1_systemTools } from '../../../generated/tool-client';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { Dialog } from '../../Dialog';
 import { openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
 import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
 
 type Props = {
   employeeId: string;
+  deviceId?: string;
   teamId?: string;
   path: string;
   onClose(): void;
   embedded?: boolean;
+  collapseLocalChanges?: boolean;
 };
 
-async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId' | 'teamId' | 'path'>, commit?: string) {
+class ReviewLoadError extends Error {}
+
+type ReviewTarget = Pick<Props, 'employeeId' | 'deviceId' | 'teamId'> & (
+  { path: string; projectId?: never } | { path?: never; projectId: string }
+);
+
+async function requestReview({ employeeId, deviceId, teamId, path, projectId }: ReviewTarget, commit?: string) {
   const result = await p1_systemTools.system({
     action: 'review_dev_swarm',
     employee_id: employeeId,
-    path,
+    ...(projectId ? { project_id: projectId } : { path }),
     ...(teamId ? { team_id: teamId } : {}),
     ...(commit ? { commit_sha: commit } : {}),
   }, 'Read dev swarm changes from Console', {
-    employeeId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
+    employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
   });
-  if (!result.success) throw Error('Could not load dev swarm changes.');
-  return result.data && 'swarm_review' in result.data ? result.data.swarm_review : undefined;
+  if (!result.success) {
+    const details = result.error ?? '';
+    if (/agent unavailable|employee unavailable/i.test(details)) throw new ReviewLoadError('The selected project’s computer has no available Code review agent.');
+    if (/needs to be verified|authenticated project preference caller/i.test(details)) throw new ReviewLoadError('The project computer connection needs to be verified.');
+    if (/only the computer owner|registered project in this team/i.test(details)) throw new ReviewLoadError('This account cannot review the selected project on this computer.');
+    if (/not a Git checkout/i.test(details)) throw new ReviewLoadError('This project copy isn’t a Git checkout. Open Code on the computer with the Git checkout.');
+    if (/does not have a GitHub origin/i.test(details)) throw new ReviewLoadError('This checkout has no GitHub origin. Choose a checkout connected to GitHub.');
+    if (/GitHub CLI is not available/i.test(details)) throw new ReviewLoadError('GitHub CLI isn’t available to Code on the project computer.');
+    if (/GitHub CLI cannot access this repository/i.test(details)) throw new ReviewLoadError('GitHub CLI on the project computer doesn’t have access to this repository.');
+    if (/check github access/i.test(details)) throw new ReviewLoadError('The project computer couldn’t read the comparison from GitHub. Check GitHub access on that computer.');
+    if (result.deferred) throw new ReviewLoadError('The project computer is still preparing the comparison.');
+    throw new ReviewLoadError('Couldn’t load dev swarm changes.');
+  }
+  return result.data;
 }
 
-type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>;
+async function loadReview(localTarget: ReviewTarget, commit?: string) {
+  const first = await requestReview(localTarget, commit);
+  const source = first && 'review_source' in first ? first.review_source : undefined;
+  const target: ReviewTarget = source ? {
+    employeeId: source.employee_id, deviceId: source.device_id, teamId: localTarget.teamId, projectId: source.project_id,
+  } : localTarget;
+  const data = source ? await requestReview(target, commit) : first;
+  const review = data && 'swarm_review' in data ? data.swarm_review : undefined;
+  return review ? { review, target } : undefined;
+}
 
-function FileDiff({ file, local = false }: { file: Review['files'][number]; local?: boolean }) {
-  return <details open>
+type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>['review'] & {
+  base?: string;
+  guide?: { title: string; overview: string; files: { path: string; commit: string; summary?: string }[] }[];
+};
+
+type FeedbackScope = ReviewTarget & {
+  number: number;
+  base: string;
+  head: string;
+};
+
+function LineFeedback({ scope, file, line, onCancel }: {
+  scope: FeedbackScope;
+  file: string;
+  line: number;
+  onCancel(): void;
+}) {
+  const [comment, setComment] = useState('');
+  const [pending, setPending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [status, setStatus] = useState('');
+  const inFlight = useRef(false);
+  const request = useRef<{ id: string; comment: string } | undefined>(undefined);
+
+  async function send() {
+    const text = comment.trim();
+    if (!text || inFlight.current || sent) return;
+    inFlight.current = true;
+    setPending(true);
+    setStatus('');
+    try {
+      const { employeeId, deviceId, teamId, path, projectId } = scope;
+      const result = await p1_systemTools.system({
+        action: 'prepare_dev_swarm_feedback', employee_id: employeeId,
+        ...(projectId ? { project_id: projectId } : { path }),
+        ...(teamId ? { team_id: teamId } : {}),
+        pull_request: scope.number, base_sha: scope.base, commit_sha: scope.head, file_path: file, head_line: line,
+      }, 'Verify the originating chat for this line', {
+        employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
+      });
+      if (!result.success) throw Error('Review could not be verified');
+      const destination = result.data && 'review_feedback' in result.data ? result.data.review_feedback : undefined;
+      if (!destination) {
+        setStatus('No verified publishing chat for this line. Nothing was sent.');
+        return;
+      }
+      if (request.current?.comment !== text) request.current = { id: crypto.randomUUID(), comment: text };
+      const reply = await runtimeAPI.instance.queuePendingMessage(destination.session_id, `${destination.context}\n\nReviewer feedback:\n${text}`, {
+        employeeId: destination.employee_id, clientMessageId: request.current.id, deviceId,
+      });
+      if (reply.success !== true || reply.sessionId !== destination.session_id) throw Error('Chat did not accept feedback');
+      setSent(true);
+      setStatus('Sent to the originating chat.');
+    } catch {
+      setStatus('Could not confirm delivery. Try again without changing your comment to check the same send.');
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }
+
+  return <form aria-label={`Feedback on added line ${line}`} className="mt-2 space-y-2 rounded-md border border-neutral-200 p-3 text-xs"
+    onSubmit={event => { event.preventDefault(); void send(); }}>
+    {!sent && <>
+      <label className="block font-semibold">
+        Comment on line {line}
+        <textarea className="mt-1 block w-full resize-y rounded border border-neutral-300 bg-white p-2 text-sm text-black"
+          rows={3} maxLength={4000} disabled={pending} value={comment} onChange={event => setComment(event.target.value)} />
+      </label>
+      <p className="text-neutral-600">Sends your comment and review context to the chat that published this line.</p>
+    </>}
+    {status && <p role="status" className="text-neutral-700">{status}</p>}
+    <div className="flex flex-wrap gap-2">
+      {!sent && <button className="rounded bg-black px-3 py-2 text-white disabled:opacity-40" type="submit" disabled={pending || !comment.trim()}>
+        {pending ? 'Sending…' : 'Send feedback'}
+      </button>}
+      <button type="button" disabled={pending} onClick={onCancel} className="rounded border border-neutral-300 px-3 py-2 disabled:opacity-40">
+        {sent ? 'Done' : 'Cancel'}
+      </button>
+    </div>
+  </form>;
+}
+
+const guideMarkdownComponents: Components = {
+  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer" className="underline">{children}</a>,
+  img: ({ src, alt }) => typeof src === 'string' && /^https:\/\/github\.com\/user-attachments\/assets\/[a-z0-9-]+$/i.test(src)
+    ? <img src={src} alt={alt ?? ''} loading="lazy" referrerPolicy="no-referrer" className="max-h-64 max-w-full rounded-lg" />
+    : null,
+  ul: ({ children }) => <ul className="list-disc pl-5">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
+  pre: ({ children }) => <pre className="overflow-x-auto rounded bg-neutral-100 p-2">{children}</pre>,
+  blockquote: ({ children }) => <blockquote className="border-l-2 border-neutral-300 pl-3">{children}</blockquote>,
+};
+
+function GuideMarkdown({ text }: { text: string }) {
+  return <div className="space-y-2 break-words text-sm text-neutral-600">
+    <ReactMarkdown skipHtml components={guideMarkdownComponents}>{text}</ReactMarkdown>
+  </div>;
+}
+
+function FileDiff({ file, local = false, commit, summary, feedback, guided = false }: { file: Review['files'][number]; local?: boolean; commit?: string; summary?: string; feedback?: FeedbackScope; guided?: boolean }) {
+  const [line, setLine] = useState<number>();
+  const [open, setOpen] = useState(guided || !commit);
+  return <details open={open || line !== undefined} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer break-all px-3 py-2 text-xs">
       {file.path}{' '}
       <span className="font-mono text-emerald-700">+{file.additions}</span>{' '}
       <span className="font-mono text-rose-700">−{file.deletions}</span>
+      {commit && <span className="ml-2 font-mono text-neutral-500">From {commit.slice(0, 8)}</span>}
     </summary>
     <div className="px-3 pb-3 [content-visibility:auto] [contain-intrinsic-size:auto_144px]">
+      {!guided && summary && <div className="mb-2"><GuideMarkdown text={summary} /></div>}
       {file.patch
-        ? <SplitDiffPreview diffText={file.patch} wrap />
+        ? <SplitDiffPreview diffText={file.patch} wrap lineNumbers={!local} onSelectAddedLine={feedback && line === undefined ? selectedLine => {
+          setOpen(true);
+          setLine(selectedLine);
+        } : undefined} addedLineDetail={feedback && line !== undefined ? {
+          line, content: <LineFeedback scope={feedback} file={file.path} line={line} onCancel={() => setLine(undefined)} />,
+        } : undefined} />
         : <p className="text-xs text-neutral-600">{local
           ? 'No text diff to display.'
           : 'Open GitHub to see this file.'}</p>}
@@ -47,90 +187,158 @@ function FileDiff({ file, local = false }: { file: Review['files'][number]; loca
 }
 
 export function DevSwarmReview(props: Props) {
-  const { employeeId, teamId, path, onClose, embedded = false } = props;
+  const { employeeId, deviceId, teamId, path, onClose, embedded = false, collapseLocalChanges = false } = props;
   const [revision, setRevision] = useState('');
-  const [loaded, setLoaded] = useState<{ revision: string; review: Review }>();
-  const [error, setError] = useState(false);
+  const [loaded, setLoaded] = useState<{ employeeId: string; deviceId?: string; teamId?: string; path: string; revision: string; review: Review; target: ReviewTarget }>();
+  const [error, setError] = useState('');
   const [unavailable, setUnavailable] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const guideId = useId();
 
   useEffect(() => {
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setLoaded(undefined);
-    setError(false);
+    setError('');
     setUnavailable(false);
     const refresh = async () => {
       try {
-        const review = await loadReview({ employeeId, teamId, path }, revision || undefined);
+        const result = await loadReview({ employeeId, deviceId, teamId, path }, revision || undefined);
         if (!current) return;
-        setError(false);
-        setUnavailable(!review);
-        setLoaded(review ? { revision, review } : undefined);
-      } catch {
-        if (current) setError(true);
+        setError('');
+        setUnavailable(!result);
+        setLoaded(result ? { employeeId, deviceId, teamId, path, revision, ...result } : undefined);
+      } catch (failure) {
+        if (current) setError(failure instanceof ReviewLoadError ? failure.message : 'Couldn’t load dev swarm changes.');
       } finally {
         // Schedule after completion so slow GitHub requests never overlap.
-        if (current) timer = setTimeout(() => void refresh(), 30_000);
+        if (current && !revision) timer = setTimeout(() => void refresh(), 30_000);
       }
     };
     void refresh();
     return () => { current = false; if (timer) clearTimeout(timer); };
-  }, [employeeId, teamId, path, revision]);
+  }, [employeeId, deviceId, teamId, path, revision, retry]);
 
-  const review = loaded?.review;
-  const pending = loaded?.revision !== revision && !error && !unavailable;
-  const commits = review?.commits.filter(commit => !revision || commit.sha === revision) ?? [];
+  const current = loaded?.employeeId === employeeId && loaded?.deviceId === deviceId && loaded?.teamId === teamId && loaded?.path === path ? loaded : undefined;
+  const review = current?.revision === revision ? current.review : undefined;
+  const feedback = embedded && current && review?.number && review.base
+    ? { ...current.target, number: review.number, base: review.base, head: review.head }
+    : undefined;
+  const pending = !review && !error && !unavailable;
+  const selectedIndex = review?.commits.findIndex(commit => commit.sha === revision) ?? -1;
+  const commits = review?.commits.slice(Math.max(0, selectedIndex)) ?? [];
+  const filesByPath = new Map(review?.files.map(file => [file.path, file]));
+  const guide = review?.guide ?? [];
+  const guidedFiles = new Set(guide.flatMap(chapter => chapter.files.map(file => file.path)));
+  const ungroupedFiles = review?.files.filter(file => !guidedFiles.has(file.path)) ?? [];
   const header = <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="break-words text-base font-semibold text-neutral-950">Changes</h2>
         {review && <a href={review.url} target="_blank" rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold">
-            <GitPullRequest size={14} /> {review.number ? `GitHub PR #${review.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} />
+            <GitPullRequest size={14} /> {review.number && !review.url.includes('/compare/') ? `GitHub PR #${review.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} />
           </a>}
       </div>;
   const content = <div className="space-y-4 text-neutral-900">
         {embedded ? header : <p className="break-all text-xs text-neutral-600">{path}</p>}
         {unavailable && <p role="status" className="text-sm text-neutral-600">
-          No Git comparison is available yet. This repo needs a GitHub remote and a dev-swarm branch. Changes will appear automatically after the Git metadata has synchronized.
+          No published comparison is available on this computer. Open the project on a computer with a Git checkout, a GitHub remote, and a published dev-swarm branch.
         </p>}
-        {review && <div className="max-w-md">
-          <label className="grid min-w-0 flex-1 basis-60 gap-1 text-xs font-semibold">
-            Review scope
-            <select value={revision} onChange={event => setRevision(event.target.value)}
-              className="w-full truncate rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm font-normal">
-              <option value="">All changes</option>
-              <optgroup label="Commits · newest first">
-                {review.commits.map(commit => <option key={commit.sha} value={commit.sha}>
-                  {commit.sha.slice(0, 7)} · {commit.title}
-                </option>)}
-              </optgroup>
-            </select>
-          </label>
-        </div>}
+        {!!current?.review.commits.length && <details className="max-w-md">
+          <summary className="cursor-pointer rounded-lg border border-neutral-200 px-3 py-2 text-sm font-semibold">
+            Review through commit <span className="ml-1 font-normal text-neutral-600">{revision ? revision.slice(0, 8) : 'Latest'}</span>
+          </summary>
+          <ul className="mt-1 max-h-60 divide-y divide-neutral-100 overflow-y-auto rounded-lg border border-neutral-200">
+            {[{ sha: '', title: 'Latest commit (all published changes)' }, ...current.review.commits].map(commit => <li key={commit.sha}>
+              <button type="button" aria-current={revision === commit.sha || undefined}
+                className="w-full break-words px-3 py-2 text-left text-sm hover:bg-neutral-50 aria-[current=true]:bg-neutral-100"
+                onClick={event => {
+                  const picker = event.currentTarget.closest('details');
+                  if (picker) {
+                    picker.open = false;
+                    picker.querySelector('summary')?.focus();
+                  }
+                  setRevision(commit.sha);
+                }}>
+                {commit.sha && <code className="mr-2">{commit.sha.slice(0, 8)}</code>}{commit.title}
+              </button>
+            </li>)}
+          </ul>
+        </details>}
         {pending && <p role="status" className="text-xs text-neutral-600">Loading changes…</p>}
         {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-xs">
-          <p>Couldn’t load dev swarm changes. Retrying automatically.</p>
+          <p>{review ? 'Couldn’t refresh changes. Showing the last loaded comparison.' : error}</p>
+          <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>Try again</button>
         </div>}
-        {review && !pending && !error && <>
-          <section aria-label="Local changes" className="space-y-2">
-            <h3 className="text-sm font-semibold">Local changes {review.local_changes && <span className="font-normal text-neutral-500">{review.local_changes.files.length}</span>}</h3>
+        {review && <div className="flex flex-col gap-4">
+          <details open={(!embedded && !collapseLocalChanges) || localOpen} onToggle={event => setLocalOpen(event.currentTarget.open)} className={`space-y-2 ${embedded ? 'order-last' : ''}`}>
+            <summary className="cursor-pointer text-sm font-semibold">Local changes {review.local_changes && <span className="font-normal text-neutral-500">{review.local_changes.files.length}</span>}</summary>
+            {((!embedded && !collapseLocalChanges) || localOpen) && <>
             <p className="text-xs text-neutral-600">Uncommitted changes in this repo, including staged, unstaged, and untracked files.</p>
-            {!review.local_changes && <p className="text-xs text-neutral-600">Local changes are unavailable on this computer’s current runtime.</p>}
+            {!review.local_changes && <p className="text-xs text-neutral-600">{current?.target.projectId
+              ? 'Only published changes are loaded from the registered project source.'
+              : 'Local changes are unavailable on this computer’s current runtime.'}</p>}
             {review.local_changes && !review.local_changes.files.length && <p className="text-xs text-neutral-600">No local changes.</p>}
             {review.local_changes?.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.local_changes.files.length} local files.</p>}
             <div className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
               {review.local_changes?.files.map(file => <FileDiff key={file.path} file={file} local />)}
             </div>
-          </section>
+            </>}
+          </details>
           {!review.commits.length && <p className="text-sm text-neutral-600">No published changes on dev-swarm since the default branch.</p>}
-          <section aria-label="Files changed" className="space-y-2">
-            <h3 className="text-sm font-semibold">Published changes <span className="font-normal text-neutral-500">{review.files.length}</span></h3>
+          <section key={JSON.stringify([employeeId, deviceId, teamId, path, review.base, review.head])} aria-label="Files changed" className="space-y-2">
+            <h3 className="text-sm font-semibold">{embedded ? 'Guided review' : 'Published changes'} {revision && <code>through {revision.slice(0, 8)}</code>}</h3>
+            {review.base && <p className="text-xs text-neutral-600">Default branch <code>{review.base.slice(0, 8)}</code> → <code>{review.head.slice(0, 8)}</code></p>}
             {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open GitHub to review the rest.</p>}
-            <div key={revision} className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
-              {review.files.map(file => <FileDiff key={file.path} file={file} />)}
-            </div>
+            {embedded && review.files.length > 0 && <p className="text-xs text-neutral-600">{feedback
+              ? 'Open a file and use the comment icon next to an added line to send feedback to its publishing chat.'
+              : 'Line feedback is available for published pull requests.'}</p>}
+            {embedded && guide.length > 0 && <nav aria-label="Guide chapters" className="rounded-lg border border-neutral-200 p-3">
+              <ol className="list-decimal space-y-1 pl-5 text-sm">
+                {guide.map((chapter, index) => <li key={chapter.title + chapter.files[0]?.path}>
+                  <button type="button" className="break-words text-left underline underline-offset-2"
+                    onClick={() => { const heading = document.getElementById(`${guideId}-${index}`); heading?.focus({ preventScroll: true }); heading?.scrollIntoView({ block: 'start' }); }}>
+                    {chapter.title} <span className="text-xs text-neutral-500">({chapter.files.length})</span>
+                  </button>
+                </li>)}
+              </ol>
+            </nav>}
+            {guide.map((chapter, index) => <article key={chapter.title + chapter.files[0]?.path} className={`rounded-lg border border-neutral-200 ${embedded ? 'lg:grid lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2.5fr)]' : ''}`}>
+              <div className={`min-w-0 border-b border-neutral-200 bg-neutral-50 p-4 ${embedded ? 'lg:border-b-0 lg:border-r' : ''}`}>
+                <div className="space-y-3 lg:sticky lg:top-24">
+                  <h4 id={`${guideId}-${index}`} tabIndex={-1} className="scroll-mt-24 text-base font-semibold">{chapter.title}</h4>
+                  {embedded && <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-600">
+                    <span>Chapter {index + 1} of {guide.length}</span>
+                    <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-black" /> Reviewed</label>
+                  </div>}
+                  {chapter.overview && <GuideMarkdown text={chapter.overview} />}
+                  {embedded && <ul aria-label="Files in chapter" className="space-y-1">
+                    {chapter.files.map((entry, fileIndex) => <li key={entry.path}>
+                      <button type="button" className="w-full break-all rounded-md border border-neutral-200 bg-white px-2 py-1.5 text-left font-mono text-xs hover:border-black"
+                        onClick={() => { const target = document.getElementById(`${guideId}-${index}-file-${fileIndex}`); target?.focus({ preventScroll: true }); target?.scrollIntoView({ block: 'start' }); }}>
+                        {entry.path}
+                      </button>
+                    </li>)}
+                  </ul>}
+                </div>
+              </div>
+              <div className={`min-w-0 divide-y divide-neutral-200 ${embedded ? 'px-3' : ''}`}>
+                {chapter.files.map((entry, fileIndex) => {
+                  const file = filesByPath.get(entry.path);
+                  return file ? <div key={file.path} id={`${guideId}-${index}-file-${fileIndex}`} tabIndex={-1} className={`scroll-mt-24 ${embedded ? 'space-y-2 py-3 [content-visibility:auto] [contain-intrinsic-size:auto_12rem]' : ''}`}>
+                    {embedded && entry.summary && <GuideMarkdown text={entry.summary} />}
+                    <FileDiff file={file} commit={entry.commit} summary={entry.summary} feedback={feedback} guided={embedded} />
+                  </div> : null;
+                })}
+              </div>
+            </article>)}
+            {embedded && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-neutral-600">No feature chapters were published for this range. Files are still available below.</p>}
+            {ungroupedFiles.length > 0 && <details key={revision} open={embedded ? undefined : true} className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+              <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Files without a guide ({ungroupedFiles.length})</summary>
+              {ungroupedFiles.map(file => <FileDiff key={file.path} file={file} feedback={feedback} />)}
+            </details>}
           </section>
-          <section aria-label="Commits" className="space-y-2">
-            <h3 className="text-sm font-semibold">Commits <span className="font-normal text-neutral-500">{commits.length}</span></h3>
+          <details open={embedded ? undefined : true} className="space-y-2">
+            <summary className="cursor-pointer text-sm font-semibold">Commits <span className="font-normal text-neutral-500">{commits.length}</span></summary>
             {commits.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-neutral-200 p-3 text-xs">
               <p className="break-words font-semibold">{commit.title}</p>
               <p className="flex flex-wrap gap-x-2 text-neutral-600">
@@ -152,8 +360,8 @@ export function DevSwarmReview(props: Props) {
                 </li>)}
               </ul>}
             </article>)}
-          </section>
-        </>}
+          </details>
+        </div>}
       </div>;
   return embedded ? content : <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl"
     headerContent={<div className="border-b border-neutral-200 px-4 py-3 pr-12">{header}</div>}>{content}</Dialog>;

@@ -270,7 +270,7 @@ function RemoteScopedApp() {
     useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
   }, [dockAccountScopeKey]);
   const retainedChatDock =
-    dockAccountScopeKey ? (
+    dockAccountScopeKey && window.location.pathname.replace(/\/+$/, '') !== '/code' ? (
       <UniversalChatDock accountScopeKey={dockAccountScopeKey} />
     ) : null;
   const shouldRedirectBrowserHostedRemoteLogin =
@@ -1869,7 +1869,7 @@ function AppShell({
 
       {!remoteScoped && !isPrivateNativeRuntimeView() ? <RemoteAccountSettings /> : null}
 
-      {!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
+      {!remoteScoped && window.location.pathname.replace(/\/+$/, '') !== '/code' ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
       <AgentConfigDialogHost />
 
       {/* Error Toast Container */}

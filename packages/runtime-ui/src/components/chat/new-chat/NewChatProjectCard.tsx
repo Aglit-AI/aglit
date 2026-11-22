@@ -3,7 +3,7 @@ import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Folder } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
-import { ProjectSyncDialog } from './ProjectSyncDialog';
+import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { projectName } from './projectDirectory';
 
 type Props = {
@@ -11,6 +11,7 @@ type Props = {
   deviceSelector?: ReactNode;
   deviceSelectorHostRef?: Ref<HTMLDivElement>;
   employeeId: string;
+  deviceId?: string;
   teamId?: string;
   teamName?: string;
   value: string | null;
@@ -24,7 +25,7 @@ type Props = {
 };
 const chip = 'inline-flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-left text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
 
-export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSelectorHostRef, employeeId: requestedEmployeeId, teamId, value, projectLabel, projects = [], preferenceError, disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
+export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSelectorHostRef, employeeId: requestedEmployeeId, deviceId, teamId, value, projectLabel, projects = [], preferenceError, disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
   const drag = useRef<{ pointerId: number; x: number; scrollLeft: number; moved: boolean } | null>(null);
   const employeeId = useProjectEmployeeIdentity(requestedEmployeeId);
   const [available, setAvailable] = useState(false);
@@ -82,16 +83,16 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
       {employeeSelector ? <div className="aglit-new-chat-employee-selector w-44 shrink-0" data-testid="chat-employee-selector-slot">{employeeSelector}</div> : null}
       <div ref={deviceSelectorHostRef} className="shrink-0 empty:hidden" data-testid="chat-device-selector-slot">{deviceSelector}</div>
       <div className="flex shrink-0 items-center gap-2">
-      <button type="button" disabled={disabled || !employeeId} onClick={open} className={chip} title={value ?? 'Choose a folder'} aria-label={value ? 'Open folder changes and switch folders' : 'Choose a folder'} aria-haspopup="dialog" aria-expanded={isOpen}>
+      <button type="button" disabled={disabled || !employeeId} onClick={open} className={chip} title={value ?? 'Choose a project'} aria-label={value ? 'Switch projects' : 'Choose a project'} aria-haspopup="dialog" aria-expanded={isOpen}>
         <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="flex min-w-0 flex-col">
-          <span className="text-[10px] font-medium leading-3 text-neutral-500">Folders</span>
-          <span className="max-w-[220px] truncate text-xs font-medium leading-4">{value ? projectLabel || projectName(value) : 'Select folder'}</span>
+          <span className="text-[10px] font-medium leading-3 text-neutral-500">Projects</span>
+          <span className="max-w-[220px] truncate text-xs font-medium leading-4">{value ? projectLabel || projectName(value) : 'Select project'}</span>
         </span>
         <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
       </button>
       </div>
     </div>
-    {isOpen && employeeId && <ProjectSyncDialog key={`${employeeId}:${teamId ?? ''}`} employeeId={employeeId} teamId={teamId} path={value} projectLabel={projectLabel} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
+    {isOpen && employeeId && <ProjectDirectoryPicker key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}`} employeeId={employeeId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
   </div>;
 }

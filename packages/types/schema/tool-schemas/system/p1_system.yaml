@@ -2,6 +2,8 @@ p1_system:
   displayName: System
   x_aglit_ai_action_display_names:
     review_dev_swarm: "Review dev swarm changes"
+    record_dev_swarm_publication: "Record dev swarm publication"
+    prepare_dev_swarm_feedback: "Prepare dev swarm feedback"
     rebind_project: "Adopt local project source"
     get_account_server: "View account server"
     inspect_account_server: "Inspect account server"
@@ -29,6 +31,7 @@ p1_system:
     - get_account_server
     - inspect_account_server
     - review_dev_swarm
+    - prepare_dev_swarm_feedback
     - get_project_preferences
     - get_team_projects
     - get_agent_settings
@@ -105,6 +108,8 @@ p1_system:
         native_mcp_legacy_cancel: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
         native_mcp_approval_coverage: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
         review_dev_swarm: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        record_dev_swarm_publication: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        prepare_dev_swarm_feedback: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_team_projects: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_project_preferences: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         select_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
