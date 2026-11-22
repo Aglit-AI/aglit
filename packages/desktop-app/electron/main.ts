@@ -11910,31 +11910,23 @@ if (shouldRunRuntimeSupervisor) {
                 audioOwner ??= currentOwner;
               }
             },
-          }).then(async receipt => {
+          }).then(receipt => {
             if (!receipt || audioLifetime.signal.aborted || !audioWindow ||
                 audioWindow.isDestroyed() || mainWindow !== audioWindow) return;
+            // The hidden guest must keep servicing Host requests during audio setup.
             if (receipt.state === 'awaiting-administrator' || receipt.restartRequired) {
-              // Guest runtimes keep their shell hidden. An unparented native
-              // dialog remains visible inside the guest desktop stream.
-              await dialog.showMessageBox({
-                type: 'info', buttons: ['OK'], title: 'Finish microphone setup',
-                message: receipt.state === 'awaiting-administrator'
-                  ? 'Approve the microphone cable installer in your mini computer.'
-                  : 'Restart your mini computer to activate microphone forwarding.',
-                detail: (receipt.state === 'awaiting-administrator'
-                  ? 'Finish the BlackHole 2ch installer and its administrator prompt. ' : '') +
-                  'Save your work before restarting. Then select BlackHole 2ch as the microphone in the app that should receive your shared microphone.',
-              });
+              showTrayNotification('Finish microphone setup',
+                (receipt.state === 'awaiting-administrator'
+                  ? 'Finish the BlackHole 2ch installer in your mini computer. '
+                  : 'Save your work and restart your mini computer. ') +
+                'Then select BlackHole 2ch in the app that needs your shared microphone.');
             }
           }).catch(error => {
             console.warn('[GuestAudioSetup] Microphone setup unavailable:', error.message);
             if (!audioLifetime.signal.aborted && audioWindow && !audioWindow.isDestroyed() &&
                 mainWindow === audioWindow) {
-              void dialog.showMessageBox({
-                type: 'warning', buttons: ['OK'], title: 'Microphone setup needs attention',
-                message: 'The microphone cable could not be set up.',
-                detail: 'Check your internet connection and any BlackHole installer prompt in your mini computer, then reopen Aglit to retry. Your chats can continue while microphone forwarding is unavailable.',
-              }).catch(() => {});
+              showTrayNotification('Microphone setup needs attention',
+                'Check your connection and the BlackHole installer in your mini computer, then reopen Aglit to retry.');
             }
           });
         }
