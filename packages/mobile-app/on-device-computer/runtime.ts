@@ -1,11 +1,11 @@
 import {ProjectSmbWorkspace} from './projectSmbWorkspace';
 import { recordNativeFilesListing, recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
-import { readMobileModelSelection, mobileModelProxyDevice, mobileModelPoolId, isMobileTeamPoolId, type MobileModelSelection } from './mobileModelSelection';
+import { readMobileModelSelection, mobileModelProxyDevice, mobileModelPoolId, isMobileTeamPoolId, mobileLocalAccountId, readMobileLocalAccountId, type MobileModelSelection } from './mobileModelSelection';
 import { mobilePoolAvailable } from './mobileProviderProxy';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { mobileOAuthProviders, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { AppState, Platform } from 'react-native';
 import {
   createRuntimeApiClient, RUNTIME_API_ROUTE_DEFS,
@@ -342,16 +342,22 @@ export class OnDeviceComputer {
       if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
       this.providerBusy = true;
       try {
-        const [local, pools, shared] = await Promise.all([
-          Promise.resolve().then(() => this.adapter.models(false)).then(
-            models => ({ ok: true, models } as const), error => ({ ok: false, error } as const),
-          ),
-          this.availablePools(),
-          this.sharedModels?.connections() ?? [],
+        const selectedProvider = this.selectedProvider;
+        const specificProvider = mobileOAuthProviders.find(provider => readMobileLocalAccountId(provider, connectionId ?? undefined));
+        const [local, pools, shared] = await Promise.allSettled([
+          this.localModelAccounts(specificProvider ? [specificProvider] : [selectedProvider, ...mobileOAuthProviders.filter(provider => provider !== selectedProvider)]),
+          specificProvider ? [] : this.availablePools(),
+          specificProvider ? [] : this.sharedModels?.connections() ?? [],
         ]);
-        if (local.ok === false && !pools.some(pool => pool.available && pool.models.length > 0)) throw local.error;
-        const accounts = [...pools, ...shared];
-        return { models: local.ok ? local.models : [], accounts, proxyingEnabled: accounts.length > 0 };
+        const accounts = [...(pools.status === 'fulfilled' ? pools.value : []),
+          ...(local.status === 'fulfilled' ? local.value.accounts : []), ...(shared.status === 'fulfilled' ? shared.value : [])];
+        if (this.selectedProvider !== selectedProvider) throw Error('Phone account changed during model discovery');
+        if (!accounts.some(account => account.available && account.models.length > 0)) {
+          const failure = [local, pools, shared].find(result => result.status === 'rejected');
+          if (failure?.status === 'rejected') throw failure.reason;
+          if (local.status === 'fulfilled' && local.value.failure) throw local.value.failure;
+        }
+        return { models: local.status === 'fulfilled' ? local.value.models : [], accounts, proxyingEnabled: accounts.length > 0 };
       } finally { this.providerBusy = false; }
     }
     if (!this.sharedModels) throw new Error('Sign in to Aglit to use shared models');
@@ -368,6 +374,27 @@ export class OnDeviceComputer {
     const models = connectionId && selected ? await this.sharedModels.catalog(selected.device_id) : selected?.models ?? [];
     const resolved = connectionId && selected ? accounts.map(row => row.id === selected.id ? { ...row, available: models.length > 0, models } : row) : accounts;
     return { models, accounts: resolved, proxyingEnabled: accounts.length > 0 };
+  }
+  private async localModelAccounts(providers: readonly MobileOAuthProvider[]) {
+    const accounts: import('@aglit-ai/types').RuntimeApi.ModelConnectionSnapshot['connections'] = [];
+    let models: { id: string; name: string; provider: MobileOAuthProvider }[] = [];
+    let failure: unknown;
+    for (const provider of providers) {
+      const adapter = new MobileCodexAdapter(async () => { throw Error('Inferences are not available from model discovery'); }, () => {}, undefined,
+        () => ({ namespace: this.storage.providerNamespace, provider }));
+      if (!adapter.supports(provider)) continue;
+      try {
+        const active = (await adapter.accounts()).find(account => account.selected);
+        if (!active) continue;
+        const available = (await adapter.models(false)).map(model => ({ ...model, provider }));
+        const confirmed = (await adapter.accounts()).find(account => account.selected);
+        if (confirmed?.id !== active.id) throw Error('Phone account changed during model discovery');
+        if (provider === providers[0]) models = available;
+        if (available.length) accounts.push({ id: mobileLocalAccountId(provider, active.id), name: active.label,
+          kind: 'local', available: true, models: available });
+      } catch (error) { failure ??= error; }
+    }
+    return { accounts, models, failure };
   }
   async providerAccounts() {
     if (this.configuration || this.selectedProvider !== 'codex') return this.adapter.accounts();
@@ -633,12 +660,20 @@ export class OnDeviceComputer {
     } finally { signal?.removeEventListener('abort', forwardAbort); lifecycle.remove(); }
   }
 
-  createSessionRunner(session: MobileCodexSession, readImage?: (reference: string) => Promise<string>) {
+  createSessionRunner(session: MobileCodexSession, readImage?: (reference: string) => Promise<string>, override?: import('@aglit-ai/types').ProviderModelSettings) {
+    const chatSelection = override?.chatProvider && override.chatModel ? readMobileModelSelection({
+      provider: override.chatProvider, model: override.chatModel,
+      useModelProxy: override.useModelProxy === true, connectionId: override.useModelProxy ? override.chatEndpointId || null : null,
+    }) : null;
+    const localAccountId = chatSelection && !chatSelection.useModelProxy ? readMobileLocalAccountId(chatSelection.provider, override?.chatEndpointId) : undefined;
+    if (chatSelection && !chatSelection.useModelProxy && !localAccountId) throw Error('The selected phone account is unavailable');
+    const selection = () => chatSelection ?? this.modelSelection;
+    const model = () => selection()?.model ?? this.configuration!.model;
     const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => {
       const scoped = session.workingDirectory && input.action.startsWith('files_') && 'path' in input && typeof input.path === 'string'
         ? { ...input, path: resolveWorkspacePath(input.path, this.terminal.cwd) } : input;
       return this.executeTool(scoped, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore);
-    }, () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), poolId: mobileModelPoolId(this.modelSelection), sharedModels: this.sharedModels }));
+    }, () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: selection()?.provider ?? this.configuredProvider, model: selection()?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(selection()), poolId: mobileModelPoolId(selection()), sharedModels: this.sharedModels, reasoningEffort: override?.reasoningEffort, exactAccount: Boolean(chatSelection), localAccountId }));
     const invoke = async (signal: AbortSignal, action: (signal: AbortSignal) => Promise<string>) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');
@@ -666,11 +701,11 @@ export class OnDeviceComputer {
             return readImage(attachment.sessionAssetUri);
           }));
           if (owned.aborted) throw new Error('Stopped');
-          return adapter.run(message, this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt(), images);
+          return adapter.run(message, model(), this.configuration!.assistant_name, owned, this.effectiveSystemPrompt(), images);
         });
       },
       followUp: (message: string, clientMessageId: string) => adapter.followUp(message, clientMessageId),
-      prepareVoice: (signal: AbortSignal) => invoke(signal, owned => adapter.prepareVoiceThread(this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt())),
+      prepareVoice: (signal: AbortSignal) => invoke(signal, owned => adapter.prepareVoiceThread(model(), this.configuration!.assistant_name, owned, this.effectiveSystemPrompt())),
       observeVoiceTurn: (turnId: string, signal: AbortSignal) => invoke(signal, owned => adapter.observeVoiceTurn(turnId, owned)),
       releaseVoice: () => adapter.releaseVoice(),
     };

@@ -115,6 +115,8 @@ export declare class NativeSessionStore {
     receiveDelegationNotice(sessionId:string, message:SessionMessage):Promise<void>;
     conversation(sessionId: string): SessionConversation;
     getChatTitle(sessionId: string): string;
+    chatProviderSettings(sessionId: string): import('@aglit-ai/types').ProviderModelSettings;
+    setChatProviderSettings(sessionId: string, settings: import('@aglit-ai/types').ProviderModelSettings, assertCurrent?: () => void): Promise<void>;
     setVoiceMode(sessionId: string, voiceMode: boolean): Promise<void>;
     /** Native-host capability only. The store owns the original chat binding. */
     nativeThreadId(sessionId: string): string;

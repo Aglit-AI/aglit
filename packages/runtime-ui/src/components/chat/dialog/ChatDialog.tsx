@@ -117,7 +117,7 @@ import { desktopStreamForTarget } from '../live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
-import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
+import { ChatModelPicker, saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -2913,6 +2913,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleStreamRef.current = handleStream;
   }, [handleStream, handleStreamRef]);
   const [localSendPending, setLocalSendPending] = useState(false);
+  const [modelSavePending, setModelSavePending] = useState(false);
+  const modelSavePendingRef = useRef(false);
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
   const onQueuedUserMessage = useCallback(() => setUserMessageSentCounter(prev => prev + 1), []);
   const {
@@ -6377,6 +6379,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleSend = useCallback(
     async (messageOverride?: string) => {
+      if (modelSavePendingRef.current) return;
       const trimmedMessage = (messageOverride ?? message).trim();
       const pendingAttachments = getPendingAttachments(attachmentKey);
       const hasPendingAttachments = pendingAttachments.length > 0;
@@ -6848,14 +6851,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ...(hasChatModelSelection ? chatModelSettings : {}),
       reasoningEffort: currentSession?.sessionContext?.reasoningEffortOverride ?? undefined,
     },
-    disabled: !canUseSessionActions || sessionIsActive || localSendPending,
+    disabled: !canUseSessionActions || sessionIsActive || localSendPending || modelSavePending,
     onChange: async selection => {
-      await saveChatModelSelection(employeeId, effectiveRemoteDeviceId, settingsSessionId, selection);
-      updateLocalSessionContext(settingsSessionId, {
-        providerSettings: { ...chatModelSettings, chatProvider: selection.chatProvider, chatModel: selection.chatModel,
-          chatEndpointId: selection.chatEndpointId, useModelProxy: selection.useModelProxy, reasoningEffort: selection.reasoningEffort },
-        reasoningEffortOverride: selection.reasoningEffort ?? null,
-      });
+      if (modelSavePendingRef.current) throw new Error('Wait for the current model selection to save.');
+      modelSavePendingRef.current = true;
+      setModelSavePending(true);
+      try {
+        await saveChatModelSelection(employeeId, effectiveRemoteDeviceId, settingsSessionId, selection);
+        updateLocalSessionContext(settingsSessionId, {
+          providerSettings: { ...chatModelSettings, chatProvider: selection.chatProvider, chatModel: selection.chatModel,
+            chatEndpointId: selection.chatEndpointId, useModelProxy: selection.useModelProxy, reasoningEffort: selection.reasoningEffort },
+          reasoningEffortOverride: selection.reasoningEffort ?? null,
+        });
+      } finally {
+        modelSavePendingRef.current = false;
+        setModelSavePending(false);
+      }
     },
   } : undefined;
   const canOpenComputerControl = Boolean(
@@ -7309,6 +7320,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         )}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
+          modelPicker={chatModelPicker ? <ChatModelPicker key={settingsSessionId} {...chatModelPicker} compact /> : undefined}
           attachmentStorageKey={attachmentKey}
           showUnsafeWarning={false}
           followUpMessage={message}
@@ -7325,8 +7337,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onMessageChange={setMessage}
           onAbort={!nativeHistoryReadOnly && stopAvailable && !(canReplyToNativeInput && message.trim()) ? abortStreaming : undefined}
           onSendClick={messageOverride => void handleSend(messageOverride)}
-          followUpDisabled={nativeHistoryReadOnly || (sendDisabled && !canReplyToNativeInput)}
-          showEnqueueButtonOverride={showQueuePendingButton && !canReplyToNativeInput}
+          followUpDisabled={nativeHistoryReadOnly || modelSavePending || (sendDisabled && !canReplyToNativeInput)}
+          showEnqueueButtonOverride={showQueuePendingButton && !canReplyToNativeInput && !modelSavePending}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
           voiceAvailable={voiceAvailable && !nativeHistoryReadOnly}

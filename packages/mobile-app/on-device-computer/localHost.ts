@@ -126,7 +126,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       }, chatAttachments ? async reference => {
         const image = await chatAttachments.read(sessionId, reference);
         return `data:${image.mimeType};base64,${image.bodyBase64}`;
-      } : undefined),
+      } : undefined, store.chatProviderSettings(sessionId)),
     });
   })().catch(error => { sessionStores.delete(key); throw error; });
   sessionStores.set(key, sessions); }

@@ -6,8 +6,10 @@ import { MobileProviderAccountSettings } from './MobileProviderAccountSettings';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId } from '../../api/private-native-runtime';
 import type { ApiAgent } from '../../types/api';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
+import { getCustomerLocalSetupBridge, type CustomerLocalSetupState } from '../../../../host-setup-shared/src/ui/customerSetupBridge';
+import { customerHostConfiguredEmployeeId } from '../../api/customer-host-transport';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type Provider } from '@aglit-ai/types';
 import { ProviderModelSelector } from './ProviderModelSelector';
 
@@ -90,8 +92,70 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
   </div>;
 }
 
-export function AgentModelsSettings(props: { employeeId: string; providerSettings?: ApiAgent['providerSettings'] }) {
-  return isMobileNativeRuntimeView() && mobileNativeRuntimeEmployeeId() === props.employeeId
-    ? <MobileProviderAccountSettings employeeId={props.employeeId} />
-    : <DesktopAgentModelsSettings {...props} />;
+function HostModelSignIn({ employeeId }: { employeeId: string }) {
+  const deviceId = useAgentSettingsDeviceId();
+  const [bridge] = useState(getCustomerLocalSetupBridge);
+  const ownsTarget = customerHostConfiguredEmployeeId() === employeeId && (!deviceId || deviceId === `agent:${employeeId}`);
+  const [state, setState] = useState<CustomerLocalSetupState>();
+  const liveScope = useRef<object | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!ownsTarget || !bridge?.oauthProvider) return;
+    const scope = {};
+    liveScope.current = scope;
+    void bridge.getState().then(value => {
+      if (liveScope.current === scope) setState(value);
+    }).catch(() => {});
+    return () => { liveScope.current = null; };
+  }, [bridge, employeeId, ownsTarget]);
+
+  if (!ownsTarget || !bridge?.oauthProvider || !state?.localSetupAvailable || state.vm.configuration?.employeeId !== employeeId) return null;
+  const connect = async (provider: 'claude' | 'muse', label: string) => {
+    const scope = liveScope.current;
+    if (busy || !scope) return;
+    setBusy(true); setMessage(''); setError('');
+    try {
+      const current = await bridge.getState();
+      if (liveScope.current !== scope) return;
+      if (!current.localSetupAvailable || customerHostConfiguredEmployeeId() !== employeeId || current.vm.configuration?.employeeId !== employeeId)
+        throw Error('The selected mini computer changed. Reopen model setup.');
+      const account = await bridge.oauthProvider!({ provider, mode: 'connect' });
+      if (account.status !== 'connected') throw Error(`${label} sign-in did not complete.`);
+      const updated = await bridge.getState();
+      if (liveScope.current === scope) {
+        setState(updated);
+        setMessage(`${label} is signed in on this Host. Models appear in the picker when available on this mini computer.`);
+      }
+    } catch (failure) {
+      if (liveScope.current === scope) setError(failure instanceof Error ? failure.message : `Couldn’t sign in to ${label}.`);
+    } finally { if (liveScope.current === scope) setBusy(false); }
+  };
+  return <div className="space-y-2 border-b border-neutral-200 pb-4">
+    <p className="text-sm font-medium">Sign in on this Host</p>
+    <div className="flex flex-wrap gap-2">
+      {([['claude', 'Claude'], ['muse', 'Muse']] as const).map(([provider, label]) => {
+        const copy = state.vm.providerAccountCopies?.[provider];
+        const connected = state.modelAccounts?.some(account => account.provider === provider && account.status === 'connected');
+        return <button key={provider} type="button" className="rounded-lg border border-neutral-300 px-3 py-2 text-sm disabled:opacity-50"
+          disabled={busy || connected || copy === 'copying' || copy === 'ready'} onClick={() => void connect(provider, label)}>
+          {connected || copy === 'ready' ? `${label} connected` : `Sign in with ${label}`}
+        </button>;
+      })}
+    </div>
+    {busy && <p role="status" className="text-xs text-neutral-600">Complete provider sign-in on this Host…</p>}
+    {message && <p role="status" className="text-xs text-neutral-600">{message}</p>}
+    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+  </div>;
+}
+
+export function AgentModelsSettings(props: { employeeId: string; providerSettings?: ApiAgent['providerSettings']; startWithLocalAccounts?: boolean }) {
+  if (isMobileNativeRuntimeView() && mobileNativeRuntimeEmployeeId() === props.employeeId)
+    return <MobileProviderAccountSettings employeeId={props.employeeId} startWithLocalAccounts={props.startWithLocalAccounts} />;
+  if (props.startWithLocalAccounts) return <div className="space-y-4">
+    <HostModelSignIn key={props.employeeId} employeeId={props.employeeId} />
+    <AccountApiKeySettings appearance="light" />
+  </div>;
+  return <DesktopAgentModelsSettings {...props} />;
 }
