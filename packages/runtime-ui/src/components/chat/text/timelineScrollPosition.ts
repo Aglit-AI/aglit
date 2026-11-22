@@ -17,19 +17,17 @@ export const resolveTimelineFollowing = (
   scrollTop: number,
   previousScrollTop: number,
   scrollHeight: number,
-  previousScrollHeight: number,
   clientHeight: number,
-  isAutoScrolling: boolean,
-  previousClientHeight: number = clientHeight
+  isAutoScrolling: boolean
 ): boolean => {
   if (isAutoScrolling) return following;
   // A user can return to the tail in the same frame that a new card arrives.
   if (scrollTop > previousScrollTop && isTimelineNearBottom(scrollHeight, scrollTop, clientHeight)) {
     return true;
   }
-  if (scrollHeight !== previousScrollHeight || clientHeight !== previousClientHeight) {
-    return following;
-  }
+  // Moving up out of the tail is reader intent even while streaming changes the
+  // height in the same frame (scrollbar drags, keyboard). Layout-only changes
+  // clamp a following viewport to the end, so they stay near the bottom here.
   if (scrollTop < previousScrollTop) {
     return following && isTimelineNearBottom(scrollHeight, scrollTop, clientHeight);
   }

@@ -2687,6 +2687,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     previousScrollTop: number;
     preserveReceiptPosition: boolean;
     anchor: { key: string; offset: number } | null;
+    // First rendered row when the load began; restoration applies only once
+    // older rows have actually been prepended above it.
+    firstEntryKey: string | null;
     pending: boolean;
   } | null>(null);
   const isFinalizationApproval = useMemo(() => {
@@ -3719,7 +3722,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const scheduleScroll = (remainingFrames: number) => {
       const frameId = requestAnimationFrame(() => {
-        if (!scrollContainerRef.current) {
+        if (!scrollContainerRef.current || initialViewportReadyRef.current) {
           return;
         }
 
@@ -3740,8 +3743,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     scheduleScroll(2);
 
     // Fallback guard in case rAF is throttled (hidden tab, reduced motion, etc.)
+    // Once the frames have finished, the reader owns the viewport: re-applying
+    // the restoration here pulled a reader who had just scrolled back to the end.
     timeoutHandle = setTimeout(() => {
-      if (!scrollContainerRef.current) {
+      if (!scrollContainerRef.current || initialViewportReadyRef.current) {
         return;
       }
       restoreInitialViewport();
@@ -3768,6 +3773,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (!restoreState || !restoreState.pending || !container || effectiveLoadingOlderHistory) {
       return;
     }
+    const firstEntryKey =
+      container.querySelector<HTMLElement>('[data-timeline-entry-key]')?.dataset.timelineEntryKey ??
+      null;
+    if (firstEntryKey === restoreState.firstEntryKey) {
+      // Nothing was prepended. Keep waiting only while the load is in flight; a
+      // stale snapshot applied on a later streaming/refresh commit yanked the
+      // reader back to where they were when the load started (usually the top).
+      if (!olderHistoryLoadPendingRef.current) olderHistoryRestoreRef.current = null;
+      return;
+    }
 
     const heightDelta = container.scrollHeight - restoreState.previousScrollHeight;
     if (restoreState.preserveReceiptPosition) {
@@ -3785,33 +3800,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       }
     }
     olderHistoryRestoreRef.current = null;
-  }, [displayItems.length, effectiveLoadingOlderHistory]);
-
-  // Scroll to bottom when dialog opens and has items
-  useLayoutEffect(() => {
-    // Scroll to bottom when dialog opens and has items
-    if (!isDialogOpen || !displayItems.length || !scrollContainerRef.current) {
-      return;
-    }
-
-    if (
-      !isAtBottom &&
-      (didInitialScrollRef.current ||
-        !timelineScrollRestoration.followsEnd(session.id || sessionId || ''))
-    ) {
-      return;
-    }
-
-    // Use RAF to ensure DOM is fully rendered
-    const raf = requestAnimationFrame(() => {
-      if (isAtBottomRef.current) {
-        scrollToTimelineEnd('auto');
-        setIsAtBottom(true);
-      }
-    });
-
-    return () => cancelAnimationFrame(raf);
-  }, [isDialogOpen, displayItems.length, scrollToTimelineEnd, session.id, sessionId]);
+  }, [displayItems, effectiveLoadingOlderHistory]);
 
   // An explicit send takes the user to the new message even after they scrolled up.
   const previousUserMessageSentCounterRef = useRef(userMessageSentCounter);
@@ -3975,15 +3964,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         previousScrollTop: container.scrollTop,
         preserveReceiptPosition: Boolean(receipts && receipts.getBoundingClientRect().bottom > top),
         anchor: row && key ? { key, offset: row.getBoundingClientRect().top - top } : null,
+        firstEntryKey:
+          container.querySelector<HTMLElement>('[data-timeline-entry-key]')?.dataset
+            .timelineEntryKey ?? null,
         pending: true,
       };
     }
 
     if (onLoadOlderHistory) {
+      const restoreState = olderHistoryRestoreRef.current;
       try {
         await Promise.resolve(onLoadOlderHistory());
       } finally {
         olderHistoryLoadPendingRef.current = false;
+        // A load that rendered nothing new must not leave a snapshot behind for
+        // an unrelated later commit to apply.
+        requestAnimationFrame(() => {
+          if (olderHistoryRestoreRef.current === restoreState) olderHistoryRestoreRef.current = null;
+        });
       }
       return;
     }
@@ -4061,9 +4059,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         return;
       }
 
+      // A refresh or reconnect that briefly empties the timeline swaps in the
+      // empty state and remounts this container at scrollTop 0. The initial
+      // restoration has already run for this session, so restore the reader's
+      // last position here instead of leaving them at the top.
+      if (initialViewportReadyRef.current) {
+        const restoredTop = timelineScrollRestoration.read(
+          session.id || sessionId || '',
+          node.scrollHeight,
+          node.clientHeight
+        );
+        if (restoredTop !== null) node.scrollTop = restoredTop;
+      }
+
       let previousScrollTop = node.scrollTop;
-      let previousScrollHeight = node.scrollHeight;
-      let previousClientHeight = node.clientHeight;
       const updateScrollState = () => {
         const currentScrollTop = node.scrollTop;
         updateJumpToLatestVisibility(node);
@@ -4083,14 +4092,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           currentScrollTop,
           previousScrollTop,
           node.scrollHeight,
-          previousScrollHeight,
           node.clientHeight,
-          smoothScrollFrameRef.current !== null || Boolean(olderHistoryRestoreRef.current?.pending),
-          previousClientHeight
+          smoothScrollFrameRef.current !== null || Boolean(olderHistoryRestoreRef.current?.pending)
         );
         previousScrollTop = currentScrollTop;
-        previousScrollHeight = node.scrollHeight;
-        previousClientHeight = node.clientHeight;
         if (isAtBottomRef.current !== nextFollowing) {
           isAtBottomRef.current = nextFollowing;
           setIsAtBottom(nextFollowing);
