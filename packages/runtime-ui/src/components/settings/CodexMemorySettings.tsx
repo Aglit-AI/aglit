@@ -1,13 +1,11 @@
 import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
-import { requestScopedRemoteJson } from '../../api/scoped-remote-request';
-import { useAgentSettingsAction, useAgentSettingsDeviceId, type AgentMemoryView } from './agent-settings-action';
+import { useAgentSettingsAction, type AgentMemoryView } from './agent-settings-action';
 import { SharedCodexMemoryBrowser } from './SharedCodexMemoryBrowser';
 import { useEffect, useState } from 'react';
 import { CodexMemoryDocumentEditor } from './CodexMemoryDocumentEditor';
 
 export function CodexMemorySettings({ employeeId, sharedOnly = false }: { employeeId: string; sharedOnly?: boolean }) {
   const agentSettingsAction = useAgentSettingsAction();
-  const deviceId = useAgentSettingsDeviceId();
   const [view, setView] = useState<AgentMemoryView>();
   const [sharedMemorySupported, setSharedMemorySupported] = useState(false);
   const [error, setError] = useState('');
@@ -36,20 +34,14 @@ export function CodexMemorySettings({ employeeId, sharedOnly = false }: { employ
   useEffect(() => {
     const controller = new AbortController();
     setView(undefined); setError(''); setSharedMemorySupported(false);
-    const readAccess = agentSettingsAction('memories', employeeId);
-    const readLocal = deviceId && !sharedOnly && !isMobileNativeRuntimeView()
-      ? requestScopedRemoteJson<AgentMemoryView>(
-        { deviceId }, `/agents/${encodeURIComponent(employeeId)}/codex-memories`, 'GET', undefined,
-        { cache: 'no-store', signal: controller.signal, timeoutMs: 60000 },
-      )
-      : readAccess;
-    void readAccess.then(value => {
-      if (!controller.signal.aborted) setSharedMemorySupported(value.sharedMemorySupported === true);
-    }).catch(() => {});
-    void readLocal.then(value => { if (!controller.signal.aborted) setView(value); })
+    void agentSettingsAction('memories', employeeId).then(value => {
+      if (controller.signal.aborted) return;
+      setView(value);
+      setSharedMemorySupported(value.sharedMemorySupported === true);
+    })
       .catch(() => { if (!controller.signal.aborted) setError('Couldn’t load Codex memories.'); });
     return () => controller.abort();
-  }, [agentSettingsAction, employeeId, deviceId, sharedOnly, attempt]);
+  }, [agentSettingsAction, employeeId, attempt]);
   if (sharedOnly) return <div className="space-y-4">
     {!view && !error && <p role="status" className="text-sm text-neutral-500">Loading shared memories…</p>}
     {error && <p role="alert" className="text-sm text-red-700">Couldn’t load shared memories. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}

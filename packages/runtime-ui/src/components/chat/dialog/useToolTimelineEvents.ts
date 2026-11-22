@@ -133,6 +133,7 @@ export const useToolTimelineEvents = (params: UseToolTimelineEventsParams) => {
           });
           return {
             id: executionId,
+            source: toolSource === 'user' ? 'user' : previous?.source,
             toolName: toolNameWithFallback,
             displayName: nextPresentation.displayName,
             presentation: nextPresentation,
@@ -346,6 +347,7 @@ export const useToolTimelineEvents = (params: UseToolTimelineEventsParams) => {
 
           return {
             ...baseRecord,
+            source: completionSource === 'user' ? 'user' : baseRecord.source,
             toolName: toolData.toolName || toolData.name || baseRecord.toolName,
             displayName: nextPresentation.displayName,
             presentation: nextPresentation,

@@ -40,7 +40,7 @@ export function pendingApprovalItems(
       (approval.employeeId && approval.employeeId !== target.employeeId)
     )
       continue;
-    const item = { ...target, approval };
+    const item = { ...target, title: target.title?.trim() || conversation.title?.trim(), approval };
     unique.set(approvalItemKey(item), item);
   }
   return [...unique.values()];

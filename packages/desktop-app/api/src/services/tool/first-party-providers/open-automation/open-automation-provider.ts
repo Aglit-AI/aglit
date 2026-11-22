@@ -138,7 +138,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         ? COMPUTER_APP_ICONS.apple : process.platform === 'win32' ? COMPUTER_APP_ICONS.windows : COMPUTER_TOOL_ICONS.desktop,
       ...deriveProviderMetadata(id), providerId: 'first-party', requiresAuth: false,
       inputSchema: schema.inputSchema as any, outputSchema: schema.outputSchema as any,
-      isReadOnly: false, defaultTimeout: 45_000, maxTimeout: 45_000 }];
+      isReadOnly: schema.isReadOnly ?? false, defaultTimeout: 45_000, maxTimeout: 45_000 }];
     });
   }
 
@@ -182,14 +182,14 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         : args.action === 'capture' ? ['action', 'target_variable', 'x_aglit_ai_tool_reason']
         : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason',
           ...(name === 'p1_computer_use' ? ['window_id'] : [])]
-        : args.action === 'focus_window' ? ['action', 'app_id', 'window_id', 'x_aglit_ai_tool_reason']
+        : ['focus_window', 'inspect_window_structure'].includes(args.action) ? ['action', 'app_id', 'window_id', 'x_aglit_ai_tool_reason']
         : args.action === 'inspect_system_prompt' ? ['action', 'app_id', 'x_aglit_ai_tool_reason']
         : args.action === 'respond_system_prompt' ? ['action', 'challenge_id', 'response', 'credential_id', 'x_aglit_ai_tool_reason']
         : ['action', 'x_aglit_ai_tool_reason'];
       const approvalMetadata = ['x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
       if (name === 'p1_computer_use' && ['execute', 'capture', 'close', 'stop_stream'].includes(args.action)) allowed.push('device_id');
-      if ((!fill && !browserFields && !['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt'].includes(args.action)) ||
-        (name !== 'p1_computer_use' && ['inspect_system_prompt', 'respond_system_prompt', 'focus_window'].includes(args.action)) ||
+      if ((!fill && !browserFields && !['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt', 'inspect_window_structure'].includes(args.action)) ||
+        (name !== 'p1_computer_use' && ['inspect_system_prompt', 'respond_system_prompt', 'focus_window', 'inspect_window_structure'].includes(args.action)) ||
         Object.keys(args).some(key => !allowed.includes(key) && !approvalMetadata.includes(key)) ||
         (args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) ||
           args.x_aglit_ai_risk_score < 0 || args.x_aglit_ai_risk_score > 100))) {
@@ -232,6 +232,39 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         return { content: [{ type: 'text' as const, text: 'Native control stopped.' }], structuredContent: { success: true } };
       }
       await this.authorize(name, context);
+      if (args.action === 'inspect_window_structure') {
+        const { app_id: appId, window_id: windowId } = args;
+        if (process.platform !== 'darwin') throw Error('Window structure inspection is supported only on macOS.');
+        if (typeof appId !== 'string' || !appId.trim() || appId.length > 1024 ||
+            ['com.apple.passwords', 'com.apple.securityagent'].includes(appId.toLowerCase().trim()) ||
+            typeof windowId !== 'string' || !/^[1-9][0-9]{0,15}$/.test(windowId) || !Number.isSafeInteger(Number(windowId))) {
+          throw Error('Choose an exact non-protected macOS app and window from native inventory.');
+        }
+        const desktop = this.desktop ??= container.resolve(DesktopService);
+        const matches = (await desktop.getWindows(appId)).filter(window => window.appId === appId && window.id === Number(windowId));
+        const window = matches.length === 1 ? matches[0] : undefined;
+        if (!window?.ownerProcessId) throw Error('The selected window is no longer available.');
+        context.abortSignal?.throwIfAborted();
+        const result = await desktop.getAccessibilityTree({ appId, windowId: Number(windowId),
+          processId: window.ownerProcessId, processName: window.ownerName, exactWindow: true, maxDepth: 4 });
+        context.abortSignal?.throwIfAborted();
+        if (!result?.success || result.windowId !== Number(windowId) || !result.tree) {
+          throw Error('Could not inspect the exact window. No fallback window was read.');
+        }
+        const knownRoles = new Set(['AXWindow', 'AXSheet', 'AXDialog', 'AXGroup', 'AXButton', 'AXCheckBox',
+          'AXRadioButton', 'AXPopUpButton', 'AXTextField', 'AXTextArea', 'AXStaticText', 'AXScrollArea',
+          'AXTable', 'AXRow', 'AXList', 'AXLink', 'AXImage', 'AXMenu', 'AXMenuItem']);
+        const nodes = [result.tree];
+        const roles: Record<string, number> = {};
+        for (let index = 0; index < nodes.length && index < 100; index++) {
+          const node = nodes[index];
+          const role = node.role && knownRoles.has(node.role) ? node.role : 'other';
+          roles[role] = (roles[role] ?? 0) + 1;
+          nodes.push(...(node.children ?? []).slice(0, 100 - nodes.length));
+        }
+        const structuredContent = { success: true, windowId, roles };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }], structuredContent };
+      }
       if (fill) {
         if (typeof args.credential_id !== 'string' || !credentialIdPattern.test(args.credential_id))
           throw Error('Use the credential_id from a saved credential lookup.');

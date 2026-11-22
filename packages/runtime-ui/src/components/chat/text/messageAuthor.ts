@@ -88,17 +88,6 @@ export const resolveMessageSenderLabel = ({
   if (speaker?.displayName && speaker.kind !== 'unknown') {
     return speaker.displayName;
   }
-  // Native history can retain a display-only sender from its exact input envelope.
-  // It is deliberately separate from metadata.author: no identity, source link,
-  // manager role or authority may be inferred from user-controlled transcript text.
-  const nativeSender = message.metadata?.nativeSender as Record<string, unknown> | undefined;
-  if (!isAssistantMessage && typeof message.metadata?.nativeThreadId === 'string' &&
-      typeof message.metadata?.nativeItemId === 'string' &&
-      nativeSender && ['agent', 'user'].includes(String(nativeSender.kind)) &&
-      typeof nativeSender.displayName === 'string' && nativeSender.displayName.trim() &&
-      nativeSender.displayName.length <= 240) {
-    return nativeSender.displayName.trim();
-  }
   if (isAssistantMessage) {
     const name = agentName?.trim();
     return name || 'Assistant';

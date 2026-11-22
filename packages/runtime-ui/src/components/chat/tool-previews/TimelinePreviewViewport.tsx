@@ -3,7 +3,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX } from './TimelineToolPreviewContext';
+import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX, updatePreviewOverflowMask } from './TimelineToolPreviewContext';
 
 /** One stable, non-interactive thumbnail with a keyboard-accessible detail action. */
 export function TimelinePreviewViewport({
@@ -41,9 +41,7 @@ export function TimelinePreviewViewport({
           viewport.scrollTop = followLatest && overflow !== 'hidden' ? viewport.scrollHeight : 0;
         }
       }
-      content.style.maskImage = content.scrollHeight - content.clientHeight - content.scrollTop > 2
-        ? 'linear-gradient(to bottom, black calc(100% - 16px), transparent)'
-        : '';
+      updatePreviewOverflowMask(content);
     };
     let frame: number | null = null;
     const scheduleFollow = () => {

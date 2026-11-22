@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import { MarkdownRenderer } from '../../MarkdownRenderer';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { runtimeAPI } from '../../../api/runtime-api';
+import { openExternalUrl } from '../../../utils/externalLinks';
 import { Dialog } from '../../Dialog';
 import { openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
 import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
@@ -20,6 +21,7 @@ type Props = {
   onClose(): void;
   embedded?: boolean;
   collapseLocalChanges?: boolean;
+  onCommitLocalChanges?(path: string): Promise<void>;
 };
 
 class ReviewLoadError extends Error {}
@@ -47,6 +49,7 @@ async function requestReview({ employeeId, deviceId, teamId, path, projectId }: 
     if (/does not have a GitHub origin/i.test(details)) throw new ReviewLoadError('This checkout has no GitHub origin. Choose a checkout connected to GitHub.');
     if (/GitHub CLI is not available/i.test(details)) throw new ReviewLoadError('GitHub CLI isn’t available to Code on the project computer.');
     if (/GitHub CLI cannot access this repository/i.test(details)) throw new ReviewLoadError('GitHub CLI on the project computer doesn’t have access to this repository.');
+    if (/\.aglit\/dev-swarm\.json/.test(details)) throw new ReviewLoadError('Check the committed .aglit/dev-swarm.json. The base and integration branch names must be valid and distinct.');
     if (/check github access/i.test(details)) throw new ReviewLoadError('The project computer couldn’t read the comparison from GitHub. Check GitHub access on that computer.');
     if (result.deferred) throw new ReviewLoadError('The project computer is still preparing the comparison.');
     throw new ReviewLoadError('Couldn’t load dev swarm changes.');
@@ -56,7 +59,7 @@ async function requestReview({ employeeId, deviceId, teamId, path, projectId }: 
 
 async function loadReview(localTarget: ReviewTarget, commit?: string) {
   const first = await requestReview(localTarget, commit);
-  const source = first && 'review_source' in first ? first.review_source : undefined;
+  const source = commit !== 'local' && first && 'review_source' in first ? first.review_source : undefined;
   const target: ReviewTarget = source ? {
     employeeId: source.employee_id, deviceId: source.device_id, teamId: localTarget.teamId, projectId: source.project_id,
   } : localTarget;
@@ -68,6 +71,7 @@ async function loadReview(localTarget: ReviewTarget, commit?: string) {
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>['review'] & {
   base?: string;
   base_branch?: string;
+  integration_branch?: string;
   guide?: { title: string; overview: string; files: { path: string; commit: string; summary?: string }[] }[];
 };
 
@@ -149,21 +153,8 @@ function LineFeedback({ scope, file, line, onCancel }: {
   </form>;
 }
 
-const guideMarkdownComponents: Components = {
-  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer" className="underline">{children}</a>,
-  img: ({ src, alt }) => typeof src === 'string' && /^https:\/\/github\.com\/user-attachments\/assets\/[a-z0-9-]+$/i.test(src)
-    ? <img src={src} alt={alt ?? ''} loading="lazy" referrerPolicy="no-referrer" className="max-h-64 max-w-full rounded-lg" />
-    : null,
-  ul: ({ children }) => <ul className="list-disc pl-5">{children}</ul>,
-  ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
-  pre: ({ children }) => <pre className="overflow-x-auto rounded bg-neutral-100 p-2">{children}</pre>,
-  blockquote: ({ children }) => <blockquote className="border-l-2 border-neutral-300 pl-3">{children}</blockquote>,
-};
-
 function GuideMarkdown({ text }: { text: string }) {
-  return <div className="space-y-2 break-words text-sm text-neutral-600">
-    <ReactMarkdown skipHtml components={guideMarkdownComponents}>{text}</ReactMarkdown>
-  </div>;
+  return <MarkdownRenderer content={text} className="min-w-0 break-words text-neutral-600" />;
 }
 
 function FileDiff({ file, local = false, commit, summary }: { file: Review['files'][number]; local?: boolean; commit?: string; summary?: string }) {
@@ -230,7 +221,8 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
       overview: chapter.overview,
       diffs: chapter.files.map(entry => {
         placed.add(entry.path);
-        return { file: entry.path, summary: `From ${entry.commit.slice(0, 8)}.${entry.summary ? ` ${entry.summary.replace(/^From [0-9a-f]+\.\s*/i, '')}` : ''}` };
+        const summary = entry.summary?.replace(/^From [0-9a-f]+\.\s*/i, '');
+        return { file: entry.path, summary: `From ${entry.commit.slice(0, 8)}.${summary ? `\n\n${summary}` : ''}` };
       }),
     }));
     return { title: '', intent: '', sections, unplacedFiles: review.files.filter(file => !placed.has(file.path)).map(file => file.path) };
@@ -245,21 +237,24 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
     }),
     DiffRenderer: PlannotatorDiff,
     flushFiles: true,
+    renderProse: (text: string) => <GuideMarkdown text={text} />,
     getDiffRendererProps: () => ({ feedback }),
   }), [review.files, feedback]);
 
-  const regroupRequest = () => {
+  const regroupRequest = async () => {
     const request = [
-      `Propose feature chapters for ungrouped files in this Code review: ${review.url}`,
+      `Propose feature chapters for ungrouped files in this project review: ${review.url}`,
       `Pinned range: ${review.base ?? 'unknown'} → ${review.head}.`,
       'For each file, suggest an existing or new feature title and a short summary. Only propose guide metadata. Do not amend or rebase commits, force-push, or edit source files.',
       '',
       ...guide.unplacedFiles.map(file => `- ${JSON.stringify(file)}`),
     ].join('\n');
-    void navigator.clipboard.writeText(request).then(
-      () => setRequestStatus('Request copied. Paste it into the relevant agent chat.'),
-      () => setRequestStatus('Couldn’t copy the request.'),
-    );
+    try {
+      await navigator.clipboard.writeText(request);
+      setRequestStatus('Request copied. Paste it into the relevant agent chat.');
+    } catch {
+      setRequestStatus('Couldn’t copy the request.');
+    }
   };
 
   return <div className="aglit-plannotator min-w-0">
@@ -286,6 +281,24 @@ export function DevSwarmReview(props: Props) {
   const [unavailable, setUnavailable] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
   const [retry, setRetry] = useState(0);
+  const commitInFlight = useRef(false);
+  const [startingCommitChat, setStartingCommitChat] = useState(false);
+  const [commitError, setCommitError] = useState('');
+
+  const startCommitChat = async () => {
+    if (commitInFlight.current || !props.onCommitLocalChanges) return;
+    commitInFlight.current = true;
+    setStartingCommitChat(true);
+    setCommitError('');
+    try {
+      await props.onCommitLocalChanges(path);
+    } catch (failure) {
+      setCommitError(failure instanceof Error ? failure.message : 'Couldn’t start the commit chat.');
+    } finally {
+      commitInFlight.current = false;
+      setStartingCommitChat(false);
+    }
+  };
 
   useEffect(() => {
     let current = true;
@@ -300,7 +313,9 @@ export function DevSwarmReview(props: Props) {
         setUnavailable(!result);
         setLoaded(result ? { employeeId, deviceId, teamId, path, revision, ...result } : undefined);
       } catch (failure) {
-        if (current) setError(failure instanceof ReviewLoadError ? failure.message : 'Couldn’t load dev swarm changes.');
+        if (current) setError(revision === 'local'
+          ? 'Couldn’t read Local changes. Select the employee computer with this project’s Git checkout.'
+          : failure instanceof ReviewLoadError ? failure.message : 'Couldn’t load dev swarm changes.');
       } finally {
         // Schedule after completion so slow GitHub requests never overlap.
         if (current && (!revision || revision === 'local')) timer = setTimeout(() => void refresh(), 30_000);
@@ -324,13 +339,22 @@ export function DevSwarmReview(props: Props) {
   const guidedFiles = new Set(guide.flatMap(chapter => chapter.files.map(file => file.path)));
   const ungroupedFiles = review?.files.filter(file => !guidedFiles.has(file.path)) ?? [];
   const endpoints = current ? [
-    ...(embedded && !current.target.projectId ? [{ sha: 'local', title: 'Local (includes uncommitted changes)' }] : []),
-    { sha: '', title: 'Latest published dev-swarm commit' },
+    ...(embedded ? [{ sha: 'local', title: 'Local (includes uncommitted changes)' }] : []),
+    { sha: '', title: `Latest published ${current.review.integration_branch ?? 'dev-swarm'} commit` },
     ...current.review.commits,
   ] : [];
   const header = <div className="flex flex-wrap items-center justify-between gap-2">
         {!embedded && <h2 className="text-base font-semibold">Changes</h2>}
+        {local && !!review?.files.length && props.onCommitLocalChanges && <button type="button"
+          disabled={startingCommitChat || !!error} onClick={() => void startCommitChat()}
+          className="min-h-10 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold hover:bg-neutral-50 disabled:opacity-50">
+          {startingCommitChat ? 'Starting commit chat…' : 'Commit Local Changes'}
+        </button>}
+        {local && commitError && <p role="alert" className="w-full text-xs text-red-700">{commitError}</p>}
         {review && !local && <a href={review.url} target="_blank" rel="noreferrer"
+            onClick={event => {
+              if (openExternalUrl(event.currentTarget.href)) event.preventDefault();
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold">
             <GitPullRequest size={14} /> {review.number && !review.url.includes('/compare/') ? `GitHub PR #${review.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} />
           </a>}
@@ -338,7 +362,7 @@ export function DevSwarmReview(props: Props) {
   const content = <div className="space-y-4 text-neutral-900">
         {embedded ? header : <p className="break-all text-xs text-neutral-600">{path}</p>}
         {unavailable && <p role="status" className="text-sm text-neutral-600">
-          No published comparison is available on this computer. Open the project on a computer with a Git checkout, a GitHub remote, and a published dev-swarm branch.
+          No published comparison is available on this computer. Open the project on a computer with a Git checkout, a GitHub remote, and a published integration branch.
         </p>}
         {current && endpoints.length > 0 && <div className="flex flex-wrap items-start gap-2">
           <p className="px-1 py-2 text-sm text-neutral-600">{current.review.base_branch ?? 'Base'} tip {current.review.base && <code>{current.review.base.slice(0, 8)}</code>} <span aria-hidden="true">→</span></p>
@@ -369,7 +393,7 @@ export function DevSwarmReview(props: Props) {
             </div>
             </>}
           </details>}
-          {!local && !review.commits.length && <p className="text-sm text-neutral-600">No published changes on dev-swarm since the base branch.</p>}
+          {!local && !review.commits.length && <p className="text-sm text-neutral-600">No published changes on {review.integration_branch ?? 'dev-swarm'} since the base branch.</p>}
           {local && <p className="text-sm text-neutral-600">{review.files.length ? 'Includes uncommitted work on this computer. Line feedback is only available for published reviews.' : 'The working tree matches the base.'}</p>}
           <section key={JSON.stringify([employeeId, deviceId, teamId, path, review.base, review.head])} aria-label="Files changed" className="space-y-2">
             {!embedded && <h3 className="text-sm font-semibold">Published changes {revision && <code>through {revision.slice(0, 8)}</code>}</h3>}

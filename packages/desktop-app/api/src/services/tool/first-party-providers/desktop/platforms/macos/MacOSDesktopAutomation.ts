@@ -1554,6 +1554,21 @@ JSON.stringify(result);
         return {success:false,message:'Failed to inspect original system dialog.',systemPromptObservationDiagnostic:diagnostic};
       }
     }
+    if (request.exactWindow) {
+      const { processId, windowId } = request;
+      if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/.test(appId) || !processId ||
+          !Number.isInteger(processId) || processId < 1 || processId > 0x7fffffff ||
+          !windowId || !Number.isInteger(windowId) || windowId < 1 || windowId > 0xffffffff) {
+        return { success: false, message: 'Exact process and window required.' };
+      }
+      try {
+        const output = await this.runSwift(buildExactWindowRolesSwift(appId, processId, windowId), 8000);
+        const tree = JSON.parse(output) as AccessibilityTreeResponse['tree'];
+        return { success: true, appId, windowId, tree };
+      } catch {
+        return { success: false, message: 'Could not read the exact native window.' };
+      }
+    }
     const processName = await this.resolveProcessName(appId, request.processName);
     if (!processName) {
       return {
@@ -2769,6 +2784,50 @@ function transformAppleScriptMenuStructure(result: string, maxDepth: number): Me
   return root;
 }
 
+
+function buildExactWindowRolesSwift(appId: string, processId: number, windowId: number): SwiftStatement[] {
+  return [String.raw`
+@_silgen_name("_AXUIElementGetWindow")
+func getWindowNumber(_ element: AXUIElement, _ number: UnsafeMutablePointer<CGWindowID>) -> AXError
+let pid = pid_t(${processId})
+let target = CGWindowID(${windowId})
+guard AXIsProcessTrusted(), NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "${appId}" else { exit(1) }
+let app = AXUIElementCreateApplication(pid)
+guard AXUIElementSetMessagingTimeout(app, 0.15) == .success else { exit(1) }
+func elements(_ element: AXUIElement, _ attribute: CFString, _ limit: Int) -> [AXUIElement] {
+    var values: CFArray?
+    guard limit > 0, AXUIElementCopyAttributeValues(element, attribute, 0, limit, &values) == .success else { return [] }
+    return values as? [AXUIElement] ?? []
+}
+let windows = elements(app, kAXWindowsAttribute as CFString, 128).filter { window in
+    var number: CGWindowID = 0
+    return getWindowNumber(window, &number) == .success && number == target
+}
+guard windows.count == 1, let window = windows.first else { exit(1) }
+var remaining = 100
+func structure(_ element: AXUIElement, _ depth: Int) -> [String: Any] {
+    remaining -= 1
+    var value: CFTypeRef?
+    let foundRole = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &value) == .success
+    var node: [String: Any] = ["role": foundRole ? (value as? String ?? "") : ""]
+    if depth < 4 && remaining > 0 {
+        var children: [[String: Any]] = []
+        for child in elements(element, kAXChildrenAttribute as CFString, remaining) {
+            if remaining == 0 { break }
+            children.append(structure(child, depth + 1))
+        }
+        if !children.isEmpty { node["children"] = children }
+    }
+    return node
+}
+let node = structure(window, 0)
+var finalNumber: CGWindowID = 0
+guard getWindowNumber(window, &finalNumber) == .success, finalNumber == target,
+      NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "${appId}" else { exit(1) }
+let output = try JSONSerialization.data(withJSONObject: node)
+FileHandle.standardOutput.write(output)
+`];
+}
 
 function buildAccessibilityTreeAppleScript(options: {
   appId: string;

@@ -413,7 +413,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
-  const checklistTodos = todo?.queuedMessages ?? [];
+  const checklistTodos = (todo?.queuedMessages ?? []).filter(item => !item.type || item.type === 'todo');
   const resolvedTodos = checklistTodos.filter(
     item => item.status === 'completed' || item.status === 'cancelled',
   ).length;

@@ -201,6 +201,7 @@ export interface DesktopApplicationLaunchResult {
 export interface AccessibilityTreeRequest {
   /** Internal system-prompt inspection: verify the Apple process and exact CG window, without foreground fallback. */
   systemPrompt?: boolean;
+  exactWindow?: boolean;
   processId?: number;
   windowBounds?: { x: number; y: number; width: number; height: number };
   appId: string;
