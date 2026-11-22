@@ -5,15 +5,78 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const options = { timeout: 10_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true };
+const reviewGitOptions = { ...options, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' } };
 const shaPattern = /^[a-f0-9]{40}$/;
 const pageSize = 100;
 
 type Pull = { number: number; head: { sha: string }; base: { sha: string }; changed_files?: number };
 type Commit = { sha: string; commit: { message: string; committer: { date: string } } };
 type File = { filename: string; additions: number; deletions: number; patch?: string };
+type RangeComparison = { merge_base_commit: { sha: string }; files: File[] };
 type Comment = { id: number; body?: string };
 type Proof = { title: string; url: string; kind: 'image' | 'video' };
 type Evidence = { chat_url?: string; comment_url: string; proofs: Proof[] };
+type GuideChapter = { title: string; overview: string; files: { path: string; commit: string; summary?: string }[] };
+
+type FeedbackAnchor = { path: string; side: 'base' | 'head'; line: number };
+type FeedbackReviewPin = { pullRequest: number; base: string; head: string };
+
+export class DevSwarmReviewError extends Error {}
+
+export function parseReviewOriginClaim(trailers: string) {
+  const claims = trailers.split('\n').filter(row => /^(?:Codex-Thread-Id|Chat-Session-Id)\s*:/i.test(row));
+  if (claims.length !== 1) return;
+  const match = /^(Codex-Thread-Id|Chat-Session-Id):[ \t]+([a-zA-Z0-9][a-zA-Z0-9._-]{0,199})$/.exec(claims[0]);
+  if (!match) return;
+  if (match[1] === 'Codex-Thread-Id') {
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(match[2])) return;
+    return { kind: 'codex-thread' as const, id: match[2] };
+  }
+  return { kind: 'chat-session' as const, id: match[2] };
+}
+
+function readReviewOriginClaim(projectPath: string, sha: string) {
+  return run('git', ['-C', projectPath, 'show', '--no-notes', '-s', '--format=%(trailers:only,unfold)', sha, '--'], reviewGitOptions)
+    .then(result => parseReviewOriginClaim(result.stdout), () => undefined);
+}
+
+export function resolveReviewFeedbackLine(files: readonly { path: string; patch?: string }[], anchor: FeedbackAnchor) {
+  if (!Number.isSafeInteger(anchor.line) || anchor.line < 1 || (anchor.side !== 'base' && anchor.side !== 'head')) return;
+  const patch = files.find(file => file.path === anchor.path)?.patch;
+  if (!patch) return;
+
+  let hunk: { base: number; head: number; baseRemaining: number; headRemaining: number; match?: { text: string } } | undefined;
+  let match: { text: string } | undefined;
+  for (const row of patch.split('\n')) {
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: |$)/.exec(row);
+    if (header) {
+      if (hunk && (hunk.baseRemaining || hunk.headRemaining)) return;
+      hunk = { base: Number(header[1]), baseRemaining: Number(header[2] ?? 1), head: Number(header[3]), headRemaining: Number(header[4] ?? 1) };
+      continue;
+    }
+    if (!row || row === '\\ No newline at end of file') continue;
+    if (!hunk) return;
+    const marker = row[0];
+    if (marker !== ' ' && marker !== '-' && marker !== '+') return;
+    if (marker !== '+') {
+      if (hunk.baseRemaining-- <= 0) return;
+      if (marker === '-' && anchor.side === 'base' && hunk.base === anchor.line) hunk.match = { text: row.slice(1) };
+      hunk.base++;
+    }
+    if (marker !== '-') {
+      if (hunk.headRemaining-- <= 0) return;
+      if (marker === '+' && anchor.side === 'head' && hunk.head === anchor.line) hunk.match = { text: row.slice(1) };
+      hunk.head++;
+    }
+    if (!hunk.baseRemaining && !hunk.headRemaining && hunk.match) {
+      if (match) return;
+      match = hunk.match;
+      hunk.match = undefined;
+    }
+  }
+  if (hunk && (hunk.baseRemaining || hunk.headRemaining)) return;
+  return match;
+}
 
 async function github<T>(endpoint: string): Promise<T> {
   const { stdout } = await run('gh', ['api', '--hostname', 'github.com', endpoint], {
@@ -32,18 +95,81 @@ function createPatchLimiter() {
   };
 }
 
-async function readFiles(endpoint: string, singleCommit: boolean) {
+async function readFiles(endpoint: string) {
   const files: File[] = [];
   const limitPatch = createPatchLimiter();
   for (let page = 1; page <= 30; page++) {
     const route = `${endpoint}?per_page=${pageSize}&page=${page}`;
-    const batch = singleCommit
-      ? (await github<{ files: File[] }>(route)).files
-      : await github<File[]>(route);
+    const batch = await github<File[]>(route);
     files.push(...batch.map(limitPatch));
     if (batch.length < pageSize) break;
   }
   return files;
+}
+
+function parseEndpointDiff(output: string) {
+  const files: File[] = [];
+  let cursor = 0;
+  const readField = () => {
+    const end = output.indexOf('\0', cursor);
+    if (end < 0) throw Error('Invalid Git diff stat');
+    const field = output.slice(cursor, end);
+    cursor = end + 1;
+    return field;
+  };
+  while (cursor < output.length && !output.startsWith('diff --git ', cursor)) {
+    const field = readField();
+    if (!field && output.startsWith('diff --git ', cursor)) break;
+    const stat = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(field);
+    if (!stat) throw Error('Invalid Git diff stat');
+    let filename = stat[3];
+    if (!filename) {
+      readField();
+      filename = readField();
+    }
+    files.push({ filename, additions: Number(stat[1]) || 0, deletions: Number(stat[2]) || 0 });
+  }
+  const patches = output.slice(cursor).split(/^diff --git /m).slice(1);
+  if (patches.length === files.length) {
+    const limitPatch = createPatchLimiter();
+    for (const [index, file] of files.slice(0, 300).entries()) {
+      const patch = patches[index];
+      const start = patch.indexOf('\n@@ ');
+      if (start !== -1) file.patch = patch.slice(start + 1);
+      limitPatch(file);
+    }
+  }
+  return { files: files.slice(0, 300), files_limited: files.length > 300 };
+}
+
+async function readEndpointDiff(projectPath: string, base: string, head: string) {
+  if (!shaPattern.test(base) || !shaPattern.test(head)) throw Error('Invalid comparison revisions');
+  const git = ['-C', projectPath];
+  const hasTree = (sha: string) => run('git', [...git, 'cat-file', '-e', `${sha}^{tree}`], reviewGitOptions)
+    .then(() => true, () => false);
+  const missing = (await Promise.all([base, head].map(async sha => await hasTree(sha) ? undefined : sha)))
+    .filter((sha): sha is string => !!sha);
+  if (missing.length) {
+    await run('git', [...git, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
+      '--no-auto-maintenance', '--refmap=', 'origin', ...missing], {
+      ...reviewGitOptions, env: { ...reviewGitOptions.env, GIT_TERMINAL_PROMPT: '0' },
+    }).catch(() => { throw new DevSwarmReviewError('The project checkout could not fetch the pinned comparison revisions.'); });
+  }
+  const diff = [...git, 'diff', '--no-ext-diff', '--no-textconv', '--find-renames', '--no-color', '--unified=3', '--numstat', '-z'];
+  const pins = [base, head, '--'];
+  const { stdout } = await run('git', [...diff, '--patch', ...pins], { ...reviewGitOptions, maxBuffer: 12 * 1024 * 1024 })
+    .catch((error: { code?: unknown }) => {
+      if (error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
+      return run('git', [...diff, ...pins], reviewGitOptions);
+    });
+  return parseEndpointDiff(stdout);
+}
+
+async function readRangeFiles(projectPath: string, root: string, base: string, head: string, comparison?: RangeComparison, pullFiles?: string) {
+  const range = comparison ?? await github<RangeComparison>(`${root}/compare/${base}...${head}?per_page=1`);
+  if (range.merge_base_commit.sha !== base) return readEndpointDiff(projectPath, base, head);
+  if (pullFiles) return { files: await readFiles(pullFiles), files_limited: false, usedPullFiles: true };
+  return { files: range.files.map(createPatchLimiter()), files_limited: range.files.length >= 300 };
 }
 
 function httpsUrl(value: unknown): URL | undefined {
@@ -82,23 +208,167 @@ function readEvidence(comments: Comment[], prUrl: string) {
   return evidence;
 }
 
-export async function readDevSwarmReview(projectPath: string, commitSha?: string) {
+async function readGuide(projectPath: string, root: string, base: string, head: string, commits: Commit[], files: File[]) {
+  if (!shaPattern.test(base) || !shaPattern.test(head)) return;
+  const chapters = new Map<string, GuideChapter>();
+  const chaptersByCommit = new Map<string, { chapter: GuideChapter; summaries: Map<string, string> }[]>();
+  for (const commit of commits) {
+    const body = commit.commit.message.replace(/\r\n/g, '\n').split('\n').slice(1).join('\n');
+    const guide = /^Guide: ([^\n]{1,93})\n?([\s\S]*)/m.exec(body);
+    if (!guide) continue;
+    const content = guide[2].split(/^(?:Codex-Thread-Id: |Chat-Session-Id: )/m, 1)[0];
+    const sections = content.split(/^## ([^\n]{1,100})[ \t]*\n?/m);
+    const entries = [];
+    for (let index = 0; index < sections.length; index += 2) {
+      const heading = (index === 0 ? guide[1] : sections[index - 1]).trim();
+      const separator = heading.indexOf(' | ');
+      const key = (separator < 0 ? heading : heading.slice(0, separator)).trim();
+      const title = (separator < 0 ? heading : heading.slice(separator + 3)).trim();
+      if (!key || !title) continue;
+      const body = sections[index];
+      const overview = body.split(/^\* /m, 1)[0].trim();
+      const summaries = new Map<string, string>();
+      for (const match of body.matchAll(/^\* ([^\n]+)(?:\n((?: {2,}[^\n]+(?:\n|$))+))?/gm)) {
+        summaries.set(match[1].trim(), (match[2] ?? '').trim().replace(/\s+/g, ' ').slice(0, 1000));
+      }
+      const chapter = chapters.get(key) ?? { title, overview: '', files: [] };
+      if (overview && !chapter.overview.split('\n\n').includes(overview)) {
+        chapter.overview = [chapter.overview, overview].filter(Boolean).join('\n\n').slice(0, 3000);
+      }
+      chapters.set(key, chapter);
+      entries.push({ chapter, summaries });
+    }
+    chaptersByCommit.set(commit.sha, entries);
+  }
+  if (!chapters.size) return;
+  const output = await run('git', ['-C', projectPath, 'log', '--format=%x00%H', '--topo-order', '--name-only', '-z', '--no-renames', '--diff-merges=first-parent', `${base}..${head}`], {
+    ...options, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' },
+  })
+    .then(result => result.stdout, () => undefined);
+  const remaining = new Set(files.map(file => file.filename));
+  const assign = (path: string, owner: string) => {
+    if (!remaining.delete(path)) return;
+    const entries = chaptersByCommit.get(owner) ?? [];
+    const explicit = entries.filter(entry => entry.summaries.has(path));
+    const entry = explicit.length === 1 ? explicit[0] : entries.length === 1 ? entries[0] : undefined;
+    if (entry) entry.chapter.files.push({ path, commit: owner, summary: entry.summaries.get(path) || undefined });
+  };
+  if (output) {
+    const records = output.split('\0');
+    let owner = '';
+    for (let index = 0; index < records.length; index++) {
+      const record = records[index];
+      if (!record && shaPattern.test(records[index + 1] ?? '')) {
+        owner = records[++index];
+        const firstPath = records[index + 1];
+        if (firstPath?.startsWith('\n')) records[index + 1] = firstPath.slice(1);
+      } else if (record) {
+        assign(record, owner);
+      }
+    }
+  } else if (commits.length <= 24 && commits.every(commit => shaPattern.test(commit.sha))) {
+    const newest = [...commits].reverse();
+    for (let index = 0; index < newest.length && remaining.size > 0; index += 4) {
+      const batch = await Promise.all(newest.slice(index, index + 4).map(async commit => ({
+        sha: commit.sha,
+        result: await github<{ files?: File[] }>(`${root}/commits/${commit.sha}?per_page=100`).catch(() => undefined),
+      })));
+      for (const { sha, result } of batch) {
+        if (!result?.files || result.files.length >= 100) return;
+        for (const file of result.files) assign(file.filename, sha);
+      }
+    }
+  }
+  return [...chapters.values()].filter(chapter => chapter.files.length);
+}
+
+export async function readDevSwarmReview(projectPath: string, commitSha?: string, includeLocalChanges = true) {
   const [published, local] = await Promise.all([
     readPublishedReview(projectPath, commitSha),
-    readDevSwarmLocalChanges(projectPath),
+    includeLocalChanges ? readDevSwarmLocalChanges(projectPath).catch(() => undefined) : undefined,
   ]);
-  return published ? { ...published, local_changes: local } : undefined;
+  if (!published) return;
+  const { repository: _repository, ...review } = published;
+  return { ...review, local_changes: local };
+}
+
+export async function resolveReviewFeedbackOrigin(
+  projectPath: string,
+  review: NonNullable<Awaited<ReturnType<typeof readPublishedReview>>>,
+  anchor: FeedbackAnchor,
+) {
+  if (!('number' in review) || !review.number || anchor.side !== 'head' || !shaPattern.test(review.head) || !shaPattern.test(review.base)) return;
+  const line = resolveReviewFeedbackLine(review.files, anchor);
+  if (!line || anchor.path.length > 4096 || /[\u0000\r\n]/.test(anchor.path)) return;
+
+  const shallow = await run('git', ['-C', projectPath, 'rev-parse', '--is-shallow-repository'], reviewGitOptions)
+    .then(result => result.stdout.trim() !== 'false', () => true);
+  if (shallow) return;
+  const result = await run('git', ['-C', projectPath, 'blame', '--line-porcelain', '--root', '--ignore-revs-file', '', '-L', `${anchor.line},${anchor.line}`, review.head, '--', anchor.path], reviewGitOptions)
+    .catch(() => undefined);
+  const records = result?.stdout.split('\n');
+  const blamed = records?.[0]?.match(/^([a-f0-9]{40}) \d+ (\d+)(?: 1)?$/);
+  if (!blamed || Number(blamed[2]) !== anchor.line || records?.find(record => record.startsWith('\t'))?.slice(1) !== line.text) return;
+  const commit = blamed[1];
+  if (!review.commits.some(candidate => candidate.sha === commit)) return;
+  const outsideBase = await run('git', ['-C', projectPath, 'merge-base', '--is-ancestor', commit, review.base], reviewGitOptions)
+    .then(() => false, (error: { code?: unknown }) => error.code === 1);
+  if (!outsideBase) return;
+  return {
+    commit,
+    repository: review.repository,
+    originClaim: await readReviewOriginClaim(projectPath, commit),
+    text: line.text,
+    path: anchor.path,
+    line: anchor.line,
+    side: anchor.side,
+    base: review.base,
+    head: review.head,
+    pullRequest: review.number,
+    reviewUrl: review.url,
+  };
+}
+
+export async function verifyReviewPublicationClaim(projectPath: string, pullRequest: number, commit: string, trustedChat: { sessionId: string; codexThreadId?: string }) {
+  if (!Number.isSafeInteger(pullRequest) || pullRequest < 1 || !shaPattern.test(commit)) return;
+  const claim = await readReviewOriginClaim(projectPath, commit);
+  if (!claim || claim.id !== (claim.kind === 'codex-thread' ? trustedChat.codexThreadId : trustedChat.sessionId)) return;
+  const review = await readPublishedReview(projectPath, commit);
+  if (!review || !('number' in review) || review.number !== pullRequest || review.head !== commit) return;
+  return { repository: review.repository, pullRequest, commit };
+}
+
+export async function preparePinnedReviewFeedback(projectPath: string, pin: FeedbackReviewPin, anchor: FeedbackAnchor) {
+  if (!Number.isSafeInteger(pin.pullRequest) || pin.pullRequest < 1 ||
+    !shaPattern.test(pin.base) || !shaPattern.test(pin.head)) return;
+
+  const review = await readPublishedReview(projectPath, pin.head);
+  if (!review || !('number' in review) || review.number !== pin.pullRequest ||
+    review.base !== pin.base || review.head !== pin.head) return;
+  return resolveReviewFeedbackOrigin(projectPath, review, anchor);
 }
 
 async function readPublishedReview(projectPath: string, commitSha?: string) {
-  const origin = await run('git', ['-C', projectPath, 'config', '--local', '--get', 'remote.origin.url'], options)
+  const checkout = await run('git', ['-C', projectPath, 'rev-parse', '--is-inside-work-tree'], reviewGitOptions)
+    .then(result => result.stdout.trim() === 'true', error => {
+      if (typeof error?.stderr === 'string' && error.stderr.includes('not a git repository')) return false;
+      throw error;
+    });
+  if (!checkout) throw new DevSwarmReviewError('The selected project is not a Git checkout on this computer. Open Code on the computer with the Git checkout.');
+  const origin = await run('git', ['-C', projectPath, 'config', '--local', '--get', 'remote.origin.url'], reviewGitOptions)
     .then(result => result.stdout.trim(), () => '');
   const repository = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/[\w.-]+?)(?:\.git)?$/i.exec(origin)?.[1];
-  if (!repository) return;
+  if (!repository) throw new DevSwarmReviewError('The selected Git checkout does not have a GitHub origin.');
   const root = `repos/${repository}`;
-  const repo = await github<{ default_branch: string }>(root);
+  const repo = await github<{ default_branch: string }>(root).catch(error => {
+    if (error?.code === 'ENOENT') throw new DevSwarmReviewError('GitHub CLI is not available to Code on this computer.');
+    if (typeof error?.stderr === 'string' && /gh auth login|HTTP (401|403|404)\b/i.test(error.stderr)) {
+      throw new DevSwarmReviewError('GitHub CLI cannot access this repository on the project computer.');
+    }
+    throw error;
+  });
   const pulls = await github<Pull[]>(`${root}/pulls?state=open&head=${encodeURIComponent(repository.split('/')[0] + ':dev-swarm')}&base=${encodeURIComponent(repo.default_branch)}`);
-  if (!pulls.length) return readBranchReview(root, repository, repo.default_branch, commitSha);
+  if (!pulls.length) return readBranchReview(projectPath, root, repository, repo.default_branch, commitSha);
   if (pulls.length !== 1) throw Error('More than one open dev swarm pull request.');
   const pr = pulls[0];
   const prPath = `${root}/pulls/${pr.number}`;
@@ -112,22 +382,30 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
   }
   if (commits.at(-1)?.sha !== pr.head.sha) throw Error('The dev swarm PR changed or has too many commits. Refresh the review.');
   if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the open dev swarm PR.');
-  const [files, comments] = await Promise.all([
-    readFiles(commitSha ? `${root}/commits/${commitSha}` : `${prPath}/files`, Boolean(commitSha)),
+  const selectedHead = commitSha ?? pr.head.sha;
+  const partial = selectedHead !== pr.head.sha;
+  const [range, comments] = await Promise.all([
+    readRangeFiles(projectPath, root, pr.base.sha, selectedHead, undefined, partial ? undefined : `${prPath}/files`),
     github<Comment[]>(`${root}/issues/${pr.number}/comments?per_page=${pageSize}&sort=created&direction=desc`),
   ]);
   const latest = await github<Pull & { state: string }>(prPath);
   if (latest.state !== 'open' || latest.head.sha !== pr.head.sha || latest.base.sha !== pr.base.sha)
     throw Error('The dev swarm PR changed. Refresh the review.');
+  const { files } = range;
   const evidence = readEvidence(comments, url);
+  const guide = await readGuide(projectPath, root, pr.base.sha, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
   return {
-    number: pr.number, url, head: pr.head.sha,
+    number: pr.number,
+    repository: repository.toLowerCase(),
+    url: partial ? `https://github.com/${repository}/compare/${pr.base.sha}..${selectedHead}` : url,
+    base: pr.base.sha, head: selectedHead,
+    guide,
     ...formatReview(commits, files, evidence),
-    files_limited: commitSha ? files.length >= 3000 : (latest.changed_files ?? files.length) > files.length,
+    files_limited: range.files_limited || ('usedPullFiles' in range && (latest.changed_files ?? files.length) > files.length),
   };
 }
 
-async function readBranchReview(root: string, repository: string, defaultBranch: string, commitSha?: string) {
+async function readBranchReview(projectPath: string, root: string, repository: string, defaultBranch: string, commitSha?: string) {
   const head = await github<{ commit: { sha: string } }>(`${root}/branches/dev-swarm`).catch(error => {
     if (typeof error?.stderr === 'string' && error.stderr.includes('(HTTP 404)')) return;
     throw error;
@@ -136,7 +414,7 @@ async function readBranchReview(root: string, repository: string, defaultBranch:
   const base = await github<{ commit: { sha: string } }>(`${root}/branches/${encodeURIComponent(defaultBranch)}`);
   const range = `${base.commit.sha}...${head.commit.sha}`;
   const endpoint = `${root}/compare/${range}?per_page=${pageSize}`;
-  const comparison = await github<{ commits: Commit[]; files: File[]; total_commits: number }>(endpoint);
+  const comparison = await github<RangeComparison & { commits: Commit[]; total_commits: number }>(endpoint);
   const commits = comparison.commits;
   for (let page = 2; commits.length < comparison.total_commits && page <= 3; page++) {
     const batch = await github<{ commits: Commit[] }>(`${endpoint}&page=${page}`);
@@ -144,18 +422,23 @@ async function readBranchReview(root: string, repository: string, defaultBranch:
   }
   if (commits.length !== comparison.total_commits) throw Error('The dev swarm comparison has too many commits.');
   if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the dev swarm comparison.');
-  const files = commitSha ? await readFiles(`${root}/commits/${commitSha}`, true) : comparison.files.map(createPatchLimiter());
+  const selectedHead = commitSha ?? head.commit.sha;
+  const { files, files_limited } = await readRangeFiles(projectPath, root, base.commit.sha, selectedHead,
+    selectedHead === head.commit.sha ? comparison : undefined);
+  const guide = await readGuide(projectPath, root, base.commit.sha, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
   return {
-    url: `https://github.com/${repository}/compare/${range}`,
-    head: head.commit.sha,
+    url: `https://github.com/${repository}/compare/${base.commit.sha}..${selectedHead}`,
+    repository: repository.toLowerCase(),
+    base: base.commit.sha, head: selectedHead,
+    guide,
     ...formatReview(commits, files),
-    files_limited: files.length >= (commitSha ? 3000 : 300),
+    files_limited,
   };
 }
 
 function formatReview(commits: Commit[], files: File[], evidence?: Map<string, Evidence>) {
   return {
-    commits: commits.reverse().sort((a, b) => b.commit.committer.date.localeCompare(a.commit.committer.date)).map(commit => ({
+    commits: [...commits].reverse().map(commit => ({
       sha: commit.sha,
       title: commit.commit.message.split('\n')[0].slice(0, 300),
       date: commit.commit.committer.date,

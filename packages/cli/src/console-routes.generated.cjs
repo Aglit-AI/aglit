@@ -8,6 +8,7 @@ exports.matchRemoteBrowserRoute = matchRemoteBrowserRoute;
 exports.buildRemoteBrowserRoutePath = buildRemoteBrowserRoutePath;
 exports.REMOTE_ROUTE_PATTERNS = {
     tasks: '/tasks',
+    code: '/code',
     deviceHome: '/desktop',
     deviceFileEditor: '/files',
     employeeChat: '/chats',
@@ -17,6 +18,13 @@ exports.REMOTE_BROWSER_ROUTE_DEFS = {
         page: "tasks",
         openApiPath: "/tasks",
         expressPath: "/tasks",
+        params: [],
+        queryParams: ["deviceId"],
+    },
+    code: {
+        page: "new-chat",
+        openApiPath: "/code",
+        expressPath: "/code",
         params: [],
         queryParams: ["deviceId"],
     },
