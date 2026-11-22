@@ -11,9 +11,9 @@ import {
   type PersistedTaskPresentationMetadata,
 } from '../utils/persistedTaskTitle';
 import { executeTool } from './useToolsAPI';
-import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
+import { IdentitySingleFlight } from '../components/chat/multi-chat/identitySingleFlight';
 
-const remoteTaskMetadataReads = new IdentityBoundedQueue(3);
+const remoteTaskMetadataReads = new IdentitySingleFlight();
 
 // `tasks_changed` carries no task IDs and fires on every managed runtime tick.
 // Every visible chat row reads its own title, so refreshing each row per event

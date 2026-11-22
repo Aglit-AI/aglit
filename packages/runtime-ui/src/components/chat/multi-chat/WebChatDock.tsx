@@ -58,7 +58,7 @@ import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevice
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { ChatReconnectBoundary } from './ChatReconnectBoundary';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
-import { IdentityBoundedQueue } from './identityBoundedQueue';
+import { IdentitySingleFlight } from './identitySingleFlight';
 import { selectMiniChatDesktop } from './miniChatNavigation';
 import {
   WEB_CHAT_DOCK_ROW_CLASS_NAME,
@@ -211,7 +211,7 @@ type WebChatDockProps = {
 
 const MiniChat = memo(function MiniChat({
   chat,
-  hydrationQueue,
+  hydrationReads,
   viewportRootRef,
   dockViewport,
   minimized,
@@ -221,7 +221,7 @@ const MiniChat = memo(function MiniChat({
   onRestore,
 }: {
   chat: MiniChatDescriptor;
-  hydrationQueue: IdentityBoundedQueue;
+  hydrationReads: IdentitySingleFlight;
   viewportRootRef: RefObject<HTMLElement | null>;
   dockViewport: ReturnType<typeof createChatDockViewport>;
   minimized: boolean;
@@ -361,9 +361,8 @@ const MiniChat = memo(function MiniChat({
   const lastForegroundRead = useRef(0);
   useLayoutEffect(() => {
     historyAdmission.current = { scope: hydrationScopeKey, readScope: chatReadScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
-    if (needsHistoryNow) hydrationQueue.prioritize(hydrationScopeKey);
     return () => { historyAdmission.current = null; };
-  }, [hydrationScopeKey, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationQueue]);
+  }, [hydrationScopeKey, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationReads]);
   const hasRenderableConversation = deniedHydrationScopeKey !== chatReadScopeKey && (
     hasAuthoritativeConversation ||
     hasWarmHistory ||
@@ -458,7 +457,7 @@ const MiniChat = memo(function MiniChat({
     };
     let handledRead = false;
     pendingHistoryRead.current = chatReadScopeKey;
-    void hydrationQueue
+    void hydrationReads
       .run(hydrationScopeKey, async () => {
         if (!isCurrentScope() || !historyAdmission.current?.allowed) return null;
         if (launchMatchesReadScope()) launchHistoryScopeRef.current = hydrationScopeKey;
@@ -478,7 +477,7 @@ const MiniChat = memo(function MiniChat({
           chat.deviceId,
           { revalidateAuthorization: true, timeoutMs: 15_000, ...(silentReconnect ? { silentReconnect } : {}) }
         );
-      }, { prefetch: historyAdmission.current?.foreground === false })
+      })
       .then(result => {
         if (!isCurrentScope() || !result) return;
         handledRead = true;
@@ -583,7 +582,7 @@ const MiniChat = memo(function MiniChat({
     chat.sessionId,
     chat.employeeId,
     chat.deviceId,
-    hydrationQueue,
+    hydrationReads,
   ]);
 
   useEffect(() => {
@@ -883,9 +882,8 @@ export function WebChatDock({
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const chatRevealRequest = useWebChatDockStore(state => state.chatRevealRequest);
   const acknowledgeChatReveal = useWebChatDockStore(state => state.acknowledgeChatReveal);
-  // Each dock read is small (five messages); four lanes let a typical dock load at once
-  // instead of two at a time. One lane stays limited to speculative reads.
-  const [hydrationQueue] = useState(() => new IdentityBoundedQueue(4));
+  // Every visible dock reads at once over the device channel; one read per chat scope.
+  const [hydrationReads] = useState(() => new IdentitySingleFlight());
   const [dockViewport] = useState(() => createChatDockViewport(readDocumentVisibility));
   const isDocumentVisible = useDocumentVisibility();
   const scrollMotion = useRef<{ lastLeft: number | null; pendingLeft: number | null; timer: number | null }>({
@@ -1161,7 +1159,7 @@ export function WebChatDock({
               >
                 <MiniChat
                   chat={chat}
-                  hydrationQueue={hydrationQueue}
+                  hydrationReads={hydrationReads}
                   viewportRootRef={scrollContainerRef}
                   dockViewport={dockViewport}
                   minimized={chat.minimized === true}
