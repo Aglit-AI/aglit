@@ -160,7 +160,7 @@ async function initialize(file) {
         : ingress === 'tailscale' ? detectedOrigin : ingress === 'loopback' ? 'http://127.0.0.1:59090' : '';
       origin = await question('Origin users open', origin);
       if (ingress === 'tailscale') process.stdout.write('Tailscale ingress does not configure login. Configure Serve to forward this HTTPS origin to 127.0.0.1:59090; existing Serve routes are not changed.\n');
-      if (target === 'open-orange') {
+      {
         const options = json(env.AGLIT_SERVER_OPTIONS, 'AGLIT_SERVER_OPTIONS', {});
         if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error('AGLIT_SERVER_OPTIONS must be a JSON object.');
         const routing = await question('Device routing (tailscale, public)', options.deviceTransport === 'public' ? 'public' : 'tailscale');

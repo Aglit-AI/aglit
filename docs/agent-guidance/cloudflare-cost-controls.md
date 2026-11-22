@@ -189,65 +189,26 @@ outbox. A successful acknowledgment clears the retry. Device inventory
 and chat-star authorization use the authenticated subject and checked team
 catalog directly, without separately loading unused legacy company memberships.
 
-## Estimate the cost of API requests locally
+## Measure OpenOrange usage
 
-Run the [cost meter](../../scripts/dev/cloudflare-cost.cjs) against an isolated
-loopback Wrangler runtime with local bindings and Local Explorer tracing. The
-replay was qualified with Wrangler 4.116.0 and Miniflare 4.20260730.0. Enable
-`X_LOCAL_OBSERVABILITY=true` for the Wrangler instance. Use a disposable
-`--persist-to` directory and a separate listener. The trace store can contain
-URLs, storage identifiers and text captured by the runtime, so keep the
-Explorer on loopback and keep its state private. The report emits only operation
-names, binding names, counts and timings.
+Run the KV collector on the original host with the Worker stdout log and a completed UTC window. The collector reads at most the last 16 MiB. It reports complete aggregate batches per worker and binding, boundary exclusions, and whether it skipped the log prefix. An empty window has unknown usage. Use a stable, bounded log extract covering the window for older or rotated logs. Verify that the installation was serving OpenOrange throughout the interval.
 
 ```sh
-node scripts/dev/cloudflare-cost.cjs --origin http://127.0.0.1:PORT --trace \
-  --case providers=/auth/providers --samples 15
+node scripts/dev/open-orange-cost.cjs --log "$WORKER_STDOUT" --start "$START_UTC" --end "$END_UTC" --save
 node scripts/dev/cloudflare-cost.cjs --origin https://staging.aglit.ai --samples 15
 ```
 
-The staging URL gives HTTP timing only. To meter the actual staged Worker
-bundles, run [the staging replay](../../scripts/dev/cloudflare-cost-replay.cjs)
-on the staging host with its verified installed server `dist` directory and a
-temporary installation of the tracing-capable Miniflare version.
+The first command estimates the Cloudflare-equivalent marginal cost of observed KV operations before shared allowances. It includes attempted operations. Host compute, disk, networking, R2, D1 and Durable Object usage require separate evidence. For hosted services use provider usage and invoices. [Workers KV pricing](https://developers.cloudflare.com/kv/platform/pricing/)
+
+The second command measures HTTP timing and status on the serving endpoint. A read-only authenticated route on Staging or loopback accepts a session through `AGLIT_COST_SESSION` with `--session`. Use `--save` on either command for private, dated reports in `~/.aglit-ai/cloudflare-cost/`. Compare the same revision, route and workload. Historical reports retain their original measurement mode.
+
+
+### Replay an API build on OpenOrange
+
+Run the trusted compiled API artifact with its matching `bindings.json`. The replay starts a loopback OpenOrange instance in a temporary directory and seeds a synthetic account. Cases run sequentially against that one disposable store. The default workload includes health, provider discovery, signed-out profile, signed-in profile and an empty device inventory. Use repeated `--case` arguments to select a subset.
 
 ```sh
-node scripts/dev/cloudflare-cost-replay.cjs --dist "$STAGING_SERVER_DIST" \
-  --miniflare-root "$TEMP_MINIFLARE_INSTALL" --samples 15
+node scripts/dev/open-orange-cost-replay.cjs --dist "$SERVER_DIST" --samples 10 --save
 ```
 
-The staging replay uses generated account credentials, empty device state and
-local bindings. It blocks outbound app requests and cleans up its temporary
-state. For a read-only signed-in endpoint on an authorized instance, the meter
-accepts the session from the `AGLIT_COST_SESSION` environment variable when
-called with `--session`. Reports show the HTTP statuses alongside the meter
-results, so compare the same response path across runs.
-
-Costs are USD per million calls at marginal rates before account allowances.
-Price Worker CPU by passing a production mean with `--cpu-ms`. The estimator
-uses traced KV key counts, R2 Standard operation classes, Durable Object calls
-and observed SQLite row counters. Unknown operations appear under `unpriced`.
-Production cache hit rates, storage volume, Durable Object active duration,
-WebSocket traffic and background invocations require separate measurements.
-Binding times may overlap. Compare median and tail response latency separately
-from total time spent in binding calls.
-
-Rates: [Workers](https://developers.cloudflare.com/workers/platform/pricing/),
-[KV](https://developers.cloudflare.com/kv/platform/pricing/),
-[R2](https://developers.cloudflare.com/r2/pricing/), and
-[Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/).
-
-### Save estimates for comparison
-
-Add `--save` to either command to keep a dated JSON record under
-`~/.aglit-ai/cloudflare-cost/` on the machine running the command. Each
-successful run has its own file, so a new measurement preserves earlier
-results. Files retain case labels, status codes, usage counts, timing, and
-the pricing rates and CPU assumption used for estimates. Staging replays
-also record the Worker and binding manifest hashes. The public staging
-timing command can save latency observations. Those records carry no cost
-estimate because the public endpoint supplies no trace data.
-
-The history stays on the device. It omits custom URL paths, request
-headers, response bodies, raw traces, and storage keys. Run comparisons
-with the same cases, mode, price assumptions and workload.
+Each case reports response status, operation counts, and a Cloudflare-equivalent subtotal for the sample and per million requests. Artifact hashes identify the build. Seeding is outside the measurement. The meter observes foreground API binding calls including per-key KV reads, R2 Standard Class A/B operations, and Durable Object fetch requests. CPU defaults to unpriced. Supply `--cpu-ms` only with an independently measured mean appropriate for the selected cases. Internal SQL, downstream handlers, background work, storage, allowances and hosting costs require separate evidence. [Workers](https://developers.cloudflare.com/workers/platform/pricing/) · [KV](https://developers.cloudflare.com/kv/platform/pricing/) · [R2](https://developers.cloudflare.com/r2/pricing/) · [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/)

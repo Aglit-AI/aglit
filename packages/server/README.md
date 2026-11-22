@@ -1,6 +1,6 @@
 # @aglit-ai/server
 
-Self-hosted, single-instance Aglit Console UI, API/auth gateway and outbound device relay. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
+Self-hosted, single-instance Aglit Console UI, API/auth gateway and device routing. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
 
 Staging prereleases are distributed through the explicit npm `staging` tag. Pin the resolved prerelease version in your deployment lockfile. Updated clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Anywhere Access through its existing local OS-authenticated settings.
 
@@ -42,7 +42,7 @@ The API endpoint is separate from the trusted app UI. Selecting a company server
 
 ## OpenOrange
 
-OpenOrange can run the same packaged API and notification Workers against a
+OpenOrange runs the packaged API and notification Workers against a
 local or external Rivet Engine. Install OpenOrange 1.0.3 and put `orange` on the
 runner's PATH. Use a fresh private state directory. In the server JSON, select
 `deviceTransport: "tailscale"` with your tailnet's `tailscaleDomain`, or select
@@ -60,8 +60,7 @@ secret. Set `RIVET_NAMESPACE` and `RIVET_POOL` if the operator uses a named
 namespace or pool. Keep installation keys and provider configuration consistent
 across runners. Provision and back up engine storage separately.
 
-OpenOrange requires direct device routing. The standalone server provides the
-outbound reverse relay. With native Apple push configured, the OpenOrange
+Configure direct device routing with Tailscale or your device API origin. With native Apple push configured, the OpenOrange
 runner starts an authenticated loopback adapter for HTTP/2 delivery to APNs. An existing installation
 needs a separate data migration before switching runtimes. The packaged path is
 locally exercised. AWS and authenticated Tailscale desktop streaming are still
@@ -81,7 +80,6 @@ Use the optional `deviceTransport` field to select the mode advertised in `GET /
 
 | Mode | Server setup |
 | --- | --- |
-| `relay` (default) | Give Desktop and Mobile access to the same HTTPS server. Desktop opens an outbound authenticated relay when Anywhere Access is enabled. |
 | `tailscale` | Set `tailscaleDomain` to your MagicDNS suffix, for example `tail12345.ts.net`. Enable MagicDNS, HTTPS certificates, and tailnet access from the server to the desktop Serve port. The app manages per-device listeners and registers verified routes. Dev uses port 8446. Staging and other deployments use 9443. |
 | `public` | Set `deviceApiOrigin` to a private HTTPS template such as `https://{deviceId}.devices.company.com`. Configure the VPN or VPC routing, DNS records and TLS certificate through your infrastructure. |
 
@@ -93,9 +91,9 @@ Successful built-in and OIDC account logins use the same disclosed unlicensed lo
 
 `build.cjs --qualification-only --license-public-key PUBLIC-KEY-FILE` embeds an explicitly selected existing qualification PUBLIC authority and records that classification in the audited package. It never reads a publisher private key or creates a license. Such artifacts refuse production environment configuration; they are for development/staging qualification only. Explicit staging publication uses `scripts/publish-staging.cjs`, an immutable prerelease version and only the npm `staging` tag. Production tags and the production publisher authority remain separate. An unlicensed qualification runtime retains the disclosed local login ledger.
 
-## Connect a desktop outward
+## Connect a desktop
 
-In an updated native Desktop, select the company account server, sign in, then enable Anywhere Access in local settings and complete OS authentication. Desktop supervises its own outbound relay using its existing device key; no exported private key or separate connector file is needed.
+In an updated native Desktop, select the company account server, sign in, then enable Anywhere Access in local settings and complete OS authentication. Configure the enrolled desktop with the device transport selected above.
 
 The updated `aglit` CLI uses the same native account-provider controller:
 
@@ -106,31 +104,6 @@ aglit account-server --json
 ```
 
 Sign out before changing servers. `--auth-provider` is the configured provider ID, including a company-owned Google OIDC provider. It is separate from AI model providers. These commands do not bypass local OS approval for Anywhere Access.
-
-For an independently supervised connector (advanced):
-
-Enroll the desktop's existing public identity through normal authenticated device registration and enable Anywhere Access. A device ID alone is not enrollment. On that desktop, create an operator-owned, mode-0600 connector configuration outside the package and source checkout:
-
-```json
-{
-  "serverOrigin": "https://aglit.company.com",
-  "deviceId": "your-enrolled-device-id",
-  "localPort": 54321,
-  "identityFile": "/absolute/path/to/existing-device-identity.pem"
-}
-```
-
-Use the actual API port and identity file for that desktop profile. Keep its private identity on the desktop. Run:
-
-```sh
-npx aglit-server connect --config /etc/aglit/connector.json
-```
-
-The connector makes an authenticated outbound WSS connection. No inbound desktop port, Tailscale, or separate Cloudflare Tunnel is required. It can forward only to the configured loopback port; viewers cannot choose targets. Existing user/device authorization and application signing/encryption remain in place. HTTP, SSE and WebSocket traffic share bounded streams. Keepalives detect dead connections and reconnect does not replay interrupted requests. Enrollment is rechecked before each stream and periodically during presence. No public device-specific hostname is needed with this relay. For externally managed ingress, explicitly set `deviceTransport` to `public` and provide your HTTPS `deviceApiOrigin` template containing `{deviceId}`. This disables the built-in relay instead of silently falling back to public transport. Hosted Aglit retains its existing private-transport policy.
-
-For a private CA, set `trustedCaFile` to the local CA PEM file, with the same private-file permissions. TLS verification stays enabled. HTTP/WS is allowed only on explicit loopback development with `allowLoopbackHttp: true`. WSS is transport encryption to the company relay; it does not itself hide traffic from the server operator.
-
-Automatic Desktop connector supervision, endpoint selection, origin-bound worker-key pinning and PKCE login handoff are implemented in source. The isolated development qualification completed company OIDC login, native OS approval, outbound relay connection, owner-approved viewer pairing, advancing 1024×576 desktop video, full-screen expansion and reversible keyboard input from a separate Windows browser through the company API. This used an explicit loopback development origin forwarded between machines; it does not qualify public production TLS or Mobile. Mobile qualification remains a release gate.
 
 ## Local full runtime
 
@@ -146,7 +119,7 @@ A valid signed enterprise license disables **all** of this login reporting, incl
 
 ## Publisher build and inspection
 
-This package is not published yet (`private: true`). Production release is gated on selecting Aglit's licensing public key, production/backup/security qualification, and native build/device qualification for server selection and auth handoff. The documented development Desktop qualification does not establish production Desktop releases or Mobile onboarding. The current runtime uses embedded workerd through Miniflare; it is a single-instance implementation, not a qualified HA server. The package includes the compiled Console UI and its content-hashed asset inventory. The UI uses the current browser origin for API/auth traffic; no hosted OAuth client or Staging configuration is embedded. The internal fleet/release UI is deliberately excluded; normal authenticated device-owned Pipeline transport is retained. Private tailnet hostnames are rejected by the artifact scan.
+This package is not published yet (`private: true`). Production release is gated on selecting Aglit's licensing public key, production/backup/security qualification, and native build/device qualification for server selection and auth handoff. The documented development Desktop qualification does not establish production Desktop releases or Mobile onboarding. The server runs the API and notification Workers on OpenOrange. The package includes the compiled Console UI and its content-hashed asset inventory. The UI uses the current browser origin for API/auth traffic; no hosted OAuth client or Staging configuration is embedded. The internal fleet/release UI is deliberately excluded; normal authenticated device-owned Pipeline transport is retained. Private tailnet hostnames are rejected by the artifact scan.
 
 From the canonical checkout, run `node packages/server/scripts/build.cjs --license-public-key /absolute/reviewed-publisher-public-key.pem`. The build requires an Ed25519 PUBLIC key; private keys are rejected. It compiles/minifies the real Public API in a clean temporary configuration, excluding hosted vars, resource IDs, environment files and source maps. Only local `--dry-run` compilation occurs.
 

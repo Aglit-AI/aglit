@@ -46,9 +46,9 @@ async function availablePort() {
 async function startEngine({ directory, engineBinary, publicEndpoint, signal }) {
   if (process.platform === 'win32') throw Error('The managed engine launcher requires Unix.');
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw Error('Managed engines refuse disabled TLS verification.');
-  const endpoint = new URL(publicEndpoint);
-  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
-      endpoint.pathname !== '/' || endpoint.search || endpoint.hash)
+  const endpoint = publicEndpoint === undefined ? undefined : new URL(publicEndpoint);
+  if (endpoint && (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
+      endpoint.pathname !== '/' || endpoint.search || endpoint.hash))
     throw Error('The managed engine requires a verified HTTPS gateway origin.');
   if (!path.isAbsolute(engineBinary) || fs.realpathSync(engineBinary) !== engineBinary ||
       !fs.statSync(engineBinary).isFile()) throw Error('The original installed engine binary is required.');
@@ -83,7 +83,7 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
     const next = configFile + '.' + randomUUID();
     const config = { topology: { datacenter_label: 1, datacenters: { default: {
       datacenter_label: 1, is_leader: true, peer_url: 'http://127.0.0.1:' + peer,
-      public_url: endpoint.origin,
+      public_url: endpoint?.origin ?? localEndpoint,
     } } } };
     try {
       fs.writeFileSync(next, JSON.stringify(config), { flag: 'wx', mode: 0o600 });
@@ -121,7 +121,7 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
           headers: { authorization: 'Bearer ' + secret.token }, redirect: 'error', signal: AbortSignal.timeout(1000),
         });
         await response.arrayBuffer();
-        if (response.ok) return { localEndpoint, publicEndpoint: endpoint.origin, tokenFile: secret.file, stop, closed: exited };
+        if (response.ok) return { localEndpoint, publicEndpoint: endpoint?.origin ?? localEndpoint, tokenFile: secret.file, stop, closed: exited };
       } catch { /* The owned engine may still be starting. */ }
       await delay(200, undefined, { signal });
     }

@@ -9,10 +9,8 @@ const ORIGIN='https://staging.aglit.ai';
 const OPEN_ORANGE_VERSION='1.0.3';
 function stagingServerRuntime(state){
  const directory=path.join(state,'server');
- const hasMiniflare=['kv','r2','do'].some(name=>fs.existsSync(path.join(directory,name)));
- const hasOpenOrange=fs.existsSync(path.join(directory,'open-orange'));
- if(hasMiniflare&&hasOpenOrange)throw Error('Staging has two storage engines; verify the offline migration before deploying');
- return hasMiniflare?'miniflare':'open-orange';
+ if(['kv','r2','do'].some(name=>fs.existsSync(path.join(directory,name))))throw Error('Migrate legacy Staging storage before starting OpenOrange');
+ return 'open-orange';
 }
 function installedOpenOrange(install){
  const root=path.join(install,'node_modules/open-orange');
@@ -201,11 +199,10 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  const sharedEngine=readSharedEngine(state);
  if(sharedEngine&&serverRuntime!=='open-orange')throw Error('Shared Staging requires OpenOrange');
  if((receipt.sharedEngineSha256??null)!==(sharedEngine?.sha256??null))throw Error('Installed Staging shared engine differs from its receipt');
- const runtimeArgs=serverRuntime==='open-orange'?['--open-orange']:[];
- const binPath=serverRuntime==='open-orange'?path.dirname(installedOpenOrange(install))+':':'';
+ const binPath=path.dirname(installedOpenOrange(install))+':';
  await freePort(58988); // Refuse adoption of an unrelated existing listener.
  function spawnServer(){
-  return spawn(process.execPath,[cli,'start',...runtimeArgs,'--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
+  return spawn(process.execPath,[cli,'start','--open-orange','--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
    cwd:install,env:{...sharedEngine?.environment,PATH:binPath+path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
      AGLIT_DEVICE_TRANSPORT_PROVIDER:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??'tailscale',
      ...(process.env.AGLIT_TAILSCALE_DOMAIN ? {AGLIT_TAILSCALE_DOMAIN:process.env.AGLIT_TAILSCALE_DOMAIN} : {})},stdio:['ignore','inherit','inherit'],windowsHide:true,

@@ -1,6 +1,8 @@
 {
   "publicOrigin": "https://aglit.example.com",
   "port": 59090,
+  "deviceTransport": "tailscale",
+  "tailscaleDomain": "example.ts.net",
   "allowedLoginDomains": [
     "example.com"
   ],

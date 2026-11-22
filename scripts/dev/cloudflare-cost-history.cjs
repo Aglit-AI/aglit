@@ -21,7 +21,7 @@ async function saveCostReport(report) {
     recordedAt,
     ...report,
     // Custom paths may embed account or device identifiers. Keep the case label.
-    cases: report.cases.map(({ path: _path, ...metrics }) => metrics),
+    ...(report.cases && { cases: report.cases.map(({ path: _path, ...metrics }) => metrics) }),
   };
   try {
     await writeFile(temporary, JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
