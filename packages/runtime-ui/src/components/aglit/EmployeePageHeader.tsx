@@ -9,7 +9,7 @@ import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPre
 import React, { useCallback, useRef } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
+import { GitBranch, ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
@@ -226,6 +226,16 @@ export function EmployeePageHeader({
               title="Tasks"
             >
               <ListTodo className="h-4 w-4" />
+            </a>
+          ) : null}
+          {isConsoleWeb && account ? (
+            <a
+              href={recentChatDeviceId ? `/code?deviceId=${encodeURIComponent(recentChatDeviceId)}` : '/code'}
+              className="aglit-remote-header-icon-button inline-flex no-underline"
+              aria-label="Code"
+              title="Code"
+            >
+              <GitBranch className="h-4 w-4" aria-hidden="true" />
             </a>
           ) : null}
           <ApprovalOversightLauncher devices={previewDevices.length
