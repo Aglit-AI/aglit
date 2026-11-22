@@ -2581,6 +2581,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionContextRef,
     });
   const { refreshQueuedMessages } = useChatTodo({
+    deviceId: effectiveRemoteDeviceId,
     employeeId,
     sessionId,
     sessionIdRef,
@@ -6182,6 +6183,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const { handleCancelTodo, handleAddTodo, handleMarkTodoDone, handleCloseResources } =
     useSessionActions({
+      deviceId: effectiveRemoteDeviceId,
       currentSession: currentSession ?? null,
       employeeId,
       sessionId,
