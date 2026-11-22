@@ -1367,6 +1367,9 @@ const appendDeviceIdIfProvided = (path: string, deviceId: string | null | undefi
 };
 
 const PUBLIC_AUTH_CACHE_TTL_MS = 10_000;
+// An established remote session is proven again by every request it signs; callers that
+// only need to know it is live share one check instead of each paying a device round trip.
+const ESTABLISHED_AUTH_CACHE_TTL_MS = 30_000;
 
 const publicAuthCheckCache = new Map<string, { expiresAt: number; response: AuthCheckResponse }>();
 const publicAuthCheckInflight = new Map<string, Promise<AuthCheckResponse>>();
@@ -4162,9 +4165,17 @@ export class RuntimeAPI {
         ? appendQueryParamIfMissing(pathWithSession, 'lightweight', '1')
         : pathWithSession;
       const scopedAuthPath = authPath;
-      const authCacheKey = shouldUseLightweightSharedAuth && !options?.signal
-        ? getPublicAuthCacheKey(scopedAuthPath)
+      const establishedToken = effectiveContext === 'remote' && !shouldUseLightweightSharedAuth
+        ? getRemoteSessionToken()
         : null;
+      const authCacheKey = options?.signal
+        ? null
+        : shouldUseLightweightSharedAuth
+          ? getPublicAuthCacheKey(scopedAuthPath)
+          : establishedToken
+            ? ['established', getPublicAuthCacheKey(scopedAuthPath), establishedToken,
+                getRemoteUserEmail()?.trim().toLowerCase() ?? ''].join('\n')
+            : null;
       if (authCacheKey) {
         const cached = publicAuthCheckCache.get(authCacheKey);
         if (cached && cached.expiresAt > Date.now()) {
@@ -4193,9 +4204,9 @@ export class RuntimeAPI {
 
       const response = await requestPromise;
       throwIfRequestAborted(options?.signal);
-      if (authCacheKey && response.authenticated !== false) {
+      if (authCacheKey && (establishedToken ? response.authenticated === true : response.authenticated !== false)) {
         publicAuthCheckCache.set(authCacheKey, {
-          expiresAt: Date.now() + PUBLIC_AUTH_CACHE_TTL_MS,
+          expiresAt: Date.now() + (establishedToken ? ESTABLISHED_AUTH_CACHE_TTL_MS : PUBLIC_AUTH_CACHE_TTL_MS),
           response,
         });
       }

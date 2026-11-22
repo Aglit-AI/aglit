@@ -9,7 +9,7 @@ import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { nativeChatReadScope } from '../utils/warmChatRead';
 import { readLegacyNativeChatDevice } from '../utils/legacyNativeDockChat';
 import { followOpenTaskReassignment } from '../utils/taskReassignmentNavigation';
-import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
+import { IdentitySingleFlight } from '../components/chat/multi-chat/identitySingleFlight';
 import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import {
@@ -46,7 +46,7 @@ export function useRestoredDockChatState(
   });
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
-  const [deviceQueues] = useState(() => new Map<string, IdentityBoundedQueue>());
+  const [deviceQueues] = useState(() => new Map<string, IdentitySingleFlight>());
   const generation = useRef(0);
   const nativeOwnerGeneration = useRef(0);
   const restorationInFlight = useRef(false);
@@ -189,12 +189,11 @@ export function useRestoredDockChatState(
     ];
     void (async () => {
       await Promise.all(prioritized.map(chat => {
-        // Keep a small bounded lane per device across effects. A slow saved chat
-        // must not prevent another chat on that device from becoming visible.
+        // One read per chat at a time, shared across effects; chats load in parallel.
         const deviceKey = chat.deviceId || `native-layout:${legacyScope?.namespace}`;
         let queue = deviceQueues.get(deviceKey);
         if (!queue) {
-          queue = new IdentityBoundedQueue(2);
+          queue = new IdentitySingleFlight();
           deviceQueues.set(deviceKey, queue);
         }
         const deviceQueue = queue;

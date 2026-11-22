@@ -3,19 +3,23 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createModelAccountPool, createModelAccountPoolPolicyState } from '@aglit-ai/runtime-api/node/providers/model-account-pool';
 import type { ModelConnectionState } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
-import { readModelCatalog, nativeVoiceAccountAvailable, type LocalModelConnection, type NativeVoiceAccount } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import { readModelCatalog, nativeVoiceAccountAvailable, type LocalModelConnection, type ModelAccessCredential, type NativeVoiceAccount } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
+import { approvedEnrollmentTeam } from '../remote/team-enrollment-state';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
-import { requestRemoteModel } from './remote-model-connection-client';
+import { requestPrivateDevice, requestRemoteModel } from './remote-model-connection-client';
+import { localGrantedCredential, localTeamGrantAccounts, readProviderProjectionPolicy, setProviderProjectionPolicy, syncProviderGrants } from './provider-account-grants';
 
 type AccountRef = { deviceId: string; connectionId: string };
 type PoolSnapshot = { revision: number; canManage: boolean; accounts: AccountRef[] };
 type Owner = { ownerId: string; token: string; sessionId: string; email: string };
 type LocalAccounts = (ids?: readonly string[]) => Promise<LocalModelConnection[]>;
+type CredentialDispatch = (request: RuntimeApi.ModelResponseRequest, signal: AbortSignal,
+  readBinding: () => Promise<ModelAccessCredential>) => ReturnType<LocalModelConnection['dispatch']>;
 type PoolRequest = { expectedRevision: number; accounts: AccountRef[]; action?: 'import'; deviceId?: string; sourceRevision?: number };
 
 export async function readTeamAccountPool(token: string, teamId: string, update?: PoolRequest): Promise<PoolSnapshot> {
@@ -102,18 +106,75 @@ export async function migrateTeamAccountPool(storage: FileStorageManager, owner:
 
 
 const policies = new Map<string, ReturnType<typeof createModelAccountPoolPolicyState>>();
+function poolPolicy(owner: Owner, id: string) {
+  const scope = JSON.stringify([owner.ownerId, owner.sessionId, id]);
+  const policy = policies.get(scope) ?? createModelAccountPoolPolicyState();
+  if (!policies.has(scope) && policies.size >= 128) policies.delete(policies.keys().next().value!);
+  policies.set(scope, policy);
+  return policy;
+}
+
+async function projectedTeamPool(storage: FileStorageManager, owner: Owner, deviceId: string, connectionId: string | undefined,
+  requestedModel: string, assertOwner: () => Promise<void>, dispatchCredential: CredentialDispatch): Promise<LocalModelConnection | undefined> {
+  const approved = await approvedEnrollmentTeam(storage);
+  if (approved && !approved.computers.some(computer => computer.deviceId === deviceId)) return;
+  const teamId = (await readProviderProjectionPolicy(storage, owner))?.teamId;
+  if (!teamId || (approved && approved.teamId !== teamId)) return;
+  const id = teamPoolId(teamId);
+  if (connectionId && connectionId !== id) return;
+  const folder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, teamId);
+  const sources = await folder.peers();
+  const accounts = (await Promise.all(sources.map(async peer => {
+    try {
+      return (await localTeamGrantAccounts(storage, owner, peer, teamId))
+        .map(account => ({ ...account, peer, key: JSON.stringify([peer.device_id, account.id]) }));
+    } catch { await assertOwner(); return []; }
+  }))).flat();
+  const catalog = new Map<string, RuntimeApi.ModelEndpointCatalog['data'][number]>();
+  const conflicts = new Set<string>();
+  for (const account of accounts) for (const model of account.models) {
+    const previous = catalog.get(model.id);
+    if (previous && previous.provider !== model.provider) conflicts.add(model.id);
+    catalog.set(model.id, model);
+  }
+  for (const conflict of conflicts) catalog.delete(conflict);
+  if (!catalog.size || catalog.size > 512 || accounts.length > 128 || (requestedModel && !catalog.has(requestedModel))) return;
+  await assertOwner();
+  const byKey = new Map(accounts.map(account => [account.key, account]));
+  const policyState = poolPolicy(owner, id);
+  return {
+    id, name: 'Model Account Pool', kind: 'local', available: true, models: [...catalog.values()],
+    async dispatch(request, signal) {
+      if (!catalog.has(request.model) || deviceId !== getLocalSessionDeviceId()) throw Error('Model Account Pool model unavailable');
+      const router = createModelAccountPool({
+        ownerId: owner.ownerId, poolId: id, signal, assertOwner, policyState,
+        readAccounts: async () => accounts.map(account => ({ ownerId: owner.ownerId, id: account.key,
+          revision: account.revision, available: true, expiresAt: account.expiresAt, models: account.models.map(model => model.id) })),
+        transport: account => ({ close() {}, async dispatch(body) {
+          const source = byKey.get(account.id)!;
+          const payload = JSON.parse(body.toString('utf8')) as RuntimeApi.ModelResponseRequest;
+          return dispatchCredential(payload, signal, () => localGrantedCredential(storage, owner, source.peer,
+            source.id, payload.model, assertOwner, teamId));
+        } }),
+      });
+      return router.dispatch(Buffer.from(JSON.stringify(request)), signal);
+    },
+  };
+}
 
 // A confirmed membership can bridge a short control-plane outage for accounts
 // whose provider credential is already on this computer.
 const LOCAL_POOL_FRESH_MS = 5_000;
 const LOCAL_POOL_OUTAGE_GRACE_MS = 60_000;
+const TEAM_LEASE_REFRESH_MS = 120_000;
 type ConfirmedPool = { snapshot: PoolSnapshot; confirmedAt: number };
 const confirmedPools = new WeakMap<FileStorageManager, {
   scope: string;
   teamId: string;
   confirmed?: ConfirmedPool;
   pending?: Promise<ConfirmedPool>;
-  retryAt?: number;
+  retry?: { at: number; error: unknown };
+  leaseRefresh?: Map<string, { at: number; revision: number }>;
 }>();
 
 function transientPoolFailure(error: unknown): boolean {
@@ -133,9 +194,17 @@ export async function createTeamPoolConnection(deps: {
   local: LocalAccounts;
   acquireNativeVoice(connectionId: string): Promise<NativeVoiceAccount>;
   connectionId?: string;
+  requestedModel?: string;
+  dispatchCredential?: CredentialDispatch;
 }): Promise<LocalModelConnection | undefined> {
   const { storage, owner, assertOwner } = deps;
   const deviceId = getLocalSessionDeviceId();
+  if (!deps.syncCatalogs && deps.requestedModel !== undefined && deps.dispatchCredential) {
+    try {
+      const projection = await projectedTeamPool(storage, owner, deviceId, deps.connectionId, deps.requestedModel, assertOwner, deps.dispatchCredential);
+      if (projection) return projection;
+    } catch { await assertOwner(); }
+  }
   const cacheScope = JSON.stringify([owner.ownerId, owner.sessionId, deviceId]);
   const previous = confirmedPools.get(storage);
   let directoryUnavailable = false;
@@ -155,6 +224,7 @@ export async function createTeamPoolConnection(deps: {
   }
   if (!enrollment) {
     confirmedPools.delete(storage);
+    if (deps.syncCatalogs) { await assertOwner(); await setProviderProjectionPolicy(storage, owner, null); }
     return;
   }
   const { teamId, computers } = enrollment;
@@ -166,7 +236,7 @@ export async function createTeamPoolConnection(deps: {
   }
   confirmedPools.set(storage, cache);
 
-  const readPool = async (allowCachedLocal = false) => {
+  const readPool = async (allowCachedLocal = false, allowFresh = allowCachedLocal) => {
     await assertOwner();
     if (deviceId !== getLocalSessionDeviceId()) throw Error('Model Account Pool enrollment changed');
     const localOnly = (confirmed: ConfirmedPool) => ({
@@ -189,34 +259,38 @@ export async function createTeamPoolConnection(deps: {
       if (cache.confirmed && Date.now() - cache.confirmed.confirmedAt < LOCAL_POOL_OUTAGE_GRACE_MS)
         return localOnly(cache.confirmed);
     };
-    if (allowCachedLocal && cache.confirmed) {
-      if (directoryUnavailable || (cache.retryAt ?? 0) > Date.now()) {
+    if (confirmedPools.get(storage) !== cache) throw Error('Model Account Pool enrollment changed');
+    const retry = cache.retry && cache.retry.at > Date.now() ? cache.retry : undefined;
+    if (directoryUnavailable || retry) {
+      if (allowCachedLocal && cache.confirmed) {
         const cached = await cachedLocal();
         if (cached) return cached;
-      } else if (Date.now() - cache.confirmed.confirmedAt < LOCAL_POOL_FRESH_MS) {
-        return cache.confirmed.snapshot;
       }
+      if (retry) throw retry.error;
+    } else if (allowFresh && cache.confirmed && Date.now() - cache.confirmed.confirmedAt < LOCAL_POOL_FRESH_MS) {
+      return cache.confirmed.snapshot;
     }
     const pending = cache.pending ??= (async () => {
       if ((await currentEnrollmentTeam(storage, deviceId, 'required'))?.teamId !== teamId)
         throw Error('Model Account Pool enrollment changed');
       const snapshot = await readTeamAccountPool(deps.readOwnerToken ? await deps.readOwnerToken() : owner.token, teamId);
       await assertOwner();
-      cache.retryAt = undefined;
+      cache.retry = undefined;
       return cache.confirmed = { snapshot, confirmedAt: Date.now() };
     })();
     try {
       return (await pending).snapshot;
     } catch (error) {
       if (transientPoolFailure(error)) {
-        cache.retryAt = Date.now() + LOCAL_POOL_FRESH_MS;
+        cache.retry = { at: Date.now() + LOCAL_POOL_FRESH_MS, error };
         if (allowCachedLocal && cache.confirmed) {
           const cached = await cachedLocal();
           if (cached) return cached;
         }
       } else {
         cache.confirmed = undefined;
-        cache.retryAt = undefined;
+        cache.retry = undefined;
+        if (deps.syncCatalogs) { await assertOwner(); await setProviderProjectionPolicy(storage, owner, null); }
       }
       throw error;
     } finally {
@@ -263,17 +337,46 @@ export async function createTeamPoolConnection(deps: {
         await assertOwner();
       }
     }
-    for (const target of new Set(snapshot.accounts.map(ref => ref.deviceId))) {
+    await assertOwner();
+    await setProviderProjectionPolicy(storage, owner, { teamId, accounts: snapshot.accounts.filter(ref =>
+      computers.some(computer => computer.deviceId === ref.deviceId)) });
+    const pooledDevices = new Set(snapshot.accounts.map(ref => ref.deviceId));
+    const priorPeers = await catalogFolder.peers();
+    const peers = new Map(priorPeers.filter(peer => computers.some(computer => computer.deviceId === peer.device_id))
+      .map(peer => [peer.device_id, peer]));
+    const refreshes = cache.leaseRefresh ??= new Map();
+    for (const target of refreshes.keys()) if (!pooledDevices.has(target)) refreshes.delete(target);
+    for (const target of new Set([...pooledDevices, ...peers.keys()])) {
       if (target === deviceId) continue;
       try {
         const peer = channel(target);
-        const reply = await requestRemoteModel(peer, 'catalog', { team_id: teamId }, AbortSignal.timeout(8000));
-        if (!reply.ok) { await reply.body?.cancel(); continue; }
-        const catalog = await readModelCatalog(reply);
-        await assertOwner();
-        await catalogFolder.write({ ...peer.endpoint, id: 'remote:' + target, name: target }, catalog);
+        const endpoint = { ...peer.endpoint, id: 'remote:' + target, name: target };
+        const last = refreshes.get(target);
+        const reused = peers.get(target)?.identity_fingerprint === endpoint.identity_fingerprint &&
+          last?.revision === snapshot.revision && Date.now() - last.at < TEAM_LEASE_REFRESH_MS;
+        const projections = reused ? undefined : syncProviderGrants(storage, owner, endpoint, assertOwner, body =>
+          requestPrivateDevice(peer, 'syncProviderAccountFolder', body, AbortSignal.timeout(8000)), teamId)
+          .then(catalog => {
+            if (!pooledDevices.has(target)) peers.delete(target);
+            else if (catalog?.accounts?.length) refreshes.set(target, { at: Date.now(), revision: snapshot.revision });
+          }).catch(() => undefined);
+        if (pooledDevices.has(target)) {
+          peers.set(target, endpoint);
+          const results = await Promise.allSettled([projections, (async () => {
+            const reply = await requestRemoteModel(peer, 'catalog', { team_id: teamId }, AbortSignal.timeout(8000));
+            if (!reply.ok) { await reply.body?.cancel(); return; }
+            const catalog = await readModelCatalog(reply);
+            await assertOwner();
+            await catalogFolder.write(endpoint, catalog);
+          })()]);
+          if (results.some(result => result.status === 'rejected')) await assertOwner();
+        } else {
+          await projections;
+        }
       } catch { await assertOwner(); }
     }
+    await assertOwner();
+    await catalogFolder.writePeers([...peers.values()]);
     return undefined;
   }
   const members = await Promise.all([...new Set(snapshot.accounts.map(ref => ref.deviceId))].map(async target => {
@@ -317,10 +420,7 @@ export async function createTeamPoolConnection(deps: {
   }
   for (const id of conflicts) catalog.delete(id);
   const models = [...catalog.values()];
-  const scope = JSON.stringify([owner.ownerId, owner.sessionId, id]);
-  const policy = policies.get(scope) ?? createModelAccountPoolPolicyState();
-  if (!policies.has(scope) && policies.size >= 128) policies.delete(policies.keys().next().value!);
-  policies.set(scope, policy);
+  const policy = poolPolicy(owner, id);
   return {
     id, name: 'Model Account Pool', kind: 'local', available: models.length > 0 && models.length <= 512,
     models: models.length <= 512 ? models : [],
@@ -360,7 +460,7 @@ export async function createTeamPoolConnection(deps: {
         }),
         transport: account => ({ close() {}, async dispatch(body) {
           const local = snapshot.accounts.some(ref => ref.deviceId === deviceId && refKey(ref) === account.id);
-          const ref = (await readPool(local)).accounts.find(value => refKey(value) === account.id);
+          const ref = (await readPool(local, true)).accounts.find(value => refKey(value) === account.id);
           if (!ref) throw Error('Model Account Pool membership changed');
           const payload = JSON.parse(body.toString('utf8')) as RuntimeApi.ModelResponseRequest;
           let validating = false;
