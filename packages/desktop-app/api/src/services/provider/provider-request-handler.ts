@@ -118,7 +118,7 @@ const resolveTaskIdFromTaskSessionId = (sessionId: string): string | undefined =
   TASK_SESSION_ID_PATTERN.exec(sessionId)?.[1];
 
 import { perfLog } from '../../utils/perf-log';
-import { buildProviderInvocationPrompt } from '@aglit-ai/runtime-api/provider/prompt';
+import { buildProviderInvocationPrompt, containsReservedAttribution } from '@aglit-ai/runtime-api/provider/prompt';
 import { takeProviderFollowUps } from './provider-follow-up-delivery';
 import type {
   AgentConfig,
@@ -1319,7 +1319,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           items,
           summary,
         },
-      });
+      }, employeeId);
     } catch (error) {
       console.warn('âš ï¸ [ProviderInvocationRouter] Failed to broadcast queue state:', error);
     }
@@ -1815,6 +1815,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const internalDispatch = consumeInternalProviderDispatch({ employeeId,
         sessionId: typeof sessionId === 'string' ? sessionId : undefined, body: req.body ?? {},
       }, req.headers[INTERNAL_PROVIDER_DISPATCH_HEADER], req.socket?.remoteAddress);
+      const runtimeGeneratedAttribution = internalDispatch && req.body?.runtimeGeneratedAttribution === true;
+      if (containsReservedAttribution(query) && !runtimeGeneratedAttribution) {
+        throw new Error('Message attribution requires verified backend provenance');
+      }
       if (requestBodyTaskRunIdentity !== undefined) {
         if (!internalDispatch) throw new Error('Durable task dispatch requires verified backend provenance');
         const identity = requestBodyTaskRunIdentity && typeof requestBodyTaskRunIdentity === 'object'

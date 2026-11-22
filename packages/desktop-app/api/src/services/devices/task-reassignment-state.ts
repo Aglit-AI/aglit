@@ -6,6 +6,7 @@ import { parseSessionConfigPayload } from '@aglit-ai/runtime-api/node/conversati
 import type { ReassignmentProject } from './task-reassignment-project';
 
 export type ReassignmentTarget = { employeeId: string; deviceId: string; sessionId: string };
+export type ReassignmentModel = { chatModel?: string; reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' };
 export type TaskReassignment = {
   version: 1; requestId: string; taskId: string; sourceEmployeeId: string;
   sourceDeviceId: string; sourceSessionId: string; ownerId: string; ownerSessionId?: string;
@@ -13,7 +14,18 @@ export type TaskReassignment = {
   status: 'pending' | 'staged' | 'committed' | 'completed';
   originalStatus: string; updatedAt: number; retryAt?: number; error?: string; snapshotSha256?: string;
   sourceName?: string; destinationName?: string; project?: ReassignmentProject;
+  modelSettings?: ReassignmentModel;
 };
+
+export function readReassignmentModel(model: unknown, effort: unknown): ReassignmentModel | undefined {
+  if (model === undefined && effort === undefined) return undefined;
+  if (model !== undefined && (typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(model)))
+    throw Error('Invalid reassignment model');
+  if (effort !== undefined && effort !== 'low' && effort !== 'medium' && effort !== 'high' && effort !== 'xhigh')
+    throw Error('Invalid reassignment reasoning effort');
+  return { ...(typeof model === 'string' ? { chatModel: model } : {}),
+    ...(effort === undefined ? {} : { reasoningEffort: effort }) };
+}
 
 export function readTaskReassignmentConfig(sessionPath: string): {
   history: TaskReassignmentActivity[];

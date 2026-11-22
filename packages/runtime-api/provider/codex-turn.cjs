@@ -43,6 +43,7 @@ async function runCodexTurn(options) {
       const eventTurnId = envelope.method === 'turn/completed' ? params.turn?.id : params.turnId;
       if (typeof eventTurnId !== 'string') { rejectCall(envelope); return; }
       if (!turnId) {
+        if (options.input && !serverCall && envelope.method === 'item/completed' && params.item?.type === 'userMessage') return;
         const size = JSON.stringify(envelope).length;
         if (early.length >= 128 || earlySize + size > 1_000_000) {
           rejectCall(envelope); tools.abort(); finish(new Error('Codex sent too many events before starting the turn'));

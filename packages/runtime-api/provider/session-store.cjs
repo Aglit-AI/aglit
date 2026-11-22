@@ -645,9 +645,9 @@ class NativeSessionStore {
         }));
     }
     isActive(sessionId) { return this.active.has(sessionId); }
-    hasAcceptedMessage(sessionId, clientMessageId, text) {
+    hasAcceptedMessage(sessionId, clientMessageId, text, attachments) {
         const existing = this.entry(sessionId).conversation.messages.find(message => message.role === 'user' && message.clientMessageId === clientMessageId);
-        if (existing && existing.content !== text)
+        if (existing && (existing.content !== text || JSON.stringify(existing.attachments ?? []) !== JSON.stringify(attachments ?? [])))
             throw new Error('Client message identifier already has different content');
         return Boolean(existing);
     }
@@ -743,18 +743,18 @@ class NativeSessionStore {
         if (this.active.size && (!this.textTurns.has(sessionId) || this.textTurns.get(sessionId).closed))
             throw new Error('Wait for the running chat to finish');
     }
-    async followUp(sessionId, text, clientMessageId, accepted) {
+    async followUp(sessionId, text, clientMessageId, accepted, attachments) {
         const lane = this.textTurns.get(sessionId);
-        if (!lane || lane.closed || (lane.runner && !lane.runner.followUp)) throw new Error('The running provider cannot receive follow-ups');
+        if (!lane || lane.closed || (!attachments?.length && lane.runner && !lane.runner.followUp)) throw new Error('The running provider cannot receive follow-ups');
         if (lane.pending.length >= 32) throw new Error('Too many pending follow-ups');
         const message = { id: this.uuid(), role: 'user', content: text, timestamp: new Date(), sessionId,
-            status: 'sent', clientMessageId: clientMessageId ?? this.uuid(), metadata: { nativeDelivery: 'pending' } };
+            status: 'sent', clientMessageId: clientMessageId ?? this.uuid(), metadata: { nativeDelivery: 'pending' }, ...(attachments?.length ? { attachments } : {}) };
         // Reserve ordering before persistence yields. The active owner waits for this tail.
         lane.pending.push(message);
         let saved, saveFailed;
         const receipt = new Promise((resolve, reject) => { saved = resolve; saveFailed = reject; });
         void receipt.catch(() => {});
-        lane.receipts.set(message.clientMessageId, { text, receipt });
+        lane.receipts.set(message.clientMessageId, { text, attachments, receipt });
         const saving = lane.saves.then(async () => {
             await this.mutate(() => {
                 const conversation = this.entry(sessionId).conversation;
@@ -767,7 +767,7 @@ class NativeSessionStore {
         lane.saves = saving.catch(error => { saveFailed(error); });
         const operation = lane.tail.then(async () => {
             await saving;
-            if (!lane.runner || lane.controller.signal.aborted || lane.pending[0] !== message) return;
+            if (attachments?.length || !lane.runner || lane.controller.signal.aborted || lane.pending[0] !== message) return;
             // Mark attempts before crossing the native boundary. An uncertain steer
             // stays saved and must not be blindly replayed after cancellation.
             await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === message.id).metadata.nativeDelivery = 'unconfirmed'; });
@@ -782,7 +782,7 @@ class NativeSessionStore {
         });
         return operation;
     }
-    async run(sessionId, text, clientMessageId, accepted) {
+    async run(sessionId, text, clientMessageId, accepted, attachments) {
         const finishing = this.textTurns.get(sessionId);
         // Final-message persistence can yield after the lane closes. A human
         // follow-up in that window must wait for release, not fail or fork a runner.
@@ -791,18 +791,18 @@ class NativeSessionStore {
             await finishing.released;
             if (!stoppedBeforeWait && finishing.controller.signal.aborted)
                 throw new Error('Stopped. Your files are saved.');
-            return this.run(sessionId, text, clientMessageId, accepted);
+            return this.run(sessionId, text, clientMessageId, accepted, attachments);
         }
         if (clientMessageId) {
             const reserved = this.textTurns.get(sessionId)?.receipts.get(clientMessageId);
             if (reserved) {
-                if (reserved.text !== text) throw new Error('Client message identifier already has different content');
+                if (reserved.text !== text || JSON.stringify(reserved.attachments ?? []) !== JSON.stringify(attachments ?? [])) throw new Error('Client message identifier already has different content');
                 await reserved.receipt; accepted?.(); return;
             }
-            if (this.hasAcceptedMessage(sessionId, clientMessageId, text)) { accepted?.(); return; }
+            if (this.hasAcceptedMessage(sessionId, clientMessageId, text, attachments)) { accepted?.(); return; }
         }
         this.assertCanRun(sessionId, text);
-        if (this.textTurns.has(sessionId)) return this.followUp(sessionId, text, clientMessageId, accepted);
+        if (this.textTurns.has(sessionId)) return this.followUp(sessionId, text, clientMessageId, accepted, attachments);
         const timing = this.createTiming();
         timing.mark('accepted');
         const controller = new AbortController();
@@ -814,12 +814,12 @@ class NativeSessionStore {
         let saved, saveFailed;
         const receipt = new Promise((resolve, reject) => { saved = resolve; saveFailed = reject; });
         void receipt.catch(() => {});
-        if (clientMessageId) lane.receipts.set(clientMessageId, { text, receipt });
+        if (clientMessageId) lane.receipts.set(clientMessageId, { text, attachments, receipt });
         this.textTurns.set(sessionId, lane);
         let stopped = false;
         let eventWrites = Promise.resolve();
         try {
-            const message = { id: this.uuid(), role: 'user', content: text, timestamp: new Date(), sessionId, status: 'sent', ...(clientMessageId ? { clientMessageId } : {}) };
+            const message = { id: this.uuid(), role: 'user', content: text, timestamp: new Date(), sessionId, status: 'sent', ...(clientMessageId ? { clientMessageId } : {}), ...(attachments?.length ? { attachments } : {}) };
             await this.mutate(() => {
                 const entry = this.entry(sessionId), conversation = entry.conversation;
                 entry.interrupted = true;
@@ -854,7 +854,7 @@ class NativeSessionStore {
                 if (recovered.length) {
                     lane.pending.splice(recovered.length, 0, message);
                     await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === message.id).metadata = { nativeDelivery: 'pending' }; });
-                } else output = await runner.run(text, controller.signal, clientMessageId);
+                } else output = await runner.run(text, controller.signal, clientMessageId, attachments);
                 // A follow-up accepted while startup/final publication was in flight
                 // uses the same runner/thread as soon as steering is no longer possible.
                 while (true) {
@@ -867,7 +867,7 @@ class NativeSessionStore {
                     const saved = this.entry(sessionId).conversation.messages.find(item => item.id === pending.id);
                     if (saved?.metadata?.nativeDelivery !== 'pending') continue;
                     await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === pending.id).metadata.nativeDelivery = 'unconfirmed'; });
-                    output = await runner.run(pending.content, controller.signal, pending.clientMessageId);
+                    output = await runner.run(pending.content, controller.signal, pending.clientMessageId, pending.attachments);
                     await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === pending.id).metadata.nativeDelivery = 'delivered'; });
                 }
                 if (prepared) this.preparedVoiceRunners.delete(sessionId);

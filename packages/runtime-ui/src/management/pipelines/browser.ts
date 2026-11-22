@@ -53,7 +53,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const visible = () => active && document.visibilityState === 'visible';
   const readNotifiedTarget = () => {
     const params = new URLSearchParams(window.location.search);
-    const deviceId = params.get('deviceId'), pipelineId = params.get('pipelineId');
+    const deviceId = params.get('pipelineDeviceId') ?? params.get('deviceId'), pipelineId = params.get('pipelineId');
     const runId = params.get('pipelineRunId'), attemptId = params.get('pipelineAttemptId');
     const identifier = (value: string | null): value is string =>
       Boolean(value && /^[A-Za-z0-9._:-]{1,200}$/.test(value));

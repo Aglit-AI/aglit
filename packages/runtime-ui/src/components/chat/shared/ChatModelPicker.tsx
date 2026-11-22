@@ -13,6 +13,7 @@ export interface ChatModelPickerProps {
   value?: ProviderModelSettings | null;
   defaults?: ProviderModelSettings | null;
   disabled?: boolean;
+  connectForCatalog?: () => Promise<void>;
   onChange: (value: ProviderModelSettings) => Promise<void>;
 }
 
@@ -31,44 +32,57 @@ const effortLabel = (effort: string) => effort === 'xhigh' ? 'Extra high' : effo
 const effectiveEffort = (value?: ProviderModelSettings | null, defaults?: ProviderModelSettings | null) =>
   value?.reasoningEffort ?? defaults?.reasoningEffort;
 
-function useChatModelCatalog(employeeId: string, deviceId?: string | null) {
+function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatModelPickerProps, open = true) {
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const authReady = useRemoteScopeStore(state => state.authReady);
   const remoteEnabled = useRemoteScopeStore(state => state.enabled);
+  const routeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const account = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
   const connectionPending = remoteEnabled && !authReady;
-  const scope = JSON.stringify([employeeId, deviceId, epoch, connectionPending]);
-  const [catalog, setCatalog] = useState<{ scope: string; data?: RuntimeApi.GetAgentModelCatalogOutput; complete: boolean; failed?: boolean }>();
+  const scope = JSON.stringify([employeeId, deviceId, routeDeviceId, epoch, account]);
+  const [catalog, setCatalog] = useState<{ scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean }>();
   const [attempt, setAttempt] = useState(0);
+  const canLoad = !connectionPending || (open && Boolean(connectForCatalog));
   useEffect(() => {
-    if (connectionPending) return;
+    if (!canLoad) return;
     let active = true;
     const read = (localOnly: boolean) => modelProxyAction({ model_action: 'catalog', employee_id: employeeId,
       ...(localOnly ? { local_only: true } : {}) }, deviceId ?? undefined).then(({ catalog_result: data }) => {
       if (!data?.success) throw new Error('Model catalog unavailable');
-      if (active) setCatalog(previous => {
-        if (!localOnly) return { scope, data, complete: true };
-        if (previous?.scope === scope && previous.complete && !previous.failed) return previous;
-        return { scope, data, complete: previous?.scope === scope && previous.complete, failed: previous?.scope === scope && previous.failed };
-      });
+      if (active) setCatalog(previous => ({
+        ...(previous?.scope === scope ? previous : {}), scope,
+        ...(localOnly ? { local: data } : { full: data, failed: false }),
+      }));
     });
-    if (!isMobileNativeRuntimeView()) void read(true).catch(() => {});
-    void read(false).catch(() => {
-      if (active) setCatalog(previous => ({ scope, data: previous?.scope === scope ? previous.data : undefined, complete: true, failed: true }));
+    const readLocal = () => isMobileNativeRuntimeView() ? Promise.resolve(true) : read(true).then(() => true, () => false);
+    const load = async () => {
+      const local = readLocal();
+      if (connectionPending) await connectForCatalog?.();
+      if (!active) return;
+      if (connectionPending) void local.then(loaded => { if (active && !loaded) void readLocal(); });
+      await read(false);
+    };
+    void load().catch(() => {
+      if (active) setCatalog(previous => ({ scope, local: previous?.scope === scope ? previous.local : undefined, failed: true }));
     });
     return () => { active = false; };
-  }, [employeeId, deviceId, scope, attempt, connectionPending]);
+  }, [employeeId, deviceId, scope, attempt, connectionPending, connectForCatalog, canLoad]);
 
+  const current = catalog?.scope === scope ? catalog : undefined;
   return {
-    data: catalog?.scope === scope ? catalog.data : undefined,
-    connectionPending,
-    loading: catalog?.scope !== scope || !catalog.complete,
-    failed: catalog?.scope === scope && catalog.failed,
-    retry: () => { setCatalog(undefined); setAttempt(count => count + 1); },
+    data: (!connectionPending ? current?.full : undefined) ?? current?.local,
+    connectionPending: connectionPending && !connectForCatalog,
+    loading: !current?.full && !current?.failed,
+    failed: current?.failed,
+    retry: () => {
+      setCatalog(previous => ({ scope, local: previous?.scope === scope ? previous.local : undefined }));
+      setAttempt(count => count + 1);
+    },
   };
 }
 
 export function ChatModelFields(props: ChatModelPickerProps) {
-  const catalog = useChatModelCatalog(props.employeeId, props.deviceId);
+  const catalog = useChatModelCatalog(props);
   return <ChatModelFieldsContent {...props} catalog={catalog} />;
 }
 
@@ -107,7 +121,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
   const selectEffort = (effort: string) => void save({ ...value, reasoningEffort: normalizeProviderReasoningEffort(effort) ?? undefined });
   const status = connectionPending ? <p role="status">Connect to this computer to load its account models.</p> :
     loading ? <p role="status">Loading account models…</p> : failed || !data ?
-    <p role="status">Could not load account models. <button type="button" className="underline" onClick={retry}>Retry</button></p> :
+    <p role="status">{options.some(option => option.available) ? 'Showing available models. Could not refresh the full list.' : 'Could not load account models.'} <button type="button" className="underline" onClick={retry}>Retry</button></p> :
     !options.length ? <p role="status">No models in the account pool.</p> : null;
 
   if (menu) {
@@ -186,7 +200,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
 
 export function ChatModelPicker(props: ChatModelPickerProps) {
   const [open, setOpen] = useState(false);
-  const catalog = useChatModelCatalog(props.employeeId, props.deviceId);
+  const catalog = useChatModelCatalog(props, open);
   const modelLabel = props.value?.chatModel || catalog.data?.settings?.model || props.defaults?.chatModel;
   const provider = props.value?.chatProvider ?? catalog.data?.settings?.provider ?? props.defaults?.chatProvider;
   const effort = provider === 'codex' ? effectiveEffort(props.value, props.defaults) : undefined;

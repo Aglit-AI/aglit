@@ -138,6 +138,11 @@ paths:
           description: Subscribe to metadata-free task catalogue invalidations only. Each connection starts with an invalidation so missed changes are reconciled through an authorized list read.
           schema:
             type: boolean
+        - name: todoAttention
+          in: query
+          description: Include chats with unfinished to-dos and no pending user input, then close the stream.
+          schema:
+            type: boolean
       responses:
         '200':
           description: SSE event stream. tasksOnly emits data objects with type tasks_changed, without task IDs or content. Other streams retain session events.
@@ -6161,14 +6166,10 @@ components:
               type: string
             parentColor:
               type: string
-        cycleStartDate:
-          type: string
-          format: date
-          description: Optional Monday date identifying the task's seven-day planning cycle. Absence means Backlog; unrelated to execution triggers.
-        workedCycleStartDates:
+        workDays:
           type: array
           readOnly: true
-          description: Local Monday dates of cycles with persisted task-chat turns. Preserves actual work history independently of planned cycle membership.
+          description: Local calendar dates with recorded task work.
           items:
             type: string
             format: date
@@ -6340,10 +6341,6 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
-        cycleStartDate:
-          type: string
-          format: date
-          description: Optional Monday date identifying the task's seven-day planning cycle; omit for Backlog.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.
@@ -6434,11 +6431,6 @@ components:
           type: string
           nullable: true
           description: Parent task identifier used for task hierarchy display.
-        cycleStartDate:
-          type: string
-          format: date
-          nullable: true
-          description: Monday date identifying the task's seven-day planning cycle; null returns it to Backlog.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.

@@ -66,11 +66,17 @@ Use that revision with the original private snapshot and migration receipts
 for historical recovery. The running deployment uses its persistent OpenOrange
 engine. Keep the frozen backup outside that engine directory.
 
+Probe the exact OpenOrange candidate directly before reopening ingress, then
+verify the live revision and an authenticated read and write. The legacy copy
+can serve as a rollback only while no writes have been accepted by OpenOrange;
+a later rollback needs those writes reconciled first.
+
 ### Multiple OpenOrange clients with one device-hosted store
 
 Security is mandatory, not a deployment option. Shared clients require
-authenticated HTTPS with certificate verification. The CLI rejects an inherited
-`NODE_TLS_REJECT_UNAUTHORIZED=0`; gateway health probes, HTTP forwarding and
+authenticated HTTPS with certificate verification. Readiness first confirms that
+an anonymous request is rejected, then checks that the configured credential works.
+The CLI rejects an inherited `NODE_TLS_REJECT_UNAUTHORIZED=0`; gateway health probes, HTTP forwarding and
 WebSocket connections explicitly verify their upstream certificates. Do not add
 an insecure transport or certificate-bypass setting.
 
@@ -200,6 +206,11 @@ checks; an API health response alone does not establish consistency.
 Keep the original store and its matching release recoverable until acceptance.
 For cutover, define the write-freeze window, final consistent import, acceptance
 checks and original-owner rollback procedure before stopping the live service.
+The packaged Staging installer configures the existing ingress to honor an
+owner-only maintenance marker in the original Staging state directory. Routine
+installs refuse an active marker. This stops ingress admission only; the cutover
+must also stop or account for all other writers, including local services, and
+keep the fence in place until the promoted or restored release is verified.
 After writes begin on the shared engine, rolling back just the application slot
 can lose or diverge data; rollback must account for those writes. Do not activate
 the shared-required recipe until this migration and the engine's private HTTPS

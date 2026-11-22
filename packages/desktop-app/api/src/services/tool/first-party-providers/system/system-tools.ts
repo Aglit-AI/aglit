@@ -1885,7 +1885,7 @@ export class SystemToolsProvider {
           todos,
           summary,
         },
-      });
+      }, employeeId);
     } catch (error) {
       console.warn('âš ï¸ [SystemTools] Failed to emit todos_updated event:', error);
     }

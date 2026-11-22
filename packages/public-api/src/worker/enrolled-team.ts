@@ -21,5 +21,5 @@ export async function enrolledTeamForDevice(env: EnrolledTeamEnv, deviceId: stri
     for (const identity of identities) if (identity && identity.ownerUserId === team.ownerUserId) keys.set(identity.deviceId, identity.publicKey);
   }
   const employeeId = (id: string) => team.deviceEmployeeIds?.[id] ?? (team.managerDeviceId === id ? team.managerEmployeeId : undefined);
-  return { team, keys, employeeId };
+  return { team, keys, employeeId, ownerEmail: source.ownerEmail };
 }

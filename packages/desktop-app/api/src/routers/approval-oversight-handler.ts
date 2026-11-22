@@ -9,8 +9,15 @@ export interface OversightSnapshot {
   actions: SessionPausedAction[];
   hold: boolean;
   requesterEmail?: string;
+  localOwnerEmail?: string;
   awaitingReplyAt?: string;
 }
+
+export function canDecideApprovalOversight(scope: Scope, snapshot: OversightSnapshot): boolean {
+  const ownerEmail = snapshot.requesterEmail?.trim() || snapshot.localOwnerEmail?.trim();
+  return !snapshot.hold && !!ownerEmail && ownerEmail.toLowerCase() === scope.actorEmail.trim().toLowerCase();
+}
+
 export function createApprovalOversightHandlers(deps: {
   read: (scope: Scope) => Promise<OversightSnapshot>;
   audit: (scope: Scope, id: string, action: 'approve' | 'reject') => Promise<void>;
@@ -22,10 +29,7 @@ export function createApprovalOversightHandlers(deps: {
     if (!scope || scope.sessionId !== req.params.sessionId) return undefined;
     return scope;
   };
-  const eligible = (scope: Scope, snapshot: OversightSnapshot) =>
-    !snapshot.hold &&
-    !!snapshot.requesterEmail &&
-    snapshot.requesterEmail.toLowerCase() === scope.actorEmail.toLowerCase();
+  const eligible = canDecideApprovalOversight;
   const checkedRead = async (scope: Scope) => {
     const snapshot = await deps.read(scope);
     for (const key of ['employeeId', 'sessionId', 'deviceId'] as const) {

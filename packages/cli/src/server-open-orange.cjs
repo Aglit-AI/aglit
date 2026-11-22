@@ -42,9 +42,7 @@ function readSharedEngine(state, required = false, configurationFile) {
     throw Error('Shared OpenOrange requires an HTTPS engine endpoint without embedded credentials');
   const token = privateFile(config.tokenFile).trim();
   if (!token || /[\r\n\0]/.test(token)) throw Error('Invalid private OpenOrange token');
-  // Blue/green release slots each run a server against the same shared engine.
-  const serverStates = [path.join(state, 'server'), ...['a', 'b'].map(slot => path.join(state, 'server-slots', slot))];
-  if (['kv', 'r2', 'do'].some(name => fs.existsSync(path.join(state, name)) || serverStates.some(directory => fs.existsSync(path.join(directory, name)))))
+  if (['kv', 'r2', 'do'].some(name => fs.existsSync(path.join(state, name)) || fs.existsSync(path.join(state, 'server', name))))
     throw Error('Migrate and verify the original store offline before selecting shared OpenOrange');
   // OpenOrange 1.0.3 can retain path-dependent identities from older releases.
   // Those clients would silently address different stores on the same engine.
@@ -52,7 +50,7 @@ function readSharedEngine(state, required = false, configurationFile) {
     const digest = createHash('sha256').update('open-orange-deployment\0\0' + worker + '\0').digest('hex');
     return [digest.slice(0, 32), digest];
   }));
-  for (const directory of [path.join(state, 'open-orange'), ...serverStates.map(directory => path.join(directory, 'open-orange'))]) {
+  for (const directory of [path.join(state, 'open-orange'), path.join(state, 'server', 'open-orange')]) {
     const root = path.join(directory, '.open-orange', 'rivetkit');
     if (!fs.existsSync(root)) continue;
     if (fs.realpathSync(root) !== root) throw Error('Original OpenOrange identity directory required');

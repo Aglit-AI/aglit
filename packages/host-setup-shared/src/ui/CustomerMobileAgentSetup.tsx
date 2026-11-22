@@ -64,14 +64,18 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
   const busyNow = Boolean(pending);
   function back() {
     if (step === 'name' && !busyNow) { setStep('provider'); return; }
+    cancel();
+  }
+  function cancel() {
     const current = ++generation.current; busy.current = true; setPending('Going back…'); setError(null);
     void adapter.cancel().then(() => { if (generation.current === current) callbacks.current.onCancel?.(); })
       .catch(failure => { if (generation.current === current) setError(customerSetupFailureDetails(failure)); })
       .finally(() => { if (generation.current === current) { busy.current = false; setPending(null); } });
   }
   return <main className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain bg-white px-6 text-neutral-950" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(0.5rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(1.5rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
-    <nav className="mx-auto w-full max-w-xl shrink-0 text-left">
-      <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-neutral-700 hover:text-neutral-950" disabled={pending === 'Going back…'} onClick={back}><span aria-hidden="true" className="text-2xl">‹</span> Back</button>
+    <nav className="mx-auto flex w-full max-w-xl shrink-0 items-center justify-between">
+      {step === 'name' ? <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-neutral-700 hover:text-neutral-950" disabled={busyNow} onClick={back}><span aria-hidden="true" className="text-2xl">‹</span> Back</button> : <span />}
+      <button type="button" className="min-h-11 px-2 text-sm text-neutral-700 hover:text-neutral-950" disabled={pending === 'Going back…' || pending === 'Saving your mini computer…'} onClick={cancel}>Cancel</button>
     </nav>
     <div className={`mx-auto my-auto w-full shrink-0 ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 py-6 text-center`}>
       <header className="space-y-4 text-center">

@@ -10,7 +10,8 @@ import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-cons
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
-import { createApprovalOversightHandlers } from './approval-oversight-handler';
+import { canDecideApprovalOversight, createApprovalOversightHandlers } from './approval-oversight-handler';
+import { resolveLegacyLocalApprovalOwner } from '../services/remote/notification-session-scope';
 import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
@@ -563,6 +564,65 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const initialSessions = getActiveProviderInvocations().filter(session =>
         canDeliverSession(session.sessionId, session.employeeId)
       );
+      if (String(req.query.todoAttention) === 'true') {
+        try {
+          await toolApprovalService.ensureStorageLoaded();
+          type TodoCandidate = {
+            sessionId: string; employeeId: string; taskId?: string; taskName?: string; ticketId?: string;
+          };
+          const candidates = new Map<string, TodoCandidate>();
+          const terminal = new Set(initialSessions.filter(session =>
+            session.status === 'stopped').map(session => session.sessionId));
+          const pendingManualInput = new Set(initialSessions.filter(session =>
+            session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending')
+            .map(session => session.sessionId));
+          for (const session of initialSessions) {
+            if (!session.sessionId || !session.employeeId || session.prewarm || session.status === 'ended') continue;
+            candidates.set(session.sessionId, {
+              sessionId: session.sessionId, employeeId: session.employeeId, taskId: session.taskId,
+              taskName: session.title,
+            });
+          }
+          const tasks = await taskService.listTasks({ includeLatestRuns: false });
+          for (const task of tasks) {
+            const employeeId = getTaskDefinitionEmployeeId(task);
+            const sessionIds = [task.chatSessionId, task.latestRunChatSessionId];
+            for (const sessionId of sessionIds) {
+              if (typeof sessionId !== 'string' || !sessionId || !employeeId || !canDeliverSession(sessionId, employeeId)) continue;
+              if (task.status === 'completed'
+                || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
+                terminal.add(sessionId);
+                continue;
+              }
+              candidates.set(sessionId, {
+                sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
+              });
+            }
+          }
+          const openTodoChats: Array<TodoCandidate & { openTodoCount: number }> = [];
+          const eligible = [...candidates.values()].filter(({ sessionId }) =>
+            !terminal.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
+          for (let offset = 0; offset < eligible.length && !res.destroyed; offset += 16) {
+            await Promise.all(eligible.slice(offset, offset + 16).map(async candidate => {
+              const { sessionId, employeeId } = candidate;
+              const todo = await sessionTodoService.getSummary(employeeId, sessionId);
+              const openTodoCount = todo.unresolvedItems.filter(item => item.type !== 'message').length;
+              if (!openTodoCount || toolApprovalService.listPendingApprovalsForSession(sessionId)
+                .some(entry => entry.employeeId === employeeId && entry.pausedType === 'manual')) return;
+              const conversation = await chatHistoryService.getConversationById(sessionId, employeeId, {
+                includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
+              });
+              if (conversation?.employeeId !== employeeId) return;
+              openTodoChats.push({ ...candidate, openTodoCount });
+            }));
+          }
+          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats });
+        } catch {
+          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, todoAttentionIncomplete: true });
+        }
+        res.end();
+        return;
+      }
       writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions });
 
       let cleanedUp = false;
@@ -768,42 +828,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         clearInterval(keepAlive);
         cleanup();
       });
-
-      // Task-ready events use durable run state. Chat attention only comes from live producers.
-      if (remoteReq.authorizedSessionEventScope) {
-        const since = Date.now() - 10 * 60 * 1000;
-        const runtime = container.resolve(DurableTaskRuntimeStore);
-        try {
-          let afterSequence = 0;
-          while (!cleanedUp) {
-            const events = await runtime.listRecentEvents({
-              type: 'task_chat_ready',
-              since,
-              afterSequence,
-            });
-            if (events.length === 0) break;
-            for (const event of events) {
-              if (cleanedUp) break;
-              afterSequence = event.sequence;
-              const data = event.payload;
-              if (!data || typeof data.sessionId !== 'string' || typeof data.employeeId !== 'string')
-                continue;
-              globalSub(data.sessionId, data.employeeId, {
-                type: 'task_chat_ready',
-                sessionId: data.sessionId,
-                data,
-                timestamp: data.createdAt,
-              });
-            }
-          }
-        } catch (error) {
-          console.warn('[ActiveSessionsStream] Task-ready replay failed:', error);
-          // Force the normal reconnect path to retry replay instead of silently losing it.
-          cleanup();
-          clearInterval(keepAlive);
-          res.end();
-        }
-      }
     }
   );
 
@@ -1623,6 +1647,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const hold = wasSessionUserCancelled(scope.sessionId) || !!(task && task.status !== 'active');
       const awaitingReplyAt = !hold && conversation.sessionContext?.awaitingUserMessage === true &&
         Number.isFinite(lastActivity.getTime()) ? lastActivity.toISOString() : undefined;
+      const requesterEmail = task ? task.requestedByEmail : conversation.sessionContext?.requestedByEmail;
+      const localOwnerEmail = !hold && !task && !requesterEmail
+        ? await resolveLegacyLocalApprovalOwner(storageManager, scope)
+        : undefined;
       return {
         awaitingReplyAt,
         context: {
@@ -1641,9 +1669,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             arguments: { action: entry.arguments.action } },
         })),
         hold,
-        // ChatHistoryService resolves this from canonical session config / remoteAuth.
-        // A linked task remains authoritative; an absent identity never grants approval.
-        requesterEmail: task ? task.requestedByEmail : conversation.sessionContext?.requestedByEmail,
+        requesterEmail,
+        localOwnerEmail,
       };
     };
   const oversight = createApprovalOversightHandlers({
@@ -1672,7 +1699,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const decisionGuard = async () => {
         const snapshot = await readOversight(scope);
         const original = toolApprovalService.getPendingApproval(id);
-        if (snapshot.hold || snapshot.requesterEmail?.toLowerCase() !== scope.actorEmail ||
+        if (!canDecideApprovalOversight(scope, snapshot) ||
             wasSessionUserCancelled(scope.sessionId) || !original ||
             original.employeeId !== scope.employeeId || original.sessionId !== scope.sessionId ||
             original.pausedType === 'manual') throw new Error('Original decision is held or denied');

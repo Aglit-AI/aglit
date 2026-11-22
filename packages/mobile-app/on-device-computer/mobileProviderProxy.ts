@@ -1,6 +1,8 @@
 import { NativeModules, Platform } from 'react-native';
 import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { parseMobileProviderAccounts } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { pumpMobilePoolResponses, type MobilePoolNativeModule } from './mobilePoolResponseBridge';
+import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
 
 type ProxyModule = {
   available: boolean;
@@ -12,21 +14,55 @@ type ProxyModule = {
   reauthorize?(): Promise<void>;
   stop(): Promise<void>;
 };
-const native: ProxyModule | undefined = Platform.OS === 'ios' || Platform.OS === 'android' ? NativeModules.MobileProviderProxyModule : undefined;
+const native: (ProxyModule & Partial<MobilePoolNativeModule>) | undefined = Platform.OS === 'ios' || Platform.OS === 'android' ? NativeModules.MobileProviderProxyModule : undefined;
 let binding: { key: string; opening: Promise<void> } | null = null;
+let activePump: Promise<unknown> | null = null;
+let lifecycle = Promise.resolve();
+function queueLifecycle(run: () => Promise<void>) {
+  const next = lifecycle.then(run);
+  lifecycle = next.catch(() => {});
+  return next;
+}
 export const mobileProxyAvailable = Boolean(native?.available);
+export const mobilePoolAvailable = Boolean(native?.poolAvailable && native.startPool && native.takePool && native.sendPool);
 export async function stopMobileProviderProxy() {
   binding = null;
-  if (native?.available) await native.stop();
+  if (native?.available) await queueLifecycle(() => native.stop());
 }
-export function prepareMobileProviderProxy(namespace: string, provider: MobileOAuthProvider) {
-  const key = `${namespace}:${provider}`;
+export function prepareMobileProviderProxy(namespace: string, provider: MobileOAuthProvider, poolId?: string) {
+  const key = JSON.stringify([namespace, provider, poolId ?? null]);
   if (binding?.key === key) return binding.opening;
+  if (poolId && (provider !== 'codex' || !mobilePoolAvailable || !/^[a-f0-9]{64}$/.test(namespace)))
+    return Promise.reject(new Error('Model Account Pool requires a supported native build and signed-in account'));
   if (provider !== 'codex' && (!native?.available || !/^[a-f0-9]{64}$/.test(namespace))) return Promise.reject(new Error('This OAuth provider requires a native build and an owned account'));
-  const opening = provider === 'codex' ? stopMobileProviderProxy() : native!.start(namespace, provider);
+  const opening = queueLifecycle(async () => {
+    if (poolId) {
+      await native!.stop();
+      await native!.startPool!(namespace);
+    } else if (provider === 'codex') {
+      if (native?.available) await native.stop();
+    } else await native!.start(namespace, provider);
+  });
   const current = binding = { key, opening };
   void opening.catch(() => { if (binding === current) binding = null; });
   return opening;
+}
+export async function withMobilePoolResponses<Result>(namespace: string, models: MobileSharedCodexModels,
+  selection: { connectionId: string; sessionId: string }, signal: AbortSignal, run: (signal: AbortSignal) => Promise<Result>) {
+  if (!mobilePoolAvailable || signal.aborted || activePump) throw new Error('Model Account Pool is unavailable or busy');
+  const request = new AbortController();
+  const stop = () => request.abort();
+  signal.addEventListener('abort', stop, { once: true });
+  const pump = activePump = pumpMobilePoolResponses(native as MobilePoolNativeModule, namespace, models, selection, request.signal)
+    .then(() => { if (!request.signal.aborted) throw new Error('Model Account Pool stopped'); });
+  try {
+    return await Promise.race([run(request.signal), pump.then(() => { throw new Error('Model Account Pool stopped'); })]);
+  } finally {
+    request.abort();
+    signal.removeEventListener('abort', stop);
+    await pump.catch(() => {});
+    if (activePump === pump) activePump = null;
+  }
 }
 export async function mobileProxyModels() {
   if (!native?.available) throw new Error('Native OAuth providers are unavailable');

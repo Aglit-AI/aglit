@@ -6,6 +6,13 @@ import type { HistoryStorage } from './history-runtime-bindings';
 import { resolveSessionPath } from './session-path-resolver';
 export type { TodoListSummary, TodoCompletionCheck } from '../../../provider/session-todos.cjs';
 
+const todoChanges = new Set<() => void>();
+
+export function subscribeSessionTodoChanges(listener: () => void): () => void {
+  todoChanges.add(listener);
+  return () => { todoChanges.delete(listener); };
+}
+
 /** Device-local persistence for the portable todo state machine. */
 export class SessionTodoService extends TodoRuntime {
   constructor(private storage: Pick<HistoryStorage, 'userDataPath' | 'getFullFilePath'>) {
@@ -23,6 +30,7 @@ export class SessionTodoService extends TodoRuntime {
           await fs.promises.rm(temporaryPath, { force: true }).catch(() => {});
           throw error;
         }
+        for (const listener of todoChanges) listener();
       },
     }, randomUUID);
   }

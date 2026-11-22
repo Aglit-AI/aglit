@@ -10,7 +10,7 @@ if (!['install','start','run','status','update','updates'].includes(command) || 
     values.check && command !== 'update' || values['accept-unsigned-windows'] && !['install','run'].includes(command))
   throw Error('Use the native mini computer install, start, run, status, update or updates command');
 process.env.AGLIT_CLI_MINI_COMPUTER = '1';
-if (!['start','run'].includes(command)) require('./aglit.cjs').run();
+if (!['start','run'].includes(command)) require('./aglit.cjs');
 else {
   if (command === 'start' && (values.channel !== undefined || values.check || values['accept-unsigned-windows'])) throw Error('Mini computer start accepts only --json');
   const installation = require('../src/installation.cjs'), updates = require('../src/updates.cjs');

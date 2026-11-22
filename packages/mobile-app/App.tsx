@@ -2895,6 +2895,21 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const context = getNativeDeviceReadContext();
     return { ...context, scopeId: context.accountScopeId ?? context.scopeId };
   }, [getNativeDeviceReadContext]);
+  const readVerifiedAsset = useCallback(async ({ deviceId, path }: { deviceId: string; path: string }) => {
+    const context = getNativeEmployeeContext();
+    if (!remoteEmployeeAccount || context.accountId !== remoteEmployeeAccount) throw new Error('Employee account scope changed');
+    const request = { type: 'nativeDeviceAssetRead', id: 'document-asset', scopeId: context.scopeId, deviceId, path };
+    const read = () => readMobileNativeDeviceRequest(request, getNativeEmployeeContext) as Promise<{ dataBase64: string; contentType: string }>;
+    try { return await read(); }
+    catch (error) {
+      const tool = nativeEmployeeToolRef.current;
+      if (!tool || (error as { status?: unknown })?.status !== 401) throw error;
+      const current = getNativeEmployeeContext();
+      if (current.scopeId !== context.scopeId || current.accountId !== context.accountId) throw error;
+      await tool.ensureSession(deviceId, undefined, false);
+      return read();
+    }
+  }, [remoteEmployeeAccount, getNativeEmployeeContext]);
   const openNativeEmployeeVerificationRef = useRef<(deviceId: string) => Promise<void>>(async () => {});
   openNativeEmployeeVerificationRef.current = async deviceId => {
     if (!mobileEmployeeComputers || !("selectRemote" in mobileEmployeeComputers)) throw new Error("Employee verification unavailable");
@@ -3515,11 +3530,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         aglit_session_id: publicSessionIdRef.current ?? '',
         aglit_public_chat_session: publicSessionIdRef.current ?? '',
         aglit_csrf_token: csrfTokenRef.current ?? '',
-      } } : null}><NativeComputerHostPage active={computerVisible} employeeTool={nativeEmployeeTool}
+      } } : null}><NativeComputerHostPage key={JSON.stringify([mountedComputer.accountNamespace, mountedComputer.id])} active={computerVisible} employeeTool={nativeEmployeeTool}
         authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
-        computerRef={mountedComputer} computers={mobileEmployeeComputers}
+        computerRef={mountedComputer} computers={mobileEmployeeComputers} readVerifiedAsset={readVerifiedAsset} restoreRoute={localComputers.restoredCreationRoute}
         onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { void localComputers.prepareSignIn().then(() => setNativeAccountRequested(true)).catch(() => {}); } : undefined}
         sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>

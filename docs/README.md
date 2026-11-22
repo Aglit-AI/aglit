@@ -56,6 +56,7 @@ Keep internal docs (hostnames, device IDs, credential locations) out of the web-
 - [Customer host protected-chat diagnostics](agent-guidance/customer-host-protected-chat-diagnostics.md)
 - [Mobile browser debugging](development/mobile-browser-debugging.md) · [Managed deploy health](operations/managed-deploy-health-diagnostics.md)
 - Remote access / streaming: [remote-access/](remote-access/) (worker architecture, reconnect, stream audio/input)
+- [Direct device connections and team-removal audit](remote-access/direct-device-connections.md) — WebRTC DataChannel design, key revocation gaps
 - Heap snapshots: `scripts/diagnostics/analyze-heap-snapshot.cjs`
 
 ## Cloud and cost

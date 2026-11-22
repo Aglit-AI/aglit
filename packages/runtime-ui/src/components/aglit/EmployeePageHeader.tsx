@@ -9,7 +9,7 @@ import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPre
 import React, { useCallback, useRef } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { GitBranch, ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
+import { FolderOpen, ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
@@ -230,12 +230,26 @@ export function EmployeePageHeader({
           ) : null}
           {isConsoleWeb && account ? (
             <a
-              href={recentChatDeviceId ? `/code?deviceId=${encodeURIComponent(recentChatDeviceId)}` : '/code'}
+              href="/projects"
+              onClick={event => {
+                if (!recentChatDeviceId || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                if (window.location.pathname === '/projects') return;
+                const scope = window.history.state?.aglitRemoteRouteScope;
+                window.history.pushState({
+                  aglitRemoteRouteScope: {
+                    deviceId: recentChatDeviceId,
+                    employeeId: scope?.deviceId === recentChatDeviceId ? scope.employeeId : null,
+                    sessionId: null,
+                  },
+                }, '', '/projects');
+                window.dispatchEvent(new Event('aglit:remote-url-changed'));
+              }}
               className="aglit-remote-header-icon-button inline-flex no-underline"
-              aria-label="Code"
-              title="Code"
+              aria-label="Projects"
+              title="Projects"
             >
-              <GitBranch className="h-4 w-4" aria-hidden="true" />
+              <FolderOpen className="h-4 w-4" aria-hidden="true" />
             </a>
           ) : null}
           <ApprovalOversightLauncher devices={previewDevices.length

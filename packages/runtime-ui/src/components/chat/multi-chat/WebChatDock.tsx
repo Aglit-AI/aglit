@@ -24,6 +24,7 @@ import { INITIAL_CHAT_HISTORY_READ } from '../../../constants/sessionHistoryPagi
 import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
 import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
+import { HorizontalScrollbar } from '../../shared/HorizontalScrollbar';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
   getRetryableLaunchDraft,
@@ -58,7 +59,7 @@ import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevice
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { ChatReconnectBoundary } from './ChatReconnectBoundary';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
-import { IdentitySingleFlight } from './identitySingleFlight';
+import { IdentityBoundedQueue } from './identityBoundedQueue';
 import { selectMiniChatDesktop } from './miniChatNavigation';
 import {
   WEB_CHAT_DOCK_ROW_CLASS_NAME,
@@ -211,7 +212,7 @@ type WebChatDockProps = {
 
 const MiniChat = memo(function MiniChat({
   chat,
-  hydrationReads,
+  hydrationQueue,
   viewportRootRef,
   dockViewport,
   minimized,
@@ -221,7 +222,7 @@ const MiniChat = memo(function MiniChat({
   onRestore,
 }: {
   chat: MiniChatDescriptor;
-  hydrationReads: IdentitySingleFlight;
+  hydrationQueue: IdentityBoundedQueue;
   viewportRootRef: RefObject<HTMLElement | null>;
   dockViewport: ReturnType<typeof createChatDockViewport>;
   minimized: boolean;
@@ -361,8 +362,9 @@ const MiniChat = memo(function MiniChat({
   const lastForegroundRead = useRef(0);
   useLayoutEffect(() => {
     historyAdmission.current = { scope: hydrationScopeKey, readScope: chatReadScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
+    if (needsHistoryNow) hydrationQueue.prioritize(hydrationScopeKey);
     return () => { historyAdmission.current = null; };
-  }, [hydrationScopeKey, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationReads]);
+  }, [hydrationScopeKey, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationQueue]);
   const hasRenderableConversation = deniedHydrationScopeKey !== chatReadScopeKey && (
     hasAuthoritativeConversation ||
     hasWarmHistory ||
@@ -457,7 +459,7 @@ const MiniChat = memo(function MiniChat({
     };
     let handledRead = false;
     pendingHistoryRead.current = chatReadScopeKey;
-    void hydrationReads
+    void hydrationQueue
       .run(hydrationScopeKey, async () => {
         if (!isCurrentScope() || !historyAdmission.current?.allowed) return null;
         if (launchMatchesReadScope()) launchHistoryScopeRef.current = hydrationScopeKey;
@@ -475,9 +477,9 @@ const MiniChat = memo(function MiniChat({
             ...INITIAL_CHAT_HISTORY_READ,
           },
           chat.deviceId,
-          { revalidateAuthorization: true, ...(silentReconnect ? { silentReconnect } : {}) }
+          { revalidateAuthorization: true, timeoutMs: 15_000, ...(silentReconnect ? { silentReconnect } : {}) }
         );
-      })
+      }, { prefetch: historyAdmission.current?.foreground === false })
       .then(result => {
         if (!isCurrentScope() || !result) return;
         handledRead = true;
@@ -582,7 +584,7 @@ const MiniChat = memo(function MiniChat({
     chat.sessionId,
     chat.employeeId,
     chat.deviceId,
-    hydrationReads,
+    hydrationQueue,
   ]);
 
   useEffect(() => {
@@ -882,8 +884,7 @@ export function WebChatDock({
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const chatRevealRequest = useWebChatDockStore(state => state.chatRevealRequest);
   const acknowledgeChatReveal = useWebChatDockStore(state => state.acknowledgeChatReveal);
-  // Every visible dock reads at once over the device channel; one read per chat scope.
-  const [hydrationReads] = useState(() => new IdentitySingleFlight());
+  const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
   const [dockViewport] = useState(() => createChatDockViewport(readDocumentVisibility));
   const isDocumentVisible = useDocumentVisibility();
   const scrollMotion = useRef<{ lastLeft: number | null; pendingLeft: number | null; timer: number | null }>({
@@ -1084,12 +1085,6 @@ export function WebChatDock({
         }, DOCK_SCROLL_SETTLE_MS);
       }}
     >
-      <div
-        ref={wheelStripRef}
-        aria-label="Scroll open chats"
-        title="Scroll to move between chats"
-        className="pointer-events-auto fixed inset-x-0 bottom-0 h-4"
-      />
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
         {positionedChats
           .filter(chat => miniChatIdentityKey(chat) !== excludedChatKey)
@@ -1159,7 +1154,7 @@ export function WebChatDock({
               >
                 <MiniChat
                   chat={chat}
-                  hydrationReads={hydrationReads}
+                  hydrationQueue={hydrationQueue}
                   viewportRootRef={scrollContainerRef}
                   dockViewport={dockViewport}
                   minimized={chat.minimized === true}
@@ -1171,6 +1166,13 @@ export function WebChatDock({
               </ChatReconnectBoundary>
             )
           )}
+      </div>
+      <div ref={wheelStripRef} className="pointer-events-auto fixed inset-x-0 bottom-0 h-4">
+        <HorizontalScrollbar
+          target={scrollContainerRef}
+          label="Scroll open chats"
+          onScrollIntent={() => { hasUserScrollIntentRef.current = true; }}
+        />
       </div>
     </section>
   );

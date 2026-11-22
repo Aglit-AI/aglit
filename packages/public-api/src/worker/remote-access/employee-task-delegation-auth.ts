@@ -5,6 +5,7 @@ import { enrolledTeamForDevice, type EnrolledTeamEnv } from '../enrolled-team';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 import { enrolledComputerIdentity } from '../computer-identity';
 import { currentSharedDeviceTeam } from './team-device-access';
+import { requestTeamPolicy } from '../team-access-state';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
 const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:authorizations|admissions|cancellations|receipts|logs|cli-acceptance|receipt-ready)$/;
@@ -49,7 +50,9 @@ export async function authenticateEmployeeRequest(
   env: EnrolledTeamEnv & { AGLIT_ARTIFACTS?: R2Bucket }
 ): Promise<AuthenticatedEmployeeRequest | Response | null> {
   const url = new URL(request.url);
-  const membership = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/membership$/.exec(url.pathname);
+  // `membership` lists current computers; `removed-members` lists people whose access was
+  // removed, so each team computer revokes their client keys (also after being offline).
+  const membership = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/(membership|removed-members)$/.exec(url.pathname);
   if (membership) {
     const deny = () => Response.json({ error: 'team_membership_denied' }, { status: 403 });
     if (request.method !== 'GET' || url.search || request.headers.has('content-encoding')) return deny();
@@ -60,6 +63,11 @@ export async function authenticateEmployeeRequest(
       const signed = await verifyThirdPartyDeviceRequest({ request, expectedPath: url.pathname,
         bodySha256: createHash('sha256').update('').digest('hex'), trustedPublicKeys: enrolled.keys, env: {} });
       if (!signed.ok || signed.deviceId !== source) return deny();
+      if (membership[2] === 'removed-members') {
+        const result = await requestTeamPolicy<{ removedMembers: Array<{ email: string; revokedAt: string | null }> }>(
+          env, enrolled.team, { action: 'removed_members', email: enrolled.ownerEmail });
+        return Response.json({ removedMembers: result.removedMembers }, { headers: { 'Cache-Control': 'private, no-store' } });
+      }
       return Response.json({ deviceIds: [...enrolled.keys.keys()] }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch { return Response.json({ error: 'team_membership_unavailable' }, { status: 503 }); }
   }

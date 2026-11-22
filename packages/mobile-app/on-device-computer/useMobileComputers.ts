@@ -11,11 +11,11 @@ import { getInitialMobileLaunchURL, mobileBrowserLinkURL, type MobileBrowserLink
 import * as Notifications from 'expo-notifications';
 import { isNativeTaskNotification, resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { parseMobileComputerPageInput, parseMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { DEVICE_LOCAL_COMPUTER_SCOPE, computerStorageBinding, openLocalComputerRegistry, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
 import { bindNativeCodexAccount, invalidateNativeCodexAccount } from './provider';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
+import type { NativeMobileComputersBridge } from './computerDocumentBridge';
 
 /** Only the native composition supplies the account or device-local scope. */
 export function useMobileComputers(accountId: string | null, automatic: boolean, accountReady = false, verifiedAccount?: VerifiedComputerAccount) {
@@ -23,7 +23,8 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
   const [active, setActive] = useState<LocalComputerRef | null>(null);
   const activeComputer = useRef(active); activeComputer.current = active;
   const computerAction = useRef(false);
-  const draftPrevious = useRef<{ scope: object; createdId: string; previous: LocalComputerRef | null } | null>(null);
+  const draftPrevious = useRef<{ scope: object; createdId: string; previous: LocalComputerRef | null; visible: boolean; route?: string } | null>(null);
+  const restoredCreationRoute = useRef<{ scope: object; computerId: string; route: string } | null>(null);
   const [visible, setVisible] = useState(false);
   const visibleRef = useRef(visible); visibleRef.current = visible;
   const editOrigin = useRef<{ scope: object; active: LocalComputerRef | null; visible: boolean } | null>(null);
@@ -197,7 +198,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     }).catch(failure => { if (alive && scope.current === accountScope) setFailure({ scope: accountScope, message: failure.message }); });
     return () => { alive = false; };
   }, [automatic, registry, accountId]);
-  const computers = useMemo<MobileComputersBridge | undefined>(() => {
+  const computers = useMemo<NativeMobileComputersBridge | undefined>(() => {
     if (!registry || !accountId) return undefined;
     const current = () => { if (scope.current !== accountScope) throw new Error('Mobile account changed'); };
     const syncCurrent = () => { current(); if (AppState.currentState !== 'active') throw Error('Return to Aglit to resume file synchronization'); };
@@ -224,15 +225,16 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
         }
       } } : {}),
       ...(accountId === DEVICE_LOCAL_COMPUTER_SCOPE ? { async signIn() { current(); setVisible(false); } } : {}),
-      async create() {
+      async create(originUrl) {
         current();
         if (!LinuxComputer.supportsMultipleComputers) throw new Error('Update the native Linux engine to create an isolated employee');
         if (computerAction.current) throw new Error('Finish the current employee action first');
         computerAction.current = true;
         try {
+          const origin = { previous: activeComputer.current, visible: visibleRef.current, route: originUrl };
           const ref = await registry.create(); current();
           editOrigin.current = null;
-          draftPrevious.current = { scope: accountScope, createdId: ref.id, previous: activeComputer.current };
+          draftPrevious.current = { scope: accountScope, createdId: ref.id, ...origin };
           explicitSelection.current = accountScope; setEditRequest(0); setActive(ref); setVisible(true);
         } finally { computerAction.current = false; }
       },
@@ -316,10 +318,22 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       },
     };
   }, [registry, accountId, active, accountScope, verifiedAccountKey, claimComputer]);
+  useEffect(() => {
+    const restored = restoredCreationRoute.current;
+    if (restored && (restored.scope !== accountScope || restored.computerId !== active?.id)) {
+      restoredCreationRoute.current = null;
+    }
+  }, [accountScope, active?.id]);
+  const restored = restoredCreationRoute.current;
   return { computers, editRequest, prepareSignIn,
+    restoredCreationRoute: restored?.scope === accountScope && restored.computerId === active?.id ? restored.route : undefined,
     cancelCreation: draftPrevious.current?.scope === accountScope && draftPrevious.current.createdId === active?.id ? () => {
-      const previous = draftPrevious.current; if (!previous || previous.scope !== scope.current) return;
-      draftPrevious.current = null; setEditRequest(0); setActive(previous.previous); setVisible(Boolean(previous.previous));
+      const previous = draftPrevious.current;
+      if (!previous || previous.scope !== scope.current || previous.scope !== accountScope ||
+          previous.createdId !== active?.id || previous.createdId !== activeComputer.current?.id) return;
+      restoredCreationRoute.current = previous.visible && previous.previous && previous.route
+        ? { scope: accountScope, computerId: previous.previous.id, route: previous.route } : null;
+      draftPrevious.current = null; setEditRequest(0); setActive(previous.previous); setVisible(previous.visible);
     } : undefined, browserLink: browserLink?.scope === accountScope ? browserLink.request : undefined,
     consumeBrowserLink: (id: number) => setBrowserLink(previous => previous?.request.id === id ? null : previous), active: registry ? active : null, visible: !!registry && visible,
     opening: Boolean(automatic && registry && !active && failure?.scope !== accountScope),

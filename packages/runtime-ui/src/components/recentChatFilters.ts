@@ -1,6 +1,4 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { matchesTaskCycle } from './tasks/taskCycleFilter';
-import { isTaskCycleSelection, type TaskFilterPreference } from '../stores/taskFilterPreference';
 import {
   requesterEmailFromSession,
   normalizeParticipantEmails,
@@ -10,7 +8,7 @@ export type RecentChatScope = {
   deviceId?: string | null;
   employeeId?: string | null;
 };
-export type RecentChatFilters = TaskFilterPreference & {
+export type RecentChatFilters = {
   employee: 'all' | 'selected';
   participants: 'me' | 'anyone';
   status: 'all' | 'active' | 'completed';
@@ -23,15 +21,11 @@ export const DEFAULT_RECENT_CHAT_FILTERS: RecentChatFilters = {
   participants: 'anyone',
   status: 'all',
   tag: 'all',
-  cycleStartDate: 'all',
-  includeCycleless: true,
   after: '',
   before: '',
 };
 export type RecentChatTaskMetadata = {
   tags?: string[];
-  cycleStartDate?: string;
-  workedCycleStartDates?: string[];
 };
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
@@ -83,10 +77,6 @@ export function recentChatTaskMetadata(task: unknown): RecentChatTaskMetadata {
     tags: Array.isArray(value.categories)
       ? value.categories.filter((tag): tag is string => typeof tag === 'string')
       : [],
-    cycleStartDate: string(value.cycleStartDate),
-    workedCycleStartDates: Array.isArray(value.workedCycleStartDates)
-      ? value.workedCycleStartDates.filter((date): date is string => typeof date === 'string')
-      : [],
   };
 }
 
@@ -95,17 +85,10 @@ export function matchesRecentChatFilters(
   active: boolean,
   metadata: RecentChatTaskMetadata | undefined,
   filters: RecentChatFilters,
-  currentCycleStartDate: string,
   visibleActivityMs?: number
 ): boolean {
   if (filters.status !== 'all' && active !== (filters.status === 'active')) return false;
   if (filters.tag !== 'all' && !metadata?.tags?.includes(filters.tag)) return false;
-  // A planning sprint is only meaningful for a task-backed chat. Never infer it from activity.
-  if (
-    filters.cycleStartDate !== 'all' &&
-    (!metadata || !matchesTaskCycle(metadata, filters, currentCycleStartDate))
-  )
-    return false;
   const context = record(summary.sessionContext);
   const activity = new Date(
     visibleActivityMs ??
@@ -139,8 +122,6 @@ export function readRecentChatFilters(scope: string | null): RecentChatFilters {
       participants: value.participants === 'me' ? 'me' : 'anyone',
       status: value.status === 'active' || value.status === 'completed' ? value.status : 'all',
       tag: string(value.tag) || 'all',
-      cycleStartDate: isTaskCycleSelection(value.cycleStartDate) ? value.cycleStartDate : 'all',
-      includeCycleless: typeof value.includeCycleless === 'boolean' ? value.includeCycleless : true,
       after: /^\d{4}-\d{2}-\d{2}$/.test(string(value.after)) ? string(value.after) : '',
       before: /^\d{4}-\d{2}-\d{2}$/.test(string(value.before)) ? string(value.before) : '',
     };

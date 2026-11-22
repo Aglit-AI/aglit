@@ -196,9 +196,19 @@ export function createDirectRemoteStreamTransport(
           heldKeyCapability = { leaseTimeoutMs: 2000, renewIntervalMs: 250 };
         }
         if (!Array.isArray(created.iceServers)) throw new Error('Remote stream returned no ICE configuration');
+        const stunServers = created.iceServers.flatMap(server => {
+          const { urls } = record(server);
+          const stunUrls = (Array.isArray(urls) ? urls : [urls])
+            .filter((url): url is string => typeof url === 'string')
+            .map(url => url.trim())
+            .filter(url => /^stuns?:/i.test(url));
+          return stunUrls.length ? [{ urls: stunUrls }] : [];
+        });
         peer = new RTCPeerConnection({
           bundlePolicy: 'max-bundle',
-          iceServers: created.iceServers as RTCIceServer[],
+          iceServers: stunServers.length || !created.iceServers.length
+            ? stunServers
+            : [{ urls: 'stun:stun.l.google.com:19302' }],
         });
         const currentPeer = peer;
         reliable = peer.createDataChannel('aglit-input-reliable', { ordered: true });

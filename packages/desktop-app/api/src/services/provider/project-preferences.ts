@@ -28,7 +28,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     !isReviewAction && !['select_project','initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
-    args.commit_sha !== undefined && (!isReviewAction || !sha(args.commit_sha)) ||
+    args.commit_sha !== undefined && (!isReviewAction || !sha(args.commit_sha) && !(reviewAction && !byProjectId && args.commit_sha === 'local')) ||
     (publicationAction || feedbackAction ? !sha(args.commit_sha) || !Number.isSafeInteger(args.pull_request) || args.pull_request < 1 : args.pull_request !== undefined) ||
     (feedbackAction ? !sha(args.base_sha) || typeof args.file_path !== 'string' || !args.file_path || args.file_path.length > 4096 || /[\u0000\r\n]/.test(args.file_path) || !Number.isSafeInteger(args.head_line) || args.head_line < 1 :
       args.base_sha !== undefined || args.file_path !== undefined || args.head_line !== undefined) ||
@@ -46,7 +46,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const sync = folderSync(storage);
     const {record} = await sync.account.admission(args.project_id);
     if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
-        record.folder.team_id !== (teamId || undefined)) throw Error('Project is outside the selected employee or team');
+        (record.folder.team_id && record.folder.team_id !== teamId)) throw Error('Project is outside the selected employee or team');
     const selected = await sync.mounts.open(record);
     await assertOwner();
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
@@ -123,7 +123,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       return { action, success: true, projects: [], swarm_review };
     } catch (error) {
       if (!(error instanceof DevSwarmReviewError)) throw Error('Could not load dev swarm changes. Try again.');
-      if (byProjectId || folder.role !== 'follow' || !folder.enabled) throw error;
+      if (args.commit_sha === 'local' || byProjectId || folder.role !== 'follow' || !folder.enabled) throw error;
       const { registry } = await folderSync(storage).account.admission(folder.account_group_id);
       const group = registry.groups.find(value => value.id === folder.account_group_id);
       const source = group?.source;

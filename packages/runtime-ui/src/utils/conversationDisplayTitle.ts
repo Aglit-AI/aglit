@@ -125,14 +125,6 @@ const INTERNAL_TASK_INSTRUCTION_LINE =
 const TASK_LAUNCH_BOILERPLATE_LINE =
   /^(?:you are being invoked(?: via)?|you are continuing an existing chat|answer the request below|respond with the best possible answer|continue the conversation naturally|use this task title, description|please complete this task end to end|this message is the actual user task|do not merely acknowledge readiness|attached context files:|task tags:|use a clear title)/i;
 
-const truncateDisplayText = (value: string, maxLength = 800): string => {
-  const cleaned = value.replace(/\s+/g, ' ').trim();
-  if (!cleaned) {
-    return '';
-  }
-  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 3).trim()}...` : cleaned;
-};
-
 export const resolveDisplayUserRequestText = (message?: string | null): string => {
   const raw = typeof message === 'string' ? message.trim() : '';
   if (!raw) {
@@ -141,26 +133,24 @@ export const resolveDisplayUserRequestText = (message?: string | null): string =
   const userRequestMatch = raw.match(
     /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
   );
-  const requestFromSection = truncateDisplayText(userRequestMatch?.[1] ?? '');
+  const requestFromSection = userRequestMatch?.[1]?.trim() ?? '';
   const taskTitle = extractTaskTitleFromMessage(raw);
   const looksLikeTaskLaunch = /(?:^|\n)(?:Task title:|User Request:)/i.test(raw);
   const leadingSource =
     raw
       .replace(INTERNAL_TASK_INSTRUCTION_LINE, '')
       .split(/\n(?:Task title:|Task tags:|User Request:)/i)[0] ?? '';
-  const leading = truncateDisplayText(
-    leadingSource
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .filter(line => line && !TASK_LAUNCH_BOILERPLATE_LINE.test(line))
-      .join('\n')
-  );
+  const leading = leadingSource
+    .split(/\r?\n/)
+    .filter(line => !TASK_LAUNCH_BOILERPLATE_LINE.test(line.trim()))
+    .join('\n')
+    .trim();
   const request = requestFromSection || leading;
   if (request && /^ui:/i.test(request) && !looksLikeTaskLaunch) {
     return '';
   }
   if (request && taskTitle && !request.toLowerCase().includes(taskTitle.toLowerCase())) {
-    return truncateDisplayText(`${taskTitle}\n\n${request}`, 800);
+    return `${taskTitle}\n\n${request}`;
   }
   if (request) {
     return request;
@@ -176,7 +166,7 @@ export const resolveDisplayUserRequestText = (message?: string | null): string =
   ) {
     return '';
   }
-  return truncateDisplayText(raw);
+  return raw;
 };
 
 export const buildTitleFromMessage = (message?: string | null): string => {

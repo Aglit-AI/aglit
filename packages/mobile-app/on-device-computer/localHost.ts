@@ -19,6 +19,7 @@ import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPe
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64, followNativeProject } from './nativeRuntime';
+import { createNativeChatAttachments } from './nativeChatAttachments';
 import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
 import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { SUPPORTED_REALTIME_VOICES } from '@aglit-ai/types';
@@ -97,6 +98,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   await requireMobileComputerTerms();
   const key = cacheKey(computerRef);
   const providerNamespace = computerRef ? computerStorageBinding(computerRef).providerNamespace ?? computerRef.accountNamespace : undefined;
+  const chatAttachments = computerRef ? createNativeChatAttachments(computerStorageBinding(computerRef).directory) : undefined;
   if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
   const runtime = await getLocalComputer(computerRef);
   runtime.setSsh(employeeTool?.ssh);
@@ -121,7 +123,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         todoTool: { execute: input => store.todo(sessionId, input) },
         clientMessageId, threadId, timing, employeeTool: sessionEmployeeTool(store, sessionId, () => runtime.state().assistant_name, () => employeeTools.get(key)), taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If progress needs a concrete user answer or user-only login action, finish independent work, then call native request_user_input and wait; do not end with only blocked or a prose question. Preserve native tool approvals in their original UI. Keep unfinished work open; machine/resource waits use supported recovery and waiting. Keep recurring tasks active.` : ''),
         publish: normalizeNativeHarnessEvents(publish),
-      }),
+      }, chatAttachments ? async reference => {
+        const image = await chatAttachments.read(sessionId, reference);
+        return `data:${image.mimeType};base64,${image.bodyBase64}`;
+      } : undefined),
     });
   })().catch(error => { sessionStores.delete(key); throw error; });
   sessionStores.set(key, sessions); }
@@ -332,6 +337,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   void runtime.initialProviderReady.then(connected => { if (connected && alive) tasks.wake(); });
   const projectSyncListeners = new Set<() => void>();
   const base = createMobileNativeRuntime({
+    chatAttachments,
     projectsChanged: () => { for (const listener of projectSyncListeners) listener(); },
     voiceGeneration: () => mobileCodexVoiceRpc.generation,
     accountNamespace: computerRef?.accountNamespace, employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => { if (!runtime.state().provider_connected && !await runtime.providerStatus()) return false; return codexVoicePlanEligible(await mobileCodexVoicePlan(providerNamespace)); }, memories: () => runtime.codexMemories(), sharedMemories: input => runtime.sharedCodexMemories(input), updateMemory: input => runtime.updateCodexMemory(input), updateName: (name,gender) => runtime.updateName(name,gender), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), modelSettings: () => runtime.modelSettings(), modelCatalog: (proxy, connectionId) => runtime.modelCatalog(proxy, connectionId), updateModelSelection: (provider, model, proxy) => runtime.updateModelSelection(provider, model, proxy), state: () => runtime.state(), validate: validateNativeInput, report });
@@ -544,6 +550,33 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   };
   schedulePendingProjects(1000);
   const admissionReady = () => alive && !localApproval && localActionControllers.size === 0 && !voiceCall;
+  async function readChatAttachment(input: Parameters<typeof base.request>[0]): Promise<{ status: number; body: unknown; bodyBase64?: string; headers?: Record<string, string> } | null> {
+    if (!chatAttachments || input.operationId !== 'readSessionAsset' || !input.body || typeof input.body !== 'object' ||
+        !('reference' in input.body) || typeof input.body.reference !== 'string' || !input.body.reference.includes('/chat-attachments/')) return null;
+    try {
+      if (input.version !== 1 || Object.keys(input.pathParams).length || Object.keys(input.query).some(key => key !== 'deviceId') ||
+          (input.query.deviceId !== undefined && input.query.deviceId !== store.deviceId)) throw new Error('Invalid attachment request');
+      validateNativeInput({ ...RUNTIME_API_ROUTE_DEFS.readSessionAsset.requestBodySchema!, additionalProperties: false }, input.body);
+      const parsed = parseSessionAssetReference(input.body.reference);
+      const routing = new URLSearchParams(parsed.reference.split('?')[1] ?? '');
+      let invalidRouting = false;
+      routing.forEach((_value, key) => {
+        if (!['employeeId', 'deviceId', 't'].includes(key) || routing.getAll(key).length !== 1) invalidRouting = true;
+      });
+      if (!parsed.reference.startsWith('/session-assets/sessions/') || routing.get('employeeId') !== store.employeeId ||
+          routing.get('deviceId') !== store.deviceId || invalidRouting ||
+          (routing.has('t') && !/^\d{1,16}$/.test(routing.get('t')!)) ||
+          ('employeeId' in input.body && input.body.employeeId !== store.employeeId) ||
+          ('sessionId' in input.body && input.body.sessionId !== parsed.sessionId)) throw new Error('Foreign attachment scope');
+      routing.delete('t');
+      const reference = `${parsed.reference.split('?')[0]}?${routing}`;
+      const found = store.conversation(parsed.sessionId).messages.some(message => message.attachments?.some(item => item.sessionAssetUri === reference));
+      if (!found) return { status: 404, body: { error: 'Chat attachment unavailable' } };
+      const image = await chatAttachments.read(parsed.sessionId, reference);
+      if (!alive) throw new Error('Computer closed');
+      return { status: 200, body: null, bodyBase64: image.bodyBase64, headers: { 'content-type': image.mimeType, 'cache-control': 'private, no-store' } };
+    } catch { return { status: 400, body: { error: 'Invalid or unavailable chat attachment' } }; }
+  }
   const bridge = { ...base, voice: voice.gateway,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
       try { return await base.openStream(input, listener); }
@@ -551,7 +584,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     async request(input: Parameters<typeof base.request>[0]) {
       if (alive && runtime.state().configured && streams.handles(input.operationId)) {
-        const reply = activity.readAsset(input) ?? await streams.request(input);
+        const reply = await readChatAttachment(input) ?? activity.readAsset(input) ?? await streams.request(input);
         if (reply.status === 200) {
           if (['getSessionLiveStreams', 'getLiveStreamState', 'startDesktopLiveStream'].includes(input.operationId)) initialPreview(input.pathParams.sessionId);
           if (input.operationId === 'getSessionLiveStreams' && input.query.includeSnapshots !== 'false') {

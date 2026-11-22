@@ -2268,7 +2268,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       : options.attentionKind === 'speak'
         ? options.taskUpdateInterval === 0
           ? `${agentLabel} has started task (${taskPublicId || taskId})`
-          : `${agentLabel} says${taskPublicId ? ` (${taskPublicId})` : ''}`
+          : `${agentLabel}${taskPublicId ? ` (${taskPublicId})` : ''} says`
         : progressMessage
           ? `${agentLabel} task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
           : taskLabel;
@@ -2370,8 +2370,8 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       );
       return [];
     }
-    const genericTitle = isSpeak
-      ? `${agentLabel} says${taskPublicId ? ` (${taskPublicId})` : ''}`
+    const genericTitle = isSpeak || taskPublicId
+      ? `${agentLabel}${taskPublicId ? ` (${taskPublicId})` : ''} says`
       : `${agentLabel} replied`;
     const genericBody = notificationFallbackBody(
       options?.finalMessage,

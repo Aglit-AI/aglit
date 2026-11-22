@@ -41,7 +41,11 @@ A real Rivet Engine 3.1.1 on original Milly was exercised against isolated task-
 
 On November 21, an isolated real engine on original Milly accepted authenticated HTTPS (200) and denied an unauthenticated request (401). The client verified the issued certificate through its normal CA trust; wrong-host verification and TLS 1.2 negotiation failed. Certificate and key modes were 0600, and temporary certificate outputs were removed after shutdown. This check exercised loopback TLS with the original device's DNS name; it did not publish a tailnet route, qualify cross-device HTTPS access, provision a cloud certificate, or wire the manifest executor. Existing Staging and Serve routes were preserved.
 
+A subsequent isolated run published the TLS listener through a foreground Tailscale Serve TCP route. The original installed launcher needed its normal execution environment on macOS. The route rejected duplicate admission and passed traffic directly from Mike to Milly: verified TLS 1.3 returned 401 without the engine credential and 200 with it. Shutdown restored Milly's original Serve configuration and removed the engine lock and temporary certificate files. This qualifies the private route lifecycle and engine authentication on these hosts; the manifest still needs to own client provisioning, certificate renewal, service supervision, and cutover.
+
 ## Current acceptance gaps
+
+The existing Staging deployer now checks authenticated HTTPS access to the configured OpenOrange namespace from each provisioned client before preparing or installing the release. It repeats the check before each client install. The check does not follow redirects or emit the engine credential. The readiness probe passed from Mike to the isolated engine on Milly and rejected an invalid credential. This check does not replace application readiness or provision a client from the deployment manifest.
 
 The original two-device qualification proved OpenOrange reads/writes, unauthorized rejection and persistence through a client restart over authenticated SSH forwards. It did not qualify this manifest's executor, the final HTTPS engine endpoint, live ingress switching, full Aglit application journeys or the final Staging dataset migration.
 

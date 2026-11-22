@@ -1,59 +1,64 @@
 version: 1
 name: Desktop and CLI
-# The coordinator schedules each release branch independently using schedules.json.
+# Mac and Windows release independently. Each lane builds its Desktop app,
+# deploys Staging and publishes its own Staging CLI (staging-<platform> tag).
+# After Promote it deploys Desktop production and publishes its own production
+# CLI (latest-<platform> tag). Nothing joins the lanes, so one platform never
+# waits for or blocks the other. Installs and self-update follow the
+# platform tags (packages/cli/src/runtime-download.cjs, updates.cjs).
 stages:
   - parallel:
       mac:
-        - id: desktop-cli/build
+        - id: desktop-cli-build
           name: Build
           command: pnpm run build
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: desktop-cli/staging
+        - id: desktop-cli-staging
           name: Staging
           command: pnpm run deploy:staging
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workflows:
-            - id: desktop-cli/publish-staging
+            - id: desktop-cli-publish-staging
               name: Publish CLI
               command: pnpm run deploy:staging
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: desktop-cli/production
+        - id: desktop-cli-production
           name: Production
           command: pnpm run deploy
           manualApproval: true
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workflows:
-            - id: desktop-cli/publish-production
+            - id: desktop-cli-publish-production
               name: Publish CLI
               command: pnpm run deploy:mac
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
       windows:
-        - id: desktop-cli/build
+        - id: desktop-cli-build
           name: Build
           command: pnpm run build
           workingDirectory: packages/desktop-app
           employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
-        - id: desktop-cli/staging
+        - id: desktop-cli-staging
           name: Staging
           command: pnpm run deploy:staging
           workingDirectory: packages/desktop-app
           employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
           workflows:
-            - id: desktop-cli/publish-staging
+            - id: desktop-cli-publish-staging
               name: Publish CLI
               command: pnpm run deploy:staging
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: desktop-cli/production
+        - id: desktop-cli-production
           name: Production
           command: pnpm run deploy
           manualApproval: true
           workingDirectory: packages/desktop-app
           employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
           workflows:
-            - id: desktop-cli/publish-production
+            - id: desktop-cli-publish-production
               name: Publish CLI
               command: pnpm run deploy:windows
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372

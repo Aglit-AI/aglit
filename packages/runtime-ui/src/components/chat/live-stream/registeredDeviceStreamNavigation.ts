@@ -1,6 +1,8 @@
 import { buildEmployeeChatPath, type LiveStream } from '@aglit-ai/types';
 
+import { matchRemoteRoute } from '../../../config/remote-route-paths';
 import { getPublicAppOrigin } from '../../../config/service-endpoints';
+import { navigateWithinApp } from '../../../utils/appNavigation';
 import { openExternalUrl } from '../../../utils/externalLinks';
 
 /** Reveal the chat's existing device stage, or reuse the owning device's viewer. */
@@ -41,8 +43,11 @@ export function openRegisteredDeviceStream(
   const url = new URL(buildEmployeeChatPath(employeeId), getPublicAppOrigin());
   url.searchParams.set('deviceId', deviceId);
   url.searchParams.set('desktopFullscreen', '1');
+  const path = `${url.pathname}${url.search}`;
+  if (matchRemoteRoute(window.location.pathname, window.location.search).matched &&
+      navigateWithinApp(path)) return true;
   if (!openExternalUrl(url.href)) {
-    window.location.assign(`${url.pathname}${url.search}`);
+    window.location.assign(path);
   }
   return true;
 }

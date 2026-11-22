@@ -89,8 +89,6 @@ import {
 } from './recentChatFilters';
 import { resolveSessionAssetSrc, SecureImage } from './shared/SecureMedia';
 import { VirtualList } from './shared/VirtualList';
-import { TaskSprintFilter } from './tasks/TaskSprintFilter';
-import { planningCycleDate } from './tasks/taskTimelineDate';
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -1014,7 +1012,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }>({ scope: '', value: {} });
   const taskFilterScope = JSON.stringify([remoteAccountLabel, employeeScope]);
   const taskFilterMetadata = taskFilterState.scope === taskFilterScope ? taskFilterState.value : {};
-  const currentCycleStartDate = planningCycleDate(new Date());
   const isSharedRemoteWorkspaceContext = isRemoteWorkspaceContext;
   const remoteWorkspaceAuthReady = !isRemoteWorkspaceContext || Boolean(remoteAccountLabel);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
@@ -1751,7 +1748,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             entry.isActive,
             taskFilterMetadata[entry.summary.id],
             filters,
-            currentCycleStartDate,
             getLastMessageActivityMs(
               entry.summary,
               entry.activeEntry,
@@ -1790,7 +1786,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       employeeScope,
       taskFilterMetadata,
       filters,
-      currentCycleStartDate,
     ]
   );
   const stars = useChatStars((isRemoteWorkspaceContext || isMobileNativeRuntimeView()) && remoteWorkspaceAuthReady, summaries, {
@@ -1819,7 +1814,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           isSummaryActive(summary),
           taskFilterMetadata[summary.id],
           filters,
-          currentCycleStartDate,
           getLastMessageActivityMs(summary, undefined, conversations[summary.id])
         )
       )
@@ -1844,7 +1838,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     conversations,
     taskFilterMetadata,
     filters,
-    currentCycleStartDate,
   ]);
   const renderStar = (
     summary: P1ChatConversationSummary,
@@ -1901,12 +1894,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   React.useEffect(() => {
     if (!receiptScopeKey) return;
     let cancelled = false;
-    // Focus and visibility refresh every visible receipt; an attention event refreshes
-    // only the chat it names.
-    const refreshReceipts = async (only?: unknown) => {
-      const chats = only === undefined
-        ? receiptChatsRef.current
-        : receiptChatsRef.current.filter(chat => chatsMatchAttention([chat], only));
+    const refreshReceipts = async () => {
+      const chats = receiptChatsRef.current;
       for (let index = 0; index < chats.length && !cancelled; index += 4) {
         await Promise.allSettled(
           chats.slice(index, index + 4).map(chat => refreshViewedUpdate(chat))
@@ -1917,7 +1906,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const onFocus = () => void refreshReceipts();
     const onAttention = (event: Event) => {
       const data = (event as CustomEvent)?.detail?.data;
-      if (chatsMatchAttention(receiptChatsRef.current, data)) void refreshReceipts(data);
+      if (chatsMatchAttention(receiptChatsRef.current, data)) void refreshReceipts();
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') void refreshReceipts();
@@ -2241,7 +2230,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               isSummaryActive(summary),
               taskFilterMetadata[summary.id],
               filters,
-              currentCycleStartDate,
               getLastMessageActivityMs(summary, undefined, conversations[summary.id])
             )
           );
@@ -2624,15 +2612,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const tagOptions = [
     ...new Set(scopedTaskMetadata.flatMap(metadata => metadata.tags ?? [])),
   ].sort();
-  const cycleOptions = [
-    ...new Set(
-      scopedTaskMetadata.flatMap(metadata =>
-        [metadata.cycleStartDate, ...(metadata.workedCycleStartDates ?? [])].filter(
-          (date): date is string => Boolean(date)
-        )
-      )
-    ),
-  ];
   const hasFilters = JSON.stringify(filters) !== JSON.stringify(DEFAULT_RECENT_CHAT_FILTERS);
   const filterButton = (
     <button
@@ -2732,13 +2711,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               ))}
             </select>
           </label>
-          <TaskSprintFilter
-            subject="chats"
-            filter={filters}
-            currentCycleStartDate={currentCycleStartDate}
-            availableCycleStartDates={cycleOptions}
-            onChange={updateFilters}
-          />
           <label>
             Activity from{' '}
             <input

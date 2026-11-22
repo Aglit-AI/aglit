@@ -4486,7 +4486,9 @@ export const useWebRtcLiveStreamInteractions = ({
         },
         query: {
           employeeId,
+          ...(deviceId ? { deviceId } : {}),
         },
+        transport: deviceId ? 'http' : undefined,
       }
     );
     return response &&
@@ -4494,7 +4496,7 @@ export const useWebRtcLiveStreamInteractions = ({
       typeof (response as { text?: unknown }).text === 'string'
       ? (response as { text: string }).text
       : '';
-  }, [employeeId, sessionId,]);
+  }, [deviceId, employeeId, sessionId]);
 
   const readRemoteClipboardTextAfterCopy = useCallback(
     async (sentinel: string): Promise<string> => {
