@@ -22,7 +22,7 @@ export function ChatHeaderStar({
   inverted?: boolean;
 }) {
   const ref = deviceId && employeeId && sessionId ? { deviceId, employeeId, sessionId } : null;
-  const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { deviceId }, false);
+  const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { deviceId, employeeId, sessionId }, false);
   const [sessionDefault, setSessionDefault] = useState<{ key: string; starred: boolean } | null>(
     null
   );

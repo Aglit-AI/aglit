@@ -1327,8 +1327,8 @@ paths:
   /api/users/me/chat-stars:
     get:
       operationId: get_user_chat_stars
-      summary: Read authenticated user chat-star choices across devices
-      description: Returns only the current user's choices. References never grant chat access. Explicit false choices override default stand-up stars.
+      summary: Export legacy chat-star choices for device migration
+      description: Read-only compatibility for device import. Returns only the authenticated user's choices. Explicit false choices override default stand-up stars.
       responses:
         '200':
           description: Persisted choices
@@ -1342,34 +1342,12 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/PublicApiChatStarChoice'
+                  viewerEmail:
+                    type: string
         '401':
           description: Authentication required
         '503':
           description: Consistent preference storage unavailable; no stale fallback is used
-    put:
-      operationId: put_user_chat_star
-      summary: Set one authenticated user chat-star choice
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PublicApiChatStarChoice'
-      responses:
-        '200':
-          description: Saved choice
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiChatStarChoice'
-        '400':
-          description: Invalid or unknown inputs
-        '401':
-          description: Authentication required
-        '403':
-          description: Workspace or device unavailable to this user
-        '503':
-          description: Consistent preference storage unavailable; the choice was not acknowledged
   /remote-access/api/devices/{deviceId}/chats/{sessionId}/remote-desktop/realtime/sessions:
     post:
       operationId: create_remote_desktop_realtime_session

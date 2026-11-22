@@ -975,6 +975,15 @@ components:
           description:
             One-time local provider login result bound to this OAuth owner and provider; not an
             authorization grant.
+    DeviceChatStarChoice:
+      type: object
+      required: [deviceId, employeeId, sessionId, starred, changedAt]
+      properties:
+        deviceId: { type: string }
+        employeeId: { type: string }
+        sessionId: { type: string }
+        starred: { type: boolean }
+        changedAt: { type: integer }
     ChatViewedUpdateState:
       type: object
       additionalProperties: false
@@ -3149,6 +3158,66 @@ paths:
           description: Authenticated viewer scope required
         '404':
           description: No authorized presentation is available for this event
+  /chats/star-preferences:
+    get:
+      operationId: listDeviceChatStars
+      summary: List the verified viewer's chat star overrides on the owning device
+      tags: [Session]
+      security:
+        - oauth: []
+          twoFactor: []
+          requestSigning: []
+      parameters:
+        - { name: employeeId, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: deviceId, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: after, in: query, schema: { type: string, maxLength: 300 } }
+        - { name: chatId, in: query, schema: { type: string, minLength: 1, maxLength: 256 } }
+      responses:
+        '200':
+          description: Indexed page of the viewer's device-owned choices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [choices]
+                properties:
+                  choices:
+                    type: array
+                    items: { $ref: '#/components/schemas/DeviceChatStarChoice' }
+                  nextCursor: { type: string }
+        '403':
+          description: Chat device scope denied
+    put:
+      operationId: setDeviceChatStar
+      summary: Persist a star or explicit unstar on the owning device
+      tags: [Session]
+      security:
+        - oauth: []
+          twoFactor: []
+          requestSigning: []
+      parameters:
+        - { name: employeeId, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: deviceId, in: query, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [chatId, starred]
+              properties:
+                chatId: { type: string, minLength: 1, maxLength: 256 }
+                starred: { type: boolean }
+                importViewerEmail: { type: string, minLength: 1, maxLength: 320 }
+      responses:
+        '200':
+          description: Persisted device-owned choice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceChatStarChoice' }
+        '403':
+          description: Chat device scope denied
   /chats/{sessionId}/viewed-update:
     get:
       operationId: getChatViewedUpdate

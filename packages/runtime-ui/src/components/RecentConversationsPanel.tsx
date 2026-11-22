@@ -1790,6 +1790,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
   const stars = useChatStars((isRemoteWorkspaceContext || isMobileNativeRuntimeView()) && remoteWorkspaceAuthReady, summaries, {
     deviceId: effectiveRemoteDeviceId,
+    employeeId: selectedEmployeeScope.employeeId,
   });
   const starRefFor = (summary: P1ChatConversationSummary) =>
     resolveChatStarRef(summary, {
@@ -1824,7 +1825,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       if (ref && isChatStarred(summary, ref, stars.choices))
         unique.set(chatStarIdentity(ref), summary);
     }
-    return Array.from(unique.values());
+    const changedAt = new Map(stars.choices.map(choice => [chatStarIdentity(choice), choice.changedAt ?? 0]));
+    const rank = (summary: P1ChatConversationSummary) => {
+      const ref = resolveChatStarRef(summary, { deviceId: effectiveRemoteDeviceId });
+      return ref ? changedAt.get(chatStarIdentity(ref)) ?? 0 : 0;
+    };
+    return Array.from(unique.values()).sort((left, right) => rank(right) - rank(left));
   }, [
     displaySummaries,
     matchesParticipants,

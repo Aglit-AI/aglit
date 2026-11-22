@@ -9,6 +9,7 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
+import { createChatStarPreferencesHandler } from './chat-star-preferences-handler';
 import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
 import { canDecideApprovalOversight, createApprovalOversightHandlers } from './approval-oversight-handler';
 import { resolveLegacyLocalApprovalOwner } from '../services/remote/notification-session-scope';
@@ -1719,7 +1720,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     },
   });
 
+  const chatStarPreferences = createChatStarPreferencesHandler(storageManager);
   baseRouter.registerRoutes([
+    { path: '/star-preferences', method: 'GET', handler: chatStarPreferences },
+    { path: '/star-preferences', method: 'PUT', handler: chatStarPreferences },
     {
       path: '/:sessionId/notification-presentation/:eventId',
       method: 'GET',

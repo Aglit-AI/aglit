@@ -3829,6 +3829,20 @@ export class RuntimeAPI {
     return { chats: filtered.slice(offset, offset + limit) };
   }
 
+  async listDeviceChatStars(scope: { deviceId: string; employeeId: string; after?: string; chatId?: string }) {
+    return this.requestEndpoint(RuntimeApiEndpoint.LIST_DEVICE_CHAT_STARS, {
+      input: scope,
+      transport: 'http',
+    });
+  }
+
+  async setDeviceChatStar(scope: { deviceId: string; employeeId: string; chatId: string; starred: boolean; importViewerEmail?: string }) {
+    return this.requestEndpoint(RuntimeApiEndpoint.SET_DEVICE_CHAT_STAR, {
+      input: scope,
+      transport: 'http',
+    });
+  }
+
   async getChatViewedUpdate(
     scope: RuntimeApiInput<typeof RuntimeApiEndpoint.GET_CHAT_VIEWED_UPDATE>
   ) {

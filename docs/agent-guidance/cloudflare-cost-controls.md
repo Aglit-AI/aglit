@@ -186,8 +186,23 @@ Roll this out with the relay and both endpoint versions together.
 The device outbox retries failed Pipeline push delivery after one minute,
 then doubles the delay up to 15 minutes while the same controller owns the
 outbox. A successful acknowledgment clears the retry. Device inventory
-and chat-star authorization use the authenticated subject and checked team
-catalog directly, without separately loading unused legacy company memberships.
+and legacy chat-star export authorization use the authenticated subject and
+checked team catalog directly, without loading unused legacy company memberships.
+
+## Chat-star cutover
+
+The owning desktop stores remote star preferences in SQLite, keyed by the
+verified viewer email, employee, and chat. The tunnel relays requests only.
+Use the device star routes from an updated client before retiring the cloud
+writer. Coordinate the renderer, desktop runtime and Public API versions:
+older clients cannot save stars once the cloud writer is retired.
+
+Retain the read-only legacy export during migration. The client imports
+choices for reachable authorized devices, including explicit unstars, only
+when the export email matches the verified device viewer. Import never replaces
+a device choice. Verify readback for existing users and handle offline devices
+before removing the export and its Durable Object binding. Removing an API
+route does not authorize deleting deployed preference data.
 
 ## Measure OpenOrange usage
 
