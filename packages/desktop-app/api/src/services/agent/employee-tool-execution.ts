@@ -86,6 +86,12 @@ const TOOL_PERFORMANCE_LOG_MAX_BYTES = 8 * 1024 * 1024;
 let toolPerformanceLogWrite: Promise<void> = Promise.resolve();
 
 
+/** Tool name plus its action and caller, so tool time can be attributed (never argument values). */
+const toolPerformanceLabel = (toolName: string, args: Record<string, any> | undefined): string => {
+  const action = typeof args?.action === 'string' && /^[a-z][a-z0-9_]{0,47}$/.test(args.action) ? `.${args.action}` : '';
+  return `${toolName}${action}${args?.__remoteAccess === true ? ' [remote]' : ''}`;
+};
+
 const appendToolPerformanceLog = (line: string): void => {
   toolPerformanceLogWrite = toolPerformanceLogWrite
     .catch(() => undefined)
@@ -1809,7 +1815,7 @@ export class EmployeeToolExecution {
       toolStartTimeMs = Date.now();
       const preExecMs = toolStartTimeMs - executeStart;
       // Log ALL tool timings to file for debugging (async to not block)
-      const perfLog = `[${new Date().toISOString()}] ${toolName}: preExec=${preExecMs}ms\n`;
+      const perfLog = `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: preExec=${preExecMs}ms\n`;
       appendToolPerformanceLog(perfLog);
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
@@ -2186,7 +2192,7 @@ export class EmployeeToolExecution {
         const execMs = Date.now() - toolStartTimeMs;
         // Log tool execution time to file (async to not block)
         appendToolPerformanceLog(
-          `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
+          `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
         );
         return executionResult;
       }, {
