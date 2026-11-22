@@ -30,6 +30,7 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
 - **Staging is the internal team's primary environment** across all apps; Production is for
   selected external demo teams.
 - **No automated tests, test runners or formatters.** Use targeted compile checks and real product checks.
+- **Support touch, trackpad and mouse in shared WebView UI.** Verify mobile swipes, horizontal trackpad gestures, and a draggable, hover-revealed scrollbar for mouse users on horizontally scrolling surfaces. Keep vertical scrolling inside content working.
 - **Reuse the existing checkout/branch**; no new worktrees unless Allen asks. Never stash others'
   edits, force-push or rebase published history.
 - **Never shut down or delete simulators or emulators** (iOS Simulator, Android emulator), even
