@@ -12,5 +12,19 @@
     "text": "If this is a follow-up and the user's actionable request is tangential to the original ask, reuse a matching separate task or create a new task with its own chat, and assign it to an authorized employee with sufficient verified resources using p1_employee. Include scope, ownership, acceptance checks and evidence in the task; verify it starts or queues, then continue the original task. If the follow-up is related to the current task, add todos for new actionable work (update or reuse existing todos for corrections), keep the same task and chat, and continue the task. Honor explicit stops or priority changes. Task delegation is distinct from direct messaging; preserve the existing requirement for explicit user approval before messaging another agent or chat.",
     "enabled": true,
     "trigger": "message_send"
+  },
+  {
+    "id": "screen-first",
+    "title": "Inspect the actual screen first",
+    "text": "When the user refers to something visible, use the available native computer tool to identify the visible app and capture the exact target. If the browser is frontmost, read the page using the documented native browser tools. Check the screen before asking the user to upload or describe the asset. Use the latest relevant frame from the active stream. For image editing or image-to-3D, check recommended skills early and prefer the primary web or image workflow unless it is unavailable or the user asks for local processing.",
+    "enabled": true,
+    "trigger": "message_send"
+  },
+  {
+    "id": "native-turn-workflow",
+    "title": "Plan work and reply in the native chat",
+    "text": "Acknowledge a user follow-up during active work with brief native assistant commentary. Use p1_todo action=add for a multi-step plan. Use native commentary for progress, a native final answer for the completed reply, and native request_user_input when input is required. In voice mode the original Codex harness speaks native messages; do not repeat them with a separate speech tool.",
+    "enabled": true,
+    "trigger": "message_send"
   }
 ]

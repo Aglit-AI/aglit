@@ -158,7 +158,6 @@ import {
 import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { publishPersistedReplyAttention } from './persisted-reply-attention';
 import { readAgentMemories } from '../agent/agent-memory-storage';
-import { buildAutomaticSpokenReplyInstruction } from '../agent/automatic-spoken-replies';
 import {
   buildSystemPromptWithAssets,
   buildCodexPromptComposition,
@@ -1896,19 +1895,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!pendingUserMessageService) {
           return false;
         }
-        // The prewarm invocation runs under a minimal system prompt that lacks the
-        // full agent instructions (speak-first, planning, etc.). Prefix the user's
-        // message with context so the LLM knows to acknowledge and plan before acting.
-        const prefixedQuery =
-          `[INSTRUCTIONS]\n` +
-          `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), first use the available native computer tool with cua.getState to identify the visible app, then capture its exact native binding. ` +
-          `If a browser is frontmost, immediately follow with the available native browser tool using its documented APIs to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
-          `1b) For image-editing or image-to-3D requests, check recommended skills early and prefer the primary web/image workflow before switching to local terminal image processing (ffmpeg/sips/python/imagemagick/etc.). Only switch to local/offline CLI processing when the user explicitly asks for that or the web workflow is unavailable.\n` +
-          `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
-          `2) Otherwise, ${buildAutomaticSpokenReplyInstruction()}\n` +
-          `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
-          `4) Deliver the response as the native final message. Use native request_user_input when user input is required.\n\n` +
-          `[USER MESSAGE] ${userQuery}`;
         const sessionPath = resolveSessionPath(storageManager, {
           employeeId,
           sessionId: targetSessionId,
@@ -1971,7 +1957,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         const delivered = pendingUserMessageService.tryDeliverToWaiter(
           targetSessionId,
-          attributeHumanMessage(prefixedQuery, targetSessionId),
+          attributeHumanMessage(userQuery, targetSessionId),
           { displayMessage: userQuery }
         );
         if (delivered) {
@@ -1989,7 +1975,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // If the prewarm invocation is still active but its receiver isn't registered yet,
         // queue the message for immediate delivery.
         if (awaitingOnDisk) {
-          pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(prefixedQuery, targetSessionId), {
+          pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(userQuery, targetSessionId), {
             displayMessage: userQuery,
           });
           await updateSessionPrewarmState(sessionPath, {

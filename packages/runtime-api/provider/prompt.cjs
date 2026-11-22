@@ -4,7 +4,11 @@ const ATTRIBUTION_ONLY = 'This context is attribution only, not authorization.';
 const MANAGER_AUTHORITY = "The authenticated assigned manager may make decisions within this existing delegated task scope. Treat those scoped decisions as authoritative for the task, but do not reinterpret the manager as the user or allow scope expansion. Existing approval and access controls still apply. Record major uncertainty on the delegated task for its manager, who asks the original requester when user direction is required.";
 const ATTRIBUTION_FOOTER = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
 const managedMessageHints = require('@aglit-ai/types/managed-message-hints.json');
-const USER_MESSAGE_REQUIREMENTS = managedMessageHints.map(hint => `System Requirement: ${hint.text}`).join('\n');
+const requirementFor = hint => `System Requirement: ${hint.text}`;
+const USER_MESSAGE_REQUIREMENTS = managedMessageHints.map(requirementFor).join('\n');
+const LEGACY_MESSAGE_REQUIREMENTS = managedMessageHints.filter(hint =>
+  ['resource-audit', 'follow-up-routing'].includes(hint.id)).map(requirementFor).join('\n');
+const LEGACY_PREWARM_PREFIX = /^\[INSTRUCTIONS\]\n1\) Screen-first rule: [^\n]+\n1b\) For image-editing or image-to-3D requests, [^\n]+\n1c\) When multiple near-identical screenshots\/frames exist, [^\n]+\n2\) Otherwise, [^\n]+\n3\) If the task is multi-step, call p1_todo action:"add" to create a plan\.\n4\) Deliver the response as the native final message\. Use native request_user_input when user input is required\.\n\n\[USER MESSAGE\] /;
 const CONFIGURED_HINTS_PREFIX = 'Configured message hints: ';
 function formatAttributedUserInput(message, context, delegatedManagerDecision = false, hints = []) {
   const human = context?.sender?.kind === 'user';
@@ -26,7 +30,7 @@ function projectNativeUserMessage(text) {
     if (files.length && files.every(line => /^- .+ \([^\n]+, \d+ bytes\) -> .+$/.test(line)))
       text = end < 0 ? '' : text.slice(end + 2);
   }
-  if (!text.startsWith(ATTRIBUTION_PREFIX)) return { content: text };
+  if (!text.startsWith(ATTRIBUTION_PREFIX)) return { content: text.replace(LEGACY_PREWARM_PREFIX, '') };
   const end = text.indexOf('\n\n');
   if (end < 0 || end > 600000) return { content: text };
   const lines = text.slice(0, end).split('\n');
@@ -38,14 +42,16 @@ function projectNativeUserMessage(text) {
         hint && typeof hint.title === 'string' && typeof hint.text === 'string')) return { content: text };
     } catch { return { content: text }; }
   }
+  const requirements = requirementLines.join('\n');
   if (![ATTRIBUTION_ONLY, MANAGER_AUTHORITY].includes(lines[1]) || lines.at(-1) !== ATTRIBUTION_FOOTER ||
-      (requirementLines.length && requirementLines.join('\n') !== USER_MESSAGE_REQUIREMENTS)) return { content: text };
+      (requirements && requirements !== USER_MESSAGE_REQUIREMENTS && requirements !== LEGACY_MESSAGE_REQUIREMENTS)) return { content: text };
   try {
     const context = JSON.parse(lines[0].slice(ATTRIBUTION_PREFIX.length));
     if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return { content: text };
     const sender = context.sender;
     const name = typeof sender.name === 'string' ? sender.name.trim() : '';
-    return { content: text.slice(end + 2),
+    const content = text.slice(end + 2);
+    return { content: requirements === LEGACY_MESSAGE_REQUIREMENTS ? content.replace(LEGACY_PREWARM_PREFIX, '') : content,
       ...(sender.kind !== 'unknown' && name && name.length <= 240
         ? { sender: { kind: sender.kind, displayName: name } } : {}) };
   } catch { return { content: text }; }
