@@ -43,6 +43,8 @@ type RequestMessage = {
   url: string;
   headers: [string, string][];
   body?: string;
+  /** The request was made with credentials: 'include', so it carries the handshake cookies. */
+  cookies?: boolean;
 };
 type ClientMessage = RequestMessage | { t: 'cancel'; id: number };
 
@@ -77,7 +79,8 @@ const parseMessage = (data: unknown): ClientMessage | null => {
   if (message.t === 'cancel') return { t: 'cancel', id: message.id as number };
   if (message.t !== 'req' || typeof message.method !== 'string' || typeof message.url !== 'string' ||
       !/^[A-Z]{3,7}$/.test(message.method) || !Array.isArray(message.headers) ||
-      (message.body !== undefined && typeof message.body !== 'string')) return null;
+      (message.body !== undefined && typeof message.body !== 'string') ||
+      (message.cookies !== undefined && message.cookies !== true)) return null;
   const headers: [string, string][] = [];
   for (const entry of message.headers) {
     if (!Array.isArray(entry) || entry.length !== 2 ||
@@ -85,7 +88,8 @@ const parseMessage = (data: unknown): ClientMessage | null => {
     headers.push([entry[0], entry[1]]);
   }
   return { t: 'req', id: message.id as number, method: message.method, url: message.url, headers,
-    ...(message.body !== undefined ? { body: message.body as string } : {}) };
+    ...(message.body !== undefined ? { body: message.body as string } : {}),
+    ...(message.cookies === true ? { cookies: true } : {}) };
 };
 
 /**
@@ -139,7 +143,9 @@ export function openDeviceChannel(
             lower.startsWith('x-aglit-worker-')) continue;
         headers.append(name, value);
       }
-      for (const [name, value] of upgradeHeaders) headers.set(name, value);
+      // A request made without cookies (session-header auth) must not gain the socket's cookies.
+      for (const [name, value] of upgradeHeaders)
+        if (name !== 'cookie' || message.cookies) headers.set(name, value);
       const hasBody = message.body !== undefined && message.method !== 'GET' && message.method !== 'HEAD';
       const response = await dispatch(new Request(url, {
         method: message.method,
