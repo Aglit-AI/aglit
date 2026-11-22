@@ -44,6 +44,23 @@ Detect the actual default branch. Reuse the existing checkout and dev-swarm stat
 
 Use Conventional Commits (`fix(scope): ...`, `feat(scope): ...`, `docs(scope): ...`, or `refactor(scope): ...`) with a concrete description of the change. Group each independent concern into its own reviewable commit; keep required imports, generated contracts and dependent files together so each commit can stand on its own when merged into the default branch. Avoid mixed catch-all snapshots, `WIP`/`checkpoint` subjects and repeated formatting-only churn. Put partial validation and remaining work in the body rather than implying an unverified fix passed. Preserve published history and other owners' commits; do not amend, squash, rebase or merge merely to tidy a checkpoint. Follow the separate reconciliation and merge rules below.
 
+For coding work add a todo to checkpoint the owned changes on `dev-swarm` and
+verify the commit in the rolling PR. Include a `Guide: stable-key | Feature or fix`
+line in the commit body, after the subject's blank line. Follow it with a short
+review overview and `* repo/relative/path` entries with two-space-indented
+summaries. Keep lines within the commitlint limits. Reuse the exact key and title
+on follow-up commits in the same chapter; repeat only summaries that changed.
+Write the guide before submitting the PR so Code can read it from git without
+running another model. Keep proof and chat links in the standard PR proof comment.
+
+After the commit appears in the open rolling PR, call `p1_system` from the
+originating chat with `action: record_dev_swarm_publication`, the executing
+`employee_id`, the registered checkout `path`, the PR `pull_request`, and the
+published `commit_sha`. Include `team_id` for a team-scoped project. The device
+verifies the commit trailer against the current chat before recording it. This
+enables line feedback on that project's publishing computer; a PR proof link
+alone does not authorize delivery to a chat.
+
 The integration owner reviews the complete canonical shared working tree, including staged, unstaged and non-ignored untracked work from earlier sessions, and checkpoints it in coherent groups. Preserve active owners' staged content using scoped or isolated indexes. Inspect temporary probes, generated artifacts, credentials and local files before staging; keep them outside source commits. Do not silently omit unfinished source: checkpoint reviewed coherent portions, and retain ownership, exact remaining paths and blockers in the task. Review and push through the rolling PR workflow so pending source is accounted for at the next merge.
 
 Use one shared atomic repository/device-scoped Git mutex for complete short commit/push windows. Preserve other owners' staged work with scoped or isolated-index commits. Separate devices need the same authoritative mutex, not independent locks. Do not hold it across builds, E2E or approval waits.
