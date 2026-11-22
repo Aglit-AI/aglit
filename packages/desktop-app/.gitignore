@@ -25,3 +25,7 @@ resources/assets/kokoro/voices-v1.0.bin
 /echo
 /sleep
 /tail
+
+# Mac packaging rebuilds the SMB helper for each target architecture.
+/.build/project-smb/arm64/project-smb
+/.build/project-smb/x64/project-smb
