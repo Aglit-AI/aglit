@@ -341,7 +341,8 @@ export const GuideView: React.FC<GuideViewProps> = ({
             onActivate={onFocusFile}
             onRequestReveal={handleRequestReveal}
             fitFileHeights={fit}
-            tabLead={unplacedAction ? <>{actionsOnTab && firstCardIndex === guide.sections.length ? actions : null}{unplacedAction}</> : actionsOnTab && firstCardIndex === guide.sections.length ? actions : undefined}
+            tabLead={actionsOnTab && firstCardIndex === guide.sections.length ? actions : undefined}
+            narrativeAction={unplacedAction}
           />
         )}
       </div>

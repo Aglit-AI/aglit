@@ -118,7 +118,7 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   onActivate,
   fitContent = false,
 }) => {
-  const { DiffRenderer, getDiffRendererProps, renderFileActions, diffStyle, opensWholeFiles, collapseAll, flushFiles } = useGuideHost();
+  const { DiffRenderer, getDiffRendererProps, renderFileActions, diffStyle, opensWholeFiles, collapseAll, flushFiles, renderProse } = useGuideHost();
   // A flush host's box (host `flushFiles`) has no border or padding: it holds the renderer's height and nothing more.
   const flush = fitContent && !!flushFiles;
   const boxChrome = flush ? 0 : FIT_BOX_CHROME;
@@ -288,14 +288,14 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
     >
       {actions ? (
         <div className="mb-1.5 flex items-start gap-2 px-1">
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{summary ? renderInlineMarkdown(summary) : null}</p>
+          <div className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{summary ? (renderProse ? renderProse(summary) : renderInlineMarkdown(summary)) : null}</div>
           <div className="flex flex-shrink-0 items-center gap-1">{actions}</div>
         </div>
       ) : (
         summary && (
-          <p className="mb-1.5 px-1 text-xs leading-relaxed text-muted-foreground">
-            {renderInlineMarkdown(summary)}
-          </p>
+          <div className="mb-1.5 px-1 text-xs leading-relaxed text-muted-foreground">
+            {renderProse ? renderProse(summary) : renderInlineMarkdown(summary)}
+          </div>
         )
       )}
 

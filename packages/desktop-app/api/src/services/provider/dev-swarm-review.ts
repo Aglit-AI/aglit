@@ -24,6 +24,28 @@ type FeedbackReviewPin = { pullRequest: number; base: string; head: string };
 
 export class DevSwarmReviewError extends Error {}
 
+async function readReviewBranches(projectPath: string) {
+  const git = async (...args: string[]) => (await run('git', ['-C', projectPath, ...args], reviewGitOptions)).stdout;
+  const tree = await git('ls-tree', '--full-tree', 'HEAD', '--', '.aglit/dev-swarm.json');
+  if (!tree.trim()) return { integrationBranch: 'dev-swarm', baseBranch: undefined };
+  try {
+    const entry = /^100(?:644|755) blob ([a-f0-9]+)\t\.aglit\/dev-swarm\.json\r?\n$/.exec(tree);
+    if (!entry) throw Error();
+    const config = JSON.parse(await git('cat-file', 'blob', entry[1]));
+    if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error();
+    const { integrationBranch = 'dev-swarm', baseBranch } = config;
+    if (integrationBranch === baseBranch) throw Error();
+    for (const branch of [integrationBranch, baseBranch]) {
+      if (branch === undefined) continue;
+      if (typeof branch !== 'string' || !branch || branch.startsWith('-') || branch.length > 255) throw Error();
+      await git('check-ref-format', `refs/heads/${branch}`);
+    }
+    return { integrationBranch: integrationBranch as string, baseBranch: baseBranch as string | undefined };
+  } catch {
+    throw new DevSwarmReviewError('Invalid committed .aglit/dev-swarm.json. Set distinct Git branch names in integrationBranch and baseBranch.');
+  }
+}
+
 export function parseReviewOriginClaim(trailers: string) {
   const claims = trailers.split('\n').filter(row => /^(?:Codex-Thread-Id|Chat-Session-Id)\s*:/i.test(row));
   if (claims.length !== 1) return;
@@ -84,6 +106,15 @@ async function github<T>(endpoint: string): Promise<T> {
     ...options, cwd: homedir(), env: { ...process.env, GH_PROMPT_DISABLED: '1' },
   });
   return JSON.parse(stdout) as T;
+}
+
+async function readGitHubBranch(root: string, branch: string) {
+  const result = await github<{ name: string; commit: { sha: string } }>(`${root}/branches/${encodeURIComponent(branch)}`)
+    .catch(error => {
+      if (typeof error?.stderr === 'string' && /HTTP 404\b/.test(error.stderr)) return;
+      throw error;
+    });
+  return result?.name === branch ? result.commit : undefined;
 }
 
 function createPatchLimiter() {
@@ -400,14 +431,16 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
     }
     throw error;
   });
-  const master = await github<{ commit: { sha: string } }>(`${root}/branches/master`).catch(error => {
-    if (repo.default_branch !== 'master' && typeof error?.stderr === 'string' && /HTTP 404\b/.test(error.stderr)) return;
-    throw error;
-  });
-  const baseBranch = master ? 'master' : repo.default_branch;
-  const base = master?.commit.sha ?? (await github<{ commit: { sha: string } }>(`${root}/branches/${encodeURIComponent(baseBranch)}`)).commit.sha;
-  const pulls = await github<Pull[]>(`${root}/pulls?state=open&head=${encodeURIComponent(repository.split('/')[0] + ':dev-swarm')}&base=${encodeURIComponent(baseBranch)}`);
-  if (!pulls.length) return readBranchReview(projectPath, root, repository, baseBranch, base, commitSha);
+  const branches = await readReviewBranches(projectPath);
+  const master = branches.baseBranch ? undefined : await readGitHubBranch(root, 'master');
+  const baseBranch = branches.baseBranch ?? (master ? 'master' : repo.default_branch);
+  if (baseBranch === branches.integrationBranch) {
+    throw new DevSwarmReviewError('The base and integration branches must be different. Check .aglit/dev-swarm.json.');
+  }
+  const base = master?.sha ?? (await readGitHubBranch(root, baseBranch))?.sha;
+  if (!base) throw new DevSwarmReviewError(`Could not find the base branch ${baseBranch} on GitHub. Check .aglit/dev-swarm.json.`);
+  const pulls = await github<Pull[]>(`${root}/pulls?state=open&head=${encodeURIComponent(`${repository.split('/')[0]}:${branches.integrationBranch}`)}&base=${encodeURIComponent(baseBranch)}`);
+  if (!pulls.length) return readBranchReview(projectPath, root, repository, baseBranch, branches.integrationBranch, base, commitSha);
   if (pulls.length !== 1) throw Error('More than one open dev swarm pull request.');
   const pr = pulls[0];
   const prPath = `${root}/pulls/${pr.number}`;
@@ -431,35 +464,32 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
     number: pr.number,
     repository: repository.toLowerCase(),
     url: partial ? `https://github.com/${repository}/compare/${base}..${selectedHead}` : url,
-    base, base_branch: baseBranch, head: selectedHead,
+    base, base_branch: baseBranch, integration_branch: branches.integrationBranch, head: selectedHead,
     guide,
     ...formatReview(commits, files, evidence),
     files_limited: range.files_limited || ('usedPullFiles' in range && (latest.changed_files ?? files.length) > files.length),
   };
 }
 
-async function readBranchReview(projectPath: string, root: string, repository: string, baseBranch: string, base: string, commitSha?: string) {
-  const head = await github<{ commit: { sha: string } }>(`${root}/branches/dev-swarm`).catch(error => {
-    if (typeof error?.stderr === 'string' && error.stderr.includes('(HTTP 404)')) return;
-    throw error;
-  });
+async function readBranchReview(projectPath: string, root: string, repository: string, baseBranch: string, integrationBranch: string, base: string, commitSha?: string) {
+  const head = await readGitHubBranch(root, integrationBranch);
   if (!head) return {
     url: `https://github.com/${repository}/compare/${base}..${base}`,
     repository: repository.toLowerCase(),
-    base, base_branch: baseBranch, head: base,
+    base, base_branch: baseBranch, integration_branch: integrationBranch, head: base,
     guide: [], commits: [], files: [], files_limited: false,
   };
-  const comparison = await readSwarmComparison(root, base, head.commit.sha);
+  const comparison = await readSwarmComparison(root, base, head.sha);
   const commits = comparison.commits;
   if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the dev swarm comparison.');
-  const selectedHead = commitSha ?? head.commit.sha;
+  const selectedHead = commitSha ?? head.sha;
   const { files, files_limited } = await readRangeFiles(projectPath, root, base, selectedHead,
-    selectedHead === head.commit.sha ? comparison : undefined);
+    selectedHead === head.sha ? comparison : undefined);
   const guide = await readGuide(projectPath, root, base, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
   return {
     url: `https://github.com/${repository}/compare/${base}..${selectedHead}`,
     repository: repository.toLowerCase(),
-    base, base_branch: baseBranch, head: selectedHead,
+    base, base_branch: baseBranch, integration_branch: integrationBranch, head: selectedHead,
     guide,
     ...formatReview(commits, files),
     files_limited,

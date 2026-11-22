@@ -9,7 +9,7 @@ $defs:
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
-      commit_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Optional end commit for the cumulative dev swarm review. Omit to review through the latest commit.'}
+      commit_sha: {type: string, pattern: '^(?:[a-f0-9]{40}|local)$', description: 'Optional end commit for the cumulative dev swarm review. Use local only to review the selected checkout’s working tree. Omit to review through the latest published commit.'}
       pull_request: {type: integer, minimum: 1, description: 'Number of the open rolling PR.'}
       base_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Pinned review base.'}
       file_path: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative file in the pinned review.'}
@@ -101,6 +101,8 @@ $defs:
           number: {type: integer}
           url: {type: string}
           base: {type: string}
+          base_branch: {type: string}
+          integration_branch: {type: string}
           head: {type: string}
           guide:
             type: array

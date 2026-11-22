@@ -266,6 +266,7 @@ interface GuideSectionCardProps {
   fitFileHeights?: boolean;
   /** Drawn on the tab's row, left of the tab, when this card has one (GuideView `bare`: the header's actions). */
   tabLead?: React.ReactNode;
+  narrativeAction?: React.ReactNode;
 }
 
 /**
@@ -289,6 +290,7 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   renderLink,
   fitFileHeights = false,
   tabLead,
+  narrativeAction,
 }) => {
   const [collapsedOverride, setCollapsedOverride] = useState<boolean | null>(null);
   const host = useGuideHost();
@@ -427,8 +429,10 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
             )}
 
             {section.overview && (
-              <div className="mt-3.5 space-y-2.5 md:flex-none">{renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
+              <div className="mt-3.5 space-y-2.5 md:flex-none">{host.renderProse ? host.renderProse(section.overview) : renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
             )}
+
+            {narrativeAction && <div className="mt-3 md:flex-none">{narrativeAction}</div>}
 
             {section.diffs.length > 0 && (
               <div className="mt-5 space-y-1.5 md:min-h-[84px] md:overflow-y-auto md:overflow-x-hidden">

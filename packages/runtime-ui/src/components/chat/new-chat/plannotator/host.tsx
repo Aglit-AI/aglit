@@ -162,6 +162,7 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    * the card exactly as it is.
    */
   renderFileActions?: (file: DiffFile) => React.ReactNode | null;
+  renderProse?: (markdown: string) => React.ReactNode;
   /**
    * Content a host adds at the foot of a section card's prose column, under
    * its file chips (the VS Code extension: ask the agent about this chapter,
