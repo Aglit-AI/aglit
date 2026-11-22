@@ -883,7 +883,9 @@ export function WebChatDock({
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const chatRevealRequest = useWebChatDockStore(state => state.chatRevealRequest);
   const acknowledgeChatReveal = useWebChatDockStore(state => state.acknowledgeChatReveal);
-  const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
+  // Each dock read is small (five messages); four lanes let a typical dock load at once
+  // instead of two at a time. One lane stays limited to speculative reads.
+  const [hydrationQueue] = useState(() => new IdentityBoundedQueue(4));
   const [dockViewport] = useState(() => createChatDockViewport(readDocumentVisibility));
   const isDocumentVisible = useDocumentVisibility();
   const scrollMotion = useRef<{ lastLeft: number | null; pendingLeft: number | null; timer: number | null }>({
