@@ -62,7 +62,7 @@ export function useAssignedStreamDevices(scope: {
   const identity = useTaskQueryIdentity(deviceId);
   const scopeKey = JSON.stringify([identity.key, sessionId, employeeId, deviceId]);
   const refreshInventory = useRef<(() => void) | null>(null);
-  useDeviceChanges('stream-devices', () => refreshInventory.current?.(), { enabled, deviceId, fallbackIntervalMs: 60_000 });
+  useDeviceChanges('stream-devices', () => refreshInventory.current?.(), { enabled, deviceId });
   const [inventory, setInventory] = useState<{
     scopeKey: string;
     devices: RegisteredDeviceDescriptor[];
