@@ -2018,6 +2018,34 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     };
   }, []);
 
+  // A lazy image is fetched and decrypted from the device only when it nears the screen.
+  // Long chat lists rendered every image at once, queueing ~200 device reads per load.
+  const [nearViewport, setNearViewport] = useState(
+    () => loading !== 'lazy' || typeof IntersectionObserver === 'undefined'
+  );
+  const placeholderRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (nearViewport) return;
+    // The placeholder is display: contents, so observe the first ancestor with a box.
+    let target: Element | null = placeholderRef.current?.parentElement ?? null;
+    while (target && getComputedStyle(target).display === 'contents') target = target.parentElement;
+    if (!target) {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          observer.disconnect();
+          setNearViewport(true);
+        }
+      },
+      { rootMargin: '800px 0px' }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [nearViewport]);
+
   useEffect(() => {
     let retryTimeout: number | null = null;
     setLoadError(false);
@@ -2076,6 +2104,17 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         };
       }
       void publishImage(resolvedSrc);
+      return () => {
+        if (retryTimeout !== null) {
+          window.clearTimeout(retryTimeout);
+        }
+      };
+    }
+
+    // Off-screen lazy images wait for the observer above. Background tabs and live device
+    // frames are not gated: they must still load without the page being scrolled or shown.
+    if (!nearViewport && isDocumentVisible && !lastGoodSrcRef.current &&
+        !isDeviceLatestFrameRequest(resolvedSrc)) {
       return () => {
         if (retryTimeout !== null) {
           window.clearTimeout(retryTimeout);
@@ -2221,6 +2260,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     workspaceMediaAuthReady,
     isDocumentVisible,
     retentionScope,
+    nearViewport,
   ]);
 
   // Show last good src while loading to prevent flash
@@ -2297,7 +2337,11 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   }
 
   if (!displaySrc) {
-    return <span className="contents" data-secure-image-loading>{fallback ?? null}</span>;
+    return (
+      <span ref={placeholderRef} className="contents" data-secure-image-loading>
+        {fallback ?? null}
+      </span>
+    );
   }
 
   return (
