@@ -7,11 +7,10 @@ type Props = {
   request: NativeUserInputRequest;
   onAnswer: (answers: NativeUserInputAnswers) => Promise<void>;
   answerInPlace?: boolean;
-  allowCustomAnswers?: boolean;
 };
 
 /** One compact presentation for every native request. */
-export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, allowCustomAnswers = false }: Props) {
+export function NativeUserInputCard({ request, onAnswer, answerInPlace = false }: Props) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
@@ -62,7 +61,7 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, 
               ))}
             </div>
           ) : null}
-          {question.isSecret || (!chatReply && (allowCustomAnswers || !question.options?.length || question.isOther)) ? (
+          {question.isSecret || (!chatReply && (!question.options?.length || question.isOther)) ? (
             <label className="block text-xs">
               {question.isSecret ? 'Private answer' : 'Your answer'}
               <input type={question.isSecret ? 'password' : 'text'} autoComplete="off" disabled={sending}
