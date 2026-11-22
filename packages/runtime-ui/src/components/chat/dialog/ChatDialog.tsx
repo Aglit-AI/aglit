@@ -6918,7 +6918,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
-        followUpSuggestionsRef={canShowStoredSuggestions ? setSuggestionContainer : undefined}
+        followUpSuggestionsRef={!nativeHistoryReadOnly && (canReplyToNativeInput || canShowStoredSuggestions)
+          ? setSuggestionContainer : undefined}
+        followUpHelperText={!nativeHistoryReadOnly && canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
+          ? nativeReplyQuestion?.question : undefined}
         taskTriggerBanner={
           linkedTaskId ? (
             <TaskTriggerSettingsCard
@@ -7328,16 +7331,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showUnsafeWarning={false}
           followUpMessage={message}
           awaitingSuggestedReply={canReplyToNativeInput}
-          suggestedFollowUpsContainer={canReplyToNativeInput ? undefined : suggestionContainer}
+          suggestedFollowUpsContainer={suggestionContainer}
           suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
-            ? nativeReplyQuestion?.options?.map(option => option.label)
+            ? (suggestionContainer ? nativeReplyQuestion?.options?.map(option => option.label) : undefined)
             : canShowStoredSuggestions
             ? (storedSuggestions?.length ? storedSuggestions :
               displayedSuggestions?.sessionId === suggestionSessionId ? displayedSuggestions.phrases : undefined)
             : undefined}
           onSuggestedFollowUpsDisplayed={canShowStoredSuggestions ? acknowledgeDisplayedSuggestions : undefined}
-          followUpHelperText={canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
-            ? nativeReplyQuestion?.question : undefined}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
           onAbort={!nativeHistoryReadOnly && stopAvailable && !(canReplyToNativeInput && message.trim()) ? abortStreaming : undefined}

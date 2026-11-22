@@ -1745,6 +1745,7 @@ interface TextChatTimelineProps {
   /** Task schedule notice beside the pending approval notice at the end of chat. */
   taskTriggerBanner?: React.ReactNode;
   followUpSuggestionsRef?: React.Ref<HTMLDivElement>;
+  followUpHelperText?: string;
   analyticsContext?: {
     chatSurface?: string;
     chatMode?: 'text' | 'voice';
@@ -2331,6 +2332,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   compactSizing = false,
   taskTriggerBanner,
   followUpSuggestionsRef,
+  followUpHelperText,
   analyticsContext,
 }: TextChatTimelineProps) {
   const { t } = useTypedTranslation();
@@ -4326,7 +4328,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   const followUpSuggestionsSlot = followUpSuggestionsRef ? (
-    <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 bg-white empty:hidden dark:bg-transparent ${timelineMessagePaddingClass}`} />
+    <>
+      {followUpHelperText ? <p className={`mt-2 text-xs text-slate-400 ${timelineMessagePaddingClass}`}>{followUpHelperText}</p> : null}
+      <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 bg-white empty:hidden dark:bg-transparent ${timelineMessagePaddingClass}`} />
+    </>
   ) : null;
 
   if (displayItems.length === 0) {

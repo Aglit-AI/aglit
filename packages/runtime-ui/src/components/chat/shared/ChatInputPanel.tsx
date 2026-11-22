@@ -93,7 +93,6 @@ export interface ChatInputPanelProps {
   onSendClick: (messageOverride?: string) => void;
   followUpDisabled: boolean;
   showEnqueueButtonOverride?: boolean;
-  followUpHelperText?: string;
   layout?: 'default' | 'inline';
   voiceInputMode?: 'dictation' | 'voice';
   voiceAvailable?: boolean;
@@ -126,7 +125,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   onSendClick,
   followUpDisabled,
   showEnqueueButtonOverride,
-  followUpHelperText,
   layout,
   voiceModeActiveOverride,
   voiceAvailable = false,
@@ -874,7 +872,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             )}
           </div>
         </div>
-        {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
       {/* Todo List Dialog */}
       {todo && (queueDialogOpen || queueDialogMounted) && (
