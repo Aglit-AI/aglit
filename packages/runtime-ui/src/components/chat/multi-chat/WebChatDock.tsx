@@ -247,12 +247,12 @@ const MiniChat = memo(function MiniChat({
     () => isRuntimeInRange && dockViewport.isScrolling(),
     () => false
   );
-  const [runtimeOpenedInViewport, setRuntimeOpenedInViewport] = useState(false);
-  const isViewportRuntimeActive = isRuntimeInRange && (!isDockScrolling || runtimeOpenedInViewport);
+  const [hasApproachedViewport, setHasApproachedViewport] = useState(false);
+  const isViewportRuntimeActive = isRuntimeInRange && (!isDockScrolling || hasApproachedViewport);
   useLayoutEffect(() => {
-    if (minimized) setRuntimeOpenedInViewport(false);
-    else if (isRuntimeInRange && isDocumentVisible && !isDockScrolling) setRuntimeOpenedInViewport(true);
-  }, [isRuntimeInRange, isDocumentVisible, isDockScrolling, minimized]);
+    if (minimized) setHasApproachedViewport(false);
+    else if (isDocumentVisible && (isRuntimeInRange || shouldPrefetch)) setHasApproachedViewport(true);
+  }, [minimized, isDocumentVisible, isRuntimeInRange, shouldPrefetch]);
   const rosterEmployeeName = useRemoteBootstrapStore(state => state.remoteHeaderDevices.find(device =>
     device.deviceId === chat.deviceId && device.employeeId === chat.employeeId
   )?.deviceName?.trim() || null);
@@ -711,13 +711,13 @@ const MiniChat = memo(function MiniChat({
     };
   }, [chat.examplePhrases, chat.participants, renderedChat.employeeId, storedAgent, storedAgentName]);
 
-  const shouldActivateRuntimeSurface =
-    !minimized && (hasActiveVoice || hasPendingLaunch ||
-      (isDocumentVisible && isViewportRuntimeActive));
-  // Keep visited dialogs and their local state while Activity suspends offscreen effects.
-  const shouldMountRuntimeSurface = shouldActivateRuntimeSurface ||
-    (!minimized && runtimeOpenedInViewport);
-  const desktopPreviewParticipants = !isViewportRuntimeActive && !hasActiveVoice && !hasPendingApproval && !hasPendingLaunch
+  // Horizontal movement should only clip an open transcript. Changing Activity
+  // mode tears down its effects and hides its DOM until React commits again.
+  const shouldActivateRuntimeSurface = isDocumentVisible || hasActiveVoice || hasPendingLaunch;
+  const shouldMountRuntimeSurface = !minimized && (
+    hasApproachedViewport || isRuntimeInRange || shouldPrefetch || hasActiveVoice || hasPendingLaunch
+  );
+  const desktopPreviewParticipants = !shouldMountRuntimeSurface
     ? []
     : participantInventory.participants.length > 0
       ? participantInventory.participants
@@ -855,7 +855,7 @@ const MiniChat = memo(function MiniChat({
             </div>
           </Activity>
         ) : null}
-        {!minimized && isRuntimeInRange && !hasRenderableConversation ? (
+        {shouldMountRuntimeSurface && !hasRenderableConversation ? (
           <div
             className={`flex min-h-0 flex-1 flex-col overflow-hidden text-sm text-neutral-600 ${
               hydrationError === chatReadScopeKey
