@@ -41,12 +41,19 @@ function getPathCache(): PathManagerCache {
   return (globalThis as any)[PATH_CACHE_KEY];
 }
 
+// Path -> file identity of a binary that answered --version. Re-running the binary on every
+// lookup blocked the main thread with a subprocess for each native command.
+const usableNodeBinaries = new Map<string, string>();
+
 function isUsableNodeBinary(candidatePath: string): boolean {
   try {
     const stats = fs.statSync(candidatePath);
     if (!stats.isFile()) {
       return false;
     }
+    // A replaced or retargeted binary has a different identity and is verified again.
+    const identity = `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
+    if (usableNodeBinaries.get(candidatePath) === identity) return true;
 
     const { status, signal } = spawnSync(candidatePath, ['--version'], {
       encoding: 'utf8',
@@ -54,7 +61,10 @@ function isUsableNodeBinary(candidatePath: string): boolean {
       stdio: 'ignore',
     });
 
-    return status === 0 && !signal;
+    const usable = status === 0 && !signal;
+    if (usable) usableNodeBinaries.set(candidatePath, identity);
+    else usableNodeBinaries.delete(candidatePath);
+    return usable;
   } catch {
     return false;
   }
