@@ -1395,7 +1395,11 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       setTimeout(function () { reportDesktopStreamState(true); }, 0);
       setTimeout(function () { reportDesktopStreamState(true); }, 500);
       setTimeout(function () { reportDesktopStreamState(true); }, 1500);
-      window.setInterval(function () { reportDesktopStreamState(true); }, 2500);
+      // Each tick crosses the native bridge; a backgrounded app has no stream to lay out.
+      window.setInterval(function () {
+        if (window.__AGLIT_MOBILE_APP_STATE__ === 'background') return;
+        reportDesktopStreamState(true);
+      }, 2500);
     }
   }
 

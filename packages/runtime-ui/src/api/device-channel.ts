@@ -4,6 +4,7 @@
  * message through the same authenticated pipeline as HTTP, so headers, request signing and
  * end-to-end payload encryption are unchanged. See docs/remote-access/device-data-channel.md.
  */
+import { subscribeMobileAppBackground } from '../utils/mobileAppLifecycle';
 
 const CHANNEL_PATH = '/remote-access/api/channel';
 const CHANNEL_PROTOCOL = 'aglit-channel-v1';
@@ -122,6 +123,13 @@ const release = (channel: Channel) => {
   channel.reserved -= 1;
   closeIfDrained(channel);
 };
+
+// A backgrounded mobile app is suspended within seconds. Retire every socket, the idle
+// pool head included, so each closes cleanly once its requests settle (paused streams
+// abort theirs) instead of lingering half-open; the next foreground request opens anew.
+subscribeMobileAppBackground(backgrounded => {
+  if (backgrounded) for (const pool of [...pools.values()]) for (const channel of [...pool]) retire(channel);
+});
 
 /** Pick a socket with room for one more request (reserving it), opening one if needed. */
 const acquireChannel = (origin: string, csrf: string): Channel => {

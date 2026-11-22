@@ -1,6 +1,7 @@
 import { deviceFetch } from '../../api/device-channel';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
+import { isMobileAppBackgrounded, subscribeMobileAppBackground } from '../../utils/mobileAppLifecycle';
 import {
   runtimeAPI,
   getRuntimeAPI,
@@ -271,6 +272,12 @@ class SessionEventsManager {
       let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
       const onVisibilityChange = () => {
         clearTimeout(hiddenTimer);
+        // The OS suspends a backgrounded mobile app within seconds, so the grace
+        // timer below would never fire there. Release its streams right away.
+        if (isMobileAppBackgrounded()) {
+          this.pauseHiddenBrowserStreams();
+          return;
+        }
         if (document.visibilityState === 'hidden') {
           hiddenTimer = setTimeout(() => this.pauseHiddenBrowserStreams(), HIDDEN_BROWSER_STREAM_GRACE_MS);
           return;
@@ -283,13 +290,14 @@ class SessionEventsManager {
         this.pausedBrowserStreams.clear();
       };
       document.addEventListener('visibilitychange', onVisibilityChange);
+      subscribeMobileAppBackground(onVisibilityChange);
       onVisibilityChange();
     }
   }
 
   private pauseHiddenBrowserStreams(): void {
     // Native clients have their own lifecycle and can have a different visibility state.
-    if (document.visibilityState !== 'hidden' || mobileNativeRuntimeBridge()
+    if ((document.visibilityState !== 'hidden' && !isMobileAppBackgrounded()) || mobileNativeRuntimeBridge()
       || !isRemoteSessionEventsContext()) return;
     this.browserStreamsPaused = true;
     for (const sessionId of this.subscriptions.keys()) {
