@@ -709,7 +709,12 @@ export class LiveStreamControllerService implements LiveStreamController {
           Array.isArray(finalEvent.frames) &&
           finalEvent.frames.some(f => f.type === 'terminal' && f.path);
         if (!hasTerminalFrames) {
-          await this.persistTerminalBacklogContinuously(employeeId, sessionId, finalEvent.streamId);
+          await this.scheduleTerminalBacklogPersist(
+            employeeId,
+            sessionId,
+            finalEvent.streamId,
+            finalEvent.status === 'ended' || finalEvent.status === 'error'
+          );
         }
         this.ensureSessionStateManifest(employeeId, sessionId);
       }
@@ -1031,6 +1036,37 @@ export class LiveStreamControllerService implements LiveStreamController {
    * Writes the terminal backlog to .ansi file.
    * Uses session-level lock to prevent race conditions on state.json writes.
    */
+  // Terminal output arrives in many small events. Each persist rewrites the backlog file and the
+  // session state (re-encrypting it for every subscriber), so coalesce a stream's persists to
+  // one per interval. The persist reads the latest backlog when it runs, so nothing is lost;
+  // live viewers get output from the event stream, not from this snapshot.
+  private static readonly TERMINAL_BACKLOG_PERSIST_INTERVAL_MS = 1_000;
+  private readonly terminalBacklogPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  private async scheduleTerminalBacklogPersist(
+    employeeId: string,
+    sessionId: string,
+    streamId: string,
+    flush: boolean
+  ): Promise<void> {
+    const timerKey = `${employeeId}\n${sessionId}\n${streamId}`;
+    const pending = this.terminalBacklogPersistTimers.get(timerKey);
+    if (flush) {
+      if (pending) clearTimeout(pending);
+      this.terminalBacklogPersistTimers.delete(timerKey);
+      await this.persistTerminalBacklogContinuously(employeeId, sessionId, streamId);
+      return;
+    }
+    if (pending) return;
+    const timer = setTimeout(() => {
+      this.terminalBacklogPersistTimers.delete(timerKey);
+      // Errors are already logged inside the persist.
+      void this.persistTerminalBacklogContinuously(employeeId, sessionId, streamId).catch(() => undefined);
+    }, LiveStreamControllerService.TERMINAL_BACKLOG_PERSIST_INTERVAL_MS);
+    timer.unref?.();
+    this.terminalBacklogPersistTimers.set(timerKey, timer);
+  }
+
   private async persistTerminalBacklogContinuously(
     employeeId: string,
     sessionId: string,
