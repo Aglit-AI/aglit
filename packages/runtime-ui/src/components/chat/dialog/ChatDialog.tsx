@@ -1523,6 +1523,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (state !== 'connected') {
         return;
       }
+      // A resumed stream replays every missed event from its cursor. The device asks for a
+      // re-read (history reset or refresh) when it cannot, so only then reload the chat.
+      if (sessionEventsManager.isResumedConnection(connectedSessionId)) {
+        return;
+      }
       hydrateConnectedSession(connectedSessionId);
     });
     // The stream may connect before this dialog's effect mounts. Subscribe first

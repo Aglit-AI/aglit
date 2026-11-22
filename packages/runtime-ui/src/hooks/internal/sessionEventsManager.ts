@@ -152,6 +152,8 @@ interface SessionEventsStore {
   events: SessionEvent[];
   eventCursor: number;
   transportCursor?: string;
+  /** The live stream resumed from transportCursor, so the device replays what was missed. */
+  resumed?: boolean;
   lastEventTime: number;
   lastStreamActivityTime: number;
   connectionState: 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
@@ -321,6 +323,14 @@ class SessionEventsManager {
     return () => {
       this.connectionStateListeners.delete(callback);
     };
+  }
+
+  /**
+   * True while the current stream resumed from its cursor and the device has not asked for
+   * a reset: missed events were replayed, so views do not need to re-read the chat.
+   */
+  isResumedConnection(sessionId: string): boolean {
+    return this.sessions.get(sessionId)?.resumed === true;
   }
 
   /**
@@ -823,6 +833,7 @@ class SessionEventsManager {
           resolvedEmployeeId ?? undefined,
           store?.scope
         );
+        if (store) store.resumed = Boolean(store.transportCursor);
         if (store?.transportCursor) {
           const resumedUrl = new URL(url, typeof window !== 'undefined' ? window.location.origin : undefined);
           resumedUrl.searchParams.set('eventCursor', store.transportCursor);
@@ -1058,6 +1069,7 @@ class SessionEventsManager {
       if (epoch !== previousEpoch || Number(value) > Number(previousValue)) store.transportCursor = cursor;
     }
     if (event.type === 'history_refresh' || event.type === 'follow_up_suggestions_updated') {
+      store.resumed = false;
       for (const listener of snapshotConnectionStateListeners(this.connectionStateListeners)) {
         try { listener(sessionId, 'connected'); } catch { /* Other mounted views still reconcile. */ }
       }
@@ -1067,6 +1079,7 @@ class SessionEventsManager {
     if (event.type === 'connected') {
       if ((event as unknown as Record<string, unknown>).historyResetRequired === true) {
         store.transportCursor = undefined;
+        store.resumed = false;
         for (const listener of snapshotConnectionStateListeners(this.connectionStateListeners)) {
           try { listener(sessionId, 'connected'); } catch { /* Other views still reconcile from their owned scope. */ }
         }
