@@ -10,6 +10,8 @@ import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authori
 import { customerGuestSshOptions, runCustomerGuestCommand, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
+import {parseCustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
+import macHostTransport from '../../host-setup-shared/src/contracts/customer-mac-host-transport.json';
 import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerMacVendorZipInspection} from './customer-mac-vendor-zip';
 import { blackHoleGuestInstallCommand, type GuestBlackHoleReceipt } from '../../host-setup-shared/src/contracts/guest-blackhole-installer.cjs';
@@ -176,21 +178,39 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
   if (isIP(deps.privateIp) !== 4 || !/^(10\.|192\.168\.)/.test(deps.privateIp))
     throw new Error('Enrolled private VM address required');
   const options = validateLocalMacGuestOptions(deps.enrollment.options);
-  const baseline = admittedCustomerGuestBaseline(deps.enrollment.artifact.nativeBaseline);
-  if (baseline.sha256 !== deps.enrollment.artifact.sha256 || baseline.publisherTeamId !== deps.enrollment.publisherTeamId)
-    throw new Error('Original enrolled packaged guest baseline required');
-  const nativeBaseline = { sourceCommit: baseline.sourceCommit, version: baseline.version,
-    publisherTeamId: baseline.publisherTeamId, bundleId: baseline.bundleId, baselineFingerprint: baseline.baselineFingerprint,
-    ...(baseline.kind === 'aglit-customer-native-guest-baseline-v1' ? {
-      runtimeReleaseKeyId: baseline.runtimeReleaseKeyId, runtimeReleaseFeedUrl: baseline.runtimeReleaseFeedUrl,
-    } : {}) };
+  const artifact = deps.enrollment.artifact;
+  let nativeBaseline: Record<string, string> | undefined;
+  let launch: string;
+  if (artifact.cliBootstrap) {
+    // CLI-artifact guests carry no packaged Desktop baseline. Admit only the
+    // original CLI descriptor and run vendor prerequisites under the
+    // digest-pinned Host transport Node the CLI bootstrap installed. The
+    // Desktop-only permission stage is skipped: the CLI runtime owns its own
+    // Screen Control permission flow.
+    const descriptor = parseCustomerCliBootstrap(artifact.cliBootstrap);
+    if (artifact.nativeBaseline || artifact.sha256 !== descriptor.archiveSha256)
+      throw new Error('Original CLI artifact required');
+    const node = '"$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node"';
+    launch = 'set -eu; test "$(/usr/bin/shasum -a 256 ' + node + ' | /usr/bin/cut -c1-64)" = ' + shellQuote(macHostTransport.node.sha256) +
+      '; exec ' + node + ' -e ' + shellQuote(customerGuestDevelopmentNativeBootstrapLaunchProgram);
+  } else {
+    const baseline = admittedCustomerGuestBaseline(artifact.nativeBaseline);
+    if (baseline.sha256 !== artifact.sha256 || baseline.publisherTeamId !== deps.enrollment.publisherTeamId)
+      throw new Error('Original enrolled packaged guest baseline required');
+    nativeBaseline = { sourceCommit: baseline.sourceCommit, version: baseline.version,
+      publisherTeamId: baseline.publisherTeamId, bundleId: baseline.bundleId, baselineFingerprint: baseline.baselineFingerprint,
+      ...(baseline.kind === 'aglit-customer-native-guest-baseline-v1' ? {
+        runtimeReleaseKeyId: baseline.runtimeReleaseKeyId, runtimeReleaseFeedUrl: baseline.runtimeReleaseFeedUrl,
+      } : {}) };
+    const node = '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
+    launch = node + ' -e ' + shellQuote(customerGuestNativeBootstrapLaunchProgram);
+  }
   await deps.assertLive(); await deps.assertConsent(); await deps.assertLive();
   if (deps.signal.aborted) throw new Error('Guest native installation cancelled');
-  const node = '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
   let output: string;
   try { output = await new Promise<string>((resolve, reject) => {
     const child = spawn('/usr/bin/ssh', [...customerGuestSshOptions(options, 'bootstrap'),
-      `${options.sshUser}@${deps.privateIp}`, node + ' -e ' + shellQuote(customerGuestNativeBootstrapLaunchProgram)],
+      `${options.sshUser}@${deps.privateIp}`, launch],
       { stdio: ['pipe', 'pipe', 'pipe'], signal: deps.signal });
     let output = ''; let exceeded = false;
     child.stdout.on('data', bytes => { output += bytes; if (output.length > 4096) { exceeded = true; child.kill(); } });
