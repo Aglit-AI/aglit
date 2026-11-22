@@ -489,6 +489,20 @@ export class EmployeeToolExecution {
         typeof _meta.sessionPath === 'string' && _meta.sessionPath.trim().length > 0
           ? _meta.sessionPath.trim()
           : undefined;
+      if (rawToolName === 'p1_computer_use' || rawToolName === 'p1_browser_use') {
+        const chatIds = new Set(
+          [sessionIdFromMeta, sessionIdFromParamsContext, sessionIdFromBodyContext, _meta.conversationSessionId]
+            .filter((value): value is string => typeof value === 'string')
+            .map(value => value.trim())
+            .filter(value => value && value !== 'hidden')
+        );
+        const chatId = chatIds.values().next().value;
+        if (chatIds.size > 1 || (chatId && requestSessionPathHint && path.basename(requestSessionPathHint) !== chatId)) {
+          return res.status(400).json({ jsonrpc: '2.0', id: req.body.id ?? null,
+            error: { code: -32602, message: 'Native tool request has conflicting chat bindings. Use the originating chat session.' } });
+        }
+        if (chatId) requestSessionId = chatId;
+      }
       if (!requestSessionId && requestSessionPathHint) {
         const normalized = path.basename(requestSessionPathHint);
         if (normalized && normalized !== '.' && normalized !== '..') {
@@ -1821,7 +1835,10 @@ export class EmployeeToolExecution {
       );
       const persistToolExecution = persistToolExecutionRequested;
       persistToolExecutionForNonStreaming = persistToolExecution;
-      const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
+      const toolSource = _meta?.source === 'user' && !isAuthenticatedLocalSdkRequest(req) &&
+        (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req)))
+        ? 'user' : 'automation';
+      const userHidden = toolSource === 'user' && req.body?.context?.userHidden === true;
       let toolDisplayName = tool.displayName || toolName;
       let resolvedToolIdForMetadata = tool.id;
       let toolWebsite = normalizeOptionalString(tool.website);
@@ -1896,6 +1913,7 @@ export class EmployeeToolExecution {
         sessionId: requestSessionId ?? null,
         isExecuting: true,
         source: toolSource,
+        ...(userHidden ? { userHidden } : {}),
         displayName: toolDisplayName,
         resolvedToolId: resolvedToolIdForMetadata,
         ...(toolActionLabel ? { actionLabel: toolActionLabel } : {}),
@@ -1918,6 +1936,8 @@ export class EmployeeToolExecution {
         ...(approvalBypassReason ? { approvalBypassReason } : {}),
       };
       const toolMetadataForLogs: Record<string, unknown> = {
+        ...(toolSource === 'user' ? { source: toolSource } : {}),
+        ...(userHidden ? { userHidden } : {}),
         resolvedToolId: resolvedToolIdForMetadata,
         ...(toolActionLabel ? { actionLabel: toolActionLabel } : {}),
         ...(toolAppId ? { appId: toolAppId } : {}),

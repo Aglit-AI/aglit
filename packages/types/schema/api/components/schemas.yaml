@@ -2544,14 +2544,10 @@ components:
               type: string
             parentColor:
               type: string
-        cycleStartDate:
-          type: string
-          format: date
-          description: Optional Monday date identifying the task's seven-day planning cycle. Absence means Backlog; unrelated to execution triggers.
-        workedCycleStartDates:
+        workDays:
           type: array
           readOnly: true
-          description: Local Monday dates of cycles with persisted task-chat turns. Preserves actual work history independently of planned cycle membership.
+          description: Local calendar dates with recorded task work.
           items:
             type: string
             format: date
@@ -2723,10 +2719,6 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
-        cycleStartDate:
-          type: string
-          format: date
-          description: Optional Monday date identifying the task's seven-day planning cycle; omit for Backlog.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.
@@ -2817,11 +2809,6 @@ components:
           type: string
           nullable: true
           description: Parent task identifier used for task hierarchy display.
-        cycleStartDate:
-          type: string
-          format: date
-          nullable: true
-          description: Monday date identifying the task's seven-day planning cycle; null returns it to Backlog.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.

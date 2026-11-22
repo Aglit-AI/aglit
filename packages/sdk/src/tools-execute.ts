@@ -109,14 +109,17 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
     id: params.request.id ?? randomUUID(),
     method: params.request.method ?? 'tools/call',
   };
-  const sessionId = envelope._meta?.sessionId?.trim() || process.env.AGLIT_SESSION_ID?.trim();
+  const nativeAutomation = envelope.params.name === 'p1_computer_use' || envelope.params.name === 'p1_browser_use';
+  const sessionId = envelope._meta?.sessionId?.trim() ||
+    (nativeAutomation ? envelope._meta?.conversationSessionId?.trim() || envelope.context?.sessionId?.trim() : undefined) ||
+    process.env.AGLIT_SESSION_ID?.trim();
   const request = sessionId
     ? {
         ...envelope,
         _meta: {
-          sessionId,
-          conversationSessionId: sessionId,
           ...envelope._meta,
+          sessionId,
+          conversationSessionId: envelope._meta?.conversationSessionId ?? sessionId,
         },
       }
     : envelope;

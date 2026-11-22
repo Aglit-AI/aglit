@@ -191,9 +191,19 @@ export default function App(props: AppProps = {}) {
   const [continueInBrowser, setContinueInBrowser] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('openInBrowser') === '1');
   useEffect(() => {
     const openRequestedSettings = () => {
-      const requested = new URLSearchParams(window.location.search).get('settings');
-      if (requested === 'teams' || requested === 'pipelines')
-        useSettingsStore.getState().openSettings('account', 'account-' + requested);
+      const url = new URL(window.location.href);
+      const requested = url.searchParams.get('settings');
+      if (requested === 'pipelines') {
+        url.pathname = '/projects';
+        url.searchParams.delete('settings');
+        const pipelineDeviceId = url.searchParams.get('deviceId');
+        if (pipelineDeviceId && url.searchParams.has('pipelineId')) url.searchParams.set('pipelineDeviceId', pipelineDeviceId);
+        url.searchParams.delete('deviceId');
+        url.searchParams.set('view', 'pipelines');
+        window.location.replace(url.href);
+      } else if (requested === 'teams') {
+        useSettingsStore.getState().openSettings('account', 'account-teams');
+      }
     };
     openRequestedSettings();
     window.addEventListener('popstate', openRequestedSettings);
@@ -270,7 +280,7 @@ function RemoteScopedApp() {
     useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
   }, [dockAccountScopeKey]);
   const retainedChatDock =
-    dockAccountScopeKey && window.location.pathname.replace(/\/+$/, '') !== '/code' ? (
+    dockAccountScopeKey && !/^\/(projects|code)\/*$/.test(window.location.pathname) ? (
       <UniversalChatDock accountScopeKey={dockAccountScopeKey} />
     ) : null;
   const shouldRedirectBrowserHostedRemoteLogin =
@@ -1869,7 +1879,7 @@ function AppShell({
 
       {!remoteScoped && !isPrivateNativeRuntimeView() ? <RemoteAccountSettings /> : null}
 
-      {!remoteScoped && window.location.pathname.replace(/\/+$/, '') !== '/code' ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
+      {!remoteScoped && !/^\/(projects|code)\/*$/.test(window.location.pathname) ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
       <AgentConfigDialogHost />
 
       {/* Error Toast Container */}

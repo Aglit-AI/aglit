@@ -6394,6 +6394,11 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: todoAttention
+          in: query
+          description: Include chats with unfinished to-dos and no pending user input, then close the stream.
+          schema:
+            type: boolean
       responses:
         '200':
           description: SSE stream
