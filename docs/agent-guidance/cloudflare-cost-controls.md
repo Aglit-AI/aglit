@@ -201,3 +201,14 @@ node scripts/dev/cloudflare-cost.cjs --origin https://staging.aglit.ai --samples
 The first command estimates the Cloudflare-equivalent marginal cost of observed KV operations before shared allowances. It includes attempted operations. Host compute, disk, networking, R2, D1 and Durable Object usage require separate evidence. For hosted services use provider usage and invoices. [Workers KV pricing](https://developers.cloudflare.com/kv/platform/pricing/)
 
 The second command measures HTTP timing and status on the serving endpoint. A read-only authenticated route on Staging or loopback accepts a session through `AGLIT_COST_SESSION` with `--session`. Use `--save` on either command for private, dated reports in `~/.aglit-ai/cloudflare-cost/`. Compare the same revision, route and workload. Historical reports retain their original measurement mode.
+
+
+### Replay an API build on OpenOrange
+
+Run the trusted compiled API artifact with its matching `bindings.json`. The replay starts a loopback OpenOrange instance in a temporary directory and seeds a synthetic account. Cases run sequentially against that one disposable store. The default workload includes health, provider discovery, signed-out profile, signed-in profile and an empty device inventory. Use repeated `--case` arguments to select a subset.
+
+```sh
+node scripts/dev/open-orange-cost-replay.cjs --dist "$SERVER_DIST" --samples 10 --save
+```
+
+Each case reports response status, operation counts, and a Cloudflare-equivalent subtotal for the sample and per million requests. Artifact hashes identify the build. Seeding is outside the measurement. The meter observes foreground API binding calls including per-key KV reads, R2 Standard Class A/B operations, and Durable Object fetch requests. CPU defaults to unpriced. Supply `--cpu-ms` only with an independently measured mean appropriate for the selected cases. Internal SQL, downstream handlers, background work, storage, allowances and hosting costs require separate evidence. [Workers](https://developers.cloudflare.com/workers/platform/pricing/) · [KV](https://developers.cloudflare.com/kv/platform/pricing/) · [R2](https://developers.cloudflare.com/r2/pricing/) · [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/)
