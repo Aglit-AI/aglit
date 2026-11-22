@@ -105,6 +105,22 @@ function browserParent() {
   }
   throw Error('Original native Google Chrome parent could not be verified');
 }
+function processExists(pid) {
+  if(!Number.isSafeInteger(pid) || pid<=0) throw Error('Invalid browser transport process');
+  try{process.kill(pid,0);return true;}
+  catch(error){if(error.code==='ESRCH')return false;throw error;}
+}
+function canReplaceRegistration(existing, extension, parent, transportRoot) {
+  if(!processExists(existing.pid))return true;
+  if(existing.version!==1 || existing.nativeHost!==HOST || existing.extensionId!==extension.id ||
+    existing.profile!==extension.profile || existing.browser?.appId!==parent.appId)return false;
+  if(!processExists(existing.browserPid))return true;
+  if(process.platform==='win32' || typeof existing.socketPath!=='string' ||
+    path.dirname(existing.socketPath)!==transportRoot ||
+    !/^[a-f0-9]{12}\.sock$/.test(path.basename(existing.socketPath)))return false;
+  try{fs.lstatSync(existing.socketPath);return false;}
+  catch(error){if(error.code==='ENOENT')return true;throw error;}
+}
 async function resolveConnection(userData) {
   const root=path.join(fs.realpathSync(userData),'open-browser-use');
   let value;
@@ -122,7 +138,8 @@ async function resolveConnection(userData) {
   const installed=require('./browser-host.cjs').inspect(userData);
   if(!installed.installed || !installed.enabled || installed.id!==value.extensionId || installed.profile!==value.profile || installed.version!==value.extensionVersion)
     throw Error('Original native browser profile changed');
-  process.kill(value.pid,0);
+  if(!processExists(value.pid) || !processExists(value.browserPid))
+    throw Error('Aglit browser registration is stale. Retry after the original Chrome profile reconnects.');
   if(process.platform==='win32') {
     windowsCall('verify-pipe',value.socketPath);
     const browser=windowsCall('browser-parent',value.browserPid);
@@ -226,11 +243,8 @@ async function main() {
   },()=>process.exit(1));
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(socketPath,resolve);});
   if(process.platform==='win32')windowsCall('protect-pipe',socketPath);else fs.chmodSync(socketPath,0o600);
-  if(fs.existsSync(connectionPath)){
-    const existing=privateRead(connectionPath);
-    try{process.kill(existing.pid,0);throw Error('An original browser transport is already active');}
-    catch(error){if(error.code!=='ESRCH')throw error;}
-  }
+  if(fs.existsSync(connectionPath) && !canReplaceRegistration(privateRead(connectionPath),extension,parent,transportRoot))
+    throw Error('An original browser transport is already active');
   current={version:1,nativeHost:HOST,pid:process.pid,socketPath,token,extensionId:extension.id,
     profile:extension.profile,extensionVersion:extension.version,browser:{appId:parent.appId,appName:parent.appName},browserPid:parent.pid};
   const temp=connectionPath+'.'+crypto.randomBytes(6).toString('hex');
@@ -238,4 +252,4 @@ async function main() {
   fs.renameSync(temp,connectionPath);
 }
 module.exports={resolveConnection,resolveMacChromeBundle,HOST,socketRoot};
-if(require.main===module)main().catch(()=>{process.stderr.write('Aglit native browser transport unavailable.\n');process.exitCode=1;});
+if(require.main===module)main().catch(()=>{process.stderr.write('Aglit native browser transport unavailable.\n');process.exit(1);});
