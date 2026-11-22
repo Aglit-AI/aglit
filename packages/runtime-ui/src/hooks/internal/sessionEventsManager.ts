@@ -1449,6 +1449,7 @@ class SessionEventsManager {
 
     // Track messages
     if (normalizedType === 'message_added') {
+      this.announceNewRecentConversation(sessionId);
       const message = (event as Record<string, unknown>).message as
         | Record<string, unknown>
         | undefined;
@@ -1515,6 +1516,20 @@ class SessionEventsManager {
   /**
    * Refresh the cached recent conversations so the Recents panel picks up finished sessions
    */
+  // Sessions already announced to Recent chats; each new chat refreshes the list once.
+  private readonly announcedRecentSessions = new Set<string>();
+
+  /** A message in a chat Recent chats does not list yet (a chat just started) refreshes it now. */
+  private announceNewRecentConversation(sessionId: string): void {
+    if (!sessionId || this.announcedRecentSessions.has(sessionId)) return;
+    if (useSessionHistoryStore.getState().summaries.some(summary => summary.id === sessionId)) return;
+    this.announcedRecentSessions.add(sessionId);
+    if (this.announcedRecentSessions.size > 500) {
+      this.announcedRecentSessions.delete(this.announcedRecentSessions.values().next().value as string);
+    }
+    this.triggerRecentHistoryRefresh();
+  }
+
   private triggerRecentHistoryRefresh(): void {
     if (typeof window === 'undefined') {
       return;
