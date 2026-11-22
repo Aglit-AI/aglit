@@ -735,7 +735,7 @@ function ToolDetailDialogComponent({
           type="button"
           onClick={() => setAuditOpen(true)}
           title="View saved evidence for this tool"
-          className={approvalContextActionClass}
+          className={isApprovalMode ? "inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-neutral-200 bg-white px-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500" : approvalContextActionClass}
         >
           <ScrollText size={14} aria-hidden="true" className="shrink-0" />
           Audit
