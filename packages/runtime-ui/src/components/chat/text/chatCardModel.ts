@@ -44,7 +44,11 @@ export function keepAgentActivityTogether(items: TextChatTimelineItem[]): TextCh
   let inAgentActivity = false;
   for (const item of items) {
     if (item.type === 'agent-hint') {
-      (inAgentActivity ? notices : ordered).push(item);
+      const target = inAgentActivity ? notices : ordered;
+      const previous = target[target.length - 1];
+      if (previous?.type !== 'agent-hint' || previous.data.reminderText !== item.data.reminderText) {
+        target.push(item);
+      }
       continue;
     }
     const kind = item.type === 'message' ? getChatCardKind(item.data) : null;
