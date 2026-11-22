@@ -236,6 +236,19 @@ const TodoItemCard = memo(function TodoItemCard({
   onMarkTodoDone,
 }: TodoItemProps) {
   const { t } = useTypedTranslation();
+  const [updating, setUpdating] = useState(false);
+  const updatePending = useRef(false);
+  const updateTodo = async (action: (id: string) => void | Promise<void>) => {
+    if (updatePending.current) return;
+    updatePending.current = true;
+    setUpdating(true);
+    try {
+      await action(item.id);
+    } finally {
+      updatePending.current = false;
+      setUpdating(false);
+    }
+  };
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
   const proofFrameSrc = useMemo(
     () => resolveProofFrameSrc(item.proof, proofExecution, proofStream),
@@ -337,7 +350,8 @@ const TodoItemCard = memo(function TodoItemCard({
                 {onMarkTodoDone && (
                   <button
                     type="button"
-                    onClick={() => onMarkTodoDone(item.id)}
+                    disabled={updating}
+                    onClick={() => void updateTodo(onMarkTodoDone)}
                     className={`${glassIconButtonClassName} hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700`}
                     aria-label={t('chat.markTodoDone')}
                     title={t('chat.markTodoDone')}
@@ -348,7 +362,8 @@ const TodoItemCard = memo(function TodoItemCard({
                 {onCancelTodo && (
                   <button
                     type="button"
-                    onClick={() => onCancelTodo(item.id)}
+                    disabled={updating}
+                    onClick={() => void updateTodo(onCancelTodo)}
                     className={`${glassIconButtonClassName} hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700`}
                     aria-label={t('chat.cancelTask')}
                     title={t('chat.cancelTask')}

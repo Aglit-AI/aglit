@@ -5312,12 +5312,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         onAddTodo={content => {
           void handleAddTodo(content);
         }}
-        onCancelTodo={todoId => {
-          void handleCancelTodo(todoId);
-        }}
-        onMarkTodoDone={todoId => {
-          void handleMarkTodoDone(todoId);
-        }}
+        onCancelTodo={handleCancelTodo}
+        onMarkTodoDone={handleMarkTodoDone}
       /></React.Suspense> : null}
     </div>
   );
