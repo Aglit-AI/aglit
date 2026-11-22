@@ -1,3 +1,4 @@
+import { deviceFetch } from '../../api/device-channel';
 import { customerHostBridge, isCustomerHostGuestView } from '../../api/customer-host-transport';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 /**
@@ -876,7 +877,7 @@ const fetchRemoteMediaResponse = async (
     const target = new URL(targetUrl, typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE);
     return runtimeAPI.fetchRaw('GET', `${target.pathname}${target.search}`, undefined, { headers: getRuntimeMediaRequestHeaders(headers, targetUrl), signal });
   }
-  return fetch(targetUrl, {
+  return deviceFetch(targetUrl, {
     method: 'GET',
     headers,
     credentials: 'include',

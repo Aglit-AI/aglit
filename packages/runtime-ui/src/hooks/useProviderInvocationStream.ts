@@ -1,3 +1,4 @@
+import { deviceFetch } from '../api/device-channel';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../api/runtime-api';
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { getPublicChatAuthSessionId } from '../config/api';
@@ -203,7 +204,7 @@ export async function streamProviderInvocation(
         path: '/chats/stream',
       });
       headers['Accept'] = 'text/event-stream';
-      response = await fetch(runtimeAPI.getProviderStreamUrl(employeeId), {
+      response = await deviceFetch(runtimeAPI.getProviderStreamUrl(employeeId), {
         method: 'POST',
         headers,
         body: JSON.stringify(requestBody),

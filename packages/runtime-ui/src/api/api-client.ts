@@ -1,3 +1,4 @@
+import { deviceFetch } from './device-channel';
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { isPrivateNativeRuntimeView } from './private-native-runtime';
@@ -660,7 +661,7 @@ class ApiClient {
       const responseKeySnapshot = isRemoteSessionMode && !isPublicAuthPath
         ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64() : null;
       if (isRemoteSessionMode) assertRequestScope();
-      let response = await fetch(requestUrl, fetchOptions);
+      let response = await deviceFetch(requestUrl, fetchOptions);
       if (isRemoteSessionMode) assertRequestScope();
       if (isRemoteSessionMode && !isPublicAuthPath) {
         response = await decodeRemoteHttpResponse(response, {
