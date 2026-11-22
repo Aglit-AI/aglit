@@ -16,8 +16,6 @@ files.push(...smbProjectFiles);
 const serverFiles = ['src/server.cjs', 'src/server-profile-file.cjs', 'src/server-env.cjs', 'src/server-managed.cjs', 'src/server-tsidp.cjs'];
 const consoleRoutes = 'src/console-routes.generated.cjs';
 files.push(consoleRoutes);
-const smbProjectFiles = ['src/smb-project-mount.cjs', 'src/smb-project-login.exp'];
-files.push(...smbProjectFiles);
 const optionalServerFiles = ['src/server-open-orange.cjs', 'src/server-topology.cjs'];
 files.push(...serverFiles, ...optionalServerFiles);
 const installers = ['bin/install.sh', 'bin/install.ps1'];
@@ -47,7 +45,6 @@ function sourceFiles(revision, bootstrap = false){
  const screenControl=present.has('src/screen-control.cjs')||present.has('src/screen-control-identity.cjs');
  need(!screenControl||present.has('src/screen-control.cjs')&&present.has('src/screen-control-identity.cjs'),'RELEASE_SOURCE_COHORT');
  need(serverFiles.every(name=>present.has(name))||serverFiles.every(name=>!present.has(name)),'RELEASE_SERVER_COHORT');
- need(smbProjectFiles.every(name=>present.has(name))||smbProjectFiles.every(name=>!present.has(name)),'RELEASE_SMB_PROJECT_COHORT');
  need(installers.every(name=>present.has(name))||installers.every(name=>!present.has(name)),'RELEASE_INSTALLER_COHORT');
  need(smbProjectFiles.every(name=>present.has(name))||smbProjectFiles.every(name=>!present.has(name)),'RELEASE_SOURCE_COHORT');
  const selected=files.filter(name=>(!bootstrap||!installers.includes(name))&&(!featureFiles.has(name)||present.has(name)));
