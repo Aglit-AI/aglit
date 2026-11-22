@@ -32,7 +32,7 @@ function render(standalone, changes = {}) {
     isBrowserHostedAppHostname: () => false,
     isHostedEnvironmentAppHostname: () => false,
     useWebChatAttentionNotifications() {}, useUserNotificationAttention() {},
-    useWorkingParticipantChats() {}, useLayoutEffect() {}, useEffect() {},
+    useLayoutEffect() {}, useEffect() {},
     UniversalChatDock: () => null,
     AppShell: () => React.createElement('div', null, 'DEVICE_SHELL'),
     StartupPhaseStatus: ({ label }) => React.createElement('div', null, label),

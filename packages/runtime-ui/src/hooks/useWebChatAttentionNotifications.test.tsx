@@ -16,7 +16,7 @@ afterEach(() => jest.useRealTimers());
 
 function notify(overrides: Record<string, unknown> = {}) {
   act(() => window.dispatchEvent(new CustomEvent('aglit:task-notification', { detail: {
-    type: 'task_updated', title: 'Mobile conversation',
+    delivery: 'live', type: 'task_updated', title: 'Mobile conversation',
     createdAt: new Date().toISOString(),
     data: { sessionId: 'chat', employeeId: 'employee', deviceId: 'device',
       eventId: 'reply-1', attentionKind: 'reply', ...overrides },

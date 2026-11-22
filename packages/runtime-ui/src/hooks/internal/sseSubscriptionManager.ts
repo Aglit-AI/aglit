@@ -1129,6 +1129,7 @@ class SSESubscriptionManager {
         window.dispatchEvent(
           new CustomEvent('aglit:task-notification', {
             detail: {
+              delivery: 'live',
               type: eventType === 'chat_attention' ? data.notificationType : 'task_chat_ready',
               title: data.title,
               imageUrl: data.imageAssetUri,

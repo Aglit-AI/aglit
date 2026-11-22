@@ -287,7 +287,7 @@ export const readPersistedChats = (accountScopeKey: string | null): MiniChatDesc
       return [];
     }
     return uniqueDockChats(
-      value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat)).map(chat => ({ ...chat, openReason: 'restored' as const }))
+      value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat && chat.openReason !== 'attention')).map(chat => ({ ...chat, openReason: 'restored' as const }))
     );
   } catch {
     return [];
@@ -299,7 +299,10 @@ const persistChats = (chats: MiniChatDescriptor[], accountScopeKey: string | nul
     return;
   }
   try {
-    window.localStorage.setItem(STORAGE_KEY_PREFIX + accountScopeKey, JSON.stringify(chats));
+    window.localStorage.setItem(
+      STORAGE_KEY_PREFIX + accountScopeKey,
+      JSON.stringify(chats.filter(chat => chat.openReason !== 'attention'))
+    );
   } catch {
     // Local persistence is best effort; in-memory chat state remains usable.
   }
@@ -580,7 +583,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const existing = state.chats.find(item => sameDockEntry(item, normalized));
       const next = {
         ...normalized,
-        openReason: existing?.openReason === 'explicit' ? 'explicit' as const : 'attention' as const,
+        openReason: existing?.openReason ?? 'attention',
         // An attention event carries its speaker, not a replacement participant inventory.
         // A background event must not switch a task window away from the session being read.
         sessionId: existing?.sessionId ?? normalized.sessionId,

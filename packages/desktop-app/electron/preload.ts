@@ -237,7 +237,6 @@ const invokeElectronApi = async (channel: string, data: any): Promise<unknown> =
 // Deep link events can arrive before React has registered listeners (App.tsx useEffect).
 // Buffer the latest event in preload and deliver it to the first subscriber.
 let pendingAgentImport: DeepLinkAgentImportPayload | null = null;
-let pendingOpenChat: DeepLinkOpenChatPayload | null = null;
 let pendingNavigate: DeepLinkNavigatePayload | null = null;
 const agentImportListeners = new Set<(data: DeepLinkAgentImportPayload) => void>();
 const openChatListeners = new Set<(data: DeepLinkOpenChatPayload) => void>();
@@ -258,16 +257,12 @@ ipcRenderer.on('deep-link-agent-import', (_event, data: DeepLinkAgentImportPaylo
 });
 
 ipcRenderer.on('deep-link-open-chat', (_event, data: DeepLinkOpenChatPayload) => {
-  pendingOpenChat = data;
-  if (openChatListeners.size > 0) {
-    for (const cb of openChatListeners) {
-      try {
-        cb(data);
-      } catch (error) {
-        console.warn('⚠️ [Preload] deep-link-open-chat listener error:', error);
-      }
+  for (const cb of openChatListeners) {
+    try {
+      cb(data);
+    } catch (error) {
+      console.warn('⚠️ [Preload] deep-link-open-chat listener error:', error);
     }
-    pendingOpenChat = null;
   }
 });
 
@@ -681,11 +676,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }) => void
   ): (() => void) => {
     openChatListeners.add(callback);
-    if (pendingOpenChat) {
-      const data = pendingOpenChat;
-      pendingOpenChat = null;
-      queueMicrotask(() => callback(data));
-    }
     return () => openChatListeners.delete(callback);
   },
   onDeepLinkNavigate: (callback: (data: DeepLinkNavigatePayload) => void): (() => void) => {

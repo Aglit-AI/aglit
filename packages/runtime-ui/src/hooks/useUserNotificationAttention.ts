@@ -16,17 +16,14 @@ export function useUserNotificationAttention(enabled: boolean, accountScopeKey: 
   useEffect(() => {
     if (!enabled || !accountScopeKey || typeof window === 'undefined') return;
     let cancelled = false;
-    let lastEventId: string | undefined;
     let connection: AbortController | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let retryDelay = 3_000;
     const seenIds = new Set<string>();
-    // Initial SSE history is for reconciliation, not a new request to open windows.
     const listeningSince = Date.now();
 
     const receive = (record: PushNotificationAuditRecord) => {
-      if (cancelled) return;
-      if (!record.id.startsWith('attention:')) lastEventId = record.id;
+      if (cancelled || !record.id.startsWith('attention:')) return;
       if (seenIds.has(record.id)) return;
       seenIds.add(record.id);
       if (seenIds.size > 256) seenIds.delete(seenIds.values().next().value as string);
@@ -48,6 +45,7 @@ export function useUserNotificationAttention(enabled: boolean, accountScopeKey: 
       window.dispatchEvent(
         new CustomEvent('aglit:task-notification', {
           detail: {
+            delivery: 'live',
             type: record.type,
             title: record.title,
             body: record.body,
@@ -72,7 +70,7 @@ export function useUserNotificationAttention(enabled: boolean, accountScopeKey: 
       try {
         const response = await publicApiClient.request(
           '/users/me/push/notifications/stream',
-          lastEventId ? { after: lastEventId } : {},
+          {},
           { signal: controller.signal, headers: { Accept: 'text/event-stream' } }
         );
         // Authentication errors wait for focus/auth recovery instead of hammering the API.

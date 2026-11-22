@@ -12104,7 +12104,9 @@ async function handleDeepLink(url: string): Promise<void> {
       try {
         // If the page is still loading, wait for did-finish-load to avoid dropping the message.
         if (mainWindow.webContents.isLoadingMainFrame()) {
-          mainWindow.webContents.once('did-finish-load', send);
+          if (channel !== 'deep-link-open-chat') {
+            mainWindow.webContents.once('did-finish-load', send);
+          }
           return;
         }
       } catch {

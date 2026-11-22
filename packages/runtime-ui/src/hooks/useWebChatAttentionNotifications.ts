@@ -25,6 +25,7 @@ type NotificationData = {
 };
 
 type AttentionNotification = {
+  delivery?: unknown;
   type?: unknown;
   title?: unknown;
   body?: unknown;
@@ -96,7 +97,7 @@ export function useWebChatAttentionNotifications(options: {
         | AttentionNotification
         | null
         | undefined;
-      if (!notification || typeof notification !== 'object') return;
+      if (notification?.delivery !== 'live') return;
 
       const notificationType = readString(notification.type);
       const data =
