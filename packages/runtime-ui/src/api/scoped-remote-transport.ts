@@ -282,7 +282,21 @@ async function authenticate(
   };
   const registeredFingerprint = dependencies.getRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
   const needsPairing = !enrollment && !registeredFingerprint && requiresRemoteDevicePairing(scope.deviceId, account);
-  let payload = await request(needsPairing ? undefined : initialAuthBody, needsPairing);
+  let payload: Awaited<ReturnType<typeof request>>;
+  try {
+    payload = await request(needsPairing ? undefined : initialAuthBody, needsPairing);
+  } catch (error) {
+    // The device no longer accepts this browser's saved enrollment (never paired here,
+    // or the enrollment was revoked). Background connections remember that instead of
+    // asking on every page load; an interactive connection asks for the local code.
+    const failure = error as { status?: number; body?: { reason?: unknown } } | null;
+    if (failure?.status !== 401 || failure.body?.reason !== 'enrollment_pairing_required') throw error;
+    if (!canPromptForPairing || needsPairing) {
+      notePairingRequired(account, scope.deviceId, true);
+      throw pairingRequiredError();
+    }
+    payload = await request(undefined, true);
+  }
   if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
     if (enrollmentOnly || !dependencies.requestDevicePairingCode) {
       notePairingRequired(account, scope.deviceId, true);
