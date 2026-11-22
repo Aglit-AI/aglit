@@ -61,8 +61,8 @@ export class NativeTaskStore {
   static async open(options: Options) {
     const store = new NativeTaskStore(options), saved = await options.persistence.load();
     if (saved !== null && saved !== undefined) {
-      const value = saved as NativeTaskSnapshot;
-      if (value.version !== 1 || !Number.isSafeInteger(value.counter) || value.counter < 0 || !Array.isArray(value.tasks) || value.tasks.length > 200 || !Array.isArray(value.runs) || value.runs.length > 500 || JSON.stringify(value).length > 4_000_000) throw new Error('Saved local tasks are invalid');
+      const value = saved as NativeTaskSnapshot, original = JSON.stringify(value);
+      if (value.version !== 1 || !Number.isSafeInteger(value.counter) || value.counter < 0 || !Array.isArray(value.tasks) || value.tasks.length > 200 || !Array.isArray(value.runs) || value.runs.length > 500 || original.length > 4_000_000) throw new Error('Saved local tasks are invalid');
       const ids = new Set<string>();
       for (const task of value.tasks) {
         if (!task.id || ids.has(task.id) || !task.ticketId || !task.name || !['draft', 'active', 'paused', 'completed'].includes(task.status)) throw new Error('Saved task identity is invalid');
@@ -78,7 +78,9 @@ export class NativeTaskStore {
         if (run.status === 'running') { run.status = 'failed'; run.finishedAt = new Date(store.now()).toISOString(); run.summary = 'Interrupted when the mobile runtime stopped. Run the task again to continue.'; const task = value.tasks.find(task => task.id === run.taskId)!; if (task.latestRunId === run.id) { task.latestRunStatus = run.status; task.latestRunSummary = run.summary; task.latestRunFinishedAt = run.finishedAt; } }
       }
       store.snapshot = copy(value);
-      await options.persistence.save(store.snapshot);
+      // Commit only an actual repair (interrupted runs, rebound run chats);
+      // rewriting an unchanged snapshot only delays every employee open.
+      if (JSON.stringify(store.snapshot) !== original) await options.persistence.save(store.snapshot);
     }
     store.releaseSessions = options.sessions.subscribe(event => { if (event.type === 'active_chats_changed') { store.changed(); store.wake(); } });
     store.wake();

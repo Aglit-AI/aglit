@@ -1,6 +1,6 @@
 import { parseChatRoute } from '@aglit-ai/types';
 import { getRemoteSurfaceHostUrl } from '../config/mobileRuntimeConfig';
-import { recordNativeComputerOperation } from './nativeComputerDiagnostics';
+import { recordNativeComputerOperation, recordNativeStartupTiming } from './nativeComputerDiagnostics';
 import { DEVICE_LOCAL_NAMESPACE } from './nativeGuestAdmission';
 import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
 import { holdPrivateMetroRefresh } from '../voice/privateMetroRefresh';
@@ -90,6 +90,19 @@ export async function retireLocalComputer(key: string) {
   if (sessions) await (await sessions).close();
   taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); sessionStores.delete(key); computers.delete(key); missingSnapshots.delete(key);
 }
+/** Local timing only: stage names and milliseconds, never identities or content. */
+function startupStages(started: number) {
+  const stages: Record<string, number> = {};
+  let previous = started;
+  return {
+    mark(stage: string) { const now = performance.now(); stages[stage] = Math.round(now - previous); previous = now; },
+    done(stage: string) {
+      const value = { stage, ms: Math.round(performance.now() - started), stages };
+      console.info('[MobileStartupTiming]', JSON.stringify(value));
+      recordNativeStartupTiming(value);
+    },
+  };
+}
 export type NativeRuntimeDiagnostic = { operationId: string; status: number; error?: string; tool?: string; action?: string };
 export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef, employeeTool?: import('./employeeTool').MobileEmployeeTool) {
   const suppliedReport = report;
@@ -100,12 +113,24 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const providerNamespace = computerRef ? computerStorageBinding(computerRef).providerNamespace ?? computerRef.accountNamespace : undefined;
   const chatAttachments = computerRef ? createNativeChatAttachments(computerStorageBinding(computerRef).directory) : undefined;
   if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
+  const timing = startupStages(started);
+  // These saved-state reads are independent of the computer runtime: start them
+  // together instead of one Keychain/file round trip after another. Each keeps
+  // its own validation; a rejection is still raised where it is awaited.
+  const sessionPersistence = sessionStores.has(key) ? undefined
+    : openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind));
+  const previews = openNativePreviewPersistence(computerRef).then(async persistence => {
+    try { return { persistence, saved: await persistence.load() as unknown, error: undefined as unknown }; }
+    catch (error) { return { persistence, saved: undefined as unknown, error }; }
+  });
+  void sessionPersistence?.catch(() => {}); void previews.catch(() => {});
   const runtime = await getLocalComputer(computerRef);
+  timing.mark('computer');
   runtime.setSsh(employeeTool?.ssh);
   const releaseProjectShare = runtime.setProjectShare(employeeTool?.projectSync,computerRef?.accountNamespace);
   let sessions = sessionStores.get(key);
   if (!sessions) { sessions = (async () => {
-    const persistence = await openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind));
+    const persistence = await (sessionPersistence ?? openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind)));
     return NativeSessionStore.open({
       employeeId: persistence.employeeId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
@@ -131,6 +156,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   })().catch(error => { sessionStores.delete(key); throw error; });
   sessionStores.set(key, sessions); }
   const store: NativeSessionStore = await sessions;
+  timing.mark('sessions');
   const notices = computerRef ? createNativeTaskNotifications(computerRef) : { notify: async () => {}, reschedule: async () => {} };
   const previousTasks = taskStores.get(key);
   const openingTasks = (async () => { if (previousTasks) await (await previousTasks).close();
@@ -142,6 +168,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   })();
   taskStores.set(key, openingTasks);
   const tasks = await openingTasks;
+  timing.mark('tasks');
   if (taskStores.get(key) !== openingTasks) { await tasks.close(); throw new Error('Mobile task runtime replaced'); }
   // Tasks skipped while the provider was warming must resume on this same host.
   void runtime.initialProviderReady.then(connected => { if (connected && taskStores.get(key) === openingTasks) tasks.wake(); });
@@ -151,7 +178,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   let surface: DesktopSurface | null = null;
   let windowSurface: WindowSurface | null = null;
   const ownedStreamBindings = new Set(['stream-only-device', `stream-only-device-${store.employeeId}`]);
-  const previewPersistence = await openNativePreviewPersistence(computerRef);
+  const restoredPreviews = await previews;
+  const previewPersistence = restoredPreviews.persistence;
   let savingPreviews = false;
   let queuedPreviewSave: unknown;
   const streams = createMobileNativeStreamRuntime({
@@ -182,7 +210,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     publish: event => store.publishLiveStream(event.sessionId, event.event),
   });
-  try { streams.restorePreviews(await previewPersistence.load()); }
+  try { if (restoredPreviews.error !== undefined) throw restoredPreviews.error; streams.restorePreviews(restoredPreviews.saved); }
   catch (error) { report?.({ operationId: 'restoreNativePreviews', status: 503, error: error instanceof Error ? error.message : 'Preview cache unavailable' }); }
   const activity = createNativeActivityStreams({
     employeeId: store.employeeId, deviceId: store.deviceId, uuid: Crypto.randomUUID, encode: nativeRuntimeBase64,
@@ -332,7 +360,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
     }
   });
-  console.info('[MobileStartupTiming]', JSON.stringify({ stage: 'local-host-ready', ms: Math.round(performance.now() - started) }));
+  timing.mark('previews');
+  timing.done('local-host-ready');
   runtime.setSharedModels(employeeTools.get(key)?.sharedModels);
   void runtime.initialProviderReady.then(connected => { if (connected && alive) tasks.wake(); });
   const projectSyncListeners = new Set<() => void>();

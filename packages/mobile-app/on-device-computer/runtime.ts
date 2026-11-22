@@ -214,11 +214,12 @@ export class OnDeviceComputer {
   }
 
   static async open(storage: ComputerPersistence, sharedModels?: MobileSharedCodexModels) {
-    const configuration = await storage.loadConfiguration();
+    // Independent saved reads; validation still precedes any provider binding.
+    const [configuration, workspace, modelSelection] = await Promise.all([storage.loadConfiguration(), storage.loadWorkspace(), storage.loadModelSelection?.()]);
     if (configuration) validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, configuration);
     bindNativeCodexAccount(storage.providerNamespace, configuration?.provider ?? 'codex');
-    const computer = new OnDeviceComputer(storage, await storage.loadWorkspace(), configuration);
-    computer.modelSelection = await storage.loadModelSelection?.() ?? null;
+    const computer = new OnDeviceComputer(storage, workspace, configuration);
+    computer.modelSelection = modelSelection ?? null;
     computer.sharedModels = sharedModels;
     computer.linux = await LinuxComputer.open(storage.providerNamespace, storage.deviceId, () => computer.workspaceListeners.forEach(listener => listener()), text => computer.appendTerminal(text));
     if (computer.linux) {
