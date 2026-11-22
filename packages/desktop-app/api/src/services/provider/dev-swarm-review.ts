@@ -13,6 +13,7 @@ type Pull = { number: number; head: { sha: string }; base: { sha: string }; chan
 type Commit = { sha: string; commit: { message: string; committer: { date: string } } };
 type File = { filename: string; additions: number; deletions: number; patch?: string };
 type RangeComparison = { merge_base_commit: { sha: string }; files: File[] };
+type SwarmComparison = RangeComparison & { commits: Commit[]; total_commits: number };
 type Comment = { id: number; body?: string };
 type Proof = { title: string; url: string; kind: 'image' | 'video' };
 type Evidence = { chat_url?: string; comment_url: string; proofs: Proof[] };
@@ -142,12 +143,12 @@ function parseEndpointDiff(output: string) {
   return { files: files.slice(0, 300), files_limited: files.length > 300 };
 }
 
-async function readEndpointDiff(projectPath: string, base: string, head: string) {
-  if (!shaPattern.test(base) || !shaPattern.test(head)) throw Error('Invalid comparison revisions');
+async function ensureReviewTrees(projectPath: string, ...pins: string[]) {
+  if (!pins.every(pin => shaPattern.test(pin))) throw Error('Invalid comparison revisions');
   const git = ['-C', projectPath];
   const hasTree = (sha: string) => run('git', [...git, 'cat-file', '-e', `${sha}^{tree}`], reviewGitOptions)
     .then(() => true, () => false);
-  const missing = (await Promise.all([base, head].map(async sha => await hasTree(sha) ? undefined : sha)))
+  const missing = (await Promise.all(pins.map(async sha => await hasTree(sha) ? undefined : sha)))
     .filter((sha): sha is string => !!sha);
   if (missing.length) {
     await run('git', [...git, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
@@ -155,6 +156,11 @@ async function readEndpointDiff(projectPath: string, base: string, head: string)
       ...reviewGitOptions, env: { ...reviewGitOptions.env, GIT_TERMINAL_PROMPT: '0' },
     }).catch(() => { throw new DevSwarmReviewError('The project checkout could not fetch the pinned comparison revisions.'); });
   }
+}
+
+async function readEndpointDiff(projectPath: string, base: string, head: string) {
+  await ensureReviewTrees(projectPath, base, head);
+  const git = ['-C', projectPath];
   const diff = [...git, 'diff', '--no-ext-diff', '--no-textconv', '--find-renames', '--no-color', '--unified=3', '--numstat', '-z'];
   const pins = [base, head, '--'];
   const { stdout } = await run('git', [...diff, '--patch', ...pins], { ...reviewGitOptions, maxBuffer: 12 * 1024 * 1024 })
@@ -169,7 +175,26 @@ async function readRangeFiles(projectPath: string, root: string, base: string, h
   const range = comparison ?? await github<RangeComparison>(`${root}/compare/${base}...${head}?per_page=1`);
   if (range.merge_base_commit.sha !== base) return readEndpointDiff(projectPath, base, head);
   if (pullFiles) return { files: await readFiles(pullFiles), files_limited: false, usedPullFiles: true };
-  return { files: range.files.map(createPatchLimiter()), files_limited: range.files.length >= 300 };
+  const files = range.files ?? [];
+  return { files: files.map(createPatchLimiter()), files_limited: files.length >= 300 };
+}
+
+async function readSwarmComparison(root: string, base: string, head: string) {
+  const endpoint = `${root}/compare/${base}...${head}?per_page=${pageSize}`;
+  const comparison = await github<SwarmComparison>(endpoint);
+  const commits = comparison.commits;
+  const seen = new Set(commits.map(commit => commit.sha));
+  for (let page = 2; commits.length < comparison.total_commits; page++) {
+    const batch = await github<Pick<SwarmComparison, 'commits'>>(`${endpoint}&page=${page}`);
+    if (!batch.commits.length) throw Error('The dev swarm commit list is incomplete.');
+    for (const commit of batch.commits) {
+      if (seen.has(commit.sha)) throw Error('The dev swarm commit list changed. Refresh the review.');
+      seen.add(commit.sha);
+      commits.push(commit);
+    }
+  }
+  if (commits.length !== comparison.total_commits) throw Error('The dev swarm commit list is incomplete.');
+  return comparison;
 }
 
 function httpsUrl(value: unknown): URL | undefined {
@@ -283,6 +308,14 @@ async function readGuide(projectPath: string, root: string, base: string, head: 
 }
 
 export async function readDevSwarmReview(projectPath: string, commitSha?: string, includeLocalChanges = true) {
+  if (commitSha === 'local') {
+    if (!includeLocalChanges) throw new DevSwarmReviewError('Local review requires the selected computer’s checkout.');
+    const published = await readPublishedReview(projectPath);
+    if (!published) return;
+    await ensureReviewTrees(projectPath, published.base);
+    const local = await readDevSwarmLocalChanges(projectPath, published.base);
+    return { ...published, number: undefined, guide: [], files: local.files, files_limited: local.files_limited, local_changes: local };
+  }
   const [published, local] = await Promise.all([
     readPublishedReview(projectPath, commitSha),
     includeLocalChanges ? readDevSwarmLocalChanges(projectPath).catch(() => undefined) : undefined,
@@ -367,25 +400,25 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
     }
     throw error;
   });
-  const pulls = await github<Pull[]>(`${root}/pulls?state=open&head=${encodeURIComponent(repository.split('/')[0] + ':dev-swarm')}&base=${encodeURIComponent(repo.default_branch)}`);
-  if (!pulls.length) return readBranchReview(projectPath, root, repository, repo.default_branch, commitSha);
+  const master = await github<{ commit: { sha: string } }>(`${root}/branches/master`).catch(error => {
+    if (repo.default_branch !== 'master' && typeof error?.stderr === 'string' && /HTTP 404\b/.test(error.stderr)) return;
+    throw error;
+  });
+  const baseBranch = master ? 'master' : repo.default_branch;
+  const base = master?.commit.sha ?? (await github<{ commit: { sha: string } }>(`${root}/branches/${encodeURIComponent(baseBranch)}`)).commit.sha;
+  const pulls = await github<Pull[]>(`${root}/pulls?state=open&head=${encodeURIComponent(repository.split('/')[0] + ':dev-swarm')}&base=${encodeURIComponent(baseBranch)}`);
+  if (!pulls.length) return readBranchReview(projectPath, root, repository, baseBranch, base, commitSha);
   if (pulls.length !== 1) throw Error('More than one open dev swarm pull request.');
   const pr = pulls[0];
   const prPath = `${root}/pulls/${pr.number}`;
   const url = `https://github.com/${repository}/pull/${pr.number}`;
-  const commits: Commit[] = [];
-  // GitHub's PR commits endpoint caps results at 250. Refuse a partial selector.
-  for (let page = 1; page <= 3; page++) {
-    const batch = await github<Commit[]>(`${prPath}/commits?per_page=${pageSize}&page=${page}`);
-    commits.push(...batch);
-    if (batch.length < pageSize) break;
-  }
-  if (commits.at(-1)?.sha !== pr.head.sha) throw Error('The dev swarm PR changed or has too many commits. Refresh the review.');
-  if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the open dev swarm PR.');
+  const comparison = await readSwarmComparison(root, base, pr.head.sha);
+  const commits = comparison.commits;
+  if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the dev swarm comparison.');
   const selectedHead = commitSha ?? pr.head.sha;
-  const partial = selectedHead !== pr.head.sha;
+  const partial = selectedHead !== pr.head.sha || base !== pr.base.sha;
   const [range, comments] = await Promise.all([
-    readRangeFiles(projectPath, root, pr.base.sha, selectedHead, undefined, partial ? undefined : `${prPath}/files`),
+    readRangeFiles(projectPath, root, base, selectedHead, selectedHead === pr.head.sha ? comparison : undefined, partial ? undefined : `${prPath}/files`),
     github<Comment[]>(`${root}/issues/${pr.number}/comments?per_page=${pageSize}&sort=created&direction=desc`),
   ]);
   const latest = await github<Pull & { state: string }>(prPath);
@@ -393,43 +426,40 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
     throw Error('The dev swarm PR changed. Refresh the review.');
   const { files } = range;
   const evidence = readEvidence(comments, url);
-  const guide = await readGuide(projectPath, root, pr.base.sha, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
+  const guide = await readGuide(projectPath, root, base, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
   return {
     number: pr.number,
     repository: repository.toLowerCase(),
-    url: partial ? `https://github.com/${repository}/compare/${pr.base.sha}..${selectedHead}` : url,
-    base: pr.base.sha, head: selectedHead,
+    url: partial ? `https://github.com/${repository}/compare/${base}..${selectedHead}` : url,
+    base, base_branch: baseBranch, head: selectedHead,
     guide,
     ...formatReview(commits, files, evidence),
     files_limited: range.files_limited || ('usedPullFiles' in range && (latest.changed_files ?? files.length) > files.length),
   };
 }
 
-async function readBranchReview(projectPath: string, root: string, repository: string, defaultBranch: string, commitSha?: string) {
+async function readBranchReview(projectPath: string, root: string, repository: string, baseBranch: string, base: string, commitSha?: string) {
   const head = await github<{ commit: { sha: string } }>(`${root}/branches/dev-swarm`).catch(error => {
     if (typeof error?.stderr === 'string' && error.stderr.includes('(HTTP 404)')) return;
     throw error;
   });
-  if (!head) return;
-  const base = await github<{ commit: { sha: string } }>(`${root}/branches/${encodeURIComponent(defaultBranch)}`);
-  const range = `${base.commit.sha}...${head.commit.sha}`;
-  const endpoint = `${root}/compare/${range}?per_page=${pageSize}`;
-  const comparison = await github<RangeComparison & { commits: Commit[]; total_commits: number }>(endpoint);
+  if (!head) return {
+    url: `https://github.com/${repository}/compare/${base}..${base}`,
+    repository: repository.toLowerCase(),
+    base, base_branch: baseBranch, head: base,
+    guide: [], commits: [], files: [], files_limited: false,
+  };
+  const comparison = await readSwarmComparison(root, base, head.commit.sha);
   const commits = comparison.commits;
-  for (let page = 2; commits.length < comparison.total_commits && page <= 3; page++) {
-    const batch = await github<{ commits: Commit[] }>(`${endpoint}&page=${page}`);
-    commits.push(...batch.commits);
-  }
-  if (commits.length !== comparison.total_commits) throw Error('The dev swarm comparison has too many commits.');
   if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the dev swarm comparison.');
   const selectedHead = commitSha ?? head.commit.sha;
-  const { files, files_limited } = await readRangeFiles(projectPath, root, base.commit.sha, selectedHead,
+  const { files, files_limited } = await readRangeFiles(projectPath, root, base, selectedHead,
     selectedHead === head.commit.sha ? comparison : undefined);
-  const guide = await readGuide(projectPath, root, base.commit.sha, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
+  const guide = await readGuide(projectPath, root, base, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
   return {
-    url: `https://github.com/${repository}/compare/${base.commit.sha}..${selectedHead}`,
+    url: `https://github.com/${repository}/compare/${base}..${selectedHead}`,
     repository: repository.toLowerCase(),
-    base: base.commit.sha, head: selectedHead,
+    base, base_branch: baseBranch, head: selectedHead,
     guide,
     ...formatReview(commits, files),
     files_limited,

@@ -67,6 +67,7 @@ async function loadReview(localTarget: ReviewTarget, commit?: string) {
 
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>['review'] & {
   base?: string;
+  base_branch?: string;
   guide?: { title: string; overview: string; files: { path: string; commit: string; summary?: string }[] }[];
 };
 
@@ -221,6 +222,7 @@ function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollap
 function PublishedGuide({ review, feedback }: { review: Review; feedback?: FeedbackScope }) {
   const [reviewed, setReviewed] = useState<boolean[]>([]);
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
+  const [requestStatus, setRequestStatus] = useState('');
   const guide = useMemo(() => {
     const placed = new Set<string>();
     const sections = (review.guide ?? []).map(chapter => ({
@@ -231,7 +233,7 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
         return { file: entry.path, summary: `From ${entry.commit.slice(0, 8)}.${entry.summary ? ` ${entry.summary.replace(/^From [0-9a-f]+\.\s*/i, '')}` : ''}` };
       }),
     }));
-    return { title: 'Guided review', intent: '', sections, unplacedFiles: review.files.filter(file => !placed.has(file.path)).map(file => file.path) };
+    return { title: '', intent: '', sections, unplacedFiles: review.files.filter(file => !placed.has(file.path)).map(file => file.path) };
   }, [review.guide, review.files]);
   const host = useMemo(() => ({
     files: review.files.map((file): DiffFile => {
@@ -242,17 +244,35 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
       return { ...file, patch, status };
     }),
     DiffRenderer: PlannotatorDiff,
+    flushFiles: true,
     getDiffRendererProps: () => ({ feedback }),
   }), [review.files, feedback]);
+
+  const regroupRequest = () => {
+    const request = [
+      `Propose feature chapters for ungrouped files in this Code review: ${review.url}`,
+      `Pinned range: ${review.base ?? 'unknown'} → ${review.head}.`,
+      'For each file, suggest an existing or new feature title and a short summary. Only propose guide metadata. Do not amend or rebase commits, force-push, or edit source files.',
+      '',
+      ...guide.unplacedFiles.map(file => `- ${JSON.stringify(file)}`),
+    ].join('\n');
+    void navigator.clipboard.writeText(request).then(
+      () => setRequestStatus('Request copied. Paste it into the relevant agent chat.'),
+      () => setRequestStatus('Couldn’t copy the request.'),
+    );
+  };
 
   return <div className="aglit-plannotator min-w-0">
     <style>{plannotatorTheme}</style>
     <GuideHostProvider value={host}>
-      <Suspense fallback={<p className="text-sm text-neutral-600">Loading guided review…</p>}>
-        <GuideView guide={guide} reviewed={reviewed}
+      <Suspense fallback={<p className="text-sm text-neutral-600">Loading review…</p>}>
+        <GuideView bare guide={guide} reviewed={reviewed}
           onToggleReviewed={index => setReviewed(previous => guide.sections.map((_, position) => position === index ? !previous[position] : !!previous[position]))}
           focusedFile={focusedFile} onFocusFile={setFocusedFile} fitFileHeights
-          sourceLine={review.base && <span>Default branch <code>{review.base.slice(0, 8)}</code> → <code>{review.head.slice(0, 8)}</code></span>} />
+          unplacedAction={<div className="flex min-w-0 flex-wrap items-center gap-2">
+            <button type="button" onClick={regroupRequest} className="min-h-9 rounded-md border border-neutral-200 px-2 text-xs font-medium hover:bg-neutral-50">Copy regrouping request</button>
+            {requestStatus && <span role="status" className="text-xs text-neutral-600">{requestStatus}</span>}
+          </div>} />
       </Suspense>
     </GuideHostProvider>
   </div>;
@@ -283,7 +303,7 @@ export function DevSwarmReview(props: Props) {
         if (current) setError(failure instanceof ReviewLoadError ? failure.message : 'Couldn’t load dev swarm changes.');
       } finally {
         // Schedule after completion so slow GitHub requests never overlap.
-        if (current && !revision) timer = setTimeout(() => void refresh(), 30_000);
+        if (current && (!revision || revision === 'local')) timer = setTimeout(() => void refresh(), 30_000);
       }
     };
     void refresh();
@@ -292,7 +312,8 @@ export function DevSwarmReview(props: Props) {
 
   const current = loaded?.employeeId === employeeId && loaded?.deviceId === deviceId && loaded?.teamId === teamId && loaded?.path === path ? loaded : undefined;
   const review = current?.revision === revision ? current.review : undefined;
-  const feedback = embedded && current && review?.number && review.base
+  const local = revision === 'local';
+  const feedback = embedded && !local && current && review?.number && review.base
     ? { ...current.target, number: review.number, base: review.base, head: review.head }
     : undefined;
   const pending = !review && !error && !unavailable;
@@ -302,9 +323,14 @@ export function DevSwarmReview(props: Props) {
   const guide = review?.guide ?? [];
   const guidedFiles = new Set(guide.flatMap(chapter => chapter.files.map(file => file.path)));
   const ungroupedFiles = review?.files.filter(file => !guidedFiles.has(file.path)) ?? [];
+  const endpoints = current ? [
+    ...(embedded && !current.target.projectId ? [{ sha: 'local', title: 'Local (includes uncommitted changes)' }] : []),
+    { sha: '', title: 'Latest published dev-swarm commit' },
+    ...current.review.commits,
+  ] : [];
   const header = <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="break-words text-base font-semibold text-neutral-950">Changes</h2>
-        {review && <a href={review.url} target="_blank" rel="noreferrer"
+        {!embedded && <h2 className="text-base font-semibold">Changes</h2>}
+        {review && !local && <a href={review.url} target="_blank" rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold">
             <GitPullRequest size={14} /> {review.number && !review.url.includes('/compare/') ? `GitHub PR #${review.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} />
           </a>}
@@ -314,34 +340,22 @@ export function DevSwarmReview(props: Props) {
         {unavailable && <p role="status" className="text-sm text-neutral-600">
           No published comparison is available on this computer. Open the project on a computer with a Git checkout, a GitHub remote, and a published dev-swarm branch.
         </p>}
-        {!!current?.review.commits.length && <details className="max-w-md">
-          <summary className="cursor-pointer rounded-lg border border-neutral-200 px-3 py-2 text-sm font-semibold">
-            Review through commit <span className="ml-1 font-normal text-neutral-600">{revision ? revision.slice(0, 8) : 'Latest'}</span>
-          </summary>
-          <ul className="mt-1 max-h-60 divide-y divide-neutral-100 overflow-y-auto rounded-lg border border-neutral-200">
-            {[{ sha: '', title: 'Latest commit (all published changes)' }, ...current.review.commits].map(commit => <li key={commit.sha}>
-              <button type="button" aria-current={revision === commit.sha || undefined}
-                className="w-full break-words px-3 py-2 text-left text-sm hover:bg-neutral-50 aria-[current=true]:bg-neutral-100"
-                onClick={event => {
-                  const picker = event.currentTarget.closest('details');
-                  if (picker) {
-                    picker.open = false;
-                    picker.querySelector('summary')?.focus();
-                  }
-                  setRevision(commit.sha);
-                }}>
-                {commit.sha && <code className="mr-2">{commit.sha.slice(0, 8)}</code>}{commit.title}
-              </button>
-            </li>)}
-          </ul>
-        </details>}
+        {current && endpoints.length > 0 && <div className="flex flex-wrap items-start gap-2">
+          <p className="px-1 py-2 text-sm text-neutral-600">{current.review.base_branch ?? 'Base'} tip {current.review.base && <code>{current.review.base.slice(0, 8)}</code>} <span aria-hidden="true">→</span></p>
+          <select aria-label="Review endpoint" value={revision} onChange={event => setRevision(event.target.value)}
+            className="min-h-10 min-w-0 max-w-md flex-1 truncate rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium">
+            {endpoints.map(commit => <option key={commit.sha} value={commit.sha}>
+              {commit.sha && commit.sha !== 'local' ? `${commit.sha.slice(0, 8)} · ` : ''}{commit.title}
+            </option>)}
+          </select>
+        </div>}
         {pending && <p role="status" className="text-xs text-neutral-600">Loading changes…</p>}
         {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-xs">
           <p>{review ? 'Couldn’t refresh changes. Showing the last loaded comparison.' : error}</p>
           <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>Try again</button>
         </div>}
         {review && <div className="flex flex-col gap-4">
-          <details open={(!embedded && !collapseLocalChanges) || localOpen} onToggle={event => setLocalOpen(event.currentTarget.open)} className={`space-y-2 ${embedded ? 'order-last' : ''}`}>
+          {!embedded && <details open={(!embedded && !collapseLocalChanges) || localOpen} onToggle={event => setLocalOpen(event.currentTarget.open)} className="space-y-2">
             <summary className="cursor-pointer text-sm font-semibold">Local changes {review.local_changes && <span className="font-normal text-neutral-500">{review.local_changes.files.length}</span>}</summary>
             {((!embedded && !collapseLocalChanges) || localOpen) && <>
             <p className="text-xs text-neutral-600">Uncommitted changes in this repo, including staged, unstaged, and untracked files.</p>
@@ -354,17 +368,19 @@ export function DevSwarmReview(props: Props) {
               {review.local_changes?.files.map(file => <FileDiff key={file.path} file={file} local />)}
             </div>
             </>}
-          </details>
-          {!review.commits.length && <p className="text-sm text-neutral-600">No published changes on dev-swarm since the default branch.</p>}
+          </details>}
+          {!local && !review.commits.length && <p className="text-sm text-neutral-600">No published changes on dev-swarm since the base branch.</p>}
+          {local && <p className="text-sm text-neutral-600">{review.files.length ? 'Includes uncommitted work on this computer. Line feedback is only available for published reviews.' : 'The working tree matches the base.'}</p>}
           <section key={JSON.stringify([employeeId, deviceId, teamId, path, review.base, review.head])} aria-label="Files changed" className="space-y-2">
             {!embedded && <h3 className="text-sm font-semibold">Published changes {revision && <code>through {revision.slice(0, 8)}</code>}</h3>}
             {!embedded && review.base && <p className="text-xs text-neutral-600">Default branch <code>{review.base.slice(0, 8)}</code> → <code>{review.head.slice(0, 8)}</code></p>}
-            {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open GitHub to review the rest.</p>}
-            {embedded && review.files.length > 0 && <p className="text-xs text-neutral-600">{feedback
+            {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files.{!local && ' Open GitHub to review the rest.'}</p>}
+            {embedded && !local && review.files.length > 0 && <p className="text-xs text-neutral-600">{feedback
               ? 'Open a file and use the comment icon next to an added line to send feedback to its publishing chat.'
               : 'Line feedback is available for published pull requests.'}</p>}
-            {embedded && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-neutral-600">No feature chapters were published for this range. Files are still available below.</p>}
-            {embedded && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} />}
+            {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-neutral-600">No feature chapters were published for this range. Files are still available below.</p>}
+            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} />}
+            {local && <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>}
             {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-neutral-200">
               <div className="space-y-3 border-b border-neutral-200 bg-neutral-50 p-4">
                 <h4 className="text-base font-semibold">{chapter.title}</h4>

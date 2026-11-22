@@ -27,6 +27,7 @@ interface GuideViewProps {
   sourceLine?: React.ReactNode;
   /** Host-provided controls rendered top-right of the header (in-app: the export button). */
   headerActions?: React.ReactNode;
+  unplacedAction?: React.ReactNode;
   /**
    * Drawn under the host's own title (the Inbox's PR review names the PR in its header): no heading block (title,
    * counts, source line) and the host's 16px page margins, so the width goes to the code.
@@ -98,6 +99,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
   onRegenerate,
   sourceLine,
   headerActions,
+  unplacedAction,
   actionsHost,
   bare = false,
   threadHeading = false,
@@ -339,7 +341,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
             onActivate={onFocusFile}
             onRequestReveal={handleRequestReveal}
             fitFileHeights={fit}
-            {...(actionsOnTab && firstCardIndex === guide.sections.length ? { tabLead: actions } : {})}
+            tabLead={unplacedAction ? <>{actionsOnTab && firstCardIndex === guide.sections.length ? actions : null}{unplacedAction}</> : actionsOnTab && firstCardIndex === guide.sections.length ? actions : undefined}
           />
         )}
       </div>
