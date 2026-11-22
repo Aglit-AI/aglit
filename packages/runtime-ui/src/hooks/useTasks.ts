@@ -348,7 +348,7 @@ export function useTasks(options?: {
   kind?: 'task';
   paginate?: boolean;
 }) {
-  const identity = useTaskQueryIdentity();
+  const identity = useTaskQueryIdentity(options?.deviceId);
   const queryClient = useQueryClient();
   const [loadingMore, setLoadingMore] = useState(false);
   const [pageError, setPageError] = useState<Error | null>(null);
@@ -389,7 +389,7 @@ export function useTasks(options?: {
   const remoteRuntime = getRemoteRuntime();
   const remoteWorkspaceContext = hasRemoteWorkspaceContext(remoteRuntime);
   const remoteWorkspaceAuthReady =
-    identity.ready && (!remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady);
+    identity.ready && (Boolean(deviceId) || !remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady);
   const isVisible = useDocumentVisibility();
 
   // Seed last-known remote tasks from the device/workspace-scoped localStorage key immediately.

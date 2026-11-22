@@ -2169,7 +2169,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
-  const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const scopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const context = useRemoteScopeStore(state => state.activeContext);
@@ -2181,7 +2180,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     : mobileNativeRuntimeDeviceId() || (hostEmployeeId ? `agent:${hostEmployeeId}` : null);
   const routeContext = context?.deviceId === routeTaskDeviceId ? context : null;
   const routeTaskEmployeeId = isRemoteScopedPage
-    ? routeContext?.resolvedEmployeeId || ''
+    ? routeContext?.resolvedEmployeeId || remoteHeaderDevices.find(device => device.deviceId === routeTaskDeviceId)?.employeeId || ''
     : mobileNativeRuntimeEmployeeId() || hostEmployeeId || installed?.id || '';
   const employeeScopeId = routeTaskEmployeeId || routeTaskDeviceId || 'local';
   const employeeDirectory = useTaskEmployeeDirectory(
@@ -2652,7 +2651,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     taskSummaries.length,
   ]);
   const taskDefinitionSummaries = React.useMemo(() => {
-    if (!employeeDirectory.ready) return [];
     const hasSnapshotTasks = (tasksQuery.data?.length ?? 0) > 0;
     if (!shouldLoadTasks && !hasSnapshotTasks) {
       return [];
@@ -2664,7 +2662,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           fallbackAgentName: tasksAgentName,
         })
       );
-  }, [employeeDirectory.ready, tasksAgentName, shouldLoadTasks, taskEmployeeId, tasksQuery.data]);
+  }, [tasksAgentName, shouldLoadTasks, taskEmployeeId, tasksQuery.data]);
   const workspaceSessionSummaries = React.useMemo(
     () => (sessionHistoryMatchesCollection ? taskSummaries : []),
     [sessionHistoryMatchesCollection, taskSummaries]
@@ -2786,11 +2784,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     taskStreamingRefreshKey,
   ]);
   const hasTaskRows = visibleTaskSummaries.length > 0;
-  const tasksLoading =
-    !hasTaskRows &&
-    (!remoteScopedAgentReady ||
-      (!employeeDirectory.ready && !employeeDirectory.error) ||
-      (shouldLoadTasks && (tasksQuery.isLoading || sessionTasksLoading)));
+  const tasksLoading = !hasTaskRows && (
+    (shouldLoadTasks && tasksQuery.isLoading) ||
+    (!shouldLoadTasks && employeeChatLoadStatus === 'loading')
+  );
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);
@@ -3365,20 +3362,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           newChatHref={newChatHref}
         />
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-1.5 sm:pt-2">
-          {employeeChatLoadStatus === 'loading' ? (
-            <div
-              role="status"
-              className="absolute inset-0 z-10 flex items-center justify-center bg-white/85 text-sm text-neutral-700"
-            >
-              Loading the task directory…
-            </div>
-          ) : null}
           {employeeChatLoadStatus === 'timeout' && !selectedComputerUnavailable ? (
             <div
               role="status"
-              className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-white/85 text-sm text-amber-800"
+              className="mb-2 flex shrink-0 flex-wrap items-center gap-2 text-sm text-amber-800"
             >
-              <span>Couldn't reach the task directory</span>
+              <span>Couldn't reach the task directory. Some computers may be missing.</span>
               <button type="button" className="underline" onClick={retryEmployeeChatLoad}>
                 Retry
               </button>

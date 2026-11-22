@@ -24,6 +24,7 @@ import { INITIAL_CHAT_HISTORY_READ } from '../../../constants/sessionHistoryPagi
 import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
 import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
+import { HorizontalScrollbar } from '../../shared/HorizontalScrollbar';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
   getRetryableLaunchDraft,
@@ -1084,12 +1085,6 @@ export function WebChatDock({
         }, DOCK_SCROLL_SETTLE_MS);
       }}
     >
-      <div
-        ref={wheelStripRef}
-        aria-label="Scroll open chats"
-        title="Scroll to move between chats"
-        className="pointer-events-auto fixed inset-x-0 bottom-0 h-4"
-      />
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
         {positionedChats
           .filter(chat => miniChatIdentityKey(chat) !== excludedChatKey)
@@ -1171,6 +1166,13 @@ export function WebChatDock({
               </ChatReconnectBoundary>
             )
           )}
+      </div>
+      <div ref={wheelStripRef} className="pointer-events-auto fixed inset-x-0 bottom-0 h-4">
+        <HorizontalScrollbar
+          target={scrollContainerRef}
+          label="Scroll open chats"
+          onScrollIntent={() => { hasUserScrollIntentRef.current = true; }}
+        />
       </div>
     </section>
   );
