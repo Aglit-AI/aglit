@@ -10,7 +10,7 @@ export function parseCustomerWindowsConfiguredAgent(value: unknown, installation
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Native guest configuration unavailable');
   const v = value as Record<string, unknown>;
   const root = v.employeeId === customerWindowsPreservedRootEmployeeId;
-  const keys = root ? 'employeeId,configured,local_installation_id,preservedRoot' : 'employeeId,configured,local_installation_id';
+  const keys = root ? 'configured,employeeId,local_installation_id,preservedRoot' : 'configured,employeeId,local_installation_id';
   if (Object.keys(v).sort().join(',') !== keys || v.local_installation_id !== installationId ||
       v.configured !== true || !isCustomerWindowsConfiguredEmployeeId(v.employeeId) || root && v.preservedRoot !== true)
     throw Error('Closed native guest configuration required');
