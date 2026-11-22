@@ -1,10 +1,9 @@
 import type { SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
-import { runtimeAPI } from '../api/runtime-api';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { OversightItem } from './approvalOversightModel';
 import { NativeUserInputCard } from './chat/NativeUserInputCard';
-import { clearAnsweredNativeInput, getChatReplyQuestion } from './chat/nativeUserInputReply';
+import { submitNativeInputAnswer, getChatReplyQuestion } from './chat/nativeUserInputReply';
 
 export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
@@ -25,12 +24,10 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
     onBusyChange(true);
     setError('');
     try {
-      const result = await runtimeAPI.instance.approvePendingTool(action.id, {
-        employeeId: row.employeeId, sessionId: row.sessionId, userInputAnswers: answers,
-        ownerScope: { deviceId: row.deviceId, employeeId: row.employeeId },
-      });
-      if (!result.success || result.result?.success === false || result.result?.alreadyResolved) throw new Error('The question is no longer waiting for an answer.');
-      clearAnsweredNativeInput(action, row.deviceId);
+      if (action.employeeId !== row.employeeId || action.sessionId !== row.sessionId) {
+        throw new Error('The question no longer belongs to this chat.');
+      }
+      await submitNativeInputAnswer(action, answers, row.deviceId ?? null);
       setSent(true);
       onAnswered();
     } catch (reason) {

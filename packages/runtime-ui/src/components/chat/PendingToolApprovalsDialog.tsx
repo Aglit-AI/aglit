@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildEmployeeChatPath } from '@aglit-ai/types';
-import { runtimeAPI } from '../../api/runtime-api';
 import { NativeUserInputCard } from './NativeUserInputCard';
-import { clearAnsweredNativeInput } from './nativeUserInputReply';
+import { submitNativeInputAnswer } from './nativeUserInputReply';
 
 import { usePersistedTaskMetadata } from '../../hooks/usePersistedTaskTitle';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
@@ -178,12 +177,10 @@ export function PendingToolApprovalsDialog({
         <p className="mt-3 text-sm font-medium">{task?.ticketLabel || selected.ticketId || selected.taskId} {task?.title || selected.title}</p>
         {action.userInputRequest ? <NativeUserInputCard key={approvalItemKey(selected)} request={action.userInputRequest}
           onAnswer={async answers => {
-            const result = await runtimeAPI.instance.approvePendingTool(action.id, {
-              employeeId: selected.employeeId, sessionId: selected.sessionId,
-              ownerScope: approvalOwnerScope(selected), userInputAnswers: answers,
-            });
-            if (!result.success) throw new Error('The question is no longer waiting for an answer.');
-            clearAnsweredNativeInput(action, selected.deviceId ?? null);
+            if (action.employeeId !== selected.employeeId || action.sessionId !== selected.sessionId) {
+              throw new Error('The question no longer belongs to this chat.');
+            }
+            await submitNativeInputAnswer(action, answers, selected.deviceId ?? null);
             setResolved(previous => [...previous, approvalItemKey(selected)]);
             onResolved?.(selected);
           }} /> : <p className="mt-3 whitespace-pre-wrap text-sm">{action.message || 'Open the original chat to continue this request.'}</p>}

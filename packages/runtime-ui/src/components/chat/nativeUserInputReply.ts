@@ -1,4 +1,4 @@
-import type { NativeUserInputAnswers, NativeUserInputRequest, SessionPausedAction } from '@aglit-ai/types';
+import type { NativeUserInputAnswers, NativeUserInputRequest, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
@@ -6,6 +6,7 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 /** Clear both live activity and the timeline snapshot once a question is resolved. */
 export function clearAnsweredNativeInput(action: SessionPausedAction, deviceId: string | null) {
   const { employeeId, sessionId, id } = action;
+  if (!sessionId) return;
   const store = useSessionConversationStore.getState();
   const conversation = store.getConversation(sessionId, deviceId ? { deviceId, employeeId } : undefined);
   if (conversation?.employeeId === employeeId && conversation.pausedAction?.id === id) {
@@ -42,12 +43,36 @@ export class NativeInputClosedError extends Error {
   }
 }
 
+async function hasMatchingAnswerReceipt(
+  action: SessionPausedAction,
+  answers: NativeUserInputAnswers,
+  deviceId: string | null
+): Promise<boolean> {
+  const request = action.userInputRequest;
+  const question = getChatReplyQuestion(request);
+  if (!request || !question || !deviceId || !action.sessionId) return false;
+  const values = answers[question.id]?.answers;
+  // The transcript preserves a single nonsecret answer verbatim.
+  if (values?.length !== 1 || !values[0]) return false;
+  const result = await getRuntimeAPI().getChat(action.sessionId, action.employeeId, {
+    includeMessages: true, includeToolExecutions: false, messageLimit: 20,
+  }, deviceId, { fresh: true, revalidateAuthorization: true, timeoutMs: 5000 });
+  const chat = (result.conversation ?? result.chat) as SessionConversation | undefined;
+  return Boolean(result.success !== false && chat && chat.id === action.sessionId &&
+    chat.employeeId === action.employeeId && chat.sessionContext?.deviceId === deviceId &&
+    chat.messages?.some(message => message.role === 'user' && message.content === values[0] &&
+      message.metadata?.source === 'native_user_input' &&
+      message.metadata.nativeUserInputItemId === request.itemId &&
+      message.metadata.nativeThreadId === request.threadId && message.metadata.nativeTurnId === request.turnId));
+}
+
 export async function submitNativeInputAnswer(
   action: SessionPausedAction,
   userInputAnswers: NativeUserInputAnswers,
   deviceId: string | null
 ): Promise<void> {
   const { employeeId, sessionId } = action;
+  if (!sessionId) throw new Error('Open the original chat to answer this question.');
   try {
     const response = await getRuntimeAPI().approvePendingTool(action.id, {
       employeeId,
@@ -60,10 +85,19 @@ export async function submitNativeInputAnswer(
       throw new Error(response.error || response.result?.message || 'Unable to send the answer.');
     }
   } catch (error) {
-    if (error instanceof NativeInputClosedError ||
-        (error instanceof Error && error.message.includes('The original native question is no longer waiting'))) {
-      clearAnsweredNativeInput(action, deviceId);
-      throw new NativeInputClosedError();
+    const closed = error instanceof NativeInputClosedError ||
+      (error instanceof Error && error.message.includes('The original native question is no longer waiting'));
+    const status = (error as { status?: number } | null)?.status;
+    const uncertain = status === 408 || status === 502 || status === 503 || status === 504 ||
+      (typeof status === 'number' && status >= 520 && status <= 530) ||
+      (error instanceof Error && (error.name === 'TimeoutError' ||
+        (error instanceof TypeError && /network|fetch|load failed/i.test(error.message))));
+    if (closed || uncertain) {
+      const delivered = await hasMatchingAnswerReceipt(action, userInputAnswers, deviceId).catch(() => false);
+      if (delivered || closed) clearAnsweredNativeInput(action, deviceId);
+      if (delivered) return;
+      if (closed) throw new NativeInputClosedError();
+      throw new Error('Couldn’t confirm delivery. Check the original chat before sending again.');
     }
     throw error;
   }

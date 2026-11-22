@@ -1,7 +1,6 @@
 import { subscribeWarmChatReads, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
 import { chatReadReconnectDelay, shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
-  Activity,
   type RefObject,
   memo,
   useCallback,
@@ -20,7 +19,6 @@ import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { customerHostChatDeviceMatches } from '../../../api/customer-host-transport';
 import { warmChatHistorySnapshot } from '../../../utils/chatRouteSessionRead';
-import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { INITIAL_CHAT_HISTORY_READ } from '../../../constants/sessionHistoryPagination';
 import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
@@ -264,11 +262,6 @@ const MiniChat = memo(function MiniChat({
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const isSessionActive = deriveSessionActivityState(activeSession).isRunActive;
   const hasPendingApproval = activeSession?.hasPendingApproval === true;
-  const hasActiveVoice = useVoiceSessionStore(state => {
-    const voice = state.sessions[chat.sessionId];
-    return Boolean(voice && (voice.isVoiceMode || voice.voiceCommand === 'start' ||
-      voice.recordingState !== 'idle'));
-  });
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
@@ -695,9 +688,6 @@ const MiniChat = memo(function MiniChat({
     };
   }, [chat.examplePhrases, chat.participants, renderedChat.employeeId, storedAgent, storedAgentName]);
 
-  // Horizontal movement should only clip an open transcript. Changing Activity
-  // mode tears down its effects and hides its DOM until React commits again.
-  const shouldActivateRuntimeSurface = isDocumentVisible || hasActiveVoice || hasPendingLaunch;
   const desktopPreviewParticipants = minimized
     ? []
     : participantInventory.participants.length > 0
@@ -797,44 +787,42 @@ const MiniChat = memo(function MiniChat({
           </button>
         ) : null}
         {!minimized && hasRenderableConversation ? (
-          <Activity key={hydrationScopeKey} mode={shouldActivateRuntimeSurface ? 'visible' : 'hidden'}>
-            <div className="min-h-0 flex-1">
-              <ChatDialog
-                isOpen={true}
-                onClose={() => {
-                  onClose(renderedChat);
-                }}
-                employeeId={renderedChat.employeeId}
-                deviceId={chat.deviceId}
-                sessionId={chat.sessionId}
-                initialSession={conversation ?? undefined}
-                agentConfigOverride={agentConfigOverride}
-                mode="text"
-                windowed={true}
-                autoLaunch={
-                  pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
-                }
-                initialMessage={getRetryableLaunchDraft(pendingLaunch)}
-                initialClientMessageId={pendingLaunch?.clientMessageId ?? null}
-                initialAttachments={pendingLaunch?.attachments ?? null}
-                onAutoLaunchComplete={() => {
-                  useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
-                }}
-                allowSessionActions={true}
-                hideHeader={true}
-                useOverlayChrome={false}
-                useCardChrome={false}
-                containerClassName="aglit-web-mini-chat-dialog h-full max-h-none bg-white"
-                layout="desktop"
-                allowAgentNavigation={false}
-                suppressHeaderBorder={true}
-                suppressPublicStreamPane={true}
-                additionalStreamPreview={additionalStreamPreview}
-                streamParticipants={participantInventory.participants}
-                onRequestStreamSelect={owner => selectMiniChatDesktop(owner ?? renderedChat)}
-              />
-            </div>
-          </Activity>
+          <div key={hydrationScopeKey} className="min-h-0 flex-1">
+            <ChatDialog
+              isOpen={true}
+              onClose={() => {
+                onClose(renderedChat);
+              }}
+              employeeId={renderedChat.employeeId}
+              deviceId={chat.deviceId}
+              sessionId={chat.sessionId}
+              initialSession={conversation ?? undefined}
+              agentConfigOverride={agentConfigOverride}
+              mode="text"
+              windowed={true}
+              autoLaunch={
+                pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
+              }
+              initialMessage={getRetryableLaunchDraft(pendingLaunch)}
+              initialClientMessageId={pendingLaunch?.clientMessageId ?? null}
+              initialAttachments={pendingLaunch?.attachments ?? null}
+              onAutoLaunchComplete={() => {
+                useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
+              }}
+              allowSessionActions={true}
+              hideHeader={true}
+              useOverlayChrome={false}
+              useCardChrome={false}
+              containerClassName="aglit-web-mini-chat-dialog h-full max-h-none bg-white"
+              layout="desktop"
+              allowAgentNavigation={false}
+              suppressHeaderBorder={true}
+              suppressPublicStreamPane={true}
+              additionalStreamPreview={additionalStreamPreview}
+              streamParticipants={participantInventory.participants}
+              onRequestStreamSelect={owner => selectMiniChatDesktop(owner ?? renderedChat)}
+            />
+          </div>
         ) : null}
         {!minimized && !hasRenderableConversation ? (
           <div
