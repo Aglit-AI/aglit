@@ -16,10 +16,10 @@ export function useRecentConversationsScroll(
     const check = (userScrolled = false) => {
       const { scrollTop, scrollHeight, clientHeight } = element;
       if (clientHeight <= 0) return;
-      // Fill a list that fits inside its viewport, or load the next page at
-      // the end. scrollTop may be fractional even when the list is at the end.
-      if (scrollHeight - clientHeight <= Math.ceil(scrollTop)) {
-        onLoadMore(userScrolled);
+      const remaining = scrollHeight - clientHeight - Math.ceil(scrollTop);
+      const atEnd = remaining <= 0;
+      if (atEnd || (userScrolled && remaining <= clientHeight * 2)) {
+        onLoadMore(userScrolled && atEnd);
       }
     };
     const onScroll = () => check(true);
