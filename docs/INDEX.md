@@ -284,6 +284,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Chat errors and follow-up delivery](remote-access/chat-error-and-follow-up-lifecycle.md) — Provider error dialogs follow the current conversation.
 - [Chat events across managed generation promotion](remote-access/chat-event-generation-handoff.md) — Provider event subscribers are owned by the Electron process running the native provider.
 - [Remote Client Cache Architecture](remote-access/client-cache-architecture.md) — Remote web UI data is cached by authorization and routing scope.
+- [Device data channel](remote-access/device-data-channel.md) — Proposed: one persistent, authorized connection per client and device (WebRTC data channel, relay WebSocket fallback) for fast chats.
 - [Cloudflare Realtime desktop streaming](remote-access/cloudflare-realtime-architecture.md) — Cloudflare Realtime (Calls) is the media and data-channel SFU for remote desktop streams.
 - [Desktop mouse and keyboard latency](remote-access/desktop-input-backpressure.md) — The running managed desktop recorded typing delivery delays up to 31,922 ms after 18:00 UTC.
 - [Desktop stream audio](remote-access/desktop-stream-audio.md) — Desktop streams use the authenticated direct WebRTC session for both audio directions.

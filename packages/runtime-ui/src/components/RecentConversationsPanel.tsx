@@ -1901,8 +1901,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   React.useEffect(() => {
     if (!receiptScopeKey) return;
     let cancelled = false;
-    const refreshReceipts = async () => {
-      const chats = receiptChatsRef.current;
+    // Focus and visibility refresh every visible receipt; an attention event refreshes
+    // only the chat it names.
+    const refreshReceipts = async (only?: unknown) => {
+      const chats = only === undefined
+        ? receiptChatsRef.current
+        : receiptChatsRef.current.filter(chat => chatsMatchAttention([chat], only));
       for (let index = 0; index < chats.length && !cancelled; index += 4) {
         await Promise.allSettled(
           chats.slice(index, index + 4).map(chat => refreshViewedUpdate(chat))
@@ -1913,7 +1917,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const onFocus = () => void refreshReceipts();
     const onAttention = (event: Event) => {
       const data = (event as CustomEvent)?.detail?.data;
-      if (chatsMatchAttention(receiptChatsRef.current, data)) void refreshReceipts();
+      if (chatsMatchAttention(receiptChatsRef.current, data)) void refreshReceipts(data);
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') void refreshReceipts();
