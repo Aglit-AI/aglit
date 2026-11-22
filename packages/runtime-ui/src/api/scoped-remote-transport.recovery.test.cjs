@@ -66,7 +66,6 @@ function fixture(statuses, approvedClientId, issuer) {
       persistScopedConnectionCache: async () => {},
       deriveScopedConnectionAesKey: async () => session.aesKey,
     },
-    './remote-request-scheduling': { remoteRequestPriority: () => ({}), scheduleRemoteAssetRead: (_path, operation) => operation() },
     './remote-read-backoff': { withRemoteReadBackoff: (_key, operation) => operation() },
     '../utils/restoredChatRead': { SCOPED_CHAT_SESSION_REJECTED: 'scoped_chat_session_rejected' },
   };
