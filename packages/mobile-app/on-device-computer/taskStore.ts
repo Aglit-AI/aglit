@@ -6,7 +6,7 @@ import { validateNativeInput } from './schemaValidation';
 import { nextNativeTaskRun, validateNativeTaskTriggers } from './taskSchedule';
 
 export const NATIVE_TASK_ACTIONS = ['create', 'update', 'delete', 'list', 'get', 'run', 'cancel', 'list_runs', 'get_run', 'get_active_count', 'open_project_chat'] as const;
-export type NativeTask = TaskDef & { kind: 'task' | 'project'; ticketId: string; chatSessionId?: string; latestRunId?: string; latestRunStatus?: string; latestRunSummary?: string; latestRunChatSessionId?: string; latestRunStartedAt?: string; latestRunFinishedAt?: string; projectColor?: string; cycleStartDate?: string };
+export type NativeTask = TaskDef & { kind: 'task' | 'project'; ticketId: string; chatSessionId?: string; latestRunId?: string; latestRunStatus?: string; latestRunSummary?: string; latestRunChatSessionId?: string; latestRunStartedAt?: string; latestRunFinishedAt?: string; projectColor?: string; workDays?: string[] };
 export type NativeTaskRun = TaskRunDef & { sessionId: string; employeeId: string; logs: unknown[] };
 export type NativeTaskSnapshot = { version: 1; counter: number; tasks: NativeTask[]; runs: NativeTaskRun[] };
 export type NativeTaskPersistence = { load(): Promise<unknown>; save(value: NativeTaskSnapshot): Promise<void> };
@@ -18,7 +18,13 @@ type Options = {
   reschedule(tasks: NativeTask[]): Promise<void>; report?(message: string): void;
 };
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-const fields = new Set(['name', 'kind', 'description', 'categories', 'status', 'priority', 'resolution', 'resolutionNote', 'trigger', 'sequence', 'parentTaskId', 'blockedByTaskIds', 'nextRunAt', 'icon', 'complexity', 'project_color', 'cycle_start_date', 'completion_artifacts']);
+function workDay(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+const fields = new Set(['name', 'kind', 'description', 'categories', 'status', 'priority', 'resolution', 'resolutionNote', 'trigger', 'sequence', 'parentTaskId', 'blockedByTaskIds', 'nextRunAt', 'icon', 'complexity', 'project_color', 'completion_artifacts']);
 const ignoredPresentation = new Set(['requestedByEmail', 'allowedNotificationRecipientEmails', 'source']);
 function bindRunChat(run: NativeTaskRun, task: NativeTask) {
   const sequence = run.actionSnapshot ?? task.sequence, node = sequence.tool;
@@ -79,6 +85,13 @@ export class NativeTaskStore {
     return store;
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  openTaskChats() {
+    return this.snapshot.tasks.flatMap(task => {
+      const sessionId = task.latestRunChatSessionId ?? task.chatSessionId;
+      return sessionId && task.status !== 'completed' && task.latestRunStatus !== 'cancelled'
+        ? [{ sessionId, ticketId: task.ticketId }] : [];
+    });
+  }
   private assertOpen() { if (this.closed) throw new Error('Local task runtime closed'); }
   private changed() { for (const listener of this.listeners) listener(); }
   private async mutate<T>(change: () => T) {
@@ -98,6 +111,8 @@ export class NativeTaskStore {
   }
   private project(task: NativeTask): NativeTask {
     const result = copy(task);
+    result.workDays = [...new Set(this.snapshot.runs.flatMap(run => run.taskId === task.id && run.startedAt
+      ? [workDay(run.startedAt), workDay(run.finishedAt)].filter((date): date is string => date !== null) : []))];
     // This is a live projection, never a persisted substitute for the original RPC.
     const sessionId = task.latestRunChatSessionId ?? task.chatSessionId;
     const session = task.status !== 'completed' && sessionId
@@ -169,7 +184,7 @@ export class NativeTaskStore {
     if (action === 'list') {
       let tasks = this.snapshot.tasks.map(task => this.project(task)).filter(task => (!input.status || task.status === input.status) && (!input.kind || task.kind === input.kind) && (!input.search || `${task.name} ${task.description ?? ''}`.toLowerCase().includes(String(input.search).toLowerCase())));
       const date = (task: NativeTask) => input.date_field === 'created' ? task.createdAt : input.date_field === 'updated' ? task.updatedAt : task.lastRunAt ?? task.createdAt;
-      tasks = tasks.filter(task => (!input.range_start || date(task) >= String(input.range_start)) && (!input.range_end || date(task) < String(input.range_end)) && (!input.project_id || (input.project_id === 'unassigned' ? !task.parentTaskId : task.parentTaskId === input.project_id)) && (!input.cycle_start_date || task.cycleStartDate === input.cycle_start_date || input.include_cycleless === true && !task.cycleStartDate));
+      tasks = tasks.filter(task => (!input.range_start || date(task) >= String(input.range_start)) && (!input.range_end || date(task) < String(input.range_end)) && (!input.project_id || (input.project_id === 'unassigned' ? !task.parentTaskId : task.parentTaskId === input.project_id)));
       if (input.needs_attention === true) tasks = tasks.filter(task => Boolean(task.attentionReason));
       const ranks = { active: 0, paused: 1, draft: 2, completed: 3 };
       tasks.sort((a, b) => (input.prioritize_actionable ? ranks[a.status] - ranks[b.status] : 0) || date(b).localeCompare(date(a)) || a.id.localeCompare(b.id));
@@ -189,7 +204,7 @@ export class NativeTaskStore {
         const stamp = new Date(this.now()).toISOString();
         const localPrefix = (this.options.agentName?.() || 'TASK').replace(/[^a-z0-9]/gi,'').toUpperCase().slice(0,4) || 'TASK';
         const task: NativeTask = { id, ticketId: globalTicket || `${localPrefix}-${++this.snapshot.counter}`, name: String(input.name).trim(), kind: input.kind === 'project' ? 'project' : 'task', status: input.status as NativeTask['status'] ?? 'draft', trigger: [], sequence: { tool: { id: this.options.uuid(), type: 'call-tool', config: { toolId: 'p1_chat', employeeId: this.options.sessions.employeeId, arguments: { action: 'send_message', message: String(input.description ?? input.name) } } } }, createdAt: stamp, updatedAt: stamp };
-        for (const field of fields) if (input[field] !== undefined) (task as unknown as Record<string, unknown>)[field === 'completion_artifacts' ? 'completionArtifacts' : field === 'project_color' ? 'projectColor' : field === 'cycle_start_date' ? 'cycleStartDate' : field] = copy(input[field]);
+        for (const field of fields) if (input[field] !== undefined) (task as unknown as Record<string, unknown>)[field === 'completion_artifacts' ? 'completionArtifacts' : field === 'project_color' ? 'projectColor' : field] = copy(input[field]);
         task.nextRunAt = input.nextRunAt as string | undefined ?? this.next(task) ?? undefined;
         this.snapshot.tasks.push(task); return copy(task);
       });
@@ -213,7 +228,7 @@ export class NativeTaskStore {
       this.validateDefinition(input, task);
       const updated = await this.mutate(() => {
         const current = this.task(task.id);
-        for (const field of fields) if (input[field] !== undefined) (current as unknown as Record<string, unknown>)[field === 'completion_artifacts' ? 'completionArtifacts' : field === 'project_color' ? 'projectColor' : field === 'cycle_start_date' ? 'cycleStartDate' : field] = copy(input[field]);
+        for (const field of fields) if (input[field] !== undefined) (current as unknown as Record<string, unknown>)[field === 'completion_artifacts' ? 'completionArtifacts' : field === 'project_color' ? 'projectColor' : field] = copy(input[field]);
         current.updatedAt = new Date(this.now()).toISOString();
         if (current.status === 'completed') delete current.attentionReason;
         if (input.trigger !== undefined || input.status !== undefined) current.nextRunAt = this.next(current) ?? undefined;

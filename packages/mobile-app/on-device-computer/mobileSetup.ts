@@ -3,6 +3,7 @@ import { mobileOAuthProviders, parseMobileAgentSetupConfiguration, parseMobileAg
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { OnDeviceComputer } from './runtime';
+import { isMobileTeamPoolId } from './mobileModelSelection';
 import { validateNativeInput } from './schemaValidation';
 
 /** Every method closes over the native-selected computer. No renderer account/computer selectors. */
@@ -12,22 +13,35 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
   let alive = true, abandoned = false, operation: AbortController | null = null;
   let selected: MobileOAuthProvider = computer.configuredProvider;
   const current = () => { if (!alive) throw new Error('Computer setup closed'); };
-  const choose = (provider: MobileOAuthProvider, localAccounts = options.editing()) => { computer.selectProvider(provider, localAccounts); selected = provider; };
+  const choose = (provider: MobileOAuthProvider, localAccounts = options.editing() && computer.state().configured) => { computer.selectProvider(provider, localAccounts); selected = provider; };
+  const reset = () => { selected = computer.configuredProvider; computer.selectProvider(selected, false, true); };
   const finish = (controller: AbortController) => {
     if (operation !== controller) return;
     operation = null;
-    if (!alive || abandoned) choose(computer.configuredProvider, false);
+    if (!alive || abandoned) reset();
   };
   const adapter: MobileAgentSetupAdapter = {
     version: 1, kind: 'mobile',
     async getState(input) {
       const request = parseMobileAgentSetupStateInput(input); current();
       if (request) choose(request.provider);
-      const supported = computer.providerSupported(selected);
-      const connected = supported && await computer.providerStatus();
-      const models = connected ? await computer.providerModels() : [];
+      const provider = selected;
+      const supported = computer.providerSupported(provider);
       const accounts = supported ? await computer.providerAccounts() : [];
+      let connected = false;
+      let models: Awaited<ReturnType<OnDeviceComputer['providerModels']>> = [];
+      if (supported) {
+        try {
+          connected = await computer.providerStatus();
+          if (connected) models = await computer.providerModels();
+        } catch (error) {
+          const pools = accounts.filter(account => isMobileTeamPoolId(account.id));
+          if (!pools.length || pools.some(pool => pool.selected)) throw error;
+          connected = false;
+        }
+      }
       current();
+      if (provider !== selected) throw new Error('Provider selection changed');
       const state = computer.state();
       const model = models.some(item => item.id === state.model) ? state.model
         : selected === 'codex' && models.some(item => item.id === 'gpt-6-luna') ? 'gpt-6-luna' : accountModelDefault(selected, models);
@@ -48,8 +62,10 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
     async selectAccount(input) {
       const value = parseMobileProviderAccountSelection(input); current();
       if (operation) throw new Error('A provider operation is already running');
-      choose(value.provider);
-      await computer.selectProviderAccount(value.accountId); current();
+      abandoned = false; choose(value.provider);
+      const controller = operation = new AbortController();
+      try { await computer.selectProviderAccount(value.accountId); current(); }
+      finally { finish(controller); }
     },
     async saveConfiguration(input) {
       const value = parseMobileAgentSetupConfiguration(input); current();
@@ -66,8 +82,8 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
         await options.saved(value.employeeName);
       } finally { finish(controller); }
     },
-    async resetProviderSelection() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider, false); },
-    async cancel() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider, false); options.cancelled(); },
+    async resetProviderSelection() { current(); abandoned = true; operation?.abort(); if (!operation) reset(); },
+    async cancel() { current(); abandoned = true; operation?.abort(); if (!operation) reset(); options.cancelled(); },
   };
-  return { adapter, dispose() { alive = false; abandoned = true; operation?.abort(); if (!operation) { try { choose(computer.configuredProvider, false); } catch { /* Preserve an in-flight native provider read. */ } } } };
+  return { adapter, dispose() { alive = false; abandoned = true; operation?.abort(); if (!operation) { try { reset(); } catch { /* Preserve an in-flight native provider read. */ } } } };
 }

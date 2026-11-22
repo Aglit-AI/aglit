@@ -1,8 +1,6 @@
 import { create } from 'zustand';
 import {
   DEFAULT_TASK_FILTER,
-  isTaskCycleSelection,
-  isTaskCycleSelections,
   isTaskStatusScope,
   persistTaskFilterPreferences,
   readTaskFilterPreferences,
@@ -50,7 +48,7 @@ function persistEmployeeSelection(selection: TaskEmployeeSelection) {
 
 type TasksSurfaceState = {
   filtersByScope: Record<string, TaskFilterPreference>;
-  setCycleFilter: (scopeKey: string | null, update: Partial<TaskFilterPreference>) => void;
+  setTaskFilter: (scopeKey: string | null, update: Partial<TaskFilterPreference>) => void;
   view: TasksSurfaceView;
   focusedTaskId: string | null;
   employeeSelection: TaskEmployeeSelection | null;
@@ -96,11 +94,9 @@ const readFocusedTaskIdFromLocation = (): string | null => {
 
 export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
   filtersByScope: readTaskFilterPreferences(),
-  setCycleFilter: (scopeKey, update) => {
+  setTaskFilter: (scopeKey, update) => {
     if (
       !scopeKey ||
-      (update.cycleStartDate !== undefined && !isTaskCycleSelection(update.cycleStartDate)) ||
-      (update.cycleStartDates !== undefined && !isTaskCycleSelections(update.cycleStartDates)) ||
       (update.creatorScope !== undefined && !['mine', 'all'].includes(update.creatorScope)) ||
       (update.teamId !== undefined && !update.teamId.trim()) ||
       (update.status !== undefined && !isTaskStatusScope(update.status))

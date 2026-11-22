@@ -10679,21 +10679,21 @@ async function initializeServices() {
 }
 
 function getWindowsIconPath(): string | undefined {
-  // Packaged windows inherit the release icon embedded in the executable.
-  if (app.isPackaged) return undefined;
-  const sourceRoot = process.env.AGLIT_DEV_SOURCE_ROOT;
+  if (process.platform !== 'win32') return undefined;
+  // In packaged builds, extraResources puts assets under process.resourcesPath/assets/
+  // In dev, the ico is at <repo>/assets/icons/icon.ico
   const workspaceRoot =
     typeof PathManager.findWorkspaceRoot === 'function' ? PathManager.findWorkspaceRoot() : null;
-  const iconName = sourceRoot || isDev ? 'icon-dev.ico' : 'icon.ico';
-  const roots = [
-    sourceRoot,
-    workspaceRoot,
-    ...['../../../..', '../../..', '../..', '..'].map(relative => path.resolve(__dirname, relative)),
-  ];
-  for (const root of roots) {
-    if (!root) continue;
-    const icon = path.join(root, 'assets', 'icons', iconName);
-    if (fs.existsSync(icon)) return icon;
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'assets', 'icons', 'icon.ico') : '',
+    workspaceRoot ? path.join(workspaceRoot, 'assets', 'icons', 'icon.ico') : '',
+    path.join(__dirname, '..', '..', '..', '..', 'assets', 'icons', 'icon.ico'),
+    path.join(__dirname, '..', '..', '..', 'assets', 'icons', 'icon.ico'),
+    path.join(__dirname, '..', '..', 'assets', 'icons', 'icon.ico'),
+    path.join(__dirname, '..', 'assets', 'icons', 'icon.ico'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
   }
   return undefined;
 }

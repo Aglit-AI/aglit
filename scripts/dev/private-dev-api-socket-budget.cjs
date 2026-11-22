@@ -64,4 +64,4 @@ function inspectPrivateDevApiSockets(rootPid, limit = Math.floor(ephemeralPortCo
   return {count, limit, exceeded: count > limit, top};
 }
 
-module.exports = {inspectPrivateDevApiSockets};
+module.exports = {inspectPrivateDevApiSockets, processTree};

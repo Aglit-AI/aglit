@@ -5,13 +5,14 @@ import { VirtualList } from '../shared/VirtualList';
 import { TaskCardDetails } from './TaskCardDetails';
 import { type ParentTaskLabel, TaskCompactMetadata } from './TaskCompactMetadata';
 import { getTaskStatusBucket } from './taskStatus';
+import { timelineDayKey } from './taskTimelineDate';
 
 type Summary = P1ChatConversationSummary;
 type Props = {
   summaries: Summary[];
-  cycleStartDate: string;
   days: string[];
   loading?: boolean;
+  hasMoreTasks?: boolean;
   issueKeyBySummaryId: Map<string, string>;
   parentTaskLabels: Map<string, ParentTaskLabel>;
   onOpenTask: (summary: Summary) => void;
@@ -20,9 +21,32 @@ type Props = {
   onCurrentWeek: () => void;
 };
 
-function cycleOf(summary: Summary): string | undefined {
-  const task = (summary.sessionContext as { task?: { cycleStartDate?: string } })?.task;
-  return task?.cycleStartDate?.trim() || undefined;
+function activitySpans(summary: Summary, days: string[]) {
+  const context = summary.sessionContext as Record<string, unknown> | undefined;
+  const task = context?.task as Record<string, unknown> | undefined;
+  const dayKey = (value: unknown) => {
+    if (typeof value === 'string') return timelineDayKey(value);
+    const date = typeof value === 'number' ? new Date(value) : value;
+    return date instanceof Date && Number.isFinite(date.getTime()) ? timelineDayKey(date.toISOString()) : null;
+  };
+  const lastMessage = (summary as Summary & { lastMessageActivity?: unknown }).lastMessageActivity;
+  const started = task?.latestRunStatus === 'pending' ? null : dayKey(task?.latestRunStartedAt);
+  const worked = new Set([
+    ...(Array.isArray(task?.workDays) ? task.workDays.map(dayKey) : []),
+    started,
+    started ? dayKey(task?.latestRunFinishedAt) : null,
+    dayKey(task?.lastRunAt),
+    dayKey(context?.lastRunAt),
+    dayKey(lastMessage ?? context?.lastMessageActivity),
+  ]);
+  const spans: { start: number; end: number }[] = [];
+  days.forEach((day, index) => {
+    if (!worked.has(day)) return;
+    const previous = spans.at(-1);
+    if (previous?.end === index) previous.end = index + 1;
+    else spans.push({ start: index, end: index + 1 });
+  });
+  return spans;
 }
 
 const statusLabel = (summary: Summary) =>
@@ -34,13 +58,10 @@ const statusLabel = (summary: Summary) =>
   })[getTaskStatusBucket(summary)];
 
 export function TaskTimelinePanel(props: Props) {
-  const { summaries, cycleStartDate, days, onOpenTask } = props;
+  const { summaries, days, onOpenTask } = props;
   const conversations = useSessionConversationStore(state => state.conversations);
-  const selected = summaries.filter(summary => cycleOf(summary) === cycleStartDate);
-  const other = summaries.filter(
-    summary => cycleOf(summary) && cycleOf(summary) !== cycleStartDate
-  );
-  const backlog = summaries.filter(summary => !cycleOf(summary));
+  const selected = summaries.map(summary => ({ summary, spans: activitySpans(summary, days) }))
+    .filter(item => item.spans.length > 0);
 
   const metadata = (summary: Summary) => (
         <TaskCompactMetadata
@@ -53,55 +74,21 @@ export function TaskTimelinePanel(props: Props) {
         />
   );
 
-  const cards = (tasks: Summary[], showCycle: boolean) => (
-      <section className="mb-4 min-w-0">
-        <VirtualList items={tasks} itemKey={summary => summary.id} estimatedHeight={220}
-          minColumnWidth={280} gap={8}>
-          {summary => (
-            <div
-              key={summary.id}
-              className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3"
-            >
-              <button
-                type="button"
-                onClick={() => onOpenTask(summary)}
-                className="block w-full text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10"
-              >
-                <span className="block break-words text-sm font-semibold text-neutral-900">
-                  {summary.title}
-                </span>
-                {showCycle ? (
-                  <span className="text-xs text-neutral-600">Week of {cycleOf(summary)}</span>
-                ) : null}
-              </button>
-              <TaskCardDetails summary={summary} />
-              {metadata(summary)}
-            </div>
-          )}
-        </VirtualList>
-      </section>
-  );
-
   return (
     <div
-      className="h-full overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3 sm:p-5"
-      aria-label="Task timeline"
+      className="h-full overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3 text-neutral-900 sm:p-5"
+      aria-label="Task calendar"
     >
-      {summaries.length === 0 ? (
-        <p className="text-sm text-neutral-500">
-          {props.loading ? 'Loading tasks' : 'No tasks to display.'}
-        </p>
-      ) : null}
-      <div className="mb-5" aria-label="Selected planning cycle">
+      <div aria-label="Selected calendar week">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-neutral-700">
-            Sprint · {days[0]} – {days[days.length - 1]}
+            {days[0]} – {days[days.length - 1]}
           </h2>
           <div className="flex gap-2 text-xs">
             <button
               type="button"
               onClick={() => props.onChangeWeek(-1)}
-              aria-label="Previous planning week"
+              aria-label="Previous calendar week"
               className="rounded border border-neutral-200 px-2 py-1 hover:bg-neutral-50"
             >
               Previous
@@ -109,7 +96,7 @@ export function TaskTimelinePanel(props: Props) {
             <button
               type="button"
               onClick={props.onCurrentWeek}
-              aria-label="Current planning week"
+              aria-label="Current calendar week"
               className="rounded border border-neutral-200 px-2 py-1 hover:bg-neutral-50"
             >
               Current
@@ -117,40 +104,48 @@ export function TaskTimelinePanel(props: Props) {
             <button
               type="button"
               onClick={() => props.onChangeWeek(1)}
-              aria-label="Next planning week"
+              aria-label="Next calendar week"
               className="rounded border border-neutral-200 px-2 py-1 hover:bg-neutral-50"
             >
               Next
             </button>
           </div>
         </div>
+        {selected.length === 0 ? (
+          <p className="mb-2 text-sm text-neutral-500" role="status">
+            {props.loading ? 'Loading tasks…' : props.hasMoreTasks
+              ? 'No activity in the loaded tasks this week. Load more tasks to check older activity.'
+              : 'No recorded task activity this week.'}
+          </p>
+        ) : null}
         <div className="overflow-x-auto rounded-lg border border-neutral-200">
-          <div style={{ minWidth: `${256 + days.length * 112}px` }}>
+          <div className="min-w-[616px] sm:min-w-[1040px]">
             <div className="flex border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
-              <span className="w-64 shrink-0 border-r border-neutral-200 px-3 py-2">
+              <span className="hidden w-64 shrink-0 border-r border-neutral-200 px-3 py-2 sm:block">
                 Task
               </span>
               <div
                 className="grid flex-1"
-                style={{ gridTemplateColumns: `repeat(${days.length}, minmax(112px, 1fr))` }}
+                style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}
               >
                 {days.map(day => (
-                  <span key={day} className="border-r border-neutral-200 px-2 py-2 text-center">
+                  <span key={day} className="border-r border-neutral-200 px-1 py-2 text-center sm:px-2">
                     {new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
                       month: 'short',
                       day: 'numeric',
+                      weekday: 'short',
                     })}
                   </span>
                 ))}
               </div>
             </div>
-                <VirtualList items={selected} itemKey={summary => summary.id} estimatedHeight={160}>
-                {summary => (
+                <VirtualList items={selected} itemKey={item => item.summary.id} estimatedHeight={160}>
+                {({ summary, spans }) => (
                     <div
                       key={summary.id}
                       className="flex border-b border-neutral-100 text-sm last:border-b-0"
                     >
-                      <div className="w-64 shrink-0 border-r border-neutral-200 px-3 py-2">
+                      <div className="hidden w-64 shrink-0 border-r border-neutral-200 px-3 py-2 sm:block">
                         <button
                           type="button"
                           onClick={() => onOpenTask(summary)}
@@ -167,22 +162,24 @@ export function TaskTimelinePanel(props: Props) {
                       <div
                         className="grid flex-1"
                         style={{
-                          gridTemplateColumns: `repeat(${days.length}, minmax(112px, 1fr))`,
+                          gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
                         }}
                       >
-                        <div
+                        {spans.map(({ start, end }) => <div
+                          key={start}
                           className="flex min-h-14 items-center px-2"
-                          style={{ gridColumn: '1 / -1' }}
+                          style={{ gridColumn: `${start + 1} / ${end + 1}`, gridRow: 1 }}
                         >
                           <button
                             type="button"
                             onClick={() => onOpenTask(summary)}
                             className="w-full rounded-md bg-indigo-500 px-3 py-1.5 text-left text-xs font-semibold text-white shadow-sm hover:opacity-85"
-                            aria-label={`Open ${summary.title}, planned for week of ${cycleStartDate}`}
+                            aria-label={`Open ${summary.title}, worked ${days[start]}${end > start + 1 ? ` through ${days[end - 1]}` : ''}`}
                           >
-                            {statusLabel(summary)}
+                            <span className="block truncate" title={summary.title}>{summary.title}</span>
+                            <span className="hidden sm:inline">{statusLabel(summary)}</span>
                           </button>
-                        </div>
+                        </div>)}
                       </div>
                     </div>
                 )}
@@ -190,20 +187,6 @@ export function TaskTimelinePanel(props: Props) {
           </div>
         </div>
       </div>
-      {other.length ? (
-        <section aria-label="Other planning cycles" className="mb-5">
-          <h2 className="mb-2 text-sm font-semibold text-neutral-700">Other cycles</h2>
-          {cards(other, true)}
-        </section>
-      ) : null}
-      {backlog.length ? (
-        <section aria-label="Backlog tasks">
-          <h2 className="mb-2 text-sm font-semibold text-neutral-700">
-            Backlog · No planning cycle
-          </h2>
-          {cards(backlog, false)}
-        </section>
-      ) : null}
     </div>
   );
 }

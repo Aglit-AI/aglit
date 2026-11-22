@@ -1,7 +1,8 @@
 import {ProjectSmbWorkspace} from './projectSmbWorkspace';
 import { recordNativeFilesListing, recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
-import { readMobileModelSelection, mobileModelProxyDevice, type MobileModelSelection } from './mobileModelSelection';
+import { readMobileModelSelection, mobileModelProxyDevice, mobileModelPoolId, isMobileTeamPoolId, type MobileModelSelection } from './mobileModelSelection';
+import { mobilePoolAvailable } from './mobileProviderProxy';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
@@ -187,7 +188,7 @@ export class OnDeviceComputer {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
     this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text, storage.syncedFiles?.workspace, () => this.workspaceListeners.forEach(listener => listener()));
-    this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: this.localProviderPreview ? undefined : mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
+    this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: this.localProviderPreview ? undefined : mobileModelProxyDevice(this.modelSelection), poolId: this.localProviderPreview ? undefined : mobileModelPoolId(this.modelSelection), sharedModels: this.sharedModels }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
     const transport: RuntimeApiTransport = async request => {
       const schema = RUNTIME_API_ROUTE_DEFS[request.operationId]?.requestBodySchema;
@@ -297,9 +298,9 @@ export class OnDeviceComputer {
   stop() { this.activeTurn?.abort(); this.activeTerminal?.abort(); }
   get configuredProvider(): MobileOAuthProvider { return this.configuration?.provider ?? 'codex'; }
   providerSupported(provider: MobileOAuthProvider) { return this.adapter.supports(provider); }
-  selectProvider(provider: MobileOAuthProvider, localAccounts = false) {
+  selectProvider(provider: MobileOAuthProvider, localAccounts = false, resetDraft = false) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
-    if (this.selectedProvider === provider && this.localProviderPreview === localAccounts) return;
+    if (!(resetDraft && !this.configuration && this.modelSelection) && this.selectedProvider === provider && this.localProviderPreview === localAccounts) return;
     if (!this.providerSupported(provider)) throw new Error('This OAuth provider is unavailable in this native build');
     if (!this.configuration) this.modelSelection = null;
     // Local settings previews retain the saved source until Save or cancellation.
@@ -333,17 +334,33 @@ export class OnDeviceComputer {
     };
   }
   providerModels() { return this.adapter.models(); }
+  private availablePools() {
+    return mobilePoolAvailable && this.storage.providerNamespace && this.sharedModels ? this.sharedModels.poolConnections() : Promise.resolve([]);
+  }
   async modelCatalog(useModelProxy = this.modelSettings().useModelProxy, connectionId = this.modelSettings().connectionId) {
     if (!useModelProxy) {
       if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
       this.providerBusy = true;
       try {
-        const models = await this.adapter.models(false);
-        const accounts = await this.sharedModels?.connections() ?? [];
-        return { models, accounts, proxyingEnabled: accounts.length > 0 };
+        const [local, pools, shared] = await Promise.all([
+          Promise.resolve().then(() => this.adapter.models(false)).then(
+            models => ({ ok: true, models } as const), error => ({ ok: false, error } as const),
+          ),
+          this.availablePools(),
+          this.sharedModels?.connections() ?? [],
+        ]);
+        if (local.ok === false && !pools.some(pool => pool.available && pool.models.length > 0)) throw local.error;
+        const accounts = [...pools, ...shared];
+        return { models: local.ok ? local.models : [], accounts, proxyingEnabled: accounts.length > 0 };
       } finally { this.providerBusy = false; }
     }
     if (!this.sharedModels) throw new Error('Sign in to Aglit to use shared models');
+    if (isMobileTeamPoolId(connectionId)) {
+      const accounts = await this.availablePools();
+      const selected = accounts.find(row => row.id === connectionId);
+      if (!selected) throw new Error('Model Account Pool unavailable');
+      return { models: selected.models, accounts, proxyingEnabled: true };
+    }
     const accounts = await this.sharedModels.connections();
     const selected = connectionId ? accounts.find(row => row.id === connectionId) : accounts[0];
     if (connectionId && !selected) throw new Error('Shared model connection unavailable');
@@ -353,19 +370,31 @@ export class OnDeviceComputer {
     return { models, accounts: resolved, proxyingEnabled: accounts.length > 0 };
   }
   async providerAccounts() {
-    const local = await this.adapter.accounts();
-    if (this.configuration || this.selectedProvider !== 'codex') return local;
-    const shared = await this.sharedModels?.connections() ?? [];
-    return [...local, ...shared.slice(0, Math.max(0, 32 - local.length)).map(account => ({ id: account.id, label: account.name.slice(0, 256),
-      selected: this.modelSelection?.connectionId === account.id }))];
+    if (this.configuration || this.selectedProvider !== 'codex') return this.adapter.accounts();
+    const sharedModels = this.sharedModels;
+    const [pools, shared] = await Promise.all([this.availablePools(), sharedModels?.connections() ?? []]);
+    const availablePools = pools.filter(pool => pool.available && pool.models.length > 0);
+    const local = await this.adapter.accounts().catch(error => {
+      if (!availablePools.length) throw error;
+      return [];
+    });
+    if (this.sharedModels !== sharedModels || this.configuration || this.selectedProvider !== 'codex') throw new Error('Provider account changed');
+    const selected = this.modelSelection?.connectionId;
+    const sharedAccounts = [...availablePools, ...shared].map(account => ({ id: account.id, label: account.name.slice(0, 256), selected: selected === account.id }));
+    const localAccounts = selected ? local.map(account => ({ ...account, selected: false })) : local;
+    const selectedShared = sharedAccounts.find(account => account.selected);
+    return [...(selectedShared ? [selectedShared] : []), ...sharedAccounts.filter(account => !account.selected && isMobileTeamPoolId(account.id)),
+      ...localAccounts, ...sharedAccounts.filter(account => !account.selected && !isMobileTeamPoolId(account.id))].slice(0, 32);
   }
   async selectProviderAccount(id: string) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     this.providerBusy = true;
     const previous = this.modelSelection;
     try {
-      if (!this.configuration && this.selectedProvider === 'codex' && id.startsWith('remote:')) {
-        const accounts = await this.sharedModels?.connections() ?? [];
+      if (!this.configuration && this.selectedProvider === 'codex' && (id.startsWith('remote:') || isMobileTeamPoolId(id))) {
+        const models = this.sharedModels;
+        const accounts = isMobileTeamPoolId(id) ? await this.availablePools() : await models?.connections() ?? [];
+        if (models !== this.sharedModels) throw new Error('Model account changed');
         const account = accounts.find(row => row.id === id);
         if (!account?.models.length) throw new Error('Shared model connection unavailable');
         this.modelSelection = readMobileModelSelection({ provider: 'codex', model: account.models[0].id,
@@ -604,12 +633,12 @@ export class OnDeviceComputer {
     } finally { signal?.removeEventListener('abort', forwardAbort); lifecycle.remove(); }
   }
 
-  createSessionRunner(session: MobileCodexSession) {
+  createSessionRunner(session: MobileCodexSession, readImage?: (reference: string) => Promise<string>) {
     const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => {
       const scoped = session.workingDirectory && input.action.startsWith('files_') && 'path' in input && typeof input.path === 'string'
         ? { ...input, path: resolveWorkspacePath(input.path, this.terminal.cwd) } : input;
       return this.executeTool(scoped, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore);
-    }, () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
+    }, () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), poolId: mobileModelPoolId(this.modelSelection), sharedModels: this.sharedModels }));
     const invoke = async (signal: AbortSignal, action: (signal: AbortSignal) => Promise<string>) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');
@@ -629,9 +658,16 @@ export class OnDeviceComputer {
       finally { signal.removeEventListener('abort', stop); if (this.activeTurn === controller) this.activeTurn = null; }
     };
     return {
-      run: (message: string, signal: AbortSignal, clientMessageId?: string) => {
+      run: (message: string, signal: AbortSignal, clientMessageId?: string, attachments?: import('@aglit-ai/types').SessionMessageAttachment[]) => {
         session.clientMessageId = clientMessageId;
-        return invoke(signal, owned => adapter.run(message, this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt()));
+        return invoke(signal, async owned => {
+          const images = await Promise.all((attachments ?? []).map(attachment => {
+            if (!readImage || !attachment.sessionAssetUri) throw new Error('Chat image is unavailable');
+            return readImage(attachment.sessionAssetUri);
+          }));
+          if (owned.aborted) throw new Error('Stopped');
+          return adapter.run(message, this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt(), images);
+        });
       },
       followUp: (message: string, clientMessageId: string) => adapter.followUp(message, clientMessageId),
       prepareVoice: (signal: AbortSignal) => invoke(signal, owned => adapter.prepareVoiceThread(this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt())),

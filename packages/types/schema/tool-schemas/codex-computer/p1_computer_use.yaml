@@ -10,9 +10,11 @@ p1_computer_use:
     focus_window: "Focus window"
     close: "Close automation session"
     inspect_system_prompt: "Inspect system prompt"
+    inspect_window_structure: "Inspect window structure"
     respond_system_prompt: "Respond to system prompt"
   description: Control native apps through the open-source Open Computer Use runtime. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Mac uses DesktopService for inspected Keychain permission and Passwords unlock prompts. Allow can enter only the executing device’s configured system credential through the existing exact-window native input service; it never accepts a password argument or changes persistent access. Challenges are single-use and expire. Windows supports credential-free English UAC Yes/No through a process-bound native broker admitted by administrator setup; otherwise secure desktop returns secure_desktop_unavailable. Unknown prompts and persistent grants remain unavailable. Close ends the runtime without closing user apps. For macOS applications, use fill_saved_password with the saved credential_id and the exact verified app window. The credential lookup label can differ from the destination. When the user explicitly requests entry in a visible text field, focus that field and set allow_visible_input. The destination can display or store the value. For Passwords and SecurityAgent, fill_saved_password enters into the secure field without submitting. Use respond_system_prompt when you need to approve or deny an inspected system prompt. Do not retry a failed mutation automatically.
   categories: [Browser, App]
+  isReadOnly: [inspect_window_structure]
   inputSchema:
     oneOf:
       - type: object
@@ -36,6 +38,27 @@ p1_computer_use:
             type: boolean
             description: If the user explicitly requests visible entry, replace the focused editable field in the frontmost app window. The destination may display or store the password. This action does not submit the field. Omit to use the app's secure password field. Passwords and SecurityAgent always use their secure fields.
         required: [action, credential_id, app_id, window_id]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: inspect_window_structure
+            x_aglit_ai_action_presentation:
+              inspect_window_structure:
+                displayName: Inspect window structure
+                approvalPolicy: read_only
+            description: Read only standard control roles from one verified macOS window, without JavaScript, focus, text, values, or screenshots. Protected system prompts are not supported.
+          app_id:
+            type: string
+            minLength: 1
+            maxLength: 1024
+            description: Exact macOS app ID from native window inventory on this device.
+          window_id:
+            type: string
+            pattern: '^[1-9][0-9]{0,15}$'
+            description: Exact live window ID from the same inventory.
+        required: [action, app_id, window_id]
       - type: object
         additionalProperties: false
         properties:

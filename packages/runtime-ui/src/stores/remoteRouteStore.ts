@@ -279,7 +279,8 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
 
   const url = new URL(window.location.href);
   const routeState = matchRemoteRoute(url.pathname, url.search);
-  const queryDeviceId = trimString(url.searchParams.get('deviceId'));
+  const isCodePage = /^\/(projects|code)\/*$/.test(url.pathname);
+  const queryDeviceId = isCodePage ? null : trimString(url.searchParams.get('deviceId'));
   const queryView =
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
@@ -293,7 +294,8 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   // An employee route's query may select a peripheral, so it cannot bootstrap
   // the runtime. A new document resolves the employee through the account roster.
   const deviceId = routeState.employeeId ? employeeRouteDevice
-    : routeState.deviceId ?? queryDeviceId ?? trimString(defaultPageScope?.deviceId) ?? getNativeRemoteDeviceId();
+    : (isCodePage ? trimString(historyScope?.deviceId) : routeState.deviceId ?? queryDeviceId) ??
+      trimString(defaultPageScope?.deviceId) ?? getNativeRemoteDeviceId();
   // The private local chat keeps its selection in this exact history entry,
   // without putting native employee metadata in the public URL. Reloading the
   // document must not discard that presentation pointer. Native reads still
@@ -316,6 +318,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     employeeId: routeState.employeeId ??
       trimString(url.searchParams.get('employeeId')) ?? trimString(url.searchParams.get('agent')) ??
+      (isCodePage ? trimString(historyScope?.employeeId) : null) ??
       trimString(defaultPageScope?.employeeId),
     sessionInitEmployeeId: trimString(url.searchParams.get('sessionInitEmployeeId')),
   });
@@ -350,11 +353,16 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   } else if (nextState.view === 'file-editor') {
     url.pathname = REMOTE_ROUTE_PATTERNS.deviceFileEditor;
     if (deviceId) url.searchParams.set('deviceId', deviceId);
-  } else if (replace && sourceUrl.pathname.replace(/\/+$/, '') === '/code' && nextState.view === 'new-chat' &&
-      (!sourceUrl.searchParams.has('deviceId') || sourceUrl.searchParams.get('deviceId') === deviceId || !deviceId)) {
-    url.pathname = '/code';
-    const codeDevice = deviceId ?? sourceUrl.searchParams.get('deviceId');
-    if (codeDevice) url.searchParams.set('deviceId', codeDevice);
+  } else if (replace && /^\/(projects|code)\/*$/.test(sourceUrl.pathname) && nextState.view === 'new-chat') {
+    url.pathname = '/projects';
+    if (sourceUrl.searchParams.get('view') === 'pipelines') {
+      url.searchParams.set('view', 'pipelines');
+      for (const key of ['pipelineDeviceId', 'pipelineId', 'pipelineRunId', 'pipelineAttemptId']) {
+        const value = sourceUrl.searchParams.get(key);
+        if (value && /^[A-Za-z0-9._:-]{1,200}$/.test(value)) url.searchParams.set(key, value);
+      }
+      url.hash = sourceUrl.hash;
+    }
   } else if (replace && deviceId && sourceRoute.routeId === 'deviceHome' && nextState.view === 'new-chat') {
     url.pathname = REMOTE_ROUTE_PATTERNS.deviceHome;
     url.searchParams.set('deviceId', deviceId);
@@ -426,7 +434,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   // target until its settings panel mounts. A user navigation or scope change
   // clears it through the ordinary route writer.
   const pipelineKeys = ['pipelineId', 'pipelineRunId', 'pipelineAttemptId'];
-  if (replace && deviceId && sourceUrl.searchParams.get('deviceId') === deviceId &&
+  if (url.pathname !== '/projects' && replace && deviceId && sourceUrl.searchParams.get('deviceId') === deviceId &&
       (!sourceRoute.employeeId || sourceRoute.employeeId === employeeId) &&
       sourceUrl.searchParams.get('settings') === 'pipelines' &&
       pipelineKeys.every(key => /^[A-Za-z0-9._:-]{1,200}$/.test(sourceUrl.searchParams.get(key) || ''))) {
@@ -442,7 +450,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     ...window.history.state,
     aglitRemoteRouteScope: {
       deviceId,
-      employeeId: destinationRoute.employeeId ?? (destinationRoute.routeId === 'employeeChat' ? employeeId : null),
+      employeeId: destinationRoute.employeeId ?? (destinationRoute.routeId === 'employeeChat' || url.pathname === '/projects' ? employeeId : null),
       sessionId: nextState.sessionId,
     },
   };

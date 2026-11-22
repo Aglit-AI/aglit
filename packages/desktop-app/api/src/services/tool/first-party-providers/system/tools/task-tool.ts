@@ -46,6 +46,9 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
+import { releaseProviderInvocationsForSession } from '../../../../chat/chat-orchestrator-service';
+import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
@@ -70,6 +73,7 @@ import {
 import { TaskService } from '../../../../task/task-service';
 import type { TaskCreationAudience } from '../../../../task/task-creation-audience';
 import { resolveReassignmentProject, type ReassignmentProject } from '../../../../devices/task-reassignment-project';
+import { assertTaskNotReassigning } from '../../../../devices/task-reassignment-state';
 import { handleTaskApprovalAction } from '../../../../task/task-approval-runtime';
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
@@ -99,12 +103,11 @@ type TaskToolRuntimeArgs = {
   rangeEndMs?: number;
   rangeLabel?: string;
   prioritize_actionable?: boolean;
-  include_cycleless?: boolean;
+  complete_session_id?: string;
 };
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
-    cycle_start_dates?: string[];
     category?: string;
     empty_if_project_unavailable?: boolean;
     autoApproveTools?: boolean;
@@ -1046,12 +1049,6 @@ export class TaskTool extends BaseTool {
     if (!name) {
       return this.createErrorResult('name is required for creating a new task.');
     }
-    const cycleStartDate = args.cycle_start_date;
-    if (cycleStartDate === null) {
-      return this.createErrorResult(
-        'cycle_start_date cannot be null on create; omit it for Backlog. Use update to clear an existing cycle.'
-      );
-    }
 
     const imageAttachments = resolveTaskImageAttachments({
       images: (args as Record<string, unknown>).images,
@@ -1186,7 +1183,6 @@ export class TaskTool extends BaseTool {
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       parentTaskId: requestedParentId,
-      ...(cycleStartDate !== undefined ? { cycleStartDate } : {}),
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
         ? ((args as Record<string, unknown>).required_resources as unknown[])
@@ -1667,8 +1663,6 @@ this.notifyTaskCreated(
       updateRequest.reportHandoffPolicy = cleanUpdates.reportHandoffPolicy;
     if (cleanUpdates.project_color !== undefined)
       updateRequest.projectColor = cleanUpdates.project_color;
-    if (cleanUpdates.cycle_start_date !== undefined)
-      updateRequest.cycleStartDate = cleanUpdates.cycle_start_date;
     if (cleanUpdates.description !== undefined)
       updateRequest.description = String(cleanUpdates.description);
     if (Array.isArray(cleanUpdates.categories))
@@ -2158,19 +2152,6 @@ this.notifyTaskCreated(
     const originSessionId = parseOptionalNonEmptyString(args.origin_session_id);
     const originEmployeeId = args._nativeConsoleAuthority?.employeeId ?? args._contextEmployeeId;
     const originDeviceId = originSessionId ? getLocalSessionDeviceId() : undefined;
-    const cycleFilter = parseOptionalNonEmptyString(args.cycle_start_date);
-    const selectedCycles = [...new Set(args.cycle_start_dates ?? (cycleFilter ? [cycleFilter] : []))].sort();
-    for (const cycle of selectedCycles) {
-      if (cycle === 'backlog') continue;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(cycle)) {
-        return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
-      }
-      const date = new Date(`${cycle}T00:00:00.000Z`);
-      if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== cycle ||
-          date.getUTCDay() !== 1) {
-        return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
-      }
-    }
 
     // Task status is durable state. The board's hot list path must not inspect every task run or
     // session timeline: large task stores can otherwise exceed the remote generation proxy
@@ -2186,9 +2167,6 @@ this.notifyTaskCreated(
       scopedSnapshots = new Map();
       this.taskListSnapshots.set(tasks, scopedSnapshots);
     }
-    const includeCycleless = selectedCycles.includes('backlog') ||
-      Boolean(cycleFilter && args.include_cycleless === true);
-    const cycleDates = new Set(selectedCycles.filter(cycle => cycle !== 'backlog'));
     const scope = JSON.stringify([
       args._nativeConsoleAuthority?.employeeId,
       args._nativeConsoleAuthority?.deviceId,
@@ -2197,8 +2175,6 @@ this.notifyTaskCreated(
       args.kind,
       parentTaskId,
       originSessionId,
-      selectedCycles,
-      includeCycleless,
       categoryFilter,
       args.needs_attention === true,
     ]);
@@ -2239,11 +2215,7 @@ this.notifyTaskCreated(
                 task.delegatedExecution.originSessionId === originSessionId)))) &&
           (args.needs_attention !== true || Boolean(task.attentionReason?.trim())) &&
           (!categoryFilter || task.categories?.some(category =>
-            typeof category === 'string' && category.trim() === categoryFilter)) &&
-          (!selectedCycles.length ||
-            (includeCycleless && !task.cycleStartDate) ||
-            (typeof task.cycleStartDate === 'string' && cycleDates.has(task.cycleStartDate.trim())) ||
-            task.workedCycleStartDates?.some(cycle => cycleDates.has(cycle)))
+            typeof category === 'string' && category.trim() === categoryFilter))
       );
       scopedSnapshots.set(scope, scopedTasks);
     }
@@ -2908,11 +2880,42 @@ this.notifyTaskCreated(
     }
 
     const scheduler = container.resolve(TaskExecutionService);
+    const terminatingSession = args.complete_session_id;
+    const employeeId = args._contextEmployeeId;
+    if (terminatingSession) {
+      if (!employeeId || args._contextSessionId !== terminatingSession || getTaskDefinitionEmployeeId(task) !== employeeId ||
+          task.isSystemTask || task.kind === 'project' || task.delegatedExecution?.role === 'manager' ||
+          ![task.chatSessionId, task.latestRunChatSessionId].includes(terminatingSession)) {
+        return this.createErrorResult('The original employee and task chat are required to terminate this task.');
+      }
+      const { userDataPath } = container.resolve(FileStorageManager);
+      assertCanonicalChatScope({
+        userDataPath,
+        sessionId: terminatingSession, authorizedEmployeeId: employeeId,
+        requiredTaskId: task.id, requirePersistedScope: true,
+      });
+      assertTaskNotReassigning(userDataPath, task.id, terminatingSession);
+      if (task.status === 'completed') return this.createSuccessResult({
+        success: true, action: 'cancel', taskId: task.id, cancelled: false,
+      });
+    }
     const schedulerCancelled = scheduler.requestCancel(task.id);
     const orphanCancelled = schedulerCancelled
       ? false
       : await scheduler.reconcileOrphanedRunningRunCancellation(task);
     const cancelled = schedulerCancelled || orphanCancelled;
+
+    if (terminatingSession && employeeId) {
+      const reason = 'Terminated from Notifications; remaining work was cancelled.';
+      await releaseProviderInvocationsForSession(terminatingSession, { reason, pausedByUser: true });
+      const todos = container.resolve(SessionTodoService);
+      const summary = await todos.getSummary(employeeId, terminatingSession);
+      for (const item of summary.unresolvedItems) {
+        if (item.type !== 'message') await todos.markCancelled(employeeId, terminatingSession, item.id, 'no_longer_needed', reason);
+      }
+      const completed = await this.taskService.updateTask(task.id, { status: 'completed', nextRunAt: null, resolutionNote: reason });
+      if (completed?.status !== 'completed') return this.createErrorResult('The task could not be verified as completed.');
+    }
 
     return this.createSuccessResult({
       success: true,

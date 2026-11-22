@@ -10,10 +10,12 @@ import {
   LiveStream,
   SessionPausedAction,
   ToolExecutionRecord,
+  buildEmployeeChatPath,
+  isApprovalAssetInScope,
   isNativeApprovalPausedAction,
   readApprovalResource,
 } from '@aglit-ai/types';
-import { Code2, ScrollText } from 'lucide-react';
+import { Code2, Maximize2, ScrollText } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import {
@@ -22,6 +24,7 @@ import {
 } from '../../stores/toolPresentationStore';
 import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
+import { NotificationChatTitleLink } from '../NotificationChatLink';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { OverlayLayerContext } from '../overlayLayer';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from '../approvalActionStyles';
@@ -720,10 +723,18 @@ function ToolDetailDialogComponent({
       </div>
     </div>
   );
-  const resourceAction = approvalResource && employeeId && derivedSessionId ? (
+  const resourceLabel = approvalResource?.label;
+  const resourceMatch = resourceLabel && approvalQuestion
+    ? new RegExp(resourceLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(approvalQuestion)
+    : null;
+  const resourceAction = approvalResource && employeeId && derivedSessionId && (
+    !approvalResource.uri.startsWith('/session-assets/') ||
+    isApprovalAssetInScope(approvalResource.uri, employeeId, derivedSessionId)
+  ) ? (
     <ApprovalResourceAction
       key={approvalResource.uri}
-      resource={approvalResource}
+      inline
+      resource={resourceMatch ? { ...approvalResource, label: resourceMatch[0] } : approvalResource}
       scope={{ employeeId, sessionId: derivedSessionId, deviceId: deviceId ?? undefined }}
     />
   ) : null;
@@ -735,19 +746,25 @@ function ToolDetailDialogComponent({
           type="button"
           onClick={() => setAuditOpen(true)}
           title="View saved evidence for this tool"
+          aria-label="View audit evidence"
           className={isApprovalMode ? "inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-neutral-200 bg-white px-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500" : approvalContextActionClass}
         >
-          <ScrollText size={14} aria-hidden="true" className="shrink-0" />
-          Audit
+          {isApprovalMode ? <><ScrollText size={14} aria-hidden="true" className="shrink-0" />Audit</> : <Maximize2 size={14} aria-hidden="true" />}
         </button>
       ) : null}
     </span>
   ) : null;
   const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
   const headerTitle = (
-    <span className={`inline-flex max-w-full min-w-0 flex-col gap-1.5 whitespace-normal ${headerActions ? 'w-full items-stretch' : 'items-start'}`}>
-      {approvalContext && <span className="break-words text-sm font-semibold text-neutral-950">{approvalContext}</span>}
-      <span className="inline-flex min-w-0 items-center gap-2">
+    <span className="inline-flex max-w-full min-w-0 flex-col items-start gap-1.5 whitespace-normal">
+      {isApprovalMode && typeof approvalContext === 'string' && approvalContext && employeeId && derivedSessionId ? (
+        <NotificationChatTitleLink
+          href={buildEmployeeChatPath(employeeId, { sessionId: derivedSessionId, deviceId })}
+          label={approvalContext}
+          onOpen={onClose}
+        />
+      ) : approvalContext && <span className="break-words text-sm font-semibold text-neutral-950">{approvalContext}</span>}
+      <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1">
         {headerToolExecution ? (
           <ToolPillDisplay
             tool={headerToolExecution}
@@ -857,9 +874,13 @@ function ToolDetailDialogComponent({
     ) : null;
   const body = (
     <div ref={auditPreviewRef} className={`flex min-h-0 flex-col ${useApprovalDialog || inlineApproval ? '' : 'h-full'}`}>
-      {isApprovalMode && approvalQuestion ? (
+      {isApprovalMode && (approvalQuestion || resourceAction) ? (
         <p className="shrink-0 whitespace-pre-wrap text-sm font-medium leading-5 text-neutral-950 [overflow-wrap:anywhere]">
-          {approvalQuestion}
+          {approvalQuestion && resourceAction && resourceMatch ? (
+            <>{approvalQuestion.slice(0, resourceMatch.index)}{resourceAction}{approvalQuestion.slice(resourceMatch.index + resourceMatch[0].length)}</>
+          ) : (
+            <>{approvalQuestion}{approvalQuestion && resourceAction ? '\n' : null}{resourceAction}</>
+          )}
         </p>
       ) : null}
       {isApprovalMode ? batchHeaderTabs : null}

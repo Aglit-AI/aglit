@@ -466,14 +466,10 @@ p1_task:
             properties:
               employeeId: { type: string }
               sessionId: { type: string }
-          cycleStartDate:
-            type: string
-            format: date
-            description: Monday date identifying the task's seven-day planning cycle. Absence means Backlog.
-          workedCycleStartDates:
+          workDays:
             type: array
             readOnly: true
-            description: Local Monday dates of cycles with persisted task-chat turns, independent of planned cycle membership.
+            description: Local calendar dates with recorded task work.
             items:
               type: string
               format: date

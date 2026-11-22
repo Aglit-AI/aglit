@@ -39,10 +39,9 @@ import { SessionSubtasksTab } from '../components/chat/SessionSubtasksTab';
 import { matchesRecentChatParticipants } from '../components/recentChatFilters';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
-import { TaskSprintFilter } from '../components/tasks/TaskSprintFilter';
+import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
-import { matchesTaskCycle } from '../components/tasks/taskCycleFilter';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
@@ -58,7 +57,7 @@ import {
   getLatestTaskActivity,
   shouldPreferTaskDefinition,
 } from '../components/tasks/taskSummaryFreshness';
-import { planningCycleDate, shiftPlanningCycle } from '../components/tasks/taskTimelineDate';
+import { calendarWeekStart, shiftCalendarWeek } from '../components/tasks/taskTimelineDate';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
@@ -99,7 +98,6 @@ import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   DEFAULT_TASK_FILTER,
-  taskCycleSelections,
   taskFilterScopeKey,
 } from '../stores/taskFilterPreference';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
@@ -2295,42 +2293,30 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     .trim()
     .toLowerCase();
   const filterScopeKey = taskFilterScopeKey(currentUserEmail, taskDeviceId);
-  const cycleFilter = useTasksSurfaceStore(
+  const taskFilter = useTasksSurfaceStore(
     state =>
       (filterScopeKey ? state.filtersByScope[filterScopeKey] : undefined) ?? DEFAULT_TASK_FILTER
   );
-  const setCycleFilter = useTasksSurfaceStore(state => state.setCycleFilter);
-  const selectedTeamId = cycleFilter.teamId ?? 'all';
-  const setSelectedTeamId = (teamId: string) => setCycleFilter(filterScopeKey, { teamId });
-  const creatorScope = cycleFilter.creatorScope ?? 'mine';
+  const setTaskFilter = useTasksSurfaceStore(state => state.setTaskFilter);
+  const selectedTeamId = taskFilter.teamId ?? 'all';
+  const setSelectedTeamId = (teamId: string) => setTaskFilter(filterScopeKey, { teamId });
+  const creatorScope = taskFilter.creatorScope ?? 'all';
   const setCreatorScope = (creatorScope: 'mine' | 'all') =>
-    setCycleFilter(filterScopeKey, { creatorScope });
-  const selectedCycleStartDate =
-    taskCycleSelections(cycleFilter).find(date => date !== 'backlog' && date !== 'all') ??
-    'current';
-  const setSelectedCycleStartDate = (cycleStartDate: string) =>
-    setCycleFilter(filterScopeKey, {
-      cycleStartDate,
-      cycleStartDates: [
-        cycleStartDate,
-        ...taskCycleSelections(cycleFilter).filter(date => date === 'backlog'),
-      ],
-    });
-  const [planningClock, setPlanningClock] = React.useState(() => Date.now());
+    setTaskFilter(filterScopeKey, { creatorScope });
+  const [calendarWeekOffset, setCalendarWeekOffset] = React.useState(0);
+  const [calendarClock, setCalendarClock] = React.useState(() => Date.now());
   React.useEffect(() => {
-    const timer = window.setInterval(() => setPlanningClock(Date.now()), 60_000);
+    const timer = window.setInterval(() => setCalendarClock(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
-  const taskStatusScope = cycleFilter.status ?? 'all';
+  const taskStatusScope = taskFilter.status ?? 'all';
   const setTaskStatusScope = (status: 'active' | 'completed' | 'all') =>
-    setCycleFilter(filterScopeKey, { status });
+    setTaskFilter(filterScopeKey, { status });
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
-  const currentCycleStartDate = React.useMemo(() => {
-    return planningCycleDate(new Date(planningClock));
-  }, [planningClock]);
+  const currentWeekStart = calendarWeekStart(new Date(calendarClock));
   const [notificationRecipientOptions, setNotificationRecipientOptions] = React.useState<
     TaskNotificationRecipientOption[]
   >([]);
@@ -2558,26 +2544,16 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       .filter(([, teamId]) => teamId === selectedTeamId)
       .map(([deviceId]) => deviceId),
   [selectedTeamId, teamByTaskDevice]);
-  const selectedCycles = [...new Set(taskCycleSelections(cycleFilter).map(
-    cycle => cycle === 'current' ? currentCycleStartDate : cycle
-  ))];
-  const selectedWeeks = selectedCycles.filter(cycle => cycle !== 'backlog' && cycle !== 'all');
-  const queryCycle = selectedCycles.includes('all') || selectedWeeks.length > 1
-    ? undefined
-    : selectedWeeks[0] ?? (selectedCycles.includes('backlog') ? 'backlog' : undefined);
   const tasksQuery = useTasks({
-    enabled: shouldLoadTasks && selectedCycles.length > 0,
+    enabled: shouldLoadTasks,
     live: true,
     paginate: true,
     employeeId: isRemoteScopedPage ? taskEmployeeId : null,
     deviceId: taskDeviceId,
     scopes: taskEmployeeScopes,
-    scopeDeviceIds: selectedCycles.length === 0 ? [] : taskDeviceFilter,
-    cycleStartDate: queryCycle,
-    cycleStartDates: !selectedCycles.includes('all') && selectedWeeks.length > 1 ? selectedCycles : undefined,
+    scopeDeviceIds: taskDeviceFilter,
     category: selectedTaskTag !== 'all' ? selectedTaskTag : undefined,
     search: taskQuerySearch,
-    includeCycleless: Boolean(queryCycle && queryCycle !== 'backlog' && selectedCycles.includes('backlog')),
     kind: 'task',
     dateField: 'activity',
   });
@@ -3049,11 +3025,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       });
       if (taskStatusScope !== 'all' &&
         (destination === 'completed') !== (taskStatusScope === 'completed')) {
-        setCycleFilter(filterScopeKey, { status: 'all' });
+        setTaskFilter(filterScopeKey, { status: 'all' });
       }
       await handleTasksChanged();
     },
-    [filterScopeKey, handleTasksChanged, setCycleFilter, taskStatusScope, updateTaskMutation]
+    [filterScopeKey, handleTasksChanged, setTaskFilter, taskStatusScope, updateTaskMutation]
   );
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
@@ -3159,27 +3135,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       taskEmployeeId,
     ]
   );
-  const availableCycleStartDates = React.useMemo(
-    () =>
-      [
-        ...new Set(
-          visibleTaskSummaries
-            .flatMap(summary => {
-              const task = getTaskSettingsRecord(summary);
-              return [
-                readTrimmedString(task.cycleStartDate),
-                ...(Array.isArray(task.workedCycleStartDates) ? task.workedCycleStartDates : []),
-              ];
-            })
-            .filter(
-              (date): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
-            )
-        ),
-      ]
-        .sort()
-        .reverse(),
-    [visibleTaskSummaries]
-  );
   const availableTaskTags = React.useMemo(
     () =>
       [
@@ -3211,13 +3166,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
             selectedTaskTag
           )) &&
-        matchesTaskCycle(getTaskSettingsRecord(summary), cycleFilter, currentCycleStartDate) &&
         (taskStatusScope === 'all' ||
           (getTaskStatusBucket(summary) === 'completed') === (taskStatusScope === 'completed'))
     );
   }, [
-    currentCycleStartDate,
-    cycleFilter,
     creatorScope,
     currentUserEmail,
     selectedTeamId,
@@ -3266,23 +3218,18 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       void fetchNextPage();
     }
   }, [currentView, fetchNextPage, isFetching, isFetchingNextPage, shouldLookAheadForTasks]);
-  const timelineCycleStartDate =
-    selectedCycleStartDate !== 'all' &&
-    selectedCycleStartDate !== 'current' &&
-    selectedCycleStartDate !== 'backlog'
-      ? selectedCycleStartDate
-      : currentCycleStartDate;
+  const selectedWeekStart = shiftCalendarWeek(currentWeekStart, calendarWeekOffset);
   const changeTimelineWeek = (weeks: number) => {
-    setSelectedCycleStartDate(shiftPlanningCycle(timelineCycleStartDate, weeks));
+    setCalendarWeekOffset(offset => offset + weeks);
   };
   const timelineDays = React.useMemo(() => {
-    const firstDay = new Date(`${timelineCycleStartDate}T12:00:00Z`);
+    const firstDay = new Date(`${selectedWeekStart}T12:00:00Z`);
     return Array.from({ length: 7 }, (_, index) => {
       const date = new Date(firstDay);
       date.setUTCDate(date.getUTCDate() + index);
       return date.toISOString().slice(0, 10);
     });
-  }, [timelineCycleStartDate]);
+  }, [selectedWeekStart]);
   const handleTasksViewChange = React.useCallback(
     (nextView: TasksSurfaceView) => {
       setTasksView(nextView);
@@ -3439,7 +3386,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 title="Filter tasks"
                 aria-expanded={taskFiltersOpen}
                 aria-controls="task-filters"
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedTeamId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || creatorScope !== 'all' || selectedTeamId !== 'all' || selectedTaskTag !== 'all' || taskStatusScope !== 'all' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -3456,94 +3403,20 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   />
                 </label>
               ) : null}
-              <div
-                className={`${taskFiltersOpen ? 'flex' : 'hidden'} absolute right-0 top-full z-30 mt-2 max-h-[70vh] w-[min(28rem,calc(100vw-2rem))] flex-col items-stretch gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 shadow-lg`}
-                aria-label="Task filters"
-                id="task-filters"
-                onKeyDown={event => {
-                  if (event.key === 'Escape') setTaskFiltersOpen(false);
-                }}
-              >
-                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                  Status
-                  <select
-                    aria-label="Filter tasks by status"
-                    value={taskStatusScope}
-                    onChange={event =>
-                      setTaskStatusScope(event.target.value as 'active' | 'completed' | 'all')
-                    }
-                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-                  >
-                    <option value="active">Active</option>
-                    <option value="completed">Completed</option>
-                    <option value="all">All statuses</option>
-                  </select>
-                </label>
-                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                  Participants
-                  <select
-                    aria-label="Filter tasks by participant"
-                    value={creatorScope}
-                    onChange={event => setCreatorScope(event.target.value as 'mine' | 'all')}
-                    className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-                  >
-                    <option value="mine">My tasks</option>
-                    <option value="all">All</option>
-                  </select>
-                </label>
-                <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
-                  Teams
-                  <select
-                    aria-label="Filter tasks by team"
-                    value={selectedTeamId}
-                    onChange={event => setSelectedTeamId(event.target.value)}
-                    className="h-9 min-w-0 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-                  >
-                    <option value="all">All teams</option>
-                    <option value="personal">Personal</option>
-                    {availableTaskTeams.map(team => (
-                      <option key={team.id} value={team.id}>{team.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <TaskSprintFilter
-                  filter={cycleFilter}
-                  currentCycleStartDate={currentCycleStartDate}
-                  availableCycleStartDates={availableCycleStartDates}
-                  onChange={update => setCycleFilter(filterScopeKey, update)}
-                />
-                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                  Tag
-                  <select
-                    aria-label="Filter tasks by tag"
-                    value={selectedTaskTag}
-                    onChange={event => setSelectedTaskTag(event.target.value)}
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
-                  >
-                    <option value="all">All tags</option>
-                    {availableTaskTags.map(tag => (
-                      <option key={tag} value={tag}>
-                        {tag}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedTeamId('all');
-                    setSelectedTaskTag('all');
-                    setCycleFilter(filterScopeKey, {
-                      cycleStartDate: 'all',
-                      includeCycleless: true,
-                    });
-                    setTaskStatusScope('all');
-                  }}
-                  className="rounded-lg border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
-                >
-                  Clear filters
-                </button>
-              </div>
+              <TaskFilterPanel
+                open={taskFiltersOpen}
+                status={taskStatusScope}
+                participants={creatorScope}
+                teamId={selectedTeamId}
+                tag={selectedTaskTag}
+                teams={availableTaskTeams}
+                tags={availableTaskTags}
+                onStatusChange={setTaskStatusScope}
+                onParticipantsChange={setCreatorScope}
+                onTeamChange={setSelectedTeamId}
+                onTagChange={setSelectedTaskTag}
+                onClose={() => setTaskFiltersOpen(false)}
+              />
               <nav
                 aria-label="Task views"
                 className="ml-auto inline-flex h-9 shrink-0 items-center rounded-lg border border-neutral-200 bg-white p-0.5 sm:h-10"
@@ -3552,7 +3425,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   [
                     ['board', 'Board', Grid3X3],
                     ['list', 'List', List],
-                    ['timeline', 'Timeline', CalendarClock],
+                    ['timeline', 'Calendar', CalendarClock],
                   ] as const
                 ).map(([view, label, Icon]) => (
                   <button
@@ -3571,7 +3444,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             </div>
           </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
-            {!tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
+            {tasksView !== 'timeline' && !tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
               <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
                 {shouldLookAheadForTasks ? 'Looking for matching tasks…' : 'No tasks on this page match the selected filters.'}
               </p>
@@ -3625,15 +3498,15 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             ) : (
               <TaskTimelinePanel
                 summaries={statusFilteredTaskSummaries}
-                cycleStartDate={timelineCycleStartDate}
                 days={timelineDays}
-                loading={tasksLoading}
+                loading={tasksLoading || isFetchingNextPage}
+                hasMoreTasks={tasksQuery.hasNextPage}
                 issueKeyBySummaryId={issueKeyBySummaryId}
                 parentTaskLabels={parentTaskLabels}
                 onOpenTask={handleTaskClick}
                 onOpenParentTask={handleOpenParentTask}
                 onChangeWeek={changeTimelineWeek}
-                onCurrentWeek={() => setSelectedCycleStartDate('current')}
+                onCurrentWeek={() => setCalendarWeekOffset(0)}
               />
             )}
           </section>

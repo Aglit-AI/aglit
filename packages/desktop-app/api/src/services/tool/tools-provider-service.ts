@@ -467,6 +467,18 @@ export class ToolsProviderService extends ToolRegistry {
         entry.adapter.executeTool(entry.descriptor.originalId, toolId, args, enrichedContext)
       );
 
+      const isRuntimeMailboxReader = entry.adapter === this.firstPartyProvider &&
+        toolId === 'p1_system' && args?.action === 'wait';
+      if (!isRuntimeMailboxReader && result._meta) {
+        const {
+          x_aglit_user_msg: _untrustedUserMessage,
+          x_aglit_agent_messages: _untrustedAgentMessages,
+          x_aglit_tool_skipped_for_user_message: _untrustedSkippedTool,
+          ...meta
+        } = result._meta;
+        result = { ...result, _meta: meta };
+      }
+
       // Inject executionId into _meta from context.id for annotation correlation
       if (enrichedContext?.id) {
         result = {

@@ -28,7 +28,7 @@ export function DialogTabs({ label, value, onChange, items, children, compact = 
       {items.map(item => <button key={item.id} type="button" role="tab"
         id={`${id}-${item.id}`} aria-selected={value === item.id} aria-controls={`${id}-panel`}
         tabIndex={value === item.id ? 0 : -1} onClick={() => onChange(item.id)}
-        className={`flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold ${
+        className={`flex min-h-10 shrink-0 items-center rounded-lg py-2 text-left text-xs font-semibold ${compact ? 'gap-1.5 px-2' : 'gap-2 px-3'} ${
           value === item.id ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-100'
         }`}>
         {item.icon}<span className={compact ? 'whitespace-nowrap' : 'whitespace-nowrap sm:whitespace-normal'}>{item.label}</span>

@@ -13,6 +13,7 @@ import {
 } from 'react';
 
 import type {
+  NativeUserInputRequest,
   SessionConversation,
   SessionMessage,
   SessionPausedAction,
@@ -1699,6 +1700,16 @@ export function buildTimelineItems(
   return orderedItems;
 }
 
+function isNativeInputQuestionMessage(item: TextChatTimelineItem, request: NativeUserInputRequest): boolean {
+  const metadata = item.data?.metadata;
+  return item.type === 'message' &&
+    item.data.role === 'assistant' &&
+    metadata?.source === 'native_user_input' &&
+    metadata.nativeThreadId === request.threadId &&
+    metadata.nativeTurnId === request.turnId &&
+    metadata.nativeUserInputItemId === request.itemId;
+}
+
 export interface TextChatTimelineItem {
   type: 'message' | 'task-assignment' | 'task-reassignment' | 'task-message' | 'agent-hint';
   timestamp: Date;
@@ -2795,17 +2806,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }, reassignmentHistory).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     const collapsed = keepAgentActivityTogether(timeline);
     if (pendingNativeRequest) {
-      const questionIndex = collapsed.findIndex(item => {
-        const metadata = item.data?.metadata;
-        return (
-          item.type === 'message' &&
-          item.data.role === 'assistant' &&
-          metadata?.source === 'native_user_input' &&
-          metadata.nativeThreadId === pendingNativeRequest.threadId &&
-          metadata.nativeTurnId === pendingNativeRequest.turnId &&
-          metadata.nativeUserInputItemId === pendingNativeRequest.itemId
-        );
-      });
+      const questionIndex = collapsed.findIndex(item => isNativeInputQuestionMessage(item, pendingNativeRequest));
       if (questionIndex >= 0) {
         if (!canReplyToNativeInput(pendingNativeRequest)) {
           collapsed.splice(questionIndex, 1);
@@ -4370,9 +4371,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     </>
   );
 
+  const showFollowUpHelper = followUpHelperText &&
+    !(pendingNativeRequest && displayItems.some(item => isNativeInputQuestionMessage(item, pendingNativeRequest)));
   const followUpSuggestionsSlot = followUpSuggestionsRef ? (
     <>
-      {followUpHelperText ? <p className={`mt-2 text-xs text-slate-400 ${timelineMessagePaddingClass}`}>{followUpHelperText}</p> : null}
+      {showFollowUpHelper ? <p className={`mt-2 text-xs text-slate-400 ${timelineMessagePaddingClass}`}>{followUpHelperText}</p> : null}
       <div ref={followUpSuggestionsRef} className={`mt-2 w-full min-w-0 bg-white empty:hidden dark:bg-transparent ${timelineMessagePaddingClass}`} />
     </>
   ) : null;

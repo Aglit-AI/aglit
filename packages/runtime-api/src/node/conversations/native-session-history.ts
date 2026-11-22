@@ -6,6 +6,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { CodexHistory, validateCodexHistoryBinding, type CodexHistoryBinding, type CodexHistoryOwner } from '../../../provider/codex-history.cjs';
+import { containsReservedAttribution, visibleNativeUserPreview } from '../../../provider/prompt.cjs';
 import { createNativeImportReader, installOwnerPlan, type NativeImportReader } from '../../../provider/history-import/import-provider-codex.cjs';
 import { discoverExternalProviderHistory } from '../../../provider/history-import/external-provider-history.cjs';
 import { getLocalSessionDeviceId, patchSessionConfigFile, ensureSessionConfigFile } from './session-config-utils';
@@ -1157,7 +1158,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       const result = await owner.request('thread/read', { threadId: binding.threadId, includeTurns: false });
       if (result?.thread?.id !== binding.threadId) throw Error('Native chat identity changed');
       return { ...conversation, messages: [],
-        title: result.thread.name || result.thread.preview || conversation.title,
+        title: result.thread.name || visibleNativeUserPreview(result.thread.preview) || conversation.title,
         sessionContext: { ...conversation.sessionContext, nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId,
           ...foreignHistoryContext(scope) } };
     }
@@ -1210,6 +1211,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       const saved = message.role === 'user' && message.clientMessageId
         ? savedReceipts.get(message.clientMessageId) : undefined;
       return saved ? { ...message,
+        ...(typeof saved.content === 'string' && !containsReservedAttribution(saved.content) ? { content: saved.content } : {}),
         ...(saved.attachments?.length ? { attachments: saved.attachments } : {}),
         metadata: {
           ...message.metadata,

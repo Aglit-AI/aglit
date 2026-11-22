@@ -54,7 +54,7 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
       res.json(await receiveTeamSecurity(storage,deviceId,signed.deviceId,opened.payload)); return true;
     }
     if ((opened.payload as { type?: unknown })?.type === 'client_revocation') {
-      await receiveClientKeyRevocation(storage, container.resolve(RemoteSessionService), opened.payload);
+      await receiveClientKeyRevocation(storage, container.resolve(RemoteSessionService), opened.payload, signed.deviceId);
       res.json({ accepted: true });
       return true;
     }

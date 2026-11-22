@@ -8,7 +8,7 @@ import { dispatchToolCall, type ToolCatalogue } from '@aglit-ai/runtime-api/prov
 import { projectModelFacingToolSchema } from '@aglit-ai/runtime-api/provider/tool-schema';
 import { buildEmployeeSystemPrompt, visibleUserMessage, formatTeamDeviceContext } from '@aglit-ai/runtime-api/provider/prompt';
 import { runCodexTurn, createCodexTurnEventBroker } from '@aglit-ai/runtime-api/provider/codex-turn';
-import { CodexAdapter, type CodexUserInputRequest, type CodexUserInputResponse } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { CodexAdapter, codexTextInput, type CodexUserInputRequest, type CodexUserInputResponse } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { readCodexModelCatalog } from '@aglit-ai/runtime-api/provider/codex-model-catalog';
 import { selectCodexAccountModel } from '@aglit-ai/runtime-api/provider/account-model';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
@@ -18,7 +18,7 @@ import { reportMobileDevVoice } from '../voice/devVoiceDiagnostics';
 import { formatMobileToolData, mobileToolRiskScore, MOBILE_TOOL_APPROVAL_TIMEOUT_MS } from './toolTrust';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, parseMobileProviderAccounts, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
-import { authorizeMobileProxy, mobileProxyAvailable, mobileProxyAccounts, mobileProxyModels, prepareMobileProviderProxy, selectMobileProxyAccount, stopMobileProviderProxy } from './mobileProviderProxy';
+import { authorizeMobileProxy, mobilePoolAvailable, mobileProxyAvailable, mobileProxyAccounts, mobileProxyModels, prepareMobileProviderProxy, selectMobileProxyAccount, stopMobileProviderProxy, withMobilePoolResponses } from './mobileProviderProxy';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { withMobileComputerExecution, type MobileComputerExecution } from './backgroundExecution';
 import { RUNTIME_API_ROUTE_DEFS, type ExecuteOnDeviceComputerToolInput } from '@aglit-ai/types/generated/runtime-api-types';
@@ -153,6 +153,7 @@ class MobileCodexConnection {
   verifiedProxy = false;
   private proxyBinding: Promise<void> = Promise.resolve();
   private authSource = '';
+  private poolId?: string;
   get usesSharedAccount() { return Boolean(this.authSource); }
   private externalAuth?: { accountId: string; read(): Promise<SharedCodexTokens> };
   setExternalAuth(accountId: string, read: () => Promise<SharedCodexTokens>) { this.externalAuth = { accountId, read }; }
@@ -173,10 +174,10 @@ class MobileCodexConnection {
 
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
   private rejectStartup: ((error: Error) => void) | undefined;
-  bind(namespace = '', provider?: MobileOAuthProvider, restart = false, authSource = '') {
+  bind(namespace = '', provider?: MobileOAuthProvider, restart = false, authSource = '', poolId?: string) {
     provider ??= this.namespace === namespace ? this.provider : 'codex';
     if (namespace && !/^[a-f0-9]{64}$/.test(namespace)) throw new Error('Native provider account scope required');
-    if (!restart && this.namespace === namespace && this.provider === provider && this.authSource === authSource) return;
+    if (!restart && this.namespace === namespace && this.provider === provider && this.authSource === authSource && this.poolId === poolId) return;
     stopNativeMemoryPublication();
     this.bindingEpoch++;
     this.generation++;
@@ -188,8 +189,8 @@ class MobileCodexConnection {
     this.listeners.clear();
     this.subscription?.remove(); this.subscription = null; this.ready = null;
     native?.closeSignIn(); native?.stop(); pendingAuthURL = null; this.namespace = namespace; this.provider = provider; this.verifiedProxy = false;
-    this.externalAuth = undefined; this.authSource = authSource;
-    this.proxyBinding = prepareMobileProviderProxy(namespace, provider);
+    this.externalAuth = undefined; this.authSource = authSource; this.poolId = poolId;
+    this.proxyBinding = prepareMobileProviderProxy(namespace, provider, poolId);
     void this.proxyBinding.catch(() => {});
   }
   generation = 0;
@@ -211,7 +212,7 @@ class MobileCodexConnection {
   }
   async open() {
     const bindingEpoch = this.bindingEpoch;
-    this.proxyBinding = prepareMobileProviderProxy(this.namespace, this.provider);
+    this.proxyBinding = prepareMobileProviderProxy(this.namespace, this.provider, this.poolId);
     await this.proxyBinding;
     if (bindingEpoch !== this.bindingEpoch) throw new Error('Provider account changed');
     if (this.ready) return this.ready;
@@ -314,7 +315,7 @@ export class MobileCodexAdapter {
     private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution, toolExecutionId?: string, riskScore?: number) => Promise<{ text: string }>,
     private readonly event: (event: AgentEvent) => void,
     private readonly session?: MobileCodexSession,
-    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider; model?: string; proxyDeviceId?: string; sharedModels?: MobileSharedCodexModels },
+    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider; model?: string; proxyDeviceId?: string; poolId?: string; sharedModels?: MobileSharedCodexModels },
   ) {}
   private bindSelection() {
     if (!this.selection) return;
@@ -323,7 +324,7 @@ export class MobileCodexAdapter {
     if (selected.proxyDeviceId && !/^[a-f0-9]{64}$/.test(selected.namespace ?? '')) throw new Error('Native shared-account owner scope unavailable');
     // Keep the original native history home. Restart on auth-source changes;
     // native startup clears only ephemeral credentials, preserving local OAuth.
-    connection.bind(selected.namespace, selected.provider, false, selected.proxyDeviceId ?? '');
+    connection.bind(selected.namespace, selected.provider, false, selected.proxyDeviceId ?? '', selected.poolId);
     this.watchNativeMemories();
   }
   private async authenticateSharedModel(model: string, signal: AbortSignal) {
@@ -359,14 +360,14 @@ export class MobileCodexAdapter {
   supports(provider: MobileOAuthProvider) { return this.available && (provider === 'codex' || mobileProxyAvailable); }
   clear() { this.thread = null; stopNativeMemoryPublication(); }
   async accounts() {
-    if (this.selection?.().proxyDeviceId) return [];
+    if (this.selection?.().proxyDeviceId || this.selection?.().poolId) return [];
     this.bindSelection(); await connection.open();
     return connection.provider === 'codex'
       ? native?.accounts ? parseMobileProviderAccounts(await native.accounts(this.selection?.().namespace ?? '')) : []
       : mobileProxyAccounts();
   }
   async selectAccount(id: string) {
-    if (this.selection?.().proxyDeviceId) throw new Error('Choose a local model connection before changing this phone’s local account');
+    if (this.selection?.().proxyDeviceId || this.selection?.().poolId) throw new Error('Choose a local model connection before changing this phone’s local account');
     this.bindSelection(); await connection.open();
     if (connection.provider === 'codex') {
       if (!native?.selectAccount) throw new Error('Update the mobile app to select a saved account.');
@@ -380,9 +381,16 @@ export class MobileCodexAdapter {
     }
     this.clear();
   }
-  async models(useModelProxy = Boolean(this.selection?.().proxyDeviceId)): Promise<Array<{ id: string; name: string }>> {
+  async models(useModelProxy = Boolean(this.selection?.().proxyDeviceId || this.selection?.().poolId)): Promise<Array<{ id: string; name: string }>> {
     const selected = this.selection?.();
     if (useModelProxy) {
+      if (selected?.poolId && selected.sharedModels && mobilePoolAvailable) {
+        const connections = await selected.sharedModels.poolConnections();
+        const current = this.selection?.();
+        if (current?.poolId !== selected.poolId || current.namespace !== selected.namespace || current.sharedModels !== selected.sharedModels)
+          throw new Error('Model Account Pool selection changed');
+        return (connections.find(row => row.id === selected.poolId)?.models ?? []).map(({ id, name }) => ({ id, name }));
+      }
       if (!selected?.proxyDeviceId || !selected.sharedModels) throw new Error('Shared model connection unavailable');
       return (await selected.sharedModels.catalog(selected.proxyDeviceId)).map(({ id, name }) => ({ id, name }));
     }
@@ -403,6 +411,12 @@ export class MobileCodexAdapter {
     this.bindSelection();
     if (!this.available) return false;
     const selected = this.selection?.();
+    if (selected?.poolId) {
+      if (fallback?.signal?.aborted || !(await this.models(true)).some(entry => entry.id === (fallback?.model ?? selected.model))) return false;
+      await connection.open();
+      timing?.mark('account_ready');
+      return true;
+    }
     if (selected?.proxyDeviceId) {
       const model = fallback?.model ?? selected.model;
       if (!model) return false;
@@ -437,6 +451,7 @@ export class MobileCodexAdapter {
   }
   async disconnect() {
     const selected = this.selection?.();
+    if (selected?.poolId) throw new Error('Choose a different model connection to stop using the Model Account Pool');
     if (selected?.proxyDeviceId) {
       connection.bind(selected.namespace, selected.provider, true, selected.proxyDeviceId);
       await connection.open(); // Clears only native ephemeral shared tokens.
@@ -587,6 +602,12 @@ export class MobileCodexAdapter {
   }
 
   async authorize(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void, forceLogin = false) {
+    if (this.selection?.().poolId) {
+      if (forceLogin) throw new Error('Model Account Pool sign-in is managed on its original computers');
+      this.bindSelection();
+      try { await this.verifyModel(model, signal); } finally { this.clear(); onChallenge(null); }
+      return;
+    }
     if (this.selection?.().proxyDeviceId) {
       if (forceLogin) throw new Error('Shared model sign-in is managed on its original computer');
       this.bindSelection();
@@ -704,13 +725,13 @@ export class MobileCodexAdapter {
     await this.turn('Reply with ready.', model, 'Lucas', signal, false);
   }
 
-  async run(message: string, model: string, assistant: string, signal: AbortSignal, systemPrompt = ''): Promise<string> {
+  async run(message: string, model: string, assistant: string, signal: AbortSignal, systemPrompt = '', imageUrls: readonly string[] = []): Promise<string> {
     const timing = this.session?.timing ?? startMobileTurnTiming();
     try {
       const output = await withMobileComputerExecution(`${assistant}: computer task`, signal, async execution => {
         if (!await this.connected(timing, { model, signal: execution.signal })) throw new Error('Connect your provider account in computer settings first.');
         execution.progress();
-        const output = await this.turn(message, model, assistant, execution.signal, true, systemPrompt, timing, execution);
+        const output = await this.turn(message, model, assistant, execution.signal, true, systemPrompt, timing, execution, imageUrls);
         const selected = this.selection?.();
         if (connection.usesSharedAccount && selected?.proxyDeviceId) console.info('[MobileSharedModel]', JSON.stringify({ stage: 'turn-complete', model, deviceId: selected.proxyDeviceId }));
         return output;
@@ -722,7 +743,7 @@ export class MobileCodexAdapter {
   }
 
   async prepareVoiceThread(model: string, assistant: string, signal: AbortSignal, systemPrompt = ''): Promise<string> {
-    if (!this.session || !await this.connected() || connection.provider !== 'codex')
+    if (!this.session || this.selection?.().poolId || !await this.connected() || connection.provider !== 'codex')
       throw new Error('Connect this computer’s ChatGPT account before starting voice.');
     await this.prepareThread(model, assistant, signal, true, systemPrompt);
     const thread = this.thread!;
@@ -763,7 +784,7 @@ export class MobileCodexAdapter {
     this.teamDeviceContext = visible && this.session?.employeeTool
       ? formatTeamDeviceContext(await this.session.employeeTool.promptContext(signal)) : '';
     throwIfMobileAborted(signal);
-    const models = await this.models(connection.usesSharedAccount);
+    const models = await this.models(connection.usesSharedAccount || Boolean(this.selection?.().poolId));
     if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
     // Both platforms use the same exact account catalog selection. Provider
     // labels select credentials/models; execution always stays on Codex.
@@ -837,14 +858,21 @@ export class MobileCodexAdapter {
     return { generation, provider };
   }
 
-  private async turn(message: string, model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming, execution?: MobileComputerExecution): Promise<string> {
+  private async turn(message: string, model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming, execution?: MobileComputerExecution, imageUrls: readonly string[] = []): Promise<string> {
     const { generation, provider } = await this.prepareThread(model, assistant, signal, visible, systemPrompt, timing);
     timing?.mark('thread_ready');
     execution?.progress();
     if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
     const threadId = this.thread!.id;
     if (visible) this.event({ role: 'user', text: visibleUserMessage(message) });
-    return this.runNativeTurn(threadId, signal, visible, { text: message }, timing, execution);
+    const mode = imageUrls.length
+      ? { input: [codexTextInput(message), ...imageUrls.map(url => ({ type: 'image', url }))] }
+      : { text: message };
+    const selected = this.selection?.();
+    if (!selected?.poolId) return this.runNativeTurn(threadId, signal, visible, mode, timing, execution);
+    if (!selected.namespace || !selected.sharedModels) throw new Error('Model Account Pool unavailable');
+    return withMobilePoolResponses(selected.namespace, selected.sharedModels, { connectionId: selected.poolId, sessionId: threadId }, signal,
+      requestSignal => this.runNativeTurn(threadId, requestSignal, visible, mode, timing, execution));
   }
 
   async observeVoiceTurn(turnId: string, signal: AbortSignal): Promise<string> {
@@ -857,7 +885,7 @@ export class MobileCodexAdapter {
   }
 
   private runNativeTurn(threadId: string, signal: AbortSignal, visible: boolean,
-    mode: { text: string; observeTurnId?: never } | { observeTurnId: string; text?: never },
+    mode: { text: string; input?: never; observeTurnId?: never } | { input: unknown[]; text?: never; observeTurnId?: never } | { observeTurnId: string; text?: never; input?: never },
     timing?: MobileTurnTiming, execution?: MobileComputerExecution): Promise<string> {
     const generation=connection.generation,namespace=this.selection?.().namespace;
     const memoryBackend=this.session?.employeeTool?.sharedModels?.memories??this.selection?.().sharedModels?.memories;

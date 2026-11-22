@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { subscribeSessionTodoChanges } from '@aglit-ai/runtime-api/node/conversations/session-todo-store';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { writeRemoteSseData, writeRemoteSseComment } from './remote-access-sse';
@@ -37,6 +38,7 @@ export async function streamTaskChanges(
     if (!closed && !pending) pending = setTimeout(publish, 100);
   };
   try {
+    releases.push(subscribeSessionTodoChanges(changed));
     for (const namespace of ['tasks', 'managed-task-runtime']) {
       const release = await storage.subscribeNamespace(namespace, changed);
       if (closed) {

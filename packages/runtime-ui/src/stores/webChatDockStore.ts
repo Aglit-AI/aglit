@@ -384,8 +384,6 @@ const clearChatDismissal = (chat: MiniChatDescriptor, accountScopeKey: string | 
   persistAttentionState(attentionState, accountScopeKey);
 };
 
-const viewedUpdateReads = new Map<string, Promise<RuntimeApi.ChatViewedUpdateState>>();
-
 export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   accountScopeKey: null,
   chatRevealRequest: null,
@@ -451,16 +449,8 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   refreshViewedUpdate: async chat => {
     const epoch = get().viewedUpdateEpoch;
     const key = viewedUpdateScopeKey(chat);
-    // Concurrent refreshes of the same chat and participant epoch share one read.
-    const flightKey = epoch + '\n' + key;
-    let read = viewedUpdateReads.get(flightKey);
-    if (!read) {
-      read = import('../api/runtime-api')
-        .then(({ getRuntimeAPI }) => getRuntimeAPI().getChatViewedUpdate(requireViewedUpdateScope(chat)))
-        .finally(() => viewedUpdateReads.delete(flightKey));
-      viewedUpdateReads.set(flightKey, read);
-    }
-    const result = await read;
+    const { getRuntimeAPI } = await import('../api/runtime-api');
+    const result = await getRuntimeAPI().getChatViewedUpdate(requireViewedUpdateScope(chat));
     if (get().viewedUpdateEpoch !== epoch) throw new Error('Participant changed');
     const current = get().viewedUpdates[key];
     // A read started before the acknowledgement can return after it. The same

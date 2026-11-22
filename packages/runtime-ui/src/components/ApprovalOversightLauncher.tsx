@@ -13,7 +13,7 @@ export function ApprovalOversightLauncher({
 }: {
   devices: readonly NotificationDevice[];
 }) {
-  const { count, items, loading, hasDevices, refresh, scope } =
+  const { count, items, todoChats, loading, incomplete, hasDevices, refresh, scope } =
     useNotificationActionCount(devices);
   const teamInvitations = useTeamInvitations();
   const actionCount = (count ?? 0) + teamInvitations.invitations.length;
@@ -46,14 +46,17 @@ export function ApprovalOversightLauncher({
         isOpen
         onClose={() => setOpen(false)}
         items={items}
+        todoChats={todoChats}
         teamInvitations={teamInvitations}
         notice={
           !hasDevices
             ? 'No connected computers are available to review requests.'
-            : loading && !items.length ? 'Loading requests…' : ''
+            : loading && !items.length && !todoChats.length ? 'Loading requests…'
+              : incomplete ? 'Some computers could not be checked.' : ''
         }
         onDecision={(row, action, reason) => runtimeAPI.decideApprovalOversight(row, action, reason)}
         onResolved={() => void refresh()}
+        onTodoChatChanged={() => void refresh()}
       />}
     </>
   );

@@ -1,4 +1,3 @@
-import { DEVICE_CHANNEL_PATH, openDeviceChannel } from './remote-access/device-channel';
 import { privateDevOriginEnv } from '../auth/private-dev-origin';
 import { createAccountAuthRoutes, createNativeAccountAuthRoutes, handleBuiltinNativeCallback } from '../auth/provider-routes';
 import { deploymentPolicy, validateDeploymentEnvironment, isConfiguredInstallationHostname, isSameHostedEnvironmentOrigin, type DeploymentEnv } from '../auth/deployment';
@@ -162,20 +161,6 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBill
 // preserve equivalent trailing-slash requests long enough for an explicitly
 // authorized mounted route to reach its handler.
 const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>({ strict: false });
-
-// Device data channel: one browser socket, each message dispatched through this whole app
-// (all middleware, authorization and the signed device hop) exactly like an HTTP request.
-app.use('*', async (c, next) => {
-  if (c.req.path !== DEVICE_CHANNEL_PATH) return next();
-  const bindings = c.env;
-  const env = unpackPublicApiHttpConfig(bindings);
-  return openDeviceChannel(
-    c.req.raw,
-    origin => isAllowedCorsOrigin(origin, env) || (env.AGLIT_DEPLOYMENT_MODE === 'self-hosted' &&
-      deploymentPolicy(env).clientOrigins.includes(origin)),
-    request => Promise.resolve(app.fetch(request, bindings, c.executionCtx))
-  );
-});
 
 app.use('*', async (c, next) => {
   c.env = unpackPublicApiHttpConfig(c.env);

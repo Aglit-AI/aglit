@@ -22,6 +22,8 @@ import remarkEmoji from 'remark-emoji';
 import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
 
+import { getPublicAppOrigin } from '../config/service-endpoints';
+import { navigateWithinApp } from '../utils/appNavigation';
 import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
 import { Dialog } from './Dialog';
 import {
@@ -827,9 +829,21 @@ const MarkdownRendererInner = ({
     () => ({
       ...baseComponents,
       a: ({ className, children, href, onClick, target, rel, ...props }) => {
-        if (href?.startsWith('/session-resources/')) {
+        let appHref = href;
+        let isAppLink = false;
+        if (href && typeof window !== 'undefined') {
+          try {
+            const url = new URL(href, window.location.href);
+            if (!url.username && !url.password &&
+              (url.origin === window.location.origin || url.origin === getPublicAppOrigin())) {
+              appHref = `${url.pathname}${url.search}${url.hash}`;
+              isAppLink = true;
+            }
+          } catch {}
+        }
+        if (appHref?.startsWith('/session-resources/')) {
           return (
-            <SessionResourceLink href={href} scope={sessionResourceScope}>
+            <SessionResourceLink href={appHref} scope={sessionResourceScope}>
               {children}
             </SessionResourceLink>
           );
@@ -861,7 +875,7 @@ const MarkdownRendererInner = ({
             </LocalFileLink>
           );
         }
-        const isExternalHref = isExternalLink(href);
+        const isExternalHref = !isAppLink && isExternalLink(href);
         return (
           <a
             href={href}
@@ -869,7 +883,7 @@ const MarkdownRendererInner = ({
               'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
               className
             )}
-            target={isExternalHref ? '_blank' : target}
+            target={isExternalHref ? '_blank' : isAppLink ? undefined : target}
             rel={isExternalHref ? 'noreferrer noopener' : rel}
             onClick={(event: any) => {
               if (typeof onClick === 'function') {
@@ -878,8 +892,15 @@ const MarkdownRendererInner = ({
               if (event.defaultPrevented || typeof href !== 'string') {
                 return;
               }
-              if (navigateEmployeeChatLink(href, event, target)) return;
-              if (openExternalLink(href)) {
+              if (isAppLink && appHref) {
+                if (navigateEmployeeChatLink(appHref, event)) return;
+                if (!href.startsWith('#') && !event.metaKey && !event.ctrlKey && !event.shiftKey &&
+                  !event.altKey && event.button === 0 && navigateWithinApp(appHref)) {
+                  event.preventDefault();
+                }
+                return;
+              }
+              if (isExternalHref && openExternalLink(href)) {
                 event.preventDefault();
               }
             }}

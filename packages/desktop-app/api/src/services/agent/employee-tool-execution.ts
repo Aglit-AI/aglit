@@ -496,6 +496,20 @@ export class EmployeeToolExecution {
         typeof _meta.sessionPath === 'string' && _meta.sessionPath.trim().length > 0
           ? _meta.sessionPath.trim()
           : undefined;
+      if (rawToolName === 'p1_computer_use' || rawToolName === 'p1_browser_use') {
+        const chatIds = new Set(
+          [sessionIdFromMeta, sessionIdFromParamsContext, sessionIdFromBodyContext, _meta.conversationSessionId]
+            .filter((value): value is string => typeof value === 'string')
+            .map(value => value.trim())
+            .filter(value => value && value !== 'hidden')
+        );
+        const chatId = chatIds.values().next().value;
+        if (chatIds.size > 1 || (chatId && requestSessionPathHint && path.basename(requestSessionPathHint) !== chatId)) {
+          return res.status(400).json({ jsonrpc: '2.0', id: req.body.id ?? null,
+            error: { code: -32602, message: 'Native tool request has conflicting chat bindings. Use the originating chat session.' } });
+        }
+        if (chatId) requestSessionId = chatId;
+      }
       if (!requestSessionId && requestSessionPathHint) {
         const normalized = path.basename(requestSessionPathHint);
         if (normalized && normalized !== '.' && normalized !== '..') {

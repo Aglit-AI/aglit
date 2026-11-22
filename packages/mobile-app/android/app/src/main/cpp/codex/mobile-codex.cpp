@@ -22,6 +22,10 @@ void aglit_codex_stop();
 #ifdef AGLIT_PROXY_EMBEDDED
 char* aglit_proxy_start(char*, char*, char*);
 char* aglit_proxy_stop(char*);
+char* aglit_pool_start(char*);
+char* aglit_pool_take(char*);
+int aglit_pool_send(char*, unsigned long long, char*, int);
+int aglit_pool_stop(char*);
 void aglit_proxy_free(char*);
 #endif
 }
@@ -157,4 +161,29 @@ extern "C" JNIEXPORT void JNICALL Java_ai_aglit_mobile_MobileProviderProxyModule
     std::string header = "Bearer " + secret;
     setenv("AGLIT_MOBILE_PROXY_AUTHORIZATION", header.c_str(), 1);
   } catch (...) {}
+}
+extern "C" JNIEXPORT jstring JNICALL Java_ai_aglit_mobile_MobileProviderProxyModule_nativePoolStart(JNIEnv* env, jobject, jstring nonce) {
+#ifdef AGLIT_PROXY_EMBEDDED
+  try { auto secret = utf8(env, nonce); return proxyResult(env, aglit_pool_start(secret.data())); } catch (...) {}
+#endif
+  return env->NewStringUTF("{\"ok\":false}");
+}
+extern "C" JNIEXPORT jstring JNICALL Java_ai_aglit_mobile_MobileProviderProxyModule_nativePoolTake(JNIEnv* env, jobject, jstring nonce) {
+#ifdef AGLIT_PROXY_EMBEDDED
+  try { auto secret = utf8(env, nonce); return proxyResult(env, aglit_pool_take(secret.data()), (8 << 20) + 1024); } catch (...) {}
+#endif
+  return env->NewStringUTF("{\"ok\":false}");
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_ai_aglit_mobile_MobileProviderProxyModule_nativePoolSend(JNIEnv* env, jobject, jstring nonce, jlong id, jstring chunk, jint status) {
+#ifdef AGLIT_PROXY_EMBEDDED
+  try { auto secret = utf8(env, nonce), data = utf8(env, chunk);
+    return aglit_pool_send(secret.data(), static_cast<unsigned long long>(id), data.data(), status) == 1 ? JNI_TRUE : JNI_FALSE;
+  } catch (...) {}
+#endif
+  return JNI_FALSE;
+}
+extern "C" JNIEXPORT void JNICALL Java_ai_aglit_mobile_MobileProviderProxyModule_nativePoolStop(JNIEnv* env, jobject, jstring nonce) {
+#ifdef AGLIT_PROXY_EMBEDDED
+  try { auto secret = utf8(env, nonce); aglit_pool_stop(secret.data()); } catch (...) {}
+#endif
 }

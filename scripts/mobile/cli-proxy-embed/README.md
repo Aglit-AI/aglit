@@ -48,6 +48,19 @@ not an upstream mobile release.
 
 ## Native ABI and custody
 
+The Model Account Pool uses a separate, nonce-bound loopback listener. Only an
+authorized streaming `POST /v1/responses` reaches its dispatcher. Native code
+retains the nonce and lease; React Native relays the request through the verified
+team device channel without downloading or storing the pool's credentials.
+The listener stops with the native provider lease.
+
+Run its transport tests without the upstream SDK or a mobile SDK:
+
+```sh
+CGO_ENABLED=1 go test -race scripts/mobile/cli-proxy-embed/pool_loopback.go \
+  scripts/mobile/cli-proxy-embed/pool_loopback_test.go
+```
+
 ```c
 char *aglit_proxy_start(char *accountDir, char *provider, char *nonceHex64);
 char *aglit_proxy_stop(char *handle);

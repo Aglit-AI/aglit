@@ -379,18 +379,18 @@ async function main() {
         ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : !selected.unavailable && values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
     if (process.platform === 'darwin') {
       ui.permissions();
-      if (state.permissionStepsVersion !== 1)
-        throw Error('Update the Aglit runtime before guided permission setup. No permission request was sent.');
-      for (const [permission, key, label] of [
-        ['screen-recording', 'screenRecording', 'Step 1 of 2: Allow screen capture'],
-        ['accessibility', 'accessibility', 'Step 2 of 2: Allow screen control (keyboard and mouse)'],
-      ]) {
-        if (!interactive) ui.info(label + ': waiting for macOS approval.');
-        const result = await ui.step(label, () => control('permissions', { permission }));
-        if (!interactive) ui.result(result);
-        if (result.permissions?.supported && result.permissions[key] !== 'granted')
-          throw Error(label + ' was not approved. Setup has not advanced. Rerun aglit init to continue.');
-      }
+    }
+    if (process.platform === 'darwin' && state.permissionStepsVersion !== 1)
+      throw Error('Update the Aglit runtime before guided permission setup. No permission request was sent.');
+    for (const [permission, key, label] of [
+      ['screen-recording', 'screenRecording', 'Step 1 of 2: Allow screen capture'],
+      ['accessibility', 'accessibility', 'Step 2 of 2: Allow screen control (keyboard and mouse)'],
+    ]) {
+      if (!interactive) ui.info(label + ': waiting for macOS approval.');
+      const result = await ui.step(label, () => control('permissions', { permission }));
+      if (!interactive) ui.result(result);
+      if (result.permissions?.supported && result.permissions[key] !== 'granted')
+        throw Error(label + ' was not approved. Setup has not advanced. Rerun aglit init to continue.');
     }
     state = await control('status');
     if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');

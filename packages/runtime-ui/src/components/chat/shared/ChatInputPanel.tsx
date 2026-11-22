@@ -413,7 +413,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
-  const checklistTodos = todo?.queuedMessages ?? [];
+  const checklistTodos = (todo?.queuedMessages ?? []).filter(item => !item.type || item.type === 'todo');
   const resolvedTodos = checklistTodos.filter(
     item => item.status === 'completed' || item.status === 'cancelled',
   ).length;
@@ -631,14 +631,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain pb-1" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
       <div className="flex w-max flex-nowrap items-center gap-2 px-1">
         {suggestedFollowUps?.map(suggestion => (
-          <button
+          <SuggestedReplyChip
             key={suggestion}
-            type="button"
-            className="chat-follow-up-suggestion-chip shrink-0 whitespace-nowrap rounded-full border border-[color:color-mix(in_srgb,currentColor_45%,transparent)] px-3 py-1.5 text-xs font-medium transition-colors"
+            label={suggestion}
             onClick={() => onSendClick(suggestion)}
-          >
-            {suggestion}
-          </button>
+          />
         ))}
       </div>
     </div>
@@ -885,3 +882,4 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     </div>
   );
 });
+import { SuggestedReplyChip } from './SuggestedReplyChip';

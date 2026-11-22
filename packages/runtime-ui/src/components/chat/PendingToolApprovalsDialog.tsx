@@ -195,7 +195,6 @@ export function PendingToolApprovalsDialog({
       sessionId={selected.sessionId}
       employeeId={selected.employeeId}
       deviceId={selected.deviceId}
-      approvalRequest={selected.approval.approvalRequest ?? selected.approval.message}
       approvalContext={[task?.ticketLabel || selected.ticketId || selected.taskId, task?.title || selected.title]
         .filter(Boolean)
         .join(' · ')}

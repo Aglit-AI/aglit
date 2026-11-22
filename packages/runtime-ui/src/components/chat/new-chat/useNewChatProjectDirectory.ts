@@ -17,7 +17,7 @@ const readProjects = (scope: string): string[] => {
   } catch { const selected = readValue(scope); return selected ? [selected] : []; }
 };
 export type SharedProject = {id: string; name: string; path: string; enabled: boolean; requires_mount?: boolean; mountedPath?: string};
-type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string};
+type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean};
 const sharedProjects = (data: unknown): SharedProject[] | null => {
   if (!data || typeof data !== 'object' || !('team_projects' in data) || !Array.isArray(data.team_projects)) return null;
   return data.team_projects.filter((value): value is SharedProject => !!value && typeof value.id === 'string' && typeof value.name === 'string' &&
@@ -47,7 +47,8 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const pending = useRef<{scope: string; next: string; version: number} | null>(null);
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
-  const identity = JSON.stringify([scope, employeeId, deviceId, teamId]);
+  const reviewOnly = context?.reviewOnly === true;
+  const identity = JSON.stringify([scope, employeeId, deviceId, teamId, reviewOnly]);
   const activeIdentity = useRef(identity);
   activeIdentity.current = identity;
   const path = selection.scope === scope ? selection.path : readValue(scope);
@@ -103,7 +104,8 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
         if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
         const data = result.data;
-        const shared = sharedProjects(data);
+        const listed = sharedProjects(data);
+        const shared = reviewOnly ? listed?.map(project => ({...project, requires_mount: false})) : listed;
         if (!result.success || !data || typeof data !== 'object' || !shared) return;
         const authoritative = !('sync_unavailable' in data && data.sync_unavailable);
         const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : {scope, path: readValue(scope), id: readValue(scope, ':id') ?? undefined};
@@ -151,7 +153,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('aglitMobileAppStateChange', visibility);
     return () => { current = false; unsubscribe(); window.removeEventListener('focus', focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
-  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared]);
+  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, reviewOnly]);
 
   const register = useCallback((next: string, version: number) => {
     if (!employeeId) { pending.current = {scope, next, version}; return; }

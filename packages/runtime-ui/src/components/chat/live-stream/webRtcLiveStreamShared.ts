@@ -95,7 +95,7 @@ export const DEFAULT_WEBRTC_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
 
-const isAllowedIceServerUrl = (url: string): boolean => /^(stun|stuns|turn|turns):/i.test(url);
+const isAllowedIceServerUrl = (url: string): boolean => /^stuns?:/i.test(url);
 
 const normalizeIceServerUrls = (urls: unknown): string | string[] | null => {
   if (typeof urls === 'string') {
@@ -109,156 +109,27 @@ const normalizeIceServerUrls = (urls: unknown): string | string[] | null => {
     .filter((url): url is string => typeof url === 'string')
     .map(url => url.trim())
     .filter(isAllowedIceServerUrl);
-  if (normalized.length === 0) {
-    return null;
-  }
-  return normalized;
+  return normalized.length > 0 ? normalized : null;
 };
 
 export const normalizeWebRtcIceServers = (value: unknown): RTCIceServer[] => {
-  // The authenticated local bridge explicitly disables public STUN/TURN.
-  // Missing or malformed legacy configuration retains the remote default.
-  if (Array.isArray(value) && value.length === 0) return [];
-  if (!Array.isArray(value)) {
-    return DEFAULT_WEBRTC_ICE_SERVERS.map(server => ({ ...server }));
+  if (Array.isArray(value)) {
+    if (value.length === 0) return [];
+    const servers = value.flatMap(server => {
+      const urls = normalizeIceServerUrls(server?.urls);
+      return urls ? [{ urls }] : [];
+    });
+    if (servers.length > 0) return servers;
   }
-
-  const normalized = value
-    .map(server => {
-      if (!server || typeof server !== 'object') {
-        return null;
-      }
-      const record = server as Record<string, unknown>;
-      const urls = normalizeIceServerUrls(record.urls);
-      if (!urls) {
-        return null;
-      }
-      const nextServer: RTCIceServer = { urls };
-      if (typeof record.username === 'string' && record.username.length > 0) {
-        nextServer.username = record.username;
-      }
-      if (typeof record.credential === 'string' && record.credential.length > 0) {
-        nextServer.credential = record.credential;
-      }
-      if (record.credentialType === 'oauth' || record.credentialType === 'password') {
-        (nextServer as RTCIceServer & { credentialType?: 'oauth' | 'password' }).credentialType =
-          record.credentialType;
-      }
-      return nextServer;
-    })
-    .filter((server): server is RTCIceServer => Boolean(server));
-
-  return normalized.length > 0
-    ? normalized
-    : DEFAULT_WEBRTC_ICE_SERVERS.map(server => ({ ...server }));
+  return DEFAULT_WEBRTC_ICE_SERVERS.map(server => ({ ...server }));
 };
 
 export const summarizeWebRtcIceServers = (iceServers: RTCIceServer[]) =>
-  iceServers.map(server => ({
-    urls: server.urls,
-    hasUsername: typeof server.username === 'string' && server.username.length > 0,
-    hasCredential: server.credential != null,
-  }));
-
-export const getWebRtcIceServerUrls = (server: RTCIceServer): string[] => {
-  if (typeof server.urls === 'string') {
-    return [server.urls];
-  }
-  return Array.isArray(server.urls)
-    ? server.urls.filter((url): url is string => typeof url === 'string')
-    : [];
-};
-
-export const isWebRtcTurnIceServerUrl = (url: string): boolean => /^turns?:/i.test(url);
-
-export const hasWebRtcTurnIceServer = (iceServers: RTCIceServer[]): boolean =>
-  iceServers.some(server => getWebRtcIceServerUrls(server).some(isWebRtcTurnIceServerUrl));
+  iceServers.map(server => ({ urls: server.urls }));
 
 export const createWebRtcPeerConnectionConfiguration = (
   iceServers: RTCIceServer[]
-): RTCConfiguration => {
-  const config: RTCConfiguration = {
-    iceServers,
-  };
-  if (hasWebRtcTurnIceServer(iceServers)) {
-    config.iceTransportPolicy = 'relay';
-  }
-  return config;
-};
-
-const cloneIceServerWithUrl = (server: RTCIceServer, url: string): RTCIceServer => ({
-  urls: url,
-  ...(server.username ? { username: server.username } : {}),
-  ...(server.credential ? { credential: server.credential } : {}),
-  ...((server as RTCIceServer & { credentialType?: 'oauth' | 'password' }).credentialType
-    ? {
-        credentialType: (server as RTCIceServer & { credentialType?: 'oauth' | 'password' })
-          .credentialType,
-      }
-    : {}),
-});
-
-const getMobileIceUrlPriority = (url: string): number => {
-  if (!isWebRtcTurnIceServerUrl(url)) {
-    return Number.POSITIVE_INFINITY;
-  }
-  const isUdp = /transport=udp/i.test(url) || !/transport=tcp/i.test(url);
-  const isTcp = /transport=tcp/i.test(url);
-  if (isUdp && /:3478\b/i.test(url)) {
-    return 0;
-  }
-  if (isUdp) {
-    return 1;
-  }
-  if (isTcp && /:443\b/i.test(url)) {
-    return 2;
-  }
-  if (isTcp && /:5349\b/i.test(url)) {
-    return 3;
-  }
-  if (isTcp && /:80\b/i.test(url)) {
-    return 4;
-  }
-  if (isTcp && /:3478\b/i.test(url)) {
-    return 5;
-  }
-  return 6;
-};
-
-export const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer[] => {
-  const firstStunServer = iceServers.find(server =>
-    getWebRtcIceServerUrls(server).some(url => /^stuns?:/i.test(url))
-  );
-  const turnEntries = iceServers.flatMap((server, serverIndex) =>
-    getWebRtcIceServerUrls(server)
-      .filter(isWebRtcTurnIceServerUrl)
-      .map((url, urlIndex) => ({ server, url, serverIndex, urlIndex }))
-  );
-
-  if (turnEntries.length === 0) {
-    return iceServers;
-  }
-
-  const uniqueTurnEntries = turnEntries.filter(
-    (entry, index, entries) => entries.findIndex(candidate => candidate.url === entry.url) === index
-  );
-  uniqueTurnEntries.sort((a, b) => {
-    const priorityDelta = getMobileIceUrlPriority(a.url) - getMobileIceUrlPriority(b.url);
-    if (priorityDelta !== 0) {
-      return priorityDelta;
-    }
-    const serverDelta = a.serverIndex - b.serverIndex;
-    if (serverDelta !== 0) {
-      return serverDelta;
-    }
-    return a.urlIndex - b.urlIndex;
-  });
-
-  return [
-    ...(firstStunServer ? [{ ...firstStunServer }] : []),
-    ...uniqueTurnEntries.map(entry => cloneIceServerWithUrl(entry.server, entry.url)),
-  ];
-};
+): RTCConfiguration => ({ iceServers: normalizeWebRtcIceServers(iceServers) });
 
 export const summarizeWebRtcIceCandidate = (
   candidate: RTCIceCandidate | RTCIceCandidateInit | null | undefined

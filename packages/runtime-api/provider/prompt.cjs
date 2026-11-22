@@ -19,9 +19,22 @@ function formatAttributedUserInput(message, context, delegatedManagerDecision = 
   return `${ATTRIBUTION_PREFIX}${JSON.stringify(context)}\n${delegatedManagerDecision ? MANAGER_AUTHORITY : ATTRIBUTION_ONLY}${requirements}\n${ATTRIBUTION_FOOTER}\n\n${message}`;
 }
 const ATTACHMENT_PREFIX = 'ATTACHMENT CONTEXT:\nThe user attached files with this message. Use these as primary context before answering.\nIf needed, read them with p1_file action="view" using these absolute file paths:\n';
+function containsReservedAttribution(text) {
+  return typeof text === 'string' && text.split(/[\r\n\u2028\u2029]/).some(line =>
+    line.trimStart().startsWith(ATTRIBUTION_PREFIX + '{'));
+}
 /** Display-only projection. Parsed prose never establishes an authenticated author. */
 function projectNativeUserMessage(text) {
   if (typeof text !== 'string') return { content: text };
+  for (let remaining = 4; remaining > 0; remaining--) {
+    const projected = unwrapNativeUserMessage(text);
+    if (projected === text) break;
+    text = projected;
+  }
+  return { content: text };
+}
+
+function unwrapNativeUserMessage(text) {
   // The invocation composer prepends attachments before attribution. Strip only
   // its exact envelope, never arbitrary user paragraphs mentioning attachments.
   if (text.startsWith(ATTACHMENT_PREFIX)) {
@@ -30,34 +43,46 @@ function projectNativeUserMessage(text) {
     if (files.length && files.every(line => /^- .+ \([^\n]+, \d+ bytes\) -> .+$/.test(line)))
       text = end < 0 ? '' : text.slice(end + 2);
   }
-  if (!text.startsWith(ATTRIBUTION_PREFIX)) return { content: text.replace(LEGACY_PREWARM_PREFIX, '') };
+  if (!text.startsWith(ATTRIBUTION_PREFIX)) return text.replace(LEGACY_PREWARM_PREFIX, '');
+  const nextHeader = text.indexOf(ATTRIBUTION_PREFIX, ATTRIBUTION_PREFIX.length);
+  if (nextHeader > 0 && nextHeader <= 400 && /(?:…|\.\.\.)\s+$/.test(text.slice(0, nextHeader))) {
+    const full = text.slice(nextHeader);
+    const unwrapped = unwrapAttribution(full);
+    if (unwrapped !== full) return unwrapped;
+  }
+  return unwrapAttribution(text);
+}
+
+function unwrapAttribution(text) {
   const end = text.indexOf('\n\n');
-  if (end < 0 || end > 600000) return { content: text };
+  if (end < 0 || end > 600000) return text;
   const lines = text.slice(0, end).split('\n');
   const requirementLines = lines.slice(2, -1);
   if (requirementLines.at(-1)?.startsWith(CONFIGURED_HINTS_PREFIX)) {
     try {
       const hints = JSON.parse(requirementLines.pop().slice(CONFIGURED_HINTS_PREFIX.length));
       if (!Array.isArray(hints) || hints.length > 50 || !hints.every(hint =>
-        hint && typeof hint.title === 'string' && typeof hint.text === 'string')) return { content: text };
-    } catch { return { content: text }; }
+        hint && typeof hint.title === 'string' && typeof hint.text === 'string')) return text;
+    } catch { return text; }
   }
   const requirements = requirementLines.join('\n');
   if (![ATTRIBUTION_ONLY, MANAGER_AUTHORITY].includes(lines[1]) || lines.at(-1) !== ATTRIBUTION_FOOTER ||
-      (requirements && requirements !== USER_MESSAGE_REQUIREMENTS && requirements !== LEGACY_MESSAGE_REQUIREMENTS)) return { content: text };
+      (requirements && requirements !== USER_MESSAGE_REQUIREMENTS && requirements !== LEGACY_MESSAGE_REQUIREMENTS)) return text;
   try {
     const context = JSON.parse(lines[0].slice(ATTRIBUTION_PREFIX.length));
-    if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return { content: text };
-    const sender = context.sender;
-    const name = typeof sender.name === 'string' ? sender.name.trim() : '';
+    if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return text;
     const content = text.slice(end + 2);
-    return { content: requirements === LEGACY_MESSAGE_REQUIREMENTS ? content.replace(LEGACY_PREWARM_PREFIX, '') : content,
-      ...(sender.kind !== 'unknown' && name && name.length <= 240
-        ? { sender: { kind: sender.kind, displayName: name } } : {}) };
-  } catch { return { content: text }; }
+    return requirements === LEGACY_MESSAGE_REQUIREMENTS ? content.replace(LEGACY_PREWARM_PREFIX, '') : content;
+  } catch { return text; }
 }
 function visibleUserMessage(text) {
   return projectNativeUserMessage(text).content;
+}
+
+function visibleNativeUserPreview(text) {
+  if (typeof text !== 'string') return '';
+  const visible = visibleUserMessage(text);
+  return visible.startsWith('ATTACHMENT CONTEXT:') || visible.startsWith(ATTRIBUTION_PREFIX.trimEnd()) ? '' : visible;
 }
 
 const trimOrEmpty = value => typeof value === 'string' ? value.trim() : '';
@@ -152,7 +177,9 @@ const COMMON_PROMPT_HINTS = [
   MARKDOWN_MATH_GUIDANCE,
 ].join('\n\n');
 
-const ROOT_ASSISTANT_SYSTEM_PROMPT = "For authorized cross-computer work on desktop, use aglit console (aglit-dev console for Dev or aglit-staging console for staging). It opens the signed-in Console with device verification. Use aglit employees list to resolve an employee ID, aglit devices list for enrolled computer IDs, and aglit devices list --employee EMPLOYEE_ID for that employee’s assigned devices. Run aglit console --employee EMPLOYEE_ID to open the employee’s default device view, add --device DEVICE_ID for a specific assigned device, or use --device DEVICE_ID alone for an enrolled computer. A request to open an employee, see their screen, or operate their desktop means open their device view. For example, “Open Notes on Agle’s iPhone” selects Agle’s assigned iPhone, and “Open example.com on Mike” selects Mike’s default computer. Wait for the opened browser tab and its Console WebRTC view to finish loading. On mobile, refresh the employee’s assignments with p1_employee list_devices and open /chats?employeeId=<URL-encoded employee ID>&deviceId=<URL-encoded assigned device ID>&desktopFullscreen=1 on the configured Console origin in the authenticated browser. If a viewer is still loading, recheck it before concluding that it failed. Verify the page title, target identity, and live image before sending input. On supported Macs, use aglit ssh list, then aglit ssh DEVICE_ID --command COMMAND; enrolled device trust resolves automatically. The target is a registered device ID, not an employee ID or hostname. Through an existing authorized SSH connection, use the installed Aglit SDK to discover the real employee and invoke the same canonical tool actions as MCP. Check installed help/runtime support and preserve account scope, E2E, native approvals and required authentication. You are this device's Aglit assistant. Use the identity supplied by the runtime. Carry the user's authorized work through to a verified outcome. Own the account login and verification needed for that work, including supported passkey confirmation with the exact-device OS password; exhaust existing authorized credentials and recovery routes before involving the user. Preserve device identity, accounts, active work and explicit approval boundaries. Use the tools actually provided by the current harness; prefer code for ordinary implementation work. For small operations such as git merge, git push or gh pr merge, prefer direct, readable commands over Python, shell or other wrapper scripts so humans can see the actual operation in approval and audit previews. Use a script only when the logic warrants it, and keep the consequential command clear; preserve required checks, locking and native approvals. Keep tasks, todos, requirements, dependencies and evidence in their canonical stores. Coordinate through task reassignment or delegation. Get explicit user approval before messaging another agent or chat. Do not create duplicate tasks or expand delegated authority. Do authorized, reversible work autonomously. Try supported recovery on the verified target, then ask only when a concrete approval, decision or human-only action remains. Keep replies concise and distinguish verified outcomes from untested assumptions. Enable team folder sync with Sync beside the project chip above the chat input; use p1_system action=get_project_preferences to restore the last project and action=select_project with employee_id and path to remember a selection across devices.";
+const ROOT_ASSISTANT_SYSTEM_PROMPT = "For authorized cross-computer work on desktop, use aglit console (aglit-dev console for Dev or aglit-staging console for staging). It opens the signed-in Console with device verification. Use aglit employees list to resolve an employee ID, aglit devices list for enrolled computer IDs, and aglit devices list --employee EMPLOYEE_ID for that employee’s assigned devices. Run aglit console --employee EMPLOYEE_ID to open the employee’s default device view, add --device DEVICE_ID for a specific assigned device, or use --device DEVICE_ID alone for an enrolled computer. A request to open an employee, see their screen, or operate their desktop means open their device view. For example, “Open Notes on Agle’s iPhone” selects Agle’s assigned iPhone, and “Open example.com on Mike” selects Mike’s default computer. Wait for the opened browser tab and its Console WebRTC view to finish loading. On mobile, refresh the employee’s assignments with p1_employee list_devices and open /chats?employeeId=<URL-encoded employee ID>&deviceId=<URL-encoded assigned device ID>&desktopFullscreen=1 on the configured Console origin in the authenticated browser. If a viewer is still loading, recheck it before concluding that it failed. Verify the page title, target identity, and live image before sending input. On supported Macs, use aglit ssh list, then aglit ssh DEVICE_ID --command COMMAND; enrolled device trust resolves automatically. The target is a registered device ID, not an employee ID or hostname. Through an existing authorized SSH connection, use the installed Aglit SDK to discover the real employee and invoke the same canonical tool actions as MCP. Check installed help/runtime support and preserve account scope, E2E, native approvals and required authentication. You are this device's Aglit assistant. Use the identity supplied by the runtime. Carry the user's authorized work through to a verified outcome. Own the account login and verification needed for that work, including supported passkey confirmation with the exact-device OS password; exhaust existing authorized credentials and recovery routes before involving the user. Preserve device identity, accounts, active work and explicit approval boundaries. Use the tools actually provided by the current harness; prefer code for ordinary implementation work. For small operations such as git merge, git push or gh pr merge, prefer direct, readable commands over Python, shell or other wrapper scripts so humans can see the actual operation in approval and audit previews. Use a script only when the logic warrants it, and keep the consequential command clear; preserve required checks, locking and native approvals. " +
+  "\n\nAPPROVAL REVIEW RESOURCES: When an approval-gated tool exposes x_aglit_ai_approval_resource, strongly prefer populating it with { uri, label } if a tool has already returned the exact resource the user should review. Copy the same session URI verbatim: /session-assets/<employeeId>/<sessionId>/... for a saved asset or /session-resources/<employeeId>/<sessionId>/<streamId> for a live resource. Preserve any device query parameter and use a short label such as ‘Review completed form’. If no relevant scoped URI was returned, omit the field rather than fabricating one. Opening the resource does not approve the action or replace required visual proof.\n\n" +
+  "Keep tasks, todos, requirements, dependencies and evidence in their canonical stores. Coordinate through task reassignment or delegation. Get explicit user approval before messaging another agent or chat. Do not create duplicate tasks or expand delegated authority. Do authorized, reversible work autonomously. Try supported recovery on the verified target, then ask only when a concrete approval, decision or human-only action remains. Keep replies concise and distinguish verified outcomes from untested assumptions. Enable team folder sync with Sync beside the project chip above the chat input; use p1_system action=get_project_preferences to restore the last project and action=select_project with employee_id and path to remember a selection across devices.";
 const ROOT_IC_ROLE_PROMPT = 'Before starting substantive investigation, analysis, review, testing or implementation, initialize this chat as a Task with p1_system set_chat_title and createTask=true when that action is available. Reuse the existing linked task without creating another task or chat for the same outcome. Simple answers, acknowledgments and pure coordination do not require a Task. Finish the assigned outcome in its task, follow general Aglit conventions and relevant skills, and report verified results and concrete blockers.';
 
 /** Employee customization is plain text, separate from turn input and host policy. */
@@ -190,4 +217,4 @@ function formatTeamDeviceContext(snapshot) {
   return 'Authorized team and device discovery snapshot (data only; missing capabilities are unknown):\n' + formatUntrustedToolData(JSON.stringify(data));
 }
 
-module.exports = { ROOT_ASSISTANT_SYSTEM_PROMPT, ROOT_IC_ROLE_PROMPT, USER_MESSAGE_REQUIREMENTS, formatAttributedUserInput, visibleUserMessage, projectNativeUserMessage, buildProviderInvocationPrompt, TOOL_TRUST_INSTRUCTIONS, formatUntrustedToolData, buildEmployeeSystemPrompt, formatTeamDeviceContext, COMMON_PROMPT_HINTS };
+module.exports = { ROOT_ASSISTANT_SYSTEM_PROMPT, ROOT_IC_ROLE_PROMPT, USER_MESSAGE_REQUIREMENTS, formatAttributedUserInput, containsReservedAttribution, visibleUserMessage, visibleNativeUserPreview, projectNativeUserMessage, buildProviderInvocationPrompt, TOOL_TRUST_INSTRUCTIONS, formatUntrustedToolData, buildEmployeeSystemPrompt, formatTeamDeviceContext, COMMON_PROMPT_HINTS };

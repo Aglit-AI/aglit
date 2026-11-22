@@ -7,7 +7,7 @@ import { mobileComputerTerms } from '../../host-setup-shared/src/contracts/mobil
 import { acceptMobileComputerTerms, hasAcceptedMobileComputerTerms } from './mobileComputerTerms';
 
 /** Mount no computer, provider setup or runtime bridge until native acceptance is saved. */
-export function MobileComputerTermsGate({ children, review = false, onContinue, onSignIn, onClose }: { children: ReactNode; review?: boolean; onContinue?(): void; onSignIn?(): void; onClose?(): void }) {
+export function MobileComputerTermsGate({ children, review = false, onContinue, onSignIn, onClose, onCancel }: { children: ReactNode; review?: boolean; onContinue?(): void; onSignIn?(): void; onClose?(): void; onCancel?(): void }) {
   const openLegalDocument = useMobileLegalDocuments();
   const [ready, setReady] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -57,7 +57,8 @@ export function MobileComputerTermsGate({ children, review = false, onContinue, 
         {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.continueText}>Agree and continue</Text>}
       </Pressable>
       <Text style={s.note}>Runs on this phone. No Aglit account required.</Text>
-      {!review && !onSignIn && onClose && <Pressable accessibilityRole="button" accessibilityLabel="Back to your computers" onPress={onClose} style={s.signIn}><Text style={s.signInText}>Back to your computers</Text></Pressable>}
+      {onCancel && <Pressable accessibilityRole="button" disabled={saving} onPress={onCancel} style={s.signIn}><Text style={s.signInText}>Cancel</Text></Pressable>}
+      {!onCancel && !review && !onSignIn && onClose && <Pressable accessibilityRole="button" accessibilityLabel="Back to your computers" onPress={onClose} style={s.signIn}><Text style={s.signInText}>Back to your computers</Text></Pressable>}
       {!review && onSignIn && <Pressable accessibilityRole="button" accessibilityLabel="Connect to an existing computer" onPress={onSignIn} style={s.signIn}><Text style={s.signInText}>Connect to an existing computer</Text></Pressable>}
     </ScrollView>}
   </SafeAreaView>;

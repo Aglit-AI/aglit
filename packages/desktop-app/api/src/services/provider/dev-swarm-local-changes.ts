@@ -8,11 +8,10 @@ const run = promisify(execFile);
 const options = { timeout: 10_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true };
 type Change = { path: string; additions: number; deletions: number; patch?: string };
 
-export async function readDevSwarmLocalChanges(projectPath: string) {
+export async function readDevSwarmLocalChanges(projectPath: string, base = 'HEAD') {
   const git = async (args: string[]) => (await run('git', ['--literal-pathspecs', '-C', projectPath, ...args], options)).stdout;
-  // Compare HEAD to the working tree, including the index, without external diff drivers.
   const [tracked, untracked] = await Promise.all([
-    git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--numstat', '-z', 'HEAD', '--']),
+    git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--numstat', '-z', base, '--']),
     git(['ls-files', '--others', '--exclude-standard', '-z']),
   ]);
   const changes: Change[] = tracked.split('\0').filter(Boolean).map(row => {
@@ -20,13 +19,14 @@ export async function readDevSwarmLocalChanges(projectPath: string) {
     return { path: row.slice(second + 1), additions: Number(row.slice(0, first)) || 0,
       deletions: Number(row.slice(first + 1, second)) || 0 };
   });
-  const newPaths = new Set(untracked.split('\0').filter(Boolean));
+  const trackedPaths = new Set(changes.map(file => file.path));
+  const newPaths = new Set(untracked.split('\0').filter(path => path && !trackedPaths.has(path)));
   for (const path of newPaths) changes.push({ path, additions: 0, deletions: 0 });
   const files = changes.slice(0, 300);
   let budget = 512_000;
   const readPatch = async (file: Change, limit: number) => {
     if (!newPaths.has(file.path)) {
-      return git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--unified=3', 'HEAD', '--', file.path]);
+      return git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--unified=3', base, '--', file.path]);
     }
     const path = join(projectPath, file.path);
     const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));

@@ -17,7 +17,7 @@ import { TaskExecutionService } from '../task/task-execution-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
-import { parseTaskReassignmentHistory } from './task-reassignment-state';
+import { parseTaskReassignmentHistory, readReassignmentModel } from './task-reassignment-state';
 import { parseReassignmentProject, resolveReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY, type ReassignmentProject } from './task-reassignment-project';
 
 type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate' | 'status';
@@ -78,7 +78,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       await resolveProject();
       // Provider admission remains canonical at activation; a full provider pool
       // queues this task rather than starting a duplicate provider.
-      return reply('ready');
+      return { ...reply('ready'), model_settings_supported: true };
     }
     if (body.operation === 'status') return reply(saved?.status === 'activated' ? 'activated' :
       saved?.status === 'staged' || saved?.status === 'activating' ? 'staged' : 'missing');
@@ -94,7 +94,9 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         version: 1; requestId: string; task: Task; sourceEmployeeId: string; sourceSessionId: string;
         reason: string; history: CodexHistorySnapshot | null; todos: { items?: unknown[] } | null;
         reassignmentHistory?: unknown; project?: unknown; useModelProxy?: unknown;
+        modelSettings?: { chatModel?: unknown; reasoningEffort?: unknown };
       };
+      const modelSettings = readReassignmentModel(snapshot.modelSettings?.chatModel, snapshot.modelSettings?.reasoningEffort);
       if (snapshot.version !== 1 || snapshot.requestId !== body.request_id || snapshot.task?.id !== body.task_id ||
           snapshot.task.kind === 'project' || snapshot.task.isSystemTask || snapshot.task.status === 'completed' ||
           snapshot.task.sequence?.tool?.config?.toolId !== 'p1_chat' ||
@@ -134,8 +136,9 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
           sessionId: snapshot.sourceSessionId, requestId: body.request_id },
         taskReassignmentHistory: reassignmentHistory,
         // Carry the routing preference only. The receiver resolves its own authorized model connection.
-        ...(typeof snapshot.useModelProxy === 'boolean' ? {
-          providerSettings: { useModelProxy: snapshot.useModelProxy },
+        ...(typeof snapshot.useModelProxy === 'boolean' || modelSettings ? {
+          providerSettings: { ...(typeof snapshot.useModelProxy === 'boolean' ? { useModelProxy: snapshot.useModelProxy } : {}),
+            ...(modelSettings ? { chatProvider: 'codex' as const, ...modelSettings } : {}) },
         } : {}),
         ...(workingDirectory ? {
           project: workingDirectory, workingDirectory, workingDirectorySource: 'user', reassignedProject: project,
@@ -174,13 +177,15 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         const sequence = structuredClone(sourceTask.sequence);
         sequence.tool.config.employeeId = employee.id;
         const args = sequence.tool.config.arguments ?? {};
+        if (modelSettings?.chatModel) args.chat_model = modelSettings.chatModel;
+        if (modelSettings?.reasoningEffort) args.reasoning_effort = modelSettings.reasoningEffort;
         for (const field of ['employee_id', 'employeeId']) if (field in args) args[field] = employee.id;
         for (const field of ['session_id', 'sessionId']) if (field in args) args[field] = body.request_id;
         sequence.tool.config.arguments = args;
         const payload: CreateTaskRequest = {
           name: sourceTask.name, description: sourceTask.description + '\n\nReassignment context: ' + snapshot.reason, categories: sourceTask.categories,
           complexity: sourceTask.complexity, priority: sourceTask.priority, trigger: sourceTask.trigger,
-          icon: sourceTask.icon, source: sourceTask.source, cycleStartDate: sourceTask.cycleStartDate,
+          icon: sourceTask.icon, source: sourceTask.source,
           parentTaskId: sourceTask.parentTaskId, requiredResources: sourceTask.requiredResources,
           reportHandoffPolicy: sourceTask.reportHandoffPolicy,
           sequence, status: 'paused', requestedByEmail: sourceTask.requestedByEmail,

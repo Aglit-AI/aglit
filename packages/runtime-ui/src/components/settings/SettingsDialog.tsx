@@ -1,5 +1,4 @@
 import {AccountServerSettings} from './AccountServerSettings';
-import { PipelineIcon as PipelinePipe } from '../shared/PipelineIcon';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
@@ -975,7 +974,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Manage access from your other devices.', Icon: Monitor,
           }] : []),
           { id: 'account-teams', label: 'Teams', description: '', Icon: Users },
-          { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: PipelinePipe },
           ...(billingPresentationEnabled && (!companyServerCustom || companyBillingEnabled) ? [{
             id: 'billing-overview',label:'Billing',description:'Your plan and subscription.',Icon:CreditCard,status:undefined,
           }]:[]),
@@ -1777,8 +1775,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     switch (activeSettingsSectionId) {
       case 'account-teams':
         return <ManagementSettings view="teams" />;
-      case 'account-pipelines':
-        return <ManagementSettings view="pipelines" />;
       case 'account-management-profile':
         return (
           <div className="space-y-4">
@@ -2879,7 +2875,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         isOpen={isOpen && !isLoginDialogOpen}
         zIndex={defaultSection === 'account-model-sharing' ? 100030 : undefined}
         onClose={onClose}
-        maxWidth={['billing-overview', 'account-teams', 'account-pipelines'].includes(selectedSettingsSectionMeta?.id ?? '') ? '6xl' : '3xl'}
+        maxWidth={['billing-overview', 'account-teams'].includes(selectedSettingsSectionMeta?.id ?? '') ? '6xl' : '3xl'}
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
         headerIcon={<SettingsHeaderIcon className="h-[18px] w-[18px]" />}
       >

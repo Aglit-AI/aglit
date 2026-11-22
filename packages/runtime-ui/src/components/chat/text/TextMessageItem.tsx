@@ -874,13 +874,15 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
 
   const { user: knownUser } = useAuth();
   const requesterEmail = requesterEmailFromSession(session.sessionContext);
-  const labelText = resolveMessageSenderLabel({
-    message,
-    isAssistantMessage,
-    agentName: agentName || session.agentName,
-    requesterEmail,
-    knownUser,
-  });
+  const labelText = message.role === 'user' && message.metadata?.source === 'user_tool_execution'
+    ? 'User'
+    : resolveMessageSenderLabel({
+        message,
+        isAssistantMessage,
+        agentName: agentName || session.agentName,
+        requesterEmail,
+        knownUser,
+      });
 
   const messageMetadata =
     message?.metadata && typeof message.metadata === 'object'

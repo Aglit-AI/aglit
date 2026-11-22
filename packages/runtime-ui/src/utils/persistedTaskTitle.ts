@@ -35,7 +35,7 @@ export type PersistedTaskPresentationMetadata = {
   ticketLabel: string;
   requestedByEmail: string;
   participantEmails?: string[];
-  settings?: { delegated: boolean; managed: boolean; cycleStartDate: string; accentColor: string };
+  settings?: { delegated: boolean; managed: boolean; accentColor: string };
 };
 
 export const resolveTaskPresentationLookupId = ({
@@ -61,7 +61,6 @@ export const readPersistedTaskPresentationMetadata = (
     ...(record && kind !== 'chat' ? { settings: {
       delegated: Boolean(record.delegatedExecution),
       managed: Boolean(record.managedSource || record.importSource || record.reportHandoffPolicy),
-      cycleStartDate: readString(record.cycleStartDate),
       accentColor: readString(record.projectColor),
     } } : {}),
     ticketLabel: readString(record?.ticketId) || readString(record?.ticket_id),

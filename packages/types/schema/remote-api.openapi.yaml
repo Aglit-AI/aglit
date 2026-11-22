@@ -64,10 +64,14 @@ x-aglit-browser-routes:
     path: /tasks
     page: tasks
     queryParams: [deviceId]
+  projects:
+    path: /projects
+    page: new-chat
+    queryParams: []
   code:
     path: /code
     page: new-chat
-    queryParams: [deviceId]
+    queryParams: []
   deviceHome:
     path: /desktop
     page: new-chat
@@ -2143,6 +2147,11 @@ paths:
         - Streaming
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
+        - name: todoAttention
+          in: query
+          description: Include chats with unfinished to-dos and no pending user input, then close the stream.
+          schema:
+            type: boolean
       responses:
         '200':
           description: SSE stream

@@ -1,5 +1,6 @@
 import { authenticateManagedDeviceChannel } from '../middleware/remote-channel-admission';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import { trackRemoteResponse } from '../services/remote/live-remote-responses';
 
 type WorkerIdentityResult =
   | { ok: true; remoteUserEmail: string }
@@ -38,6 +39,8 @@ export function createRemoteWorkerApiGate(
     }
 
     (req as VerifiedRemoteWorkerRequest).remoteWorkerUserEmail = verified.remoteUserEmail;
+    // Account revocation (for example team removal) ends this response if it is still open.
+    trackRemoteResponse(verified.remoteUserEmail, res);
     next();
   };
 }

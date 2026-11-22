@@ -1,24 +1,14 @@
-# Safe default dev-history replay
+# Reconcile the integration branch
 
-Use after a rolling dev-swarm PR is rebase-merged, or when the default branch advances and the next PR has duplicate ancestry/conflicts. GitHub's rebase merge changes commit IDs: a shared dev-swarm branch can retain old commits whose changes already shipped. Fix history without rebuilding the product or hiding active work.
+Resolve the integration and base branches from the committed `.aglit/dev-swarm.json` as described in the skill. Fetch their exact origin refs and record both tip SHAs. Before publishing or merging, preview the two committed trees with `git merge-tree --write-tree --name-only <integration-tip> <base-tip>` (Git 2.38+). It does not change the checkout, index, or refs. Exit 1 reports merge conflicts; another failure is not a clean preview. Do not include uncommitted files implicitly. For an uncommitted candidate, preview the reviewed candidate tree separately.
 
-## Default: preserve the exact current product
+After the GitHub merge, fetch both tips again and verify the approved PR head is present in the base with `git merge-base --is-ancestor <approved-head> <base-tip>`. A successful check confirms that review and attribution can still refer to the original commit IDs.
 
-Run on the authoritative checkout inside its common Git mutation mutex. Other Git mutations must use that same mutex; a second unrelated local lock is insufficient. The history-only path can preserve active source edits because it never writes working files or the real index. It is not permission to mutate another owner's content.
+| Ancestry after fetching | Action |
+| --- | --- |
+| Both tips match | The branches are synchronized. |
+| The base contains the integration tip | Fast-forward integration to the base with an ordinary push. |
+| Integration contains the base tip | Keep the newer integration commits for the next rolling PR. |
+| Each branch has new commits | Merge the base into integration under one owner, resolve overlaps against both pinned tips, and verify the resulting diff. |
 
-1. Verify repository, current dev-swarm branch, configured remote and actual default branch. Fetch both explicit refs. Record full old dev-swarm, remote dev-swarm and default SHAs, dev-swarm's tracked tree, and the real index tree. Stop for an unmerged index, local dev commits absent remotely, an existing Git operation or uncertain ownership. Do not stash, clean, reset or switch branches.
-2. If default is already an ancestor of dev-swarm, no rewrite is needed. Otherwise classify patch-equivalent already-shipped commits with Git's cherry/patch-ID facilities. Preserve chronological pending non-equivalent commits. Do not infer equivalence from commit messages. Merge commits, partial cherry-picks or ambiguous dependencies need explicit inspection; never silently drop them.
-3. Create a task-owned temporary Git index outside source and load the recorded default tree with `git read-tree`. Set `GIT_INDEX_FILE` only for replay operations; never point Git at the real index for these changes.
-4. For each selected commit, obtain its exact binary-capable parent-to-commit patch and apply it to the temporary index, using three-way application when appropriate. Stop on conflict/unmerged entries. Write the temporary tree and a commit with the previous replayed commit as parent, retaining the original author/date and message. Use the authorized committer identity. Do not squash. Keep an old-to-new commit mapping.
-5. Require the FINAL rebuilt tracked tree ID to equal the old dev-swarm tracked tree ID exactly. Equality is the decisive guard: already-shipped changes come from default, pending changes are replayed, and no tracked source/binary content changes. Also verify the real index tree and local dev ref still match the snapshots. Do not replace this guard with a successful patch application, a small diff or an assumption that Git skipped the right commits.
-6. Recheck remote dev and default against their recorded SHAs immediately before publication. Preserve old dev-swarm under a unique archive tag. Publish the archive and rewritten dev-swarm atomically where supported, with force-with-lease bound to the exact old remote dev SHA. Never force-update default. Advance local dev with an expected-old-value ref update under the same mutex. Handle local/remote update failure explicitly: never roll back over another writer's new ref. Keep old/new SHAs and archive reachable for recovery; do not claim an atomic transaction across local and remote repositories.
-7. Verify local/remote dev-swarm, unchanged tracked tree and shared index, and default ancestry after publication. If default advanced concurrently, report/reconcile the new state; do not claim a fresh clean base. Delete only the task-owned temporary index. Leave dirty, staged and untracked source plus other tasks' sessions intact.
-8. Discover the OPEN PR for dev-swarm to the actual default branch. Create the next rolling PR when needed; never keep publishing evidence to the previously merged PR. Verify GitHub recalculates it as mergeable and that its diff contains only pending work. Update stale counts, commit mappings and history warnings. Keep draft status when real runtime/media proof remains incomplete, even if mergeability is clean.
-
-The archive tag and exact lease are essential. A push lease only guards the remote ref it names; it does not serialize local writers or lock the default branch. Use both the common Git window and explicit snapshot checks. If the server cannot atomically archive and update dev, preserve the archive first, then lease-update dev; any partial outcome must be reported accurately.
-
-## If the preservation guard fails
-
-Leave published dev-swarm unchanged. A conflict or different final tree means this is not the safe history-only case. Preserve the attempted mapping/diagnostic outside source, record the concrete issue in the rolling PR, and use an actual content-integration window only when writers are quiescent and shared records establish ownership. Review both intended behaviors and run appropriate source/product checks. Do not silently choose one side, discard pending commits, commit others' dirty files, overwrite a moved ref, or use chat acknowledgement loops as a substitute for the existing coordination records.
-
-Replaying safely is allowed by the user's authorized shared-dev workflow; it does not grant approval to merge the rolling batch, change app authorization, deploy production or mark a feature E2E-accepted.
+Use the shared Git mutex for the short mutation window. Check the local branch, index and remote tips again before publication. A rejected push means a ref advanced. Fetch and repeat the ancestry checks. Preserve unpublished commits and active edits when updating the canonical checkout.

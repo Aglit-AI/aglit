@@ -8,12 +8,19 @@ function evaluate(file,imports,globals={}){
  vm.runInNewContext(code,{module,exports:module.exports,require:name=>{if(Object.hasOwn(imports,name))return imports[name];throw Error('Unexpected dependency '+name);},AbortController,console,...globals},{filename:file});
  return module.exports;
 }
-function host({configured=false,recoveryNotice=''}={}){
+function setupAdapter(){
  const contracts=evaluate(path.join(shared,'mobile-agent-setup.ts'),{}),defaults=evaluate(path.join(shared,'account-model-default.ts'),{});
- const {createMobileAgentSetup}=evaluate(path.join(directory,'mobileSetup.ts'),{
-  '../../host-setup-shared/src/contracts/mobile-agent-setup':contracts,'../../host-setup-shared/src/contracts/account-model-default':defaults,
-  '@aglit-ai/types/generated/runtime-api-types':{RUNTIME_API_ROUTE_DEFS:{}},'./schemaValidation':{validateNativeInput(){throw Error('Cancellation must not configure');}},
+ const validation={validateNativeInput(){throw Error('Test must not configure');}};
+ const modelSelection=evaluate(path.join(directory,'mobileModelSelection.ts'),{
+  '@aglit-ai/types/schema/mobile-model-selection.schema.json':{},'./schemaValidation':validation,
  });
+ return evaluate(path.join(directory,'mobileSetup.ts'),{
+  '../../host-setup-shared/src/contracts/mobile-agent-setup':contracts,'../../host-setup-shared/src/contracts/account-model-default':defaults,
+  '@aglit-ai/types/generated/runtime-api-types':{RUNTIME_API_ROUTE_DEFS:{}},'./schemaValidation':validation,'./mobileModelSelection':modelSelection,
+ }).createMobileAgentSetup;
+}
+function host({configured=false,recoveryNotice=''}={}){
+ const createMobileAgentSetup=setupAdapter();
  const effects=[],choices=[];let closed=0,reviewedTerms=0,stopped=0,configuredWrites=0,providerAborted=false,noticeDismissed=0;
  const snapshot={configured,provider_connected:false,assistant_name:'Existing name',model:'',system_prompt:'Preserve instructions'};
  const computer={state:()=>snapshot,configuredProvider:'codex',selectProvider:provider=>choices.push(provider),
@@ -43,6 +50,29 @@ function host({configured=false,recoveryNotice=''}={}){
  return {bridge,snapshot,choices,cleanup,render,get noticeDismissed(){return noticeDismissed;},get closed(){return closed;},get reviewedTerms(){return reviewedTerms;},get stopped(){return stopped;},get configuredWrites(){return configuredWrites;},get providerAborted(){return providerAborted;}};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('mobile setup offers an available team pool even if local provider readiness fails',async()=>{
+ const accountId='local:team-pool:'+'a'.repeat(32),error=Error('Local provider account read failed');
+ const model={id:'gpt-6-luna',name:'Luna'};
+ let selected=false,poolAvailable=true,fail=true;
+ const computer={configuredProvider:'codex',selectProvider(){},providerSupported:provider=>provider==='codex',
+  providerStatus:async()=>{if(fail)throw error;return selected;},providerModels:async()=>[model],
+  providerAccounts:async()=>poolAvailable?[{id:accountId,label:'Model Account Pool',selected}]:[],
+  selectProviderAccount:async id=>{assert.equal(id,accountId);selected=true;},state:()=>({configured:false,assistant_name:'New employee'}),
+ };
+ const {adapter}=setupAdapter()(computer,{editing:()=>false,saved:async()=>{},cancelled(){}});
+ const initial=await adapter.getState();
+ assert.equal(initial.account.status,'sign-in-required');
+ assert.equal(initial.accounts[0].id,accountId);
+ await adapter.selectAccount({provider:'codex',accountId});
+ await assert.rejects(adapter.getState(),failure=>failure===error);
+ fail=false;
+ const pooled=await adapter.getState();
+ assert.equal(pooled.account.status,'connected');assert.equal(pooled.account.accountId,accountId);
+ assert.equal(pooled.account.defaultModel,model.id);
+ poolAvailable=false;selected=false;fail=true;
+ await assert.rejects(adapter.getState(),failure=>failure===error);
+});
 test('Back from unconfigured native setup returns to terms without saving or disconnecting its computer',async()=>{
  const h=host();await flush();await h.bridge.setup.cancel();
  assert.equal(h.closed,0);assert.equal(h.reviewedTerms,1);assert.equal(h.configuredWrites,0);assert.equal(h.snapshot.configured,false);

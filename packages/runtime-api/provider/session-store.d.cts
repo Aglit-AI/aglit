@@ -1,5 +1,5 @@
 import type { CodexUserInputRequest, CodexUserInputResponse } from './codex-adapter.cjs';
-import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from "@aglit-ai/types";
+import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, SessionMessageAttachment, ToolExecutionRecord } from "@aglit-ai/types";
 export type SessionTurnTiming = {
     mark(phase: "accepted" | "message_saved" | "runtime_ready" | "account_ready" | "thread_ready" | "turn_started" | "first_response" | "provider_complete" | "provider_error" | "complete" | "stopped" | "error"): void;
 };
@@ -36,7 +36,7 @@ export type NativeProviderEvent = {
     threadId: string;
 };
 export type NativeSessionRunner = {
-    run(message: string, signal: AbortSignal, clientMessageId?: string): Promise<string | void>;
+    run(message: string, signal: AbortSignal, clientMessageId?: string, attachments?: SessionMessageAttachment[]): Promise<string | void>;
     /** False means no native input was enqueued; rejection means delivery is unconfirmed. */
     followUp?(message: string, clientMessageId: string): Promise<boolean>;
     prepareVoice?(signal: AbortSignal): Promise<string>;
@@ -144,11 +144,11 @@ export declare class NativeSessionStore {
     }[];
     activeSummaries(): ActiveSessionSnapshot[];
     isActive(sessionId: string): boolean;
-    hasAcceptedMessage(sessionId: string, clientMessageId: string, text: string): boolean;
+    hasAcceptedMessage(sessionId: string, clientMessageId: string, text: string, attachments?: SessionMessageAttachment[]): boolean;
     private publish;
     private followUp;
     assertCanRun(sessionId: string, text: string): void;
-    run(sessionId: string, text: string, clientMessageId?: string, accepted?: () => void): Promise<void>;
+    run(sessionId: string, text: string, clientMessageId?: string, accepted?: () => void, attachments?: SessionMessageAttachment[]): Promise<void>;
     close(): Promise<void>;
     stop(sessionId: string): void;
 }

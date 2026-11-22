@@ -242,7 +242,7 @@ export function useMobileRemoteDevices(props: any) {
       }),
     [apiBaseUrl, buildAuthHeaders]
   );
-  const loadRemoteDevices = useCallback(async () => {
+  const refreshRemoteDevices = useCallback(async () => {
     const requestGeneration = ++remoteDevicesRequestGenerationRef.current;
     if (!hasSession) {
       loadedInventoryAccountRef.current = null;
@@ -394,6 +394,19 @@ export function useMobileRemoteDevices(props: any) {
     remoteAuthBootstrapReady,
     remoteSessionByDeviceRef,
   ]);
+  const inFlightInventory = useRef<{
+    refresh: typeof refreshRemoteDevices;
+    result: ReturnType<typeof refreshRemoteDevices>;
+  } | null>(null);
+  const loadRemoteDevices = useCallback(() => {
+    const existing = inFlightInventory.current;
+    if (existing?.refresh === refreshRemoteDevices) return existing.result;
+    const result = refreshRemoteDevices().finally(() => {
+      if (inFlightInventory.current?.result === result) inFlightInventory.current = null;
+    });
+    inFlightInventory.current = { refresh: refreshRemoteDevices, result };
+    return result;
+  }, [refreshRemoteDevices]);
 
   useEffect(() => {
     if (!hasSession) {

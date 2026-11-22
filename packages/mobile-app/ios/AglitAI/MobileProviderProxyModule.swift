@@ -10,6 +10,10 @@ import CryptoKit
 @_silgen_name("aglit_proxy_start") private func proxyStart(_ directory: UnsafePointer<CChar>, _ provider: UnsafePointer<CChar>, _ nonce: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("aglit_proxy_stop") private func proxyStop(_ handle: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("aglit_proxy_free") private func proxyFree(_ value: UnsafeMutablePointer<CChar>)
+@_silgen_name("aglit_pool_start") private func poolStart(_ nonce: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("aglit_pool_take") private func poolTake(_ nonce: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("aglit_pool_send") private func poolSend(_ nonce: UnsafePointer<CChar>, _ id: UInt64, _ chunk: UnsafePointer<CChar>, _ status: Int32) -> Int32
+@_silgen_name("aglit_pool_stop") private func poolStop(_ nonce: UnsafePointer<CChar>) -> Int32
 #endif
 
 private final class ProxyNoRedirects: NSObject, URLSessionTaskDelegate {
@@ -89,6 +93,8 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
     }
     private let ownerID = UUID()
     private static let worker = DispatchQueue(label: "app.aglit.provider-proxy", qos: .userInitiated)
+    private static let poolReader = DispatchQueue(label: "app.aglit.pool-reader", qos: .userInitiated)
+    private static let poolWriter = DispatchQueue(label: "app.aglit.pool-writer", qos: .userInitiated)
     private static var lease: ProxyLease?
     private static let headerVariable = "AGLIT_MOBILE_PROXY_AUTHORIZATION"
     private var authorization: Task<Void, Never>?
@@ -107,7 +113,7 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
     @objc func methodQueue() -> DispatchQueue { .main }
     @objc func constantsToExport() -> [String: Any] {
 #if AGLIT_PROXY_EMBEDDED
-        return ["available": true]
+        return ["available": true, "poolAvailable": true]
 #else
         return ["available": false]
 #endif
@@ -127,11 +133,87 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
         guard let current = lease else { return }
         // Keep the handle for cleanup retries, but never reuse a stopping server.
         lease?.port = 0; unsetenv(headerVariable)
+        if current.provider == "team-pool" {
+            _ = current.nonce.withCString { poolStop($0) }
+            lease = nil
+            return
+        }
         let result = try current.handle.withCString { try decoded(proxyStop($0)) }
         guard result["ok"] as? Bool == true else { throw failure("The previous provider is still stopping. Try again.") }
         lease = nil
     }
 #endif
+    @objc func startPool(_ namespace: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+#if AGLIT_PROXY_EMBEDDED
+        guard namespace.count == 64, namespace.allSatisfy({ "0123456789abcdef".contains($0) }), authorization == nil else {
+            reject("POOL_SCOPE", "An owned account is required", nil); return
+        }
+        Self.worker.async {
+            do {
+                if let lease = Self.lease, lease.owner == self.ownerID, lease.namespace == namespace,
+                   lease.provider == "team-pool", lease.port > 0 { resolve(nil); return }
+                try Self.stopOwned()
+                var bytes = [UInt8](repeating: 0, count: 32)
+                guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw Self.failure() }
+                let nonce = bytes.map { String(format: "%02x", $0) }.joined()
+                let result = try nonce.withCString { try Self.decoded(poolStart($0)) }
+                guard result["ok"] as? Bool == true, let port = result["port"] as? Int, (1...65535).contains(port) else {
+                    _ = nonce.withCString { poolStop($0) }
+                    throw Self.failure()
+                }
+                guard setenv(Self.headerVariable, "Bearer \(nonce)", 1) == 0 else {
+                    _ = nonce.withCString { poolStop($0) }
+                    throw Self.failure()
+                }
+                Self.lease = ProxyLease(namespace: namespace, provider: "team-pool", nonce: nonce, handle: nonce, owner: self.ownerID, port: port)
+                resolve(nil)
+            } catch { reject("POOL_START", "Model Account Pool unavailable", nil) }
+        }
+#else
+        reject("POOL_UNAVAILABLE", "Model Account Pool unavailable", nil)
+#endif
+    }
+    @objc func takePool(_ namespace: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+#if AGLIT_PROXY_EMBEDDED
+        Self.poolReader.async {
+            let current = Self.worker.sync { Self.lease }
+            guard let current, current.owner == self.ownerID, current.namespace == namespace, current.provider == "team-pool",
+                  let value = current.nonce.withCString({ poolTake($0) }) else {
+                reject("POOL_STOPPED", "Model Account Pool stopped", nil); return
+            }
+            defer { proxyFree(value) }
+            let result = String(cString: value)
+            if result == "null" { resolve(nil); return }
+            guard result.utf8.count <= (8 << 20) + 1024,
+                  let job = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
+                  job["id"] is NSNumber, job["body"] is [String: Any] else {
+                reject("POOL_STOPPED", "Model Account Pool stopped", nil); return
+            }
+            resolve(result)
+        }
+#else
+        resolve(nil)
+#endif
+    }
+    @objc func sendPool(_ namespace: String, id: NSNumber, chunk: String, status: NSNumber,
+                        resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+#if AGLIT_PROXY_EMBEDDED
+        guard id.doubleValue > 0, id.doubleValue <= 9007199254740991, id.doubleValue.rounded() == id.doubleValue,
+              [0, 1, 2].contains(status.doubleValue), chunk.utf8.count <= (8 << 20) else { resolve(false); return }
+        Self.poolWriter.async {
+            let current = Self.worker.sync { Self.lease }
+            guard let current, current.owner == self.ownerID, current.namespace == namespace, current.provider == "team-pool" else {
+                resolve(false); return
+            }
+            let accepted = current.nonce.withCString { nonce in
+                chunk.withCString { poolSend(nonce, id.uint64Value, $0, status.int32Value) }
+            }
+            resolve(accepted == 1)
+        }
+#else
+        resolve(false)
+#endif
+    }
     @objc func start(_ namespace: String, provider: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         guard namespace.count == 64, namespace.allSatisfy({ "0123456789abcdef".contains($0) }), Self.channels[provider] != nil else {
             reject("PROXY_SCOPE", "An owned account and supported OAuth provider are required", nil); return

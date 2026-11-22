@@ -6,6 +6,7 @@ import {
   hasUnresolvedSessionTodos,
 } from '../../../../chat/message-sender-context';
 import { resolveAuthenticatedMessageAuthor } from '../../../../chat/authenticated-message-author';
+import { containsReservedAttribution } from '@aglit-ai/runtime-api/provider/prompt';
 import {
   getEmployeeReportAuthor,
   getEmployeeReportScope,
@@ -508,6 +509,10 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
     const action = normalizeChatAction(rawAction);
+    if ((action === 'send_message' || action === 'queue_message') &&
+        containsReservedAttribution((args as { message?: unknown }).message)) {
+      return this.createErrorResult('Send the message body only. Sender attribution is set by the runtime.');
+    }
 
     if (Object.prototype.hasOwnProperty.call(args, 'model_connection_source') &&
         (action !== 'send_message' || (args as { model_connection_source?: unknown }).model_connection_source !== 'device')) {
@@ -861,7 +866,7 @@ export class ChatTool extends ChatInvocationTool {
             metadata: {
               source: continuationAuthor ? 'manager_task_follow_up' : queuedMessageSource,
               ...authorMetadata,
-              ...(clientMessageId ? { clientMessageId } : {}),
+              clientMessageId: messageId,
             },
           });
       if (!alreadyLogged) {
@@ -1523,6 +1528,7 @@ export class ChatTool extends ChatInvocationTool {
             employeeId,
             sessionId,
             query: prompt,
+            runtimeGeneratedAttribution: true,
             provider: providerForSession,
             model: modelForSession,
             reasoningEffort: requestReasoningEffort,
@@ -1608,6 +1614,7 @@ export class ChatTool extends ChatInvocationTool {
             employeeId,
             sessionId,
             query: prompt,
+            runtimeGeneratedAttribution: true,
             provider: providerForSession,
             model: modelForSession,
             reasoningEffort: requestReasoningEffort,
@@ -1824,7 +1831,8 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
-    const persistedMessage = await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
+    const deliveryId = args.client_message_id?.trim() || randomUUID();
+    await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
       content: message,
       timestamp: new Date(),
       metadata: {
@@ -1832,7 +1840,7 @@ export class ChatTool extends ChatInvocationTool {
         source: this.id,
         excludeFromLLM: false,
         ...authorMetadata,
-        ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
+        clientMessageId: deliveryId,
         ...(passiveCoordination ? {} : getTaskDispatchOriginMetadata(context)),
         attachments: attachmentMetadata,
         imageAttachment: imageAttachment
@@ -1880,13 +1888,10 @@ export class ChatTool extends ChatInvocationTool {
       (!startsScheduledCodexThread && context?.metadata?.completionProofVerifier !== true);
     const prompt = useDurableMailbox ? NATIVE_MAILBOX_CONTINUATION_PROMPT : nativeMessage;
     if (activeProviderOwnsSession || useDurableMailbox) {
-      const clientMessageId = (
-        args as SendMessageTextInput & { client_message_id?: string }
-      ).client_message_id?.trim();
       pendingMessages.queue(sessionId, nativeMessage, {
         displayMessage: message,
         source: passiveCoordination ? 'agent_coordination' : 'send_message_follow_up',
-        idempotencyKey: clientMessageId || `${sessionId}:timeline:${persistedMessage.sequence}`,
+        idempotencyKey: deliveryId,
       });
       console.log(
         `⏱️ [ChatTool] Routed follow-up into active provider session ${sessionId} (${message.length} chars)`
@@ -1912,6 +1917,7 @@ export class ChatTool extends ChatInvocationTool {
             employeeId,
             sessionId,
             query: prompt,
+            runtimeGeneratedAttribution: true,
             provider,
             model,
             reasoningEffort: requestReasoningEffort,
@@ -2080,6 +2086,7 @@ export class ChatTool extends ChatInvocationTool {
           employeeId,
           sessionId,
           query: prompt,
+          runtimeGeneratedAttribution: true,
           provider,
           model,
           reasoningEffort: requestReasoningEffort,
@@ -3992,6 +3999,7 @@ export class ChatTool extends ChatInvocationTool {
           employeeId: params.employeeId,
           sessionId: params.sessionId,
           query: params.prompt,
+          runtimeGeneratedAttribution: true,
           provider: params.provider,
           model: params.model ?? params.agentConfig?.providerSettings?.chatModel ?? null,
           reasoningEffort: params.reasoningEffort,
@@ -4273,7 +4281,7 @@ export class ChatTool extends ChatInvocationTool {
     if (!metadata) return this.createErrorResult('Unable to link this chat to a task.');
     const result = await taskTool.execute({
       action: 'update', taskId: metadata.taskId, kind: args.type,
-      ...(args.type === 'chat' ? { parentTaskId: null, cycle_start_date: null } : {}),
+      ...(args.type === 'chat' ? { parentTaskId: null } : {}),
     }, context);
     if (result.isError) return result;
     const persisted = await tasks.getTaskForLifecycle(metadata.taskId);

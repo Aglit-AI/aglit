@@ -5,7 +5,7 @@ description: Set up development on one device or multiple authorized devices ove
 
 # Agentic Dev Swarm Setup
 
-Deliver an inspectable edit-to-screen loop: one shared `dev-swarm` branch, one rolling PR to the actual default branch, and real visual/E2E proof in that PR. This skill supplies instructions, not a network, credentials or runtime.
+Deliver an inspectable edit-to-screen loop: one shared integration branch, one rolling PR to the project's base branch, and real visual/E2E proof in that PR. This skill supplies instructions, not a network, credentials or runtime.
 
 ## Refresh instructions on resumption
 
@@ -40,7 +40,9 @@ When a Pipeline candidate fails and a newer revision has merged on the watched b
 
 ## One branch and one review surface
 
-Detect the actual default branch. Reuse the existing checkout and dev-swarm state without switching, resetting or stashing under another writer. Preserve staged, dirty, untracked and unpublished work. All authors work on `dev-swarm`. Make coherent owned commits as work lands. Review pending changes at least every 15 minutes during active editing, and before long validation, a blocker/dependency wait, request-input handoff, reassignment, context handoff, or ending a turn. If source changed, checkpoint and push the reviewed work to `dev-swarm` before waiting; do not let missing UI proof, a build, sign-in, or another task's blocker make recoverable source disappear. A checkpoint is not feature acceptance: record actual checks, known failures and remaining acceptance in the task/PR. If committing or pushing itself is blocked, retain the exact paths, blocker and next command in the owning task and retry on resumption.
+Read the committed `.aglit/dev-swarm.json` from the registered checkout's `HEAD` before choosing refs. For example, `{"integrationBranch":"team/integration","baseBranch":"main"}`. Both keys are optional: the integration branch defaults to `dev-swarm`; the base is `master` if it exists on origin, otherwise the GitHub default branch. Branches must be distinct, literal Git branch names, not refs or revision expressions. Resolve and report both exact names and tips before making changes. In the examples below, use the resolved names wherever `dev-swarm` or the default/base branch is mentioned; do not rename existing branches as part of a task.
+
+Reuse the existing synchronized checkout without switching, resetting or stashing under another writer. Preserve staged, dirty, untracked and unpublished work. All authors work on the configured integration branch. Make coherent owned commits as work lands. Review pending changes at least every 15 minutes during active editing, and before long validation, a blocker/dependency wait, request-input handoff, reassignment, context handoff, or ending a turn. If source changed, checkpoint and push reviewed work to the integration branch before waiting; do not let missing UI proof, a build, sign-in, or another task's blocker make recoverable source disappear. A checkpoint is not feature acceptance: record actual checks, known failures and remaining acceptance in the task/PR. If committing or pushing itself is blocked, retain the exact paths, blocker and next command in the owning task and retry on resumption.
 
 Use Conventional Commits (`fix(scope): ...`, `feat(scope): ...`, `docs(scope): ...`, or `refactor(scope): ...`) with a concrete description of the change. Group each independent concern into its own reviewable commit; keep required imports, generated contracts and dependent files together so each commit can stand on its own when merged into the default branch. Avoid mixed catch-all snapshots, `WIP`/`checkpoint` subjects and repeated formatting-only churn. Put partial validation and remaining work in the body rather than implying an unverified fix passed. Preserve published history and other owners' commits; do not amend, squash, rebase or merge merely to tidy a checkpoint. Follow the separate reconciliation and merge rules below.
 
@@ -105,6 +107,8 @@ The final delivery reply links directly to the owner's proof comment and states 
 In a workflow experiment or supervisory role, report which owner omitted proof. Do not silently upload it for them and then count that as their compliance. A user-authorized rescue upload must be attributed and does not establish that the original agent followed the convention. This is a required workflow check, not a claim that the harness mechanically enforces attachments.
 
 ## Merge the rolling PR
+
+Before asking for merge approval, verify the exact open PR's base and head refs, that the requested commit is already in the published head, and whether the PR is a draft, conflicted, or waiting on checks or reviews. Fetch both exact tips and run the read-only conflict preview in the [branch reconciliation guide](references/safe-replay.md). Do not start a merge on the shared checkout or treat a clean preview as passing GitHub's gates. If blocked, hand off the two SHAs, conflict paths and affected owners to one integration task rather than starting parallel resolutions.
 
 Merge the user-approved batch with GitHub’s **Create a merge commit** method. Pass the reviewed head SHA as the expected head. If it moves, inspect the additional changes and confirm the batch is still covered by the approval. Preserve the original commits and their authors, messages and chat trailers.
 

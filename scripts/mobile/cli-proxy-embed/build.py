@@ -110,6 +110,7 @@ def main():
     entry = source / 'cmd/aglit-mobile-embed'
     entry.mkdir(exist_ok=True)
     shutil.copyfile(Path(__file__).with_name('main.go'), entry / 'main.go')
+    shutil.copyfile(Path(__file__).with_name('pool_loopback.go'), entry / 'pool_loopback.go')
     args.cache_root.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, 'CGO_ENABLED': '1', 'GOTOOLCHAIN': 'local', 'GOMAXPROCS': '2',
            'GOCACHE': str(args.cache_root / 'build-cache'), 'GOMODCACHE': str(args.cache_root / 'mod-cache')}
