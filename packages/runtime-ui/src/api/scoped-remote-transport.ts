@@ -33,7 +33,6 @@ import {
   type ScopedConnection,
 } from './scoped-remote-connection-cache';
 
-import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
 import { withRemoteReadBackoff } from './remote-read-backoff';
 import { SCOPED_CHAT_SESSION_REJECTED } from '../utils/restoredChatRead';
 import { deviceCooldownRemaining, noteDeviceResponse } from '../utils/deviceReachability';
@@ -241,7 +240,7 @@ async function authenticate(
         { status: 502, code: 'device_unreachable' });
     }
     const response = await fetch(endpoint, {
-      method: body ? 'POST' : 'GET', ...remoteRequestPriority(endpoint.pathname),
+      method: body ? 'POST' : 'GET',
       credentials: browserAccountServerRequestCredentials(), signal: AbortSignal.timeout(30_000),
       headers: { ...publicHeaders(), 'Content-Type': 'application/json',
         'X-Aglit-Client-Instance': clientInstanceId,
@@ -454,7 +453,6 @@ async function requestScopedRemote<T>(
   assertAccount();
   const response = await deviceFetch(getApiUrl(path), {
     method,
-    ...remoteRequestPriority(path),
     headers,
     credentials: browserAccountServerRequestCredentials(),
     signal: options?.signal,
@@ -584,12 +582,11 @@ const requestScopedRemoteJson = <T>(
   const deviceKey = JSON.stringify([getRemoteUserEmail(), scope.deviceId]);
   const readKey = JSON.stringify([deviceKey, options?.sessionId ?? null]);
   const operation = () => requestScopedRemote<T>(scope, path, method, body, { ...options, signal });
-  return waitForScopedRequest(scheduleRemoteAssetRead(
-    path,
-    () => finiteRead ? withRemoteReadBackoff(readKey, operation) : operation(),
-    signal,
-    deviceKey
-  ), signal);
+  // The device channel multiplexes reads on one socket; no per-connection queue is needed.
+  return waitForScopedRequest(
+    finiteRead ? withRemoteReadBackoff(readKey, operation) : operation(),
+    signal
+  );
 };
 
 /** Authenticate and decrypt media with the target device's credentials, never the open page's. */

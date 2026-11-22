@@ -102,7 +102,6 @@ import {
 } from '@aglit-ai/types';
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
-import { remoteRequestPriority } from './remote-request-scheduling';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
@@ -2414,7 +2413,6 @@ const makeRequest = async <T>(
   try {
     response = await deviceFetch(url, {
       method,
-      ...remoteRequestPriority(path),
       headers,
       body: payload !== undefined ? JSON.stringify(payload) : undefined,
       credentials: browserAccountServerRequestCredentials(),
@@ -3116,7 +3114,6 @@ const makeRawRequest = async (
   assertRequestScope();
   const response = await deviceFetch(buildUrlForContext(context, path, options), {
     method,
-    ...remoteRequestPriority(path),
     headers,
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
     credentials: browserAccountServerRequestCredentials(),
