@@ -4,6 +4,7 @@ import { enrollmentData, verifyClientEnrollment, teamEnrollmentHash, type Remote
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import type { FileStorageManager } from '../core/file-storage-manager';
+import { publishDeviceChange } from '../core/device-change-bus';
 import { currentEnrollmentTeam } from './team-enrollment-trust';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { RemoteAccessService } from './remote-access-service';
@@ -30,6 +31,12 @@ const stateFor = async (storage: FileStorageManager, teamId: string, computers?:
 };
 
 /** Pairing signs an explicit policy intent. Ordinary enrollment certificates cannot change policy. */
+// Every saved phase is a team-security change; Console views re-read on the notice.
+async function putTeamSecurity<T>(storage: FileStorageManager, database: string, key: string, value: T) {
+  await storage.put(database, key, value);
+  publishDeviceChange('team-security');
+}
+
 export async function verifyTeamSecurityProposal(storage: FileStorageManager, deviceId: string, proposal: TeamEnrollmentProposal, account: string) {
   teamEnrollmentHash(proposal);
   if (!proposal.security) throw Error('Explicit team security intent required');
@@ -90,7 +97,7 @@ async function prepare(storage: FileStorageManager, deviceId: string, certificat
   const ack = prepared?.certificate && same(prepared.certificate, certificate) ? prepared.ack : {
     deviceId, signature: sign('RSA-SHA256', Buffer.from(ackData(certificate, deviceId)), identity.key).toString('base64'),
   };
-  await storage.put(database, 'prepared', { certificate, ack });
+  await putTeamSecurity(storage, database, 'prepared', { certificate, ack });
   return ack;
 }
 async function commit(storage: FileStorageManager, deviceId: string, certificate: Certificate, acknowledgements: Ack[]) {
@@ -100,7 +107,7 @@ async function commit(storage: FileStorageManager, deviceId: string, certificate
   if (current && same(current.certificate, certificate)) return;
   const prepared = await storage.get<{ certificate: Certificate }>(database, 'prepared');
   if (!prepared || !same(prepared.certificate, certificate) || certificate.security.revision !== (current?.revision ?? 0) + 1) throw Error('Matching local acknowledgement required before applying security');
-  await storage.put(database, 'current', { teamId: certificate.teamId, revision: certificate.security.revision,
+  await putTeamSecurity(storage, database, 'current', { teamId: certificate.teamId, revision: certificate.security.revision,
     requireTwoFactor: certificate.security.requireTwoFactor, certificate, acknowledgements } satisfies State);
   await storage.delete(database, 'prepared');
 }
@@ -124,7 +131,7 @@ async function enqueue(storage: FileStorageManager, deviceId: string, certificat
   let pending = await storage.get<Pending>(database, 'pending');
   if(pending&&(pending.certificate.teamId!==certificate.teamId||roster(pending.certificate.computers)!==roster(certificate.computers)||(pending.phase==='prepare'&&pending.certificate.expiresAt<=Date.now()))){await storage.delete(database,'pending');pending=null;}
   if (pending && !same(pending.certificate, certificate)) throw Error('Another security change is pending; wait for every device');
-  if (!pending) await storage.put(database, 'pending', { certificate, acknowledgements: [], delivered: [],
+  if (!pending) await putTeamSecurity(storage, database, 'pending', { certificate, acknowledgements: [], delivered: [],
     role: coordinator(certificate) === deviceId ? 'coordinator' : 'forward', phase: 'prepare' } satisfies Pending);
 }
 /** Already admitted, encrypted native peer channel; no UI-only bypass or plain code. */
@@ -174,7 +181,7 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
     const status=reply.status as {pending?:{acknowledged?:unknown}}|undefined;
     const count=Number(status?.pending?.acknowledged);
     if (Number.isInteger(count)&&count>=0&&count<=certificate.computers.length) (pending as Pending & { acknowledgedCount?:number }).acknowledgedCount = count;
-    await storage.put(database,'pending',pending);
+    await putTeamSecurity(storage, database,'pending',pending);
     return;
   }
   if (pending.phase === 'prepare') {
@@ -189,10 +196,10 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
           verify('RSA-SHA256',Buffer.from(ackData(certificate,peer.deviceId)),createPublicKey({key:Buffer.from(peer.publicKey,'base64'),type:'spki',format:'der'}),Buffer.from(ack.signature,'base64'))) pending.acknowledgements.push(ack);
       } catch { /* Exact signed request remains pending. Never count an offline peer. */ }
     }));
-    await storage.put(database,'pending',pending);
+    await putTeamSecurity(storage, database,'pending',pending);
     if (pending.acknowledgements.length !== certificate.computers.length) return;
     verifyAcknowledgements(certificate,pending.acknowledgements);
-    pending.phase = 'commit'; pending.cursor=0; await storage.put(database,'pending',pending);
+    pending.phase = 'commit'; pending.cursor=0; await putTeamSecurity(storage, database,'pending',pending);
   }
   await commit(storage,deviceId,certificate,pending.acknowledgements);
   if (!pending.delivered.includes(deviceId)) pending.delivered.push(deviceId);
@@ -204,7 +211,7 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
     catch { /* Replay the same complete quorum after reconnect; do not mint another request. */ }
   }));
   if (pending.delivered.length === certificate.computers.length) await storage.delete(database,'pending');
-  else await storage.put(database,'pending',pending);
+  else await putTeamSecurity(storage, database,'pending',pending);
 }
 const recoveryCursor = new WeakMap<FileStorageManager, { signature: string; next: number; retryAt: number }>();
 
