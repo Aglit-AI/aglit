@@ -1,12 +1,16 @@
 /* eslint-disable no-control-regex -- intentionally strips unsafe control characters from rendered diffs */
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useMemo } from 'react';
+import { MessageSquarePlus } from 'lucide-react';
+import { Fragment, memo, useMemo, type ReactNode } from 'react';
 
 interface SplitDiffPreviewProps {
   diffText: string;
   className?: string;
   wrap?: boolean;
+  lineNumbers?: boolean;
+  onSelectAddedLine?: (line: number) => void;
+  addedLineDetail?: { line: number; content: ReactNode };
 }
 
 export type DiffStats = {
@@ -65,6 +69,8 @@ type DiffRow = {
   key: string;
   text: string;
   type: DiffVisualType;
+  oldLine?: number;
+  newLine?: number;
 };
 
 const normalizeLine = (value: string): string =>
@@ -96,6 +102,10 @@ const parseDiffRows = (diffText: string): DiffRow[] => {
     return !isFileHeader && !/^(?:diff --git |index |Index: |={3,}$)/u.test(line);
   });
 
+  let oldLine = 0;
+  let newLine = 0;
+  let oldCount = 0;
+  let newCount = 0;
   return contentLines.map((line, index) => {
     const type: DiffVisualType = line.startsWith('@@')
       ? 'separator'
@@ -105,10 +115,23 @@ const parseDiffRows = (diffText: string): DiffRow[] => {
           ? 'added'
           : 'context';
 
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u.exec(line);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      oldCount = Number(hunk[2] ?? 1);
+      newLine = Number(hunk[3]);
+      newCount = Number(hunk[4] ?? 1);
+    }
+    const oldAnchor = oldCount > 0 && (line.startsWith('-') || line.startsWith(' ')) ? oldLine++ : undefined;
+    const newAnchor = newCount > 0 && (line.startsWith('+') || line.startsWith(' ')) ? newLine++ : undefined;
+    if (oldAnchor !== undefined) oldCount--;
+    if (newAnchor !== undefined) newCount--;
     return {
       key: `line-${index}`,
       text: type === 'removed' || type === 'added' || line.startsWith(' ') ? line.slice(1) : line,
       type,
+      oldLine: oldAnchor,
+      newLine: newAnchor,
     };
   });
 };
@@ -125,17 +148,33 @@ const DiffCell = ({
   type,
   marker,
   wrap,
+  numbers,
+  onSelectAddedLine,
 }: {
   text: string;
   type: DiffVisualType;
   marker?: string;
   wrap: boolean;
+  numbers?: Pick<DiffRow, 'oldLine' | 'newLine'>;
+  onSelectAddedLine?: (line: number) => void;
 }) => {
   const content = normalizeLine(text);
+  const headLine = numbers?.newLine;
   return (
     <div
-      className={`grid grid-cols-[1rem_minmax(0,1fr)] ${wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'} border px-1.5 py-0 font-mono text-[10px] leading-[14px] ${typeClasses[type]}`}
+      className={`grid ${numbers ? 'grid-cols-[2.5rem_2.5rem_1rem_minmax(0,1fr)]' : 'grid-cols-[1rem_minmax(0,1fr)]'} ${wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'} border px-1.5 py-0 font-mono text-[10px] leading-[14px] ${typeClasses[type]}`}
     >
+      {numbers && <>
+        <span aria-label={numbers.oldLine === undefined ? undefined : `Base line ${numbers.oldLine}`} className="select-none text-right opacity-60">{numbers.oldLine}</span>
+        {type === 'added' && headLine !== undefined && onSelectAddedLine ? (
+          <button type="button" aria-label={`Comment on added line ${headLine}`} title={`Comment on added line ${headLine}`} onClick={() => onSelectAddedLine(headLine)}
+            className="flex min-h-8 items-center justify-center gap-0.5 rounded-sm hover:bg-black/10 focus-visible:outline">
+            <MessageSquarePlus size={13} className="shrink-0" aria-hidden="true" />{headLine}
+          </button>
+        ) : (
+          <span aria-label={headLine === undefined ? undefined : `Head line ${headLine}`} className="select-none text-right opacity-60">{headLine}</span>
+        )}
+      </>}
       <span className="select-none text-center font-semibold opacity-55" aria-hidden="true">
         {marker ?? ''}
       </span>
@@ -144,7 +183,7 @@ const DiffCell = ({
   );
 };
 
-function SplitDiffPreviewComponent({ diffText, className, wrap = false }: SplitDiffPreviewProps) {
+function SplitDiffPreviewComponent({ diffText, className, wrap = false, lineNumbers = false, onSelectAddedLine, addedLineDetail }: SplitDiffPreviewProps) {
   const { t } = useTypedTranslation();
   const rows = useMemo(() => parseDiffRows(diffText), [diffText]);
 
@@ -162,13 +201,17 @@ function SplitDiffPreviewComponent({ diffText, className, wrap = false }: SplitD
     >
       <div className={`flex flex-col gap-px ${wrap ? 'min-w-0' : 'w-max min-w-full'}`}>
         {rows.map(row => (
-          <DiffCell
-            key={row.key}
-            text={row.text}
-            type={row.type}
-            wrap={wrap}
-            marker={row.type === 'removed' ? '−' : row.type === 'added' ? '+' : ''}
-          />
+          <Fragment key={row.key}>
+            <DiffCell
+              text={row.text}
+              type={row.type}
+              wrap={wrap}
+              numbers={lineNumbers ? row : undefined}
+              onSelectAddedLine={onSelectAddedLine}
+              marker={row.type === 'removed' ? '−' : row.type === 'added' ? '+' : ''}
+            />
+            {row.type === 'added' && addedLineDetail && row.newLine === addedLineDetail.line && addedLineDetail.content}
+          </Fragment>
         ))}
       </div>
     </div>

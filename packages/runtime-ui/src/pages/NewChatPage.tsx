@@ -98,6 +98,7 @@ import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { ChatModelPicker, saveChatModelSelection } from '../components/chat/shared/ChatModelPicker';
 import type { ProviderModelSettings } from '@aglit-ai/types';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
+import { ProjectSyncDialog } from '../components/chat/new-chat/ProjectSyncDialog';
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
 import {
   NewChatSubmissionPreview,
@@ -2104,14 +2105,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const composerAttachmentKey = useAttachmentStorageKey(composerAttachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
   const requestedProjectEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
+  const isCodePage = window.location.pathname.replace(/\/+$/, '') === '/code';
   // Project arguments must use the same admitted device owner as their transport,
   // not the template that can be present while New Chat is bootstrapping.
   const projectEmployeeId = isRemoteScopedRoute && !remoteScopeAuthReady ? null
-    : requestedProjectEmployeeId === ROOT_EMPLOYEE_ID
+    : isCodePage || requestedProjectEmployeeId === ROOT_EMPLOYEE_ID
       ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
       : requestedProjectEmployeeId;
+  const projectDeviceId = isCodePage ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedEmployee.id]);
-  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: selectedLiveStreamDeviceId, teamId: selectedEmployee.teamId || undefined});
+  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined});
   const [projectAvailability, setProjectAvailability] = React.useState({ scope: '', available: false });
   const reportProjectAvailability = React.useCallback((available: boolean) => {
     setProjectAvailability({ scope: projectScopeKey, available });
@@ -4929,12 +4932,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
         className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col ${
-          fullscreenLiveStreamId
+          fullscreenLiveStreamId && !isCodePage
             ? 'p-0'
             : 'aglit-new-chat-main-shell-padded px-1 pt-1 sm:px-3.5 sm:pt-2'
         } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
       >
-        {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
+        {isCodePage || (!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId) ? (
           <EmployeePageHeader
             selector={null}
             recentChatDeviceId={runtimeDeviceId}
@@ -4969,6 +4972,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
             (vmDisplayVisible && isRemoteLaunchedDesktopView) || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-1.5 sm:pt-2'
           }`}
         >
+          {isCodePage ? (
+            projectEmployeeId ? <ProjectSyncDialog
+              key={projectScopeKey}
+              standalone
+              employeeId={projectEmployeeId}
+              deviceId={projectDeviceId ?? undefined}
+              teamId={selectedEmployee.teamId || undefined}
+              path={projectDirectoryPreference}
+              projectLabel={projectDirectoryLabel}
+              projects={registeredProjects}
+              preferenceError={projectPreferenceError}
+              onSelect={selectProjectDirectory}
+              onClose={handleOpenNewChatPage}
+            /> : <div role="status" className="p-6 text-sm text-neutral-600">Connecting to the project’s computer…</div>
+          ) : (
             <section
               data-aglit-mobile-stream-surface="true"
               data-aglit-dim-desktop-stream={
@@ -5182,6 +5200,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       ) : undefined}
                       key={projectScopeKey}
                       employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
+                      deviceId={effectiveRemoteDeviceId ?? undefined}
                       teamId={selectedEmployee.teamId || undefined}
                       teamName={selectedEmployee.label}
                       value={projectDirectoryPreference}
@@ -5282,6 +5301,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
               </aside>
             </section>
+          )}
         </main>
       </div>
       {inlineVoiceSession ? (

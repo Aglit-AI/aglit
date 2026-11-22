@@ -29,3 +29,20 @@ For Aglit's project review, include one metadata line per exact commit when the 
 ```
 
 Use `image` for screenshots and `video` for recordings. List multiple todo attachments in the same array. Keep the visible proof above so GitHub reviewers can inspect it directly.
+
+### Guide for Code → Changes
+
+Write the feature guide in the commit body before publishing. Use the same `Guide:` title on follow-up commits that belong to the chapter. Include a short explanation of the result, then list repository-relative paths with an indented summary. Use the destination path for a rename. For example:
+
+```text
+fix: restore the selected project on reload
+
+Guide: Project selection survives reload
+
+The Code page reopens the project selected on this computer.
+
+* packages/runtime-ui/src/pages/NewChatPage.tsx
+  Resolve the remembered selection before requesting its changes.
+```
+
+Do not write a commit SHA into its own body. Code calculates which commit owns each file in the selected range. Keep diff text and line feedback out of the guide. A chat URL in the GitHub proof metadata is a reference for reviewers, not authorization to send a message.

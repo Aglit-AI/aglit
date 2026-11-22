@@ -64,6 +64,10 @@ x-aglit-browser-routes:
     path: /tasks
     page: tasks
     queryParams: [deviceId]
+  code:
+    path: /code
+    page: new-chat
+    queryParams: [deviceId]
   deviceHome:
     path: /desktop
     page: new-chat

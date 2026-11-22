@@ -350,6 +350,11 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   } else if (nextState.view === 'file-editor') {
     url.pathname = REMOTE_ROUTE_PATTERNS.deviceFileEditor;
     if (deviceId) url.searchParams.set('deviceId', deviceId);
+  } else if (replace && sourceUrl.pathname.replace(/\/+$/, '') === '/code' && nextState.view === 'new-chat' &&
+      (!sourceUrl.searchParams.has('deviceId') || sourceUrl.searchParams.get('deviceId') === deviceId || !deviceId)) {
+    url.pathname = '/code';
+    const codeDevice = deviceId ?? sourceUrl.searchParams.get('deviceId');
+    if (codeDevice) url.searchParams.set('deviceId', codeDevice);
   } else if (replace && deviceId && sourceRoute.routeId === 'deviceHome' && nextState.view === 'new-chat') {
     url.pathname = REMOTE_ROUTE_PATTERNS.deviceHome;
     url.searchParams.set('deviceId', deviceId);
@@ -601,6 +606,7 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   },
   pushRoute: patch => {
     const currentSnapshot = toRemoteRouteSnapshot(get());
+    const previousPathname = typeof window === 'undefined' ? undefined : window.location.pathname;
     const nextState = normalizeRemoteRouteState({
       ...currentSnapshot,
       ...patch,
@@ -625,7 +631,8 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       }));
     }
     writeRemoteRouteToHistory(nextState, false);
-    if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
+    if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState) ||
+      (previousPathname !== undefined && previousPathname !== window.location.pathname)) {
       dispatchRemoteRouteChanged(nextState, 'push');
     }
   },

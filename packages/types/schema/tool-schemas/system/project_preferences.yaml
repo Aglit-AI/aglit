@@ -4,12 +4,16 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
-      commit_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Optional commit from the current dev swarm review. Omit for all changes.'}
+      commit_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Optional end commit for the cumulative dev swarm review. Omit to review through the latest commit.'}
+      pull_request: {type: integer, minimum: 1, description: 'Number of the open rolling PR.'}
+      base_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Pinned review base.'}
+      file_path: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative file in the pinned review.'}
+      head_line: {type: integer, minimum: 1, description: 'Added line number on the head side of the review.'}
       name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Initialization with only name creates the folder in this computer''s aglit-ai drive. Renaming preserves the project ID and local directory on every device.'}
     allOf:
       - if:
@@ -22,8 +26,20 @@ $defs:
             - required: [project_id]
             - required: [path]
       - if:
-          properties: {action: {enum: [select_project, rename_project, review_dev_swarm]}}
+          properties: {action: {enum: [select_project, rename_project]}}
         then: {required: [path]}
+      - if:
+          properties: {action: {enum: [review_dev_swarm, prepare_dev_swarm_feedback]}}
+        then:
+          oneOf:
+            - required: [path]
+            - required: [project_id]
+      - if:
+          properties: {action: {const: record_dev_swarm_publication}}
+        then: {required: [path, commit_sha, pull_request]}
+      - if:
+          properties: {action: {const: prepare_dev_swarm_feedback}}
+        then: {required: [commit_sha, pull_request, base_sha, file_path, head_line]}
       - if:
           properties: {action: {const: initialize_project}}
         then:
@@ -38,7 +54,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}
@@ -62,13 +78,47 @@ $defs:
             enabled: {type: boolean}
             requires_mount: {type: boolean}
       sync_unavailable: {type: boolean}
+      review_source:
+        type: object
+        additionalProperties: false
+        required: [project_id, device_id, employee_id]
+        properties:
+          project_id: {type: string, format: uuid}
+          device_id: {type: string}
+          employee_id: {type: string}
+      review_feedback:
+        type: object
+        additionalProperties: false
+        required: [employee_id, session_id, context]
+        properties:
+          employee_id: {type: string}
+          session_id: {type: string}
+          context: {type: string}
       swarm_review:
         type: object
         required: [url, head, commits, files]
         properties:
           number: {type: integer}
           url: {type: string}
+          base: {type: string}
           head: {type: string}
+          guide:
+            type: array
+            items:
+              type: object
+              required: [title, overview, files]
+              properties:
+                title: {type: string}
+                overview: {type: string}
+                files:
+                  type: array
+                  items:
+                    type: object
+                    required: [path, commit]
+                    properties:
+                      path: {type: string}
+                      commit: {type: string}
+                      summary: {type: string}
           commits:
             type: array
             items:
