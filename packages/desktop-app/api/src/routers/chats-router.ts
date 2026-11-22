@@ -9,6 +9,7 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
+import { createChatStarPreferencesHandler } from './chat-star-preferences-handler';
 import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
 import { canDecideApprovalOversight, createApprovalOversightHandlers } from './approval-oversight-handler';
 import { resolveLegacyLocalApprovalOwner } from '../services/remote/notification-session-scope';
@@ -69,7 +70,7 @@ import {
 } from '../services/chat/chat-stop-request-policy';
 import { persistSessionTerminalState } from '../runtime/desktop-conversation-lifecycle';
 import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context';
-import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
+import { readSessionConfig, updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
@@ -584,11 +585,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             });
           }
           const tasks = await taskService.listTasks({ includeLatestRuns: false });
+          const reviewChats: TodoCandidate[] = [];
           for (const task of tasks) {
             const employeeId = getTaskDefinitionEmployeeId(task);
             const sessionIds = [task.chatSessionId, task.latestRunChatSessionId];
             for (const sessionId of sessionIds) {
               if (typeof sessionId !== 'string' || !sessionId || !employeeId || !canDeliverSession(sessionId, employeeId)) continue;
+              if (task.status === 'ready_for_review') {
+                terminal.add(sessionId);
+                if (sessionId === (task.chatSessionId || task.latestRunChatSessionId) && !reviewChats.some(row => row.taskId === task.id)) {
+                  reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId });
+                }
+                continue;
+              }
               if (task.status === 'completed'
                 || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
                 terminal.add(sessionId);
@@ -616,7 +625,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               openTodoChats.push({ ...candidate, openTodoCount });
             }));
           }
-          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats });
+          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats, reviewChats });
         } catch {
           writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, todoAttentionIncomplete: true });
         }
@@ -1522,6 +1531,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           };
         }
       }
+      if (ownsDelivery && sessionPath) {
+        const config = readSessionConfig(sessionPath);
+        if (config) {
+          const directory = config.workingDirectorySource === 'user' || config.syncedProject || config.reassignedProject
+            ? toTrimmedString(config.workingDirectory) ?? toTrimmedString(config.project)
+            : undefined;
+          conversation = {
+            ...conversation,
+            sessionContext: {
+              ...conversation.sessionContext,
+              projectFolderName: directory ? path.basename(directory) || null : null,
+            },
+          };
+        }
+      }
       if (initialCompactHistory && includeMessages && includeToolExecutions) {
         conversation.sessionContext = { ...conversation.sessionContext, compactHistory: true };
       }
@@ -1719,7 +1743,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     },
   });
 
+  const chatStarPreferences = createChatStarPreferencesHandler(storageManager);
   baseRouter.registerRoutes([
+    { path: '/star-preferences', method: 'GET', handler: chatStarPreferences },
+    { path: '/star-preferences', method: 'PUT', handler: chatStarPreferences },
     {
       path: '/:sessionId/notification-presentation/:eventId',
       method: 'GET',

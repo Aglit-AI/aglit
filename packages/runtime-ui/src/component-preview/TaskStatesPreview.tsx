@@ -25,7 +25,7 @@ const taskCases = [
     sessionContext: {
       task: {
         id: 'preview-review',
-        status: 'active',
+        status: 'ready_for_review',
         categories: ['Review'],
         workDays: ['2026-09-28', '2026-09-29', '2026-10-01'],
         requestedByEmail: 'team@example.com',
@@ -72,9 +72,10 @@ const taskCases = [
   toolExecutionCount: 0,
   hasErrors: false,
   ...taskCase,
-})) as P1ChatConversationSummary[];
+})) as (P1ChatConversationSummary & { sessionContext: { task: { status: string } } })[];
 
 export default function TaskStatesPreview() {
+  const [summaries, setSummaries] = useState(taskCases);
   const [compactRows, setCompactRows] = useState(true);
   const [view, setView] = useState<'list' | 'grid' | 'calendar'>('list');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -125,7 +126,7 @@ export default function TaskStatesPreview() {
       <div className="overflow-hidden rounded-lg bg-white">
         {view === 'list' ? (
           <TaskListPanel
-            summaries={taskCases}
+            summaries={summaries}
             compactRows={compactRows}
             issuePrefix="PREVIEW"
             parentTaskLabels={
@@ -134,14 +135,19 @@ export default function TaskStatesPreview() {
             onRunTask={() => undefined}
           />
         ) : view === 'calendar' ? (
-          <TaskTimelinePanel summaries={taskCases} days={days} issueKeyBySummaryId={new Map()}
+          <TaskTimelinePanel summaries={summaries} days={days} issueKeyBySummaryId={new Map()}
             parentTaskLabels={new Map()} onOpenTask={() => undefined} onOpenParentTask={() => undefined}
             onChangeWeek={offset => setWeek(current => shiftCalendarWeek(current, offset))} onCurrentWeek={() => setWeek(previewWeek)} />
         ) : (
           <TaskBoardPanel
-            summaries={taskCases}
+            summaries={summaries}
             issuePrefix="PREVIEW"
             compactCards
+            onMoveTask={async (summary, _source, destination) => {
+              setSummaries(previous => previous.map(item => item.id !== summary.id ? item : {
+                ...item, sessionContext: { ...item.sessionContext, task: { ...item.sessionContext?.task, status: destination } },
+              }));
+            }}
             showHeader={false}
             onRunTask={() => undefined}
           />
@@ -150,8 +156,10 @@ export default function TaskStatesPreview() {
       {notificationsOpen ? (
         <QueryClientProvider client={previewQueryClient}>
           <ApprovalOversightDialog isOpen onClose={() => setNotificationsOpen(false)} items={[]}
-            todoChats={[{ deviceId: 'preview-device', employeeId: 'preview-agent', sessionId: 'preview-review',
-              taskId: 'preview-task', taskName: 'Review delivery recovery', ticketId: 'PREVIEW-1', openTodoCount: 3 }]}
+            reviewChats={[{ deviceId: 'preview-device', employeeId: 'preview-agent', sessionId: 'preview-review',
+              taskId: 'preview-review', taskName: 'Review delivery recovery', ticketId: 'PREVIEW-1' }]}
+            todoChats={[{ deviceId: 'preview-device', employeeId: 'preview-agent', sessionId: 'preview-other',
+              taskId: 'preview-other', taskName: 'Publish delivery plan', ticketId: 'PREVIEW-3', openTodoCount: 3 }]}
             onDecision={() => Promise.reject(new Error('Preview does not run approvals.'))} onResolved={() => undefined} />
         </QueryClientProvider>
       ) : null}

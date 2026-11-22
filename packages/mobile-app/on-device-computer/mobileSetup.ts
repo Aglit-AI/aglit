@@ -14,6 +14,7 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
   let selected: MobileOAuthProvider = computer.configuredProvider;
   const current = () => { if (!alive) throw new Error('Computer setup closed'); };
   const choose = (provider: MobileOAuthProvider, localAccounts = options.editing() && computer.state().configured) => { computer.selectProvider(provider, localAccounts); selected = provider; };
+  const chooseLocal = (provider: MobileOAuthProvider) => choose(provider, computer.state().configured);
   const reset = () => { selected = computer.configuredProvider; computer.selectProvider(selected, false, true); };
   const finish = (controller: AbortController) => {
     if (operation !== controller) return;
@@ -24,7 +25,7 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
     version: 1, kind: 'mobile',
     async getState(input) {
       const request = parseMobileAgentSetupStateInput(input); current();
-      if (request) choose(request.provider);
+      if (request) chooseLocal(request.provider);
       const provider = selected;
       const supported = computer.providerSupported(provider);
       const accounts = supported ? await computer.providerAccounts() : [];
@@ -54,7 +55,7 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
     async connectProvider(input) {
       const value = parseMobileAgentSetupProviderConnection(input); current();
       if (operation) throw new Error('A provider operation is already running');
-      abandoned = false; choose(value.provider);
+      abandoned = false; chooseLocal(value.provider);
       const controller = operation = new AbortController();
       try { await computer.connectChatGPT(value.provider === 'codex' ? 'gpt-6-luna' : '', controller.signal, () => {}, true); current(); }
       finally { finish(controller); }
@@ -62,7 +63,7 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
     async selectAccount(input) {
       const value = parseMobileProviderAccountSelection(input); current();
       if (operation) throw new Error('A provider operation is already running');
-      abandoned = false; choose(value.provider);
+      abandoned = false; chooseLocal(value.provider);
       const controller = operation = new AbortController();
       try { await computer.selectProviderAccount(value.accountId); current(); }
       finally { finish(controller); }

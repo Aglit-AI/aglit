@@ -48,9 +48,11 @@ import {
 } from '../components/tasks/taskPresentation';
 import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
 import {
+  humanReviewCompletion,
   type TaskStatusBucket,
   getTaskDependencyIds,
   getTaskStatusBucket,
+  isTerminalTaskBucket,
   isOnDemandTaskSummary,
 } from '../components/tasks/taskStatus';
 import {
@@ -77,7 +79,6 @@ import {
   type TaskSequenceGraph,
   type TaskTrigger,
   type Task as UITask,
-  useCancelTask,
   useCreateTask,
   useRunTask,
   useTasks,
@@ -707,7 +708,8 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{
   { id: 'draft', label: 'Backlog' },
   { id: 'active', label: 'In Progress' },
   { id: 'paused', label: 'Needs Attention' },
-  { id: 'completed', label: 'Done' },
+  { id: 'ready_for_review', label: 'Ready for review' },
+  { id: 'completed', label: 'Completed' },
 ];
 
 const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
@@ -1988,8 +1990,9 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                     )
                   }
                   className={NEW_TASK_INPUT_CLASS}
-                  disabled={isBusy}
+                  disabled={isBusy || draft.status === 'cancelled'}
                 >
+                  {draft.status === 'cancelled' ? <option value="cancelled">Cancelled</option> : null}
                   {TASK_STATUS_COLUMN_OPTIONS.map(option => (
                     <option key={option.id} value={option.id}>
                       {taskRecord.isSystemTask && option.id === 'paused'
@@ -2338,7 +2341,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     : undefined;
   const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.mutationsReady);
   const updateTaskMutation = useUpdateTask(taskMutationScope, employeeDirectory.mutationsReady);
-  const cancelTaskMutation = useCancelTask(taskMutationScope, employeeDirectory.mutationsReady);
   const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.mutationsReady);
   const { success: showSuccess, error: showError } = useToast();
   const taskWorkspace = remoteHeaderDevices.find(device => device.deviceId === taskDeviceId);
@@ -2914,15 +2916,16 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       setTaskSettingsBusyAction('save');
       try {
         const completionArtifacts = parseTaskCompletionArtifacts(draft.completionArtifacts);
+        const status = draft.status === 'cancelled' ? 'completed' : draft.status;
         await updateTaskMutation.mutateAsync({
           taskId,
           updates:
             taskRecord.isSystemTask === true
-              ? { status: draft.status }
+              ? { status }
               : {
                   name: draft.name,
                   description: draft.description,
-                  status: draft.status,
+                  status,
                   completionArtifacts,
                   categories,
                   blockedByTaskIds,
@@ -2964,13 +2967,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       const employeeId = readTrimmedString(taskRecord.__remoteEmployeeId) ?? taskSettingsSummary.employeeId;
       setTaskSettingsBusyAction(resolution === 'cancelled' ? 'cancel' : 'duplicate');
       try {
-        if (resolution === 'cancelled') {
-          await cancelTaskMutation.mutateAsync({
-            taskId,
-            ...(deviceId ? { deviceId } : {}),
-            ...(employeeId ? { employeeId } : {}),
-          });
-        }
         await updateTaskMutation.mutateAsync({
           taskId,
           updates: {
@@ -2981,7 +2977,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 ? 'Marked as duplicate from task settings.'
                 : 'Cancelled from task settings.',
           },
-          skipTouchId: resolution === 'cancelled',
           ...(deviceId ? { deviceId } : {}),
           ...(employeeId ? { employeeId } : {}),
         });
@@ -3001,7 +2996,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       }
     },
     [
-      cancelTaskMutation,
       handleTasksChanged,
       showError,
       showSuccess,
@@ -3013,18 +3007,21 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const handleMoveTask = React.useCallback(
     async (summary: P1ChatConversationSummary, source: TaskStatusBucket, destination: TaskStatusBucket) => {
       const taskId = getSummaryTaskId(summary);
-      if (!taskId || source === destination) return;
+      if (!taskId || source === destination || source === 'cancelled') return;
       const taskRecord = getTaskSettingsRecord(summary);
       const deviceId = readTrimmedString(getSummaryContext(summary)?.deviceId);
       const employeeId = readTrimmedString(taskRecord.__remoteEmployeeId) ?? summary.employeeId;
       await updateTaskMutation.mutateAsync({
         taskId,
-        updates: { status: destination },
+        updates: destination === 'cancelled'
+          ? { status: 'completed', resolution: 'cancelled', resolutionNote: 'Cancelled from the Tasks board.' }
+          : source === 'ready_for_review' && destination === 'completed'
+            ? humanReviewCompletion : { status: destination },
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
       });
       if (taskStatusScope !== 'all' &&
-        (destination === 'completed') !== (taskStatusScope === 'completed')) {
+        isTerminalTaskBucket(destination) !== (taskStatusScope === 'completed')) {
         setTaskFilter(filterScopeKey, { status: 'all' });
       }
       await handleTasksChanged();
@@ -3167,7 +3164,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             selectedTaskTag
           )) &&
         (taskStatusScope === 'all' ||
-          (getTaskStatusBucket(summary) === 'completed') === (taskStatusScope === 'completed'))
+          isTerminalTaskBucket(getTaskStatusBucket(summary)) === (taskStatusScope === 'completed'))
     );
   }, [
     creatorScope,
@@ -3179,7 +3176,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     visibleTaskSummaries,
   ]);
   const visibleTaskColumnIds = React.useMemo(
-    () => TASK_STATUS_COLUMN_OPTIONS.map(option => option.id),
+    (): TaskStatusBucket[] => [...TASK_STATUS_COLUMN_OPTIONS.map(option => option.id), 'cancelled'],
     []
   );
   const statusFilteredTaskSummaries = React.useMemo(() => {

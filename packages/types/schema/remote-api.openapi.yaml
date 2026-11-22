@@ -965,6 +965,8 @@ paths:
                     type: boolean
   /chats/{sessionId}/notification-presentation/{eventId}:
     $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1notification-presentation~1{eventId}
+  /chats/star-preferences:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1star-preferences
   /chats/{sessionId}/viewed-update:
     $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1viewed-update
   /chats/{sessionId}/stop:

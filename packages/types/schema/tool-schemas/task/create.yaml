@@ -112,6 +112,7 @@ $defs:
           - draft
           - active
           - paused
+          - ready_for_review
           - completed
         description: Task status.
       priority:

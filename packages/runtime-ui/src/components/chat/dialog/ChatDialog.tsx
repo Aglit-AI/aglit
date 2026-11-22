@@ -117,7 +117,7 @@ import { desktopStreamForTarget } from '../live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
-import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
+import { ChatModelPicker, saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -213,6 +213,8 @@ import {
 } from './useChatSessionControls';
 import { useChatSessionEventCache } from './useChatSessionEventCache';
 import { useChatTitleRename } from './useChatTitleRename';
+import { humanReviewCompletion } from '../../tasks/taskStatus';
+import { useUpdateTask } from '../../../hooks/useTasks';
 import { useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
@@ -2911,6 +2913,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleStreamRef.current = handleStream;
   }, [handleStream, handleStreamRef]);
   const [localSendPending, setLocalSendPending] = useState(false);
+  const [modelSavePending, setModelSavePending] = useState(false);
+  const modelSavePendingRef = useRef(false);
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
   const onQueuedUserMessage = useCallback(() => setUserMessageSentCounter(prev => prev + 1), []);
   const {
@@ -3161,7 +3165,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
-  const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
+  const reviewMutation = useUpdateTask(effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId } : undefined);
+  const { data: persistedTaskMetadata, refetch: refreshReviewStatus } = usePersistedTaskMetadata({
     taskId: linkedTaskId,
     sessionId: sessionTitleSource?.id ?? sessionId,
     employeeId,
@@ -6374,6 +6379,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleSend = useCallback(
     async (messageOverride?: string) => {
+      if (modelSavePendingRef.current) return;
       const trimmedMessage = (messageOverride ?? message).trim();
       const pendingAttachments = getPendingAttachments(attachmentKey);
       const hasPendingAttachments = pendingAttachments.length > 0;
@@ -6828,6 +6834,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .join(' ')
     .trim();
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
+  const projectFolderName = currentSession && normalizeSessionId(currentSession.id) === effectiveSessionId
+    ? currentSession.sessionContext?.projectFolderName
+    : undefined;
   const chatModelSettings = currentSession?.sessionContext?.providerSettings;
   const chatModelDefaults = resolvedApiAgent?.providerSettings ?? agent?.providerSettings;
   const hasChatModelSelection = Boolean(chatModelSettings?.chatEndpointId || (
@@ -6842,14 +6851,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ...(hasChatModelSelection ? chatModelSettings : {}),
       reasoningEffort: currentSession?.sessionContext?.reasoningEffortOverride ?? undefined,
     },
-    disabled: !canUseSessionActions || sessionIsActive || localSendPending,
+    disabled: !canUseSessionActions || sessionIsActive || localSendPending || modelSavePending,
     onChange: async selection => {
-      await saveChatModelSelection(employeeId, effectiveRemoteDeviceId, settingsSessionId, selection);
-      updateLocalSessionContext(settingsSessionId, {
-        providerSettings: { ...chatModelSettings, chatProvider: selection.chatProvider, chatModel: selection.chatModel,
-          chatEndpointId: selection.chatEndpointId, useModelProxy: selection.useModelProxy, reasoningEffort: selection.reasoningEffort },
-        reasoningEffortOverride: selection.reasoningEffort ?? null,
-      });
+      if (modelSavePendingRef.current) throw new Error('Wait for the current model selection to save.');
+      modelSavePendingRef.current = true;
+      setModelSavePending(true);
+      try {
+        await saveChatModelSelection(employeeId, effectiveRemoteDeviceId, settingsSessionId, selection);
+        updateLocalSessionContext(settingsSessionId, {
+          providerSettings: { ...chatModelSettings, chatProvider: selection.chatProvider, chatModel: selection.chatModel,
+            chatEndpointId: selection.chatEndpointId, useModelProxy: selection.useModelProxy, reasoningEffort: selection.reasoningEffort },
+          reasoningEffortOverride: selection.reasoningEffort ?? null,
+        });
+      } finally {
+        modelSavePendingRef.current = false;
+        setModelSavePending(false);
+      }
     },
   } : undefined;
   const canOpenComputerControl = Boolean(
@@ -7285,8 +7302,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
+        {projectFolderName !== undefined && (
+          <p className={`mb-1 truncate px-1 text-xs ${isPublicLayout ? 'text-neutral-600' : 'text-slate-300'}`} title={projectFolderName ?? undefined}>
+            Project: {projectFolderName ?? 'None'}
+          </p>
+        )}
+        {!nativeHistoryReadOnly && linkedTaskId && persistedTaskMetadata?.status === 'ready_for_review' && (
+          <div className="mb-2 flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-3 py-2 text-emerald-950">
+            <span className="text-sm font-semibold">Ready for review</span>
+            <button type="button" disabled={reviewMutation.isPending} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+              onClick={() => reviewMutation.mutate({ taskId: linkedTaskId, employeeId, deviceId: effectiveRemoteDeviceId || undefined,
+                updates: humanReviewCompletion },
+                { onSuccess: () => void refreshReviewStatus(), onError: error => showError(error.message) })}>
+              Looks Good!
+            </button>
+          </div>
+        )}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
+          modelPicker={chatModelPicker ? <ChatModelPicker key={settingsSessionId} {...chatModelPicker} compact /> : undefined}
           attachmentStorageKey={attachmentKey}
           showUnsafeWarning={false}
           followUpMessage={message}
@@ -7303,8 +7337,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onMessageChange={setMessage}
           onAbort={!nativeHistoryReadOnly && stopAvailable && !(canReplyToNativeInput && message.trim()) ? abortStreaming : undefined}
           onSendClick={messageOverride => void handleSend(messageOverride)}
-          followUpDisabled={nativeHistoryReadOnly || (sendDisabled && !canReplyToNativeInput)}
-          showEnqueueButtonOverride={showQueuePendingButton && !canReplyToNativeInput}
+          followUpDisabled={nativeHistoryReadOnly || modelSavePending || (sendDisabled && !canReplyToNativeInput)}
+          showEnqueueButtonOverride={showQueuePendingButton && !canReplyToNativeInput && !modelSavePending}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
           voiceAvailable={voiceAvailable && !nativeHistoryReadOnly}

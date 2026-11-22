@@ -13,7 +13,7 @@ export function ApprovalOversightLauncher({
 }: {
   devices: readonly NotificationDevice[];
 }) {
-  const { count, items, todoChats, loading, incomplete, hasDevices, refresh, scope } =
+  const { count, items, todoChats, reviewChats, loading, incomplete, hasDevices, refresh, scope } =
     useNotificationActionCount(devices);
   const teamInvitations = useTeamInvitations();
   const actionCount = (count ?? 0) + teamInvitations.invitations.length;
@@ -47,6 +47,7 @@ export function ApprovalOversightLauncher({
         onClose={() => setOpen(false)}
         items={items}
         todoChats={todoChats}
+        reviewChats={reviewChats}
         teamInvitations={teamInvitations}
         notice={
           !hasDevices

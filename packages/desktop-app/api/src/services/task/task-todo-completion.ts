@@ -9,20 +9,23 @@ export function taskTodoItems(value: unknown): SessionTodoItem[] | null {
   ) ? items : null;
 }
 
-/** A nonempty completed checklist completes its task; cancelled todos do not count. */
-export function completedTodoTaskUpdate(
+/** A resolved, nonempty checklist awaits human review. */
+export function taskTodoReviewUpdate(
   task: Task,
   items: SessionTodoItem[],
 ): UpdateTaskRequest | null {
   if (task.status === "completed" || task.kind === "project" || task.kind === "chat")
     return null;
   const todos = items.filter((item) => !item.type || item.type === "todo");
-  if (!todos.length || todos.some((item) => item.status !== "completed"))
-    return null;
+  const readyForReview = todos.length > 0 && todos.every(item =>
+    item.status === "completed" || item.status === "cancelled"
+  );
+  if (task.status === "ready_for_review") {
+    return readyForReview ? null : { status: "active" };
+  }
+  if (!readyForReview) return null;
   return {
-    status: "completed",
-    resolution: "completed",
-    resolutionNote: `All ${todos.length} task todos completed.`,
+    status: "ready_for_review",
     nextRunAt: null,
     waitingReason: null,
   };
