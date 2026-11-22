@@ -3325,11 +3325,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [createSession, draftSessionId, selectedProjectDirectory, showError, pendingDraftAttachmentKey, submissionAccount, effectiveRemoteDeviceId]);
 
   React.useEffect(() => {
-    // The local Desktop home is already on this display. An automatic preview
-    // would keep a second capture/encoder running for a viewer on the same Mac.
-    if (useLocalDesktopTransport && !isRemoteScopedRoute && isElectronDesktopContext()) return;
+    // Aglit Host displays a separate guest desktop. Only suppress self-preview
+    // when the local Desktop app is showing its own computer.
+    const privateRuntime = isPrivateNativeRuntimeView();
+    if (!privateRuntime && useLocalDesktopTransport && !isRemoteScopedRoute && isElectronDesktopContext()) return;
     const shouldAutostartDesktopStream =
-      isPrivateNativeRuntimeView() ||
+      privateRuntime ||
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
       (isElectronDesktopContext() && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
