@@ -28,8 +28,8 @@ export function AccountServerSettings({onCustomChange,onBillingChange,signedIn,o
   if(!state?.custom||state.pending)return;
   let live=true;const origin=state.origin;
   const refresh=()=>{if(document.visibilityState==='hidden')return;void run({action:'get_account_server'}).then(value=>{if(live&&value.origin===origin)setState(value);}).catch(()=>{});};
-  const timer=setInterval(refresh,30000);window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
-  return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
+  window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
+  return()=>{live=false;window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
  },[run,state?.origin,Boolean(state?.user),state?.pending]);
  const check=async()=>{setBusy('check');setError(null);setNotice(null);try{setCandidate(await run({action:'inspect_account_server',server_url:draft}));}catch(e){setCandidate(null);setError(e instanceof Error?e.message:'Could not verify this server.');}finally{setBusy(null);}};
  const select=async(value:string)=>{setBusy('save');setError(null);try{if(authenticated.current){await (onSignOut??signOut)();authenticated.current=false;}const saved=await run({action:'set_account_server',server_url:value});setState(saved);setDraft(saved.custom?saved.origin??'':'');setCandidate(saved.custom?saved:null);onCustomChange?.(Boolean(saved.custom));onBillingChange?.(saved.billingEnabled??!saved.custom);setNotice(saved.restartRequired?'Server saved. Restart Aglit to apply it.':saved.custom?'Server saved. Choose your company sign-in below.':'Using Aglit’s hosted service.');await checkAuth();}catch(e){setError(e instanceof Error?e.message:'Could not save this server.');}finally{setBusy(null);}};

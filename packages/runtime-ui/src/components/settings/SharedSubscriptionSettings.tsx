@@ -142,8 +142,7 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
     else void refreshCatalog();
     const foreground = () => { if (document.visibilityState === 'visible') void refresh().catch(() => {}); };
     document.addEventListener('visibilitychange', foreground);
-    const timer = setInterval(foreground, 60000);
-    return () => { ++scope.current; clearInterval(timer); document.removeEventListener('visibilitychange', foreground); };
+    return () => { ++scope.current; document.removeEventListener('visibilitychange', foreground); };
   }, [userId, refreshCatalog, refresh, mac]);
   useEffect(() => {
     if (!status?.expiresAt) return;

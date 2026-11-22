@@ -1289,12 +1289,10 @@ function AppShell({
     window.addEventListener('storage', handleSkipUpdate);
     window.addEventListener('aglit:skip-setup', handleSkipUpdate as EventListener);
 
-    const interval = window.setInterval(handleSkipUpdate, 3000);
 
     return () => {
       window.removeEventListener('storage', handleSkipUpdate);
       window.removeEventListener('aglit:skip-setup', handleSkipUpdate as EventListener);
-      window.clearInterval(interval);
     };
   }, []);
 

@@ -16,9 +16,9 @@ export type { DeviceChangeTopic };
 export function useDeviceChanges(
   topic: DeviceChangeTopic,
   refresh: () => void,
-  options: { enabled?: boolean; deviceId?: string | null; minIntervalMs?: number; fallbackIntervalMs?: number } = {}
+  options: { enabled?: boolean; deviceId?: string | null; minIntervalMs?: number } = {}
 ): void {
-  const { enabled = true, deviceId, minIntervalMs = 0, fallbackIntervalMs } = options;
+  const { enabled = true, deviceId, minIntervalMs = 0 } = options;
   const identity = useTaskQueryIdentity(deviceId);
   const isVisible = useDocumentVisibility();
   const refreshRef = useRef(refresh);
@@ -29,7 +29,6 @@ export function useDeviceChanges(
   useEffect(() => {
     if (!enabled || !identity.ready || !isVisible) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let fallback: ReturnType<typeof setInterval> | undefined;
     let lastAt = 0;
     const run = () => {
       timer = undefined;
@@ -43,18 +42,13 @@ export function useDeviceChanges(
       () => {
         if (timer) return;
         timer = setTimeout(run, Math.max(0, lastAt + minIntervalMs - Date.now()));
-      },
-      fallbackIntervalMs ? needed => {
-        if (needed && !fallback) fallback = setInterval(run, fallbackIntervalMs);
-        if (!needed && fallback) { clearInterval(fallback); fallback = undefined; }
-      } : undefined
+      }
     );
     if (subscribedRef.current) timer = setTimeout(run, 0);
     subscribedRef.current = true;
     return () => {
       clearTimeout(timer);
-      clearInterval(fallback);
       release();
     };
-  }, [enabled, identity.ready, identity.key, isVisible, deviceId, topic, minIntervalMs, fallbackIntervalMs]);
+  }, [enabled, identity.ready, identity.key, isVisible, deviceId, topic, minIntervalMs]);
 }

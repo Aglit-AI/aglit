@@ -738,18 +738,21 @@ function ToolDetailDialogComponent({
       scope={{ employeeId, sessionId: derivedSessionId, deviceId: deviceId ?? undefined }}
     />
   ) : null;
-  const headerActions = auditStream ? (
-    <button
-      type="button"
-      onClick={() => setAuditOpen(true)}
-      title="View audit evidence"
-      aria-label="View audit evidence"
-      className={isApprovalMode
-        ? 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-neutral-200 bg-white px-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500'
-        : approvalContextActionClass}
-    >
-      {isApprovalMode ? <><ScrollText size={14} aria-hidden="true" />Audit</> : <Maximize2 size={14} aria-hidden="true" />}
-    </button>
+  const headerActions = resourceAction || auditStream ? (
+    <span className="ml-auto inline-flex min-w-0 max-w-[60%] shrink-0 items-center justify-end gap-x-1 whitespace-normal">
+      {resourceAction}
+      {auditStream ? (
+        <button
+          type="button"
+          onClick={() => setAuditOpen(true)}
+          title="View saved evidence for this tool"
+          aria-label="View audit evidence"
+          className={isApprovalMode ? "inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-neutral-200 bg-white px-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500" : approvalContextActionClass}
+        >
+          {isApprovalMode ? <><ScrollText size={14} aria-hidden="true" className="shrink-0" />Audit</> : <Maximize2 size={14} aria-hidden="true" />}
+        </button>
+      ) : null}
+    </span>
   ) : null;
   const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
   const headerTitle = (

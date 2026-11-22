@@ -36,8 +36,6 @@ export const shouldRetryTaskList = (failureCount: number, error: unknown): boole
 export const taskLoadRecovery = {
   retry: shouldRetryTaskList,
   retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 4000),
-  refetchInterval: (query: { state: { error: unknown } }): number | false =>
-    isTransientTaskLoadError(query.state.error) ? 15_000 : false,
 };
 
 export const toTimestamp = (value: unknown): number => {
