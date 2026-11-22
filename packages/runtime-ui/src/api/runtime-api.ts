@@ -618,6 +618,7 @@ type RuntimeRequestOptions = {
   skipRemoteContext?: boolean;
   skipRemoteEncryption?: boolean;
   remoteTunnelRetryLimit?: number;
+  confirmUserWrite?: boolean;
   protectedChatRead?: { deviceId: string; sessionId: string; employeeId: string | null };
 };
 
@@ -746,10 +747,17 @@ const getRemoteTunnelDeviceCooldownKey = (path: string, body?: unknown): string 
 };
 
 const waitForSharedRemoteTunnelCooldown = async (
+  method: string,
   path: string,
   body: unknown,
   signal?: AbortSignal
 ): Promise<void> => {
+  if (method === 'POST') {
+    const route = getRetryRoutePath(path);
+    if (route === '/chats/init' || route === '/chats/stream' ||
+        /^\/chats\/[^/]+\/pending-message$/.test(route) ||
+        /^\/tools\/approval\/[^/]+\/approve$/.test(route)) return;
+  }
   const cooldownKey = getRemoteTunnelDeviceCooldownKey(path, body);
   if (!cooldownKey) {
     return;
@@ -2389,8 +2397,8 @@ const makeRequest = async <T>(
     ? (remoteSessionAesKeyForEncryptedPayload ?? (await tryGetDerivedAesKeyBase64()))
     : null;
 
-  if (isRemoteSessionContext) {
-    await waitForSharedRemoteTunnelCooldown(path, body, options?.signal);
+  if (isRemoteSessionContext && !options?.confirmUserWrite) {
+    await waitForSharedRemoteTunnelCooldown(method, path, body, options?.signal);
   }
 
   // The selected native/WebView transport owns its own authenticated channel.
@@ -3100,8 +3108,8 @@ const makeRawRequest = async (
     }
   }
 
-  if (isRemoteSessionContext) {
-    await waitForSharedRemoteTunnelCooldown(path, body, options?.signal);
+  if (isRemoteSessionContext && !options?.confirmUserWrite) {
+    await waitForSharedRemoteTunnelCooldown(method, path, body, options?.signal);
   }
 
   // Public pairing/bootstrap creates the session and cannot depend on its AES key.
@@ -3684,6 +3692,7 @@ export class RuntimeAPI {
         // were committed, which makes the chat appear to jump back in time after refresh.
         cache: 'no-store',
         signal,
+        confirmUserWrite: readPolicy?.fresh === true && readPolicy.revalidateAuthorization === true,
         ...(readPolicy?.revalidateAuthorization && deviceId
           ? { protectedChatRead: { deviceId, sessionId: targetSessionId, employeeId: normalizedEmployeeId } }
           : {}),

@@ -13,7 +13,6 @@ import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManag
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
-import { scheduleForegroundResume } from '../../../utils/foregroundResume';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
 type HandleStreamPayload = {
@@ -271,56 +270,6 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
     }, 10000);
     return () => clearTimeout(timer);
   }, [errorBanner, isOpen, reconnectSession]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !isOpen) {
-      return;
-    }
-
-    let pendingResumeReconnect: ReturnType<typeof scheduleForegroundResume> | null = null;
-
-    const scheduleSessionResumeReconnect = (source: string) => {
-      if (!sessionIdRef.current) {
-        return;
-      }
-      pendingResumeReconnect?.cancel();
-      pendingResumeReconnect = scheduleForegroundResume(() => {
-        if (!sessionIdRef.current) {
-          return;
-        }
-        void reconnectSession();
-        const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null;
-        if (targetEmployeeId) {
-          void sessionEventsManager
-            .subscribeToSession(sessionIdRef.current!, targetEmployeeId)
-            .catch(err => {
-              console.warn(`[ChatDialogController] Failed to resubscribe on ${source}`, err);
-            });
-        }
-      });
-    };
-
-    const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        scheduleSessionResumeReconnect('visibility change');
-      }
-    };
-
-    const handleMobileAppStateChange = (event: Event) => {
-      const detail = (event as CustomEvent<{ state?: string }>).detail;
-      if (!detail || detail.state === 'active') {
-        scheduleSessionResumeReconnect('mobile app foreground');
-      }
-    };
-
-    document?.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('aglitMobileAppStateChange', handleMobileAppStateChange);
-    return () => {
-      pendingResumeReconnect?.cancel();
-      document?.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('aglitMobileAppStateChange', handleMobileAppStateChange);
-    };
-  }, [employeeId, currentSession?.employeeId, isOpen, reconnectSession, resolvedAgent?.id, sessionIdRef]);
 
   return {
     handleExamplePhraseClick,
