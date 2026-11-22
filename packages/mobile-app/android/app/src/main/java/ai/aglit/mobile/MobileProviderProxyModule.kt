@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
   private val signInBrowser = MobileSignInBrowser()
   private data class Lease(val namespace: String, val provider: String, val nonce: String, val handle: String, val owner: String, val port: Int)
   companion object {
+    private val projectWorker = Executors.newSingleThreadExecutor()
     private val worker = Executors.newSingleThreadExecutor()
     private val ownership = Any()
     private var lease: Lease? = null
@@ -127,6 +128,45 @@ import java.util.concurrent.atomic.AtomicLong
   private var prompt: AlertDialog? = null
   @Volatile private var pendingCodeDecision: java.util.concurrent.CompletableFuture<Boolean>? = null
   private var browser = false
+  @ReactMethod fun projectIdentity(scope:String, create:Boolean, message:String, promise:Promise) {
+    projectWorker.execute {
+      try {
+        require(scope.matches(Regex("[a-f0-9]{64}")))
+        require(message.isEmpty() || (message.length <= 600 && message.startsWith("aglit-project-smb-v1\n")))
+        val alias = "aglit-project-" + scope
+        val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (!store.containsAlias(alias)) {
+          if (!create) { promise.resolve(null); return@execute }
+          require(message.isEmpty())
+          val spec = android.security.keystore.KeyGenParameterSpec.Builder(alias,
+            android.security.keystore.KeyProperties.PURPOSE_SIGN)
+            .setKeySize(2048).setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
+            .setSignaturePaddings(android.security.keystore.KeyProperties.SIGNATURE_PADDING_RSA_PKCS1).build()
+          java.security.KeyPairGenerator.getInstance("RSA","AndroidKeyStore").apply { initialize(spec) }.generateKeyPair()
+        }
+        fun encode(bytes:ByteArray) = android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)
+        val pub = encode(store.getCertificate(alias).publicKey.encoded)
+        val result = Arguments.createMap()
+        result.putString("publicKey","-----BEGIN PUBLIC KEY-----\n" + pub + "\n-----END PUBLIC KEY-----")
+        if (message.isNotEmpty()) {
+          val signer = java.security.Signature.getInstance("SHA256withRSA")
+          signer.initSign(store.getKey(alias,null) as java.security.PrivateKey)
+          signer.update(message.toByteArray(Charsets.UTF_8))
+          result.putString("signature",encode(signer.sign()))
+        }
+        promise.resolve(result)
+      } catch (e: Exception) { promise.reject("PROJECT_IDENTITY","Phone project identity unavailable",e) }
+    }
+  }
+  private external fun nativeProjectFile(request: String): String
+  @ReactMethod fun projectFile(request: String, promise: Promise) {
+    projectWorker.execute {
+      try {
+        check(available)
+        promise.resolve(nativeProjectFile(request))
+      } catch (e: Exception) { promise.reject("SMB_UNAVAILABLE", "Project files unavailable", e) }
+    }
+  }
   private external fun nativeProxyAvailable(): Boolean
   private external fun nativeProxyStart(directory: String, provider: String, nonce: String): String
   private external fun nativeProxyStop(handle: String): String

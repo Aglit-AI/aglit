@@ -442,12 +442,13 @@ def prune(cohorts, current):
 def native_source_inputs(root=ROOT, source_ref=None):
     """Read the same source closure used by native admission; never build or reserve caches."""
     fixed = ['packages/runtime-api/provider/codex-release.json',
+             'packages/mobile-app/native/project-smb/go.mod', 'packages/mobile-app/native/project-smb/go.sum',
              'scripts/mobile/release-native-inputs.py', 'scripts/mobile/build-codex-embed.py',
              'scripts/mobile/build-vitre-embed.py']
     fixed += ['scripts/codex/' + name for name in ['patch-native-memories.py',
               'native-memory-backend.rs', 'native-memory-reader.rs',
               'native-memory-service.rs', 'native-memory-cli.rs', 'native-memory-idle.rs']]
-    directories = ['scripts/mobile/cli-proxy-embed', 'packages/mobile-app/native/codex',
+    directories = ['scripts/mobile/cli-proxy-embed', 'packages/mobile-app/native/project-smb', 'packages/mobile-app/native/codex',
                    'packages/mobile-app/native/vitre']
     suffixes = ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock']
     if source_ref is not None:

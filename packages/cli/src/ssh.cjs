@@ -15,7 +15,7 @@ async function setupSsh(control, ui) {
   return status;
 }
 
-async function sshCommand(control, command, values, question, input) {
+async function sshCommand(control, command, values, question, input, authentication) {
   if (command === 'list') return control('ssh-discover');
   if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'status') return control('ssh-status');
@@ -23,10 +23,19 @@ async function sshCommand(control, command, values, question, input) {
   const port = values['smb-port'];
   if (port !== undefined && (!/^[1-9][0-9]{3,4}$/.test(port) || Number(port) < 1024 || Number(port) > 65535 ||
     values.command || input !== undefined)) throw Error('Use --smb-port with a local port from 1024 to 65535 and no SSH command');
-  const endpoint = { device_id: command, ...(port === undefined ? {} : { purpose: 'smb3' }) };
-  let connection = await control('ssh-connect', endpoint);
+  const share = values['smb-share'], user = values['smb-user'];
+  if (share !== undefined || user !== undefined) {
+    const validName = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/.test(value);
+    if (port === undefined || !validName(share) || !validName(user))
+      throw Error('Mounting requires --smb-port PORT --smb-share NAME --smb-user USER');
+  }
+  const projectId = values['smb-project'];
+  if (projectId !== undefined && (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(projectId) ||
+      !port || share !== undefined || user !== undefined)) throw Error('Use --smb-project PROJECT_ID with --smb-port PORT');
+  const endpoint = { device_id: command, ...(projectId ? { project_id: projectId } : {}), ...(port === undefined ? {} : { purpose: 'smb3' }) };
+  let connection = await control('ssh-connect', { ...endpoint, ...authentication });
   if (connection.authentication_required) {
-    if (!question || !connection.challenge_id) throw Error('Remote Access security code required. Connect interactively to complete authentication.');
+    if (!question || !connection.challenge_id) throw Object.assign(Error('Enter the Remote Access code in project Sync settings.'), { challengeId: connection.challenge_id, consoleUrl: connection.console_url });
     const code = (await question('Remote Access security code shown on the target computer: ')).trim();
     if (!/^[0-9]{4,12}$/.test(code)) throw Error('Numeric security code required');
     connection = await control('ssh-connect', { ...endpoint, challenge_id: connection.challenge_id, code });
@@ -42,7 +51,13 @@ async function sshCommand(control, command, values, question, input) {
     '-o','IdentityAgent=none','-o','ForwardAgent=no',
     '-o','ProxyCommand='+proxy,'-i',connection.identity_file.replace(/%/g, '%%')];
   if (port !== undefined) {
-    args.push('-N', '-T', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${port}:127.0.0.1:445`);
+    const projectMount = connection.project_mount;
+    if (projectId && (!projectMount || projectMount.share !== projectId || !Number.isInteger(projectMount.port) ||
+        projectMount.port < 1024 || projectMount.port > 65535)) {
+      await control('ssh-close', { tunnel_id: connection.tunnel_id }).catch(() => undefined);
+      throw Error('The enrolled computer did not start the project share');
+    }
+    args.push('-N', '-T', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${port}:127.0.0.1:${projectId ? projectMount.port : 445}`);
   } else {
     args.push('-o', 'ClearAllForwardings=yes');
     if (process.stdin.isTTY && !values.command) args.push('-t');
@@ -50,6 +65,11 @@ async function sshCommand(control, command, values, question, input) {
   args.push(connection.username + '@' + connection.host);
   if (values.command) args.push(values.command);
   try {
+    if (projectId) {
+      const mount = connection.project_mount;
+      return await require('./smb-project-mount.cjs').mountProject(args, port, mount.share, mount.user, mount.secret_file);
+    }
+    if (share !== undefined) return await require('./smb-project-mount.cjs').mountProject(args, port, share, user);
     const child = spawn('/usr/bin/ssh', args, { stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'] });
     if (input !== undefined) {
       // The chat body stays out of the remote command and process arguments.

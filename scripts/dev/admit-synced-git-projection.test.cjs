@@ -1,7 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{execFileSync}=require('node:child_process');
 const {admitProjection}=require('./admit-synced-git-projection.cjs');
-const {FolderSyncCore}=require('../../packages/desktop-app/api/src/services/devices/folder-sync-core.cjs');
 function git(cwd,...args){return execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();}
 function fixture(t){
  const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'git-projection-')));t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
@@ -21,11 +20,6 @@ test('attaches only metadata, preserving synchronized bytes, original index and 
  assert.equal(fs.readFileSync(path.join(f.source,'tracked.txt'),'utf8'),'synchronized current bytes');
  assert.deepEqual(fs.readFileSync(path.join(f.common,'index')),originalIndex);assert.deepEqual(fs.readFileSync(git(f.linked,'rev-parse','--git-path','index')),linkedIndex);
  assert.equal(git(f.source,'rev-parse','HEAD'),f.commit);assert.equal(git(f.source,'show','HEAD:tracked.txt'),'baseline');assert.match(git(f.source,'diff','--','tracked.txt'),/synchronized current bytes/);
-});
-test('scanner inventory stays identical when projection Git metadata appears',async t=>{
- const f=fixture(t),core=new FolderSyncCore({root:path.dirname(f.source),profile:'scratch'}),record={folder:{path:f.source,excludes:[]}};
- const before=await core.scan(record);admitProjection(f);const after=await core.scan(record);
- assert.deepEqual(after.files.map(v=>[v.path,v.hash]),before.files.map(v=>[v.path,v.hash]));assert(after.files.some(v=>v.path==='ignored.txt'));
 });
 test('existing source metadata is never replaced',t=>{
  const f=fixture(t);git(f.source,'init');const original=fs.readFileSync(path.join(f.source,'.git','HEAD'));assert.throws(()=>admitProjection(f));assert.deepEqual(fs.readFileSync(path.join(f.source,'.git','HEAD')),original);

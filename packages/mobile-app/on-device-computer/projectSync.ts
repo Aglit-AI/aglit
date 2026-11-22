@@ -1,3 +1,4 @@
+import {mobileProjectFile} from './mobileSsh';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { API_BASE_URL } from '../config/mobileRuntimeConfig';
 import { recordNativeComputerSync, recordNativePeerInventory } from './nativeComputerDiagnostics';
@@ -69,7 +70,7 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     return value;
   };
   type Source = Awaited<ReturnType<typeof inventory>>;
-  async function projectSource(groupId: string | undefined, teamId: string | undefined, signal?: AbortSignal, strictTeam=false) {
+  async function projectSource(groupId: string | undefined, teamId: string | undefined, signal?: AbortSignal, strictTeam=false, originalOnly=false) {
     const context = getContext();
     const current = () => {
       const now = getContext();
@@ -83,11 +84,11 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       try {
         const source = await inventory(device.id, teamId, signal);
         current();
-        let folder = groupId ? source.settings.folders.find(folder => folder.account_group_id === groupId && (!strictTeam || folder.team_id === teamId)) : undefined;
+        let folder = groupId ? source.settings.folders.find(folder => folder.account_group_id === groupId && (!originalOnly || folder.role === 'share') && (!strictTeam || folder.team_id === teamId)) : undefined;
         if (groupId && !folder && teamId && !strictTeam) {
           const personal = await inventory(device.id, undefined, signal);
           current();
-          folder = personal.settings.folders.find(folder => folder.account_group_id === groupId);
+          folder = personal.settings.folders.find(folder => folder.account_group_id === groupId && (!originalOnly || folder.role === 'share'));
           if (folder) return {source: personal, folder, deviceId: device.id};
         }
         if (!groupId || folder) return {source, folder, deviceId: device.id};
@@ -114,6 +115,14 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     return data as Record<string, unknown> & {project_id: string};
   }
   return {
+    async file(groupId:string, teamId:string|undefined, operation:Parameters<typeof mobileProjectFile>[4], local:Parameters<typeof mobileProjectFile>[5], signal?:AbortSignal) {
+      const {folder,deviceId,source} = await projectSource(groupId,teamId,signal,true,true);
+      if (!folder?.enabled || folder.role !== 'share') throw Error('Original project source unavailable');
+      source.current();
+      const result = await mobileProjectFile(getContext,ensureSession,deviceId,groupId,operation,local,signal);
+      source.current();
+      return result;
+    },
     async acquireOwner(accountNamespace: string): Promise<() => void> {
       if (!/^[0-9a-f]{64}$/.test(accountNamespace)) throw Error('Native computer account required');
       const original = getContext(), issuer = nativeComputerIssuer();
@@ -222,14 +231,6 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       for(const folder of folders) if(!unique.has(folder.account_group_id!) || folder.role==='share') unique.set(folder.account_group_id!,folder);
       recordNativeComputerSync(unique.size ? 'discovery-found' : 'discovery-empty');
       return {employee_id:employeeId,folders:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),...(registeredProjectIds?{registered_project_ids:registeredProjectIds}:{}),...(unavailable?{account_error:'Some project source computers are unavailable. Existing copies are retained.'}:{})};
-    },
-    async exchange(deviceId:string, employeeId:string, input:RuntimeApi.FolderSyncExchangeInput, teamId?:string) {
-      const source=await inventory(deviceId,teamId);
-      if (source.employeeId!==employeeId || !source.settings.folders.some(folder=>folder.id===input.folder_id&&folder.enabled&&folder.account_group_id)) throw Error('Project source is no longer shared');
-      source.current();
-      const result=await performVerifiedMobileDeviceRequest(source.scopeId,deviceId,{method:'POST',
-        path:source.client.url(RuntimeApiEndpoint.EXCHANGE_FOLDER_SYNC,{employeeId},{query:{deviceId}}),body:input,timeoutMs:60000},getContext);
-      source.current(); return result;
     },
   };
 }

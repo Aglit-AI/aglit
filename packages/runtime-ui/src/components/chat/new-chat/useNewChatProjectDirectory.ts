@@ -16,7 +16,7 @@ const readProjects = (scope: string): string[] => {
     return [...new Set([...(selected ? [selected] : []), ...saved])].slice(0, 20);
   } catch { const selected = readValue(scope); return selected ? [selected] : []; }
 };
-type SharedProject = {id: string; name: string; path: string; enabled: boolean};
+export type SharedProject = {id: string; name: string; path: string; enabled: boolean; requires_mount?: boolean; mountedPath?: string};
 type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string};
 const sharedProjects = (data: unknown): SharedProject[] | null => {
   if (!data || typeof data !== 'object' || !('team_projects' in data) || !Array.isArray(data.team_projects)) return null;
@@ -36,7 +36,7 @@ const recentProjects = (selected: string | null, shared: SharedProject[], saved:
 
 export function useNewChatProjectDirectory(scope: string, context?: ProjectContext) {
   const [selection, setSelection] = useState<{scope: string; path: string | null; projects: string[]; label?: string}>(() =>
-    ({scope, path: readValue(scope), projects: readProjects(scope), label: readValue(scope, ':name') ?? undefined}));
+    ({scope, path: readValue(scope, ':id') ? null : readValue(scope), projects: readProjects(scope), label: readValue(scope, ':name') ?? undefined}));
   const [failure, setFailure] = useState({scope, error: ''});
   const [refresh, setRefresh] = useState(0);
   const revision = useRef(0);
@@ -54,7 +54,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const projects = selection.scope === scope ? selection.projects : readProjects(scope);
 
   const persist = useCallback((next: string | null, recent: string[]) => {
-    const selected = catalog.current.scope === scope ? catalog.current.projects.find(project => next && pathKey(project.path) === pathKey(next)) : undefined;
+    const selected = catalog.current.scope === scope ? catalog.current.projects.find(project => next && (pathKey(project.path) === pathKey(next) || project.mountedPath === next)) : undefined;
     const previous = rememberedChoice.current.scope === scope ? rememberedChoice.current : {scope, path: readValue(scope), id: readValue(scope, ':id') ?? undefined, name: readValue(scope, ':name') ?? undefined};
     const unchanged = next === previous.path;
     const label = selected?.name ?? (unchanged ? previous.name : undefined) ?? (next ? projectName(next) : undefined);
@@ -73,6 +73,21 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       localStorage.setItem(key(scope) + ':projects', JSON.stringify(recent));
     } catch { /* The current UI choice also works without browser storage. */ }
   }, [scope]);
+
+  const openShared = useCallback(async (project: SharedProject, version: number) => {
+    if (!employeeId) return;
+    const result = await p1_systemTools.system({action:'get_team_projects', employee_id:employeeId, project_id:project.id,
+      ...(teamId ? {team_id:teamId} : {})}, 'Open shared project', {
+      employeeId, deviceId, userInitiated:true, source:'user', userHidden:true, persistExecution:false,
+    });
+    if (activeIdentity.current !== identity || revision.current !== version) return;
+    const selected = result.data && typeof result.data === 'object' && 'selected' in result.data && result.data.selected;
+    if (!result.success || typeof selected !== 'string' || !selected) throw Error(result.error || 'The shared project is unavailable.');
+    const current = catalog.current.projects.find(item => item.id === project.id);
+    if (current) current.mountedPath = selected;
+    persist(selected, recentProjects(selected, catalog.current.projects, readProjects(scope), true));
+    setFailure({scope, error:''});
+  }, [employeeId, deviceId, teamId, identity, persist, scope]);
 
   useEffect(() => {
     if (!employeeId) return;
@@ -96,7 +111,9 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           const previous = catalog.current.scope === scope ? catalog.current.projects : [];
           const available = [...shared, ...previous.filter(project => !shared.some(value => value.id === project.id))];
           catalog.current = {scope, projects: available};
-          const selected = saved.path ?? available.find(project => project.enabled)?.path ?? null;
+          const remembered = available.find(project => project.id === saved.id);
+          if (remembered?.requires_mount || saved.id && !remembered) return;
+          const selected = saved.path ?? available.find(project => project.enabled && !project.requires_mount)?.path ?? null;
           persist(selected, recentProjects(selected, available, readProjects(scope), false));
           return;
         }
@@ -104,7 +121,16 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (project.id === rememberedId || !rememberedId && !!local && local.includes(project.id)));
         const selected = remembered?.path ?? (rememberedId ? null : local) ?? shared.find(project => project.enabled)?.path ?? null;
-        persist(selected, recentProjects(selected, shared, readProjects(scope), true));
+        const project = shared.find(item => item.enabled && item.path === selected);
+        if (project?.requires_mount) {
+          try { await openShared(project, version); }
+          catch (error) {
+            if (current && version === revision.current && activeIdentity.current === identity) {
+              setSelection({scope, path:null, projects:shared.map(item => item.path), label:project.name});
+              setFailure({scope, error:error instanceof Error ? error.message : 'The shared project is unavailable.'});
+            }
+          }
+        } else persist(selected, recentProjects(selected, shared, readProjects(scope), true));
       } catch { /* Offline catalog refresh never replaces this UI's remembered choice. */ }
     };
     let loading = false, requested = false;
@@ -126,7 +152,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('aglitMobileAppStateChange', visibility);
     return () => { current = false; unsubscribe(); clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
-  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh]);
+  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared]);
 
   const register = useCallback((next: string, version: number) => {
     if (!employeeId) { pending.current = {scope, next, version}; return; }
@@ -166,10 +192,20 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const select = useCallback((next: string) => {
     const version = ++revision.current;
     pending.current = null;
+    const project = catalog.current.scope === scope && catalog.current.projects.find(item => item.path === next || item.mountedPath === next);
+    if (project && project.requires_mount) {
+      setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
+      setFailure({scope, error:''});
+      void openShared(project, version).catch(error => {
+        if (activeIdentity.current === identity && revision.current === version)
+          setFailure({scope, error:error instanceof Error ? error.message : 'The shared project is unavailable.'});
+      });
+      return;
+    }
     persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
-  }, [scope, persist, register]);
+  }, [scope, persist, register, identity, openShared]);
   const label = selection.scope === scope ? selection.label : readValue(scope, ':name') ?? undefined;
   return [path, select, projects, failure.scope === scope ? failure.error : '', label] as const;
 }

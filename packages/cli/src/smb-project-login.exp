@@ -1,0 +1,16 @@
+# mount_smbfs reads its password from a terminal. Keep the session credential
+# on a private pipe and suppress the child terminal transcript.
+log_user 0
+set timeout 30
+if {[gets stdin password] != 64} { exit 1 }
+spawn -noecho /sbin/mount_smbfs -s -o sessionencrypt,soft,nosuid,nodev [lindex $argv 0] [lindex $argv 1]
+expect {
+    -nocase -re {password[^:]*:} { send -- "$password\r" }
+    timeout { exit 1 }
+    eof { exit 1 }
+}
+unset password
+expect {
+    eof { exit [lindex [wait] 3] }
+    timeout { exit 1 }
+}

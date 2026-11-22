@@ -1,3 +1,4 @@
+import {ProjectSmbWorkspace} from './projectSmbWorkspace';
 import { recordNativeFilesListing, recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
 import { readMobileModelSelection, mobileModelProxyDevice, type MobileModelSelection } from './mobileModelSelection';
@@ -67,7 +68,22 @@ export class OnDeviceComputer {
   get browserHome() { return this.linux?.origin; }
   waitForLinux() { return this.linux?.previewReady() ?? Promise.resolve(); }
   get browserLinuxHandle() { return this.linux?.handle; }
+  private projectShare?: ProjectSmbWorkspace;
+  setProjectShare(sync?: import('./employeeTool').MobileEmployeeTool['projectSync'], namespace?:string) {
+    this.projectShare?.close();
+    this.projectShare = sync && namespace ? new ProjectSmbWorkspace(sync,namespace,this.storage.employeeId,this.storage.deviceId) : undefined;
+    const share = this.projectShare;
+    if (this.terminal instanceof MobileTerminal) this.terminal.setProjectDrive(share ?? this.storage.syncedFiles?.workspace);
+    return () => {
+      share?.close();
+      if (this.projectShare === share) {
+        this.projectShare = undefined;
+        if (this.terminal instanceof MobileTerminal) this.terminal.setProjectDrive(this.storage.syncedFiles?.workspace);
+      }
+    };
+  }
   private fileWorkspace(path: string): ComputerWorkspace {
+    if (this.projectShare && isSyncedFilePath(path)) return this.projectShare;
     if (this.linux || !isSyncedFilePath(path)) return this.workspace;
     if (!this.storage.syncedFiles) throw Error('Synced files are unavailable for this employee');
     return this.storage.syncedFiles.workspace;
@@ -81,6 +97,7 @@ export class OnDeviceComputer {
   }
   async projectDirectories(teamId?: string) {
     recordNativeProjectCatalog('runtime',{linuxActive:Boolean(this.linux),hasSyncedStorage:Boolean(this.storage.syncedFiles)});
+    if (this.projectShare) return this.projectShare.catalog(teamId);
     if (!this.linux) return this.storage.syncedFiles?.projects(teamId) ?? [];
     return linuxProjectDirectories(this.linux, teamId);
   }
@@ -130,7 +147,7 @@ export class OnDeviceComputer {
       this.workspaceListeners.forEach(listener => listener());
     };
   }
-  cachedFile(path: string) { if (!this.linux && isSyncedFilePath(path)) return this.storage.syncedFiles?.cached(path); return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
+  cachedFile(path: string) { if (this.projectShare && isSyncedFilePath(path)) return undefined; if (!this.linux && isSyncedFilePath(path)) return this.storage.syncedFiles?.cached(path); return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
   private modelSelection: MobileModelSelection | null = null;

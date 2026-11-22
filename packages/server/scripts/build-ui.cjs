@@ -39,7 +39,7 @@ async function buildUi(root,out){
   'import.meta.env.VITE_APPLE_CLIENT_ID':'""',
  };
  await build({configFile:false,envDir:false,envPrefix:[],root:desktop,base:'/remote-access/',publicDir:false,logLevel:'warn',
-  plugins:[require(path.join(root,'scripts/mobile/folder-sync-vite-plugin.cjs')).mobileFolderSyncPlugin(),react(),{name:'server-ui-license-inputs',moduleParsed(info){inputs.add(info.id.split('?')[0]);}},{name:'server-remove-unused-firebase-default',enforce:'pre',transform(code,id){
+  plugins:[react(),{name:'server-ui-license-inputs',moduleParsed(info){inputs.add(info.id.split('?')[0]);}},{name:'server-remove-unused-firebase-default',enforce:'pre',transform(code,id){
    if(!id.replace(/\\/g,'/').includes('/@excalidraw/excalidraw/'))return null;
    return code.replace(/VITE_APP_FIREBASE_CONFIG\s*:\s*'[^']*'/g,"VITE_APP_FIREBASE_CONFIG:'{}'");
   }}],define,resolve:{dedupe:['react','react-dom'],extensions:['.mts','.ts','.tsx','.mjs','.js','.jsx','.json'],alias:aliases},

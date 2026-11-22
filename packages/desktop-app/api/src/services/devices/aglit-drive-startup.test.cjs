@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),esbuild=require('esbuild');
 function runtime(discovery,paused=false){
  const module={exports:{}},state={starts:0,warnings:0,discovery:0};
- const deps={'./aglit-drive-discovery.cjs':{ensureAglitDrive:()=>{state.discovery++;return discovery();}},'./folder-sync-core.cjs':{FolderSyncCore:class{start(){state.starts++;}}},'./account-folder-sync':{AccountFolderSync:class{start(){state.starts++;}}}};
+ const deps={'./aglit-drive-discovery.cjs':{ensureAglitDrive:()=>{state.discovery++;return discovery();}},'./project-share-registry.cjs':{ProjectShareRegistry:class{start(){state.starts++;}}},'./account-folder-sync':{AccountFolderSync:class{start(){state.starts++;}}}};
  vm.runInNewContext(esbuild.transformSync(fs.readFileSync(path.join(__dirname,'folder-sync-service.ts'),'utf8'),{loader:'ts',format:'cjs'}).code,{
   module,exports:module.exports,require:n=>deps[n]??{},process:{env:paused?{AGLIT_FOLDER_SYNC_PAUSED:'1'}:{}},
   console:{warn(){state.warnings++;}},Symbol});

@@ -1,4 +1,4 @@
-import type {FolderSyncRecord} from './folder-sync-core.cjs';
+import type {FolderSyncRecord} from './project-share-registry.cjs';
 export function projectFolderName(name:string):string;
 export class AglitProjectDrive {
  constructor(home?:string);

@@ -555,6 +555,13 @@ if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && 
 }
 
 
+config.mac = { ...config.mac, extraResources: [...(config.mac?.extraResources || []),
+  { from: '../cli/src', to: 'project-smb/client', filter: [
+    'project-mount-worker.cjs', 'control.cjs', 'ssh.cjs', 'ssh-proxy.cjs', 'smb-project-mount.cjs', 'smb-project-login.exp',
+  ] },
+  { from: '.build/project-smb/${arch}/project-smb', to: 'project-smb/project-smb' },
+] };
+
 // Public ARM64 builds use the same native target closure as the guest archive.
 // These Intel-only inputs are never loaded by the ARM64 runtime. Keep exclusions
 // in the first string set; later file mappings normalize ahead of that set.

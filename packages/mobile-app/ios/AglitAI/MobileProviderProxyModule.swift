@@ -6,6 +6,7 @@ import Security
 import CryptoKit
 
 #if AGLIT_PROXY_EMBEDDED
+@_silgen_name("aglit_project_smb") private func projectFileRequest(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("aglit_proxy_start") private func proxyStart(_ directory: UnsafePointer<CChar>, _ provider: UnsafePointer<CChar>, _ nonce: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("aglit_proxy_stop") private func proxyStop(_ handle: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("aglit_proxy_free") private func proxyFree(_ value: UnsafeMutablePointer<CChar>)
@@ -35,6 +36,57 @@ private struct ProxyLease {
 @objc(MobileProviderProxyModule)
 // UIKit/authorization state stays on the main queue; static lease access stays on worker.
 final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate, RCTInvalidating, @unchecked Sendable {
+    private static let projectQueue = DispatchQueue(label: "app.aglit.project-files", qos: .userInitiated)
+    @objc func projectIdentity(_ scope:String, create:Bool, message:String, resolver resolve:@escaping RCTPromiseResolveBlock, rejecter reject:@escaping RCTPromiseRejectBlock) {
+        Self.projectQueue.async {
+            guard scope.count == 64, scope.allSatisfy({ "0123456789abcdef".contains($0) }),
+                  message.isEmpty || (message.utf8.count <= 600 && message.hasPrefix("aglit-project-smb-v1\n")) else {
+                reject("PROJECT_IDENTITY","Invalid project identity request",nil); return
+            }
+            let tag = Data(("ai.aglit.project." + scope).utf8)
+            let query:[String:Any] = [kSecClass as String:kSecClassKey,kSecAttrApplicationTag as String:tag,
+                kSecAttrKeyType as String:kSecAttrKeyTypeRSA,kSecAttrKeyClass as String:kSecAttrKeyClassPrivate,kSecReturnRef as String:true]
+            var result:CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary,&result)
+            let key:SecKey
+            if status == errSecSuccess, let result { key = result as! SecKey }
+            else if status == errSecItemNotFound {
+                if !create { resolve(nil); return }
+                let attributes:[String:Any] = [kSecAttrKeyType as String:kSecAttrKeyTypeRSA,kSecAttrKeySizeInBits as String:2048,
+                    kSecPrivateKeyAttrs as String:[kSecAttrIsPermanent as String:true,kSecAttrApplicationTag as String:tag,
+                        kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]]
+                guard message.isEmpty, let newKey = SecKeyCreateRandomKey(attributes as CFDictionary,nil) else {
+                    reject("PROJECT_IDENTITY","Unable to create phone key",nil); return
+                }
+                key = newKey
+            } else { reject("PROJECT_IDENTITY","Unlock this device to use its project key",nil); return }
+            guard let pub = SecKeyCopyPublicKey(key), let data = SecKeyCopyExternalRepresentation(pub,nil) as Data? else {
+                reject("PROJECT_IDENTITY","Phone public key unavailable",nil); return
+            }
+            var value = ["publicKey":"-----BEGIN RSA PUBLIC KEY-----\n" + data.base64EncodedString() + "\n-----END RSA PUBLIC KEY-----"]
+            if !message.isEmpty {
+                guard let signature = SecKeyCreateSignature(key,.rsaSignatureMessagePKCS1v15SHA256,Data(message.utf8) as CFData,nil) as Data? else {
+                    reject("PROJECT_IDENTITY","Phone could not sign the project request",nil); return
+                }
+                value["signature"] = signature.base64EncodedString()
+            }
+            resolve(value)
+        }
+    }
+    @objc func projectFile(_ request: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+#if AGLIT_PROXY_EMBEDDED
+        Self.projectQueue.async {
+            guard let result = request.withCString({ projectFileRequest($0) }) else {
+                reject("SMB_UNAVAILABLE", "Project files unavailable", nil)
+                return
+            }
+            defer { proxyFree(result) }
+            resolve(String(cString: result))
+        }
+#else
+        reject("SMB_UNAVAILABLE", "Native project files unavailable", nil)
+#endif
+    }
     private let ownerID = UUID()
     private static let worker = DispatchQueue(label: "app.aglit.provider-proxy", qos: .userInitiated)
     private static var lease: ProxyLease?

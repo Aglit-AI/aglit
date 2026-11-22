@@ -1,7 +1,7 @@
 import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Check, Folder, Search } from 'lucide-react';
-import type { ToolOutput } from '@aglit-ai/types';
+import type { SharedProject } from './useNewChatProjectDirectory';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
@@ -11,7 +11,7 @@ const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neut
 type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean; onSelect(path: string): void; onClose(): void; embedded?: boolean; initiallyCreating?: boolean };
 
 export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, preferenceError, supported, onSelect, onClose, embedded = false, initiallyCreating = false }: Props) {
-  const [teamProjects, setTeamProjects] = useState<NonNullable<Extract<ToolOutput<'p1_system'>, {action:'get_team_projects'|'get_project_preferences'|'select_project'}>['team_projects']>>([]);
+  const [teamProjects, setTeamProjects] = useState<SharedProject[]>([]);
   const [teamError, setTeamError] = useState('');
   useEffect(() => {
     const controller = new AbortController(); setTeamProjects([]); setTeamError('');
@@ -90,7 +90,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     if (!supported || saving || !path) return;
     setSaving(true); setError('');
     try {
-      const resolved = await browseProject(employeeId, path);
+      const resolved = teamProjects.find(project => project.path === path && project.enabled) ?? await browseProject(employeeId, path);
       if (!alive.current) return;
       onSelect(resolved.path);
       if (!embedded) onClose();

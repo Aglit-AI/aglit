@@ -100,6 +100,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
   const runtime = await getLocalComputer(computerRef);
   runtime.setSsh(employeeTool?.ssh);
+  const releaseProjectShare = runtime.setProjectShare(employeeTool?.projectSync,computerRef?.accountNamespace);
   let sessions = sessionStores.get(key);
   if (!sessions) { sessions = (async () => {
     const persistence = await openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind));
@@ -580,7 +581,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; if (projectToolRunners.get(key) === runProjectTool) projectToolRunners.delete(key); closePendingProjects(); if (admissionChecks.get(key) === admissionReady) admissionChecks.delete(key); projectSyncListeners.clear(); unbindLocalToolRunner(); for (const controller of localActionControllers) controller.abort(); notifyLocalApproval(null); localApprovalListeners.clear(); voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; releaseProjectShare(); if (projectToolRunners.get(key) === runProjectTool) projectToolRunners.delete(key); closePendingProjects(); if (admissionChecks.get(key) === admissionReady) admissionChecks.delete(key); projectSyncListeners.clear(); unbindLocalToolRunner(); for (const controller of localActionControllers) controller.abort(); notifyLocalApproval(null); localApprovalListeners.clear(); voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   hostRevokers.set(key, () => bridge.invalidate());
   admissionChecks.set(key, admissionReady);

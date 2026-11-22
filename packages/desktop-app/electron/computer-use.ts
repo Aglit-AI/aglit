@@ -475,6 +475,13 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         });
         return status();
       }
+      case 'projects-mount-source': {
+        await account();
+        const { folderSync } = await import('../api/src/services/devices/folder-sync-service');
+        const { record } = await folderSync(storage).account.admission(input.project_id);
+        if (record.folder.role !== 'follow' || !record.folder.source) throw Error('Project already lives on this computer');
+        return { device_id: record.folder.source.device_id };
+      }
       case 'projects-list':
       case 'projects-register':
       case 'projects-rename':

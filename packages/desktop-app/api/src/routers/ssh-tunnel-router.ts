@@ -34,7 +34,7 @@ export function createSshTunnelRouter() {
       if (Object.keys(req.query).some(key => key !== 'deviceId') || !validators[action](remote.decryptedBody ?? req.body))
         return res.status(400).json({ error: 'Invalid or unknown SSH inputs' });
       const service = sshTunnels(container.resolve(FileStorageManager));
-      const result = await service.remote(action, remote.remoteUser.email, token, remote.decryptedBody ?? req.body);
+      const result = await service.remote(action, remote.remoteUser.email, token, remote.decryptedBody ?? req.body, remote.remoteSession.signingPublicKey);
       res.setHeader('Cache-Control', 'no-store'); return res.json(result);
     })().catch(() => { if (res.headersSent) res.destroy(); else res.status(403).json({ error: 'SSH access denied or tunnel closed' }); });
   });

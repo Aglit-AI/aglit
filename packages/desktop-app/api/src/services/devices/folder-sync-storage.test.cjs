@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { folderSyncRoot, migrateFolderSyncStorage } = require('./folder-sync-storage.cjs');
-const { ignored } = require('./folder-sync-core.cjs');
+const { ignored } = require('./project-share-registry.cjs');
 async function fixture(t) {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-sync-storage-')));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -55,8 +55,8 @@ test('machine-local Host profiles and worker secrets never enter folder sync', (
 
 test('a transient migration failure can recover in the same runtime', async t => {
   const { legacy, root } = await fixture(t);
-  const { FolderSyncCore } = require('./folder-sync-core.cjs');
-  const engine = new FolderSyncCore({ root, profile: 'migration-retry', authorize: async () => {}, request: async () => {} });
+  const { ProjectShareRegistry } = require('./project-share-registry.cjs');
+  const engine = new ProjectShareRegistry({ root, profile: 'migration-retry', authorize: async () => {}, request: async () => {} });
   engine.legacyRoot = legacy;
   const rename = fs.rename; let blocked = true;
   fs.rename = async (...args) => {

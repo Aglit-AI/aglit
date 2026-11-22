@@ -116,9 +116,6 @@ const externalModules = [
 ];
 
 function stageMainRuntimeResources(outputDir) {
-  // Automerge's Node entry loads this pinned vendor asset beside its bundled JS.
-  const automergeWasm = path.join(path.dirname(require.resolve('@automerge/automerge')), 'automerge_wasm_bg.wasm');
-  fs.copyFileSync(automergeWasm, path.join(outputDir, 'automerge_wasm_bg.wasm'));
 
   assertWindowsReleaseInputCoverage(packageDir, [
     path.resolve(packageDir, '../runtime-api/provider/codex-release.json'),

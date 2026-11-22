@@ -14,7 +14,7 @@ function projectSyncExcludes(config, platform = process.platform) {
     return value;
   };
   const platforms = sync.platforms ?? {};
-  if (!platforms || typeof platforms !== 'object' || Array.isArray(platforms) || Object.keys(platforms).some(key => !['darwin','win32','linux'].includes(key))) throw Error('Invalid .aglit-config platforms');
+  if (!platforms || typeof platforms !== 'object' || Array.isArray(platforms) || Object.keys(platforms).some(key => !['darwin','win32','linux','ios','android'].includes(key))) throw Error('Invalid .aglit-config platforms');
   for (const settings of Object.values(platforms)) {
     if (!settings || typeof settings !== 'object' || Array.isArray(settings) || Object.keys(settings).some(key => key !== 'exclude')) throw Error('Invalid .aglit-config platform settings');
     patterns(settings.exclude);

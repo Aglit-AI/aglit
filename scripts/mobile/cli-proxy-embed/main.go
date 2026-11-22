@@ -6,6 +6,7 @@ package main
 #include <stdlib.h>
 */
 import "C"
+import projectsmb "aglit.ai/mobile-project-smb"
 
 import (
 	"bytes"
@@ -58,6 +59,13 @@ var selector = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 var channels = map[string]string{"claude":"claude", "grok":"xai", "muse":"meta"}
 var loginRoutes = map[string]string{"claude":"anthropic-auth-url", "grok":"xai-auth-url", "muse":"meta-auth-url"}
+
+//export aglit_project_smb
+func aglit_project_smb(input *C.char) *C.char {
+    result, err := projectsmb.Perform(C.GoString(input))
+    if err != nil { return refused(err.Error()) }
+    return reply(result)
+}
 
 func reply(value any) *C.char { data, _ := json.Marshal(value); return C.CString(string(data)) }
 func refused(code string) *C.char { return reply(map[string]any{"ok":false,"error":code}) }

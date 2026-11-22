@@ -1,3 +1,4 @@
+import type { ProjectShareSession } from '../devices/project-smb-session';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -49,7 +50,8 @@ export async function readSshPublicKey(key: string) {
 }
 
 type Entry = {
-  id: string; binding: string; directory: string; socket: net.Socket; child: ChildProcess;
+  project?: ProjectShareSession;
+  id: string; binding: string; directory?: string; socket: net.Socket; child?: ChildProcess;
   closed: boolean; output: Buffer; touched: number;
   assertCurrent(): Promise<void>; checking: boolean; timer: NodeJS.Timeout;
   claimed?: boolean; capture?: (bytes: Buffer) => void;
@@ -65,13 +67,14 @@ export class SshTunnelStreams {
   private readonly closing = new Map<string, { binding: string; pending: Promise<void> }>();
   constructor(private readonly profile: string) {}
 
-  async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>, purpose?: 'smb3') {
+  async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>, purpose?: 'smb3', openProject?: () => Promise<ProjectShareSession>) {
     if (purpose !== undefined && purpose !== 'smb3') throw Error('Invalid private SSH purpose');
     if (!sshHostingSupported()) throw Error('Private SSH hosting is currently qualified on macOS only');
     if (this.entries.size + this.opening >= MAX_SESSIONS) throw Error('SSH tunnel capacity reached');
     if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(publicKey)) throw Error('Invalid SSH public key');
     this.opening++;
     let openedId: string | undefined;
+    let project: ProjectShareSession | undefined;
     let directory: string | undefined, server: net.Server | undefined, socket: net.Socket | undefined, child: ChildProcess | undefined;
     try {
       await assertCurrent();
@@ -84,7 +87,9 @@ export class SshTunnelStreams {
       const smb = purpose === 'smb3';
       // A file-sharing session can open the loopback SMB server only.
       // MaxSessions=0 also denies shell, command, and subsystem sessions.
-      const keyOptions = smb ? 'restrict,port-forwarding,permitopen="127.0.0.1:445"' : 'restrict,pty';
+      project = await openProject?.();
+      const smbTarget = '127.0.0.1:' + (project?.port ?? 445);
+      const keyOptions = smb ? `restrict,port-forwarding,permitopen="${smbTarget}"` : 'restrict,pty';
       await fs.writeFile(authorized, keyOptions + ' ' + publicKey + '\n', { mode: 0o600 });
       await fs.writeFile(config, [
         'HostKey ' + quote(key), 'AuthorizedKeysFile ' + quote(authorized), 'AllowUsers ' + username,
@@ -92,7 +97,7 @@ export class SshTunnelStreams {
         'KbdInteractiveAuthentication no', 'HostbasedAuthentication no', 'GSSAPIAuthentication no',
         'UsePAM no', 'PermitRootLogin no', 'StrictModes yes',
         ...(smb
-          ? ['AllowTcpForwarding local', 'PermitOpen 127.0.0.1:445', 'PermitListen none', 'MaxSessions 0']
+          ? ['AllowTcpForwarding local', 'PermitOpen ' + smbTarget, 'PermitListen none', 'MaxSessions 0']
           : ['DisableForwarding yes', 'MaxSessions 4', 'Subsystem sftp internal-sftp']),
         'PermitUserRC no', 'PermitUserEnvironment no', 'LoginGraceTime 20', 'MaxAuthTries 2',
         'LogLevel ERROR',
@@ -118,26 +123,64 @@ export class SshTunnelStreams {
       await Promise.all([accepted, new Promise<void>((resolve, reject) => { socket!.once('connect', resolve); socket!.once('error', reject); })]);
       const id = randomUUID();
       const entry: Entry = { id, binding, directory, socket, child: child!,
-        closed: false, output: Buffer.alloc(0), touched: Date.now(), assertCurrent, checking: false, timer: undefined! };
-      entry.capture = bytes => {
-        entry.output = Buffer.concat([entry.output, bytes]);
-        if (entry.output.length >= SSH_CHUNK_BYTES) socket!.pause();
-        if (entry.output.length > MAX_BUFFER_BYTES) void this.close(id, binding);
-      };
-      socket.on('data', entry.capture);
-      socket.on('error', () => { entry.closed = true; }); socket.on('close', () => { entry.closed = true; });
-      entry.timer = setInterval(() => {
-        if (Date.now() - entry.touched > IDLE_MS) { void this.close(id, binding); return; }
-        if (!entry.checking) { entry.checking = true; void assertCurrent().catch(() => this.close(id, binding)).finally(() => { entry.checking = false; }); }
-      }, 1000); entry.timer.unref();
+        project, closed: false, output: Buffer.alloc(0), touched: Date.now(),
+        assertCurrent: async () => { await assertCurrent(); await project?.assertCurrent(); }, checking: false, timer: undefined! };
+      this.observe(entry);
       this.entries.set(id, entry); openedId = id;
+      void project?.closed.finally(() => this.close(id, binding)).catch(() => undefined);
       console.info('[SshTunnel] opened', id);
       await assertCurrent();
-      return { tunnel_id: id, username, host_key: await readSshPublicKey(key) };
+      return { tunnel_id: id, username, host_key: await readSshPublicKey(key),
+        ...(project ? { project: { port: project.port, groupId: project.groupId, user: project.user, password: project.password } } : {}) };
     } catch (error) {
       if (openedId) await this.close(openedId, binding);
+      else await project?.close();
       server?.close(); socket?.destroy(); await stopSshProcess(child);
       if (directory) await fs.rm(directory, { recursive: true, force: true });
+      throw error;
+    } finally { this.opening--; }
+  }
+
+  private observe(entry: Entry) {
+    const {id, binding} = entry;
+    entry.capture = bytes => {
+      entry.output = Buffer.concat([entry.output, bytes]);
+      if (entry.output.length >= SSH_CHUNK_BYTES) entry.socket.pause();
+      if (entry.output.length > MAX_BUFFER_BYTES) void this.close(id, binding);
+    };
+    entry.socket.on('data', entry.capture);
+    entry.socket.on('error', () => { entry.closed = true; }); entry.socket.on('close', () => { entry.closed = true; });
+    entry.timer = setInterval(() => {
+      if (Date.now() - entry.touched > IDLE_MS) { void this.close(id, binding); return; }
+      if (!entry.checking) { entry.checking = true; void entry.assertCurrent().catch(() => this.close(id, binding)).finally(() => { entry.checking = false; }); }
+    }, 1000); entry.timer.unref();
+  }
+
+  // The caller can select only an admitted registered project. The host
+  // allocates both the share and its loopback port inside the owner session.
+  async openSmb(binding: string, assertCurrent: () => Promise<void>, acquire: () => Promise<ProjectShareSession>) {
+    if (this.entries.size + this.opening >= MAX_SESSIONS) throw Error('Project share capacity reached');
+    this.opening++;
+    let project: ProjectShareSession | undefined;
+    let socket: net.Socket | undefined;
+    const id = randomUUID();
+    try {
+      await assertCurrent();
+      project = await acquire();
+      socket = net.createConnection({ host: '127.0.0.1', port: project.port });
+      await new Promise<void>((resolve,reject) => { socket!.once('connect',resolve); socket!.once('error',reject); });
+      const share = project;
+      const entry: Entry = { id, binding, socket, project, closed:false, output:Buffer.alloc(0),
+        touched:Date.now(), checking:false, timer:undefined!,
+        assertCurrent:async () => { await assertCurrent(); await share.assertCurrent(); } };
+      this.observe(entry);
+      this.entries.set(id, entry);
+      void share.closed.finally(() => this.close(id,binding)).catch(() => undefined);
+      await entry.assertCurrent();
+      return { tunnel_id:id, project:{ groupId:share.groupId, user:share.user, password:share.password } };
+    } catch (error) {
+      if (this.entries.has(id)) await this.close(id,binding);
+      else { socket?.destroy(); await project?.close(); }
       throw error;
     } finally { this.opening--; }
   }
@@ -163,8 +206,8 @@ export class SshTunnelStreams {
     this.entries.delete(id);
     const pending = (async () => {
       clearInterval(entry.timer); entry.socket.destroy();
-      await stopSshProcess(entry.child);
-      await fs.rm(entry.directory, { recursive: true, force: true });
+      await Promise.all([stopSshProcess(entry.child), entry.project?.close()]);
+      if (entry.directory) await fs.rm(entry.directory, { recursive: true, force: true });
       console.info('[SshTunnel] closed', id);
     })().finally(() => { this.closing.delete(id); });
     this.closing.set(id, { binding, pending });

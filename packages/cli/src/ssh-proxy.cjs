@@ -2,13 +2,13 @@
 // OpenSSH ProxyCommand: stdout is exclusively SSH wire bytes.
 const path = require('node:path');
 const { control } = require('./control.cjs');
-const installation = require('./installation.cjs');
+
 const { once } = require('node:events');
 
 async function main() {
   const id = process.argv[2];
   if (process.argv.length !== 3 || !/^[a-f0-9-]{36}$/.test(id ?? '')) throw Error('Invalid SSH proxy');
-  const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
+  const configPath = path.join(process.env.AGLIT_PROJECT_MOUNT_PROFILE || require('./installation.cjs').profile, 'ipc/sdk-ipc.json');
   let pending = Buffer.alloc(0), eof = false, sequence = 0;
   const input = process.stdin;
   input.on('data', bytes => { pending = Buffer.concat([pending,bytes]); if (pending.length >= 65536) input.pause(); });
