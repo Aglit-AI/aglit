@@ -380,7 +380,9 @@ function createExternalNodeService(deps,options){
       commandsAwaitingReceipt.delete(row.attemptDirectory);
       // Preserve the original queued request when a resource shortage or an unsent
       // controller call prevents preparation before the runner acquires custody.
-      if((error.capacityReason==='low-space'||error.pipelineControllerRequestNotSent===true)&&row.executionStarted!==true&&!row.attemptDirectory&&!row.task&&!row.hostExecution&&!row.parentCustodyReference&&!row.custodyReleasePending&&!held.has(row.id)&&!handle&&!error.nativeClosureUnconfirmed){
+      // A temporary inventory outage is retryable only before target custody begins.
+      const inventoryUnavailable=error.message==='Waiting for the enrolled Pipeline owner inventory';
+      if((error.capacityReason==='low-space'||error.pipelineControllerRequestNotSent===true||inventoryUnavailable)&&row.executionStarted!==true&&!row.attemptDirectory&&!row.task&&!row.hostExecution&&!row.parentCustodyReference&&!row.custodyReleasePending&&!held.has(row.id)&&!handle&&!error.nativeClosureUnconfirmed){
         row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason=String(error.message||error).slice(0,1000);row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
       }
       if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
