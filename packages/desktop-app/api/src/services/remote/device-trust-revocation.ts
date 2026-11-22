@@ -7,6 +7,7 @@ import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { currentEnrollmentTeam } from './team-enrollment-trust';
 import { approvedEnrollmentTeam } from './team-enrollment-state';
 import { currentModelOwner } from '../provider/user-model-connections';
+import { teamEnrollmentBroadcastPath } from './team-enrollment-route';
 
 export type ClientKeyRevocation = {
   type: 'client_revocation'; account: string; signingPublicKey: string; revokedAt: number;
@@ -68,7 +69,7 @@ async function deliver(storage: FileStorageManager, deviceId: string, pending: P
     if (!team?.computers.some(current => current.deviceId === peer.deviceId && current.publicKey === peer.publicKey)) return;
     try {
       const reply = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
-        path: `/remote-access/api/teams/${encodeURIComponent(team.teamId)}/enrollment-broadcast`, method: 'POST',
+        path: teamEnrollmentBroadcastPath(team.teamId), method: 'POST',
         deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(),
         targetDeviceId: peer.deviceId, targetPublicKey: peer.publicKey,
         body: item.revocation, timeoutMs: 1500 });

@@ -7,6 +7,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentEnrollmentTeam } from './team-enrollment-trust';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { RemoteAccessService } from './remote-access-service';
+import { teamEnrollmentBroadcastPath } from './team-enrollment-route';
 
 const database = 'security/team-security';
 type Certificate = RemoteClientEnrollment & { security: { requireTwoFactor: boolean; revision: number }; teamRequestId: string };
@@ -108,7 +109,7 @@ async function send(storage: FileStorageManager, deviceId: string, certificate: 
   const peer = certificate.computers.find(peer => peer.deviceId === peerId);
   if (!peer) throw Error('Security peer unavailable');
   return signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
-    path: `/remote-access/api/teams/${encodeURIComponent(certificate.teamId)}/enrollment-broadcast`, method: 'POST',
+    path: teamEnrollmentBroadcastPath(certificate.teamId), method: 'POST',
     deviceId, privateKey: identity.key.export({type:'pkcs8',format:'pem'}).toString(), targetDeviceId: peerId,
     targetPublicKey: createPublicKey({key:Buffer.from(peer.publicKey,'base64'),type:'spki',format:'der'}).export({type:'spki',format:'pem'}).toString(),
     body: { type: 'team_security', phase, certificate, ...(acknowledgements ? { acknowledgements } : {}) }, timeoutMs: 10000 });
