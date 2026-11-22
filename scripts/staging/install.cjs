@@ -189,7 +189,7 @@ function writePool(enabled) {
 
 // One-time migration: the gateway leaves the per-slot installation it was started from,
 // so later releases can replace either slot while the gateway keeps running.
-function stageIngressInstall(installRoot) {
+function stageIngressInstall(installRoot, revision) {
  const target=path.join(state,'ingress-install'),staged=target+'.next',retired=target+'.previous';
  for (const entry of [staged,retired]) if (fs.existsSync(entry)) {
   if (fs.realpathSync(entry)!==entry) throw Error('Original Staging ingress installation required');
@@ -199,6 +199,7 @@ function stageIngressInstall(installRoot) {
  const hadTarget=fs.existsSync(target);
  if (hadTarget) fs.renameSync(target,retired);
  fs.renameSync(staged,target);
+ writePrivateAtomic(path.join(target,'ingress-revision'),revision);
  return {
   directory:target,
   cli:path.join(target,'node_modules/@aglit-ai/server/dist/cli.cjs'),
@@ -395,12 +396,15 @@ async function activateBlueGreen({domain,host,artifact,artifactSha256,serverRunt
  const label=slotLabel(slot),otherLabel=slotLabel(other),plist=agentPlist(label);
  const legacyLoaded=agentIsLoaded(domain,legacyLabel);
  if(pooled&&legacyLoaded)throw Error('Legacy Staging API still runs beside the slot pool');
- if(!pooled&&agentIsLoaded(domain,otherLabel))throw Error('Staging slot service runs without its ingress pool');
+ // Without the pool the gateway forwards to 58987, held by the legacy service or by the
+ // other slot; either way the migration below admits the candidate and retires it.
  const previousPool=pooled?readPool():null;
  if(pooled&&!previousPool)throw Error('Staging ingress pool file is missing');
  const serving=pooled&&previousPool[other]===true;
  const ingressCli=(...flags)=>execFileSync(process.execPath,[cli,'ingress','--config',gatewayFile,...flags],
   {cwd:installRoot,env:environment,encoding:'utf8',stdio:['ignore','pipe','inherit'],timeout:45000}).trim().split('\n').pop();
+ const ingressRevision=ingressCli('--revision');
+ if(!/^[0-9]{1,6}$/.test(ingressRevision))throw Error('Candidate Staging ingress revision unavailable');
  let started=false,switched=false,poolChanged=false,drainToken=null,ingress=null,ingressInstall=null,previousGateway=null;
  try{
   atomicAgentPlist(plist,apiPlist(label,next,['--blue-green']));
@@ -417,7 +421,7 @@ async function activateBlueGreen({domain,host,artifact,artifactSha256,serverRunt
    }
   }else{
    writePool({[slot]:true,[other]:false});poolChanged=true;
-   ingressInstall=stageIngressInstall(installRoot);
+   ingressInstall=stageIngressInstall(installRoot,ingressRevision);
    previousGateway=fs.readFileSync(gatewayFile);
    writePrivateAtomic(gatewayFile,JSON.stringify({...gateway,upstreamsFile}));
    ingress=ingressRelease({domain,cli:ingressInstall.cli,configFile:gatewayFile,lock,install:ingressInstall.directory,environment});
@@ -467,6 +471,24 @@ async function activateBlueGreen({domain,host,artifact,artifactSha256,serverRunt
   }catch(error){console.warn('Could not retire Staging service '+retired+': '+error.message);}
  }
  ingressInstall?.commit();
+ if(pooled){
+  // The gateway restarts only when its own behavior changed, never for a routine release.
+  let running=null;
+  try{running=fs.readFileSync(path.join(state,'ingress-install','ingress-revision'),'utf8').trim();}catch{}
+  if(running!==ingressRevision){
+   const update=stageIngressInstall(installRoot,ingressRevision);
+   const release=ingressRelease({domain,cli:update.cli,configFile:gatewayFile,lock,install:update.directory,environment});
+   try{
+    await release.activate();
+    await waitForIngress(gateway.tlsPort,artifact.sourceSha,artifactSha256,serverRuntime);
+    update.commit();
+   }catch(error){
+    try{update.rollback();await release.rollback();}
+    catch{console.warn('Could not restore the previous Staging gateway');}
+    console.warn('Staging gateway update to revision '+ingressRevision+' failed; previous gateway kept: '+error.message);
+   }
+  }
+ }
  try{
   run(['kill','SIGUSR2',domain+'/'+label]);
   if(!await waitForLocalPort(artifact.sourceSha,artifactSha256))console.warn('Staging local port '+ALIAS_PORT+' did not move to slot '+slot);

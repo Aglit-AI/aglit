@@ -86,12 +86,16 @@ function loadPool(file, ingressPort) {
   });
 }
 
+// A slot is removed from admission only after repeated failed probes, so one slow
+// health answer never empties a pool whose only slot is still serving.
+const PROBE_TIMEOUT_MS = 5000, PROBE_FRESH_MS = 15000, FAILED_PROBES = 3;
+
 function readJson(origin, pathname) {
   return new Promise((resolve, reject) => {
     const transport = origin.protocol === 'https:' ? https : http;
     const request = transport.get(new URL(pathname, origin), {
       agent: false, servername: origin.hostname, rejectUnauthorized: true,
-      headers: {host: 'staging.aglit.ai'}, signal: AbortSignal.timeout(1500),
+      headers: {host: 'staging.aglit.ai'}, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     }, response => {
       let body = '';
       response.setEncoding('utf8');
@@ -128,20 +132,24 @@ function createPool(file, stagingPort, ingressPort) {
       const next = configured.map(config => {
         const previous = clients.find(client => client.id === config.id && client.origin.href === config.origin.href);
         return previous ? Object.assign(previous, {enabled: config.enabled}) :
-          {...config, healthy: false, checkedAt: 0, finite: new Set(), streams: new Set()};
+          {...config, healthy: false, checkedAt: 0, failures: 0, finite: new Set(), streams: new Set()};
       });
       for (const client of clients) {
         if (!next.includes(client)) { client.enabled = false; draining.add(client); }
       }
       clients = next;
       await Promise.all(clients.map(async client => {
-        if (!client.enabled) { client.healthy = false; return; }
+        if (!client.enabled) { client.healthy = false; client.failures = 0; return; }
+        let passed = false;
         try {
           const [revision] = await Promise.all([
             readJson(client.origin, '/__aglit_staging_revision'), readJson(client.origin, '/health'),
           ]);
-          client.healthy = qualified(revision);
-        } catch { client.healthy = false; }
+          passed = qualified(revision);
+        } catch {}
+        client.failures = passed ? 0 : client.failures + 1;
+        if (passed) client.healthy = true;
+        else if (client.failures >= FAILED_PROBES || !client.checkedAt) client.healthy = false;
         client.checkedAt = Date.now();
       }));
     } catch {
@@ -162,7 +170,7 @@ function createPool(file, stagingPort, ingressPort) {
     }
     if (drain && !drain.invalid) {
       const client = clients.find(value => value.id === drain.client);
-      const alternate = clients.some(value => value.id !== drain.client && value.enabled && value.healthy && Date.now() - value.checkedAt < 6000);
+      const alternate = clients.some(value => value.id !== drain.client && value.enabled && value.healthy && Date.now() - value.checkedAt < PROBE_FRESH_MS);
       if (client && alternate && !client.finite.size) {
         for (const close of client.streams) close();
         if (!client.streams.size) {
@@ -183,10 +191,13 @@ function createPool(file, stagingPort, ingressPort) {
   return {
     pick() {
       const eligible = clients.filter(client => !drain?.invalid && client.id !== drain?.client &&
-        client.enabled && client.healthy && Date.now() - client.checkedAt < 6000);
+        client.enabled && client.healthy && Date.now() - client.checkedAt < PROBE_FRESH_MS);
       return eligible.length ? eligible[cursor++ % eligible.length] : null;
     },
-    failed(client) { client.healthy = false; },
+    // One failed request fails over only when another healthy slot can take traffic.
+    failed(client) {
+      if (clients.some(value => value !== client && value.enabled && value.healthy)) client.healthy = false;
+    },
     track(client, close, streaming) {
       const group = streaming ? client.streams : client.finite;
       group.add(close);
