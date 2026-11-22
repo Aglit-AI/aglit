@@ -4,6 +4,7 @@ import { applyTeamSecurityCertificate, readTeamSecurity, type TeamSecuritySnapsh
 import type { TeamEnrollmentProgress } from '@aglit-ai/runtime-api/provider/teams';
 import { OneTimeCodeField } from '../shared/OneTimeCodeField';
 import { RemoteSecurityCodeDialog } from './RemoteSecurityCodeDialog';
+import { useDeviceChanges } from '../../hooks/useDeviceChanges';
 
 /** Same any-device PAKE as enrollment. The code never enters a tool or relay payload. */
 export function TeamSecurityChange({ snapshot, required, teamLabel, onClose, onComplete }: {
@@ -24,9 +25,9 @@ export function TeamSecurityChange({ snapshot, required, teamLabel, onClose, onC
     const next=await readTeamSecurity(snapshot.teamId,[issuer]);if(!active.current)return;setStatus(next);
     if(next.requireTwoFactor===required&&next.revision>=proposal.security.revision)onComplete(next);
   };
-  useEffect(()=>{if(!submitted||!issuer)return;let active=true,reading=false;
-    const timer=setInterval(()=>{if(reading||!active)return;reading=true;void check().catch(()=>{}).finally(()=>{reading=false;});},5000);
-    return()=>{active=false;clearInterval(timer);};},[submitted,issuer]);
+  // The issuer announces each saved phase; re-read then instead of every 5 seconds.
+  const checkRef=useRef(check);checkRef.current=check;
+  useDeviceChanges('team-security',()=>{void checkRef.current().catch(()=>{});},{enabled:submitted&&Boolean(issuer),deviceId:issuer});
   const submit=async()=>{
     if(busy||submitted||code.length!==6)return;setBusy(true);setError('');
     try{

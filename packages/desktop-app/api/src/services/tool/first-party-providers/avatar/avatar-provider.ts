@@ -6,6 +6,7 @@ import { type ProviderTool, type ToolExecutionContext, deriveProviderMetadata } 
 import { PathManager } from '../../../../utils/path-manager';
 import { runAvatarAction } from '@aglit-ai/runtime-api/node/avatar/avatar-state';
 import { resolveAvatarChatSessionId } from './avatar-session-scope';
+import { publishDeviceChange } from '../../../core/device-change-bus';
 
 @singleton()
 export class AvatarProvider implements FirstPartyToolProvider {
@@ -27,6 +28,8 @@ export class AvatarProvider implements FirstPartyToolProvider {
       const defaults = defaultStorybookForEmployee(employee?.name, employee?.providerSettings?.voiceGender);
       const sessionId = await resolveAvatarChatSessionId(this.storage, context.employeeId, context.sessionId);
       const result = await runAvatarAction(args, { employeeId: context.employeeId, sessionId, userData: PathManager.getUserDataPath(), signal: context.abortSignal, defaults });
+      // Viewers re-read on this notice instead of polling, so a short expression is seen at once.
+      if (args.action !== 'get') publishDeviceChange('storybook');
       return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Avatar action failed.';

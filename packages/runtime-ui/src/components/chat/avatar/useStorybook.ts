@@ -2,6 +2,7 @@ import { normalizeStorybookDefaults } from './normalizeStorybookDefaults';
 import type { P1AvatarInput } from '@aglit-ai/types';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { executeTool } from '../../../hooks/useToolsAPI';
+import { useDeviceChanges } from '../../../hooks/useDeviceChanges';
 import { DEFAULT_STORYBOOK, type StorybookSettings } from './avatarPresentation';
 export type StorybookArguments = Record<string, unknown> & { action: P1AvatarInput['action'] };
 export type StorybookScope = { employeeId: string; sessionId: string; deviceId?: string | null };
@@ -43,16 +44,23 @@ export function useStorybook(scope: StorybookScope | null, enabled: boolean, def
     finally { if (mutation && owned === generation.current) { mutating.current = false; setBusy(false); } }
   }, [scope?.employeeId, scope?.sessionId, scope?.deviceId]);
   useEffect(() => { generation.current++; revision.current++; stateScope.current = scopeKey; mutating.current = false; latest.current = defaultSettings.current; setSettings(defaultSettings.current); setError(null); setBusy(false); return () => { generation.current++; }; }, [scope?.employeeId, scope?.sessionId, scope?.deviceId]);
+  const readStorybook = useRef<() => void>(() => undefined);
   useEffect(() => {
-    if (!enabled || !scope) return;
-    let disposed = false, reading = false;
-    const read = async () => { if (reading || disposed || document.visibilityState === 'hidden') return; reading = true; try { await run({ action: 'get' }); } catch {} finally { reading = false; } };
+    if (!enabled || !scope) { readStorybook.current = () => undefined; return; }
+    let disposed = false, reading = false, again = false;
+    const read = async () => {
+      if (disposed || document.visibilityState === 'hidden') return;
+      if (reading) { again = true; return; }
+      reading = true;
+      try { await run({ action: 'get' }); } catch {} finally { reading = false; }
+      if (again && !disposed) { again = false; void read(); }
+    };
+    readStorybook.current = () => void read();
     void read();
-    // Observe short agent-played expressions before their 1200ms action window expires.
-    // Callers enable polling only while the avatar is visible; reads never overlap.
-    const timer = setInterval(() => void read(), 500);
-    return () => { disposed = true; clearInterval(timer); };
+    return () => { disposed = true; readStorybook.current = () => undefined; };
   }, [run, enabled]);
+  // The device announces every avatar change (including played expressions) at once.
+  useDeviceChanges('storybook', () => readStorybook.current(), { enabled: Boolean(enabled && scope), deviceId: scope?.deviceId ?? null });
   const current = stateScope.current === scopeKey;
   return { settings: current ? settings : defaults, run, busy: current && busy, error: current ? error : null };
 }
