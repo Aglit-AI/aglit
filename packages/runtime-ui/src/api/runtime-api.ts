@@ -1,3 +1,4 @@
+import { deviceFetch } from './device-channel';
 import { logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
 import { nativeWorkspaceRequestScope } from '../stores/nativeWorkspaceStore';
 import { nativeWorkspaceResponse } from './native-workspace-transport';
@@ -101,7 +102,6 @@ import {
 } from '@aglit-ai/types';
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
-import { remoteRequestPriority } from './remote-request-scheduling';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
@@ -1367,6 +1367,9 @@ const appendDeviceIdIfProvided = (path: string, deviceId: string | null | undefi
 };
 
 const PUBLIC_AUTH_CACHE_TTL_MS = 10_000;
+// An established remote session is proven again by every request it signs; callers that
+// only need to know it is live share one check instead of each paying a device round trip.
+const ESTABLISHED_AUTH_CACHE_TTL_MS = 30_000;
 
 const publicAuthCheckCache = new Map<string, { expiresAt: number; response: AuthCheckResponse }>();
 const publicAuthCheckInflight = new Map<string, Promise<AuthCheckResponse>>();
@@ -1477,11 +1480,13 @@ const isRuntimeRemoteSessionSetupRequiredReason = (reason: string | null): boole
 let remoteSessionRepairInflight: Promise<boolean> | null = null;
 let remoteSessionRepairInflightBindingKey: string | null = null;
 let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
-let remoteSessionRepairFailure: {
-  bindingKey: string;
+// One cooldown per device binding. A single shared slot let each device's failure
+// overwrite the others' cooldowns, so a Console with several unreachable devices
+// re-requested /auth for them continuously.
+const remoteSessionRepairFailures = new Map<string, {
   reason?: string | null;
   retryAfter: number;
-} | null = null;
+}>();
 
 const getRepairBindingKey = () =>
   JSON.stringify([
@@ -1511,15 +1516,16 @@ function pairingRequiredRepairError(): Error | null {
 if (typeof window !== 'undefined') {
   const onRemoteCredentialsChanged = (event: Event) => {
     const changedKey = event instanceof CustomEvent ? event.detail?.key : null;
+    // New credentials end the cooldown for the binding they belong to only.
     if (changedKey === REMOTE_SESSION_TOKEN_STORAGE_KEY) {
       clearDerivedKeyCache();
-      remoteSessionRepairFailure = null;
+      remoteSessionRepairFailures.delete(getRepairBindingKey());
     }
     if (
       changedKey === REMOTE_SESSION_CLIENT_ID_STORAGE_KEY ||
       changedKey === REMOTE_SESSION_BINDING_STORAGE_KEY
     ) {
-      remoteSessionRepairFailure = null;
+      remoteSessionRepairFailures.delete(getRepairBindingKey());
     }
   };
   window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, onRemoteCredentialsChanged);
@@ -1660,15 +1666,11 @@ const repairRemoteSessionAuth = async (
   const clientInstanceId = getRemoteSessionClientId();
   const repairBindingKey = getRepairBindingKey();
   const credentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
-  if (
-    remoteSessionRepairFailure?.bindingKey === repairBindingKey &&
-    remoteSessionRepairFailure.retryAfter > Date.now()
-  ) {
+  const repairFailure = remoteSessionRepairFailures.get(repairBindingKey);
+  if (repairFailure && repairFailure.retryAfter > Date.now()) {
     return false;
   }
-  if (remoteSessionRepairFailure && remoteSessionRepairFailure.retryAfter <= Date.now()) {
-    remoteSessionRepairFailure = null;
-  }
+  if (repairFailure) remoteSessionRepairFailures.delete(repairBindingKey);
 
   if (remoteSessionRepairInflight && remoteSessionRepairInflightBindingKey === repairBindingKey) {
     return remoteSessionRepairInflight;
@@ -1793,7 +1795,7 @@ const repairRemoteSessionAuth = async (
           sessionToken: committedSessionToken,
         });
       }
-      remoteSessionRepairFailure = null;
+      remoteSessionRepairFailures.delete(repairBindingKey);
       clearDerivedKeyCache();
       // Pre-warm the derived AES key under the (possibly new) storage key so the
       // immediate retry picks up the freshly stored client+server key material
@@ -1812,8 +1814,7 @@ const repairRemoteSessionAuth = async (
         afterCommit: await collectRemoteCryptoLogContext(),
       });
     } else {
-      remoteSessionRepairFailure = {
-        bindingKey: repairBindingKey,
+      remoteSessionRepairFailures.set(repairBindingKey, {
         reason: authFailureReason,
         retryAfter:
           Date.now() +
@@ -1822,7 +1823,7 @@ const repairRemoteSessionAuth = async (
             : authFailureReason === 'enrollment_pairing_required'
               ? REMOTE_SESSION_PAIRING_REPAIR_COOLDOWN_MS
               : REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS),
-      };
+      });
       if (authFailureReason === 'challenge_required' && deviceId) {
         window.dispatchEvent(new CustomEvent('remoteSessionChallengeRequired', { detail: { deviceId } }));
       } else if (authFailureReason === 'public_session_expired' || authFailureReason === 'csrf_invalid' ||
@@ -1833,10 +1834,9 @@ const repairRemoteSessionAuth = async (
     return repaired;
   })
     .catch(error => {
-      remoteSessionRepairFailure = {
-        bindingKey: repairBindingKey,
+      remoteSessionRepairFailures.set(repairBindingKey, {
         retryAfter: Date.now() + REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS,
-      };
+      });
       throw error;
     })
     .finally(() => {
@@ -2434,9 +2434,8 @@ const makeRequest = async <T>(
   let response: Response;
   assertRequestScope();
   try {
-    response = await fetch(url, {
+    response = await deviceFetch(url, {
       method,
-      ...remoteRequestPriority(path),
       headers,
       body: payload !== undefined ? JSON.stringify(payload) : undefined,
       credentials: browserAccountServerRequestCredentials(),
@@ -3140,9 +3139,8 @@ const makeRawRequest = async (
   const responseKeySnapshot = isRemoteSessionContext && !isPublicAuthPath(path)
     ? remoteSessionAesKeyForEncryptedPayload ?? await tryGetDerivedAesKeyBase64() : null;
   assertRequestScope();
-  const response = await fetch(buildUrlForContext(context, path, options), {
+  const response = await deviceFetch(buildUrlForContext(context, path, options), {
     method,
-    ...remoteRequestPriority(path),
     headers,
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
     credentials: browserAccountServerRequestCredentials(),
@@ -4191,9 +4189,17 @@ export class RuntimeAPI {
         ? appendQueryParamIfMissing(pathWithSession, 'lightweight', '1')
         : pathWithSession;
       const scopedAuthPath = authPath;
-      const authCacheKey = shouldUseLightweightSharedAuth && !options?.signal
-        ? getPublicAuthCacheKey(scopedAuthPath)
+      const establishedToken = effectiveContext === 'remote' && !shouldUseLightweightSharedAuth
+        ? getRemoteSessionToken()
         : null;
+      const authCacheKey = options?.signal
+        ? null
+        : shouldUseLightweightSharedAuth
+          ? getPublicAuthCacheKey(scopedAuthPath)
+          : establishedToken
+            ? ['established', getPublicAuthCacheKey(scopedAuthPath), establishedToken,
+                getRemoteUserEmail()?.trim().toLowerCase() ?? ''].join('\n')
+            : null;
       if (authCacheKey) {
         const cached = publicAuthCheckCache.get(authCacheKey);
         if (cached && cached.expiresAt > Date.now()) {
@@ -4222,9 +4228,9 @@ export class RuntimeAPI {
 
       const response = await requestPromise;
       throwIfRequestAborted(options?.signal);
-      if (authCacheKey && response.authenticated !== false) {
+      if (authCacheKey && (establishedToken ? response.authenticated === true : response.authenticated !== false)) {
         publicAuthCheckCache.set(authCacheKey, {
-          expiresAt: Date.now() + PUBLIC_AUTH_CACHE_TTL_MS,
+          expiresAt: Date.now() + (establishedToken ? ESTABLISHED_AUTH_CACHE_TTL_MS : PUBLIC_AUTH_CACHE_TTL_MS),
           response,
         });
       }
@@ -5376,8 +5382,8 @@ export const runtimeAPI = {
     if (remoteSessionRepairInflightBindingKey === bindingKey) {
       await remoteSessionRepairInflight?.catch(() => false);
     }
-    const failure = remoteSessionRepairFailure;
-    return failure?.bindingKey === bindingKey &&
+    const failure = remoteSessionRepairFailures.get(bindingKey);
+    return failure !== undefined &&
       getRepairBindingKey() === bindingKey &&
       failure.retryAfter > Date.now() ? failure.reason ?? null : null;
   },

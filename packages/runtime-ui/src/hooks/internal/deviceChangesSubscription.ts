@@ -1,3 +1,4 @@
+import { deviceFetch } from '../../api/device-channel';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 import { isMobileAppBackgrounded, subscribeMobileAppBackground } from '../../utils/mobileAppLifecycle';
@@ -47,7 +48,7 @@ const transport: DeviceChangesTransport = {
     const signedUrl = runtimeAPI.securityUrlNeedsSigning(url)
       ? await runtimeAPI.signSecurityUrl(url)
       : url;
-    return fetch(signedUrl, {
+    return deviceFetch(signedUrl, {
       signal,
       credentials: 'include',
       headers: {

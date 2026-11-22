@@ -1,3 +1,4 @@
+import { deviceFetch } from '../../api/device-channel';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 /* eslint-disable max-lines */
@@ -940,7 +941,7 @@ class SSESubscriptionManager {
                   path: '/chats/active',
                 });
                 headers['Accept'] = 'text/event-stream';
-                return fetch(signedUrl, {
+                return deviceFetch(signedUrl, {
                   signal: controller.signal,
                   credentials: 'include',
                   headers,
