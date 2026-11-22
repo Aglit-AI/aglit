@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { RemoteTwoFactorChallenge } from '@aglit-ai/types';
 import { useTypedTranslation } from '../../i18n';
 import { RemoteSecurityCodeDialog } from './RemoteSecurityCodeDialog';
-import { RemoteSecurityCodeContent } from './RemoteSecurityCodeContent';
+import { getRemoteSecurityDeviceLabel, RemoteSecurityCodeContent } from './RemoteSecurityCodeContent';
 
 type SecurityChallenge = RemoteTwoFactorChallenge & { teamLabel?: string };
 type SecurityBridge = { request(action:'get'|'approve'|'copy'|'hide'|'cancel', challengeId?:string):Promise<SecurityChallenge|null|void>; onChanged?(listener:()=>void):()=>void };
@@ -12,7 +12,9 @@ export default function RemoteSecurityWindow() {
   const runtimeName = new URLSearchParams(window.location.search).get('runtimeName') || undefined;
   const bridge=remoteSecurityBridge() as SecurityBridge | undefined;
   const [challenge,setChallenge]=useState<SecurityChallenge|null>(null);
-  useEffect(()=>{document.title=challenge ? `${t('dialogs.remoteDevice.title')} — ${challenge.deviceLabel} · ${new Date(challenge.createdAt).toLocaleTimeString()}` : t('dialogs.remoteDevice.title');},[t,challenge?.deviceLabel,challenge?.createdAt]);
+  const device = challenge && getRemoteSecurityDeviceLabel(challenge, t('dialogs.remoteDevice.unnamedDevice'));
+  const createdAt = challenge?.createdAt;
+  useEffect(()=>{document.title=device && createdAt ? `${t('dialogs.remoteDevice.title')} — ${device} · ${new Date(createdAt).toLocaleTimeString()}` : t('dialogs.remoteDevice.title');},[t,device,createdAt]);
   useEffect(()=>{let active=true;const refresh=()=>void bridge?.request('get').then(value=>{if(active)setChallenge(value as SecurityChallenge|null);}).catch(()=>{if(active)setChallenge(null);});refresh();const release=bridge?.onChanged?.(refresh);return()=>{active=false;release?.();};},[bridge]);
   const action=(value:'copy'|'cancel')=>()=>{void bridge?.request(value, challenge?.challengeId);};
   return <RemoteSecurityCodeDialog isOpen={Boolean(challenge)} onClose={action('cancel')} standalone description={challenge?.teamLabel ? `Team: ${challenge.teamLabel}` : runtimeName}>
