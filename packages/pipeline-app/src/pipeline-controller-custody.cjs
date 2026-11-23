@@ -1,7 +1,7 @@
 'use strict';
 // Retention metadata only: never an admission, provider, or execution grant.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
-const {execFile}=require('node:child_process');
+const windowsProcess=require('./windows-process-native.cjs');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 const windowsCustody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
@@ -94,15 +94,9 @@ async function controllerParentRetainsGeneration(pid){
  let identity;
  try{
   if(process.platform==='win32'){
-   // Use the same CIM birth format as the writer without blocking the runtime supervisor.
-   const command='$p=Get-CimInstance Win32_Process -Filter "ProcessId = '+pid+'";if($p){$p.CreationDate.ToUniversalTime().ToString("o")}';
-   const stdout=await new Promise((resolve,reject)=>{
-    execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],
-     {encoding:'utf8',timeout:3000,maxBuffer:1024,windowsHide:true},(error,output)=>error?reject(error):resolve(output));
-   });
-   const birth=stdout.trim();
-   if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z$/.test(birth))return true;
-   identity={pid,birth};
+   // Same native helper and birth format as the writer, without blocking the supervisor.
+   const row=await windowsProcess.processInfoAsync(pid);
+   identity={pid,birth:row.alive?row.birth:null};
   } else identity=nativeProcessIdentity(pid);
  }catch{return true;}
  // An absent parent can still retain detached work in its historical record.

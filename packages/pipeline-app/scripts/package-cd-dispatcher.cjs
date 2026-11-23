@@ -4,6 +4,7 @@ const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
+const windowsProcess = require('../src/windows-process-native.cjs');
 
 const aliases = Object.freeze({ 'pipeline-app': 'public-api' });
 const owners = new Set(['public-api', 'web-app', 'model-proxy-service', 'mobile-app', 'desktop-app', 'host-app']);
@@ -69,16 +70,15 @@ function nativeProcessIdentity(pid = process.pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) throw Error('Native process identity required');
   if (pid === process.pid && ownIdentity) return { ...ownIdentity };
   let birth = null;
-  try {
+  if (process.platform === 'win32') {
+    // The native helper reads the kernel start time directly. Null means the
+    // process has exited; a helper failure throws instead of recording null.
+    const row = windowsProcess.processInfo(pid);
+    birth = row.alive ? row.birth : null;
+  } else try {
     if (process.platform === 'darwin' || process.platform === 'linux') {
       const value = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8', timeout: 3000, maxBuffer: 1024, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       if (/^[A-Za-z]{3} [A-Za-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/.test(value)) birth = value;
-    } else if (process.platform === 'win32') {
-      // CIM records microsecond precision; retain its exact witness format without
-      // the cold WMI query, which can exhaust this bounded process lookup.
-      const command = '$d=[Diagnostics.Process]::GetProcessById(' + pid + ').StartTime.ToUniversalTime();$d.AddTicks(-($d.Ticks % 10)).ToString("o",[Globalization.CultureInfo]::InvariantCulture)';
-      const value = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 3000, maxBuffer: 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z$/.test(value)) birth = value;
     }
   } catch { /* An unavailable birth is explicit; it is never fabricated. */ }
   if (pid === process.pid && birth !== null) ownIdentity = { pid, birth };

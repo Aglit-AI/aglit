@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs'),schema=require('./package-publication-owner.schema.json');
+const windowsProcess=require('../../packages/pipeline-app/src/windows-process-native.cjs');
 const ROOT=path.resolve(__dirname,'../..'),HEX=/^[a-f0-9]{64}$/,LIVE=new Set(['active','held','closed']);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),json=value=>Buffer.from(JSON.stringify(value)+'\n');
 const need=(value,code='package-publication-owner-denied')=>{if(!value)throw Error(code);};
@@ -32,9 +33,8 @@ function processIdentity(pid){
   const match=/^(\d+)\s+([A-Za-z]{3} [A-Za-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4})$/.exec(output);need(match);return{pid,parent:Number(match[1]),birth:match[2]};
  }
  need(process.platform==='win32');
- const script='$ErrorActionPreference="Stop";$p=Get-CimInstance Win32_Process -Filter "ProcessId='+pid+'";if(!$p){exit 1};[Console]::Write(($p|ForEach-Object {@{pid=[int]$_.ProcessId;parent=[int]$_.ParentProcessId;birth=$_.CreationDate.ToUniversalTime().ToString("o")}}|ConvertTo-Json -Compress))';
- const value=JSON.parse(execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{env:nativeWindowsEnvironment(),encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:4096,stdio:['ignore','pipe','ignore']}));
- closed(value,['pid','parent','birth']);need(value.pid===pid&&Number.isSafeInteger(value.parent)&&typeof value.birth==='string'&&value.birth.length<=96);return value;
+ const native=windowsProcess.processInfo(pid);need(native.alive);
+ const value={pid:native.pid,parent:native.parent,birth:native.birth};need(value.pid===pid&&Number.isSafeInteger(value.parent)&&typeof value.birth==='string'&&value.birth.length<=96);return value;
 }
 function assertOwnerAncestor(owner){
  const current=assertPublicationAncestor(owner.pid);need(current.birth===owner.birth);
@@ -42,9 +42,9 @@ function assertOwnerAncestor(owner){
 function assertPublicationAncestor(pid){
  need(Number.isSafeInteger(pid)&&pid>1);
  if(process.platform==='win32'){
-  // One bounded native query keeps the async parent's heartbeat responsive.
-  const script='$ErrorActionPreference="Stop";$at='+process.pid+';$rows=@();for($i=0;$i-lt16;$i++){$p=Get-CimInstance Win32_Process -Filter ("ProcessId="+$at);if(!$p){throw "ancestor"};$rows+=@(@{pid=[int]$p.ProcessId;parent=[int]$p.ParentProcessId;birth=$p.CreationDate.ToUniversalTime().ToString("o");sid=(Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid});if($at-eq'+pid+'){break};$at=[int]$p.ParentProcessId;if($at-lt2){throw "ancestor"}};[Console]::Write((ConvertTo-Json -InputObject $rows -Compress))';
-  const rows=JSON.parse(execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{env:nativeWindowsEnvironment(),encoding:'utf8',windowsHide:true,timeout:20000,maxBuffer:32768,stdio:['ignore','pipe','ignore']}));
+  // One native helper call walks the whole chain, so the async parent's heartbeat stays responsive.
+  const chain=windowsProcess.processAncestry(process.pid,pid);need(chain,'package-publication-owner-ancestry-unavailable');
+  const rows=chain.map(row=>({pid:row.pid,parent:row.parent,birth:row.birth,sid:row.sid}));
   need(Array.isArray(rows)&&rows.length>0&&rows.length<=16&&rows[0].pid===process.pid&&rows.at(-1).pid===pid);
   const visited=new Set();for(let i=0;i<rows.length;i++){const row=rows[i];closed(row,['pid','parent','birth','sid']);need(Number.isSafeInteger(row.pid)&&row.pid>1&&!visited.has(row.pid)&&Number.isSafeInteger(row.parent)&&typeof row.birth==='string'&&Number.isFinite(Date.parse(row.birth))&&typeof row.sid==='string'&&/^S-1-5-21-(?:\d+-){3}\d+$/.test(row.sid)&&row.sid===rows[0].sid);visited.add(row.pid);if(i>0)need(rows[i-1].parent===row.pid&&Date.parse(rows[i-1].birth)>=Date.parse(row.birth));}
   return rows.at(-1);
@@ -56,15 +56,9 @@ function assertPublicationAncestor(pid){
 }
 function observeWindowsRole(pid){
  need(process.platform==='win32');const ancestor=assertPublicationAncestor(pid);
- const script=String.raw`$ErrorActionPreference='Stop';Add-Type -TypeDefinition @'
-using System;using System.Runtime.InteropServices;
-public static class AglitPublicationArguments {
- [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("shell32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CommandLineToArgvW(string text,out int count);
- [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
- public static string[] Read(string text){if(text==null||text.Length>32767)throw new InvalidOperationException();int count;IntPtr memory=CommandLineToArgvW(text,out count);if(memory==IntPtr.Zero)throw new InvalidOperationException();try{if(count<1||count>64)throw new InvalidOperationException();string[] args=new string[count];for(int i=0;i<count;i++){args[i]=Marshal.PtrToStringUni(Marshal.ReadIntPtr(memory,i*IntPtr.Size));if(args[i]==null||args[i].Length>8192)throw new InvalidOperationException();}return args;}finally{LocalFree(memory);}}
-}
-'@;$p=Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}';if(!$p){throw 'stage'};[Console]::Write((@{pid=[int]$p.ProcessId;birth=$p.CreationDate.ToUniversalTime().ToString('o');sid=(Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid;executable=$p.ExecutablePath;argv=@([AglitPublicationArguments]::Read($p.CommandLine))}|ConvertTo-Json -Depth 3 -Compress))`;
- const row=JSON.parse(execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{env:nativeWindowsEnvironment(),encoding:'utf8',windowsHide:true,timeout:20000,maxBuffer:32768,stdio:['ignore','pipe','ignore']}));
+ const native=windowsProcess.processInfo(pid);need(native.alive);
+ need(Array.isArray(native.argv)&&native.argv.length>=1&&native.argv.length<=64&&native.argv.every(value=>typeof value==='string'&&value.length<=8192));
+ const row={pid:native.pid,birth:native.birth,sid:native.sid,executable:native.executable,argv:native.argv};
  closed(row,['pid','birth','sid','executable','argv']);
  need(row.pid===pid&&row.birth===ancestor.birth&&row.sid===ancestor.sid&&Array.isArray(row.argv));
  return {row,ancestor};
