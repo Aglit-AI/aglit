@@ -41,7 +41,7 @@ export type ModelConnectionDependencies = {
   scopeId: string;
   assertOwner(): Promise<unknown>;
   state(action: string, payload: Record<string, unknown>): Promise<ModelConnectionState>;
-  local(connectionIds?: readonly string[], codexModel?: string): Promise<LocalModelConnection[]>;
+  local(connectionIds?: readonly string[], codexModel?: string, options?: { deviceOnly?: boolean }): Promise<LocalModelConnection[]>;
   dispatchCredential?(body: ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>): Promise<ModelDispatch>;
   catalogFolder: {
     peers(): Promise<RegisteredModelEndpoint[]>;
@@ -213,13 +213,14 @@ export class ModelConnectionService {
     await this.deps.assertOwner();
     return teamPool ? [...values, teamPool] : values;
   }
-  private async readLocalAccounts(connectionIds?: readonly string[], codexModel?: string) {
+  private async readLocalAccounts(connectionIds?: readonly string[], codexModel?: string, options?: { deviceOnly?: boolean }) {
     await this.deps.assertOwner();
-    const values = await this.deps.local(connectionIds, codexModel);
+    const values = await this.deps.local(connectionIds, codexModel, options);
     await this.deps.assertOwner();
     if (new Set(values.map(value => value.id)).size !== values.length ||
         values.some(value => value.kind !== 'local' || !value.id.startsWith('local:'))) throw unavailable();
-    return values;
+    return options?.deviceOnly ? values.filter(value => value.id !== 'local:aglit-account-pool' &&
+      !value.id.startsWith('local:team-pool:')) : values;
   }
   private async endpoints(state: ModelConnectionState, fromFolder = false) {
     await this.deps.assertOwner();
@@ -247,7 +248,8 @@ export class ModelConnectionService {
     const state = await this.state();
     const explicitConnection = routing?.connectionId;
     const onDeviceOnly = options?.localOnly || Boolean(explicitConnection && (explicitConnection.startsWith('account:') ||
-      explicitConnection.startsWith('local:') && !explicitConnection.startsWith('local:team-pool:')));
+      explicitConnection.startsWith('local:') && explicitConnection !== 'local:aglit-account-pool' &&
+      !explicitConnection.startsWith('local:team-pool:')));
     const chosen = routing?.connectionId || state.preferred_connection_id;
     const codexModel = routing?.configuredCodexModel && routing.provider === 'codex' ? model : undefined;
     const requestedRemote = routing && chosen?.startsWith('remote:') ? chosen : undefined;
@@ -256,7 +258,7 @@ export class ModelConnectionService {
       : undefined;
     let localViews: ModelConnection[];
     if (onDeviceOnly) {
-      localViews = (await this.readLocalAccounts(explicitConnection?.startsWith('local:') ? [explicitConnection] : undefined, codexModel))
+      localViews = (await this.readLocalAccounts(explicitConnection?.startsWith('local:') ? [explicitConnection] : undefined, codexModel, { deviceOnly: true }))
         .map(connection => this.accountView(connection));
     } else if (original?.accounts) {
       localViews = original.accounts;
@@ -369,7 +371,8 @@ export class ModelConnectionService {
   }
   async prefer(connection_id: string | null, expected_revision: number) {
     const localOnly = Boolean(connection_id && (connection_id.startsWith('account:') ||
-      connection_id.startsWith('local:') && !connection_id.startsWith('local:team-pool:')));
+      connection_id.startsWith('local:') && connection_id !== 'local:aglit-account-pool' &&
+      !connection_id.startsWith('local:team-pool:')));
     const routing = localOnly && connection_id ? { connectionId: connection_id } : undefined;
     const snapshot = await this.snapshot(undefined, routing, { localOnly });
     if (connection_id !== null && !snapshot.connections.some(value => value.id === connection_id && value.available && value.models.length)) throw unavailable();

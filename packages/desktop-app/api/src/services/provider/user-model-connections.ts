@@ -61,12 +61,12 @@ export async function userModelConnections(storage: FileStorageManager, expected
       await system.updateSettings({ providerSettings: { ...settings.providerSettings, chatEndpointId: poolId, useModelProxy: true } });
     }
   });
-  const local = async (connectionIds?: readonly string[], codexModel?: string) => {
+  const local = async (connectionIds?: readonly string[], codexModel?: string, options?: { deviceOnly?: boolean }) => {
     await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
     const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
     const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
       readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
-    const aglitPool = await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
+    const aglitPool = options?.deviceOnly ? [] : await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
     return [...accounts, ...endpoints, ...aglitPool];
   };
   const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId);
