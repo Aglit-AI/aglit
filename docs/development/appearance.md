@@ -1,4 +1,6 @@
 # Shared appearance colors
+> Readable guide: [Appearance](../../.aglit/wiki/product/appearance.md). This file remains the working note.
+
 
 `packages/types/src/appearance-palette.json` is the color source for the renderer,
 website, native mobile shell and initial launch surfaces. Each role has a light

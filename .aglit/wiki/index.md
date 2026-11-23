@@ -30,4 +30,4 @@ flowchart LR
 Many older notes still live under `docs/`. The version meant to be read is here. [Where the notes went](code/where-notes-live.md) says which page replaced which note, and which notes stay in `docs/` because they name machines or credentials.
 
 > [!NOTE]
-> These pages live in `.aglit/wiki` on the project. The generated tree under `openwiki/` is a different memory. Do not copy hostnames, device IDs, or credential locations into either one.
+> These pages live in `.aglit/wiki` on the project. The generated tree under `openwiki/` is a different memory. Diagrams are drawn in the page. The Wiki tab does not load image files out of the folder. Do not copy hostnames, device IDs, or credential locations into either one.

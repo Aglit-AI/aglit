@@ -1,25 +1,31 @@
 ---
 type: feature
 title: Console and site
-description: The marketing site and the signed-in Console are the web app. The public API relays enrolled computers.
+description: The public site introduces Aglit. The Console is where you sign in and work in a browser.
 tags: [console, web, docs]
 ---
 
-`packages/web-app` is the marketing site and the Console. `aglit console` opens the browser already signed in through Desktop, aimed at this computer or at an enrolled computer the person is allowed to open. Anywhere Access on the destination has to be on.
+The website does two jobs. The public site introduces the product and shows the docs. The Console is where you sign in and work.
 
-`packages/public-api` is the Cloudflare Worker that authenticates callers and relays traffic between enrolled devices. It also serves the Pipeline screens' remote path. It does not store pipeline queues or receipts. Those stay on the device. See [Pipelines](pipelines.md).
-
-The public docs page renders `packages/cli/README.md`. Internal notes, including hostnames, device IDs, and credential locations, stay in `docs/` and out of the site.
+`aglit console` opens the Console already signed in from this computer. It aims at this computer, or at another enrolled computer you are allowed to open. [Anywhere Access](anywhere-access.md) has to be on for the computer you are opening.
 
 ```mermaid
 flowchart LR
-  Browser[Console in the browser] --> Relay[Public API relay]
-  Site[Marketing site] --> Docs[Public docs from the CLI guide]
-  Relay --> Desktop[Enrolled Computer Use]
+  You[You in a browser] --> Console[Console]
+  Console --> Relay[Signed-in relay]
+  Relay --> Computer[The enrolled computer]
+  Site[Public site] --> Docs[The public command guide]
 ```
+
+The service in the middle checks who you are and carries traffic to that computer. It does not keep pipeline queues or receipts. Those stay on the computer that ran the work. See [Pipelines](pipelines.md).
+
+The public docs page is the CLI guide. The site renders that file. It is not a second copy written in the website. Notes that name a machine or a credential stay out of the site.
+
+In this checkout the site and the Console live in `packages/web-app`. The relay lives in `packages/public-api`.
 
 ## Related
 
 - [CLI](cli.md)
 - [Anywhere Access](anywhere-access.md)
+- [Mobile](mobile.md)
 - [Architecture](../code/architecture.md)

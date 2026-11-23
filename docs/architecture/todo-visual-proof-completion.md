@@ -1,4 +1,6 @@
 # Todo visual-proof completion lifecycle
+> Readable guide: [Proof](../../.aglit/wiki/product/proof.md). This file remains the working note.
+
 
 New todo completions are deny-by-default. A media URI is routing context, not proof that the
 media belongs to the todo, agent, session, or a completed product action.

@@ -1,27 +1,29 @@
 ---
 type: feature
 title: Anywhere Access
-description: Remote use of a computer requires the signed-in desktop account, that installation's identity, and the viewer's keys.
+description: The switch on this computer that lets your other signed-in devices reach it.
 tags: [remote-access, devices]
 ---
 
-Anywhere Access is the switch that lets other signed-in devices reach this computer. It is not a second account, and it is not app code signing. The person turns it on from the desktop's agent settings after signing in. Remote viewers and tool calls cannot flip that switch.
+Anywhere Access is the switch on this computer that lets your other signed-in devices reach it. It is not a second account. It is not the signature on the app.
 
-A remote session needs three things together: the signed-in app account, the destination installation's identity, and the viewer's keys. Turning on an extra verification step revokes existing remote sessions so the next enrollment has to pass a challenge. Turning Anywhere Access off revokes active sessions and rejects a new remote bootstrap.
-
-The Console opens that remote view in the browser. The public API relays it. The desktop app on the destination is what actually runs the session.
+You turn it on in the desktop app, after you have signed in. Someone viewing from another device cannot flip the switch for you. A tool the employee runs cannot flip it either.
 
 ```mermaid
 flowchart LR
-  Desktop[Original desktop settings] --> Setting[Anywhere Access]
-  Viewer[Signed-in viewer] --> Keys[Viewer keys and destination identity]
-  Setting --> Keys
-  Keys --> Relay[Authenticated relay]
-  Relay --> Desktop
+  You[You, on this computer] --> Switch[Anywhere Access on]
+  Switch --> Need[Signed in, this installation, viewer's keys]
+  Need --> Session[A remote session]
+  Session --> App[Computer Use on this computer]
 ```
+
+Three things have to be true together. You are signed in. This installation is the computer you mean. The device you are viewing from has its keys. Turn on an extra verification step and the remote sessions that were already open end, so the next one has to pass that check. Turn Anywhere Access off and current sessions end. A new remote start is refused.
+
+The [Console](console.md) is the window. The desktop app on this computer is what runs the session.
 
 ## Related
 
-- [Console and site](console.md)
 - [Computer Use](computer-use.md)
-- [Architecture](../code/architecture.md)
+- [Console and site](console.md)
+- [The screen](screen.md)
+- [Employees](teams.md)

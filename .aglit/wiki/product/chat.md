@@ -17,11 +17,14 @@ flowchart TD
   Task --> Same[The same chat is where the work happens]
 ```
 
-The thread keeps the employee's replies, the tools it used, and the cards that ask you something. A thought is not a reply. The reply is the message meant for you.
+The thread keeps the employee's replies, the tools it used, and the cards that ask you something. A thought is the working notes. The reply is the message meant for you. Finishing a turn does not invent a second copy of that reply. A card is how a tool, a question, or a piece of [proof](proof.md) shows up in the thread.
+
+Recent chats opens on every employee, and only the chats you are in. That is a filter on your screen. It does not grant access, and it does not close a chat you filtered out. Choosing one employee narrows the list to that employee. Reset puts the list back to every employee and only you.
 
 ## Related
 
 - [Tasks](tasks.md)
 - [Approvals](approvals.md)
 - [Voice](voice.md)
+- [Proof](proof.md)
 - [Computer Use](computer-use.md)

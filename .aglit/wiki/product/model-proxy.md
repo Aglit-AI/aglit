@@ -1,18 +1,31 @@
 ---
 type: feature
 title: Model proxy
-description: An employee computer can host a chat endpoint. Other Aglit devices reach that model through the proxy.
+description: You pick a provider and a model on a computer. Other devices you trust can use that model through the proxy.
 tags: [models, proxy]
 ---
 
-A custom model endpoint runs on the employee computer that should host it and listens on loopback. Aglit discovers it, saves the endpoint, and sends chat through the model proxy. Other authorized devices use that proxy. They do not open the loopback port themselves.
+You pick a provider and a model where you set the computer up: in Computer Use, in Host setup, or on the phone. The list you are shown is the list that computer can actually use. A name in a menu is not proof the model will answer.
 
-The endpoint owns provider login, refresh, and keys. Those stay in the endpoint's own storage. Aglit stores the endpoint URL and the model id, not the upstream secret. Saving an endpoint and receiving a real reply through the proxy are different checks. A direct call to the local port does not prove the proxy works.
+```mermaid
+flowchart LR
+  You[You pick a model] --> Computer[The computer that hosts it]
+  Computer --> Endpoint[A local endpoint on that computer]
+  Other[Another device you trust] --> Proxy[The model proxy]
+  Proxy --> Endpoint
+```
 
-`packages/model-proxy-service` is the proxy service. Model settings in the product are where a person adds a custom endpoint and selects its model.
+One way to reach a model is a small endpoint on the employee computer. It listens only on that computer. Aglit remembers the address and the model id. Your other authorized devices send chat through the proxy. They do not open that local port themselves.
+
+The endpoint keeps its own login and its own keys. Aglit stores the address and the model id, not the upstream secret. Saving the endpoint and receiving a real reply are different checks. Calling the local port yourself does not prove the proxy works.
+
+Choosing a model on the phone does not copy another computer's login onto the phone. If you pick a remote computer, you get the models that computer admits.
+
+The proxy service is `packages/model-proxy-service`.
 
 ## Related
 
 - [Computer Use](computer-use.md)
-- [Chat and tasks](chat-and-tasks.md)
-- [Packages](../code/packages.md)
+- [Chat](chat.md)
+- [Host](host.md)
+- [Mobile](mobile.md)

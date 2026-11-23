@@ -19,9 +19,9 @@ stateDiagram-v2
   Completed --> Active: you send more work
 ```
 
-Paused is the "needs attention" column. The employee asked you something and is not holding a worker while it waits. A new message from you makes the task active again.
+Paused is the "needs attention" column. The employee asked you something and is not holding a worker while it waits. A new message from you makes the task active again. Pausing is not cancelling. If the worker stops while the task is paused, the task stays paused until you continue it.
 
-A reply in the chat does not complete the task. Completion is its own step, after the outcome is accepted and the proof is there. A screenshot of a sentence is not that proof. The proof is the thing the job asked for, checked.
+A reply in the chat does not complete the task. Completion is its own step, after the outcome is accepted and the [proof](proof.md) is there. A screenshot of a sentence is not that proof. The proof is the thing the job asked for, checked.
 
 Split a task when the piece is useful on its own. Ordinary steps stay in the task you already have.
 
@@ -29,4 +29,5 @@ Split a task when the piece is useful on its own. Ordinary steps stay in the tas
 
 - [Chat](chat.md)
 - [Approvals](approvals.md)
+- [Proof](proof.md)
 - [Projects](projects.md)

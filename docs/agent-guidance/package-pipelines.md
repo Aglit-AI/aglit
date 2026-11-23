@@ -1,4 +1,6 @@
 # Package-owned pipelines
+> Readable guide: [Pipelines](../../.aglit/wiki/product/pipelines.md). This file remains the working note.
+
 
 ## Device-only persistence
 

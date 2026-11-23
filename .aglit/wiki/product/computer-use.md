@@ -1,29 +1,33 @@
 ---
 type: feature
 title: Computer Use
-description: The desktop app where an employee uses the signed-in computer and its browser.
+description: The app on the computer where an employee sees the screen, types, and uses the browser.
 tags: [desktop, computer-use, browser]
 ---
 
-Computer Use is the Electron desktop app. An employee chat on that computer can use the screen, the keyboard, and a connected browser once the person has granted those permissions. The embedded API on the same app is what tools call. The public installer starts this app during setup, and `aglit ui` opens it again later.
+Computer Use is the app on the computer where the employee works. You open it on that machine. Once you have allowed it, the employee can see the screen, use the keyboard, and drive Chrome.
 
-`packages/desktop-app` owns the app and that API. Shared screens, including this project Wiki, live in `packages/runtime-ui`.
-
-Browser control is a separate permission from screen capture. Browser setup checks screen capture and input first, then connects the Chrome extension. A missing browser permission is reported; the app does not grant it by itself.
-
-Computer Use is not the Host app. Host manages mini computers on the physical machine. Computer Use is the employee runtime on a computer. The [CLI](cli.md) is the terminal entry to both setup and this app.
+The Console and the phone are windows onto that app. They do not do the work themselves. The app on the computer does.
 
 ```mermaid
 flowchart LR
-  Person[Person on the computer] --> Desktop[Computer Use]
-  Desktop --> API[Embedded API]
-  Chat[Employee chat] --> API
-  API --> Screen[Screen and input]
-  API --> Browser[Browser extension]
+  You[You on this computer] --> App[Computer Use]
+  App --> Screen[Screen and keyboard]
+  App --> Browser[Chrome]
+  Away[Console or phone] --> App
 ```
+
+Setup installs the app. Later, `aglit ui` opens it again.
+
+Chrome is its own permission. Setup checks the screen and the keyboard first, then connects the browser. If something is missing, the app tells you. It does not turn the permission on by itself.
+
+This is not the Host app. Host looks after mini computers on a physical machine. Computer Use is the employee runtime on one computer. The [CLI](cli.md) is how you set both of them up.
+
+In this checkout the app and its API live in `packages/desktop-app`. Shared screens, including this wiki, live in `packages/runtime-ui`.
 
 ## Related
 
+- [The screen](screen.md)
+- [Browser](browser.md)
 - [Anywhere Access](anywhere-access.md)
-- [Chat and tasks](chat-and-tasks.md)
 - [Host](host.md)

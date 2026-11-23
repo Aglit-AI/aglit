@@ -18,6 +18,15 @@ Read a feature here first. The pages are short on purpose, with a picture of how
 | `docs/notification-event-stream.md` | [Notifications](../product/notifications.md) |
 | `docs/development/folder-sync.md` | [Project files](../product/folder-sync.md) |
 | `docs/development/staging-environment.md` | [Environments](../product/environments.md) |
+| `docs/user-facing-proof-cards.md` and `docs/architecture/todo-visual-proof-completion.md` | [Proof](../product/proof.md) |
+| `docs/saved-skills-codex.md` and `docs/root-workspace-guidance.md` | [Skills](../product/skills.md) |
+| `docs/team-invitation-web-acceptance.md` | [Invitations](../product/invitations.md) |
+| `docs/development/appearance.md` | [Appearance](../product/appearance.md) |
+| `docs/architecture/private-device-sites.md` | [Private sites](../product/private-sites.md) |
+| `docs/agent-guidance/package-pipelines.md` | [Pipelines](../product/pipelines.md) |
+| `docs/development/provider-model-selection.md` | [Model proxy](../product/model-proxy.md) |
+| `docs/recent-chat-filters.md`, `docs/chat-timeline-behavior.md`, and `docs/chat-card-rendering.md` | [Chat](../product/chat.md) |
+| `docs/task-pause-lifecycle.md` | [Tasks](../product/tasks.md) |
 
 > [!IMPORTANT]
 > Notes that name a machine, a hostname, or a place to find a credential stay in `docs/`. They are not copied here. The public site at `aglit.ai/docs` is a third copy: it renders the CLI readme, and it does not include those notes either.

@@ -1,4 +1,6 @@
 # Saved skills and Codex discovery
+> Readable guide: [Skills](../.aglit/wiki/product/skills.md). This file remains the working note.
+
 
 The existing agent Skills settings remain the source of truth. `p1_agent get_skills`,
 `update_skills`, and `clear_skills` read and edit the same per-agent record shown in

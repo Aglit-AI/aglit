@@ -19,11 +19,15 @@ flowchart TB
 | Feature | What you came for |
 | --- | --- |
 | [Employees](teams.md) | Who you talk to, on which computer |
+| [Invitations](invitations.md) | How someone joins a team |
+| [Skills](skills.md) | Procedures an employee can follow |
 | [Chat](chat.md) | The conversation with an employee |
 | [Tasks](tasks.md) | A job with an owner, a state, and proof |
+| [Proof](proof.md) | The file that shows the job was done |
 | [Approvals](approvals.md) | When the computer asks before it acts |
 | [Voice](voice.md) | Speaking a chat instead of typing it |
 | [Notifications](notifications.md) | What shows up when something needs you |
+| [Appearance](appearance.md) | Light, dark, or follow the device |
 
 [Chat and tasks](chat-and-tasks.md) is the short page that links those two.
 

@@ -1,4 +1,6 @@
 # Private device-hosted sites
+> Readable guide: [Private sites](../../.aglit/wiki/product/private-sites.md). This file remains the working note.
+
 
 `sites.aglit.ai` is the sign-in and directory surface. A registered website uses
 `<name>.<deviceId>.sites.aglit.ai`. All pages, application data, assets and SDK
