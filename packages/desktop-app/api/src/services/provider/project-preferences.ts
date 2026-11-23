@@ -42,7 +42,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   if (!isReviewAction && !wikiAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
     Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
-    !isReviewAction && !['initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
+    !isReviewAction && !wikiAction && !['initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
     args.commit_sha !== undefined && (!isReviewAction || !sha(args.commit_sha) && !(reviewAction && !byProjectId && args.commit_sha === 'local')) ||

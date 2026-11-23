@@ -26,8 +26,8 @@ function ignored(value, excludes) {
   const parts = value.split('/');
   // These are the engine's in-flight atomic writes, never project content.
   if (parts.some(part => /^\.sync-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(part))) return true;
-  // Dev profiles hold this machine's VM disks. Worker variables are team credentials and sync.
-  if (parts.some(part => /^\.dev$/i.test(part))) return true;
+  // Dev profiles can contain VM disks, and worker variables can contain credentials.
+  if (parts.some(part => /^\.dev(?:\.vars(?:\..*)?)?$/i.test(part))) return true;
   // The project policy must reach every participant.
   if (value === '.aglit-config' || value === '.aglitignore') return false;
   if (!excludes?.length) return false;

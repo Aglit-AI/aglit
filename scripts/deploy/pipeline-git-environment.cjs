@@ -1,5 +1,5 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const fs=require('node:fs'),path=require('node:path');
 const {sessionCommandEnvironment}=require('./pipeline-session-environment.cjs');
 
 // GUI launch services may omit the existing Homebrew credential helper from
@@ -21,11 +21,6 @@ function pipelineGitEnvironment(environment){
   }
   result.PATH=entries.join(path.delimiter);
  }
- // A team is one machine: the GitHub key a teammate shares with the team is
- // kept here by the Desktop Pipeline runtime. Offered first, after which the
- // device's own SSH configuration still applies.
- const teamKey=path.join(os.homedir(),'.aglit-ai','pipelines','repository-access','github-team-key');
- const identity=fs.existsSync(teamKey)?` -i "${teamKey.replace(/\\/g,'/')}"`:'';
- return {...result,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:`ssh -o BatchMode=yes -o ConnectTimeout=15${identity}`};
+ return {...result,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'};
 }
 module.exports={pipelineGitEnvironment};

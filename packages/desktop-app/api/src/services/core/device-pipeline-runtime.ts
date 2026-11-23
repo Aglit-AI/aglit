@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { container } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
-import { startTeamGitAccess, stopTeamGitAccess } from '../devices/team-git-access';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
@@ -250,8 +249,6 @@ export function getDevicePipelineRuntime(): Service {
 export function startDevicePipelineRuntime(): void {
   if (closing || startRetry) return;
   stopped = false;
-  // Pipeline git on every teammate uses the team's shared GitHub key.
-  startTeamGitAccess(container.resolve<FileStorageManager>('StorageManager'));
   try {
     const service = getDevicePipelineRuntime();
     service.start();
@@ -362,7 +359,6 @@ export async function waitForDevicePipelineStartup(): Promise<void> {
 export async function closeDevicePipelineRuntime(): Promise<void> {
   if (closing) return closing;
   stopped = true;
-  stopTeamGitAccess();
   clearTimeout(startRetry);
   startRetry = undefined;
   const service = runtime;
