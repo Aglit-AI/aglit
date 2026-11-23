@@ -1140,8 +1140,8 @@ body,
     0 10px 26px -18px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.82);
 }
 html {
-  color-scheme: light;
-  background-color: #fbfbfc;
+  color-scheme: light dark;
+  background-color: var(--aglit-surface);
 }
 
 .startup-screen {
@@ -1151,8 +1151,8 @@ html {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #fbfbfc !important;
-  color: #171717;
+  background: var(--aglit-surface) !important;
+  color: var(--aglit-ink);
   overflow: hidden;
   transition:
     opacity 540ms ease-out,
@@ -1247,7 +1247,7 @@ html {
   font-size: 0.95rem;
   font-weight: 600;
   letter-spacing: 0.015em;
-  color: #171717;
+  color: var(--aglit-ink);
 }
 
 .startup-screen #initial-startup-status {
@@ -1517,9 +1517,9 @@ html.remote-chat-mode,
 html.remote-workspace-mode,
 html.remote-chat-mode body,
 html.remote-workspace-mode body {
-  color-scheme: light;
-  background-color: #fbfbfc;
-  color: #171717;
+  color-scheme: light dark;
+  background-color: light-dark(#fbfbfc, #101827);
+  color: light-dark(#171717, #e2e8f0);
 }
 
 /* Global text color defaults - dark text on light background by default */
@@ -2158,14 +2158,15 @@ html.aglit-mobile-webview-embed
 
 /* Rounded white chat panels must not reveal the computer's black backing. */
 .aglit-new-chat-desktop-frame.is-chat-only {
-  background: #fff !important;
+  background: var(--aglit-surface) !important;
 }
 
 .aglit-new-chat-conversation-surface,
 .aglit-new-chat-conversation-surface .aglit-remote-chat-light-theme,
 .aglit-new-chat-conversation-surface .aglit-remote-chat-layout,
 .aglit-new-chat-conversation-surface .aglit-public-stream-chat-layout {
-  background-color: #fff;
+  background-color: var(--aglit-surface);
+  color: var(--aglit-ink);
 }
 
 .aglit-new-chat-remote-desktop-panel,
@@ -3757,11 +3758,11 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 .aglit-remote-chat-light-theme {
   --aglit-theme-primary-rgb: 23 23 23;
   --aglit-theme-secondary-rgb: 82 82 82;
-  --aglit-theme-app-bg: #ffffff;
-  --aglit-theme-bg-start: #ffffff;
-  --aglit-theme-bg-end: #ffffff;
-  background: #ffffff;
-  color: #171717;
+  --aglit-theme-app-bg: var(--aglit-surface);
+  --aglit-theme-bg-start: var(--aglit-surface);
+  --aglit-theme-bg-end: var(--aglit-surface);
+  background: var(--aglit-surface);
+  color: var(--aglit-ink);
   border-radius: 28px;
 }
 
@@ -3775,8 +3776,8 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 .aglit-new-chat-composer-surface {
   border-color: rgb(255 255 255 / 0.72);
   background: linear-gradient(145deg,
-    rgb(255 255 255 / var(--aglit-chat-glass-opacity)),
-    rgb(240 244 255 / calc(var(--aglit-chat-glass-opacity) - 0.04)));
+    rgb(var(--aglit-glass-start) / var(--aglit-chat-glass-opacity)),
+    rgb(var(--aglit-glass-end) / calc(var(--aglit-chat-glass-opacity) - 0.04)));
   -webkit-backdrop-filter: blur(28px) saturate(140%);
   backdrop-filter: blur(28px) saturate(140%);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 -1px 0 rgb(255 255 255 / 0.32),
@@ -3988,8 +3989,8 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-new-chat-embedded-panel .workspace-chat-theme-active,
 .aglit-new-chat-embedded-panel .chat-dialog-footer-theme,
 .aglit-new-chat-embedded-panel .chat-dialog-header-theme {
-  background: #ffffff !important;
-  border-color: rgb(229 229 229 / 0.82) !important;
+  background: var(--aglit-surface) !important;
+  border-color: var(--aglit-divider) !important;
   box-shadow: none !important;
 }
 
@@ -3997,24 +3998,24 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-remote-chat-light-theme .chat-dialog-footer-theme,
 .aglit-remote-chat-light-theme footer,
 .aglit-new-chat-embedded-panel footer {
-  background: #ffffff !important;
-  border-top: 1px solid rgb(229 229 229 / 0.9) !important;
+  background: var(--aglit-surface) !important;
+  border-top: 1px solid var(--aglit-divider) !important;
 }
 
 .aglit-new-chat-embedded-panel .aglit-accent-icon,
 .aglit-remote-chat-light-theme .aglit-accent-icon,
 .aglit-remote-chat-light-theme .aglit-accent-text,
 .aglit-new-chat-embedded-panel .aglit-accent-text {
-  color: #171717 !important;
+  color: var(--aglit-ink) !important;
 }
 
 .aglit-new-chat-embedded-panel .aglit-accent-icon-button,
 .aglit-remote-chat-light-theme .aglit-accent-icon-button,
 .aglit-remote-chat-light-theme .chat-dialog-action-theme,
 .aglit-new-chat-embedded-panel .chat-dialog-action-theme {
-  border-color: rgb(212 212 212 / 0.9) !important;
-  background: rgb(255 255 255 / 0.9) !important;
-  color: #262626 !important;
+  border-color: var(--aglit-divider) !important;
+  background: var(--aglit-surface) !important;
+  color: var(--aglit-ink) !important;
   box-shadow: none !important;
 }
 
@@ -4022,9 +4023,9 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-remote-chat-light-theme .aglit-accent-icon-button:hover:not(:disabled),
 .aglit-remote-chat-light-theme .chat-dialog-action-theme:hover:not(:disabled),
 .aglit-new-chat-embedded-panel .chat-dialog-action-theme:hover:not(:disabled) {
-  border-color: rgb(163 163 163 / 0.9) !important;
-  background: #ffffff !important;
-  color: #0a0a0a !important;
+  border-color: var(--aglit-muted-ink) !important;
+  background: var(--aglit-surface-raised) !important;
+  color: var(--aglit-ink) !important;
 }
 
 .aglit-new-chat-embedded-panel .aglit-accent-primary-button,
@@ -4037,15 +4038,15 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 
 .aglit-new-chat-embedded-panel .chat-input-textarea-theme,
 .aglit-remote-chat-light-theme .chat-input-textarea-theme {
-  background: #ffffff !important;
-  border-color: rgb(212 212 212 / 0.95) !important;
-  color: #171717 !important;
+  background: var(--aglit-surface) !important;
+  border-color: var(--aglit-divider) !important;
+  color: var(--aglit-ink) !important;
   box-shadow: none !important;
 }
 
 .aglit-new-chat-embedded-panel .chat-input-textarea-theme::placeholder,
 .aglit-remote-chat-light-theme .chat-input-textarea-theme::placeholder {
-  color: rgb(115 115 115 / 0.82) !important;
+  color: var(--aglit-muted-ink) !important;
 }
 
 .aglit-new-chat-embedded-panel .chat-input-textarea-theme:focus,
@@ -4067,7 +4068,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-remote-chat-light-theme [class*='text-cyan-'],
 .aglit-new-chat-embedded-panel [class*='text-blue-'],
 .aglit-new-chat-embedded-panel [class*='text-cyan-'] {
-  color: #171717 !important;
+  color: var(--aglit-ink) !important;
 }
 
 .aglit-new-chat-embedded-panel [class*='border-sky-'],
@@ -4085,7 +4086,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-remote-chat-light-theme [class*='bg-cyan-'],
 .aglit-new-chat-embedded-panel [class*='bg-blue-']:not([data-voice-control]),
 .aglit-new-chat-embedded-panel [class*='bg-cyan-'] {
-  background: rgb(245 245 245 / 0.9) !important;
+  background: var(--aglit-surface-raised) !important;
 }
 
 /* The remote chat shell is intentionally monochrome. Legacy timeline and
@@ -4098,7 +4099,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-remote-chat-light-theme [class*='bg-slate-950']:not([data-code-preview] *),
 .aglit-remote-chat-light-theme [class*='bg-slate-900']:not([data-code-preview] *),
 .aglit-remote-chat-light-theme [class*='bg-slate-800']:not([data-code-preview] *) {
-  background: #ffffff !important;
+  background: var(--aglit-surface) !important;
 }
 
 /* Keep the stream surface and split gutter dark. They live inside the light chat shell, but
@@ -4120,7 +4121,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-new-chat-embedded-panel [class*='bg-slate-600'],
 .aglit-remote-chat-light-theme [class*='bg-slate-700'],
 .aglit-remote-chat-light-theme [class*='bg-slate-600'] {
-  background: #e5e5e5 !important;
+  background: var(--aglit-surface-raised) !important;
 }
 
 .aglit-new-chat-embedded-panel [class*='text-slate-100']:not([data-code-preview] *),
@@ -4131,19 +4132,19 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-remote-chat-light-theme [class*='text-slate-300']:not([data-code-preview] *),
 .aglit-new-chat-embedded-panel [class*='bg-slate-'][class*='text-white'],
 .aglit-remote-chat-light-theme [class*='bg-slate-'][class*='text-white'] {
-  color: #171717 !important;
+  color: var(--aglit-ink) !important;
 }
 
 .aglit-new-chat-embedded-panel [class*='text-slate-400']:not([data-code-preview] *),
 .aglit-new-chat-embedded-panel [class*='text-slate-500']:not([data-code-preview] *),
 .aglit-remote-chat-light-theme [class*='text-slate-400']:not([data-code-preview] *),
 .aglit-remote-chat-light-theme [class*='text-slate-500']:not([data-code-preview] *) {
-  color: #525252 !important;
+  color: var(--aglit-muted-ink) !important;
 }
 
 .aglit-new-chat-embedded-panel [class*='border-slate-']:not([data-code-preview] *),
 .aglit-remote-chat-light-theme [class*='border-slate-']:not([data-code-preview] *) {
-  border-color: rgb(212 212 212 / 0.9) !important;
+  border-color: var(--aglit-divider) !important;
 }
 
 /* Chat code blocks keep their dark canvas inside the light remote shell. The
@@ -4161,20 +4162,20 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 }
 
 .aglit-new-chat-drawer {
-  background: #ffffff;
-  color: #111827;
+  background: var(--aglit-surface);
+  color: var(--aglit-ink);
 }
 
 .aglit-new-chat-recents-drawer {
-  background: #ffffff;
-  color: #111827;
+  background: var(--aglit-surface);
+  color: var(--aglit-ink);
   overflow: hidden;
 }
 
 .aglit-new-chat-recents-drawer input {
-  background: #ffffff !important;
-  border-color: rgb(212 212 212) !important;
-  color: #111827 !important;
+  background: var(--aglit-surface-raised) !important;
+  border-color: var(--aglit-divider) !important;
+  color: var(--aglit-ink) !important;
 }
 
 .aglit-new-chat-recents-drawer input::placeholder {
@@ -4183,21 +4184,21 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 
 .aglit-new-chat-recents-drawer [data-testid='recent-conversation-row'] {
   background: transparent !important;
-  color: #111827 !important;
+  color: var(--aglit-ink) !important;
 }
 
 .aglit-new-chat-recents-drawer [data-testid='recent-conversation-row']:hover {
-  background: rgb(245 245 245) !important;
+  background: var(--aglit-surface-raised) !important;
 }
 
 .aglit-new-chat-recents-drawer [class*='text-slate-200'],
 .aglit-new-chat-recents-drawer [class*='text-slate-300'] {
-  color: #171717 !important;
+  color: var(--aglit-ink) !important;
 }
 
 .aglit-new-chat-recents-drawer [class*='text-slate-400'],
 .aglit-new-chat-recents-drawer [class*='text-slate-500'] {
-  color: rgb(82 82 82) !important;
+  color: var(--aglit-muted-ink) !important;
 }
 
 .aglit-new-chat-recents-drawer [class*='border-slate-'] {
@@ -4206,7 +4207,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 
 .aglit-new-chat-recents-drawer [class*='bg-slate-800'],
 .aglit-new-chat-recents-drawer [class*='bg-slate-900'] {
-  background: #ffffff !important;
+  background: var(--aglit-surface) !important;
 }
 
 .aglit-new-chat-drawer,

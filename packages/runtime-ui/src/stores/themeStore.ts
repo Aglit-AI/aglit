@@ -1,13 +1,9 @@
 import { create } from 'zustand';
 
-import { crossWindowSync } from './crossWindowSync';
-
 type Theme = 'light' | 'dark';
 
 interface ThemeState {
   theme: Theme;
-  setTheme: (theme: Theme) => void;
-  toggleTheme: () => void;
 }
 
 const applyTheme = (theme: Theme) => {
@@ -15,6 +11,7 @@ const applyTheme = (theme: Theme) => {
     return;
   }
   const root = document.documentElement;
+  root.style.colorScheme = theme;
   if (theme === 'dark') {
     root.classList.add('dark');
     root.classList.remove('light');
@@ -24,27 +21,16 @@ const applyTheme = (theme: Theme) => {
   }
 };
 
-export const useThemeStore = create<ThemeState>()(
-  crossWindowSync<ThemeState>('theme-store', {
-    include: ['theme'],
-  })((set, get) => ({
-    theme: 'dark',
-    setTheme: theme => {
-      applyTheme(theme);
-      set({ theme });
-    },
-    toggleTheme: () => {
-      const nextTheme: Theme = get().theme === 'dark' ? 'light' : 'dark';
-      applyTheme(nextTheme);
-      set({ theme: nextTheme });
-    },
-  }))
-);
+const preference = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)');
+export const useThemeStore = create<ThemeState>(() => ({ theme: preference?.matches ? 'dark' : 'light' }));
 
 // Apply theme on initial load
 applyTheme(useThemeStore.getState().theme);
 
-// Also apply theme when receiving sync from other windows
-useThemeStore.subscribe(state => {
-  applyTheme(state.theme);
-});
+const onPreferenceChange = (event: MediaQueryListEvent) => {
+  const theme = event.matches ? 'dark' : 'light';
+  applyTheme(theme);
+  useThemeStore.setState({ theme });
+};
+preference?.addEventListener('change', onPreferenceChange);
+if (import.meta.hot) import.meta.hot.dispose(() => preference?.removeEventListener('change', onPreferenceChange));

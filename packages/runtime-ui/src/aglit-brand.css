@@ -1,4 +1,11 @@
 :root {
+  --aglit-surface: #fff;
+  --aglit-surface-raised: #f5f5f5;
+  --aglit-ink: #171717;
+  --aglit-muted-ink: #525252;
+  --aglit-divider: #d4d4d4;
+  --aglit-glass-start: 255 255 255;
+  --aglit-glass-end: 240 244 255;
   --aglit-workspace-background:
     radial-gradient(circle at 18% 8%, rgba(255, 255, 255, 0.98), transparent 36%),
     radial-gradient(circle at 82% 88%, rgba(218, 236, 250, 0.48), transparent 42%),
@@ -11,4 +18,19 @@
 
 @media (max-width: 680px) {
   :root { --aglit-header-top: 14px; }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --aglit-surface: #172131;
+    --aglit-surface-raised: #233044;
+    --aglit-ink: #f1f5f9;
+    --aglit-muted-ink: #b4c0d2;
+    --aglit-divider: #475569;
+    --aglit-glass-start: 27 39 56;
+    --aglit-glass-end: 20 30 46;
+    --aglit-workspace-background:
+      radial-gradient(circle at 82% 88%, #162940, transparent 48%),
+      linear-gradient(180deg, #101827, #0b1220);
+  }
 }
