@@ -26,6 +26,7 @@ import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/r
 import i18n from './i18n';
 import './index.css';
 import './liquid-glass.css';
+import './appearance.css';
 import { installLiquidGlassPreview } from './config/liquidGlassPreview';
 import { useThemeStore } from './stores/themeStore';
 

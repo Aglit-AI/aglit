@@ -1,11 +1,13 @@
+@import './appearance.generated.css';
+
 :root {
-  --aglit-surface: #fff;
-  --aglit-surface-raised: #f5f5f5;
-  --aglit-ink: #171717;
-  --aglit-muted-ink: #525252;
-  --aglit-divider: #d4d4d4;
-  --aglit-glass-start: 255 255 255;
-  --aglit-glass-end: 240 244 255;
+  --aglit-surface: var(--aglit-color-surface);
+  --aglit-surface-raised: var(--aglit-color-raised);
+  --aglit-ink: var(--aglit-color-text);
+  --aglit-muted-ink: var(--aglit-color-secondary);
+  --aglit-divider: var(--aglit-color-border);
+  --aglit-glass-start: var(--aglit-color-surface-gradient-start-rgb);
+  --aglit-glass-end: var(--aglit-color-surface-gradient-end-rgb);
   --aglit-workspace-background:
     radial-gradient(circle at 18% 8%, rgba(255, 255, 255, 0.98), transparent 36%),
     radial-gradient(circle at 82% 88%, rgba(218, 236, 250, 0.48), transparent 42%),
@@ -21,16 +23,15 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --aglit-surface: #172131;
-    --aglit-surface-raised: #233044;
-    --aglit-ink: #f1f5f9;
-    --aglit-muted-ink: #b4c0d2;
-    --aglit-divider: #475569;
-    --aglit-glass-start: 27 39 56;
-    --aglit-glass-end: 20 30 46;
-    --aglit-workspace-background:
-      radial-gradient(circle at 82% 88%, #162940, transparent 48%),
-      linear-gradient(180deg, #101827, #0b1220);
+  :root:not(.light) {
+    --aglit-glass-start: var(--aglit-color-surface-gradient-start-rgb);
+    --aglit-glass-end: var(--aglit-color-surface-gradient-end-rgb);
+    --aglit-workspace-background: var(--aglit-color-canvas);
   }
+}
+
+:root.dark {
+  --aglit-glass-start: var(--aglit-color-surface-gradient-start-rgb);
+  --aglit-glass-end: var(--aglit-color-surface-gradient-end-rgb);
+  --aglit-workspace-background: var(--aglit-color-canvas);
 }

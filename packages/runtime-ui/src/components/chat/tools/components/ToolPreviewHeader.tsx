@@ -1,3 +1,5 @@
+import '../../tool-previews/tool-preview-appearance.css';
+
 import { type ReactNode, createContext, memo, useContext } from 'react';
 
 import { ToolIcon } from '../../shared/ToolIcon';
@@ -26,11 +28,11 @@ export const useIsToolPreviewBody = (): boolean => useContext(ToolPreviewBodyCon
 export const ToolPreviewHeaderActionProvider = ToolPreviewHeaderActionContext.Provider;
 
 const TOOL_PREVIEW_HEADER_TONES: Record<ToolPreviewHeaderTone, string> = {
-  default: 'text-neutral-950',
-  success: 'text-neutral-950',
-  error: 'text-neutral-950',
-  warning: 'text-neutral-950',
-  info: 'text-neutral-950',
+  default: 'tool-preview-text',
+  success: 'tool-preview-text',
+  error: 'tool-preview-text',
+  warning: 'tool-preview-text',
+  info: 'tool-preview-text',
 };
 
 const normalizedText = (value: ReactNode): string =>
@@ -77,7 +79,7 @@ export const ToolPreviewHeader = memo(
       if (!detail && !status && !resolvedAction) return null;
       return (
         <div
-          className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] leading-[14px] text-neutral-500"
+          className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] leading-[14px] tool-preview-secondary"
           data-tool-preview-artifact-details
         >
           {detail}
@@ -99,7 +101,7 @@ export const ToolPreviewHeader = memo(
         <div className="flex min-w-0 max-w-full items-center gap-1.5">
           {resolvedIcon ? (
             <span
-              className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-transparent text-current [&>img]:h-3.5 [&>img]:w-3.5 [&>img]:object-contain [&>svg]:h-3 [&>svg]:w-3 [&>svg]:!text-neutral-950"
+              className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-transparent text-current [&>img]:h-3.5 [&>img]:w-3.5 [&>img]:object-contain [&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-current"
               data-tool-preview-header-icon
             >
               {resolvedIcon}
@@ -119,7 +121,7 @@ export const ToolPreviewHeader = memo(
           ) : null}
           {detail ? (
             <span
-              className="min-w-0 flex-1 truncate text-[10px] font-normal text-neutral-500"
+              className="min-w-0 flex-1 truncate text-[10px] font-normal tool-preview-secondary"
               title={typeof detail === 'string' ? detail : undefined}
               data-tool-preview-header-detail
             >
@@ -136,13 +138,13 @@ export const ToolPreviewHeader = memo(
           ) : null}
         </div>
         {resolvedSubtitle ? (
-          <div className="mt-0.5 truncate text-[10px] text-neutral-500" data-tool-preview-header-subtitle>
+          <div className="mt-0.5 truncate text-[10px] tool-preview-secondary" data-tool-preview-header-subtitle>
             {resolvedSubtitle}
           </div>
         ) : null}
         {resolvedReason ? (
           <div
-            className="mt-0.5 truncate text-[10px] italic text-neutral-500"
+            className="mt-0.5 truncate text-[10px] italic tool-preview-secondary"
             data-tool-preview-header-reason
           >
             {resolvedReason}

@@ -12,7 +12,8 @@ import {
 } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
-import 'highlight.js/styles/github-dark.css';
+import './chat/live-stream/CodePreview.css';
+import './chat/tool-previews/markdown-appearance.css';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import rehypeHighlight from 'rehype-highlight';
@@ -21,6 +22,9 @@ import remarkBreaks from 'remark-breaks';
 import remarkEmoji from 'remark-emoji';
 import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
+
+import appearancePalette from '../../../types/src/appearance-palette.json';
+import { useThemeStore } from '../stores/themeStore';
 
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { navigateWithinApp } from '../utils/appNavigation';
@@ -82,7 +86,7 @@ const SessionMediaLink = ({
     <a
       href={resolvedHref ?? '#asset'}
       className={cn(
-        'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
+        'markdown-link underline underline-offset-2 transition-colors rounded-sm px-0.5 py-0.5',
         className
       )}
       target="_blank"
@@ -152,7 +156,7 @@ const SessionAssetFileLink = ({
         href="#asset"
         data-prevent-assistant-dialog
         className={cn(
-          'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
+          'markdown-link underline underline-offset-2 transition-colors rounded-sm px-0.5 py-0.5',
           className
         )}
         onClick={event => {
@@ -318,30 +322,13 @@ const preprocessSessionAssetUris = (content: string): string => {
 };
 
 let mermaidLoading: Promise<typeof import('mermaid')['default']> | undefined;
-const loadMermaid = () => mermaidLoading ??= import('mermaid').then(({ default: mermaid }) => {
-  mermaid.initialize({
-    startOnLoad: false,
-    theme: 'dark',
-    themeVariables: {
-      primaryColor: '#0ea5e9',
-      primaryTextColor: '#f8fafc',
-      primaryBorderColor: '#1e293b',
-      lineColor: '#64748b',
-      secondaryColor: '#1e293b',
-      tertiaryColor: '#334155',
-      background: '#0f172a',
-      mainBkg: '#1e293b',
-      secondBkg: '#334155',
-      labelBackground: '#1e293b',
-      textColor: '#f8fafc',
-      fontSize: '16px',
-    },
-  });
-  return mermaid;
-});
+const loadMermaid = () => mermaidLoading ??= import('mermaid').then(({ default: mermaid }) => mermaid);
+// Mermaid configuration is global: serialize renders so theme changes cannot mix palettes.
+let mermaidRenderQueue: Promise<void> = Promise.resolve();
 
 // Mermaid component to render diagrams with interactive features
 const MermaidDiagram = ({ chart }: { chart: string }) => {
+  const theme = useThemeStore(state => state.theme);
   const ref = useRef<HTMLDivElement>(null);
   const idRef = useRef(`mermaid-${Math.random().toString(36).substr(2, 9)}`);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -353,24 +340,48 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const renderDiagram = async () => {
+      if (cancelled) return;
       try {
         const mermaid = await loadMermaid();
+        const colors = appearancePalette[theme];
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: 'base',
+          themeVariables: {
+            primaryColor: colors.raised,
+            primaryTextColor: colors.text,
+            primaryBorderColor: colors.border,
+            lineColor: colors.secondary,
+            secondaryColor: colors.surface,
+            tertiaryColor: colors.raised,
+            background: colors.surface,
+            mainBkg: colors.raised,
+            secondBkg: colors.surface,
+            labelBackground: colors.surface,
+            textColor: colors.text,
+            fontSize: '16px',
+          },
+        });
         const { svg } = await mermaid.render(idRef.current, chart);
+        if (cancelled) return;
         setSvgContent(svg);
-        if (ref.current) {
-          ref.current.innerHTML = svg;
-        }
+        if (ref.current) ref.current.innerHTML = svg;
       } catch (error) {
+        if (cancelled) return;
         console.error('Error rendering mermaid diagram:', error);
         if (ref.current) {
-          ref.current.innerHTML = `<pre class="text-red-400">Error rendering diagram: ${error}</pre>`;
+          const message = document.createElement('pre');
+          message.className = 'tool-preview-text-danger';
+          message.textContent = `Error rendering diagram: ${error}`;
+          ref.current.replaceChildren(message);
         }
       }
     };
-
-    renderDiagram();
-  }, [chart]);
+    mermaidRenderQueue = mermaidRenderQueue.catch(() => {}).then(renderDiagram);
+    return () => { cancelled = true; };
+  }, [chart, theme]);
 
   // Reset zoom and position when opening fullscreen
   useEffect(() => {
@@ -448,13 +459,13 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
       <div className="relative group my-4">
         <div
           ref={ref}
-          className="mermaid-diagram cursor-pointer rounded-lg border border-slate-800/50 bg-slate-950/30 p-4 transition-all hover:border-sky-600/50 hover:bg-slate-950/50"
+          className="mermaid-diagram cursor-pointer rounded-lg border tool-preview-border tool-preview-code-surface p-4 transition-all tool-preview-hover-border-info tool-preview-hover-code-surface"
           onClick={openFullscreen}
           title="Click to expand"
         />
         {/* Subtle expand indicator on hover */}
         <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
-          <div className="bg-slate-900/80 backdrop-blur-sm rounded-lg px-3 py-2 flex items-center gap-2 text-slate-300 text-sm border border-slate-700/50">
+          <div className="tool-preview-code-surface backdrop-blur-sm rounded-lg px-3 py-2 flex items-center gap-2 tool-preview-text text-sm border tool-preview-border">
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
                 strokeLinecap="round"
@@ -482,14 +493,14 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
       >
         <div className="flex flex-col h-full">
           {/* Header with controls */}
-          <div className="flex items-center justify-between p-3 border-b border-slate-700/50 bg-slate-900/50 flex-shrink-0">
-            <h3 className="text-lg font-semibold text-slate-100">Diagram</h3>
+          <div className="flex items-center justify-between p-3 border-b tool-preview-border tool-preview-code-surface flex-shrink-0">
+            <h3 className="text-lg font-semibold tool-preview-text">Diagram</h3>
             <div className="flex items-center gap-2 mr-10">
               {/* Zoom controls */}
-              <div className="flex items-center gap-1 bg-slate-800/50 rounded-md border border-slate-700 px-1">
+              <div className="flex items-center gap-1 tool-preview-code-surface rounded-md border tool-preview-border px-1">
                 <button
                   onClick={handleZoomOut}
-                  className="p-1.5 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
+                  className="p-1.5 tool-preview-hover-surface tool-preview-text tool-preview-hover-text rounded transition-colors"
                   title="Zoom out"
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -503,14 +514,14 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
                 </button>
                 <button
                   onClick={handleResetZoom}
-                  className="px-2 py-1 text-xs text-slate-300 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors min-w-[3.5rem]"
+                  className="px-2 py-1 text-xs tool-preview-text tool-preview-hover-text tool-preview-hover-surface rounded transition-colors min-w-[3.5rem]"
                   title="Reset zoom"
                 >
                   {Math.round(zoom * 100)}%
                 </button>
                 <button
                   onClick={handleZoomIn}
-                  className="p-1.5 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
+                  className="p-1.5 tool-preview-hover-surface tool-preview-text tool-preview-hover-text rounded transition-colors"
                   title="Zoom in"
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -525,7 +536,7 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
               </div>
               <button
                 onClick={handleDownload}
-                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-600 transition-colors flex items-center gap-2 text-sm"
+                className="px-3 py-1.5 tool-preview-code-surface tool-preview-hover-surface tool-preview-text rounded-md border tool-preview-border transition-colors flex items-center gap-2 text-sm"
                 title="Download SVG"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -544,7 +555,7 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
           <div
             ref={containerRef}
             className={cn(
-              'flex-1 overflow-hidden min-h-0 bg-slate-950/50',
+              'flex-1 overflow-hidden min-h-0 tool-preview-code-surface',
               isDragging ? 'cursor-grabbing' : 'cursor-grab'
             )}
             onWheel={handleWheel}
@@ -564,13 +575,13 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
                 dangerouslySetInnerHTML={{ __html: svgContent }}
               />
             ) : (
-              <div className="text-slate-400 flex items-center justify-center h-full">
+              <div className="tool-preview-secondary flex items-center justify-center h-full">
                 Loading diagram...
               </div>
             )}
           </div>
           {/* Footer hint */}
-          <div className="px-4 py-2 border-t border-slate-700/50 bg-slate-900/30 text-xs text-slate-500 flex-shrink-0">
+          <div className="px-4 py-2 border-t tool-preview-border tool-preview-code-surface text-xs tool-preview-secondary flex-shrink-0">
             Scroll to zoom • Drag to pan • Click zoom % to reset
           </div>
         </div>
@@ -666,7 +677,7 @@ const baseComponents: Components = {
     </li>
   ),
   pre: ({ className, children, ...props }) => (
-    <pre className={cn('overflow-x-auto rounded-xl text-slate-100 p-4', className)} {...props}>
+    <pre className={cn('overflow-x-auto rounded-xl tool-preview-text p-4', className)} {...props}>
       {children}
     </pre>
   ),
@@ -698,7 +709,7 @@ const baseComponents: Components = {
         });
         return <div className="my-4 overflow-x-auto" dangerouslySetInnerHTML={{ __html: html }} />;
       } catch {
-        return <pre className="text-red-400">Error rendering math: {normalizedBlockContent}</pre>;
+        return <pre className="tool-preview-text-danger">Error rendering math: {normalizedBlockContent}</pre>;
       }
     }
 
@@ -713,14 +724,14 @@ const baseComponents: Components = {
           });
           return <span className="inline-math" dangerouslySetInnerHTML={{ __html: html }} />;
         } catch {
-          return <code className="text-red-400">{rawContent}</code>;
+          return <code className="tool-preview-text-danger">{rawContent}</code>;
         }
       }
 
       return (
         <code
           className={cn(
-            'px-1 py-0.5 rounded border border-slate-800/80 bg-slate-950/70 font-mono text-[inherit] text-slate-100',
+            'px-1 py-0.5 rounded border tool-preview-border tool-preview-code-surface font-mono text-[inherit] tool-preview-text',
             className
           )}
           {...props}
@@ -733,7 +744,7 @@ const baseComponents: Components = {
     // For block code, use children (processed by react-markdown) instead of raw extracted text
     return (
       <code
-        className={cn('font-mono text-sm leading-relaxed text-white', 'bg-transparent', className)}
+        className={cn('font-mono text-sm leading-relaxed tool-preview-code-text', 'bg-transparent', className)}
         {...props}
       >
         {children}
@@ -743,7 +754,7 @@ const baseComponents: Components = {
   a: ({ className, children, ...props }) => (
     <a
       className={cn(
-        'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
+        'markdown-link underline underline-offset-2 transition-colors rounded-sm px-0.5 py-0.5',
         className
       )}
       {...props}
@@ -752,7 +763,7 @@ const baseComponents: Components = {
     </a>
   ),
   table: ({ className, children, ...props }) => (
-    <div className="my-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700/50">
+    <div className="my-4 overflow-x-auto rounded-lg border tool-preview-border tool-preview-border">
       <table
         className={cn('w-full min-w-max border-collapse text-sm table-auto', className)}
         {...props}
@@ -762,13 +773,13 @@ const baseComponents: Components = {
     </div>
   ),
   thead: ({ className, children, ...props }) => (
-    <thead className={cn('bg-slate-800', className)} {...props}>
+    <thead className={cn('tool-preview-code-surface', className)} {...props}>
       {children}
     </thead>
   ),
   tbody: ({ className, children, ...props }) => (
     <tbody
-      className={cn('divide-y divide-slate-200 dark:divide-slate-700/50', className)}
+      className={cn('divide-y tool-preview-divide tool-preview-divide', className)}
       {...props}
     >
       {children}
@@ -776,7 +787,7 @@ const baseComponents: Components = {
   ),
   tr: ({ className, children, ...props }) => (
     <tr
-      className={cn('transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/30', className)}
+      className={cn('transition-colors tool-preview-hover-surface tool-preview-hover-code-surface', className)}
       {...props}
     >
       {children}
@@ -785,7 +796,7 @@ const baseComponents: Components = {
   th: ({ className, children, ...props }) => (
     <th
       className={cn(
-        'px-4 py-2.5 text-left font-semibold !bg-slate-800 !text-slate-100 border-b border-slate-700/50 break-words',
+        'px-4 py-2.5 text-left font-semibold tool-preview-raised tool-preview-text border-b tool-preview-border break-words',
         className
       )}
       {...props}
@@ -795,7 +806,7 @@ const baseComponents: Components = {
   ),
   td: ({ className, children, ...props }) => (
     <td
-      className={cn('px-4 py-2.5 !text-slate-700 dark:!text-slate-300 break-words', className)}
+      className={cn('px-4 py-2.5 tool-preview-text tool-preview-text break-words', className)}
       {...props}
     >
       {children}
@@ -869,7 +880,7 @@ const MarkdownRendererInner = ({
               key={JSON.stringify([sessionResourceScope, href])}
               href={href}
               scope={sessionResourceScope}
-              className={cn('text-sky-400 underline underline-offset-2', className)}
+              className={cn('tool-preview-text-info underline underline-offset-2', className)}
             >
               {children}
             </LocalFileLink>
@@ -880,7 +891,7 @@ const MarkdownRendererInner = ({
           <a
             href={href}
             className={cn(
-              'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
+              'markdown-link underline underline-offset-2 transition-colors rounded-sm px-0.5 py-0.5',
               className
             )}
             target={isExternalHref ? '_blank' : isAppLink ? undefined : target}

@@ -37,6 +37,7 @@ import { HomeOperationsSections } from './HomeOperationsSections';
 import { HomeHeroDepth } from './HomeHeroDepth';
 import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
+import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { homeMarketing } from '../content/marketingSeo';
@@ -2248,7 +2249,7 @@ function MarketingHomePage() {
 
       {isDemoModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-black/10 bg-white p-5 text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
+          <div className="home-demo-request-surface w-full max-w-md rounded-2xl border border-black/10 bg-white p-5 text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
             {demoModalMode !== 'login' ? (
               <div className="mb-3 flex items-start justify-between gap-3">
                 <div>

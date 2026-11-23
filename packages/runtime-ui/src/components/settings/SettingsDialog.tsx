@@ -1,4 +1,6 @@
 import {AccountServerSettings} from './AccountServerSettings';
+import { AppearanceSettings } from './AppearanceSettings';
+import './settings-appearance.css';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
@@ -45,6 +47,7 @@ import {
   Globe,
   Mic,
   Monitor,
+  Palette,
   Users,
   Smartphone,
   Speaker,
@@ -87,6 +90,7 @@ type SettingsSidebarTab =
   | 'billing'
   | 'account'
   | 'company'
+  | 'appearance'
   | 'preferences'
   | 'accessibility'
   | 'ai'
@@ -416,6 +420,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       tab === 'devices' ||
       tab === 'billing' ||
       tab === 'ai' ||
+      tab === 'appearance' ||
       tab === 'preferences' ||
       tab === 'accessibility' ||
       tab === 'system' ||
@@ -460,6 +465,12 @@ export const SettingsDialog = memo(function SettingsDialog({
         label: 'Billing',
         description: 'Your plan and subscription.',
         Icon: CreditCard,
+      },
+      {
+        id: 'appearance',
+        label: 'Appearance',
+        description: 'Theme and device appearance.',
+        Icon: Palette,
       },
       {
         id: 'preferences',
@@ -973,11 +984,14 @@ export const SettingsDialog = memo(function SettingsDialog({
             id: 'devices-overview', label: 'Anywhere Access',
             description: 'Manage access from your other devices.', Icon: Monitor,
           }] : []),
+          { id: 'appearance', label: 'Appearance', description: '', Icon: Palette },
           { id: 'account-teams', label: 'Teams', description: '', Icon: Users },
           ...(billingPresentationEnabled && (!companyServerCustom || companyBillingEnabled) ? [{
             id: 'billing-overview',label:'Billing',description:'Your plan and subscription.',Icon:CreditCard,status:undefined,
           }]:[]),
         ];
+      case 'appearance':
+        return [{ id: 'appearance', label: 'Appearance', description: '', Icon: Palette }];
       case 'computer-metrics':
         return [
           {
@@ -1775,6 +1789,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     switch (activeSettingsSectionId) {
       case 'account-teams':
         return <ManagementSettings view="teams" />;
+      case 'appearance':
+        return <AppearanceSettings />;
       case 'account-management-profile':
         return (
           <div className="space-y-4">
@@ -2876,6 +2892,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         zIndex={defaultSection === 'account-model-sharing' ? 100030 : undefined}
         onClose={onClose}
         maxWidth={['billing-overview', 'account-teams'].includes(selectedSettingsSectionMeta?.id ?? '') ? '6xl' : '3xl'}
+        className="settings-appearance-dialog"
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
         headerIcon={<SettingsHeaderIcon className="h-[18px] w-[18px]" />}
       >

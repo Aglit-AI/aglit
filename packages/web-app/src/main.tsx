@@ -5,6 +5,7 @@ import App from './App.tsx';
 // Initialize i18n before rendering - must be imported early
 import './i18n';
 import './index.css';
+import '../../runtime-ui/src/appearance.css';
 import '../../runtime-ui/src/stores/themeStore';
 import { setupGlobalFetchInterceptor } from './utils/fetchWithAuth.ts';
 

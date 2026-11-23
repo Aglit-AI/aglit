@@ -243,8 +243,8 @@ export const Dialog = memo(function Dialog({
     variant === 'default'
       ? ''
       : variant === 'floating-window'
-        ? 'bg-white text-neutral-950 border-2 border-neutral-200 rounded-xl shadow-[0_25px_80px_rgba(15,23,42,0.24)]'
-        : 'bg-transparent border-none shadow-none rounded-none';
+        ? 'aglit-dialog bg-white text-neutral-950 border-2 border-neutral-200 rounded-xl shadow-[0_25px_80px_rgba(15,23,42,0.24)]'
+        : 'aglit-dialog-chromeless bg-transparent border-none shadow-none rounded-none';
 
   const overlayBaseClasses =
     variant === 'default'
@@ -261,10 +261,10 @@ export const Dialog = memo(function Dialog({
     <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
         data-dialog-root="true"
-        className={`fixed inset-0 ${mobilePage ? 'bg-white' : `animate-fade-in-up ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
+        className={`fixed inset-0 ${mobilePage ? 'aglit-dialog-mobile-page bg-white' : `animate-fade-in-up ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
         style={{
           zIndex: resolvedZIndex,
-          backgroundColor: mobilePage ? '#ffffff' : undefined,
+          backgroundColor: mobilePage ? 'var(--aglit-color-surface)' : undefined,
           ...(mobilePage && {
             top: viewportSize.top,
             left: viewportSize.left,
@@ -324,6 +324,7 @@ export const Dialog = memo(function Dialog({
               compactFullscreen ? 'compact-fullscreen' : mobileSheet ? 'mobile-sheet' : 'modal'
             }
             role="dialog"
+            data-appearance-surface={variant === 'chromeless' ? undefined : 'dialog'}
             aria-modal="true"
             onClick={e => e.stopPropagation()}
             onClickCapture={event => {

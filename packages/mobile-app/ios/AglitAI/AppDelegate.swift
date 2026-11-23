@@ -48,6 +48,7 @@ public class AppDelegate: ExpoAppDelegate {
     // delegate attaches this same window; background notification launches still
     // initialize the subscribers without creating a second React host.
     window = UIWindow(frame: UIScreen.main.bounds)
+    window?.backgroundColor = UIColor(named: "SplashScreenBackground")
     factory.startReactNative(
       withModuleName: "main",
       in: window,

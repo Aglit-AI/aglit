@@ -17,7 +17,7 @@ export const SystemPromptPreview = memo(function SystemPromptPreview({
   const frame = output?.screenshotPath || extractToolFramePath(metadata);
   const image = frame ? (
     <ExpandableSecureImage src={frame} alt="Inspected system prompt" dialogTitle="Inspected system prompt"
-      className="h-36 w-full rounded bg-neutral-100 object-contain" />
+      className="h-36 w-full rounded tool-preview-raised object-contain" />
   ) : null;
   if (showResponse) return image;
 
@@ -37,16 +37,16 @@ export const SystemPromptPreview = memo(function SystemPromptPreview({
   return (
     <div className="min-w-0 space-y-2" data-system-prompt-request>
       {image}
-      <div className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950">
-        <div className="flex items-center gap-2 border-b border-neutral-100 px-2.5 py-1.5">
-          <Icon size={12} className="shrink-0 text-neutral-600" aria-hidden="true" />
+      <div className="overflow-hidden rounded-lg border tool-preview-border tool-preview-surface tool-preview-text">
+        <div className="flex items-center gap-2 border-b tool-preview-border px-2.5 py-1.5">
+          <Icon size={12} className="shrink-0 tool-preview-secondary" aria-hidden="true" />
           <span className="text-[11px] font-medium leading-4">{title}</span>
-          {app ? <span className="ml-auto text-[10px] text-neutral-500">{app}</span> : null}
+          {app ? <span className="ml-auto text-[10px] tool-preview-secondary">{app}</span> : null}
         </div>
         <div className="space-y-2 px-2.5 py-2 text-[10px] leading-[14px]">
           <p>{description}</p>
           {!inspecting && !denying ? (
-            <p className="text-neutral-500">Any required credential is entered through protected input.</p>
+            <p className="tool-preview-secondary">Any required credential is entered through protected input.</p>
           ) : null}
         </div>
       </div>

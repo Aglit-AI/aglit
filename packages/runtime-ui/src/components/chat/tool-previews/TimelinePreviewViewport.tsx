@@ -70,7 +70,7 @@ export function TimelinePreviewViewport({
       <div
         data-prevent-assistant-dialog
         data-timeline-tool-preview-card
-        className={`group relative w-full min-w-0 overflow-hidden rounded text-neutral-900 ${className}`}
+        className={`group relative w-full min-w-0 overflow-hidden rounded tool-preview-text ${className}`}
         style={{ maxHeight: TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX }}
       >
         <div

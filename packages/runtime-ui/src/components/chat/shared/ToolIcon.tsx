@@ -21,13 +21,13 @@ type ToolIconProps = {
   tone?: 'default' | 'dark';
 };
 
-const applyTone = (node: React.ReactNode, tone: ToolIconProps['tone']): React.ReactNode => {
-  if (tone !== 'dark' || !React.isValidElement(node)) {
+const applyTone = (node: React.ReactNode, _tone: ToolIconProps['tone']): React.ReactNode => {
+  if (!React.isValidElement(node)) {
     return node;
   }
   const existingStyle = (node.props as { style?: React.CSSProperties }).style;
   return React.cloneElement(node as React.ReactElement<{ style?: React.CSSProperties }>, {
-    style: { ...existingStyle, color: '#0a0a0a' },
+    style: { ...existingStyle, color: 'var(--aglit-tool-glyph-color, var(--aglit-color-text))' },
   });
 };
 
@@ -36,7 +36,7 @@ export const ToolIcon = memo(function ToolIcon({
   toolPresentation,
   src,
   iconClassName = 'rounded-sm',
-  glyphClassName = 'h-3.5 w-3.5 shrink-0 text-white',
+  glyphClassName = 'aglit-tool-glyph h-3.5 w-3.5 shrink-0',
   fallback = null,
   tone = 'default',
 }: ToolIconProps) {
@@ -63,7 +63,7 @@ export const ToolIcon = memo(function ToolIcon({
   }
   const semanticGlyph = resolveCoreToolPillGlyph(toolId, glyphClassName, normalizedAction);
   const fallbackIcon = fallback ?? applyTone(semanticGlyph, tone) ?? (
-    <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
+    <Wrench className="aglit-tool-glyph h-3.5 w-3.5 shrink-0" aria-hidden="true" />
   );
   const iconSrc = src ?? presentation?.icon ?? toolPresentation?.appIcon ?? null;
   if (iconSrc) {

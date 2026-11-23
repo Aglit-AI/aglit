@@ -211,7 +211,7 @@ export function EmployeeActionPreview({
   return (
     <section aria-label="Employee result" className="min-w-0 space-y-1 text-[10px] leading-[14px]">
       {capacities.slice(0, 8).map((employee, index) => (
-        <article key={`capacity-${index}`} className="min-w-0 rounded-lg border border-neutral-200 bg-white px-2 py-1.5 text-neutral-950">
+        <article key={`capacity-${index}`} className="min-w-0 rounded-lg border tool-preview-border tool-preview-surface px-2 py-1.5 tool-preview-text">
           <h4 className="mb-0.5 break-words text-[11px] font-semibold">
             {text(employee.name) ?? text(employee.employee_name) ?? 'Computer resources'}
           </h4>
@@ -220,13 +220,13 @@ export function EmployeeActionPreview({
       ))}
       {rows.map((row, index) => (
         <TaskActivityCard key={index} icon={row.chat ? MessageCircle : Users} navigation={null}>
-          <p className="break-words text-[11px] font-semibold text-foreground">{row.title}</p>
-          {row.detail ? <p className="mt-1 break-words text-muted-foreground">{row.detail}</p> : null}
+          <p className="break-words text-[11px] font-semibold tool-preview-text">{row.title}</p>
+          {row.detail ? <p className="mt-1 break-words tool-preview-secondary">{row.detail}</p> : null}
         </TaskActivityCard>
       ))}
-      {summary ? <p className="break-words text-muted-foreground">{summary}</p> : null}
+      {summary ? <p className="break-words tool-preview-secondary">{summary}</p> : null}
       {!rows.length && !capacities.length && !summary ? (
-        <p className="text-muted-foreground">
+        <p className="tool-preview-secondary">
           {empty ??
             (data?.success === true
               ? 'Employee operation completed.'
@@ -238,21 +238,21 @@ export function EmployeeActionPreview({
           <p className="break-words text-[11px] font-semibold">
             {text(device.device_name) ?? 'Computer unavailable'}
           </p>
-          <p className="mt-1 text-muted-foreground">Connection unavailable. Some results could not be retrieved.</p>
+          <p className="mt-1 tool-preview-secondary">Connection unavailable. Some results could not be retrieved.</p>
         </TaskActivityCard>
       ))}
       {partial && !chatResultsIncomplete ? (
-        <p className="text-muted-foreground">Partial results; some employees are unavailable.</p>
+        <p className="tool-preview-secondary">Partial results; some employees are unavailable.</p>
       ) : null}
       {chatResultsIncomplete ? (
-        <p className="text-muted-foreground">Some employee chat results could not be verified.</p>
+        <p className="tool-preview-secondary">Some employee chat results could not be verified.</p>
       ) : null}
-      {paged ? <p className="text-muted-foreground">More results are available on the next page.</p> : null}
+      {paged ? <p className="tool-preview-secondary">More results are available on the next page.</p> : null}
       {chats.length > 8 || people.length > 8 ||
       records(data?.tasks).length > 8 ||
       records(data?.runs).length > 8 ||
       records(data?.approvals ?? data?.pending_approvals).length > 8 ? (
-        <p className="text-muted-foreground">More results are available in Response.</p>
+        <p className="tool-preview-secondary">More results are available in Response.</p>
       ) : null}
     </section>
   );

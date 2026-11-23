@@ -28,7 +28,7 @@ import { isTaskToolName, isTodoToolName } from './toolPresentationModel';
 
 export const resolveCoreToolPillGlyph = (
   toolName?: string | null,
-  className = 'h-3.5 w-3.5 text-white',
+  className = 'aglit-tool-glyph h-3.5 w-3.5',
   action?: string | null,
   platform?: unknown
 ): React.ReactNode | null => {

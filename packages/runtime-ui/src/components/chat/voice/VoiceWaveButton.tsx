@@ -202,7 +202,7 @@ export function VoiceWaveButton({
         ${hasLabel ? 'gap-2 px-3' : ''}
         transition-all duration-150 ease-out
         disabled:opacity-50 disabled:cursor-not-allowed
-        focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900
+        focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--aglit-color-surface)]
         ${getButtonClasses()}
         ${className}
       `}
@@ -256,7 +256,7 @@ export function VoiceWaveButton({
             return (
               <div
                 key={index}
-                className="rounded-full bg-white"
+                className="aglit-voice-wave-bar rounded-full"
                 style={{
                   width: barWidth,
                   height: isActive ? activeHeight : idleHeight,

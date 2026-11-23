@@ -4,6 +4,7 @@ import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { ExpandableText } from '../../shared/ExpandableText';
 import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
 import { AgentHintCard } from './AgentHintCard';
+import './chat-message-appearance.css';
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -953,11 +954,9 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   const userMessageTextClass = compactSpacing
     ? 'chat-message-user-text text-sm leading-relaxed'
     : 'chat-message-user-text text-sm';
-  const assistantTextBaseClass = isFinalMessage
-    ? `text-neutral-950 ${assistantMessageTextClass}`
-    : showAssistantThinkingStyle
-      ? `text-neutral-600 ${assistantMessageTextClass}`
-      : `text-neutral-950 ${assistantMessageTextClass}`;
+  const assistantTextBaseClass = !isFinalMessage && showAssistantThinkingStyle
+    ? `chat-message-assistant-secondary ${assistantMessageTextClass}`
+    : `chat-message-assistant-text ${assistantMessageTextClass}`;
   const assistantTextClass = [
     assistantTextBaseClass,
     isActiveThinkingAssistant ? 'assistant-text-glow' : '',

@@ -1,0 +1,3 @@
+@import './appearance-components.css';
+@import './components/chat/tool-previews/tool-preview-appearance.css';
+@import './components/chat/tool-previews/markdown-appearance.css';

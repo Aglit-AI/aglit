@@ -36,7 +36,7 @@ export const ScreenshotPreview = memo(
     const shouldLoadScreenshot = !isTimelinePreview || hasEnteredPrefetchRange;
     const hasScreenshot = Boolean(screenshotUrl && !imageError);
     const actionCaption = actionLabel && !hasScreenshot && !hasSelfDescribingBody ? (
-      <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+      <span className="text-[10px] font-normal tool-preview-secondary">({actionLabel})</span>
     ) : undefined;
 
     useEffect(() => {
@@ -64,20 +64,20 @@ export const ScreenshotPreview = memo(
     }, [shouldLoadScreenshot, screenshotUrl, imageError]);
 
     return (
-      <div className="space-y-2 text-foreground">
+      <div className="space-y-2 tool-preview-text">
         {(!isTimelinePreview || (!hasScreenshot && !hasSelfDescribingBody)) ? (
           <ToolPreviewHeader icon={icon} title={title} status={status ?? actionCaption} reason={reason} />
         ) : null}
         {!isTimelinePreview && description ? (
-          <div className="text-xs text-muted-foreground">{description}</div>
+          <div className="text-xs tool-preview-secondary">{description}</div>
         ) : null}
         {screenshotUrl && !imageError && (
           <div
             ref={screenshotRef}
             className={
               isTimelinePreview
-                ? 'overflow-hidden bg-background'
-                : 'h-40 overflow-hidden rounded-lg bg-background'
+                ? 'overflow-hidden tool-preview-surface'
+                : 'h-40 overflow-hidden rounded-lg tool-preview-surface'
             }
             style={isTimelinePreview ? { height: TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX } : undefined}
           >

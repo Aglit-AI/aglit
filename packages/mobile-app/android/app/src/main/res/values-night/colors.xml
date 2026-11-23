@@ -1,1 +1,4 @@
-<resources/>
+<resources>
+  <color name="splashscreen_background">#1c1c1e</color>
+  <color name="aglit_canvas">#1c1c1e</color>
+</resources>
