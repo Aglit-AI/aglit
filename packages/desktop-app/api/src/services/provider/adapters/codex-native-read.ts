@@ -9,7 +9,7 @@ import { PathManager } from '../../../utils/path-manager';
  */
 export const CODEX_NATIVE_READ_HOOK_FILENAME = 'native-read-guard.cjs';
 
-const READ_COMMANDS = ['cat', 'head', 'tail', 'sed', 'wc', 'ls', 'nl'] as const;
+const READ_COMMANDS = ['cat', 'head', 'tail', 'sed', 'wc', 'ls', 'nl', 'du'] as const;
 const SYSTEM_BIN_DIRECTORIES = ['/bin', '/usr/bin'];
 
 const RG_DEFAULT_IGNORE_GLOBS = [
@@ -78,7 +78,7 @@ const fs = require('fs');
 const path = require('path');
 const BIN = ${JSON.stringify(binaries)};
 const RG_IGNORE = ${JSON.stringify(RG_DEFAULT_IGNORE_GLOBS)};
-const HINT = 'The native shell is read-only: run one direct rg, cat, head, tail, sed -n, wc, ls or nl command (no pipes, redirects, chaining or cd; set workdir instead). Use Aglit tools for anything else.';
+const HINT = 'The native shell is read-only: run one direct rg, cat, head, tail, sed -n, wc, ls, nl or du command (no pipes, redirects, chaining or cd; set workdir instead). Use Aglit tools for anything else.';
 const out = value => { process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',...value}})); process.exit(0); };
 const deny = reason => out({permissionDecision:'deny',permissionDecisionReason:reason || HINT});
 const tokenize = command => {
@@ -114,6 +114,7 @@ const FLAGS = {
   wc: /^-[lwcm]+$/u,
   ls: /^-[1aAlhRtrSdFp]+$/u,
   nl: /^-(?:b[atn]|n(?:ln|rn|rz)|w\\d+|v\\d+|s)$/u,
+  du: /^-(?:[shkmcx]+|d\\d{1,2})$/u,
 };
 const RG_VALUE = new Set(['-g','--glob','-t','--type','-m','--max-count','-C','--context','-A','--after-context','-B','--before-context']);
 const RG_PASS = new Set(['-n','--line-number','-l','--files-with-matches','-c','--count','-F','--fixed-strings','--no-heading','--with-filename','--color=never','--files','-i','--ignore-case','-S','--smart-case','-w','--word-regexp','-v','--invert-match','-o','--only-matching','--hidden','-u','--no-ignore']);
@@ -143,6 +144,10 @@ const check = (name, args) => {
       if (i!==0||arg!=='-n'||!SED_SCRIPT.test(args[1]||'')) deny('Only sed -n with line-range print scripts (for example sed -n 10,40p file) is allowed.');
       i+=1; continue;
     }
+    if (name==='du'&&arg==='-d') {
+      if (!/^\\d{1,2}$/u.test(args[i+1]||'')) deny('du -d needs a depth number.');
+      i+=1; continue;
+    }
     if ((name==='head'||name==='tail')&&(arg==='-n'||arg==='-c')) {
       if (!/^\\+?\\d+$/u.test(args[i+1]||'')) deny(name + ' ' + arg + ' needs a number.');
       i+=1; continue;
@@ -151,7 +156,7 @@ const check = (name, args) => {
   }
   if (name==='sed'&&args[0]!=='-n') deny('Only sed -n with line-range print scripts is allowed.');
   // Without a file these read stdin and would wait forever.
-  if (name!=='ls'&&operands===0) deny(name + ' needs a file path.');
+  if (name!=='ls'&&name!=='du'&&operands===0) deny(name + ' needs a file path.');
 };
 try {
   const input=JSON.parse(fs.readFileSync(0,'utf8'));
