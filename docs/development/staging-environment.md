@@ -208,7 +208,8 @@ For cutover, define the write-freeze window, final consistent import, acceptance
 checks and original-owner rollback procedure before stopping the live service.
 The packaged Staging installer configures the existing ingress to honor an
 owner-only maintenance marker in the original Staging state directory. Routine
-installs refuse an active marker. This stops ingress admission only; the cutover
+installs refuse an active marker. While it is set, new requests wait up to 30 seconds
+for it to clear and then receive 503; this pauses the ingress only, and the cutover
 must also stop or account for all other writers, including local services, and
 keep the fence in place until the promoted or restored release is verified.
 After writes begin on the shared engine, rolling back just the application slot
