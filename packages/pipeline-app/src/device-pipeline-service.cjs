@@ -856,11 +856,17 @@ function createDevicePipelineService(options = {}) {
       catch{command.waitReason='Blocked: original native candidate result is missing or differs from this release';command.admissionNotStarted=true;saveRun(run);return;}
     }
     let buildDirectory=run.buildDirectory;
+    const waitForSourceLane=()=>{
+      if(remote||!laneHeld(buildDirectory,run.id))return false;
+      command.waitReason='Waiting for another run to release this build source';
+      command.capacityRetryAt=Date.now()+30000;saveRun(run);return true;
+    };
     // Platform branches keep their native outputs and dependencies isolated.
     // The common reusable source remains frozen for common/join stages.
     if(node.branch && !remote){
       if(run.cacheReuse?.source?.layout==='reusable-v1'){
         buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),run.buildDirectory);
+        if(waitForSourceLane())return;
         privateMkdir(path.dirname(buildDirectory));
         // Checkout once per branch/run. Following commands share its workspace,
         // including deliberate generated/tracked files from preceding steps.
@@ -875,6 +881,8 @@ function createDevicePipelineService(options = {}) {
         try{ownedWorktree(buildDirectory);}catch{command.waitReason='Legacy branch source is absent; explicit closed-run migration required';saveRun(run);return;}
       }
     }
+    // A same-commit run still owns its output lane; HEAD equality is not closure.
+    if(waitForSourceLane())return;
     if(node.acceptance?.target==='cli'){
       try{
         if(!remote||(node.packageSource||run.packagePath)!=='packages/cli')throw Error('CLI acceptance requires an explicitly authorized device');
@@ -904,6 +912,8 @@ function createDevicePipelineService(options = {}) {
       try { attempt.notificationScope=await options.agentAdapter.getStepNotificationScope(); }
       catch { /* No audience is safer than sending to a later signed-in account. */ }
     }
+    // Recheck after awaited preparation/notification work, before recording admission.
+    if(waitForSourceLane())return;
     if(adapter?.tracksSubmission===true)attempt.admissionSubmitted=false;
     const beforeSubmit=()=>{if(attempt.admissionSubmitted===false){attempt.admissionSubmitted=true;saveRun(run);}};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
