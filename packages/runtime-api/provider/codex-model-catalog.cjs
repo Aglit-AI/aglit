@@ -33,4 +33,44 @@ async function readCodexModelCatalog(request) {
   return parseCodexAccountModels({ data: entries });
 }
 
-module.exports = { CODEX_CLIENT_VERSION, parseCodexAccountModels, readCodexModelCatalog };
+
+/** Native account capability only: fixed upstream, bounded response, original owner checks.
+ * Preserve provider metadata instead of manufacturing Codex capability defaults. */
+async function readCodexBackendModelCatalog(options) {
+  const { accessToken, accountId, signal, assertOwner } = options;
+  const version = options.clientVersion ?? CODEX_CLIENT_VERSION;
+  if (typeof accessToken !== 'string' || !accessToken || accessToken.length > 65536 ||
+      /[\x00-\x1f\x7f]/.test(accessToken) ||
+      accountId != null && (typeof accountId !== 'string' || !accountId || accountId.length > 256 ||
+        /[\x00-\x1f\x7f]/.test(accountId)) ||
+      typeof version !== 'string' || !/^[A-Za-z0-9.+_-]{1,80}$/.test(version) ||
+      typeof assertOwner !== 'function' || !signal) throw Error('Native account catalog unavailable');
+  const lifetime = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+  await assertOwner(); lifetime.throwIfAborted();
+  const response = await fetch('https://chatgpt.com/backend-api/codex/models?client_version=' +
+    encodeURIComponent(version), { redirect: 'error', signal: lifetime,
+      headers: { authorization: 'Bearer ' + accessToken,
+        ...(accountId ? { 'ChatGPT-Account-ID': accountId } : {}) } });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw Object.assign(Error('Native account catalog unavailable'), { httpStatus: response.status });
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw Error('Native account catalog unavailable');
+  const chunks = []; let bytes = 0;
+  let data;
+  try {
+    for (;;) {
+      const next = await reader.read(); if (next.done) break;
+      bytes += next.value.byteLength;
+      if (bytes > 1048576) throw Error('Native account catalog unavailable');
+      chunks.push(Buffer.from(next.value));
+    }
+    data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    parseCodexAccountModels(data, 'backend');
+  } finally { await reader.cancel().catch(() => undefined); }
+  await assertOwner(); lifetime.throwIfAborted();
+  return data;
+}
+
+module.exports = { CODEX_CLIENT_VERSION, parseCodexAccountModels, readCodexModelCatalog, readCodexBackendModelCatalog };
