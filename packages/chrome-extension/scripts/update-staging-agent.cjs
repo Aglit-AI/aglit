@@ -48,6 +48,16 @@ async function liveExtension(bridge) {
   return info.result;
 }
 
+// The .app bundle of the Chrome process the bridge is connected to, if any.
+function runningChromeBundle() {
+  try {
+    const connection = JSON.parse(fs.readFileSync(path.join(userData, 'open-browser-use', 'connection.json'), 'utf8'));
+    const executable = execFileSync('/bin/ps', ['-p', String(connection.browserPid), '-o', 'comm='], { encoding: 'utf8', timeout: 1500 }).trim();
+    const bundle = executable.replace(/\/Contents\/MacOS\/Google Chrome$/, '');
+    return bundle !== executable && bundle.endsWith('/Google Chrome.app') ? bundle : undefined;
+  } catch { return undefined; }
+}
+
 async function main() {
   if (process.platform !== 'darwin') throw Error('Staging extension updates currently run on macOS agents');
   if (!fs.existsSync(path.join(userData, 'deploy/chrome-extension-managed/metadata.json')))
@@ -65,9 +75,16 @@ async function main() {
     if (prepared.version !== version) throw Error(`Prepared ${prepared.version}, expected ${version}`);
     console.log(`Installed Staging extension ${version} for ${prepared.extensionId} at ${prepared.path}`);
 
+    let current;
+    try { current = await liveExtension(bridge); } catch {}
+    if (current?.metadata?.extensionId === prepared.extensionId && current.version === version) {
+      console.log(`Chrome is already running Staging extension ${version}`);
+      return;
+    }
     // The extension's private update page reloads it when the files on disk changed.
+    // Open it in the Chrome the bridge is connected to; a machine can have several installs.
     const page = `chrome-extension://${prepared.extensionId}/managed-update.html?id=${prepared.extensionId}&version=${encodeURIComponent(version)}`;
-    execFileSync('/usr/bin/open', ['-a', bridge.resolveMacChromeBundle(), page], { timeout: 10000 });
+    execFileSync('/usr/bin/open', ['-a', runningChromeBundle() || bridge.resolveMacChromeBundle(), page], { timeout: 10000 });
 
     let last = 'not connected';
     for (const deadline = Date.now() + 90000; Date.now() < deadline;) {
