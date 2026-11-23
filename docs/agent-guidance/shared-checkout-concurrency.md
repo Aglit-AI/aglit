@@ -44,7 +44,8 @@ was deleted; the branch and the files simply disagreed.
 | Preview either | add `--dry-run` |
 | Resolve conflicts you prepared | add `--resolve <path>=<file>` (committed content, `-` deletes) and `--resolve-local <path>=<file>` (content to keep on disk) |
 | Claim files while you resolve them | `node scripts/dev/path-lease.cjs acquire --owner <chat> --reason <why> -- <paths>`; `release <id>`; `list` |
-| Merge dev-swarm through a commit into master | `node scripts/dev/merge-into-base.cjs --base master --integration dev-swarm --through <commit> [--dry-run]` |
+| Merge dev-swarm through a commit into master | `node scripts/dev/merge-into-base.cjs --base master --integration dev-swarm --through <commit> [--dry-run] [--no-check]` |
+| Build-check a merge or any commit against its base | `node scripts/dev/verify-merge-tree.cjs --wait --base <commit> --commit <commit>` |
 
 `commit-owned-paths.cjs` compares each path at three points: your base (the
 checkout's `HEAD`), your file on disk, and the remote tip. It takes your version
@@ -81,6 +82,20 @@ commit) into the base on the remote. It builds the merge in a temporary index,
 never touches the checkout, never rewrites a published commit, and pushes
 non-forced, rebuilding if the base moved.
 
+**Build check before the push.** Dev runs dev-swarm's later commits and
+everyone's uncommitted edits, so a range that works on Dev can still need
+something the base never gets. Before pushing, `verify-merge-tree.cjs` checks
+out the exact merge commit in a private snapshot
+(`~/.aglit-ai/pipeline/merge-check/<checkout>/`), builds the shared packages,
+runs each step of the `type-check` script of every package the range changes
+or that depends on one, and runs `node --check` on changed scripts. A check
+that already fails on the base blocks only on diagnostics the merge adds.
+Agents keep working meanwhile; nothing is paused. Results are kept per Git
+tree. The CLI waits for the check (`--no-check` skips it). The project page
+runs it in the background and pushes when it passes, only on a computer whose
+Dev runtime already builds that checkout, because the check runs the
+checkout's own build scripts.
+
 ### Project page actions
 
 The project page's Review view runs the same tools on the project computer
@@ -98,7 +113,8 @@ The project page's Review view runs the same tools on the project computer
   fallback (and which commit), the last build error with its file, and
   **Rebuild Dev** (signals the source watcher).
 - **Merge into <base>** beside the review endpoint merges the integration
-  branch through the selected commit with `merge-into-base.cjs`.
+  branch through the selected commit with `merge-into-base.cjs`, after the
+  build check above passes ("Checking the build…" until then).
 
 ## The review guide
 

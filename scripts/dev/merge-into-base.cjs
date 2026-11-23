@@ -5,7 +5,9 @@
 // branch, index and files are never touched, and no published commit is
 // rewritten. The push is non-forced: if the base moved, it rebuilds and retries.
 //
-//   node scripts/dev/merge-into-base.cjs --base master --integration dev-swarm [--through <commit>] [--dry-run]
+//   node scripts/dev/merge-into-base.cjs --base master --integration dev-swarm [--through <commit>] [--dry-run] [--no-check]
+// Before pushing, the CLI builds the exact merged tree on its own
+// (verify-merge-tree.cjs); --no-check skips that.
 // The project Review tab's "Merge into <base>" uses mergeIntoBase().
 // Policy: docs/agent-guidance/shared-checkout-concurrency.md
 const { createGit, repoRoot } = require('./git-shared-checkout.cjs');
@@ -56,12 +58,26 @@ function mergeIntoBase({ root, base, integration, through, remote = 'origin', dr
 
 module.exports = { mergeIntoBase };
 
-if (require.main === module) {
+if (require.main === module) (async () => {
   try {
     const argv = process.argv.slice(2);
     const value = name => { const index = argv.indexOf(name); return index < 0 ? undefined : argv[index + 1]; };
-    const result = mergeIntoBase({ root: repoRoot(), base: value('--base') ?? 'master', integration: value('--integration') ?? 'dev-swarm',
-      through: value('--through'), remote: value('--remote') ?? 'origin', dryRun: argv.includes('--dry-run') });
+    const options = { root: repoRoot(), base: value('--base') ?? 'master', integration: value('--integration') ?? 'dev-swarm',
+      through: value('--through'), remote: value('--remote') ?? 'origin', dryRun: argv.includes('--dry-run') };
+    const check = !options.dryRun && !argv.includes('--no-check');
+    let result = mergeIntoBase({ ...options, push: !check });
+    if (check && !result.conflicts.length && result.commits) {
+      const { runVerification } = require('./verify-merge-tree.cjs');
+      console.log(`Checking that ${result.base} plus ${result.integration} through ${result.through.slice(0, 10)} builds on its own…`);
+      const verified = await runVerification({ source: options.root, base: result.base_tip, commit: result.commit });
+      for (const item of verified.checks) console.log(`${item.ok ? 'ok  ' : 'FAIL'} ${item.name} (${Math.round(item.ms / 1000)}s)${item.ok ? '' : '\n' + item.output}`);
+      if (!verified.ok) throw Error(`not merged: the merged tree does not build on its own`);
+      const git = createGit(options.root, {}, { hooks: true });
+      const push = git.run(['push', '-q', options.remote, `${result.commit}:refs/heads/${result.base}`], { allowFail: true });
+      if (push.status !== 0) throw Error(`push to ${result.base} was refused (it may have moved); run again: ${String(push.stderr).trim().split('\n').pop()}`);
+      git.run(['update-ref', `refs/remotes/${options.remote}/${result.base}`, result.commit, result.base_tip], { allowFail: true });
+      result = { ...result, pushed: true };
+    }
     if (result.conflicts.length) {
       console.error(`${result.integration} through ${result.through.slice(0, 10)} conflicts with ${result.base}:\n  ${result.conflicts.join('\n  ')}`);
       process.exitCode = 2;
@@ -71,4 +87,4 @@ if (require.main === module) {
     console.error(`merge-into-base: ${error.message}`);
     process.exit(1);
   }
-}
+})();

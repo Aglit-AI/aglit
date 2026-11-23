@@ -160,6 +160,24 @@ $defs:
           fast_forward: {type: boolean}
           pushed: {type: boolean}
           conflicts: {type: array, items: {type: string}}
+          build_check:
+            type: object
+            description: Build check of the exact merged tree (scripts/dev/verify-merge-tree.cjs). The merge is pushed only after it passes.
+            required: [state]
+            properties:
+              state: {type: string, enum: [running, pending, passed, failed, unavailable]}
+              tree: {type: string}
+              current: {type: [string, 'null']}
+              started: {type: string}
+              message: {type: string}
+              failures:
+                type: array
+                items:
+                  type: object
+                  required: [name, output]
+                  properties:
+                    name: {type: string}
+                    output: {type: string}
       dev_rebuild:
         type: object
         required: [requested]

@@ -36,9 +36,11 @@ function relink(sourceModules,snapshotModules,source,snapshot){
  }
 }
 
-function prepareCommittedSource({source,root}){
+// `commit` defaults to the checkout's HEAD; verify-merge-tree.cjs passes a
+// merge it has not published yet.
+function prepareCommittedSource({source,root,commit:wanted='HEAD'}){
  const snapshot=path.join(root,'committed-source');
- const commit=git(source,['rev-parse','--verify','HEAD^{commit}']);
+ const commit=git(source,['rev-parse','--verify',wanted+'^{commit}']);
  fs.mkdirSync(snapshot,{recursive:true,mode:0o700});
  // The snapshot is its own minimal repository (no hooks, objects borrowed from
  // the checkout) so build steps that ask Git for HEAD or status get answers for

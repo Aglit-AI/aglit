@@ -18,6 +18,7 @@ import { DevSwarmReviewError, readReviewBranches } from './dev-swarm-review';
 const shared = require('../../../../../../scripts/dev/git-shared-checkout.cjs');
 const { advanceSharedCheckout } = require('../../../../../../scripts/dev/advance-shared-checkout.cjs');
 const { mergeIntoBase } = require('../../../../../../scripts/dev/merge-into-base.cjs');
+const { verificationStatus } = require('../../../../../../scripts/dev/verify-merge-tree.cjs');
 
 const run = promisify(execFile);
 const noHooks = ['-c', `core.hooksPath=${join(tmpdir(), 'aglit-no-git-hooks')}`];
@@ -179,7 +180,31 @@ export async function syncDevSwarmCheckout(projectPath: string, expectedBaseTip?
   return { synced: true, pushed, push_error, head: head ?? undefined, previous_head: before ?? undefined, conflicts: [] };
 }
 
-/** Merge the integration branch through `through` into the base on origin, without touching the checkout. */
+type BuildCheck = { state: 'running' | 'pending' | 'passed' | 'failed' | 'unavailable'; tree?: string; current?: string | null;
+  started?: string; message?: string; failures?: { name: string; output: string }[] };
+
+// The merge check runs the checkout's own build scripts (verify-merge-tree.cjs).
+// Synced project files never run code here, so it runs only where this computer's
+// Dev runtime already builds this checkout from source, with a real Node.
+async function checkMergeBuild(projectPath: string, base: string, commit: string): Promise<BuildCheck> {
+  const owner = JSON.parse(await readFile(join(devProfileRoot, 'source-watch.json'), 'utf8').catch(() => 'null'));
+  const node = [join(homedir(), '.local/bin/node'), '/opt/homebrew/bin/node', '/usr/local/bin/node'].find(file => existsSync(file));
+  const script = join(projectPath, 'scripts/dev/verify-merge-tree.cjs');
+  if (!owner || typeof owner.source !== 'string' || await realpath(owner.source).catch(() => '') !== await realpath(projectPath) || !node || !existsSync(script)) {
+    return { state: 'unavailable', message: 'The build check runs on a computer whose Dev runtime builds this checkout.' };
+  }
+  const status = verificationStatus({ source: projectPath, base, commit, worker: { node, script } });
+  const failures = status.state === 'failed' ? (status.result.checks as { name: string; ok: boolean; output?: string }[])
+    .filter(check => !check.ok).map(check => ({ name: check.name, output: String(check.output ?? '').slice(-1500) })) : undefined;
+  return { state: status.state, tree: status.tree, current: status.current ?? null, started: status.started ?? status.result?.started,
+    ...(failures ? { failures } : {}) };
+}
+
+/**
+ * Merge the integration branch through `through` into the base on origin, without touching the checkout.
+ * The exact merged tree must pass the build check first; until then this returns pushed: false with
+ * the check's state, and the Review tab asks again.
+ */
 export async function mergeDevSwarmRange(projectPath: string, through: string) {
   const names = await branches(projectPath);
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -195,10 +220,12 @@ export async function mergeDevSwarmRange(projectPath: string, through: string) {
     const summary = { base: names.baseBranch, integration: names.integrationBranch, through: result.through,
       commit: result.commit, commits: result.commits, fast_forward: result.fast_forward, conflicts: result.conflicts as string[] };
     if (result.conflicts.length || !result.commits) return { ...summary, pushed: false };
+    const build_check = await checkMergeBuild(projectPath, result.base_tip, result.commit);
+    if (build_check.state !== 'passed') return { ...summary, pushed: false, build_check };
     try {
       await git(projectPath, 'push', '-q', 'origin', `${result.commit}:refs/heads/${names.baseBranch}`);
       await git(projectPath, 'update-ref', `refs/remotes/origin/${names.baseBranch}`, result.commit).catch(() => undefined);
-      return { ...summary, pushed: true };
+      return { ...summary, pushed: true, build_check };
     } catch (error) {
       if (attempt === 3) throw new DevSwarmReviewError(`Push to ${names.baseBranch} was refused: ${(error instanceof Error ? error.message : '').split('\n').filter(Boolean).pop() ?? ''}`);
     }

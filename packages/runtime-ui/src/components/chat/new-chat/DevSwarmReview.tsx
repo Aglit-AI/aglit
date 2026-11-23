@@ -284,7 +284,11 @@ export function DevSwarmReview(props: Props) {
   const commitInFlight = useRef(false);
   const [startingCommitChat, setStartingCommitChat] = useState(false);
   const [commitError, setCommitError] = useState('');
-  const [mergeState, setMergeState] = useState<{ step: 'confirm' | 'merging' | 'done' | 'failed'; message?: string; through?: string }>();
+  const [mergeState, setMergeState] = useState<{ step: 'confirm' | 'merging' | 'checking' | 'done' | 'failed'; message?: string; through?: string;
+    failures?: { name: string; output: string }[] }>();
+  // Each merge attempt polls the build check; a newer attempt or Cancel ends the older one.
+  const mergeRun = useRef(0);
+  useEffect(() => () => { mergeRun.current++; }, []);
 
   const startCommitChat = async () => {
     if (commitInFlight.current || !props.onCommitLocalChanges) return;
@@ -347,23 +351,45 @@ export function DevSwarmReview(props: Props) {
   const mergeTarget = embedded && current && !current.target.projectId && review && !local && review.commits.length
     ? (revision || review.head) : undefined;
   const mergeRange = async (through: string) => {
+    const run = ++mergeRun.current;
     setMergeState({ step: 'merging', through });
     try {
+     for (;;) {
       const result = await p1_systemTools.system({
         action: 'merge_dev_swarm_range', employee_id: employeeId, path, commit_sha: through, ...(teamId ? { team_id: teamId } : {}),
       } as Parameters<typeof p1_systemTools.system>[0], `Merge ${review?.integration_branch ?? 'dev-swarm'} through ${through.slice(0, 10)}`, {
         employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
       });
       if (!result.success) throw Error(result.error ? String(result.error).replace(/^.*?Error:\s*/, '').slice(0, 400) : 'The project computer did not answer.');
-      const merged = (result.data as { range_merge?: { pushed: boolean; commit: string; commits: number; fast_forward: boolean; conflicts: string[]; base: string } } | undefined)?.range_merge;
+      if (run !== mergeRun.current) return;
+      const merged = (result.data as { range_merge?: { pushed: boolean; commit: string; commits: number; fast_forward: boolean; conflicts: string[]; base: string;
+        build_check?: { state: string; current?: string | null; message?: string; failures?: { name: string; output: string }[] } } } | undefined)?.range_merge;
       if (!merged) throw Error('The project computer returned no merge result.');
       if (merged.conflicts.length) throw Error(`Conflicts with ${merged.base}: ${merged.conflicts.slice(0, 8).join(', ')}. Sync from ${merged.base} first, then merge again.`);
+      // The exact merged tree builds on its own before anything is pushed (scripts/dev/verify-merge-tree.cjs).
+      const check = merged.build_check;
+      if (check && !merged.pushed && merged.commits) {
+        if (check.state === 'failed') {
+          setMergeState({ step: 'failed', through, failures: check.failures,
+            message: `Not merged: ${merged.base} plus this range doesn’t build on its own. It probably needs a later commit or someone’s uncommitted change.` });
+          return;
+        }
+        if (check.state === 'unavailable') throw Error(`Not merged: ${check.message ?? 'the build check can’t run on this computer.'} Open the project on that computer, or run scripts/dev/merge-into-base.cjs there.`);
+        setMergeState({ step: 'checking', through,
+          message: `Checking that ${merged.base} plus this range builds on its own${check.current ? ` (${check.current})` : ''}. Agents keep working meanwhile; it pushes when the check passes.` });
+        await new Promise(resolve => setTimeout(resolve, 15_000));
+        if (run !== mergeRun.current) return;
+        continue;
+      }
       setMergeState({ step: 'done', through, message: merged.commits
         ? `Merged ${merged.commits} commit(s) into ${merged.base} as ${merged.commit.slice(0, 8)}${merged.fast_forward ? ' (fast-forward)' : ''}.`
         : `${merged.base} already contains ${through.slice(0, 8)}.` });
       setRevision('');
       setRetry(value => value + 1);
+      return;
+     }
     } catch (failure) {
+      if (run !== mergeRun.current) return;
       setMergeState({ step: 'failed', through, message: failure instanceof Error ? failure.message : 'The merge was not published.' });
     }
   };
@@ -396,17 +422,23 @@ export function DevSwarmReview(props: Props) {
               {commit.sha && commit.sha !== 'local' ? `${commit.sha.slice(0, 8)} · ` : ''}{commit.title}
             </option>)}
           </select>
-          {mergeTarget && mergeState?.step !== 'confirm' && <button type="button" disabled={mergeState?.step === 'merging'}
+          {mergeTarget && mergeState?.step !== 'confirm' && <button type="button" disabled={mergeState?.step === 'merging' || mergeState?.step === 'checking'}
             onClick={() => setMergeState({ step: 'confirm', through: mergeTarget })}
             className="min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 text-xs font-semibold hover:bg-[var(--aglit-color-raised)] disabled:opacity-50">
-            {mergeState?.step === 'merging' ? 'Merging…' : `Merge into ${current.review.base_branch ?? 'base'}`}
+            {mergeState?.step === 'merging' ? 'Merging…' : mergeState?.step === 'checking' ? 'Checking the build…' : `Merge into ${current.review.base_branch ?? 'base'}`}
           </button>}
+          {mergeState?.step === 'checking' && <button type="button" className="min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 text-xs"
+            onClick={() => { mergeRun.current++; setMergeState(undefined); }}>Stop waiting</button>}
           {mergeState?.step === 'confirm' && mergeState.through && <div role="group" aria-label="Confirm merge" className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-[var(--aglit-color-raised)] p-2 text-xs">
-            <p className="min-w-0 flex-1">Merge {review?.integration_branch ?? 'dev-swarm'} through <code>{mergeState.through.slice(0, 8)}</code> ({commits.length} commit(s)) into {current.review.base_branch ?? 'the base'} and push? Later commits stay on {review?.integration_branch ?? 'dev-swarm'}. Commits are merged as published, never rewritten.</p>
+            <p className="min-w-0 flex-1">Merge {review?.integration_branch ?? 'dev-swarm'} through <code>{mergeState.through.slice(0, 8)}</code> ({commits.length} commit(s)) into {current.review.base_branch ?? 'the base'} and push? The merged result is built on its own first, without later commits or uncommitted changes, and pushed only if it builds. Later commits stay on {review?.integration_branch ?? 'dev-swarm'}. Commits are merged as published, never rewritten.</p>
             <button type="button" className="min-h-9 rounded-md bg-black px-3 font-semibold text-[var(--aglit-color-on-primary)]" onClick={() => void mergeRange(mergeState.through!)}>Merge and push</button>
             <button type="button" className="min-h-9 rounded-md border border-[var(--aglit-color-border)] px-3" onClick={() => setMergeState(undefined)}>Cancel</button>
           </div>}
           {mergeState?.message && <p role={mergeState.step === 'failed' ? 'alert' : 'status'} className={`w-full text-xs ${mergeState.step === 'failed' ? 'text-[var(--aglit-color-danger)]' : ''}`}>{mergeState.message}</p>}
+          {mergeState?.failures?.map(failure => <details key={failure.name} className="w-full text-xs">
+            <summary className="cursor-pointer font-semibold">{failure.name}</summary>
+            <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--aglit-color-code)] p-2">{failure.output}</pre>
+          </details>)}
         </div>}
         {pending && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Loading changes…</p>}
         {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-xs">
