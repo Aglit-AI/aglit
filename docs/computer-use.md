@@ -1,4 +1,6 @@
 # Computer Use CLI and host onboarding
+> Readable guide: [Computer Use](../.aglit/wiki/product/computer-use.md). This file remains the working note.
+
 
 The CLI installs the existing obfuscated Desktop release as Aglit Computer Use in
 a dedicated per-user `Aglit Computer Use` directory. Mini Computer retains its

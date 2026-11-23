@@ -1,24 +1,58 @@
 ---
 type: guide
 title: Product
-description: The Aglit features in this checkout and the package that owns each one.
+description: The features, grouped the way a person meets them.
 tags: [product, features]
 ---
 
-Aglit connects a person's computers, phones, and employees so work can run on the machine that owns it. The Console and the mobile app are views onto that same signed-in experience. Desktop and Host are the apps that sit on the computers.
+Start with the job, then the computer it runs on.
 
-| Feature | What it is |
+```mermaid
+flowchart TB
+  Work[Doing the work] --> Computers[On a computer]
+  Computers --> Away[From somewhere else]
+  Computers --> Ship[Shipping a change]
+```
+
+## Doing the work
+
+| Feature | What you came for |
 | --- | --- |
-| [Computer Use](computer-use.md) | The desktop app employees use to work on a computer and in the browser |
-| [Host](host.md) | The app for a physical computer and the mini computers it runs |
-| [Mobile](mobile.md) | The iOS and Android app |
-| [Console and site](console.md) | The browser Console and the public marketing site |
-| [CLI](cli.md) | Setup, status, and the public command guide |
-| [Anywhere Access](anywhere-access.md) | Reach a computer that has remote access turned on |
-| [Projects](projects.md) | Synced folders, plus Review, Pipelines, and this Wiki |
-| [Pipelines](pipelines.md) | Device-owned build and release runs from committed definitions |
-| [Chat and tasks](chat-and-tasks.md) | Employee conversations and tracked work |
-| [Private sites](private-sites.md) | Team-only websites served from an employee computer |
-| [Model proxy](model-proxy.md) | Chat models reached through an employee-hosted endpoint |
+| [Employees](teams.md) | Who you talk to, on which computer |
+| [Chat](chat.md) | The conversation with an employee |
+| [Tasks](tasks.md) | A job with an owner, a state, and proof |
+| [Approvals](approvals.md) | When the computer asks before it acts |
+| [Voice](voice.md) | Speaking a chat instead of typing it |
+| [Notifications](notifications.md) | What shows up when something needs you |
 
-How the packages line up is in [Packages](../code/packages.md). How a remote view reaches a computer is in [Architecture](../code/architecture.md).
+[Chat and tasks](chat-and-tasks.md) is the short page that links those two.
+
+## On a computer
+
+| Feature | What you came for |
+| --- | --- |
+| [Computer Use](computer-use.md) | The desktop app employees work in |
+| [Browser](browser.md) | Chrome on that computer, after the screen is allowed |
+| [Host](host.md) | A physical computer and the mini computers on it |
+| [Projects](projects.md) | A folder attached to the account, plus Review, Pipelines, and this Wiki |
+| [The screen](screen.md) | Watching and using that computer's display |
+| [Model proxy](model-proxy.md) | Chat models reached through an endpoint on the computer |
+
+## From somewhere else
+
+| Feature | What you came for |
+| --- | --- |
+| [Anywhere Access](anywhere-access.md) | Letting other signed-in devices reach this computer |
+| [Console and site](console.md) | The browser Console and the public site |
+| [Mobile](mobile.md) | The iPhone and Android app |
+| [CLI](cli.md) | Setup and status from the terminal |
+| [Private sites](private-sites.md) | A team website served from an employee computer |
+
+## Shipping a change
+
+| Feature | What you came for |
+| --- | --- |
+| [Environments](environments.md) | Dev, Staging, and Production |
+| [Pipelines](pipelines.md) | Builds and releases that stay on the device that runs them |
+
+Package ownership is in [Packages](../code/packages.md). The paths between these surfaces are in [Architecture](../code/architecture.md).

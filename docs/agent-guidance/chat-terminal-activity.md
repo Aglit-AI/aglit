@@ -1,4 +1,6 @@
 # Chat terminal activity
+> Readable guide: [Chat](../../.aglit/wiki/product/chat.md). This file remains the working note.
+
 
 A live provider PID and durable task execution status can outlast a chat turn. Neither should keep the composer Stop control active after the client has observed `session_stop`, `session_finalized`, or `session_end`.
 

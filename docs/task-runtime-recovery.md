@@ -1,4 +1,6 @@
 # Task execution and resource recovery
+> Readable guide: [Tasks](../.aglit/wiki/product/tasks.md). This file remains the working note.
+
 
 Agent task plans end with an explicit cleanup todo. Reuse owned idle terminals and close unused resources after verification. Preserve user work, shared services, and deliverable servers. File operations create security/path context without allocating a PTY. Every minute the terminal service releases only unrestricted shells idle for 30 minutes with no pending operations, viewers, alternate screen, or child processes; process inspection failures preserve the shell.
 

@@ -1,4 +1,6 @@
 # Task startup persistence
+> Readable guide: [Tasks](../../.aglit/wiki/product/tasks.md). This file remains the working note.
+
 
 Provider launch follows committed canonical run history and task activation. Activation checks the same run, task, session, unexpired owner lease and starting state in one SQLite transaction. Initial persistence failure retires only that exact owned startup and preserves newer or terminal projections.
 

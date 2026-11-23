@@ -1,4 +1,6 @@
 # Native mobile voice transport ownership
+> Readable guide: [Voice](../.aglit/wiki/product/voice.md). This file remains the working note.
+
 
 The shared voice store hands capture, playback and WebSocket reconnects to the
 native mobile bridge. Native audio can remain active while the WebView is

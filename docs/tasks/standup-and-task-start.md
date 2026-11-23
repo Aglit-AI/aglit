@@ -1,4 +1,6 @@
 # Standup and task start
+> Readable guide: [Tasks](../../.aglit/wiki/product/tasks.md). This file remains the working note.
+
 
 The root, manager and IC prompts share concise outcome guidance. All retain Amazon leadership principles, general Aglit conventions and regular skill improvement from verified lessons. Managers delegate and may do work when employees are overloaded. Substantial work stays in tasks; ordinary steps, corrections and evidence stay with their existing task. Separate reviews are optional unless protections require them.
 

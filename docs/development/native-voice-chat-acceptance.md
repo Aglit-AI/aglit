@@ -1,4 +1,6 @@
 # Native voice and new-chat acceptance
+> Readable guide: [Voice](../../.aglit/wiki/product/voice.md). This file remains the working note.
+
 
 Run this journey in the owning Desktop or Mobile Pipeline's existing installed-app
 workflow, using its exact candidate and original device. Keep the report, timings,

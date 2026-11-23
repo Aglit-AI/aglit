@@ -1,4 +1,6 @@
 # Chat timeline following
+> Readable guide: [Chat](../../.aglit/wiki/product/chat.md). This file remains the working note.
+
 
 New messages, streaming text and resizing tool cards follow the bottom until the
 reader scrolls more than 80 pixels above it. Small upward movements within that
