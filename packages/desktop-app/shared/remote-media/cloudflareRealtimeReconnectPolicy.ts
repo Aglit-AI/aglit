@@ -62,7 +62,10 @@ export const getRemoteDesktopInputMaxAgeMs = (type: unknown): number => {
   // Burst typing shares the ordered DataChannel with hover. A 3s click-staleness
   // window drops keystrokes that are still in flight, which looks like a dead
   // keyboard even though heartbeats still land.
-  if (type === 'type' || type === 'key') {
+  // Clipboard text and dropped files are data the user handed over, not a
+  // position-dependent click. A large paste or file can take seconds to cross
+  // the channel; dropping it as "stale" silently lost pastes and drops.
+  if (type === 'type' || type === 'key' || type === 'clipboard' || type === 'fileDrop') {
     return KEYBOARD_INPUT_MAX_AGE_MS;
   }
   return RELIABLE_INPUT_MAX_AGE_MS;

@@ -445,21 +445,18 @@ export function WebRtcLiveStreamHeaderControls({
     }
   };
 
-  const actionButtonClass = (isActive = false) => isTouchLayout
-    ? [
-      'group flex h-11 w-11 [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-xl text-white transition-colors duration-100',
-      'focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80',
-      isActive ? 'bg-white/25' : 'bg-transparent active:bg-white/15',
-    ].join(' ')
-    : [
-      `group flex h-11 w-11 [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-full border transition`,
-      'focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-black',
-      isActive
-        ? 'border-white bg-white text-black hover:bg-white hover:text-black'
-        : 'border-white/45 bg-black text-white hover:border-white hover:bg-white hover:text-black',
-    ].join(' ');
+  // One material button for every layout (the Console mock's viewer toolbar):
+  // borderless on the translucent dock, a tinted active state, and a hover
+  // tint for mouse users. Touch keeps its 44px target; pointer layouts use 40px.
+  const actionButtonClass = (isActive = false) => [
+    `group flex ${isTouchLayout ? 'h-11 w-11' : 'h-10 w-10'} [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-xl text-white transition-colors duration-100`,
+    'focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80',
+    isActive
+      ? 'bg-white/25'
+      : isTouchLayout ? 'bg-transparent active:bg-white/15' : 'bg-transparent hover:bg-white/10 active:bg-white/15',
+  ].join(' ');
   const interactiveActionButtonClass = (isActive = false) =>
-    `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 ${isTouchLayout ? '' : 'disabled:border-white/20 disabled:bg-black disabled:text-white'}`;
+    `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent`;
   const lastPointerActivationRef = useRef(0);
   const rootDockClass =
     panelPlacement === 'dock-left'
@@ -515,7 +512,7 @@ export function WebRtcLiveStreamHeaderControls({
   const actionItems: React.ReactNode[] = [];
   const touchGroupStarts = new Set(['passwords', 'terminal']);
   const pushAction = (key: string, node: React.ReactNode) => {
-    if (isTouchLayout && actionItems.length > 0 && touchGroupStarts.has(key)) {
+    if (actionItems.length > 0 && touchGroupStarts.has(key)) {
       actionItems.push(
         <div key={`${key}-group`} aria-hidden="true"
           className={useHorizontalDockLayout ? 'mx-0.5 h-6 w-px shrink-0 bg-white/25' : 'my-0.5 h-px w-6 shrink-0 bg-white/25'} />
@@ -524,7 +521,7 @@ export function WebRtcLiveStreamHeaderControls({
     actionItems.push(
       <div
         key={key}
-        className={`flex h-11 w-11 shrink-0 items-center justify-center leading-none ${
+        className={`flex ${isTouchLayout ? 'h-11 w-11' : 'h-10 w-10'} shrink-0 items-center justify-center leading-none ${
           rotateDockItems ? 'rotate-90' : ''
         }`}
       >
@@ -897,7 +894,7 @@ export function WebRtcLiveStreamHeaderControls({
             : 'h-full w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto'
         }`}
       >
-        <div className="m-auto flex shrink-0 items-center gap-2" style={{ flexDirection: 'inherit' }}>
+        <div className={`m-auto flex shrink-0 items-center ${isTouchLayout ? 'gap-2' : 'gap-1'}`} style={{ flexDirection: 'inherit' }}>
           {actionItems}
         </div>
       </div>

@@ -150,6 +150,9 @@ export interface FileDropParams {
   mimeType?: string;
   size?: number;
   dataBase64?: string;
+  transferId?: string;
+  chunkIndex?: number;
+  chunkCount?: number;
   x?: number;
   y?: number;
   coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
@@ -1057,6 +1060,9 @@ export function useVisualStreamInteraction({
         ...(params.mimeType ? { mimeType: params.mimeType } : {}),
         ...(typeof params.size === 'number' ? { size: params.size } : {}),
         ...(params.dataBase64 ? { dataBase64: params.dataBase64 } : {}),
+        ...(params.transferId && typeof params.chunkIndex === 'number' && typeof params.chunkCount === 'number'
+          ? { transferId: params.transferId, chunkIndex: params.chunkIndex, chunkCount: params.chunkCount }
+          : {}),
         ...(typeof params.x === 'number' ? { x: Math.round(params.x) } : {}),
         ...(typeof params.y === 'number' ? { y: Math.round(params.y) } : {}),
         coordinateSystem: resolvedCoordinateSystem,
