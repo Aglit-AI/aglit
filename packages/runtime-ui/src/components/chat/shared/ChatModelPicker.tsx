@@ -295,11 +295,11 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
       className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950"
       onClose={() => { setSetupTarget(null); catalog.retry(); close(); }}>
       <div className="p-5">
-        {setupMatchesRoute && setupTarget === setupScope ? <AgentSettingsDeviceContext.Provider value={props.deviceId ?? routeDeviceId ?? undefined}>
+        {setupTarget === setupScope ? <AgentSettingsDeviceContext.Provider value={props.deviceId ?? routeDeviceId ?? undefined}>
           <Suspense fallback={<p role="status">Loading model settings…</p>}>
-            <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts />
+            <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts remoteDevice={!setupMatchesRoute} />
           </Suspense>
-        </AgentSettingsDeviceContext.Provider> : <p role="status">Open the selected computer to add accounts or models on that device.</p>}
+        </AgentSettingsDeviceContext.Provider> : <p role="status">The selected computer changed. Reopen this to add accounts or models.</p>}
       </div>
     </Dialog> : null}
   </div>;
