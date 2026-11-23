@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {createPipelineControls,isIdleApprovalRun,isIdleUnavailableRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,isIdleApprovalRun,isIdleUnavailableRun,isIdleUnstartedBranchRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const {isRunPromoted,promotionPrerequisitesComplete}=require('./pipeline-promotion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
@@ -957,11 +957,14 @@ function createDevicePipelineService(options = {}) {
     });
     const newerSource=value.pendingSourceCommit && value.pendingSourceCommit!==run.sourceCommit;
     const replaceFailed=newerSource && shouldReplaceFailedRun(run);
-    // Finish an admitted candidate's rollout before taking newer source. Yield
-    // at the existing approval/unavailable boundary, preserving
-    // every production hold and unresolved native owner.
-    const admitted=run.commands.some(command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true));
-    const canSupersede=replaceFailed || !admitted || isIdleApprovalRun(run,value.gates) || isIdleUnavailableRun(run,value.gates,value.nodes);
+    // Pushing never cancels: once created, a run finishes its automatic stages
+    // (through Staging) even before its first step is admitted or while its
+    // runner is unavailable. Newer pushes only replace the single coalesced next
+    // source; when this run settles, the latest queued commit runs and commits in
+    // between are skipped. Yield only after failure, at a closed production
+    // approval, or for never-started unavailable branches of an otherwise
+    // progressed run, preserving every production hold and native owner.
+    const canSupersede=replaceFailed || isIdleApprovalRun(run,value.gates) || isIdleUnstartedBranchRun(run,value.gates,value.nodes);
     // Let closed successes settle before allowing the next source to replace the run.
     const completedSuccessfully=run.commands.every(command=>command.status==='succeeded'&&!unsettled(command)&&!command.retryAt);
     if(newerSource && canSupersede && !completedSuccessfully && !automaticWorkRemaining() && !run.imported && !run.historicalOnly &&
@@ -1026,7 +1029,7 @@ function createDevicePipelineService(options = {}) {
     // One active run and one coalesced next source. Settle only after advancing
     // ready work, through the same control used by an explicit run request.
     if(value.activeRunId===run.id && newerSource && !automaticWorkRemaining() && !run.commands.some(unsettled) &&
-      (replaceFailed || isIdleUnavailableRun(run,value.gates,value.nodes)))
+      (replaceFailed || isIdleUnstartedBranchRun(run,value.gates,value.nodes)))
       await controls.requestRun(value.id,{sourceCommit:value.pendingSourceCommit,expectedRunId:run.id});
   }
   function nativeSupervisorCustody(){
