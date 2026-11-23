@@ -7,11 +7,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 
 const repoRoot = path.resolve(__dirname, '../../..');
-const userData = process.env.AGLIT_STAGING_USER_DATA ||
-  path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)');
+const windows = process.platform === 'win32';
+const userData = process.env.AGLIT_STAGING_USER_DATA || (windows
+  ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming'), 'Aglit Computer Use (Staging)', 'Aglit AI (Staging)')
+  : path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)'));
 
 function frame(message) {
   const data = Buffer.from(JSON.stringify(message)), header = Buffer.alloc(4);
@@ -48,18 +50,43 @@ async function liveExtension(bridge) {
   return info.result;
 }
 
-// The .app bundle of the Chrome process the bridge is connected to, if any.
-function runningChromeBundle() {
+// The executable of the Chrome process the bridge is connected to, if any.
+function runningChrome() {
   try {
-    const connection = JSON.parse(fs.readFileSync(path.join(userData, 'open-browser-use', 'connection.json'), 'utf8'));
-    const executable = execFileSync('/bin/ps', ['-p', String(connection.browserPid), '-o', 'comm='], { encoding: 'utf8', timeout: 1500 }).trim();
+    const { browserPid } = JSON.parse(fs.readFileSync(path.join(userData, 'open-browser-use', 'connection.json'), 'utf8'));
+    if (!Number.isSafeInteger(browserPid) || browserPid <= 0) return undefined;
+    if (windows) {
+      const executable = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${browserPid}").ExecutablePath`],
+      { encoding: 'utf8', timeout: 10000, windowsHide: true }).trim();
+      return /\\chrome\.exe$/i.test(executable) ? executable : undefined;
+    }
+    const executable = execFileSync('/bin/ps', ['-p', String(browserPid), '-o', 'comm='], { encoding: 'utf8', timeout: 1500 }).trim();
     const bundle = executable.replace(/\/Contents\/MacOS\/Google Chrome$/, '');
     return bundle !== executable && bundle.endsWith('/Google Chrome.app') ? bundle : undefined;
   } catch { return undefined; }
 }
 
+function installedWindowsChrome() {
+  const candidates = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]
+    .filter(Boolean).map(root => path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  const found = candidates.find(file => fs.existsSync(file));
+  if (!found) throw Error('Google Chrome is not installed on this agent');
+  return found;
+}
+
+// Open the page in the Chrome the bridge is connected to; a machine can have several installs.
+function openInChrome(bridge, page) {
+  if (windows) {
+    // An existing Chrome for the same user receives the URL and opens a tab.
+    spawn(runningChrome() || installedWindowsChrome(), [page], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+    return;
+  }
+  execFileSync('/usr/bin/open', ['-a', runningChrome() || bridge.resolveMacChromeBundle(), page], { timeout: 10000 });
+}
+
 async function main() {
-  if (process.platform !== 'darwin') throw Error('Staging extension updates currently run on macOS agents');
+  if (!['darwin', 'win32'].includes(process.platform)) throw Error('Staging extension updates run on macOS and Windows agents');
   if (!fs.existsSync(path.join(userData, 'deploy/chrome-extension-managed/metadata.json')))
     throw Error('This agent has no managed Staging extension yet. Run `aglit-staging browser setup` on it once, then retry.');
   const revision = process.env.AGLIT_PIPELINE_SOURCE_COMMIT || 'HEAD';
@@ -82,9 +109,8 @@ async function main() {
       return;
     }
     // The extension's private update page reloads it when the files on disk changed.
-    // Open it in the Chrome the bridge is connected to; a machine can have several installs.
     const page = `chrome-extension://${prepared.extensionId}/managed-update.html?id=${prepared.extensionId}&version=${encodeURIComponent(version)}`;
-    execFileSync('/usr/bin/open', ['-a', runningChromeBundle() || bridge.resolveMacChromeBundle(), page], { timeout: 10000 });
+    openInChrome(bridge, page);
 
     let last = 'not connected';
     for (const deadline = Date.now() + 90000; Date.now() < deadline;) {
