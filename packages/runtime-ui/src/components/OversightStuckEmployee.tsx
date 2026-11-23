@@ -29,8 +29,10 @@ export function OversightStuckEmployee({ row, onResolved }: {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
   const directory = useQuery({
-    queryKey: ['stuck-employee-destinations', deviceId, employeeId, sessionId],
-    enabled: expanded, retry: false, staleTime: 30_000,
+    // The destinations depend on the computer and the stuck employee, not on the
+    // chat, so every stuck chat of that employee shares one read.
+    queryKey: ['stuck-employee-destinations', deviceId, employeeId],
+    enabled: expanded, retry: false, staleTime: 5 * 60_000,
     queryFn: async ({ signal }) => {
       const result = await executeTool({ toolName: 'p1_employee', args: { action: 'list' }, ...scope,
         persistExecution: false, signal, x_aglit_ai_tool_reason: 'Read reassignment destinations', x_aglit_ai_risk_score: 5 });

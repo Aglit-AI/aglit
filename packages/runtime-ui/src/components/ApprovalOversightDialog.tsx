@@ -47,6 +47,36 @@ const button = 'min-h-10 rounded-lg border border-[var(--aglit-color-border)] px
 const queueAction = `${secondaryApprovalActionClass} min-w-0 flex-1 basis-0`;
 const pagerButton = 'inline-flex size-9 items-center justify-center rounded-full border border-[var(--aglit-color-border)] text-[var(--aglit-color-text)] hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
+// One verified read per pending request, shared by the open card and the
+// prefetch of its neighbours, so paging through Notifications does not wait.
+const PREVIEW_REUSE_MS = 60_000;
+const previewReads = new Map<string, { at: number; promise: Promise<SessionPausedAction> }>();
+function readPendingRequest(row: OversightItem, fresh = false): Promise<SessionPausedAction> {
+  const key = JSON.stringify([oversightKey(row), row.kind]);
+  const now = Date.now();
+  for (const [entryKey, entry] of previewReads) if (now - entry.at >= PREVIEW_REUSE_MS) previewReads.delete(entryKey);
+  const cached = fresh ? undefined : previewReads.get(key);
+  if (cached) return cached.promise;
+  const { id, deviceId, employeeId, sessionId, kind } = row;
+  const scope = { deviceId, employeeId, sessionId };
+  const promise = runtimeAPI.instance.getChat(sessionId, employeeId,
+    { includeMessages: false, includeToolExecutions: true, toolExecutionLimit: 1 }, deviceId,
+    { revalidateAuthorization: true, timeoutMs: 10_000 })
+    .then(response => {
+      const chat = response.conversation;
+      if (response.success === false || !chat) throw new Error('The original chat could not be verified.');
+      const action = pendingApprovalItems(chat, scope)
+        .find(item => item.approval.id === id &&
+          (kind === 'approval' ? isNativeApprovalPausedAction(item.approval) : item.approval.type === 'manual'));
+      if (!action) throw new Error('This request is no longer pending. Reopen Notifications to check for new requests.');
+      return action.approval;
+    });
+  const entry = { at: now, promise };
+  previewReads.set(key, entry);
+  promise.catch(() => { if (previewReads.get(key) === entry) previewReads.delete(key); });
+  return promise;
+}
+
 /** One card at a time: previous, position and next. */
 function NotificationPager({ index, total, disabled, onNavigate }: {
   index: number; total: number; disabled: boolean; onNavigate: (offset: -1 | 1) => void;
@@ -104,27 +134,16 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 
   useEffect(() => {
     if (kind === 'reply') return;
-    const controller = new AbortController();
+    let current = true;
     setError('');
     setPending(undefined);
-    const scope = { deviceId, employeeId, sessionId };
-    void runtimeAPI.instance.getChat(sessionId, employeeId,
-      { includeMessages: false, includeToolExecutions: true, toolExecutionLimit: 1 }, deviceId,
-      { revalidateAuthorization: true, timeoutMs: 10_000, signal: controller.signal })
-      .then(response => {
-        if (controller.signal.aborted) return;
-        const chat = response.conversation;
-        if (response.success === false || !chat) throw new Error('The original chat could not be verified.');
-        const action = pendingApprovalItems(chat, scope)
-          .find(item => item.approval.id === id &&
-            (kind === 'approval' ? isNativeApprovalPausedAction(item.approval) : item.approval.type === 'manual'));
-        if (!action) throw new Error('This request is no longer pending. Reopen Notifications to check for new requests.');
-        setPending(action.approval);
-      })
-      .catch(failure => {
-        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Unable to load the request.');
-      });
-    return () => controller.abort();
+    // A retry must not reuse the failed or outdated read.
+    readPendingRequest(row, retry > 0).then(
+      approval => { if (current) setPending(approval); },
+      failure => { if (current) setError(failure instanceof Error ? failure.message : 'Unable to load the request.'); },
+    );
+    return () => { current = false; };
+    // row is identified by these fields.
   }, [id, deviceId, employeeId, sessionId, kind, retry]);
 
   if (row.kind === 'reply') return (
@@ -210,6 +229,18 @@ export function ApprovalOversightDialog({
   ];
   const { selected, index: selectedIndex, currentKey, adjacent: adjacentRequest, select: setSelectedKey } =
     usePagedSelection(attention);
+
+  // Load the neighbouring requests while this one is read, so Next shows them at once.
+  const neighbours = selectedIndex >= 0 && attention.length > 1
+    ? [...new Set([1, 2, -1].map(offset => attention[(selectedIndex + offset + attention.length) % attention.length]))]
+      .filter(entry => entry.key !== currentKey) : [];
+  const neighbourKey = neighbours.map(entry => entry.key).join('\n');
+  useEffect(() => {
+    for (const entry of neighbours) {
+      if (entry.kind === 'request' && entry.row.kind !== 'reply') void readPendingRequest(entry.row).catch(() => undefined);
+    }
+    // neighbours is identified by neighbourKey.
+  }, [neighbourKey]);
 
   const navigateRequest = (offset: -1 | 1) => {
     if (inFlight.current) return;
