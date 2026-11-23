@@ -1,4 +1,5 @@
 import { DEVICE_CHANNEL_PATH, openDeviceChannel } from './remote-access/device-channel';
+import { beginWebRtcSignalingDiagnostic } from './remote-access/webrtc-signaling-diagnostics';
 import { privateDevOriginEnv } from '../auth/private-dev-origin';
 import { createAccountAuthRoutes, createNativeAccountAuthRoutes, handleBuiltinNativeCallback } from '../auth/provider-routes';
 import { deploymentPolicy, validateDeploymentEnvironment, isConfiguredInstallationHostname, isSameHostedEnvironmentOrigin, type DeploymentEnv } from '../auth/deployment';
@@ -188,7 +189,21 @@ app.use('*', async (c, next) => {
   if (c.req.path === '/users/me/remote-pipeline-devices') {
     c.header('Cache-Control', 'private, no-store');
   }
+  const diagnostic = c.env.ENVIRONMENT === 'staging'
+    ? beginWebRtcSignalingDiagnostic(c.req.raw, c.req.path)
+    : null;
   await next();
+  if (!diagnostic || (c.res.status !== 401 && c.res.status !== 403)) return;
+  const traceId = crypto.randomUUID();
+  const status = c.res.status;
+  const upstreamStatus = diagnostic.upstreamStatus ?? null;
+  const source = upstreamStatus === status ? 'upstream' : 'public-api';
+  console.warn('[WebRTC signaling] Authorization refused', {
+    traceId, route: diagnostic.route, status, source, upstreamStatus,
+    gatewayAuthorized: hasAuthorizedRemoteContext(c),
+  });
+  ensureMutableResponse(c);
+  c.res.headers.set('x-aglit-signaling-trace', traceId);
 });
 
 const pushNotificationManagementApp = createPushNotificationManagementWorker(
