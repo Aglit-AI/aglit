@@ -1,9 +1,12 @@
 import { spawn } from 'node:child_process';
+import { readCustomerCliGuestBuildInfo } from './customer-cli-guest-build-info';
+import { control } from '../../cli/src/control.cjs';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { configureCustomerGuest, customerGuestConfigurationFailure, type CustomerGuestConfigurationFailure, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
 import {customerGuestAccountRotationIntentMaxBytes,parseCustomerGuestAccountRotationIntent} from '../../host-setup-shared/src/contracts/customer-guest-account-rotation-intent.cjs';
 
 const packagedPublisherRequirement = '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"';
+// Legacy signing is accepted only after the exact original installed receipt is verified below.
 const cliPublisherRequirement = '=anchor apple generic and identifier "ai.aglit.desktop" and (certificate leaf[subject.OU] = "JXF6MR68Q8" or certificate leaf[subject.OU] = "8DVJD3J343")';
 const publisherFailureReasons = ['bundle-missing','bundle-invalid','codesign-failed','module-missing','module-invalid','admission-failed'] as const;
 export const isCustomerGuestPublisherFailureReason = (value: unknown): value is typeof publisherFailureReasons[number] =>
@@ -21,7 +24,19 @@ if(owner.kind!=='customer-local-guest-owner-v1'||Object.keys(owner).sort().join(
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(x);
 if(!['codex','grok','claude','muse','antigravity'].includes(data.provider)||!uuid(data.accountId)||(data.browserAccountId&&!uuid(data.browserAccountId))||typeof data.model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(data.model))throw Error();
 modelPhase='publisher';
-const guestBase=path.dirname(root),bundle=path.join(guestBase,publisher.bundle);
+const guestBase=path.dirname(root);let bundle,installationFile,installationBytes;
+if(publisher.cli){
+// The existing reader proves the original receipt, clean build and current native generation.
+const installed=await (${readCustomerCliGuestBuildInfo.toString()})(root,(${control.toString()}));
+if(!installed)throw Error();
+installationFile=path.join(guestBase,'cli-installation/installation.json');
+installationBytes=privateRead(installationFile,65536);
+if(crypto.createHash('sha256').update(installationBytes).digest('hex')!==installed.receiptSha256||
+JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.stringify(owner))throw Error();
+const installation=JSON.parse(installationBytes.toString('utf8'));
+bundle=path.resolve(installation.executable,'../../..');
+if(path.join(bundle,'Contents/MacOS/Aglit AI')!==installation.executable)throw Error();
+}else bundle=path.join(guestBase,publisher.bundle);
 const publisherStat=(entry,missing,invalid)=>{publisherReason=invalid;try{return fs.lstatSync(entry)}catch(error){if(error.code==='ENOENT')publisherReason=missing;throw error}};
 const bundleStat=publisherStat(bundle,'bundle-missing','bundle-invalid');
 if(publisher.cli){for(let entry=bundle;entry!==guestBase;entry=path.dirname(entry)){
@@ -34,6 +49,7 @@ const admission=path.join(bundle,'Contents/Resources/app.asar.unpacked/dist-elec
 const code=publisherStat(admission,'module-missing','module-invalid');
 if(!code.isFile()||code.isSymbolicLink()||fs.realpathSync(admission)!==admission||(publisher.cli&&(code.uid!==owner.guestUid||(code.mode&18))))throw Error();
 publisherReason='admission-failed';
+if(publisher.cli&&!privateRead(installationFile,65536).equals(installationBytes))throw Error();
 require(admission).parseCustomerMacModelSelection({kind:'customer-mac-model-selection-v1',...data,guestUid:owner.guestUid},owner);
 const selectedAccounts=[[data.provider,data.accountId],...(data.browserAccountId?[['codex',data.browserAccountId]]:[])];
 const requestedSelection={kind:'customer-mac-model-selection-v1',...data,guestUid:owner.guestUid},selectionFile=path.join(root,'mac-model-selection.json');
@@ -120,7 +136,7 @@ export async function startCustomerGuestModelSelection(deps: {
   lifetime.signal.addEventListener('abort', () => { void close().catch(() => undefined); }, { once: true });
   const {owner,artifact} = deps.enrollment;
   const publisher = artifact.cliBootstrap && !artifact.nativeBaseline
-    ? {cli:true,bundle:'cli-installation/runtime/Aglit AI.app',requirement:cliPublisherRequirement}
+    ? {cli:true,requirement:cliPublisherRequirement}
     : {cli:false,bundle:'Aglit AI.app',requirement:packagedPublisherRequirement};
   const configuration = (async () => {
     const response = await modelRpc(guestPrelude + `let modelPhase='admission',publisherReason;const publisher=${JSON.stringify(publisher)},resumeExistingSelection=${deps.existingEmployeeId!==undefined};try{` + selectionProgram + "}catch{process.stderr.write(JSON.stringify({kind:'aglit-guest-model-failure-v1',phase:modelPhase,reason:modelPhase==='publisher'?publisherReason:undefined})+'\\n');throw Error()}" + guestEnd, {
