@@ -6,6 +6,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { readLocalSharedDeviceCredential, readTeamDeviceCredential, shareFileCredential } from './team-device-credentials';
 
 const run = promisify(execFile);
@@ -39,8 +41,8 @@ function readRecord(file: string): Record | null {
   return record;
 }
 
-/** Shares this device's deploy store. Only one device should hold it: two
- * holders sharing different values make every reader refuse the conflict. */
+/** Shares this device's deploy store. Several devices may hold stores; readers
+ * merge them, and a name held with two different values is refused. */
 async function shareDeployStore(storage: FileStorageManager, context: ToolExecutionContext) {
   const root = sourceStore();
   if (!fs.existsSync(root)) return;
@@ -84,20 +86,40 @@ async function writePrivate(file: string, contents: string) {
   } finally { fs.rmSync(temporary, { force: true }); }
 }
 
-/** Rebuilds the team deploy store from the shared index. Returns the number of
- * secrets in place; never logs or returns secret material. */
+function validEntry(entry: Entry) {
+  return valid(entry?.project) && valid(entry.name) && Number.isInteger(entry.parts) && entry.parts >= 1 &&
+    entry.parts <= 16 && /^[0-9a-f]{64}$/.test(entry.sha256);
+}
+
+/** Rebuilds the team deploy store from every teammate's index. Returns the
+ * number of secrets in place; never logs or returns secret material. */
 async function materializeDeployStore(storage: FileStorageManager, context: ToolExecutionContext) {
-  const shared = await readTeamDeviceCredential(storage, context, service, indexUser);
-  if (!shared) return 0;
-  const index = JSON.parse(shared.password);
-  if (index?.version !== 1 || !Array.isArray(index.secrets)) throw Error('Invalid team deploy credential index');
+  const team = await currentEnrollmentTeam(storage, getLocalSessionDeviceId(), true);
+  if (!team) throw Error('Current enrolled team required');
+  const sources = new Map<string, Entry & { deviceId: string }>();
+  const conflicts = new Set<string>();
+  let complete = true;
+  for (const { deviceId } of team.computers) {
+    let shared;
+    try { shared = await readTeamDeviceCredential(storage, context, service, indexUser, deviceId); }
+    catch { context.abortSignal?.throwIfAborted(); complete = false; continue; }
+    if (!shared) continue;
+    const index = JSON.parse(shared.password);
+    if (index?.version !== 1 || !Array.isArray(index.secrets) || !index.secrets.every(validEntry))
+      throw Error('Invalid team deploy credential index');
+    for (const entry of index.secrets as Entry[]) {
+      const key = entry.project + '/' + entry.name, seen = sources.get(key);
+      if (seen && seen.sha256 !== entry.sha256) conflicts.add(key);
+      else if (!seen) sources.set(key, { ...entry, deviceId });
+    }
+  }
   const kept = new Set<string>();
-  for (const entry of index.secrets as Entry[]) {
-    if (!valid(entry?.project) || !valid(entry.name) || !Number.isInteger(entry.parts) || entry.parts < 1 ||
-        entry.parts > 16 || !/^[0-9a-f]{64}$/.test(entry.sha256)) throw Error('Invalid team deploy credential index');
+  for (const [key, entry] of sources) {
+    const file = path.join(teamDeployStore(), entry.project, entry.name + '.json');
+    if (conflicts.has(key)) { complete = false; continue; }
     let payload = '';
     for (let index = 0; index < entry.parts; index++) {
-      const value = await readTeamDeviceCredential(storage, context, service, part(entry, index));
+      const value = await readTeamDeviceCredential(storage, context, service, part(entry, index), entry.deviceId);
       if (!value) throw Error('Team deploy credential incomplete');
       payload += value.password;
     }
@@ -105,14 +127,15 @@ async function materializeDeployStore(storage: FileStorageManager, context: Tool
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     bytes.fill(0);
     if (sha256 !== entry.sha256) throw Error('Team deploy credential changed while reading');
-    const file = path.join(teamDeployStore(), entry.project, entry.name + '.json');
     kept.add(file);
     try { if (readRecord(file)?.payloadBase64 === payload) continue; } catch { /* missing: write */ }
     await writePrivate(file, JSON.stringify({ version: 1, generation: sha256, updatedAt: new Date().toISOString(), payloadBase64: payload } satisfies Record) + '\n');
   }
-  // The index is the whole team store: a secret removed there is removed here.
+  if (conflicts.size) console.warn('[Pipelines] Team deploy credentials held with different values:', [...conflicts].join(', '));
+  // With every teammate's index read, it is the whole team store: a secret
+  // removed there is removed here. An offline teammate keeps what it shared.
   const root = teamDeployStore();
-  for (const project of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+  for (const project of complete && fs.existsSync(root) ? fs.readdirSync(root) : []) {
     const directory = path.join(root, project);
     for (const file of fs.readdirSync(directory)) {
       if (!kept.has(path.join(directory, file))) fs.rmSync(path.join(directory, file), { force: true });
