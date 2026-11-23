@@ -12,6 +12,8 @@ const options = {
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'chats-list':['employee','limit','json'],
+  'chats-get':['employee','last','json'],
+  'chats-wait':['employee','timeout','json'],
   'chats-send':['employee','chat','message','file','request-id','model','json'],
   'tasks-create':['employee','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
@@ -85,6 +87,11 @@ function validate(command, argument, values) {
   if (values['source-session'] !== undefined && !uuid.test(values['source-session']))
     throw Error('Provide the original local source-session UUID.');
   if (command === 'tasks-get') id(argument,'task');
+  if (['chats-get','chats-wait'].includes(command)) id(argument,'chat');
+  if (values.timeout !== undefined && (!/^[0-9]+$/.test(values.timeout) || Number(values.timeout) < 1 || Number(values.timeout) > 86400))
+    throw Error('--timeout must be an integer from 1 to 86400 seconds.');
+  if (values.last !== undefined && (!/^[0-9]+$/.test(values.last) || Number(values.last) < 1 || Number(values.last) > 100))
+    throw Error('--last must be an integer from 1 to 100.');
   if (command === 'chats-send' && values.model !== undefined) {
     if (typeof values.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}$/.test(values.model))
       throw Error('Provide an exact --model MODEL_ID.');
@@ -128,6 +135,65 @@ function unwrap(response, requestId) {
   if (value?.success === false || value?.isError === true) throw Error(value.error || text || 'Tool action failed.');
   return value;
 }
+async function callInstalledTool(request, employee, reason, name, args, risk = 1, sessionId = 'hidden') {
+  const requestId = require('node:crypto').randomUUID();
+  return unwrap(await request({method:'POST',path:'/agents/'+employee+'/tools/execute',body:{jsonrpc:'2.0',id:requestId,method:'tools/call',
+    params:{name,arguments:{...args,x_aglit_ai_tool_reason:reason,x_aglit_ai_risk_score:risk,__userInitiated:true}},
+    _meta:{source:'user',stream:false,sessionId,conversationSessionId:sessionId}}}),requestId);
+}
+
+async function waitForChat(configPath, request, employeeId, sessionId, timeout) {
+  const signal = AbortSignal.timeout(timeout * 1000);
+  const call = args => callInstalledTool(input => request({...input,signal}),employeeId,'Read chat execution status','p1_chat',args);
+  let executionStatus;
+  const result = outcome => ({sessionId,employeeId,executionStatus:executionStatus ?? 'unknown',outcome});
+  async function readStatus() {
+    const {summaries} = await call({action:'list',employee_id:employeeId,limit:100});
+    executionStatus = summaries?.find(row => row.id === sessionId)?.executionStatus;
+    if (!executionStatus) {
+      const {conversation} = await call({action:'get',employee_id:employeeId,session_id:sessionId,
+        include_messages:false,include_tool_executions:false});
+      if (conversation?.id !== sessionId) throw Error('The runtime did not return the selected chat.');
+      executionStatus = conversation.executionStatus ?? conversation.sessionContext?.executionStatus;
+    }
+    if (['completed','finished'].includes(executionStatus)) return result('finished');
+    if (['blocked','failed','interrupted'].includes(executionStatus)) return result('blocked_or_failed');
+    if (!['running','queued','resuming'].includes(executionStatus)) throw Error('The runtime did not provide a recognized chat execution status.');
+  }
+  const refreshEvents = new Set(['connected','session_activity','session_finalized','session_stop','session_provider_released',
+    'message_stream_end','history_refresh','approval_required','session_paused','error']);
+  try {
+    const response = await require('./control.cjs').control(configPath,'chat-events',{sessionId,employeeId,signal});
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      await response.body?.cancel();
+      throw Error('Chat event stream unavailable (HTTP '+response.status+').');
+    }
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for await (const chunk of response.body) {
+      buffer += decoder.decode(chunk,{stream:true});
+      let boundary;
+      while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+        const data = buffer.slice(0,boundary.index).split(/\r?\n/)
+          .filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /,'')).join('\n');
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        if (!data) continue;
+        const event = JSON.parse(data);
+        if (!refreshEvents.has(event.type)) continue;
+        const terminal = await readStatus();
+        if (terminal) return terminal;
+      }
+      if (buffer.length > 2 * 1024 * 1024) throw Error('Chat event exceeds the CLI stream limit.');
+    }
+    const terminal = await readStatus();
+    if (terminal) return terminal;
+    throw Error('Chat event stream disconnected before the chat stopped.');
+  } catch (error) {
+    if (signal.aborted) return result('timeout');
+    throw error;
+  }
+}
+
 async function managementCommand(configPath, control, command, argument, values, question) {
   validate(command,argument,values);
   if (command.startsWith('access-')) return control(command === 'access-status' ? 'status' : command.slice(7));
@@ -138,12 +204,7 @@ async function managementCommand(configPath, control, command, argument, values,
   const directory = await request({method:'GET',path:'/agents'});
   const employee = id(directory.installedEmployeeId,'installed employee');
   let sessionId = values['source-session'];
-  const call = async (name,args,risk=1) => {
-    const requestId = require('node:crypto').randomUUID();
-    return unwrap(await request({method:'POST',path:'/agents/'+employee+'/tools/execute',body:{jsonrpc:'2.0',id:requestId,method:'tools/call',
-      params:{name,arguments:{...args,x_aglit_ai_tool_reason:'CLI '+command.replaceAll('-',' '),x_aglit_ai_risk_score:risk,__userInitiated:true}},
-      _meta:{source:'user',stream:false,sessionId:sessionId || 'hidden',conversationSessionId:sessionId || 'hidden'}}}),requestId);
-  };
+  const call = (name,args,risk) => callInstalledTool(request,employee,'CLI '+command.replaceAll('-',' '),name,args,risk,sessionId);
   const target = values.employee || employee;
   async function ensureSourceSession(title) {
     if (sessionId) {
@@ -171,7 +232,9 @@ async function managementCommand(configPath, control, command, argument, values,
         throw Error('No unique authorized device is available for that employee.');
       const {name} = require('./environment.cjs').current();
       const launcher = name === 'production' ? 'aglit' : 'aglit-'+name;
-      const remote = ['chats',sending ? 'send' : 'list','--employee',target];
+      const remote = ['chats',command.slice(6),...(argument ? [argument] : []),'--employee',target];
+      if (values.last) remote.push('--last',values.last);
+      if (values.timeout) remote.push('--timeout',values.timeout);
       if (sending) remote.push('--file','-','--request-id',messageId);
       if (values.model) remote.push('--model',values.model);
       if (values.chat) remote.push('--chat',values.chat);
@@ -183,9 +246,61 @@ async function managementCommand(configPath, control, command, argument, values,
       await require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
       return {forwarded:true};
     }
+    if (command === 'chats-wait') return waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));
+    if (command === 'chats-get') {
+      const messages = [];
+      const count = Number(values.last ?? 1);
+      const cursors = new Set();
+      const query = {action:'get',employee_id:employee,session_id:argument,include_tool_executions:false,message_limit:50};
+      let detail;
+      while (messages.length < count) {
+        const page = (await call('p1_chat',query)).conversation;
+        if (page?.id !== argument || !Array.isArray(page.messages)) throw Error('The runtime did not return the selected chat.');
+        detail ??= page;
+        for (const message of [...page.messages].reverse()) {
+          if (message.role === 'assistant' && message.hidden !== true && typeof message.content === 'string' && message.content.trim())
+            messages.push({content:message.content,timestamp:message.timestamp});
+        }
+        const context = page.sessionContext ?? {};
+        if (messages.length >= count || !(context.hasOlderMessages ?? page.hasOlderMessages)) break;
+        const cursor = context.nextMessageCursor ?? page.nextMessageCursor;
+        const offset = context.nextMessageOffset ?? page.nextMessageOffset;
+        const marker = cursor ? 'cursor:'+cursor : 'offset:'+offset;
+        if ((!cursor && !Number.isSafeInteger(offset)) || cursors.has(marker)) throw Error('The runtime did not advance chat history.');
+        cursors.add(marker);
+        if (cursor) query.message_cursor = cursor;
+        else query.message_offset = offset;
+      }
+      const context = detail.sessionContext ?? {};
+      const listing = await call('p1_chat',{action:'list',employee_id:employee,limit:100});
+      const summary = listing.summaries?.find(row => row.id === argument);
+      return {employeeId:employee,sessionId:argument,title:detail.title,
+        executionStatus:summary?.executionStatus ?? detail.executionStatus ?? context.executionStatus ?? 'unknown',
+        todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count)};
+    }
     if (!sending) {
       const result = await call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
-      return {...result,summaries:(result.summaries ?? []).map(row => ({...row,model:row.sessionContext?.providerSettings?.chatModel ?? null}))};
+      const summaries = [];
+      for (const row of result.summaries ?? []) {
+        let lastError = null;
+        if (row.hasErrors) {
+          try {
+            const {errors} = await call('p1_chat',{action:'errors',employee_id:employee,session_id:row.id});
+            const latest = errors?.reduce((newest, error) => !newest || error.timestamp >= newest.timestamp ? error : newest, null);
+            if (latest) {
+              const result = latest.result;
+              const message = [result?.error?.message,result?.error,result?.message,result?.text,
+                result?.content?.find?.(item => item.type === 'text')?.text].find(value => typeof value === 'string' && value.trim());
+              const line = value => String(value).replace(/[\s\x00-\x1f\x7f-\x9f]+/g,' ').trim();
+              lastError = line(latest.toolName || 'Tool')+': '+line(message || 'Error details unavailable').slice(0,200);
+            }
+          } catch {
+            lastError = 'Error details unavailable';
+          }
+        }
+        summaries.push({...row,model:row.sessionContext?.providerSettings?.chatModel ?? null,lastError});
+      }
+      return {...result,summaries};
     }
     let selectedModel;
     if (values.model) {
@@ -364,8 +479,12 @@ function format(command,value) {
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
   else if (command === 'tasks-create') lines = ['Task: '+clean(value.task?.ticketId || value.taskId),
     'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status)];
-  else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE\tMODEL',...(value.summaries || []).map(row =>
-    [row.id,row.title,row.lastActivity,row.model].map(clean).join('\t'))];
+  else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE\tMODEL\tLAST ERROR',...(value.summaries || []).map(row =>
+    [row.id,row.title,row.lastActivity,row.model,row.lastError].map(clean).join('\t'))];
+  else if (command === 'chats-wait') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),'Outcome: '+clean(value.outcome)];
+  else if (command === 'chats-get') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),
+    'Todos: '+(value.todoSummary ? JSON.stringify(value.todoSummary) : 'none'),
+    ...(value.messages.length ? value.messages.map(message => '\n'+message.content) : ['No assistant messages.'])];
   else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
   else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
@@ -375,4 +494,4 @@ function format(command,value) {
   else return JSON.stringify(value,null,2)+'\n';
   return [...lines,...notes].join('\n')+'\n';
 }
-module.exports = {options,validate,managementCommand,format};
+module.exports = {options,validate,managementCommand,format,callInstalledTool};

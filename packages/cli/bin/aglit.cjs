@@ -17,7 +17,7 @@ function parseCommandLine() {
   const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, bypass:{type:'boolean'}, reason:{type:'string'}, rebuild:{type:'boolean'}, 'request-id':{type:'string'},
     employee:{type:'string'}, task:{type:'string'}, chat:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
-    capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'},
+    capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'}, last:{type:'string'}, timeout:{type:'string'},
     repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, 'smb-share': { type: 'string' }, 'smb-project': { type: 'string' }, 'smb-user': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
@@ -80,7 +80,7 @@ async function main() {
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send', 'invite', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send','chats-get','chats-wait', 'invite', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   const management = Object.hasOwn(require('../src/management.cjs').options,command);
   if (management) require('../src/management.cjs').validate(command,email,values);
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
@@ -193,7 +193,7 @@ async function main() {
   }
   if (!installation.development && ['ui', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
-  const control = (action, fields = {}) => require('../src/control.cjs').control(configPath, action, fields);
+  const control = (action, fields = {}, sdkRequest) => require('../src/control.cjs').control(configPath, action, fields, sdkRequest);
   const modelQuestion = interactive ? async text => {
     const prompt = createInterface({ input: process.stdin, output: process.stderr });
     try { return await prompt.question(text); } finally { prompt.close(); }
@@ -206,6 +206,7 @@ async function main() {
     else process.stdout.write(require('../src/management.cjs').format(command,result));
     if (['messages-send','tasks-send'].includes(command) && !result.queued) process.exitCode = 1;
     if (command === 'tasks-get' && !result.task && result.tasks?.length !== 1) process.exitCode = 1;
+    if (command === 'chats-wait') process.exitCode = {finished:0,blocked_or_failed:2,timeout:124}[result.outcome];
     return;
   }
   if (['desktop-status','desktop-setup'].includes(command)) {

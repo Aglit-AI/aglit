@@ -355,7 +355,9 @@ aglit models accounts
 Use `models setup` to choose the provider account and model for this
 computer’s assistant. To add an account or API key, follow the setup
 prompt to Desktop’s AI Models settings. `models list` shows model
-connections, including those available through enrolled devices.
+connections, including those available through enrolled devices, and the local
+employee’s configured `default_chat_model` and `default_vision_model`. A `null`
+value means no model is explicitly configured for that role.
 `models accounts` shows the connected local accounts. On the original computer, use the account’s local connection ID and the enrolled recipient’s device ID and SHA-256 key fingerprint to grant or revoke use on that computer.
 
 ```sh
@@ -448,14 +450,26 @@ with the same filters for the next page.
 
 ```sh
 aglit chats list --employee EMPLOYEE_ID --limit 20
+aglit chats get CHAT_ID --employee EMPLOYEE_ID --last 3 --json
+aglit chats wait CHAT_ID --employee EMPLOYEE_ID --timeout 120 --json
 aglit chats send --employee EMPLOYEE_ID --model MODEL_ID --message "Summarize this week’s activity."
 aglit chats send --employee EMPLOYEE_ID --message "Summarize this week’s activity."
 aglit chats send --employee EMPLOYEE_ID --chat CHAT_ID --file follow-up.md
 ```
 
-`chats list` includes the saved chat model when known. For a new chat, `--model`
+`chats list` includes the saved chat model and, when available, the latest tool
+error as a short one-line summary. For a new chat, `--model`
 selects a model from the target employee's active connection. Use `aglit models list`
 on the target to see available models. Follow-ups use the existing chat's model.
+
+`chats get` shows the newest visible assistant replies (one by default), execution
+status, and todo summary. Use `--last N` for up to 100 replies and `--json` for
+structured output. Omit `--employee` to read a chat on the local employee.
+
+`chats wait CHAT_ID [--employee EMPLOYEE_ID] [--timeout SECONDS] [--json]`
+listens for execution status changes without sending a message. The timeout
+defaults to 300 seconds. Exit codes: `0` completed, `2` blocked, interrupted, or
+failed, `124` timed out, and `1` for a CLI or connection error.
 
 Omit `--chat` to create a chat and send its first message. Use an exact chat
 ID to send a follow-up. Chat sends return a queued acknowledgement. Keep the

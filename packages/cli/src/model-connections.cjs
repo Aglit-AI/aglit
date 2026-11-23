@@ -137,7 +137,16 @@ async function modelCommand(control, command, id, values, question, selectChoice
     return control('models-'+command,{connection_id:id,device_id:values.device,identity_fingerprint:values.fingerprint});
   }
   if(command==='import')return control('models-import',{provider_id:id,home:values.home,name:values.name});
-  if (command === 'list') return listModelConnections(control);
+  if (command === 'list') {
+    const catalog = await listModelConnections(control);
+    const request = input => control('sdk-request',{},input);
+    const {installedEmployeeId: employee} = await request({method:'GET',path:'/agents'});
+    if (typeof employee !== 'string' || !/^[A-Za-z0-9._-]+$/.test(employee)) throw Error('Installed employee is unavailable.');
+    const {agent} = await require('./management.cjs').callInstalledTool(request,employee,'CLI models list','p1_system',
+      {action:'get_agent_settings',section:'overview',employee_id:employee});
+    return {...catalog,default_chat_model:agent?.providerSettings?.chatModel ?? null,
+      default_vision_model:agent?.providerSettings?.visionModel ?? null};
+  }
   if(command==='login'||command==='login-status')return control(command==='login'?'models-login':'models-login-status',{provider_id:id,...(command==='login-status'?{attempt_id:values.attempt}:values.reauth?{reauth:'true'}:{})});
   if (command === 'test') {
     if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(values.model || '') || values.connection && !/^[A-Za-z0-9._:-]{1,200}$/.test(values.connection)) throw Error('Use aglit models test --model MODEL_ID [--connection CONNECTION_ID]');
