@@ -21,6 +21,8 @@ The thread keeps the employee's replies, the tools it used, and the cards that a
 
 Recent chats opens on every employee, and only the chats you are in. That is a filter on your screen. It does not grant access, and it does not close a chat you filtered out. Choosing one employee narrows the list to that employee. Reset puts the list back to every employee and only you.
 
+A later message to a chat that already exists continues that chat. A later message to a task continues that task. If a send is uncertain, retrying the same request does not start a second chat.
+
 ## Related
 
 - [Tasks](tasks.md)

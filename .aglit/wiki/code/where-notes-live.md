@@ -27,6 +27,7 @@ Read a feature here first. The pages are short on purpose, with a picture of how
 | `docs/development/provider-model-selection.md` | [Model proxy](../product/model-proxy.md) |
 | `docs/recent-chat-filters.md`, `docs/chat-timeline-behavior.md`, and `docs/chat-card-rendering.md` | [Chat](../product/chat.md) |
 | `docs/task-pause-lifecycle.md` | [Tasks](../product/tasks.md) |
+| The public command guide, `packages/cli/README.md` | The feature pages in [Product](../product/index.md). That file stays the command list the public site renders. Do not add an internal pointer to it. |
 
 > [!IMPORTANT]
 > Notes that name a machine, a hostname, or a place to find a credential stay in `docs/`. They are not copied here. The public site at `aglit.ai/docs` is a third copy: it renders the CLI readme, and it does not include those notes either.
