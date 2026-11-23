@@ -45,13 +45,15 @@ function drawTerrain(context: CanvasRenderingContext2D, width: number, height: n
   }
   context.stroke();
 
-  context.fillStyle = '#48505f88';
+  context.save();
+  context.globalAlpha = .55;
   for (const [column, row] of MARKERS) {
     const point = grid[row][column];
     context.beginPath();
     context.arc(point.x, point.y, 1.05, 0, Math.PI * 2);
     context.fill();
   }
+  context.restore();
 }
 
 export function HomeHeroTerrain() {
@@ -80,6 +82,23 @@ export function HomeHeroTerrain() {
       if (visible && !reduceMotion.matches) frame = requestAnimationFrame(tick);
       if (width && height && reduceMotion.matches) drawTerrain(context, width, height, 0);
     };
+    const syncPalette = () => {
+      if (!width || !height) return;
+      const styles = getComputedStyle(canvas);
+      const color = styles.getPropertyValue('--aglit-color-secondary').trim() || styles.color;
+      const ink = context.createLinearGradient(0, 0, 0, height);
+      ink.addColorStop(0, `color-mix(in srgb, ${color} 66%, transparent)`);
+      ink.addColorStop(.55, `color-mix(in srgb, ${color} 29%, transparent)`);
+      ink.addColorStop(1, `color-mix(in srgb, ${color} 17%, transparent)`);
+      context.strokeStyle = ink;
+      context.fillStyle = color;
+      context.lineWidth = .65;
+      drawTerrain(context, width, height, reduceMotion.matches ? 0 : lastDraw / 1000);
+    };
+    const paletteObserver = new MutationObserver(syncPalette);
+    paletteObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
+    const systemAppearance = window.matchMedia('(prefers-color-scheme: dark)');
+    systemAppearance.addEventListener('change', syncPalette);
     const resize = new ResizeObserver(([{ contentRect }]) => {
       ({ width, height } = contentRect);
       if (!width || !height) return;
@@ -88,13 +107,7 @@ export function HomeHeroTerrain() {
       canvas.width = Math.round(width * density);
       canvas.height = Math.round(height * density);
       context.scale(density, density);
-      const ink = context.createLinearGradient(0, 0, 0, height);
-      ink.addColorStop(0, '#788397a8');
-      ink.addColorStop(.55, '#8a95a64a');
-      ink.addColorStop(1, '#8a95a62c');
-      context.strokeStyle = ink;
-      context.lineWidth = .65;
-      drawTerrain(context, width, height, reduceMotion.matches ? 0 : lastDraw / 1000);
+      syncPalette();
     });
     const intersection = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
@@ -109,6 +122,8 @@ export function HomeHeroTerrain() {
       reduceMotion.removeEventListener('change', syncMotion);
       intersection.disconnect();
       resize.disconnect();
+      paletteObserver.disconnect();
+      systemAppearance.removeEventListener('change', syncPalette);
     };
   }, []);
 

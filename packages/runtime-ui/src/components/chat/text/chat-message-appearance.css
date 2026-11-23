@@ -1,0 +1,13 @@
+.chat-message-assistant-text { color: var(--appearance-text, #171717); }
+.chat-message-assistant-secondary { color: var(--appearance-secondary, #525252); }
+
+.dark :is(.aglit-remote-chat-light-theme, .aglit-new-chat-embedded-panel) .chat-message-assistant-plain,
+.dark :is(.aglit-remote-chat-light-theme, .aglit-new-chat-embedded-panel) .chat-message-user-text {
+  color: var(--appearance-text);
+}
+
+.dark :is(.aglit-remote-chat-light-theme, .aglit-new-chat-embedded-panel) .chat-message-user-bubble {
+  border-color: var(--appearance-border);
+  background: var(--appearance-raised);
+  color: var(--appearance-text);
+}

@@ -126,6 +126,8 @@ function linkRelativeDirectoryFromSources(relativePath, sources, targetParent) {
     }
 }
 const stripNullBytes = (value) => value.replace(/\u0000/g, '');
+// Default code-mode exec yield. Every yield costs a full-context model request.
+const CODEX_EXEC_YIELD_MS = 30000;
 const GENERATED_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 function collectGeneratedImageArtifacts(sessionPath, options) {
     const generatedImagesDir = path.join(sessionPath, '.codex-home', '.codex', 'generated_images');
@@ -453,9 +455,12 @@ function createCodexSystemAdapter(bindings) {
             // Keep it available even when code-mode discovery/batching is disabled. Append after
             // inherited/profile arguments so existing sessions cannot retain the broken host override.
             sanitizedProviderArgs.push('-c', 'features.code_mode_host=true');
-            for (const feature of ['code_mode', 'code_mode_only']) {
-                sanitizedProviderArgs.push('-c', `features.${feature}=false`);
-            }
+            // Table form of features.code_mode: keeps code mode off while making a host exec
+            // cell run up to CODEX_EXEC_YIELD_MS before yielding. Short yields made the model
+            // poll `wait` every ~1s, re-sending the full context on each poll.
+            sanitizedProviderArgs.push('-c', 'features.code_mode.enabled=false');
+            sanitizedProviderArgs.push('-c', `features.code_mode.default_exec_yield_time_ms=${CODEX_EXEC_YIELD_MS}`);
+            sanitizedProviderArgs.push('-c', 'features.code_mode_only=false');
             const nativeIoEnabled = options?.codexNativeIoEnabled === true && !disableAllTools;
             if (nativeIoEnabled)
                 bypassApprovals = true; // Already authorized by the orchestrator.
@@ -747,7 +752,7 @@ tools_view_image = ${nativeIoEnabled ? 'true' : 'false'}
 developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
-code_mode = false
+code_mode = { enabled = false, default_exec_yield_time_ms = ${CODEX_EXEC_YIELD_MS} }
 code_mode_host = true
 code_mode_only = false
 fast_mode = false

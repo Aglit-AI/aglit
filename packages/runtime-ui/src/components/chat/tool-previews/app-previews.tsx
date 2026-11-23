@@ -74,30 +74,30 @@ export const AppOpenRequestPreview = memo(
         actionLabel={actionLabel}
         reason={reason}
       >
-        <div className="space-y-2 rounded-lg border border-black/10 bg-white/55 px-4 py-3 text-sm text-black">
+        <div className="space-y-2 rounded-lg border tool-preview-border tool-preview-surface px-4 py-3 text-sm tool-preview-text">
           {appName && (
             <div className="flex flex-col">
-              <span className="text-black/55">{t('toolPreviews.app.appNameLabel')}</span>
-              <span className="font-medium text-black/80">{appName}</span>
+              <span className="tool-preview-secondary">{t('toolPreviews.app.appNameLabel')}</span>
+              <span className="font-medium tool-preview-secondary">{appName}</span>
             </div>
           )}
           {appId && (
             <div className="flex flex-col">
-              <span className="text-black/55">{t('toolPreviews.app.bundleIdLabel')}</span>
-              <code className="rounded bg-black/5 px-2 py-0.5 font-mono text-xs text-black/75">
+              <span className="tool-preview-secondary">{t('toolPreviews.app.bundleIdLabel')}</span>
+              <code className="rounded tool-preview-raised px-2 py-0.5 font-mono text-xs tool-preview-secondary">
                 {appId}
               </code>
             </div>
           )}
           <div className="flex items-center justify-between">
-            <span className="text-black/55">{t('toolPreviews.app.waitForLaunchLabel')}</span>
-            <span className="font-medium text-black/75">
+            <span className="tool-preview-secondary">{t('toolPreviews.app.waitForLaunchLabel')}</span>
+            <span className="font-medium tool-preview-secondary">
               {waitForLaunch ? t('toolPreviews.app.booleanYes') : t('toolPreviews.app.booleanNo')}
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-black/55">{t('toolPreviews.app.bringToFrontLabel')}</span>
-            <span className="font-medium text-black/75">
+            <span className="tool-preview-secondary">{t('toolPreviews.app.bringToFrontLabel')}</span>
+            <span className="font-medium tool-preview-secondary">
               {activateApp ? t('toolPreviews.app.booleanYes') : t('toolPreviews.app.booleanNo')}
             </span>
           </div>
@@ -111,17 +111,17 @@ AppOpenRequestPreview.displayName = 'AppOpenRequestPreview';
 type StatusTone = 'success' | 'warning' | 'danger' | 'neutral';
 
 const STATUS_CONTAINER_CLASS: Record<StatusTone, string> = {
-  success: 'border-emerald-200 bg-emerald-50/70',
-  warning: 'border-amber-200 bg-amber-50/70',
-  danger: 'border-rose-200 bg-rose-50/70',
-  neutral: 'border-black/10 bg-white/70',
+  success: 'tool-preview-border-success tool-preview-bg-success',
+  warning: 'tool-preview-border-warning tool-preview-bg-warning',
+  danger: 'tool-preview-border-danger tool-preview-bg-danger',
+  neutral: 'tool-preview-border tool-preview-surface',
 };
 
 const STATUS_TEXT_CLASS: Record<StatusTone, string> = {
-  success: 'text-emerald-800',
-  warning: 'text-amber-800',
-  danger: 'text-rose-800',
-  neutral: 'text-black/75',
+  success: 'tool-preview-text-success',
+  warning: 'tool-preview-text-warning',
+  danger: 'tool-preview-text-danger',
+  neutral: 'tool-preview-secondary',
 };
 
 interface StatusEntry {
@@ -241,23 +241,23 @@ export const AppOpenResponsePreview = memo(
         screenshotUrl={previewSource ?? undefined}
       >
         {summary && (
-          <div className="whitespace-pre-line rounded-lg border border-black/10 bg-white/70 px-4 py-3 text-sm text-black/75">
+          <div className="whitespace-pre-line rounded-lg border tool-preview-border tool-preview-surface px-4 py-3 text-sm tool-preview-secondary">
             {summary}
           </div>
         )}
-        <div className="space-y-3 rounded-lg border border-black/10 bg-white/55 px-4 py-3">
+        <div className="space-y-3 rounded-lg border tool-preview-border tool-preview-surface px-4 py-3">
           {(appName || appId) && (
             <div className="space-y-1 text-sm">
               {appName && (
                 <div className="flex flex-col">
-                  <span className="text-black/55">{t('toolPreviews.app.appNameLabel')}</span>
-                  <span className="font-medium text-black/80">{appName}</span>
+                  <span className="tool-preview-secondary">{t('toolPreviews.app.appNameLabel')}</span>
+                  <span className="font-medium tool-preview-secondary">{appName}</span>
                 </div>
               )}
               {appId && (
                 <div className="flex flex-col">
-                  <span className="text-black/55">{t('toolPreviews.app.bundleIdLabel')}</span>
-                  <code className="rounded bg-black/5 px-2 py-0.5 font-mono text-xs text-black/75">
+                  <span className="tool-preview-secondary">{t('toolPreviews.app.bundleIdLabel')}</span>
+                  <code className="rounded tool-preview-raised px-2 py-0.5 font-mono text-xs tool-preview-secondary">
                     {appId}
                   </code>
                 </div>
@@ -270,7 +270,7 @@ export const AppOpenResponsePreview = memo(
                 key={`${status.label}-${status.value}`}
                 className={`rounded-md border px-3 py-2 ${STATUS_CONTAINER_CLASS[status.tone]}`}
               >
-                <div className="text-[10px] uppercase tracking-wide text-black/45">
+                <div className="text-[10px] uppercase tracking-wide tool-preview-secondary">
                   {status.label}
                 </div>
                 <div className={`text-sm font-medium ${STATUS_TEXT_CLASS[status.tone]}`}>
@@ -281,7 +281,7 @@ export const AppOpenResponsePreview = memo(
           </div>
         </div>
         {message && (!summary || !summary.includes(message)) && (
-          <div className="text-xs text-black/55">{message}</div>
+          <div className="text-xs tool-preview-secondary">{message}</div>
         )}
       </ScreenshotPreview>
     );

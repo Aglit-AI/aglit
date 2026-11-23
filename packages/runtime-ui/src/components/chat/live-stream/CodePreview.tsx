@@ -38,7 +38,7 @@ interface CodePreviewProps {
   scrollToBottom?: boolean;
 }
 
-const DEFAULT_HIGHLIGHT_COLOR = '#38bdf8';
+const DEFAULT_HIGHLIGHT_COLOR = 'var(--aglit-color-focus)';
 
 const formatLanguage = (language?: string | null): string | null => {
   if (!language) {
@@ -92,8 +92,12 @@ const escapeHtml = (value: string): string =>
     .replace(/'/g, '&#39;');
 
 const toRgba = (color: string | undefined, alpha: number): string => {
-  const normalized = (color ?? '').trim().replace(/^#/, '');
-  const fallback = `rgba(56, 189, 248, ${alpha})`; // sky-400
+  const raw = (color ?? '').trim();
+  if (raw === DEFAULT_HIGHLIGHT_COLOR) {
+    return `color-mix(in srgb, ${raw} ${alpha * 100}%, transparent)`;
+  }
+  const normalized = raw.replace(/^#/, '');
+  const fallback = `color-mix(in srgb, var(--aglit-color-focus) ${alpha * 100}%, transparent)`;
   if (!normalized) {
     return fallback;
   }
@@ -260,8 +264,8 @@ export const CodePreview = memo(function CodePreview({
         key={`ln-${index}`}
         className={
           compact
-            ? 'block px-1.5 py-0 text-right text-[10px] leading-[14px] text-slate-500'
-            : 'block px-3 py-[2px] text-right text-xs text-slate-500 leading-relaxed'
+            ? 'block px-1.5 py-0 text-right text-[10px] leading-[14px] tool-preview-secondary'
+            : 'block px-3 py-[2px] text-right text-xs tool-preview-secondary leading-relaxed'
         }
       >
         {index + 1}
@@ -345,21 +349,21 @@ export const CodePreview = memo(function CodePreview({
   return (
     <div
       data-code-preview
-      className={`code-preview-light flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}
+      className={`aglit-code-preview flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}
     >
-      {header ? <div className="shrink-0 border-b border-neutral-200">{header}</div> : null}
-      <div className="flex min-h-0 flex-1 bg-white">
+      {header ? <div className="shrink-0 border-b tool-preview-border">{header}</div> : null}
+      <div className="flex min-h-0 flex-1 tool-preview-code-surface">
         {lineNumbers ? (
-          <div className="select-none border-r border-neutral-200 bg-neutral-50">{lineNumbers}</div>
+          <div className="select-none border-r tool-preview-border tool-preview-raised">{lineNumbers}</div>
         ) : null}
         <div
           ref={scrollContainerRef}
           className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}
         >
           <pre
-            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words ${compact ? 'leading-[14px]' : 'leading-relaxed'} font-mono !text-neutral-900 text-left ${textSizeClass} w-full h-full flex-1`}
+            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words ${compact ? 'leading-[14px]' : 'leading-relaxed'} font-mono tool-preview-code-text text-left ${textSizeClass} w-full h-full flex-1`}
             style={
-              forceReadableText ? { color: '#171717', WebkitTextFillColor: '#171717' } : undefined
+              forceReadableText ? { color: 'var(--aglit-color-on-code)', WebkitTextFillColor: 'var(--aglit-color-on-code)' } : undefined
             }
           >
             <code className={codeClassName}>{renderedCodeLines}</code>

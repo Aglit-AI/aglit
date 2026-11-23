@@ -115,7 +115,7 @@ export const BrowserJavaScriptResponsePreview = memo(
             value={stderr}
             language="text"
             textSize="xs"
-            className="max-h-[100px] rounded border border-rose-500/40 bg-background text-foreground"
+            className="max-h-[100px] rounded border tool-preview-border-danger tool-preview-surface tool-preview-text"
             forceReadableText={forceReadableText}
           />
         )}
@@ -124,12 +124,12 @@ export const BrowserJavaScriptResponsePreview = memo(
             value={typeof stdout === 'string' ? stdout : JSON.stringify(stdout, null, 2)}
             language={outputLanguage}
             textSize="xs"
-            className="max-h-[120px] rounded border border-border bg-background text-foreground"
+            className="max-h-[120px] rounded border tool-preview-border tool-preview-surface tool-preview-text"
             forceReadableText={forceReadableText}
           />
         )}
         {!stdout && !stderr && (
-          <div className="text-muted-foreground text-[10px] italic">
+          <div className="tool-preview-secondary text-[10px] italic">
             {t('toolPreviews.browser.noOutput')}
           </div>
         )}
@@ -202,9 +202,9 @@ const BrowserDownloadPreviewInner = ({
       reason={reason}
       screenshotUrl={screenshotUrl}
     >
-      <div className="space-y-3 rounded-lg border border-border bg-background/60 px-4 py-3">
+      <div className="space-y-3 rounded-lg border tool-preview-border tool-preview-surface/60 px-4 py-3">
         <div className="flex items-start gap-2 text-sm">
-          <span className="shrink-0 text-muted-foreground">
+          <span className="shrink-0 tool-preview-secondary">
             {t('toolPreviews.browser.urlLabel')}
           </span>
           <a
@@ -223,25 +223,25 @@ const BrowserDownloadPreviewInner = ({
         </div>
         {fileName && (
           <div className="flex items-center gap-2 text-sm">
-            <File size={14} className="shrink-0 text-muted-foreground" />
-            <span className="text-muted-foreground">{t('toolPreviews.browser.fileLabel')}</span>
-            <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+            <File size={14} className="shrink-0 tool-preview-secondary" />
+            <span className="tool-preview-secondary">{t('toolPreviews.browser.fileLabel')}</span>
+            <code className="rounded tool-preview-raised px-2 py-0.5 font-mono text-xs tool-preview-text">
               {fileName}
             </code>
           </div>
         )}
         {filePath && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">{t('toolPreviews.browser.pathLabel')}</span>
-            <code className="break-all rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+            <span className="tool-preview-secondary">{t('toolPreviews.browser.pathLabel')}</span>
+            <code className="break-all rounded tool-preview-raised px-2 py-0.5 font-mono text-xs tool-preview-text">
               {filePath}
             </code>
           </div>
         )}
         {streamId && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">{t('toolPreviews.browser.streamIdLabel')}</span>
-            <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+            <span className="tool-preview-secondary">{t('toolPreviews.browser.streamIdLabel')}</span>
+            <code className="rounded tool-preview-raised px-2 py-0.5 font-mono text-xs tool-preview-text">
               {streamId}
             </code>
           </div>
@@ -301,7 +301,7 @@ export const BrowserCheckDownloadProgressPreview = memo(
 
     return (
       <div className="space-y-3">
-        <div className="flex items-center gap-2 text-neutral-950">
+        <div className="flex items-center gap-2 tool-preview-text">
           {statusIcon}
           <span className="font-medium">
             {status === 'completed'
@@ -311,35 +311,35 @@ export const BrowserCheckDownloadProgressPreview = memo(
                 : t('toolPreviews.browser.downloadProgress')}
           </span>
         </div>
-        <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 px-4 py-3">
+        <div className="space-y-3 rounded-lg border tool-preview-border tool-preview-raised px-4 py-3">
           {fileName && (
             <div className="flex items-center gap-2 text-sm">
-              <File size={14} className="shrink-0 text-muted-foreground" />
-              <span className="font-medium text-foreground">{fileName}</span>
+              <File size={14} className="shrink-0 tool-preview-secondary" />
+              <span className="font-medium tool-preview-text">{fileName}</span>
             </div>
           )}
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">{t('toolPreviews.browser.streamIdLabel')}</span>
-            <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+            <span className="tool-preview-secondary">{t('toolPreviews.browser.streamIdLabel')}</span>
+            <code className="rounded tool-preview-raised px-2 py-0.5 font-mono text-xs tool-preview-text">
               {streamId}
             </code>
           </div>
           {status === 'running' && progress !== undefined && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">
+                <span className="tool-preview-secondary">
                   {t('toolPreviews.browser.progressLabel')}
                 </span>
-                <span className="font-medium text-foreground">{progress}%</span>
+                <span className="font-medium tool-preview-text">{progress}%</span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              <div className="h-2 w-full overflow-hidden rounded-full tool-preview-raised">
                 <div
-                  className="h-full rounded-full bg-neutral-900 transition-all duration-300"
+                  className="h-full rounded-full tool-preview-code-surface transition-all duration-300"
                   style={{ width: `${progress}%` }}
                 />
               </div>
               {downloadedBytes !== undefined && totalBytes !== undefined && totalBytes > 0 && (
-                <div className="text-center text-xs text-muted-foreground">
+                <div className="text-center text-xs tool-preview-secondary">
                   {formatBytes(downloadedBytes)} / {formatBytes(totalBytes)}
                 </div>
               )}
@@ -347,18 +347,18 @@ export const BrowserCheckDownloadProgressPreview = memo(
           )}
           {status === 'completed' && filePath && (
             <div className="flex items-start gap-2 text-sm">
-              <span className="shrink-0 text-muted-foreground">
+              <span className="shrink-0 tool-preview-secondary">
                 {t('toolPreviews.browser.savedToLabel')}
               </span>
-              <code className="break-all rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+              <code className="break-all rounded tool-preview-raised px-2 py-0.5 font-mono text-xs tool-preview-text">
                 {filePath}
               </code>
             </div>
           )}
           {status === 'completed' && downloadedBytes !== undefined && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">{t('toolPreviews.browser.sizeLabel')}</span>
-              <span className="text-foreground">{formatBytes(downloadedBytes)}</span>
+              <span className="tool-preview-secondary">{t('toolPreviews.browser.sizeLabel')}</span>
+              <span className="tool-preview-text">{formatBytes(downloadedBytes)}</span>
             </div>
           )}
         </div>

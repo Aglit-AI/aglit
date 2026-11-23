@@ -35,7 +35,7 @@ export function PipelinePreview({ args, result, response, isError }: { args: Dat
     const { element, append } = managementComponents(root);
     const { stageCard } = pipelineStageComponents({ element, append });
     const style = element('style');
-    style.textContent = appStyle + stageActivityStyle + `:host{display:block;--line:#e5e5e5;--muted:#737373;--ink:#171717;font:10px/14px system-ui;color:#171717}.preview{max-height:144px;box-sizing:border-box;overflow:auto;padding:8px}.preview:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}.preview p{margin:0 0 8px;overflow-wrap:anywhere}.release-stage{width:100%;padding:6px 8px;gap:4px 8px;background:white;margin-top:6px}.release-stage h3{font-size:11px}.workflow-detail{font-size:10px;line-height:14px}.status{font-size:10px;padding:2px 5px;white-space:normal;text-align:right}.step-connector{height:18px;font-size:14px}.target{outline:1px solid #3b82f6;background:#eff6ff}.error{color:#be123c}`;
+    style.textContent = appStyle + stageActivityStyle + `:host{display:block;--line:var(--aglit-color-border);--muted:var(--aglit-color-secondary);--ink:var(--aglit-color-text);font:10px/14px system-ui;color:var(--aglit-color-text)}.preview{max-height:144px;box-sizing:border-box;overflow:auto;padding:8px}.preview:focus-visible{outline:2px solid var(--aglit-color-focus);outline-offset:-2px}.preview p{margin:0 0 8px;overflow-wrap:anywhere}.release-stage{width:100%;padding:6px 8px;gap:4px 8px;background:var(--aglit-color-surface);margin-top:6px}.release-stage h3{font-size:11px}.workflow-detail{font-size:10px;line-height:14px}.status{font-size:10px;padding:2px 5px;white-space:normal;text-align:right}.step-connector{height:18px;font-size:14px}.target{outline:1px solid var(--aglit-color-focus);background:color-mix(in srgb,var(--aglit-color-info) 10%,var(--aglit-color-surface))}.error{color:var(--aglit-color-danger)}`;
     const body = element('div', undefined, 'preview'); body.tabIndex = 0;
     body.setAttribute('aria-label', 'Recorded Pipeline states'); append(root, style, body);
     const target = args.action === 'promote' ? label(args.environment) : '';
@@ -74,5 +74,5 @@ export function PipelinePreview({ args, result, response, isError }: { args: Dat
     if (!count && !target && !failed) append(body, element('p', response ? Array.isArray(data?.pipelines) && !data.pipelines.length ? 'No pipelines registered on this device.' : readableToolSummary(result) || 'No stage states recorded.' : 'Waiting for Pipeline states.'));
     body.scrollTop = previousScroll;
   }, [args, data, isError, response, result]);
-  return <div ref={host} data-pipeline-preview className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white" />;
+  return <div ref={host} data-pipeline-preview className="min-w-0 overflow-hidden rounded-lg border tool-preview-border tool-preview-surface" />;
 }

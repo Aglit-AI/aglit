@@ -2064,7 +2064,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               {showDemoDeviceBanner &&
               (desktopControlBanner.demoWarning ||
                 (desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring)) ? (
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-amber-300/30 bg-black/80 px-3 py-1.5 shadow-lg backdrop-blur-sm">
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 aglit-stream-status-pill rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm">
                   {desktopControlBanner.demoWarning ? (
                     <span role="status" className="font-semibold text-amber-200">
                       {desktopControlBanner.demoWarning}
@@ -2073,7 +2073,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   {desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring ? (
                     <button
                       type="button"
-                      className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
+                      className="pointer-events-auto shrink-0 aglit-stream-action-pill rounded-full border px-2.5 py-0.5 text-[12px] font-semibold transition"
                       onClick={event => {
                         event.preventDefault();
                         event.stopPropagation();
@@ -2092,14 +2092,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 </div>
               ) : null}
               {showDesktopControlStatusRow ? (
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-white/20 bg-black/80 px-3 py-1.5 shadow-lg backdrop-blur-sm">
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 aglit-stream-status-pill rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm">
                   {showDesktopControlWarning ? <span>{desktopControlBanner.warning}</span> : null}
                   {desktopControlBanner.showTakeControl &&
                   onTakeDesktopControl &&
                   (!mobileClient || isFullscreenLike) ? (
                     <button
                       type="button"
-                      className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
+                      className="pointer-events-auto shrink-0 aglit-stream-action-pill rounded-full border px-2.5 py-0.5 text-[12px] font-semibold transition"
                       onClick={event => {
                         event.preventDefault();
                         event.stopPropagation();

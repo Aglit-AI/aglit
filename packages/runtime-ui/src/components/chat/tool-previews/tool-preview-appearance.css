@@ -1,0 +1,27 @@
+/* Artifact colors are roles, independent of whether the preview lives in a dock or dialog. */
+.tool-preview-surface { background-color: var(--aglit-color-surface); }
+.tool-preview-raised { background-color: var(--aglit-color-raised); }
+.tool-preview-border { border-color: var(--aglit-color-border); }
+.tool-preview-divide > :not([hidden]) ~ :not([hidden]) { border-color: var(--aglit-color-border); }
+.tool-preview-text { color: var(--aglit-color-text); }
+.tool-preview-secondary { color: var(--aglit-color-secondary); }
+.tool-preview-code-surface { background-color: var(--aglit-color-code); }
+.tool-preview-code-text { color: var(--aglit-color-on-code); }
+.tool-preview-hover-surface:hover { background-color: var(--aglit-color-surface); }
+.tool-preview-hover-raised:hover { background-color: var(--aglit-color-raised); }
+.tool-preview-hover-code-surface:hover { background-color: var(--aglit-color-code); }
+.tool-preview-hover-text:hover { color: var(--aglit-color-text); }
+.tool-preview-hover-secondary:hover { color: var(--aglit-color-secondary); }
+.tool-preview-hover-border:hover { border-color: var(--aglit-color-border); }
+.tool-preview-text-danger, .tool-preview-hover-text-danger:hover { color: var(--aglit-color-danger); }
+.tool-preview-bg-danger, .tool-preview-hover-bg-danger:hover { background-color: color-mix(in srgb, var(--aglit-color-danger) 10%, var(--aglit-color-surface)); }
+.tool-preview-border-danger, .tool-preview-hover-border-danger:hover { border-color: color-mix(in srgb, var(--aglit-color-danger) 38%, var(--aglit-color-border)); }
+.tool-preview-text-success, .tool-preview-hover-text-success:hover { color: var(--aglit-color-success); }
+.tool-preview-bg-success, .tool-preview-hover-bg-success:hover { background-color: color-mix(in srgb, var(--aglit-color-success) 10%, var(--aglit-color-surface)); }
+.tool-preview-border-success, .tool-preview-hover-border-success:hover { border-color: color-mix(in srgb, var(--aglit-color-success) 38%, var(--aglit-color-border)); }
+.tool-preview-text-warning, .tool-preview-hover-text-warning:hover { color: var(--aglit-color-warning); }
+.tool-preview-bg-warning, .tool-preview-hover-bg-warning:hover { background-color: color-mix(in srgb, var(--aglit-color-warning) 10%, var(--aglit-color-surface)); }
+.tool-preview-border-warning, .tool-preview-hover-border-warning:hover { border-color: color-mix(in srgb, var(--aglit-color-warning) 38%, var(--aglit-color-border)); }
+.tool-preview-text-info, .tool-preview-hover-text-info:hover { color: var(--aglit-color-info); }
+.tool-preview-bg-info, .tool-preview-hover-bg-info:hover { background-color: color-mix(in srgb, var(--aglit-color-info) 10%, var(--aglit-color-surface)); }
+.tool-preview-border-info, .tool-preview-hover-border-info:hover { border-color: color-mix(in srgb, var(--aglit-color-info) 38%, var(--aglit-color-border)); }

@@ -51,10 +51,6 @@ export function buildPendingTodoFollowUp(input: {
 }
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 const MAX_REMINDERS_PER_INPUT = 3;
-// Session-wide limits on top of the per-input rule, so no failure loop can repeat
-// the AGLE-131 storm (1,278 hints in four hours).
-const MAX_HINTS_PER_DAY = 12;
-const MIN_FAILED_TURN_HINT_INTERVAL_MS = 10 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CONTINUATION_FILE = 'pending-todo-continuation.json';
 
@@ -149,8 +145,6 @@ export function readPendingTodoFollowUpState(sessionPath: string, options: { aft
   // Read the clock only for the persisted window; equal state must compare equal on recheck.
   const now = Date.now();
   const sentAt = (previous?.sentAt ?? []).filter(at => at <= now && at > now - DAY_MS);
-  if (sentAt.length >= MAX_HINTS_PER_DAY) return null;
-  if (options.afterFailedTurn && sentAt.some(at => at > now - MIN_FAILED_TURN_HINT_INTERVAL_MS)) return null;
 
   return { unresolvedIds, todos, latestInputSequence, reminderCount, sentAt };
 }

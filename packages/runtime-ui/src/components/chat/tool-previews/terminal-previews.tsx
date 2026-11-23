@@ -16,7 +16,7 @@ export const TerminalSessionListPreview = memo(
   ({ sessions }: { sessions: TerminalSessionPreviewItem[] }) => {
     const { t } = useTypedTranslation();
     return (
-      <div className="min-w-0 space-y-1.5 text-foreground">
+      <div className="min-w-0 space-y-1.5 tool-preview-text">
         <ToolPreviewHeader
           icon={<Terminal size={12} />}
           title={t('toolResponse.sessionCount', { count: sessions.length })}
@@ -25,10 +25,10 @@ export const TerminalSessionListPreview = memo(
           {sessions.map(session => (
             <div
               key={session.id}
-              className="min-w-[148px] max-w-[220px] snap-start rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-2"
+              className="min-w-[148px] max-w-[220px] snap-start rounded-lg border tool-preview-border tool-preview-surface px-2.5 py-2"
             >
               <div
-                className="truncate text-[11px] font-medium text-neutral-900"
+                className="truncate text-[11px] font-medium tool-preview-text"
                 title={session.name}
               >
                 {session.name}
@@ -36,7 +36,7 @@ export const TerminalSessionListPreview = memo(
             </div>
           ))}
           {sessions.length === 0 ? (
-            <div className="text-[10px] text-neutral-500">No terminal sessions</div>
+            <div className="text-[10px] tool-preview-secondary">No terminal sessions</div>
           ) : null}
         </div>
       </div>

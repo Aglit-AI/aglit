@@ -5,6 +5,7 @@ export type SettingsTab =
   | 'account'
   | 'billing'
   | 'company'
+  | 'appearance'
   | 'preferences'
   | 'accessibility'
   | 'ai'

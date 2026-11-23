@@ -32,9 +32,9 @@ const DiffStatsBadge = memo(function DiffStatsBadge({ stats }: { stats: DiffStat
     return null;
   }
   return (
-    <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/55 px-1.5 py-0.5 font-mono text-[10px] leading-none">
-      <span className="text-emerald-700 dark:text-emerald-300">+{stats.added}</span>
-      <span className="text-rose-700 dark:text-rose-300">-{stats.removed}</span>
+    <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border tool-preview-border tool-preview-raised px-1.5 py-0.5 font-mono text-[10px] leading-none">
+      <span className="tool-preview-text-success tool-preview-text-success">+{stats.added}</span>
+      <span className="tool-preview-text-danger tool-preview-text-danger">-{stats.removed}</span>
     </span>
   );
 });
@@ -45,13 +45,13 @@ export const FileWritePreview = memo(({ filePath, content }: FileWritePreviewPro
   const diff = content ? buildNewFileDiff(filePath, content) : '';
   const diffStats = summarizeDiff(diff);
   return (
-    <div className="space-y-1 text-foreground">
+    <div className="space-y-1 tool-preview-text">
       <div className="flex min-w-0 items-center gap-1.5">
         <ToolPreviewHeader icon={<FilePlus size={12} />} title={t('toolPreviews.file.create')} />
         <FilePathLabel filePath={filePath} />
         <DiffStatsBadge stats={diffStats} />
       </div>
-      {content && <SplitDiffPreview diffText={diff} className="rounded border border-border/60" />}
+      {content && <SplitDiffPreview diffText={diff} className="rounded border tool-preview-border" />}
     </div>
   );
 });
@@ -89,20 +89,20 @@ export const FileUpdatePreview = memo(
     const leadingIcon = isPatch ? <FileText size={12} /> : <FileEdit size={12} />;
     if (effectiveDiff) {
       return (
-        <div className="space-y-1 text-foreground">
+        <div className="space-y-1 tool-preview-text">
           <div className="flex min-w-0 items-center gap-1.5">
             <ToolPreviewHeader icon={leadingIcon} title={t('toolPreviews.file.edit')} />
             <FilePathLabel filePath={effectiveFilePath} />
             <DiffStatsBadge stats={diffStats} />
           </div>
-          <SplitDiffPreview diffText={effectiveDiff} className="rounded border border-border/60" />
+          <SplitDiffPreview diffText={effectiveDiff} className="rounded border tool-preview-border" />
         </div>
       );
     }
 
     if (content) {
       return (
-        <div className="space-y-1 text-foreground">
+        <div className="space-y-1 tool-preview-text">
           <div className="flex min-w-0 items-center gap-1.5">
             <ToolPreviewHeader icon={leadingIcon} title={t('toolPreviews.file.edit')} />
             <FilePathLabel filePath={effectiveFilePath} />
@@ -112,16 +112,16 @@ export const FileUpdatePreview = memo(
             language={language}
             textSize="xxs"
             compact
-            className="h-36 rounded border border-border/60"
+            className="h-36 rounded border tool-preview-border"
           />
         </div>
       );
     }
 
     return (
-      <div className="min-w-0 space-y-1 text-[10px] text-foreground">
+      <div className="min-w-0 space-y-1 text-[10px] tool-preview-text">
         <FilePathLabel filePath={effectiveFilePath} />
-        <p className="break-words text-muted-foreground">
+        <p className="break-words tool-preview-secondary">
           {showResponse
             ? (isError ? 'File edit failed.' : 'No saved edit content is available.')
             : 'Edit details are loading.'}
@@ -144,7 +144,7 @@ FileDeletePreview.displayName = 'FileDeletePreview';
 const FileDeletePreviewContent = ({ filePath }: FileDeletePreviewProps) => {
   const { t } = useTypedTranslation();
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-foreground">
+    <div className="flex min-w-0 items-center gap-1.5 tool-preview-text">
       <ToolPreviewHeader icon={<Trash2 size={12} />} title={t('toolPreviews.file.delete')} />
       <FilePathLabel filePath={filePath} />
     </div>

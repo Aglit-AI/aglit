@@ -1,0 +1,374 @@
+/* Homepage demonstrations share the product's appearance roles. Physical device
+   wallpaper and captured proof images retain their original colors. */
+.home-page.home-redesign {
+  --home-ink: var(--aglit-color-text);
+  --home-paper: var(--aglit-color-canvas);
+  --home-line: var(--aglit-color-border);
+  --tour-ink: var(--aglit-color-text);
+  --tour-muted: var(--aglit-color-secondary);
+  --tour-line: var(--aglit-color-border);
+  --tour-accent: var(--aglit-color-accent);
+  background: var(--aglit-color-canvas);
+  color: var(--aglit-color-text);
+}
+
+.home-page .home-product-tour {
+  --tour-ink: var(--aglit-color-text);
+  --tour-muted: var(--aglit-color-secondary);
+  --tour-line: var(--aglit-color-border);
+  --tour-accent: var(--aglit-color-accent);
+}
+
+.home-page :is(.home-landing-hero, .home-hero-action-button, .home-team-preview-card,
+  .home-tour-phone-screen, .tour-phone-computer-sample, .tour-workspace,
+  .home-tour-work, .home-tour-proof, .tour-swarm, .tour-sandbox-window) {
+  color: var(--aglit-color-text);
+}
+
+.home-page :is(.home-hero-description, .home-section-index, .home-capabilities-list p,
+  .home-manifesto p, .home-manifesto-steps p, .home-proof-copy p,
+  .home-workforce-copy p, .home-system-map-copy p, .home-operations-copy p,
+  .home-operations-copy ol span, .home-team-preview-status, .home-team-preview-detail,
+  .home-team-preview-tabs, .home-tour-notification-meta, .tour-phone-computer-group > p,
+  .tour-phone-computer-card small, .tour-phone-computer-card > svg,
+  .tour-workspace-thread > header small, .tour-message-author,
+  .home-dev-demo-heading p, .home-dev-task-board > header > span,
+  .home-dev-task-column h3, .home-dev-task-card p, .tour-swarm small,
+  .tour-swarm-detail p, .tour-sandbox-window p, .tour-sandbox-access li small) {
+  color: var(--aglit-color-secondary);
+}
+
+.home-page :is(.home-hero-action-button, .home-hero-store-links,
+  .home-next-section, .home-tour-employee-options, .home-tour-screen-bar,
+  .home-tour-work, .home-tour-proof, .home-tour-approval, .tour-phone-computer-card,
+  .home-tour-phone-title, .home-tour-phone-nav, .home-team-preview-card,
+  .home-tour-desktop-window, .home-tour-desktop-window-bar,
+  .home-tour-desktop-window-address, .home-dev-demo-steps,
+  .home-dev-task-board, .home-dev-task-board > header, .home-dev-task-column,
+  .home-dev-task-card, .home-dev-attention-button, .tour-swarm, .tour-swarm button,
+  .tour-stream-composer, .tour-workspace-thread, .tour-workspace-composer,
+  .tour-composer-surface, .tour-sandbox-window, .tour-sandbox-platforms button,
+  .tour-deployment-flow button, .home-tour-notification-actions input,
+  .home-tour-approval-reject input, .tour-demo-shop select) {
+  background-color: var(--aglit-color-surface);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+
+.home-page :is(.home-tour-stage, .home-tour-screen, .home-tour-phone-app,
+  .home-team-preview-front, .home-team-preview-icon, .tour-workspace-proof,
+  .home-tour-notification[data-expanded=true], .tour-swarm-meta > div,
+  .tour-swarm-status, .tour-swarm-detail, .tour-deployment-icon,
+  .tour-dialog-phone, .tour-dialog-proof, .tour-demo-shop) {
+  background: var(--aglit-color-raised);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+
+.home-page :is(.home-tour-stage, .home-team-preview-card, .home-team-preview-front) {
+  box-shadow: 0 16px 32px -24px color-mix(in srgb, var(--aglit-color-text) 20%, transparent);
+}
+
+.home-page :is(.home-tour-chapter, .home-team-preview-tabs, .home-team-preview-row,
+  .home-tour-desktop-window-bar, .tour-workspace-thread > header,
+  .tour-swarm-row, .tour-swarm-detail, .home-tour-notification-actions,
+  .home-tour-notification-actions > button + button, .tour-sandbox-access li,
+  .tour-workspace-proof, .home-tour-team-panel .home-tour-control-bar button) {
+  border-color: var(--aglit-color-border);
+}
+
+.home-page :is(.home-tour-chapters a[aria-current],
+  .home-tour-phone-nav button[aria-pressed=true],
+  .home-tour-employee-options button[aria-pressed=true],
+  .home-tour-control-bar button, .home-tour-approval-actions button:first-child,
+  .tour-deployment-flow button[aria-pressed=true],
+  .tour-sandbox-platforms button[aria-pressed=true],
+  .tour-swarm button[aria-pressed=true], .tour-swarm-actions button:first-child,
+  .home-team-preview-tabs > span:first-child) {
+  background: var(--aglit-color-accent-surface);
+  border-color: var(--aglit-color-accent-border);
+  color: var(--aglit-color-accent);
+}
+
+.home-page :is(.home-tour-work button, .home-tour-approval-actions button:last-child,
+  .tour-stream-composer button, .tour-composer-surface button,
+  .tour-phone-computer-sample button, .tour-sandbox-window button,
+  .tour-multichat form button, .tour-demo-shop button) {
+  background: var(--aglit-color-accent);
+  color: var(--aglit-color-on-accent);
+  border-color: var(--aglit-color-accent-border);
+}
+
+.home-page :is(.home-hero-action-button:hover, .home-hero-store-links a:hover,
+  .home-next-section:hover, .home-tour-employee-options button:hover,
+  .tour-phone-computer-card:hover, .home-dev-demo-steps button[aria-pressed=true]) {
+  background: var(--aglit-color-raised);
+  color: var(--aglit-color-text);
+}
+
+.home-page :is(.home-hero-download-button, .home-hero-platform-toggle,
+  .home-hero-console-button) {
+  background: var(--aglit-color-primary);
+  border-color: var(--aglit-color-primary);
+  color: var(--aglit-color-on-primary);
+}
+.home-page :is(.home-hero-download-button, .home-hero-platform-toggle,
+  .home-hero-console-button):hover {
+  background: color-mix(in srgb, var(--aglit-color-primary) 88%, var(--aglit-color-surface));
+  color: var(--aglit-color-on-primary);
+}
+.home-page .home-hero-platform-toggle { border-inline-start-color: var(--aglit-color-border); }
+
+.home-page :is(.home-hero-command, .home-pipeline-example,
+  .home-pipeline-example pre, .tour-terminal, .tour-deployment-output) {
+  background: var(--aglit-color-code);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-on-code);
+}
+.home-page .home-hero-command-scroll {
+  scrollbar-color: var(--aglit-color-secondary) var(--aglit-color-code);
+}
+.home-page .home-hero-command button:hover {
+  background: color-mix(in srgb, var(--aglit-color-on-code) 12%, transparent);
+}
+.home-page :is(.tour-deployment-output p, .home-pipeline-example > p) {
+  color: color-mix(in srgb, var(--aglit-color-on-code) 76%, transparent);
+}
+.home-page :is(.tour-terminal div, .tour-deployment-output span) {
+  color: var(--aglit-color-success);
+}
+
+.home-page :is(.home-tour-chapter--anywhere .home-tour-copy a,
+  .home-tour-detail-link, .tour-section-link, #tour-relay .home-tour-copy a,
+  .home-tour-proof-notification .home-tour-notification-actions button:last-child,
+  .tour-sandbox-access li svg) {
+  color: var(--aglit-color-link);
+}
+.home-page :is(.home-tour-notification-actions > button,
+  .home-tour-notification-more, .home-tour-notification-actions form,
+  .home-tour-approval-reject) {
+  color: var(--aglit-color-text);
+}
+.home-page :is(.home-tour-notification-actions > button[data-destructive=true],
+  .home-tour-approval-reject button) { color: var(--aglit-color-danger); }
+.home-page .home-tour-notification {
+  background: color-mix(in srgb, var(--aglit-color-surface) 94%, transparent);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+.home-page :is(.home-tour-notification-open:hover, .home-tour-notification-more:hover) {
+  background-color: var(--aglit-color-raised);
+}
+.home-page .home-tour-phone[data-screen='app'] .home-tour-home-indicator::before {
+  background: var(--aglit-color-text);
+}
+
+.home-page :is(.home-tour-work button:disabled, .tour-phone-computer-sample button:disabled,
+  .tour-stream-composer button:disabled, .tour-composer-surface button:disabled) {
+  background: var(--aglit-color-raised);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-secondary);
+}
+.home-page :is(.home-hero-action-button, .home-hero-command button,
+  .home-hero-command-scroll, .home-landing-brand a, .home-hero-store-links a,
+  .home-next-section, .home-dev-demo-steps button,
+  .tour-stream-thumbnails button):focus-visible {
+  outline-color: var(--aglit-color-focus);
+}
+
+.home-page :is(.home-tour-stage--task, .tour-sandbox) {
+  background: linear-gradient(145deg, var(--aglit-color-surface-gradient-start), var(--aglit-color-surface-gradient-end));
+}
+.home-page :is(.tour-workspace-thread, .tour-composer-surface,
+  .tour-multichat, .tour-voice) {
+  --demo-surface: var(--aglit-color-surface);
+  --demo-raised: var(--aglit-color-raised);
+  --demo-border: var(--aglit-color-border);
+  --demo-secondary: var(--aglit-color-secondary);
+  color: var(--aglit-color-text);
+}
+.home-page :is(.tour-multichat > header, .tour-voice-header,
+  .tour-multichat > header > button, .tour-multichat nav button,
+  .tour-voice-options button, .tour-multichat-thread p:first-child) {
+  background: var(--aglit-color-raised);
+  color: var(--aglit-color-text);
+  border-color: var(--aglit-color-border);
+}
+.home-page :is(.tour-multichat button[aria-pressed=true], .tour-voice-options button[aria-pressed=true]) {
+  background: var(--aglit-color-accent-surface);
+  color: var(--aglit-color-accent);
+  border-color: var(--aglit-color-accent-border);
+}
+.home-page .tour-voice-stage {
+  background: radial-gradient(ellipse at 50% 78%, var(--aglit-color-raised), var(--aglit-color-surface));
+  color: var(--aglit-color-text);
+}
+.home-page .tour-voice-stage button {
+  background: var(--aglit-color-accent);
+  color: var(--aglit-color-on-accent);
+  border-color: var(--aglit-color-accent-border);
+}
+.home-page .tour-voice-stage[data-playing=true] button {
+  background: var(--aglit-color-danger);
+  color: var(--aglit-color-canvas);
+  border-color: var(--aglit-color-danger);
+}
+.home-page .tour-multichat-panes section[data-focused=true] { box-shadow: inset 0 2px var(--aglit-color-focus); }
+
+/* The portal dialog belongs to the tour even when rendered outside .home-page. */
+html .tour-stream-dialog,
+html .tour-stream-dialog-inner > header {
+  background: var(--aglit-color-surface);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+html .tour-stream-dialog-inner > header button {
+  background: var(--aglit-color-raised);
+  color: var(--aglit-color-text);
+}
+html .tour-dialog-phone, html .tour-dialog-proof { background: var(--aglit-color-raised); }
+
+.home-page :is(.home-team-preview-card > div:first-child,
+  #teams .home-team-preview-card h3, #teams .home-team-preview-card p,
+  .home-tour-work strong, .tour-workspace-messages,
+  .tour-workspace-messages .chat-message-assistant-plain) { color: var(--aglit-color-text); }
+.home-page :is(.home-tour-desktop-window-controls, .home-tour-notification-icon) { isolation: isolate; }
+.home-page .home-product-preview.home-depth-scene picture::before,
+.home-page .home-product-preview.home-depth-scene picture::after {
+  background: var(--aglit-color-raised);
+  border-color: var(--aglit-color-border);
+}
+
+.home-page #try-aglit :is(.bg-white, .border-black\/10),
+.home-page .aglit-auth-surface,
+.home-page .aglit-auth-surface .bg-white,
+.home-page .home-demo-request-surface {
+  background-color: var(--aglit-color-surface);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+.home-page #try-aglit :is(.text-neutral-600, .text-neutral-500),
+.home-page .home-demo-request-surface :is(.text-black\/62, .text-black\/70) {
+  color: var(--aglit-color-secondary);
+}
+.home-page .home-demo-request-surface :is(input, button) {
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+.home-page .home-demo-request-surface input { background: var(--aglit-color-surface); }
+.home-page .home-demo-request-surface button[type='submit'] {
+  background: var(--aglit-color-primary);
+  color: var(--aglit-color-on-primary);
+}
+.home-page .aglit-home-footer {
+  background: var(--aglit-color-surface);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+.home-page .aglit-home-footer :is(.home-page__footer, a) { color: var(--aglit-color-secondary); }
+.home-page .aglit-home-footer a[aria-label] {
+  background: var(--aglit-color-raised);
+  border-color: var(--aglit-color-border);
+}
+.home-page .aglit-home-footer a:hover { color: var(--aglit-color-text); }
+
+.home-page .aglit-auth-surface .text-black,
+.home-page .home-demo-request-surface .text-black { color: var(--aglit-color-text); }
+.home-page .aglit-auth-surface [class*='border-black'] { border-color: var(--aglit-color-border); }
+.home-page .aglit-auth-surface [class*='text-black/'] { color: var(--aglit-color-secondary); }
+
+/* Static homepage sections use the same surface hierarchy as the live demos. */
+.home-page :is(.home-section-index, .home-capabilities-list article,
+  .home-capabilities-list article:last-child, .home-proof-register,
+  .home-proof-copy dl, .home-proof-copy dl div, .home-platforms,
+  .home-platforms-deck, .home-workforce-layout, .home-workforce-copy,
+  .home-workforce-stack article, .home-workforce-stack article > header,
+  .home-workforce-stack article > footer, .home-system-map,
+  .home-pipeline-example figcaption, .home-team-guide,
+  .home-team-guide dl > div, .home-manifesto-heading, .home-manifesto-steps article) {
+  border-color: var(--aglit-color-border);
+}
+.home-page :is(.home-proof-clock, .home-platforms-deck article,
+  .home-workforce-stack article, .home-system-node, .home-team-guide,
+  .capability-machine-face, .capability-timeline, .capability-board section div,
+  .capability-sheet, .capability-doc, .capability-mobile-phone,
+  .capability-mobile-notification) {
+  background: var(--aglit-color-surface);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+.home-page :is(.home-proof-clock, .capability-board section,
+  .capability-browser > aside, .capability-drive > aside,
+  .capability-email > aside) {
+  background: var(--aglit-color-raised);
+  color: var(--aglit-color-text);
+  border-color: var(--aglit-color-border);
+}
+.home-page :is(.home-proof-copy dd, .home-platforms-copy > p,
+  .home-platforms-deck article header span, .home-platforms-deck article small,
+  .home-workforce-stack article > div small, .home-workforce-stack article > div p,
+  .home-workforce-stack article > footer span, .home-system-node span,
+  .home-team-guide dd, .home-team-guide > p:last-child, .home-product-preview figcaption,
+  .capability-url, .capability-drive > aside span, .capability-email main small) {
+  color: var(--aglit-color-secondary);
+}
+.home-page .home-system-core {
+  background: var(--aglit-color-primary);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-on-primary);
+}
+.home-page .home-system-core small { color: inherit; }
+.home-page .home-system-core i { background: var(--aglit-color-on-primary); }
+.home-page .home-manifesto {
+  background: var(--aglit-color-code);
+  color: var(--aglit-color-on-code);
+}
+.home-page .home-manifesto p {
+  color: color-mix(in srgb, var(--aglit-color-on-code) 76%, transparent);
+}
+.home-page :is(.home-platforms-deck, .home-workforce-stack)::before,
+.home-page .home-system-map-visual::before {
+  border-color: var(--aglit-color-border);
+}
+.home-page .home-operations-nav a { color: var(--aglit-color-link); }
+.home-page a:focus-visible { outline-color: var(--aglit-color-focus); }
+.home-page #teams .home-team-preview-card {
+  background: var(--aglit-color-surface);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+.home-page #teams .home-team-preview-status { color: var(--aglit-color-secondary); }
+
+.home-page .tour-swarm-meta { background: var(--aglit-color-border); }
+.home-page :is(.tour-swarm-meta svg, .tour-swarm-status svg) { color: var(--aglit-color-accent); }
+.home-page .tour-swarm-avatar {
+  background: var(--aglit-color-accent-surface);
+  color: var(--aglit-color-accent);
+}
+.home-page .tour-swarm-avatar[data-agent='1'] {
+  background: var(--aglit-color-raised);
+  color: var(--aglit-color-secondary);
+}
+.home-page .tour-swarm-avatar[data-agent='2'] {
+  background: var(--aglit-color-success-surface);
+  color: var(--aglit-color-success);
+}
+.home-page :is(.tour-stream-chat-status, .capability-terminal, .capability-mobile-stream) {
+  background: var(--aglit-color-code);
+  color: var(--aglit-color-on-code);
+}
+.home-page .tour-terminal div { color: var(--aglit-color-on-code); }
+.home-page .tour-relay {
+  background: radial-gradient(ellipse at 50% 0, var(--aglit-color-raised), var(--aglit-color-code));
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-on-code);
+}
+.home-page :is(.tour-relay-map small, .tour-relay .tour-relay-route) { color: var(--aglit-color-on-code); }
+.home-page :is(.tour-relay-controls button, .tour-relay-devices button, .tour-relay .tour-relay-route) {
+  border-color: var(--aglit-color-border);
+}
+.home-page :is(.tour-relay-controls button[aria-pressed=true], .tour-relay-devices button[aria-pressed=true]) {
+  background: var(--aglit-color-accent-surface);
+  border-color: var(--aglit-color-accent-border);
+  color: var(--aglit-color-accent);
+}

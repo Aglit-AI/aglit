@@ -1,0 +1,117 @@
+/* Components consume roles; images/video retain their own pixels. */
+.aglit-participant-avatar, .aglit-group-avatar, .aglit-group-avatar-member {
+  background-color: var(--aglit-color-raised);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+.aglit-participant-avatar.aglit-avatar-inverted {
+  background-color: var(--aglit-color-media-surface);
+  border-color: var(--aglit-color-media-border);
+  color: var(--aglit-color-media-text);
+}
+.aglit-tool-glyph { color: var(--aglit-tool-glyph-color, var(--aglit-color-text)); }
+
+.aglit-todo-button {
+  background: var(--aglit-color-raised);
+  color: var(--aglit-color-text);
+  outline-color: var(--aglit-color-focus);
+}
+.aglit-todo-button:not([data-complete='true']):hover:not(:disabled) { background: var(--aglit-color-success-surface); }
+.aglit-todo-button[data-complete='true'] {
+  background: var(--aglit-color-success);
+  color: var(--aglit-color-on-success);
+}
+.aglit-todo-button .aglit-todo-track { color: var(--aglit-color-border); }
+.aglit-todo-button .aglit-todo-progress { color: var(--aglit-color-success); }
+.aglit-voice-wave-bar { background-color: var(--aglit-color-voice); }
+
+.aglit-upgrade-button {
+  background: var(--aglit-color-accent-surface);
+  color: var(--aglit-color-link);
+  --tw-ring-offset-color: var(--aglit-color-canvas);
+}
+.aglit-upgrade-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--aglit-color-accent) 18%, var(--aglit-color-accent-surface));
+}
+
+/* One gradient on the outer shell: the typing area does not paint over it. */
+html :is(.aglit-new-chat-composer-surface, .aglit-web-mini-chat.aglit-remote-chat-light-theme) {
+  background: linear-gradient(145deg,
+    rgb(var(--aglit-color-surface-gradient-start-rgb) / var(--aglit-chat-glass-opacity, 0.94)),
+    rgb(var(--aglit-color-surface-gradient-end-rgb) / var(--aglit-chat-glass-opacity, 0.94)));
+}
+html .aglit-new-chat-composer-surface .aglit-new-chat-composer { background: transparent; }
+
+/* Portalled dialogs and menus have their own boundary, independent of app shell. */
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface, .aglit-dialog-mobile-page) {
+  background-color: var(--aglit-color-surface);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+  color-scheme: inherit;
+}
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface) :is(header, footer),
+:root [data-responsive-overlay-header], :root [data-responsive-overlay-grabber] {
+  background-color: var(--aglit-color-surface);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface, [role='menu'])
+  :is(.bg-white, .bg-neutral-50, .bg-slate-900, .bg-slate-800) {
+  background-color: var(--aglit-color-surface);
+}
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface, [role='menu'])
+  :is(.bg-neutral-100, .bg-neutral-200, .bg-slate-700) {
+  background-color: var(--aglit-color-raised);
+}
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface, [role='menu'])
+  :is(.text-neutral-950, .text-neutral-900, .text-neutral-800, .text-neutral-700,
+      .text-slate-50, .text-slate-100, .text-slate-200, .text-slate-800, .text-slate-900) {
+  color: var(--aglit-color-text);
+}
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface, [role='menu'])
+  :is(.text-neutral-600, .text-neutral-500, .text-neutral-400, .text-slate-300, .text-slate-400, .text-slate-500) {
+  color: var(--aglit-color-secondary);
+}
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface, [role='menu'])
+  :is(.border-neutral-100, .border-neutral-200, .border-neutral-300, .border-slate-700, .border-slate-600) {
+  border-color: var(--aglit-color-border);
+}
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface, [role='menu'])
+  :is(button.bg-neutral-950, button.bg-neutral-900) {
+  background: var(--aglit-color-primary);
+  color: var(--aglit-color-on-primary);
+  --aglit-tool-glyph-color: var(--aglit-color-on-primary);
+}
+:root :is([data-appearance-surface='dialog'], .aglit-overlay-surface, [role='menu'])
+  :is(.hover\:bg-neutral-50, .hover\:bg-neutral-100):hover:not(:disabled) {
+  background-color: var(--aglit-color-raised);
+}
+:root .settings-section-shell :is([class*='text-slate-50'], [class*='text-slate-100'], [class*='text-slate-200']) {
+  color: var(--aglit-color-text) !important;
+}
+:root .settings-section-shell :is([class*='text-slate-300'], [class*='text-slate-400'], [class*='text-slate-500']) {
+  color: var(--aglit-color-secondary) !important;
+}
+:root .settings-section-shell :is([class*='bg-slate-900'], [class*='bg-slate-800']) {
+  background-color: var(--aglit-color-surface) !important;
+}
+:root .settings-section-shell :is([class*='border-slate-700'], [class*='border-slate-600'], [class*='border-slate-500']) {
+  border-color: var(--aglit-color-border) !important;
+}
+
+/* Media pills remain readable over arbitrary light/dark streamed pixels. */
+.aglit-stream-status-pill, .aglit-stream-action-pill {
+  color: var(--aglit-color-media-text);
+  border-color: var(--aglit-color-media-border);
+  background: rgb(var(--aglit-color-media-surface-rgb) / 0.92);
+  --aglit-tool-glyph-color: var(--aglit-color-media-text);
+}
+.aglit-stream-action-pill:hover:not(:disabled) {
+  background: var(--aglit-color-media-surface);
+  border-color: var(--aglit-color-focus);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html :is(.aglit-new-chat-composer-surface, .aglit-web-mini-chat.aglit-remote-chat-light-theme) {
+    background: var(--aglit-color-surface);
+  }
+}

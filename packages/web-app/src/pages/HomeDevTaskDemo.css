@@ -44,3 +44,40 @@
 
 .home-dev-attention-button{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid #d9e1ec;border-radius:7px;background:#fff;color:#24334b;font-size:11px;font-weight:650}
 .home-dev-attention-content{display:grid;gap:10px;padding:16px}
+
+.dark .home-dev-demo {
+  color: var(--appearance-text);
+}
+
+.dark .home-dev-demo :is(.home-dev-demo-heading p, .home-dev-task-board > header > span, .home-dev-task-column h3, .home-dev-task-card p) {
+  color: var(--appearance-secondary);
+}
+
+.dark .home-dev-task-card .text-neutral-500 {
+  color: var(--appearance-secondary);
+}
+
+.dark .home-dev-task-card .bg-white.text-neutral-700 {
+  border-color: var(--appearance-border);
+  background: var(--appearance-surface);
+  color: var(--appearance-text);
+}
+
+.dark .home-dev-demo :is(.home-dev-demo-steps, .home-dev-task-board, .home-dev-task-board > header, .home-dev-task-column, .home-dev-task-card, .home-dev-attention-button) {
+  border-color: var(--appearance-border);
+  background: var(--appearance-surface);
+}
+
+.dark .home-dev-demo :is(.home-dev-task-board > header, .home-dev-task-card, .home-dev-attention-button) {
+  background: var(--appearance-raised);
+  color: var(--appearance-text);
+}
+
+.dark .home-dev-demo .home-dev-demo-steps button[aria-pressed=true] {
+  background: var(--appearance-primary);
+  color: var(--appearance-on-primary);
+}
+
+.dark .home-dev-demo .home-dev-demo-steps button:focus-visible {
+  outline-color: var(--appearance-focus);
+}

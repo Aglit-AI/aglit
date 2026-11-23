@@ -10,6 +10,7 @@ import { getToolSchema, type CallToolResult } from '@aglit-ai/types';
 import { projectModelFacingToolSchema } from '@aglit-ai/runtime-api/provider/tool-schema';
 import { objectToolParameters } from '@aglit-ai/runtime-api/provider/response-tools';
 import { listSchemaActionNames } from '../../utils/tool-action-allowlist';
+import { compactCodexToolCatalogue } from './codex-tool-schema-compaction';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
@@ -46,7 +47,8 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
     .filter(tool => visible.has(tool.id) && tool.inputSchema);
   // Codex persists dynamic catalogues on thread creation; existing threads retain
   // their original catalogue and history. Fresh threads receive this projection.
-  const definitions = [{ type: 'namespace', name: 'aglit', description: 'Tools on this computer',
+  // Codex resends this catalogue on every request; send the model a compacted copy.
+  const definitions = [compactCodexToolCatalogue({ type: 'namespace', name: 'aglit', description: 'Tools on this computer',
     tools: tools.flatMap(tool => {
       const exactSchemas = getToolSchema(tool.id)?.actionInputSchemas;
       const actions = exactSchemas
@@ -62,7 +64,7 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
           inputSchema: tool.inputSchema, actions, actionInputSchemas: exactSchemas,
           frameworkParams: { requiredParams: ['x_aglit_ai_tool_reason'] },
         })) }];
-    }) }];
+    }) })];
   const nativeMemoryBackend = await ensureCodexNativeMemoryBackend(
     container.resolve<FileStorageManager>('StorageManager')).catch(() => undefined);
   const nativeMemoryHarness = resolveCodexMemoryHarness(container.resolve<FileStorageManager>('StorageManager').userDataPath);

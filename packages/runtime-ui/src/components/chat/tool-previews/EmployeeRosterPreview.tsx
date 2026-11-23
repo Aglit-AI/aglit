@@ -107,13 +107,13 @@ function EmployeeCard({
   const devices = records(employee.registered_devices ?? employee.devices)
     .map(device => text(device.displayName)).filter(Boolean);
   return (
-    <article className="min-w-0 rounded border border-border/70 bg-muted/25 px-2 py-2 text-[10px] leading-[14px]">
+    <article className="min-w-0 rounded border tool-preview-border tool-preview-raised px-2 py-2 text-[10px] leading-[14px]">
       <div className="flex min-w-0 items-center gap-1.5">
         <ChatParticipantAvatar name={name} compact />
-        <h4 className="min-w-0 break-words text-[11px] font-semibold text-foreground">{name}</h4>
-        <span className="ml-auto shrink-0 text-muted-foreground">{relationship}</span>
+        <h4 className="min-w-0 break-words text-[11px] font-semibold tool-preview-text">{name}</h4>
+        <span className="ml-auto shrink-0 tool-preview-secondary">{relationship}</span>
       </div>
-      {devices.length ? <p className="mt-1 break-words text-muted-foreground">{devices.join(' · ')}</p> : null}
+      {devices.length ? <p className="mt-1 break-words tool-preview-secondary">{devices.join(' · ')}</p> : null}
       <div className="mt-2"><EmployeeCapacityPreview capacity={employee.capacity} /></div>
     </article>
   );
@@ -129,16 +129,16 @@ export function EmployeeRosterPreview({
   response: boolean;
 }) {
   if (!response)
-    return <p className="text-[10px] text-foreground">View employees on your computers</p>;
+    return <p className="text-[10px] tool-preview-text">View employees on your computers</p>;
   const roster = readEmployeeRoster(result) ?? readEmployeeRoster(metadata);
   if (!roster)
     return (
-      <p className="text-[10px] text-muted-foreground">Employee roster details unavailable.</p>
+      <p className="text-[10px] tool-preview-secondary">Employee roster details unavailable.</p>
     );
   const entries = readEmployeeRosterEntries(roster);
   return (
     <section aria-label="Employee roster" className="w-full min-w-0 space-y-1">
-      <h3 className="text-[11px] font-semibold text-foreground">Employee roster</h3>
+      <h3 className="text-[11px] font-semibold tool-preview-text">Employee roster</h3>
       {entries.length ? (
         <div className="min-w-0 space-y-1">
           {entries.map(({ employee, relationship }, index) => (
@@ -146,14 +146,14 @@ export function EmployeeRosterPreview({
           ))}
         </div>
       ) : (
-        <p className="text-[10px] text-muted-foreground">No employee assignments reported.</p>
+        <p className="text-[10px] tool-preview-secondary">No employee assignments reported.</p>
       )}
       {records(roster.unavailable_devices).map((device, index) => (
-        <p key={index} className="text-[10px] text-muted-foreground">
+        <p key={index} className="text-[10px] tool-preview-secondary">
           {text(device.device_name) ?? 'Another computer'}: connection unavailable.
         </p>
       ))}
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-[10px] tool-preview-secondary">
         Reported snapshots do not guarantee current availability or reserve capacity.
       </p>
     </section>

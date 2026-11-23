@@ -12,6 +12,7 @@
 @import '@fontsource/sora/700.css';
 
 @import './aglit-brand.css';
+@import './dark-appearance.css';
 
 @tailwind base;
 @tailwind components;
@@ -1509,17 +1510,16 @@ body {
 }
 
 .dark body {
-  background-color: #020617; /* slate-950 for consistency */
-  color: #fafafa; /* Light text for dark mode */
+  background-color: var(--aglit-color-canvas);
+  color: var(--aglit-ink);
 }
 
 html.remote-chat-mode,
 html.remote-workspace-mode,
 html.remote-chat-mode body,
 html.remote-workspace-mode body {
-  color-scheme: light dark;
-  background-color: light-dark(#fbfbfc, #101827);
-  color: light-dark(#171717, #e2e8f0);
+  background-color: var(--aglit-color-canvas);
+  color: var(--aglit-ink);
 }
 
 /* Global text color defaults - dark text on light background by default */
@@ -2089,9 +2089,28 @@ h6 {
 }
 
 .aglit-mock-app-background {
-  background:
-    radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.92) 40%),
-    linear-gradient(180deg, #fbfbfc 0%, #f3f4f7 100%);
+  background: var(--aglit-workspace-background);
+}
+
+@media (prefers-color-scheme: dark) {
+  .aglit-app-shell :is(.bg-white, .bg-white\/95, .bg-white\/90, .bg-white\/85, .bg-white\/82, .bg-white\/80, .bg-neutral-50) {
+    background-color: var(--aglit-surface);
+  }
+  .aglit-app-shell :is(.bg-neutral-100, .bg-neutral-200, .hover\:bg-neutral-50:hover, .hover\:bg-neutral-100:hover) {
+    background-color: var(--aglit-surface-raised);
+  }
+  .aglit-app-shell :is(.text-neutral-950, .text-neutral-900, .text-neutral-800, .text-neutral-700, .text-black, .hover\:text-neutral-900:hover, .hover\:text-neutral-700:hover) {
+    color: var(--aglit-ink);
+  }
+  .aglit-app-shell :is(.text-neutral-600, .text-neutral-500, .text-neutral-400) {
+    color: var(--aglit-muted-ink);
+  }
+  .aglit-app-shell :is(.border-neutral-100, .border-neutral-200, .border-neutral-300, .border-black\/10) {
+    border-color: var(--aglit-divider);
+  }
+  .aglit-app-shell :is(.ring-neutral-100, .ring-neutral-200, .ring-neutral-300) {
+    --tw-ring-color: var(--aglit-divider);
+  }
 }
 
 .aglit-new-chat-surface {
@@ -3019,8 +3038,7 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit
   transform: none;
   left: 0 !important;
   right: 0 !important;
-  /* The main shell already reserves the home-bar inset below this frame. */
-  bottom: 4px !important;
+  bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
 }
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer {
@@ -4811,12 +4829,11 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
 }
 
 /* The native WebView fills the screen behind the system navigation area.
-   The main shell reserves the safe inset once, from the native value when the app
-   provides it (it drops to zero as Android opens its keyboard, keeping the composer
-   directly above the keys). The frame itself adds none: reserving it here as well
-   left a second empty band under the stream on iPhone. */
-html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-main-shell-padded {
-    padding-bottom: max(0.25rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+   Reserve only the native safe inset; it drops to zero as Android opens its
+   keyboard, keeping the flex composer directly above the keys. */
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
+    padding-bottom: var(--aglit-native-safe-area-bottom, 0px);
   }
 /* Legacy WebViews need extra room behind the home bar. Viewport-owned
      pages already fit the visible area and reserve only the real safe inset. */
@@ -4831,14 +4848,6 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-nati
     padding-bottom: 0;
   }
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
-    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
-    .aglit-new-chat-composer-dock {
-    bottom: 4px !important;
-  }
-/* Legacy WebViews keep the frame's own home-bar reserve, so their dock stays above it. */
-html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios']:not(
-      [data-aglit-mobile-chat-viewport='true']
-    )
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
     bottom: calc(var(--aglit-native-safe-area-bottom, 0px) + 4px) !important;

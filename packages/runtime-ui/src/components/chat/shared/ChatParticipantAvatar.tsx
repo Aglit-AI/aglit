@@ -13,9 +13,9 @@ export function ChatParticipantAvatar({
   const initials = name.trim().charAt(0).toUpperCase() || '?';
   return (
     <span
-      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-100 font-semibold uppercase text-neutral-950 ${
+      className={`aglit-participant-avatar relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-100 font-semibold uppercase text-neutral-950 ${
         compact ? 'h-6 w-6 text-[9px]' : 'h-8 w-8 text-[11px]'
-      } ${inverted ? 'border-neutral-700' : 'border-white'}`}
+      } ${inverted ? 'aglit-avatar-inverted' : ''}`}
       title={name}
       aria-label={name || 'Participant'}
       role="img"

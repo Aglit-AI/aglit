@@ -38,11 +38,11 @@ export function ChatPreviewCard({ chat, navigation }: { chat: Chat; navigation?:
   const status = text(chat.executionStatus ?? chat.status);
   return (
     <TaskActivityCard icon={MessageCircle} navigation={navigation ?? null}>
-      <p className="break-words text-[11px] font-semibold text-foreground">{text(chat.title) ?? 'Chat'}</p>
-      <p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">
+      <p className="break-words text-[11px] font-semibold tool-preview-text">{text(chat.title) ?? 'Chat'}</p>
+      <p className="mt-1 whitespace-pre-wrap break-words tool-preview-secondary">
         {latestMessage ?? 'No visible messages reported.'}
       </p>
-      {status ? <p className="mt-1 text-muted-foreground">{status.replace(/_/g, ' ')}</p> : null}
+      {status ? <p className="mt-1 tool-preview-secondary">{status.replace(/_/g, ' ')}</p> : null}
     </TaskActivityCard>
   );
 }
@@ -67,9 +67,9 @@ export function ChatResultPreview({ result, metadata, isError }: {
         key={String(chat.id ?? index)} chat={chat}
         navigation={chats.length === 1 ? metadata?.navigation : undefined}
       />)}
-      {!chats.length ? <p className="text-muted-foreground">{data ? 'No chats reported.' : 'Chat details unavailable.'}</p> : null}
+      {!chats.length ? <p className="tool-preview-secondary">{data ? 'No chats reported.' : 'Chat details unavailable.'}</p> : null}
       {data?.hasMore === true || data?.has_more === true || chats.length > 8 ? (
-        <p className="text-muted-foreground">More chats are available in Response.</p>
+        <p className="tool-preview-secondary">More chats are available in Response.</p>
       ) : null}
     </section>
   );

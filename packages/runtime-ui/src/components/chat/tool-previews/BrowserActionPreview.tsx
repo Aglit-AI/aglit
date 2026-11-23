@@ -55,32 +55,32 @@ export const BrowserActionPreview = memo(
         screenshotUrl={screenshotUrl}
       >
         <div
-          className="min-w-0 space-y-1 rounded-md border border-border/60 bg-muted/20 px-2 py-1.5 text-[10px] leading-[14px]"
+          className="min-w-0 space-y-1 rounded-md border tool-preview-border tool-preview-raised px-2 py-1.5 text-[10px] leading-[14px]"
           data-browser-action-preview
         >
           {action ? (
             <div className="break-words font-medium">Action: {action.replace(/_/g, ' ')}</div>
           ) : null}
-          {url ? <div className="break-words text-neutral-700">{url}</div> : null}
+          {url ? <div className="break-words tool-preview-text">{url}</div> : null}
           {tab !== undefined && tab !== null ? (
-            <div className="break-words text-neutral-500">Tab: {String(tab)}</div>
+            <div className="break-words tool-preview-secondary">Tab: {String(tab)}</div>
           ) : null}
-          {target ? <div className="break-words text-neutral-700">Target: {target}</div> : null}
+          {target ? <div className="break-words tool-preview-text">Target: {target}</div> : null}
           {textValue(args.role) ? (
-            <div className="break-words text-neutral-500">Role: {args.role}</div>
+            <div className="break-words tool-preview-secondary">Role: {args.role}</div>
           ) : null}
           {textValue(args.search) ? (
-            <div className="break-words text-neutral-700">Filter: {args.search}</div>
+            <div className="break-words tool-preview-text">Filter: {args.search}</div>
           ) : null}
           {Array.isArray(args.levels) && args.levels.length ? (
-            <div className="break-words text-neutral-500">Levels: {args.levels.join(', ')}</div>
+            <div className="break-words tool-preview-secondary">Levels: {args.levels.join(', ')}</div>
           ) : null}
           {typeof args.limit === 'number' ? (
-            <div className="text-neutral-500">Limit: {args.limit}</div>
+            <div className="tool-preview-secondary">Limit: {args.limit}</div>
           ) : null}
           {steps ? <div>{steps.length} sequence steps</div> : null}
           {showResponse ? (
-            <div className={failed ? 'text-rose-700' : 'text-neutral-700'}>
+            <div className={failed ? 'tool-preview-text-danger' : 'tool-preview-text'}>
               <div className="font-medium">
                 {failed
                   ? 'Browser action failed'

@@ -43,13 +43,13 @@ export function ChatGroupAvatar({
       aria-label={`Chat participants: ${names}`}
       title={names}
       tabIndex={0}
-      className={`relative block shrink-0 overflow-hidden rounded-full border ${compact ? 'h-7 w-7' : 'h-9 w-9'} ${inverted ? 'border-neutral-600 bg-neutral-800' : 'border-neutral-200 bg-neutral-100'}`}
+      className={`aglit-group-avatar relative block shrink-0 overflow-hidden rounded-full border ${compact ? 'h-7 w-7' : 'h-9 w-9'} ${inverted ? 'border-neutral-600 bg-neutral-800' : 'border-neutral-200 bg-neutral-100'}`}
     >
       {members.map((participant, index) => (
         <span
           key={index === visible.length ? 'overflow' : participant.id}
           aria-hidden="true"
-          className={`absolute flex items-center justify-center overflow-hidden rounded-full border font-semibold leading-none ${inverted ? 'border-neutral-800 bg-neutral-200 text-neutral-950' : 'border-white bg-neutral-300 text-neutral-800'}`}
+          className={`aglit-group-avatar-member absolute flex items-center justify-center overflow-hidden rounded-full border font-semibold leading-none ${inverted ? 'border-neutral-800 bg-neutral-200 text-neutral-950' : 'border-white bg-neutral-300 text-neutral-800'}`}
           style={{
             left: `${positions[index][0]}%`,
             top: `${positions[index][1]}%`,

@@ -1,0 +1,36 @@
+/* Prose, tool documentation and code snippets all share the same appearance roles. */
+:root .markdown-content { color: var(--aglit-color-text); }
+:root .markdown-content :is(h1, h2, h3, h4, h5, h6, strong) { color: inherit; }
+:root .markdown-content pre {
+  background-color: var(--aglit-color-code);
+  color: var(--aglit-color-on-code);
+  border-color: var(--aglit-color-border);
+}
+:root .markdown-content pre code { color: inherit; background: transparent; }
+:root .markdown-content :not(pre) > code {
+  background-color: var(--aglit-color-code);
+  color: var(--aglit-color-on-code);
+  border-color: var(--aglit-color-border);
+}
+:root .markdown-content :is(table, th, td, tbody, hr) { border-color: var(--aglit-color-border); }
+:root .markdown-content :is(thead, th) {
+  background-color: var(--aglit-color-raised);
+  color: var(--aglit-color-text);
+}
+:root .markdown-content td { color: var(--aglit-color-text); }
+:root .markdown-content tbody tr:hover { background-color: var(--aglit-color-raised); }
+:root .markdown-content blockquote {
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-secondary);
+}
+:root .markdown-content a {
+  color: var(--aglit-color-link);
+  text-decoration-color: color-mix(in srgb, var(--aglit-color-link) 50%, transparent);
+}
+:root .markdown-content a:hover { color: var(--aglit-color-link); text-decoration-color: currentColor; }
+:root .markdown-content a:focus-visible { outline-color: var(--aglit-color-focus); }
+:root .markdown-content input[type='checkbox'] { accent-color: var(--aglit-color-success); }
+
+.markdown-link { color: var(--aglit-color-link); text-decoration-color: color-mix(in srgb, var(--aglit-color-link) 50%, transparent); }
+.markdown-link:hover { color: var(--aglit-color-link); text-decoration-color: currentColor; }
+.markdown-link:focus-visible { outline: 2px solid var(--aglit-color-focus); outline-offset: 2px; }

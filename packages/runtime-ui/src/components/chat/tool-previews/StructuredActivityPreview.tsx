@@ -39,10 +39,10 @@ function Body({ title, children }: { title: string; children: ReactNode }) {
   </section>;
 }
 function Badge({ children }: { children: ReactNode }) {
-  return <span className="inline-flex rounded border border-neutral-200 bg-neutral-100 px-1.5 py-0.5 text-[9px] capitalize text-neutral-600">{children}</span>;
+  return <span className="inline-flex rounded border tool-preview-border tool-preview-raised px-1.5 py-0.5 text-[9px] capitalize tool-preview-secondary">{children}</span>;
 }
 function Metric({ name, value }: { name: string; value: string }) {
-  return <div><dt className="text-[9px] text-muted-foreground">{name}</dt><dd className="mt-0.5 font-medium tabular-nums">{value}</dd></div>;
+  return <div><dt className="text-[9px] tool-preview-secondary">{name}</dt><dd className="mt-0.5 font-medium tabular-nums">{value}</dd></div>;
 }
 
 export function GoalPreview({ args, result, response }: { args: Data; result: unknown; response: boolean }) {
@@ -56,15 +56,15 @@ export function GoalPreview({ args, result, response }: { args: Data; result: un
   return <Body title="Goal">
     {!response ? <p className="text-[11px] font-semibold">{objective ? 'Create goal' : status ? 'Update goal' : 'Read goal'}</p> : null}
     {objective ? <p className="text-[11px] leading-4">{objective}</p>
-      : <p className="text-muted-foreground">{response ? goal ? 'Objective unavailable.' : data?.goal === null ? 'No active goal.' : 'Goal details unavailable.' : status ? 'Set the goal status to ' + status + '.' : 'Read the current objective.'}</p>}
-    {budget !== null ? <dl className="border-t border-border/60 pt-2">
+      : <p className="tool-preview-secondary">{response ? goal ? 'Objective unavailable.' : data?.goal === null ? 'No active goal.' : 'Goal details unavailable.' : status ? 'Set the goal status to ' + status + '.' : 'Read the current objective.'}</p>}
+    {budget !== null ? <dl className="border-t tool-preview-border pt-2">
       <Metric name="Token budget" value={budget.toLocaleString()} />
     </dl> : null}
     {tokens !== null && budget !== null && budget > 0 ? <div>
-      <div role="progressbar" aria-label="Token budget used" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(tokens, budget)} className="h-1.5 overflow-hidden rounded bg-neutral-200">
-        <div className="h-full bg-neutral-600" style={{ width: Math.min(100, tokens / budget * 100) + '%' }} />
+      <div role="progressbar" aria-label="Token budget used" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(tokens, budget)} className="h-1.5 overflow-hidden rounded tool-preview-raised">
+        <div className="h-full tool-preview-surface" style={{ width: Math.min(100, tokens / budget * 100) + '%' }} />
       </div>
-      <p className="mt-1 text-muted-foreground">{Math.round(tokens / budget * 100)}% of token budget used{remaining !== null ? ' · ' + remaining.toLocaleString() + ' remaining' : ''}</p>
+      <p className="mt-1 tool-preview-secondary">{Math.round(tokens / budget * 100)}% of token budget used{remaining !== null ? ' · ' + remaining.toLocaleString() + ' remaining' : ''}</p>
     </div> : null}
   </Body>;
 }
@@ -77,13 +77,13 @@ export function PendingRequestsPreview({ result }: { result: unknown }) {
   const approvals = requests.filter(({ item }) => item.type === 'tool').length;
   return <Body title="Pending requests">
     <p className="font-medium">{requests.length ? requests.length + ' pending · ' + chats.length + (chats.length === 1 ? ' chat' : ' chats') : 'No pending requests in the checked chats.'}</p>
-    {requests.length ? <p className="text-muted-foreground">{approvals} tool {approvals === 1 ? 'approval' : 'approvals'} · {requests.length - approvals} {requests.length - approvals === 1 ? 'question or other request' : 'questions or other requests'}</p> : null}
-    {requests.slice(0, 6).map(({ chat, item }, index) => <article key={index} className="rounded border border-border/70 bg-muted/20 p-2">
+    {requests.length ? <p className="tool-preview-secondary">{approvals} tool {approvals === 1 ? 'approval' : 'approvals'} · {requests.length - approvals} {requests.length - approvals === 1 ? 'question or other request' : 'questions or other requests'}</p> : null}
+    {requests.slice(0, 6).map(({ chat, item }, index) => <article key={index} className="rounded border tool-preview-border tool-preview-raised p-2">
       <div className="mb-1 flex flex-wrap items-center gap-2"><span className="font-medium">{text(chat.title) || 'Chat ' + (chats.indexOf(chat) + 1)}</span><Badge>{item.type === 'tool' ? 'Approval' : 'Question'}</Badge></div>
       <p>{text(item.approvalRequest) || text(item.message) || text(item.question) || 'Open the original request for details.'}</p>
     </article>)}
-    {requests.length > 6 ? <p className="text-muted-foreground">{requests.length - 6} more requests in Response.</p> : null}
-    {requests.length ? <p className="text-muted-foreground">Decisions stay in the original request.</p> : null}
+    {requests.length > 6 ? <p className="tool-preview-secondary">{requests.length - 6} more requests in Response.</p> : null}
+    {requests.length ? <p className="tool-preview-secondary">Decisions stay in the original request.</p> : null}
   </Body>;
 }
 
@@ -93,13 +93,13 @@ export function DeviceDiscoveryPreview({ result }: { result: unknown }) {
   const devices: Data[] = [...rows(data?.devices), ...employees.flatMap(employee => rows(employee.devices).map(device => ({ ...device, ownerName: employee.name })))];
   return <Body title="Discovered devices">
     <p className="font-medium">{devices.length ? devices.length + ' devices reported' : data ? 'No devices reported.' : 'Device details unavailable.'}</p>
-    {devices.slice(0, 8).map((device, index) => <article key={index} className="rounded border border-border/70 bg-muted/20 p-2">
+    {devices.slice(0, 8).map((device, index) => <article key={index} className="rounded border tool-preview-border tool-preview-raised p-2">
       <div className="flex flex-wrap items-center gap-2"><span className="text-[11px] font-semibold">{[text(device.ownerName), text(device.displayName) || 'Device'].filter(Boolean).join(' · ')}</span><Badge>{label(device.availability) || 'Availability unknown'}</Badge></div>
-      <p className="mt-1 text-muted-foreground">{[({ ios: 'iOS', mac: 'macOS', win: 'Windows', android: 'Android' } as Record<string, string>)[text(device.platform)] || label(device.platform), label(device.kind)].filter(Boolean).join(' · ')}</p>
-      {Array.isArray(device.capabilityLabels) && device.capabilityLabels.length ? <p className="mt-1 text-muted-foreground">{device.capabilityLabels.filter(value => typeof value === 'string').join(' · ')}</p> : null}
+      <p className="mt-1 tool-preview-secondary">{[({ ios: 'iOS', mac: 'macOS', win: 'Windows', android: 'Android' } as Record<string, string>)[text(device.platform)] || label(device.platform), label(device.kind)].filter(Boolean).join(' · ')}</p>
+      {Array.isArray(device.capabilityLabels) && device.capabilityLabels.length ? <p className="mt-1 tool-preview-secondary">{device.capabilityLabels.filter(value => typeof value === 'string').join(' · ')}</p> : null}
     </article>)}
-    {devices.length > 8 ? <p className="text-muted-foreground">{devices.length - 8} more devices in Response.</p> : null}
-    {data?.partial === true || rows(data?.unavailable_devices).length ? <p className="text-amber-700">Partial results. Some computers could not be reached.</p> : null}
+    {devices.length > 8 ? <p className="tool-preview-secondary">{devices.length - 8} more devices in Response.</p> : null}
+    {data?.partial === true || rows(data?.unavailable_devices).length ? <p className="tool-preview-text-warning">Partial results. Some computers could not be reached.</p> : null}
   </Body>;
 }
 
@@ -113,15 +113,15 @@ export function PdfResultPreview({ args, result, response }: { args: Data; resul
   const pages = number(data?.pageCount);
   return <Body title="PDF tool result">
     <p className="text-[11px] font-semibold">{basename(data?.outputPath ?? data?.pdfPath ?? args.pdfPath)}</p>
-    {!response ? <p className="text-muted-foreground">{action === 'fill' ? 'Fill the requested form fields.' : action === 'render_page' ? 'Render page ' + String(args.page ?? '') + '.' : action === 'match_coordinates' ? 'Find form fields at the selected position.' : 'Inspect pages and form fields.'}</p>
-      : !data ? <p className="text-muted-foreground">Document details unavailable.</p> : <>
-        <p className="text-muted-foreground">{action === 'fill' ? applied.length + ' changes applied' : action === 'render_page' ? 'Page ' + String(data.page ?? '?') + ' rendered' : action === 'match_coordinates' ? matches.length + ' matching fields' : (pages !== null ? pages + ' pages · ' : '') + (Array.isArray(data.fields) ? fields.length + ' fields returned' : 'Fields not requested')}</p>
-        {entries.slice(0, 6).map((entry, index) => <div key={index} className="border-t border-border/60 pt-1.5">
+    {!response ? <p className="tool-preview-secondary">{action === 'fill' ? 'Fill the requested form fields.' : action === 'render_page' ? 'Render page ' + String(args.page ?? '') + '.' : action === 'match_coordinates' ? 'Find form fields at the selected position.' : 'Inspect pages and form fields.'}</p>
+      : !data ? <p className="tool-preview-secondary">Document details unavailable.</p> : <>
+        <p className="tool-preview-secondary">{action === 'fill' ? applied.length + ' changes applied' : action === 'render_page' ? 'Page ' + String(data.page ?? '?') + ' rendered' : action === 'match_coordinates' ? matches.length + ' matching fields' : (pages !== null ? pages + ' pages · ' : '') + (Array.isArray(data.fields) ? fields.length + ' fields returned' : 'Fields not requested')}</p>
+        {entries.slice(0, 6).map((entry, index) => <div key={index} className="border-t tool-preview-border pt-1.5">
           <p className="font-medium">{text(entry.name) || text(entry.fieldName) || 'Text overlay'}</p>
-          <p className="text-muted-foreground">{[label(entry.type ?? entry.mode), number(entry.page) !== null ? 'Page ' + entry.page : '', entry.isReadOnly === true ? 'Read only' : ''].filter(Boolean).join(' · ')}</p>
+          <p className="tool-preview-secondary">{[label(entry.type ?? entry.mode), number(entry.page) !== null ? 'Page ' + entry.page : '', entry.isReadOnly === true ? 'Read only' : ''].filter(Boolean).join(' · ')}</p>
         </div>)}
-        {entries.length > 6 ? <p className="text-muted-foreground">{entries.length - 6} more entries in Response.</p> : null}
-        {Array.isArray(data.warnings) ? data.warnings.filter((warning): warning is string => typeof warning === 'string').map((warning, index) => <p key={index} className="text-amber-700">{warning}</p>) : null}
+        {entries.length > 6 ? <p className="tool-preview-secondary">{entries.length - 6} more entries in Response.</p> : null}
+        {Array.isArray(data.warnings) ? data.warnings.filter((warning): warning is string => typeof warning === 'string').map((warning, index) => <p key={index} className="tool-preview-text-warning">{warning}</p>) : null}
       </>}
   </Body>;
 }

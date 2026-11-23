@@ -29,6 +29,10 @@
   box-shadow: inset 0 1px 0 #ffffffb8;
 }
 .home-tour-stage .home-dev-demo, .home-tour-phone .home-dev-demo { margin: 0; width: 100%; max-width: none; }
+.dark .home-product-tour :is(.home-tour-heading h2, .home-tour-copy h3) { color: var(--appearance-text); }
+.dark .home-product-tour :is(.home-tour-heading p, .home-tour-copy p, .home-tour-chapters a:not([aria-current])) { color: var(--appearance-secondary); }
+.dark .home-product-tour .home-tour-chapter { border-color: var(--appearance-border); }
+.dark .home-tour-stage--task { border-color: var(--appearance-border); background: var(--appearance-raised); box-shadow: none; }
 .home-tour-controls { display: grid; gap: 10px; }
 .home-tour-employee { position: relative; min-width: 0; }
 .home-tour-employee-options { position: absolute; z-index: 3; inset: calc(100% + 6px) 0 auto; background: white; border: 1px solid var(--tour-line); border-radius: 13px; padding: 4px; box-shadow: 0 12px 30px #14233930; }

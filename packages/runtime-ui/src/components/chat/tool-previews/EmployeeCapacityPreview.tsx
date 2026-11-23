@@ -32,7 +32,7 @@ export function EmployeeCapacityPreview({ capacity: value }: { capacity: unknown
     return () => clearTimeout(timer);
   }, [timestamp]);
   if (!capacity || capacity.status !== 'available') {
-    return <p className="text-[10px] leading-[14px] text-neutral-600">Resource snapshot unavailable.</p>;
+    return <p className="text-[10px] leading-[14px] tool-preview-secondary">Resource snapshot unavailable.</p>;
   }
   const pressured = pressure?.pressured === true || device?.load_status === 'pressured';
   const bytes = number(device?.disk_free_bytes);
@@ -50,27 +50,27 @@ export function EmployeeCapacityPreview({ capacity: value }: { capacity: unknown
       <dl className="flex flex-wrap gap-x-3 gap-y-0.5">
         {metrics.map(metric => (
           <div key={metric.label} className="flex items-baseline gap-1 whitespace-nowrap">
-            <dt className="text-neutral-600">{metric.label}</dt>
+            <dt className="tool-preview-secondary">{metric.label}</dt>
             <dd className="text-[11px] font-semibold tabular-nums">{metric.value}</dd>
           </div>
         ))}
       </dl>
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className={pressured ? 'font-medium text-amber-700' : 'text-neutral-600'}>
+        <span className={pressured ? 'font-medium tool-preview-text-warning' : 'tool-preview-secondary'}>
           {pressured ? 'High resource use' : device?.load_status === 'nominal' ? 'Normal resource use' : 'Resource status unknown'}
         </span>
-        <span className="text-neutral-600">
+        <span className="tool-preview-secondary">
           {fresh ? 'Just captured' : 'Saved snapshot'}
           {observed && Number.isFinite(Date.parse(observed))
             ? ` · ${new Date(observed).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
             : ''}
         </span>
       </div>
-      <p className="break-words text-neutral-600">
+      <p className="break-words tool-preview-secondary">
         {tasksKnown ? `${count(capacity.active_count)} running · ${count(capacity.queued_count)} queued` : 'Task counts incomplete'}
         {providers !== 'Unknown' ? ` · ${providers} active providers` : ''}
       </p>
-      {ceiling !== null || slots !== null ? <p className="text-neutral-600">
+      {ceiling !== null || slots !== null ? <p className="tool-preview-secondary">
         {slots !== null ? `${slots} provider slots available` : 'Available provider slots unknown'}
         {ceiling !== null ? ` · limit ${ceiling}` : ''}
       </p> : null}

@@ -1,11 +1,13 @@
+@import './appearance.generated.css';
+
 :root {
-  --aglit-surface: #fff;
-  --aglit-surface-raised: #f5f5f5;
-  --aglit-ink: #171717;
-  --aglit-muted-ink: #525252;
-  --aglit-divider: #d4d4d4;
-  --aglit-glass-start: 255 255 255;
-  --aglit-glass-end: 240 244 255;
+  --aglit-surface: var(--aglit-color-surface);
+  --aglit-surface-raised: var(--aglit-color-raised);
+  --aglit-ink: var(--aglit-color-text);
+  --aglit-muted-ink: var(--aglit-color-secondary);
+  --aglit-divider: var(--aglit-color-border);
+  --aglit-glass-start: var(--aglit-color-surface-gradient-start-rgb);
+  --aglit-glass-end: var(--aglit-color-surface-gradient-end-rgb);
   --aglit-workspace-background:
     radial-gradient(circle at 18% 8%, rgba(255, 255, 255, 0.98), transparent 36%),
     radial-gradient(circle at 82% 88%, rgba(218, 236, 250, 0.48), transparent 42%),
@@ -21,41 +23,41 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --aglit-surface: #172131;
-    --aglit-surface-raised: #233044;
-    --aglit-ink: #f1f5f9;
-    --aglit-muted-ink: #b4c0d2;
-    --aglit-divider: #475569;
-    --aglit-glass-start: 27 39 56;
-    --aglit-glass-end: 20 30 46;
-    --aglit-workspace-background:
-      radial-gradient(circle at 82% 88%, #162940, transparent 48%),
-      linear-gradient(180deg, #101827, #0b1220);
+  :root:not(.light) {
+    --aglit-glass-start: var(--aglit-color-surface-gradient-start-rgb);
+    --aglit-glass-end: var(--aglit-color-surface-gradient-end-rgb);
+    --aglit-workspace-background: var(--aglit-color-canvas);
   }
 }
 
+:root.dark {
+  --aglit-glass-start: var(--aglit-color-surface-gradient-start-rgb);
+  --aglit-glass-end: var(--aglit-color-surface-gradient-end-rgb);
+  --aglit-workspace-background: var(--aglit-color-canvas);
+}
+
+/* Shared control aliases use the canonical appearance palette. */
 /* Shared Console design tokens (web + mobile; one web view).
    Values follow the shared token proposal agreed by the web and mobile design passes.
    New UI reads these; older components keep their classes until restyled. */
 :root {
-  --aglit-canvas: #fafafa;
-  --aglit-surface-1: #ffffff;
-  --aglit-raised: #ffffff;
-  --aglit-sunken: #f4f4f5;
-  --aglit-line: #e7e7ea;
-  --aglit-line-soft: #f0f0f2;
-  --aglit-ink-1: #0a0a0b;
-  --aglit-ink-2: #3f3f46;
-  --aglit-muted: #71717a;
-  --aglit-accent: #2563eb;
-  --aglit-accent-soft: #eff4ff;
-  --aglit-success: #15803d;
-  --aglit-success-soft: #ecfdf3;
-  --aglit-warning: #b45309;
-  --aglit-warning-soft: #fffbeb;
-  --aglit-danger: #b91c1c;
-  --aglit-danger-soft: #fef2f2;
+  --aglit-canvas: var(--aglit-color-canvas);
+  --aglit-surface-1: var(--aglit-color-surface);
+  --aglit-raised: var(--aglit-color-raised);
+  --aglit-sunken: var(--aglit-color-code);
+  --aglit-line: var(--aglit-color-border);
+  --aglit-line-soft: color-mix(in srgb, var(--aglit-color-border) 60%, transparent);
+  --aglit-ink-1: var(--aglit-color-text);
+  --aglit-ink-2: var(--aglit-color-secondary);
+  --aglit-muted: var(--aglit-color-secondary);
+  --aglit-accent: var(--aglit-color-accent);
+  --aglit-accent-soft: var(--aglit-color-accent-surface);
+  --aglit-success: var(--aglit-color-success);
+  --aglit-success-soft: var(--aglit-color-success-surface);
+  --aglit-warning: var(--aglit-color-warning);
+  --aglit-warning-soft: color-mix(in srgb, var(--aglit-color-warning) 10%, var(--aglit-color-surface));
+  --aglit-danger: var(--aglit-color-danger);
+  --aglit-danger-soft: color-mix(in srgb, var(--aglit-color-danger) 10%, var(--aglit-color-surface));
 
   --aglit-font-ui: 'Manrope', system-ui, -apple-system, sans-serif;
   --aglit-font-display: 'Sora', 'Manrope', system-ui, sans-serif;
@@ -95,10 +97,10 @@
   --aglit-touch-target: 36px;
   --aglit-icon-size: 16px;
   /* Translucent bar/overlay material for docks and floating controls. */
-  --aglit-material-bar: rgb(250 250 250 / 0.72);
-  --aglit-material-overlay: rgb(24 24 27 / 0.62);
+  --aglit-material-bar: rgb(var(--aglit-color-surface-gradient-start-rgb) / 0.72);
+  --aglit-material-overlay: rgb(var(--aglit-color-media-surface-rgb) / 0.92);
   --aglit-material-filter: blur(18px) saturate(1.6);
-  --aglit-material-edge: rgb(255 255 255 / 0.16);
+  --aglit-material-edge: var(--aglit-color-border);
 }
 
 @media (pointer: coarse) {
@@ -110,48 +112,48 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
-    --aglit-canvas: #0b0b0c;
-    --aglit-surface-1: #141416;
-    --aglit-raised: #1c1c1f;
-    --aglit-sunken: #0f0f11;
-    --aglit-line: #26262b;
-    --aglit-line-soft: #1d1d21;
-    --aglit-ink-1: #f4f4f5;
-    --aglit-ink-2: #d4d4d8;
-    --aglit-muted: #a1a1aa;
-    --aglit-accent: #60a5fa;
-    --aglit-accent-soft: rgb(96 165 250 / 0.14);
-    --aglit-success: #4ade80;
-    --aglit-success-soft: rgb(74 222 128 / 0.12);
-    --aglit-warning: #fbbf24;
-    --aglit-warning-soft: rgb(251 191 36 / 0.12);
-    --aglit-danger: #f87171;
-    --aglit-danger-soft: rgb(248 113 113 / 0.12);
+    --aglit-canvas: var(--aglit-color-canvas);
+    --aglit-surface-1: var(--aglit-color-surface);
+    --aglit-raised: var(--aglit-color-raised);
+    --aglit-sunken: var(--aglit-color-code);
+    --aglit-line: var(--aglit-color-border);
+    --aglit-line-soft: color-mix(in srgb, var(--aglit-color-border) 60%, transparent);
+    --aglit-ink-1: var(--aglit-color-text);
+    --aglit-ink-2: var(--aglit-color-secondary);
+    --aglit-muted: var(--aglit-color-secondary);
+    --aglit-accent: var(--aglit-color-accent);
+    --aglit-accent-soft: var(--aglit-color-accent-surface);
+    --aglit-success: var(--aglit-color-success);
+    --aglit-success-soft: var(--aglit-color-success-surface);
+    --aglit-warning: var(--aglit-color-warning);
+    --aglit-warning-soft: color-mix(in srgb, var(--aglit-color-warning) 10%, var(--aglit-color-surface));
+    --aglit-danger: var(--aglit-color-danger);
+    --aglit-danger-soft: color-mix(in srgb, var(--aglit-color-danger) 10%, var(--aglit-color-surface));
     --aglit-elev-1: 0 0 0 1px var(--aglit-line);
-    --aglit-material-bar: rgb(20 20 22 / 0.72);
+    --aglit-material-bar: rgb(var(--aglit-color-surface-gradient-start-rgb) / 0.72);
   }
 }
 
 :root.dark {
-  --aglit-canvas: #0b0b0c;
-  --aglit-surface-1: #141416;
-  --aglit-raised: #1c1c1f;
-  --aglit-sunken: #0f0f11;
-  --aglit-line: #26262b;
-  --aglit-line-soft: #1d1d21;
-  --aglit-ink-1: #f4f4f5;
-  --aglit-ink-2: #d4d4d8;
-  --aglit-muted: #a1a1aa;
-  --aglit-accent: #60a5fa;
-  --aglit-accent-soft: rgb(96 165 250 / 0.14);
-  --aglit-success: #4ade80;
-  --aglit-success-soft: rgb(74 222 128 / 0.12);
-  --aglit-warning: #fbbf24;
-  --aglit-warning-soft: rgb(251 191 36 / 0.12);
-  --aglit-danger: #f87171;
-  --aglit-danger-soft: rgb(248 113 113 / 0.12);
+  --aglit-canvas: var(--aglit-color-canvas);
+  --aglit-surface-1: var(--aglit-color-surface);
+  --aglit-raised: var(--aglit-color-raised);
+  --aglit-sunken: var(--aglit-color-code);
+  --aglit-line: var(--aglit-color-border);
+  --aglit-line-soft: color-mix(in srgb, var(--aglit-color-border) 60%, transparent);
+  --aglit-ink-1: var(--aglit-color-text);
+  --aglit-ink-2: var(--aglit-color-secondary);
+  --aglit-muted: var(--aglit-color-secondary);
+  --aglit-accent: var(--aglit-color-accent);
+  --aglit-accent-soft: var(--aglit-color-accent-surface);
+  --aglit-success: var(--aglit-color-success);
+  --aglit-success-soft: var(--aglit-color-success-surface);
+  --aglit-warning: var(--aglit-color-warning);
+  --aglit-warning-soft: color-mix(in srgb, var(--aglit-color-warning) 10%, var(--aglit-color-surface));
+  --aglit-danger: var(--aglit-color-danger);
+  --aglit-danger-soft: color-mix(in srgb, var(--aglit-color-danger) 10%, var(--aglit-color-surface));
   --aglit-elev-1: 0 0 0 1px var(--aglit-line);
-  --aglit-material-bar: rgb(20 20 22 / 0.72);
+  --aglit-material-bar: rgb(var(--aglit-color-surface-gradient-start-rgb) / 0.72);
 }
 
 /* Dialog tabs: one row of plain text tabs, underline on the selected tab. */

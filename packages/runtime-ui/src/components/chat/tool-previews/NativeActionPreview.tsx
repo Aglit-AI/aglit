@@ -18,16 +18,16 @@ export function NativeActionPreview({ execution, response, frameSrc }: {
   const target = [metadata?.tabName, metadata?.windowName, metadata?.appName]
     .find(value => typeof value === 'string' && value.trim());
   return (
-    <div className="min-w-0 space-y-2 text-[11px] leading-relaxed text-neutral-800">
+    <div className="min-w-0 space-y-2 text-[11px] leading-relaxed tool-preview-text">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">{label}</span>
-        {response && execution.isError ? <span className="text-rose-700">Failed</span> : null}
+        {response && execution.isError ? <span className="tool-preview-text-danger">Failed</span> : null}
       </div>
-      {typeof target === 'string' ? <p className="break-words text-neutral-500">{target}</p> : null}
+      {typeof target === 'string' ? <p className="break-words tool-preview-secondary">{target}</p> : null}
       {response && summary ? <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap break-words font-sans">{summary}</pre> : null}
       {frameSrc ? <ExpandableSecureImage src={frameSrc} alt={label} dialogTitle={label}
         className="max-h-[40vh] w-full rounded-md object-contain" /> : (
-        <p className="text-neutral-500">No screenshot was recorded for this action.</p>
+        <p className="tool-preview-secondary">No screenshot was recorded for this action.</p>
       )}
     </div>
   );

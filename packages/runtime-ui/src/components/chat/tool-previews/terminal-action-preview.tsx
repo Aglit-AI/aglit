@@ -88,23 +88,23 @@ export const TerminalActionTimelinePreview = memo(
           ? ''
           : formatTerminalAction(action);
     const resultText = output ? stripEchoedTerminalCommand(output, normalizedCommand) : '';
-    const terminalBorderClass = isError ? 'border-rose-500/45' : 'border-neutral-800';
+    const terminalBorderClass = isError ? 'tool-preview-border-danger' : 'tool-preview-border';
 
     return (
       <div
         aria-label={terminalLabel || 'Terminal'}
-        className={`min-w-0 overflow-hidden rounded-md border bg-neutral-950 shadow-inner ${terminalBorderClass}`}
+        className={`min-w-0 overflow-hidden rounded-md border tool-preview-code-surface shadow-inner ${terminalBorderClass}`}
       >
         <div className={`grid min-w-0 ${requestText ? 'grid-cols-[auto_1fr]' : 'grid-cols-1'} items-start px-2.5 py-2 font-mono text-[10px] leading-[14px]`}>
           {requestText ? (
-            <span className="select-none whitespace-pre pr-1 text-emerald-400" aria-hidden="true">
+            <span className="select-none whitespace-pre pr-1 tool-preview-text-success" aria-hidden="true">
               {'$ '}
             </span>
           ) : null}
           <div className="min-w-0">
             {requestText ? (
               <div
-                className="min-w-0 whitespace-pre-wrap break-words text-neutral-100"
+                className="min-w-0 whitespace-pre-wrap break-words tool-preview-text"
                 title={requestText}
               >
                 {normalizedCommand || requestText}
@@ -117,10 +117,10 @@ export const TerminalActionTimelinePreview = memo(
                     {sessions.map(session => (
                       <div
                         key={session.id}
-                        className="min-w-[132px] max-w-[190px] snap-start rounded border border-white/10 bg-white/5 px-2 py-1.5"
+                        className="min-w-[132px] max-w-[190px] snap-start rounded border tool-preview-border tool-preview-surface px-2 py-1.5"
                       >
                         <div
-                          className="truncate text-[10px] font-medium text-neutral-200"
+                          className="truncate text-[10px] font-medium tool-preview-text"
                           title={session.name}
                         >
                           {session.name}
@@ -128,17 +128,17 @@ export const TerminalActionTimelinePreview = memo(
                       </div>
                     ))}
                     {sessions.length === 0 ? (
-                      <span className="text-[10px] text-neutral-400">No terminal sessions</span>
+                      <span className="text-[10px] tool-preview-secondary">No terminal sessions</span>
                     ) : null}
                   </div>
                 ) : resultText ? (
-                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] leading-[14px] text-neutral-100">
+                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] leading-[14px] tool-preview-text">
                     {resultText.split('\n').map((line, index) => (
                       <span key={index}>
                         {index > 0 ? '\n' : null}
                         {line.startsWith('$ ') ? (
                           <>
-                            <span className="text-emerald-400">{'$ '}</span>
+                            <span className="tool-preview-text-success">{'$ '}</span>
                             {line.slice(2)}
                           </>
                         ) : (
@@ -148,15 +148,15 @@ export const TerminalActionTimelinePreview = memo(
                     ))}
                   </pre>
                 ) : isError ? (
-                  <div className="text-[10px] text-rose-300">Terminal action failed</div>
+                  <div className="text-[10px] tool-preview-text-danger">Terminal action failed</div>
                 ) : (
-                  <div className="text-[10px] leading-[14px] text-neutral-400" data-terminal-empty-state>
+                  <div className="text-[10px] leading-[14px] tool-preview-secondary" data-terminal-empty-state>
                     No terminal output was captured for this action.
                   </div>
                 )}
               </div>
             ) : !requestText ? (
-              <div className="text-[10px] leading-[14px] text-neutral-400">
+              <div className="text-[10px] leading-[14px] tool-preview-secondary">
                 {action === 'snapshot' ? 'Preparing terminal snapshot…' : 'Reading terminal output…'}
               </div>
             ) : null}

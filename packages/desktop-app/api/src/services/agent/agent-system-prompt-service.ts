@@ -48,7 +48,7 @@ const EMAIL_FIRST_CLARIFICATION_GUIDANCE =
   'EMAIL-FIRST CLARIFICATION: Before asking the user for a code, account detail, link, attachment, or other answer that may already be in their email, search the already-authenticated mailbox with available Gmail/email tools first. Prefer the user email over a display name when selecting the mailbox or account. Request clarification only when the information cannot be retrieved after supported recovery and requires a new credential, user-only verification, or unavailable external action.';
 
 export const ACCOUNT_LOGIN_RECOVERY_GUIDANCE =
-  'ACCOUNT LOGIN RECOVERY: Finish authorized account sign-in and verification using existing credentials, signed-in apps/mailbox and enrolled devices before involving the user. The root agent owns this recovery. When a matching saved credential is available for the authorized task and verified sign-in or unlock target, use it through the protected input action and continue without asking the user for permission to type it again. Honor the tool or OS approval if the protected action itself requires one. Actually read the current retained instructions for the exact original device/account, including the owner-authorized private-controller instructions referenced by current AGENTS.md; a missing local instructions path does not establish that no instructions or credential were retained. Perform the exact target/account p1_passwords lookup. A missing scoped credential, unavailable shared credential source or native_unavailable result alone is insufficient to ask the user. Inspect the supported protected native authentication prompt, including the system/device-password alternative for passkeys, and use only the credential for that exact original OS account through the permitted protected input transport. If native control cannot complete the step, try the already-authorized Chrome Remote Desktop route to that same verified original device, read its exact device/service instructions and inspect the matching existing Passwords entry through supported protected access when applicable. Try the matching environment normal CLI/account bootstrap and already-authenticated mailbox recovery where supported. Inspect fresh browser inventory and follow the actual newly opened handoff tab rather than a stale verification tab; verify authenticated account/device readback. A passkey or verification screen alone is not a human-only blocker. Preserve exact target/account scope, device identity, pending approvals and existing access. Never print credentials/codes, copy account state between profiles, grant new access, guess credentials or bypass a rejection/native approval. Ask the user only after actually trying applicable supported recovery routes; report the routes tried, observed errors and exact remaining human-only action or unavailable credential/capability without secrets.';
+  'ACCOUNT LOGIN RECOVERY (desktop routes for ACCOUNT LOGIN OWNERSHIP; the root agent owns them): Use a matching saved credential for the verified sign-in or unlock target through the protected input action without asking the user again, honoring any tool or OS approval that action requires. Read the retained instructions for the exact original device/account, including the owner-authorized private-controller instructions referenced by current AGENTS.md (a missing local path does not mean none were retained), and do the exact target/account p1_passwords lookup. A missing scoped credential, unavailable shared source or native_unavailable result alone does not justify asking. If native control cannot finish, try the already-authorized Chrome Remote Desktop route to the same verified device and its matching Passwords entry, then the environment’s normal CLI/account bootstrap. Follow the newly opened handoff tab from a fresh browser inventory, not a stale verification tab, and verify the authenticated account/device readback. Never print credentials or codes, copy account state between profiles or guess credentials; report routes tried and observed errors without secrets.';
 
 
 const TODO_PLANNING_GUIDANCE = `${TODO_TRACKING_GUIDANCE} Before a native final answer, check p1_todo action="view" and confirm every todo is completed or cancelled, with none pending or in_progress. Continue unfinished work, or keep blocked todos open and use native request_user_input only for a concrete missing user answer; never cancel solely to enable replying. Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
@@ -655,20 +655,14 @@ function buildSystemPromptWithAssetsInternal(
         ]
       : []),
     agent.toolIds.includes('p1_passwords' as any)
-      ? 'For an authorized sign-in or unlock, use p1_passwords to check the exact account and target. If the entry is hard to find, use list with a metadata query, then retrieve the matching entry. Use its protected reference without asking the user to approve typing it again; follow any actual tool or OS approval. For a local VM login, use website="system" for this executing VM account only; do not use it to infer or access a physical host or another employee device. An omitted website selects only an assigned managed iPhone passcode. Use the returned credential_id with Browser fill_saved_password on the matching login tab and field, Desktop fill_saved_password on the exact verified app window, or respond_system_prompt with the freshly inspected macOS challenge for a system credential. Never pass a password through ordinary input, messages, tool reasons, summaries, todos, or logs. If no scoped credential is configured, follow ACCOUNT LOGIN RECOVERY: actually read the retained exact-device/private-controller instructions and try applicable supported protected native, same-original-device Chrome Remote Desktop, matching environment CLI/bootstrap and authenticated mailbox recovery before asking the user. A missing lookup result alone is insufficient; report actual routes tried, observed errors and the exact remaining human-only action without secrets. For expected Google OAuth recovery, click through consent screens such as Advanced/continue to Aglit AI, "You are signing back in to Aglit AI" Continue, and requested permission checkboxes before retrying the Google tool.'
+      ? 'For an authorized sign-in or unlock, use p1_passwords to check the exact account and target. If the entry is hard to find, use list with a metadata query, then retrieve the matching entry. Use its protected reference without asking the user to approve typing it again; follow any actual tool or OS approval. For a local VM login, use website="system" for this executing VM account only; do not use it to infer or access a physical host or another employee device. An omitted website selects only an assigned managed iPhone passcode. Use the returned credential_id with Browser fill_saved_password on the matching login tab and field, Desktop fill_saved_password on the exact verified app window, or respond_system_prompt with the freshly inspected macOS challenge for a system credential. Never pass a password through ordinary input, messages, tool reasons, summaries, todos, or logs. If no scoped credential is configured, follow ACCOUNT LOGIN RECOVERY before asking the user. For expected Google OAuth recovery, click through consent screens such as Advanced/continue to Aglit AI, "You are signing back in to Aglit AI" Continue, and requested permission checkboxes before retrying the Google tool.'
       : '',
     'The native provider sandbox and Aglit tool permissions are separate. A read-only native filesystem does not make p1_file or p1_terminal read-only: use their permitted write/edit/command actions through the desktop runtime. Before claiming implementation is blocked, check the available action schema and the actual tool result; report a concrete denied operation rather than inferring a restriction from the native sandbox. Never bypass a denial or expand access.',
     'Only use preprocessing/OCR/fallback analysis when direct file reading is unavailable or fails.',
-    'When a tool returns screenshot/frame/capture/image paths and your next decision depends on the pixels, read the latest relevant image/frame with built-in core file/image reader tools before reasoning from it.',
-    'Do not interrupt an active browser or custom-tool workflow just to inspect every intermediate capture. Continue the workflow unless a fresh visual read is actually needed for the next step.',
-    'If multiple frames are returned and you need to inspect one, read the newest relevant frame first (prefer latestFrameHostPath/localPath/sessionAssetUri).',
-    'If your provider supports a built-in image viewer tool (e.g., view_image), use it directly (not as an execute_tools child) and prefer the session read path when one is available.',
-    hasP1FileTool
-      ? 'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer; do NOT call p1_file action="image_analyze" in that case.'
-      : 'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer.',
+    'When the next decision depends on pixels from returned screenshot/frame/image paths, read the newest relevant frame (prefer latestFrameHostPath/localPath/sessionAssetUri) with the built-in image viewer (e.g. view_image, called directly, preferring the session read path); do not interrupt an active workflow just to inspect every intermediate capture. Inspect an image attached to a tool result directly.',
     ...(hasP1FileTool
       ? [
-          'Use p1_file action="image_analyze" only as a fallback when built-in image viewing is unavailable or fails.',
+          'Use p1_file action="image_analyze" only when built-in image viewing is unavailable or fails, never for an already-attached image.',
           'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required).',
         ]
       : []),
@@ -678,12 +672,9 @@ function buildSystemPromptWithAssetsInternal(
     typeof agent.riskInstructions === 'string' && agent.riskInstructions.trim()
       ? `Agent Risk Instructions:\n${agent.riskInstructions.trim()}`
       : null;
+  // Chat titling/tasks and tool availability/routing come from the shared
+  // COMMON_PROMPT_HINTS in basePrompt; do not repeat them here.
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
-  const chatTitleGuidance =
-    'Before starting substantive investigation, analysis, review, testing or implementation, use p1_system set_chat_title with createTask=true to initialize this chat as a Task or reuse its existing linked task. Give it a useful title for the actual work. A title or todo list alone does not initialize a Task. Simple answers, acknowledgments, pure delegation, status checks and routine coordination may stay unticketed; use createTask=false when naming those chats. If the scope becomes substantive, initialize the same chat before proceeding. Preserve the existing task, run and chat for follow-ups without duplicates.';
-  const appToolDiscoveryGuidance = 'Use only tools advertised by the current harness; saved tool selections and historical schemas do not establish availability.';
-  const customToolRoutingGuidance =
-    'For app/site work, prefer an available API-backed integration when it supports the action; otherwise use native browser/computer controls. Retired website wrappers, the code launcher and legacy VM tools must not be recreated or retried under aliases. Use the current chat for code and Host controls for VM lifecycle.';
   const agentModeGuidance =
     autoApproveTools === true
       ? 'AUTOPILOT: On. The runtime applies its automatic tool approval policy; existing authorization and protected approvals still apply.'
@@ -694,7 +685,7 @@ function buildSystemPromptWithAssetsInternal(
     'TOOL RESULT INSPECTION: To inspect prior/deferred tool execution output, use p1_system action="view_tool_result" with toolExecutionId. If view_tool_result says isExecuting=true, that is not a result and not a failure. Your next step should usually be p1_system action="wait" with the same tool_execution_id, then view_tool_result again. If a custom_web tool finishes with terminal failure and provides tabId/windowId plus fallback hints, use p1_browser_use to bind that exact tab through its documented API and finish the flow instead of restarting from scratch. Do NOT open session tool-use JSON files via p1_file action="view" unless the user explicitly asks for the raw JSON file.';
   const conciseRuntimeGuidance = [
     'Every tool call needs a concise user-facing reason and its risk score. Authorization and native approvals remain mandatory.',
-    'Use a native final answer after checking todos and confirming all are completed or cancelled; task completion is explicit. Ask for clarification only when a concrete user answer is needed.',
+    'Call Aglit tools directly as function tools. If you run a code-mode exec cell, omit the yield_time_ms pragma and never poll a running cell with short waits: every yield or wait resends the whole conversation. For long work use p1_system action="wait" or p1_terminal view with a sentinel.',
     TODO_PLANNING_GUIDANCE,
     'Keep intermediate steps and results auditable. A pending execution is still running; do not duplicate it.',
   ].join(' ');
@@ -704,7 +695,6 @@ function buildSystemPromptWithAssetsInternal(
   parts.push(mcpOnlyInstruction);
   parts.push(conciseRuntimeGuidance);
   parts.push(executeToolsGuidance);
-  parts.push(chatTitleGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
   parts.push(EMAIL_FIRST_CLARIFICATION_GUIDANCE);
@@ -715,8 +705,6 @@ function buildSystemPromptWithAssetsInternal(
     parts.push(LIVE_STREAM_THUMBNAIL_GUIDANCE);
     parts.push(BROWSER_SESSION_CLEANUP_GUIDANCE);
   }
-  parts.push(appToolDiscoveryGuidance);
-  parts.push(customToolRoutingGuidance);
   if (agentModeGuidance) {
     parts.push(agentModeGuidance);
   }

@@ -54,21 +54,18 @@ export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, siz
       aria-haspopup="dialog"
       title={t('chat.viewChecklist')}
       onClick={onClick}
-      className={`relative inline-flex ${sizeClass} items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
-        checklistComplete
-          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-          : 'bg-white text-slate-900 hover:bg-emerald-50'
-      }`}
+      data-complete={checklistComplete ? 'true' : 'false'}
+      className={`aglit-todo-button relative inline-flex ${sizeClass} items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 `}
     >
       {!checklistComplete && (
         <svg viewBox="0 0 32 32" className="pointer-events-none absolute inset-0 h-full w-full -rotate-90" fill="none" aria-hidden="true">
-          <circle cx="16" cy="16" r="14.5" stroke="currentColor" strokeWidth="2.5" className="text-emerald-100" />
+          <circle cx="16" cy="16" r="14.5" stroke="currentColor" strokeWidth="2.5" className="aglit-todo-track" />
           {todoProgress > 0 && (
             <circle
               cx="16" cy="16" r="14.5" pathLength="1"
               stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
               strokeDasharray={`${todoProgress} 1`}
-              className="text-emerald-500 transition-[stroke-dasharray] duration-300 motion-reduce:transition-none"
+              className="aglit-todo-progress transition-[stroke-dasharray] duration-300 motion-reduce:transition-none"
             />
           )}
         </svg>
@@ -78,7 +75,7 @@ export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, siz
         <svg
           ref={completionSplashRef}
           viewBox="0 0 32 32"
-          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible text-emerald-500 opacity-0"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible aglit-todo-progress opacity-0"
           fill="none"
           stroke="currentColor"
           strokeWidth="1.5"

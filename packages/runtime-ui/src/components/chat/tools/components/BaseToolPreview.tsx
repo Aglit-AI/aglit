@@ -69,7 +69,7 @@ export const BaseResponsePreview = memo(
           tone={isError ? 'error' : 'success'}
         />
         {frameUrl && (
-          <div className="overflow-hidden rounded border border-border/70 bg-muted/20">
+          <div className="overflow-hidden rounded border tool-preview-border tool-preview-raised">
             <ExpandableSecureImage
               src={frameUrl}
               alt={`${title} result`}
@@ -108,7 +108,7 @@ interface CodeBlockProps {
 
 /** Simple code block display */
 export const CodeBlock = memo(({ code }: CodeBlockProps) => (
-  <pre className="max-h-[120px] overflow-x-auto rounded border border-border/70 bg-muted/35 p-2 font-mono text-[10px] text-foreground">
+  <pre className="max-h-[120px] overflow-x-auto rounded border tool-preview-border tool-preview-raised p-2 font-mono text-[10px] tool-preview-text">
     {code}
   </pre>
 ));
@@ -127,13 +127,13 @@ export const KeyValueRow = memo(({ label, value, mono }: KeyValueRowProps) => {
 
   return (
     <div className="flex items-baseline gap-1.5 text-[10px]">
-      <span className="shrink-0 text-muted-foreground">{label}:</span>
+      <span className="shrink-0 tool-preview-secondary">{label}:</span>
       {mono ? (
-        <code className="break-all rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-foreground">
+        <code className="break-all rounded tool-preview-raised px-1 py-0.5 font-mono text-[9px] tool-preview-text">
           {displayValue}
         </code>
       ) : (
-        <span className="break-words text-foreground">{displayValue}</span>
+        <span className="break-words tool-preview-text">{displayValue}</span>
       )}
     </div>
   );

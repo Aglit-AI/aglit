@@ -26,9 +26,9 @@ export const StandardToolPreview = memo(
     const statusOnly = /^(completed|done|success)$/i.test(summary.trim());
     if ((repeatedReason || statusOnly) && !isError) return null;
     return (
-      <div className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950" data-standard-tool-preview>
+      <div className="min-w-0 overflow-hidden rounded-lg border tool-preview-border tool-preview-surface tool-preview-text" data-standard-tool-preview>
         {!isArtifactBody && (
-          <div className="min-w-0 border-b border-neutral-100 px-2.5 py-1.5">
+          <div className="min-w-0 border-b tool-preview-border px-2.5 py-1.5">
             <ToolPreviewHeader
               title={fallbackTitle}
               tone={isError ? 'error' : 'default'}
@@ -36,7 +36,7 @@ export const StandardToolPreview = memo(
             />
           </div>
         )}
-        <div className={`max-h-36 overflow-y-auto whitespace-pre-wrap break-words px-2.5 py-2 text-[10px] leading-[14px] ${isError ? 'text-rose-700' : 'text-neutral-600'}`}>
+        <div className={`max-h-36 overflow-y-auto whitespace-pre-wrap break-words px-2.5 py-2 text-[10px] leading-[14px] ${isError ? 'tool-preview-text-danger' : 'tool-preview-secondary'}`}>
           {repeatedReason ? 'Failed' : summary}
         </div>
       </div>
