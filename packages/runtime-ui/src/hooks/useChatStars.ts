@@ -6,6 +6,7 @@ import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { P1ChatConversationSummary, P1ChatConversation } from '@aglit-ai/types';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
+import { getRuntimeAPI } from '../api/runtime-api';
 import { useAuth } from './useAuth';
 import { isRemoteBrowserContext } from '../config/app-execution-context';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
