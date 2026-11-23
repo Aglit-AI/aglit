@@ -33,7 +33,7 @@ function usage(value) {
   return value;
 }
 
-async function collect({ token, account, start, end, sfuApp, kvNamespace }, request = fetch) {
+async function collect({ token, account, start, end, kvNamespace }, request = fetch) {
   const dates = { date_geq: start, date_leq: end };
   const times = {
     datetime_geq: start + 'T00:00:00Z',
@@ -43,8 +43,6 @@ async function collect({ token, account, start, end, sfuApp, kvNamespace }, requ
     ['kvOperations', 'kvOperationsAdaptiveGroups', 'dimensions { actionType } sum { requests }',
       dates, kvNamespace ? { namespaceId: kvNamespace } : {},
       rows => Object.fromEntries(rows.map(row => [row.dimensions.actionType, usage(row.sum.requests)]))],
-    ['sfu', 'callsUsageAdaptiveGroups', 'sum { egressBytes }', dates, sfuApp ? { appId: sfuApp } : {},
-      rows => ({ egressBytes: rows.reduce((sum, row) => sum + usage(row.sum.egressBytes), 0) })],
     ['workers', 'workersInvocationsAdaptive', 'dimensions { scriptName } sum { requests errors }',
       times, {}, rows => Object.fromEntries(rows.map(row => [row.dimensions.scriptName, {
         requests: usage(row.sum.requests), errors: usage(row.sum.errors),
@@ -76,16 +74,16 @@ function isUtcDay(value) {
 async function main() {
   const [account, start, end, ...extra] = process.argv.slice(2);
   const token = process.env.CLOUDFLARE_ANALYTICS_TOKEN;
-  const { AGLIT_COST_SFU_APP_ID: sfuApp, AGLIT_COST_KV_NAMESPACE_ID: kvNamespace } = process.env;
+  const { AGLIT_COST_KV_NAMESPACE_ID: kvNamespace } = process.env;
   const today = new Date().toISOString().slice(0, 10);
   if (extra.length || !/^[0-9a-f]{32}$/i.test(account) ||
       !isUtcDay(start) || !isUtcDay(end) || end < start || end >= today ||
       Date.parse(end) - Date.parse(start) >= 31 * 86_400_000 ||
-      [sfuApp, kvNamespace].some(id => id && !/^[0-9a-f]{32}$/i.test(id))) {
+      (kvNamespace && !/^[0-9a-f]{32}$/i.test(kvNamespace))) {
     throw new Error('Usage: cloudflare-usage.cjs ACCOUNT_ID START_UTC_DAY END_UTC_DAY (completed days, inclusive, up to 31 days)');
   }
   if (!token) throw new Error('Set CLOUDFLARE_ANALYTICS_TOKEN using existing private credential storage');
-  const report = await collect({ token, account, start, end, sfuApp, kvNamespace });
+  const report = await collect({ token, account, start, end, kvNamespace });
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   if (Object.values(report.meters).some(meter => meter.status === 'unavailable')) process.exitCode = 2;
 }

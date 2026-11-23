@@ -99,32 +99,12 @@ control must succeed: a missing record or unavailable tunnel is not evidence of 
 Production account checks are supporting evidence only when the changed local runtime has not
 been exercised through the same product path.
 
-## Realtime source authorization
-
-The transport authorization key is `deviceId + streamId`. Chat, workspace, and agent values are
-orchestration context and never grant access.
-
-- Missing source record: `409 source_datachannel_not_ready`, retryable.
-- Same device and stream with complementary publisher/viewer roles: allowed.
-- Cross-device, cross-stream, same-role, or self-reference: `403`, not retryable.
-
 ## Desktop stream ownership
 
-Desktop capture has one persistent publisher per physical `deviceId + streamId`. Chat routes are
-presentation context and must not create independent publishers. Any number of viewers may attach
-through independent downstream SFU sessions; they all consume the same published source, so adding
-a viewer never creates another device capture or publisher connection. Production and development
-share neither publisher discovery nor control-plane state.
-
-```mermaid
-flowchart LR
-    Capture[One device/display capture] --> Publisher[Persistent publisher]
-    Publisher --> SFU[Realtime transport]
-    SFU --> Prod[One active console.aglit.ai viewer]
-    SFU --> Dev[One independent dev.aglit.ai viewer]
-    Prod -. focus handoff .-> ProdTabs[Other production tabs]
-    Dev -. focus handoff .-> DevTabs[Other development tabs]
-```
+The device runtime authorizes each desktop media session against the selected device and display.
+The viewer and runtime establish an encrypted WebRTC peer connection using ICE, with TURN when
+needed. The remote-access Worker forwards authorized signaling to the runtime. Chat, workspace,
+and agent selections provide UI context. Production and development use separate signaling state.
 
 ## Connector lifecycle
 

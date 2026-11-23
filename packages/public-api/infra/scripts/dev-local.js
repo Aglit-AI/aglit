@@ -227,8 +227,6 @@ const SECRET_VARS = [
   'MICROSOFT_LOGIN_CLIENT_SECRET',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
-  'CLOUDFLARE_REALTIME_APP_ID',
-  'CLOUDFLARE_REALTIME_API_TOKEN',
   'CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN',
   'AGLIT_DATADOG_API_KEY',
   'APNS_KEY',
@@ -2299,8 +2297,6 @@ async function main() {
   if (useRemoteKv) {
     const missingSettings = [
       'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
-      'CLOUDFLARE_REALTIME_APP_ID',
-      'CLOUDFLARE_REALTIME_API_TOKEN',
     ].filter(name => !process.env[name]?.trim());
     if (missingSettings.length > 0) {
       throw new Error(
