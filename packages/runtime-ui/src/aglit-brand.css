@@ -245,7 +245,7 @@
 html[data-aglit-mobile-layout='true'] body .aglit-new-chat-composer-surface,
 html.aglit-mobile-webview-embed body .aglit-new-chat-composer-surface { background: none; box-shadow: none; }
 
-/* Phone header: New chat, Chats, Notifications and Menu share one capsule. */
+/* Header actions (every width): New chat, Chats, Notifications and Menu share one capsule. */
 html .aglit-remote-workspace-actions.aglit-header-segment {
   gap: 2px;
   height: 44px;
