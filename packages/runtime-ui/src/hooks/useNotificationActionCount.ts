@@ -22,9 +22,10 @@ const todoKey = (row: Pick<OpenTodoChat, 'deviceId' | 'employeeId' | 'sessionId'
   JSON.stringify(['todo', row.deviceId, row.employeeId, row.sessionId]);
 // A pending-state change re-reads the approval items soon; other chat lifecycle
 // changes coalesce. While Notifications is open each computer pushes its to-do
-// inventory, so nothing is re-read on a timer.
+// inventory; only legacy peers without that feed need periodic reconciliation.
 const PENDING_REFRESH_MS = 500;
 const LIFECYCLE_REFRESH_MS = 5_000;
+const LEGACY_ATTENTION_RECONCILE_MS = 60_000;
 
 type AttentionFrame = {
   sessions?: unknown; follow?: unknown; todoAttentionIncomplete?: unknown;
@@ -232,6 +233,11 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     if (!live || !enabled) return;
     const controller = new AbortController();
     const { signal } = controller;
+    // Only old peers without the projection need periodic inventory reconciliation.
+    const legacyDevices = new Set<string>();
+    const reconcile = setInterval(() => {
+      if (legacyDevices.size) scheduleRefresh(0);
+    }, LEGACY_ATTENTION_RECONCILE_MS);
     for (const { deviceId } of deviceScopes) void (async () => {
       // A computer without the follow stream answers once and closes; use its plain
       // active-chat stream from then on instead of reconnecting for snapshots.
@@ -250,7 +256,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           });
           await followActiveSessions(response, signal, (sessions, frame) => {
             failures = 0;
-            if (follows && !sawFrame && frame.follow !== true) follows = false;
+            if (follows && !sawFrame && frame.follow !== true) {
+              follows = false;
+              legacyDevices.add(deviceId);
+            }
             sawFrame = true;
             if (follows) {
               const attention = parseAttention(frame, deviceId);
@@ -295,6 +304,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     })();
     return () => {
       controller.abort();
+      clearInterval(reconcile);
       setLiveAttention({});
     };
     // deviceScopes is derived from scope.
