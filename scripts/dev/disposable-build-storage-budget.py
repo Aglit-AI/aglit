@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 2
+VERSION = 3
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -37,8 +37,9 @@ RETENTION = [
     ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/export*', 2, 'ios-run-export'),
     ('.aglit-ai/pipelines/mobile-staging-ios-retained/*/output', 2, 'ios-superseded-output'),
 ]
-NATIVE_COHORTS = '.aglit-ai/pipelines/mobile-native-ios/cohorts'
-NATIVE_COHORT_OWNER = 'aglit-mobile-release-native-v1'
+# ~/.aglit-ai/pipelines/mobile-native-ios is never collected here: its cohorts
+# are retired only by scripts/mobile/release-native-inputs.py under build.lock
+# (a non-blocking flock, so a collector holding it would fail a real build).
 MAX_BYTES = 40 * GIB
 MAX_ENTRIES = 200000
 QUIET_SECONDS = 2 * 3600
@@ -102,68 +103,6 @@ def native_references():
 
 SECRET_NAMES = {'.ssh', 'keychains', 'signing', 'credentials.json', 'auth.json'}
 
-def du_measure(p):
-    # Producer-owned native cohorts hold >200k generated files (Cargo/Go/Gradle/
-    # Konan/Rust targets); measure natively instead of walking in Python.
-    result = subprocess.run(['/usr/bin/du', '-skx', str(p)], capture_output=True, text=True, timeout=180)
-    if result.returncode:
-        raise Deferred('native-measure-unavailable')
-    return int(result.stdout.split()[0]) * 1024
-
-def cohort_quiet_mtime(p):
-    newest = p.stat().st_mtime
-    for name in ('manifest.json', 'consumers', 'owner.json'):
-        with contextlib.suppress(FileNotFoundError):
-            newest = max(newest, (p / name).stat().st_mtime)
-    consumers = p / 'consumers'
-    if consumers.is_dir():
-        for pin in list(consumers.iterdir())[:4096]:
-            with contextlib.suppress(FileNotFoundError):
-                newest = max(newest, pin.lstat().st_mtime)
-    return newest
-
-def live_cohort_pin(p):
-    consumers = p / 'consumers'
-    if not consumers.exists():
-        return False
-    if consumers.is_symlink() or not consumers.is_dir():
-        return True
-    for pin in list(consumers.iterdir())[:4096]:
-        match = re.fullmatch(r'([1-9][0-9]*)-[0-9a-f]{32}\.json', pin.name)
-        if not match:
-            return True  # unknown pin shape: keep the cohort for the producer
-        try:
-            os.kill(int(match.group(1)), 0)
-            return True  # possibly the original consumer (or PID reuse): keep
-        except ProcessLookupError:
-            continue
-        except PermissionError:
-            return True
-    return False
-
-def superseded_native_cohorts(home):
-    """Completed cohorts older than the newest completed one, owned by the iOS
-    native producer. Incomplete cohorts stay with the producer's own closure
-    proof (release-native-inputs.py retires those); the newest completed cohort
-    is the warm cache and component source for the next build."""
-    root = home / NATIVE_COHORTS
-    if not root.is_dir() or root.is_symlink():
-        return []
-    completed = []
-    for c in list(root.iterdir())[:64]:
-        try:
-            if c.is_symlink() or not c.is_dir() or c.lstat().st_uid != os.getuid():
-                continue
-            owner = json.loads((c / 'owner.json').read_text())
-            manifest = c / 'manifest.json'
-            if owner.get('owner') != NATIVE_COHORT_OWNER or owner.get('fingerprint', c.name) != c.name or not manifest.is_file():
-                continue
-            completed.append((manifest.stat().st_mtime, c))
-        except (OSError, ValueError, AttributeError):
-            continue
-    completed.sort(reverse=True)
-    return [c for _, c in completed[1:]]
-
 def measure(p, deadline, remaining, generated=False):
     initial = stamp(p)
     bytes_used = 0
@@ -207,10 +146,11 @@ def candidates(deadline):
     # Keep its warm toolchains and custody records outside generic pruning.
     producer_owned = {home / '.aglit-ai/pipelines/cache' / name
                       for name in ('ios-native-compiler', 'mobile-preparations')}
+    native_cohort_root = home / '.aglit-ai/pipelines/mobile-native-ios'
     for pattern, keep in PATTERNS:
         for text in glob.glob(str(home / pattern))[:1000]:
             p = pathlib.Path(text)
-            if p in producer_owned:
+            if p in producer_owned or native_cohort_root in p.parents or p == native_cohort_root:
                 continue
             if not p.is_dir() or p.is_symlink() or p.resolve() != p or p.name.lower() in PROTECTED:
                 continue
@@ -248,26 +188,6 @@ def candidates(deadline):
             p = pathlib.Path(text)
             if p.is_dir() and not p.is_symlink() and p.resolve() == p:
                 groups.setdefault((family, keep), []).append(p)
-    # A cohort is first renamed out of cohorts/ so the producer never sees a
-    # half-deleted cohort that still has manifest.json; finish interrupted ones.
-    cohort_parent = (home / NATIVE_COHORTS).parent
-    for p in sorted(cohort_parent.glob('.retiring-cohort-*'))[:8] if cohort_parent.is_dir() else []:
-        with contextlib.suppress(OSError, subprocess.SubprocessError, Deferred):
-            if p.is_dir() and not p.is_symlink() and p.lstat().st_uid == os.getuid():
-                found.append({'path': str(p), 'bytes': du_measure(p), 'mtime': 0, 'identity': stamp(p),
-                              'family': 'ios-retiring-native-cohort', 'terminal': True})
-    for p in superseded_native_cohorts(home):
-        try:
-            if live_cohort_pin(p):
-                retained.append({'path': str(p), 'reason': 'live-native-consumer-pin'})
-                continue
-            if time.time() - cohort_quiet_mtime(p) < QUIET_SECONDS:
-                retained.append({'path': str(p), 'reason': 'recent-writer'})
-                continue
-            found.append({'path': str(p), 'bytes': du_measure(p), 'mtime': cohort_quiet_mtime(p),
-                          'identity': stamp(p), 'family': 'ios-superseded-native-cohort', 'terminal': True})
-        except (OSError, subprocess.SubprocessError, Deferred) as error:
-            retained.append({'path': str(p), 'reason': str(error) if isinstance(error, Deferred) else 'filesystem-unavailable'})
     families = {family for _, _, family in RETENTION}
     visited = set()
     for (parent, keep), items in groups.items():
@@ -346,16 +266,8 @@ def collect(apply, pressure=False):
                             raise Deferred('owner-changed')
                         if not s.st_mode & stat.S_IWUSR:
                             os.chmod(root, s.st_mode | stat.S_IWUSR)
-                    if row.get('family') == 'ios-superseded-native-cohort':
-                        target = p.parent.parent / ('.retiring-cohort-' + p.name)
-                        if target.exists():
-                            raise Deferred('retiring-cohort-exists')
-                        os.rename(p, target)
-                        outcome['retiredAs'] = str(target)
-                        p = target
-                    large = row.get('family', '').endswith('native-cohort')
                     result = subprocess.run(['/bin/rm', '-rf', '--', str(p)],
-                                            capture_output=True, text=True, timeout=1800 if large else 180)
+                                            capture_output=True, text=True, timeout=180)
                     if result.returncode or p.exists():
                         raise Deferred('removal-incomplete')
                     outcome['state'] = 'removed'
