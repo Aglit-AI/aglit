@@ -8,7 +8,7 @@ import { OPEN_BROWSER_WORKER_SOURCE } from './open-browser-use-worker';
 import { browserExtensionRuntime } from '../../utils/browser-extension-runtime';
 
 type RecordValue = Record<string, any>;
-type Connection = { socketPath: string; token: string; extensionId: string; extensionVersion: string; profile: string;
+type Connection = { socketPath: string; token: string; extensionId: string;
   browser: { pid?: number; appId: string; appName: string } };
 type Client = { request(method: string, params?: RecordValue): Promise<any>; close(): void };
 type Invocation = {
@@ -120,8 +120,8 @@ export class OpenBrowserUseService {
     const connection: Connection = await browserExtensionRuntime().host.resolveConnection(PathManager.getUserDataPath());
     await this.admitted(session, invocation);
     const original = session.connection;
-    if (original && (original.profile !== connection.profile || original.extensionId !== connection.extensionId ||
-        original.extensionVersion !== connection.extensionVersion || original.browser.appId !== connection.browser.appId ||
+    if (original && (original.socketPath !== connection.socketPath || original.extensionId !== connection.extensionId ||
+        original.browser.appId !== connection.browser.appId ||
         !Number.isSafeInteger(original.browser.pid) || original.browser.pid !== connection.browser.pid)) {
       const failure = new Error('Original browser process or profile changed; initialize a new browser session and select its current tabs.');
       await this.retire(this.key(invocation.employeeId, invocation.sessionId), session, failure);
@@ -138,7 +138,7 @@ export class OpenBrowserUseService {
       await client.request('aglit.authenticate', {token:connection.token});
       await this.admitted(session, invocation);
       const info = record(await client.request('getInfo'));
-      if (record(info.metadata).extensionId !== connection.extensionId || info.version !== connection.extensionVersion)
+      if (record(info.metadata).extensionId !== connection.extensionId)
         throw new Error('Original Aglit browser extension identity changed.');
       await this.options.onNativeCall?.({backend:'open-browser-use',employeeId:invocation.employeeId,
         sessionId:invocation.sessionId,invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:'getInfo',arguments:{},

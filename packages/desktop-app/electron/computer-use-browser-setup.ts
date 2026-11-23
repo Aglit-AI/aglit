@@ -10,10 +10,6 @@ export const aglitBrowserExtensionStoreUrl = 'https://chromewebstore.google.com/
 const storeExtensionId = 'bbobmchijgohbkajmidhccpdgmdfinno';
 export const chromeProfileAccessSettingsUrl = 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders';
 const browserProfileAccessErrorCode = 'BROWSER_PROFILE_ACCESS_DENIED';
-function browserProfileAccessDenied(error: unknown): boolean {
-  return process.platform === 'darwin' && typeof error === 'object' && error !== null &&
-    'code' in error && error.code === browserProfileAccessErrorCode;
-}
 
 export type ComputerUseBrowserStatus = {
   installed: boolean; enabled: boolean; connected: boolean; detectionAvailable?: boolean;
@@ -57,26 +53,19 @@ export async function getComputerUseBrowserStatus(): Promise<ComputerUseBrowserS
   try {
     const { host, resources } = browserExtensionRuntime();
     const userData = PathManager.getUserDataPath();
+    const storeUrl = process.env.AGLIT_DESKTOP_ENVIRONMENT ? undefined : aglitBrowserExtensionStoreUrl;
+    // A live native connection proves Chrome launched our host for a registered
+    // extension; it needs no Chrome profile read (and so no macOS consent).
+    try {
+      const connection = await host.resolveConnection(userData);
+      return { installed: true, enabled: true, connected: true, extensionId: connection.extensionId, storeUrl };
+    } catch { /* Not connected: fall through to install guidance. */ }
     const extension = await inspectBrowserOffMainThread(resources, userData);
-    let connected = false;
-    if (extension.enabled) {
-      try {
-        await host.resolveConnection(userData);
-        connected = true;
-      } catch (error) {
-        if (browserProfileAccessDenied(error)) throw error;
-        // Chrome may have loaded the extension without starting its native host.
-      }
-    }
-    return { installed: extension.installed, enabled: extension.enabled, connected,
-      extensionId: extension.id, version: extension.version, storeUrl: process.env.AGLIT_DESKTOP_ENVIRONMENT ? undefined : aglitBrowserExtensionStoreUrl };
-  } catch (error) {
-    const permission: Pick<ComputerUseBrowserStatus, 'errorCode' | 'permissionRequired' | 'permissionSettingsUrl'> = browserProfileAccessDenied(error) ? {
-      errorCode: browserProfileAccessErrorCode,
-      permissionRequired: 'chrome-profile-access' as const,
-      permissionSettingsUrl: chromeProfileAccessSettingsUrl,
-    } : {};
-    return { installed: false, enabled: false, connected: false, detectionAvailable: false, ...permission, extensionId: process.env.AGLIT_DESKTOP_ENVIRONMENT ? '' : storeExtensionId,
+    return { installed: extension.installed, enabled: extension.enabled, connected: false,
+      extensionId: extension.id, version: extension.version, storeUrl };
+  } catch {
+    // Profile inspection is only install guidance; never block on a macOS profile consent.
+    return { installed: false, enabled: false, connected: false, detectionAvailable: false, extensionId: process.env.AGLIT_DESKTOP_ENVIRONMENT ? '' : storeExtensionId,
       storeUrl: process.env.AGLIT_DESKTOP_ENVIRONMENT ? undefined : aglitBrowserExtensionStoreUrl };
   }
 }

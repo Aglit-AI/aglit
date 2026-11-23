@@ -104,12 +104,9 @@ aglit browser status --json
 ```
 
 Browser setup first verifies Computer Use screen capture and input permissions,
-then installs or connects the Chrome extension. On macOS, if Chrome profile access
-is blocked, interactive setup explains the permission, asks to open System
-Settings → Privacy & Security → Files & Folders, and waits for you to allow Google
-Chrome for the named Aglit app or helper. This may allow access to sensitive Chrome
-profile data. Aglit does not grant the permission automatically. Setup finishes
-only after the extension is installed, enabled, and connected.
+then installs or connects the Chrome extension. The browser connection does not
+need Chrome profile access, so no Files & Folders permission for Google Chrome is
+required. Setup finishes once the extension is installed, enabled, and connected.
 
 Unattended setup reports the missing permission with steps to resume; it does not
 open a permission screen. `aglit browser status --json` distinguishes a blocked

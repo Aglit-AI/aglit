@@ -110,10 +110,10 @@ function processExists(pid) {
   try{process.kill(pid,0);return true;}
   catch(error){if(error.code==='ESRCH')return false;throw error;}
 }
-function canReplaceRegistration(existing, extension, parent, transportRoot) {
+function canReplaceRegistration(existing, extensionId, parent, transportRoot) {
   if(!processExists(existing.pid))return true;
-  if(existing.version!==1 || existing.nativeHost!==HOST || existing.extensionId!==extension.id ||
-    existing.profile!==extension.profile || existing.browser?.appId!==parent.appId)return false;
+  if(existing.version!==1 || existing.nativeHost!==HOST || existing.extensionId!==extensionId ||
+    existing.browser?.appId!==parent.appId)return false;
   if(!processExists(existing.browserPid))return true;
   if(process.platform==='win32' || typeof existing.socketPath!=='string' ||
     path.dirname(existing.socketPath)!==transportRoot ||
@@ -133,18 +133,17 @@ async function resolveConnection(userData) {
     !Number.isSafeInteger(value.browserPid) || value.browserPid<=0 || typeof value.socketPath!=='string' || typeof value.token!=='string' || !/^[a-f0-9]{64}$/.test(value.token) ||
     !/^[a-p]{32}$/.test(value.extensionId) || !value.browser ||
     typeof value.browser.appId!=='string' || !value.browser.appId ||
-    value.browser.appName!=='Google Chrome' || typeof value.profile!=='string' || typeof value.extensionVersion!=='string')
+    value.browser.appName!=='Google Chrome')
     throw Error('Original native browser connection is unavailable');
-  const installed=require('./browser-host.cjs').inspect(userData);
-  if(!installed.installed || !installed.enabled || installed.id!==value.extensionId || installed.profile!==value.profile || installed.version!==value.extensionVersion)
-    throw Error('Original native browser profile changed');
+  // Chrome itself only launches this host for registered extension origins, so
+  // the host never reads Chrome's profile (macOS gates that behind a consent).
   if(!processExists(value.pid) || !processExists(value.browserPid))
     throw Error('Aglit browser registration is stale. Retry after the original Chrome profile reconnects.');
   if(process.platform==='win32') {
     windowsCall('verify-pipe',value.socketPath);
     const browser=windowsCall('browser-parent',value.browserPid);
     if(browser.appId!==value.browser.appId || browser.pid!==value.browserPid)throw Error('Original browser identity changed');
-    return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,profile:value.profile,extensionVersion:value.extensionVersion,browser:{...value.browser,pid:value.browserPid}};
+    return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,browser:{...value.browser,pid:value.browserPid}};
   }
   const browserUid=Number(execFileSync('/bin/ps',['-p',String(value.browserPid),'-o','uid='],{encoding:'utf8',timeout:1500}).trim());
   if(browserUid!==process.getuid())throw Error('Original browser OS user changed');
@@ -159,7 +158,7 @@ async function resolveConnection(userData) {
   const stat=fs.lstatSync(value.socketPath);
   if(!stat.isSocket() || stat.isSymbolicLink() || stat.uid!==process.getuid() || (stat.mode&0o077))
     throw Error('Original private browser socket is unavailable');
-  return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,profile:value.profile,extensionVersion:value.extensionVersion,browser:{...value.browser,pid:value.browserPid}};
+  return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,browser:{...value.browser,pid:value.browserPid}};
 }
 async function main() {
   const userData=process.argv[2], expectedExtensionId=process.argv[3];
@@ -167,9 +166,6 @@ async function main() {
   if(!path.isAbsolute(userData||'') || !/^[a-p]{32}$/.test(expectedExtensionId||'') ||
      origin!==`chrome-extension://${expectedExtensionId}/`) throw Error('Registered Aglit extension origin required');
   const parent=browserParent();
-  const extension=require('./browser-host.cjs').inspect(userData);
-  if(!extension.installed || !extension.enabled || extension.id!==expectedExtensionId)
-    throw Error('Original enabled Aglit extension profile required');
   const root=path.join(fs.realpathSync(userData),'open-browser-use');
   fs.mkdirSync(root,{recursive:true,mode:0o700});privateDirectory(root);
   const transportRoot=socketRoot(userData);
@@ -243,10 +239,10 @@ async function main() {
   },()=>process.exit(1));
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(socketPath,resolve);});
   if(process.platform==='win32')windowsCall('protect-pipe',socketPath);else fs.chmodSync(socketPath,0o600);
-  if(fs.existsSync(connectionPath) && !canReplaceRegistration(privateRead(connectionPath),extension,parent,transportRoot))
+  if(fs.existsSync(connectionPath) && !canReplaceRegistration(privateRead(connectionPath),expectedExtensionId,parent,transportRoot))
     throw Error('An original browser transport is already active');
-  current={version:1,nativeHost:HOST,pid:process.pid,socketPath,token,extensionId:extension.id,
-    profile:extension.profile,extensionVersion:extension.version,browser:{appId:parent.appId,appName:parent.appName},browserPid:parent.pid};
+  current={version:1,nativeHost:HOST,pid:process.pid,socketPath,token,extensionId:expectedExtensionId,
+    browser:{appId:parent.appId,appName:parent.appName},browserPid:parent.pid};
   const temp=connectionPath+'.'+crypto.randomBytes(6).toString('hex');
   fs.writeFileSync(temp,JSON.stringify(current),{flag:'wx',mode:0o600});
   fs.renameSync(temp,connectionPath);

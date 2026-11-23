@@ -26,7 +26,7 @@ async function browserTabs(): Promise<Set<string>> {
   try {
     await client.request('aglit.authenticate', { token: connection.token });
     const info = await client.request('getInfo') as { metadata?: { extensionId?: string }; version?: string };
-    if (info.metadata?.extensionId !== connection.extensionId || info.version !== connection.extensionVersion)
+    if (info.metadata?.extensionId !== connection.extensionId)
       throw new Error('Native browser identity changed.');
     const result = await client.request('getUserTabs') as unknown;
     const tabs = Array.isArray(result) ? result : (result as { tabs?: unknown[] })?.tabs;
