@@ -19,7 +19,10 @@ const consoleHost = 'console.staging.aglit.ai';
 const stagingAuthority = /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai(?::443)?$/;
 const accountPage = /^\/(?:chats|tasks|pipelines|settings|agents|setup)(?:\/[^/.\\]+)*\/?$/i;
 const immutableAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
-const limits = {finite: 48, assets: 16, events: 128, health: 4, upgrades: 16};
+// Every enrolled computer and every open Console tab holds one channel upgrade
+// for as long as it is connected. 16 was exhausted by ordinary use, refusing
+// every new device channel with 503.
+const limits = {finite: 48, assets: 16, events: 128, health: 4, upgrades: 256};
 const eventsPerSession = 32;
 const maxBufferedResponseBytes = 512 * 1024;
 const maxBufferedIngressBytes = 8 * 1024 * 1024;
