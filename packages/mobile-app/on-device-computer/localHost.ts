@@ -1,6 +1,7 @@
 import { parseChatRoute } from '@aglit-ai/types';
 import { getRemoteSurfaceHostUrl } from '../config/mobileRuntimeConfig';
 import { recordNativeComputerOperation, recordNativeStartupTiming } from './nativeComputerDiagnostics';
+import { markEmployeeOpen } from './mobileStartupTiming';
 import { DEVICE_LOCAL_NAMESPACE } from './nativeGuestAdmission';
 import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
 import { holdPrivateMetroRefresh } from '../voice/privateMetroRefresh';
@@ -100,6 +101,7 @@ function startupStages(started: number) {
       const value = { stage, ms: Math.round(performance.now() - started), stages };
       console.info('[MobileStartupTiming]', JSON.stringify(value));
       recordNativeStartupTiming(value);
+      markEmployeeOpen('local-host', stages);
     },
   };
 }
