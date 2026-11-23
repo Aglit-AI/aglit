@@ -1,7 +1,7 @@
 ---
 type: feature
 title: Projects
-description: A project is a synced folder. Its screen shows Review, Pipelines, and the Wiki stored in .aglit/wiki.
+description: A project is a folder on the computer that owns it. Its screen shows Review, Pipelines, and the Wiki stored in .aglit/wiki.
 tags: [projects, sync, wiki]
 ---
 
@@ -15,7 +15,7 @@ The project screen has three views:
 | Pipelines | Pipeline management for the signed-in devices |
 | Wiki | These pages, read from that computer's `.aglit/wiki` |
 
-The Wiki tab calls `p1_system` with `read_project_wiki` on the selected employee's computer. It lists markdown files under `.aglit/wiki` and renders the one you open. Folder sync carries the folder with the rest of the project, so the computers that have the project have the same pages.
+These pages are the markdown files in `.aglit/wiki` in that folder. The project screen reads them from the computer that owns the folder. Another computer can open the same folder while the source computer is on. It does not keep its own copy of the pages.
 
 Each page starts with this frontmatter:
 
