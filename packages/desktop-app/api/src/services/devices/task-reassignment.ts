@@ -42,7 +42,7 @@ const receipt = (value: TaskReassignment) => ({
     : 'Durable transfer pending. The original execution is fenced. Reuse request_id to inspect this transfer.'),
 });
 async function exchange(storage: FileStorageManager, value: TaskReassignment,
-  operation: 'preflight' | 'stage' | 'activate' | 'status', extra: Record<string, unknown> = {}) {
+  operation: 'preflight' | 'stage' | 'activate' | 'status' | 'abandon', extra: Record<string, unknown> = {}) {
   const response = await requestPrivateDevice(privateAccountDeviceChannel(storage, {
     device_id: value.destination.deviceId, identity_fingerprint: value.fingerprint,
   }), 'exchangeTaskReassignment', {
@@ -371,4 +371,38 @@ export async function forwardReassignedTaskOperation(storage: FileStorageManager
     advisory: 'The reassigned task no longer exists on ' + destinationLabel(value) + '; this original record is now resolved.' };
   return { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }], isError: false,
     _meta: { toolName: 'p1_task', result: outcome, ...meta } } as CallToolResult;
+}
+
+/** Abandon a transfer before its ownership cutover. The receiver activates only
+ * after this source commits, so a pending or staged transfer still belongs here. */
+export async function abandonTaskReassignment(storage: FileStorageManager, taskId: string): Promise<{ advisory?: string }> {
+  const key = storage.userDataPath + ':' + taskId;
+  if (inFlight.has(key) || admissions.has(key)) throw Error('This task reassignment is advancing now; retry shortly.');
+  let outcome: { advisory?: string } = {};
+  const work = (async () => {
+    const current = readTaskReassignment(storage.userDataPath, taskId);
+    if (!current) return;
+    if (current.status !== 'pending' && current.status !== 'staged')
+      throw Error('This task already moved to the receiving employee.');
+    try {
+      const abandoned = await exchange(storage, current, 'abandon');
+      if (abandoned.status !== 'abandoned' && abandoned.status !== 'missing') throw Error('Destination did not confirm');
+    } catch (error) {
+      // Safe without the receiver: it never activates an uncommitted transfer.
+      outcome = { advisory: destinationLabel(current) + ' did not confirm discarding its staged copy (' +
+        (error instanceof Error ? error.message : 'unavailable') + '). It cannot run without this computer.' };
+    }
+    const file = taskReassignmentPath(storage.userDataPath, taskId);
+    fs.rmSync(file + '.snapshot.gz', { force: true });
+    fs.rmSync(file, { force: true });
+    const tasks = container.resolve(TaskService);
+    await tasks.recordTaskReassignment(taskId, null);
+    const task = await tasks.getTaskForLifecycle(taskId);
+    if (task && task.status !== 'completed')
+      await tasks.updateTask(taskId, { status: current.originalStatus === 'draft' ? 'draft' : 'paused',
+        waitingReason: 'Task reassignment was cancelled' });
+  })();
+  const fence = work.then(() => undefined, () => undefined);
+  inFlight.set(key, fence);
+  try { await work; return outcome; } finally { if (inFlight.get(key) === fence) inFlight.delete(key); }
 }

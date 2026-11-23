@@ -2858,11 +2858,12 @@ export class TaskService {
 
   /** Internal reassignment projection. The transfer journal owns execution fences;
    * this record makes every task board/list expose the same current chat owner. */
-  async recordTaskReassignment(taskId: string, reassignment: NonNullable<Task['reassignment']>): Promise<void> {
+  async recordTaskReassignment(taskId: string, reassignment: NonNullable<Task['reassignment']> | null): Promise<void> {
     const task = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
     if (!task) throw new Error('Original reassigned task is unavailable');
-    if (JSON.stringify(task.reassignment) === JSON.stringify(reassignment)) return;
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), { ...task, reassignment });
+    if (JSON.stringify(task.reassignment ?? null) === JSON.stringify(reassignment)) return;
+    const { reassignment: _previous, ...rest } = task;
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), reassignment ? { ...rest, reassignment } : rest);
     this.clearTaskListCache();
   }
 

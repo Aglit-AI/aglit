@@ -807,14 +807,23 @@ export class TaskTool extends BaseTool {
         assertIncomingTaskActivated(container.resolve(FileStorageManager).userDataPath, requestedTask.id, requestedTask.chatSessionId);
       }
       if (requestedTask?.reassignment && !['get', 'list_runs', 'get_run'].includes(action)) {
-        if (!['committed', 'completed'].includes(requestedTask.reassignment.status))
-          return this.createErrorResult('Task reassignment is pending; the original execution is fenced.');
-        if (!validateGeneratedToolInput('p1_task', args).ok)
-          return this.createErrorResult('Invalid forwarded task input.');
-        const { forwardReassignedTaskOperation } = await import('../../../../devices/task-reassignment');
-        return forwardReassignedTaskOperation(container.resolve(FileStorageManager), requestedTask.id, args, context);
+        const storage = container.resolve(FileStorageManager);
+        const transfer = await import('../../../../devices/task-reassignment');
+        if (['committed', 'completed'].includes(requestedTask.reassignment.status)) {
+          if (!validateGeneratedToolInput('p1_task', args).ok)
+            return this.createErrorResult('Invalid forwarded task input.');
+          return transfer.forwardReassignedTaskOperation(storage, requestedTask.id, args, context);
+        }
+        // Before the cutover this computer still owns the task. The same authority
+        // that may cancel, resume or resolve it may abandon the unfinished transfer.
+        const resolves = action === 'update' && (args.status === 'completed' ||
+          (args.resolution !== undefined && args.resolution !== null));
+        if (action !== 'cancel' && action !== 'resume' && !resolves)
+          return this.createErrorResult('Task reassignment is pending; the original execution is fenced. ' +
+            'Resume, cancel or resolve this task to abandon the unfinished transfer.');
+        const { advisory } = await transfer.abandonTaskReassignment(storage, requestedTask.id);
+        if (advisory) console.warn('[TaskReassignment] Abandoned transfer for ' + requestedTask.id + ': ' + advisory);
       }
-
 
       // Only the authenticated request context may provide delegation authority.
       const publicInputArgs = { ...inputArgs };
