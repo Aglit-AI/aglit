@@ -814,7 +814,9 @@ def restore_identified_developers(expected, native_baseline=None, cli_transport_
     if not control('ui-status', True):
         raise RuntimeError('Gatekeeper assessments must remain enabled')
     changed = not (control('ui-get-devid', True) and control('ui-get-notarized', True))
-    if native_baseline is not None and prepare_locked_setup_login(core, expected):
+    # Packaged and CLI-artifact guests share the reviewed locked-login recovery
+    # so the Accessibility policy step never targets a locked desktop.
+    if (native_baseline is not None or cli_transport_sha256 is not None) and prepare_locked_setup_login(core, expected):
         return {'kind': 'aglit-customer-vendor-policy-resume-v1', 'state': 'restart-required'}
     if changed:
         PHASE = 'ax-context'
