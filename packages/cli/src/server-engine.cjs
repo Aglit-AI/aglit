@@ -43,6 +43,28 @@ async function availablePort() {
   return port;
 }
 
+// A launcher that was killed (for example SIGKILL after a supervisor timeout)
+// cannot remove its lock. Reclaim it only when its recorded owner process no
+// longer exists; a live owner keeps exclusive ownership. The engine's own store
+// lock still guards the data if an orphaned engine survived its launcher.
+function reclaimStaleLock(lockFile) {
+  let text;
+  try { text = privateText(lockFile); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  let pid;
+  try { ({ pid } = JSON.parse(text)); } catch { throw Error('The managed engine lock is unreadable; it was retained.'); }
+  if (!Number.isInteger(pid) || pid <= 0) throw Error('The managed engine lock is unreadable; it was retained.');
+  try { process.kill(pid, 0); throw Error('The managed engine is already owned by process ' + pid + '.'); }
+  catch (error) { if (error.code !== 'ESRCH') throw error; }
+  const retired = lockFile + '.stale-' + randomUUID();
+  fs.renameSync(lockFile, retired);
+  if (privateText(retired) !== text) {
+    // Another starter replaced the lock between our read and rename; restore it.
+    try { fs.linkSync(retired, lockFile); } finally { fs.unlinkSync(retired); }
+    throw Error('The managed engine owner changed; its lock was retained.');
+  }
+  fs.unlinkSync(retired);
+}
+
 async function startEngine({ directory, engineBinary, publicEndpoint, signal }) {
   if (process.platform === 'win32') throw Error('The managed engine launcher requires Unix.');
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw Error('Managed engines refuse disabled TLS verification.');
@@ -55,6 +77,7 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
   privateDirectory(directory);
   const lockFile = path.join(directory, 'engine.lock');
   const owner = JSON.stringify({ version: 1, pid: process.pid, owner: randomUUID() });
+  reclaimStaleLock(lockFile);
   fs.writeFileSync(lockFile, owner, { flag: 'wx', mode: 0o600 });
   let child, exited, stopPromise;
   async function stop() {

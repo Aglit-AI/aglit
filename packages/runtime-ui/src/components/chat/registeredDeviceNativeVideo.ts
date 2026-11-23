@@ -7,6 +7,12 @@ import {
 } from './registeredDeviceNativeAnnexB';
 
 const NATIVE_VIDEO_CAPTURE_FPS = 15;
+// Native capture (ScreenCaptureKit) sends nothing while the screen is static,
+// so republish the last canvas picture. A sender attached after the first draw
+// (the answer is built after capture is ready, and later viewers share it)
+// then gets input at once, and Chromium can answer a viewer's PLI with a
+// keyframe.
+const NATIVE_VIDEO_IDLE_REPEAT_MS = 250;
 
 function createOutputTrack(
   width: number,
@@ -33,6 +39,8 @@ function createOutputTrack(
   let stream: MediaStream | null = null;
   let track: (MediaStreamTrack & { requestFrame?: () => void }) | null = null;
   let lastPublishedAt = -Infinity;
+  let lastRequestedAt = -Infinity;
+  let idleRepeat: ReturnType<typeof setInterval> | null = null;
   const ensureStream = () => {
     if (stream) return stream;
     stream = canvas.captureStream(0);
@@ -42,6 +50,19 @@ function createOutputTrack(
       track = (stream.getVideoTracks()[0] ?? null) as typeof track;
     }
     if (track) track.contentHint = 'detail';
+    if (track?.requestFrame && !idleRepeat) {
+      idleRepeat = setInterval(() => {
+        if (track?.readyState !== 'live') {
+          if (idleRepeat) clearInterval(idleRepeat);
+          idleRepeat = null;
+          return;
+        }
+        const now = performance.now();
+        if (now - lastRequestedAt < NATIVE_VIDEO_IDLE_REPEAT_MS - 1) return;
+        track.requestFrame?.();
+        lastRequestedAt = now;
+      }, NATIVE_VIDEO_IDLE_REPEAT_MS);
+    }
     return stream;
   };
   return {
@@ -57,8 +78,11 @@ function createOutputTrack(
       ensureStream();
       track?.requestFrame?.();
       lastPublishedAt = now;
+      lastRequestedAt = now;
     },
     stop: () => {
+      if (idleRepeat) clearInterval(idleRepeat);
+      idleRepeat = null;
       track?.stop();
     },
   };

@@ -2865,7 +2865,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const handleRemoteHeaderDeviceSelect = useCallback(
     (nextDeviceId: string) => {
       const normalized = nextDeviceId.trim();
-      const projectsPage = /^\/(projects|code)\/*$/.test(window.location.pathname);
+      const projectsPage = /^\/projects\/*$/.test(window.location.pathname);
       if (!normalized || (!projectsPage && normalized === (deviceId || remoteHeaderSelectedDeviceId))) {
         return;
       }

@@ -598,12 +598,6 @@ export interface GeneratedPublicApiRoutes {
     input: Record<string, unknown>;
     output: components['schemas']['GenericObject'];
   };
-  '/users/me/project-preferences': {
-    input: {
-  "teamId"?: string;
-} | components['schemas']['PublicApiProjectChoice'];
-    output: components['schemas']['PublicApiProjectPreferences'];
-  };
   '/users/me/push/attention': {
     input: {
   "recipientEmails": string[];
@@ -1885,14 +1879,6 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: [],
-  },
-  '/users/me/project-preferences': {
-    pathTemplate: '/users/me/project-preferences',
-    method: 'GET',
-    methods: ["GET","POST"],
-    target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: null,
   },
   '/users/me/push/attention': {
     pathTemplate: '/users/me/push/attention',

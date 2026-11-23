@@ -82,6 +82,27 @@ function isIdleApprovalRun(run, gates = {}) {
   return pending.length>0&&pending.every(command=>held.has(command.id));
 }
 
+// Automatic queueing (newer pushed source) never drops a started run's own
+// branch: it finishes through Staging. A newer source may replace an idle
+// unavailable run only when every unavailable pending step sits on a branch
+// that never started while another branch already did its work (for example
+// Host or Mobile with an offline Windows/iOS runner). A run with no started
+// work at all waits for its runner. Closed approvals and paused stages yield.
+function isIdleUnstartedBranchRun(run, gates = {}, currentNodes = []) {
+  if (!isIdleUnavailableRun(run, gates, currentNodes)) return false;
+  const commands = new Map(run.commands.map(command => [command.id, command]));
+  const started = new Set(run.nodes.filter(node => commands.get(node.key)?.attempts.length).map(node => node.branch || ''));
+  if (!started.size) return false;
+  // Closed production approvals and operator-paused stages hold their own
+  // successors; neither blocks the next run's automatic stages.
+  const held = new Set(run.nodes.filter(node => commands.get(node.key)?.status === 'pending' &&
+    (gates[node.key] ?? node.enabledByDefault) === false).map(node => node.key));
+  let changed = true;
+  while (changed) { changed = false; for (const node of run.nodes) if (!held.has(node.key) &&
+    commands.get(node.key)?.status === 'pending' && node.needs.some(key => held.has(key)) &&
+    node.needs.every(key => held.has(key) || commands.get(key)?.status === 'succeeded')) { held.add(node.key); changed = true; } }
+  return run.nodes.every(node => commands.get(node.key)?.status !== 'pending' || held.has(node.key) || !started.has(node.branch || ''));
+}
 function shouldReplaceFailedRun(run) {
   if (run.imported || run.historicalOnly || run.cancelRequestedAt) return false;
   // Promotion belongs to this candidate. Its enabled gate or prior approval
@@ -351,4 +372,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands};
+module.exports={canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleUnstartedBranchRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands};

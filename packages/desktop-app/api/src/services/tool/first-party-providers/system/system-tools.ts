@@ -512,11 +512,9 @@ export class SystemToolsProvider {
           case 'prepare_dev_swarm_feedback':
           case 'rebind_project':
           case 'get_team_projects':
-          case 'get_project_preferences':
           case 'initialize_project':
           case 'rename_project':
-          case 'remove_project':
-          case 'select_project': {
+          case 'remove_project': {
             try {
               const result = await projectPreferences(container.resolve<FileStorageManager>('StorageManager'),args,context);
               return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};

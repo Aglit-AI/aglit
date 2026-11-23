@@ -6,6 +6,7 @@ import React
 import ReactAppDependencyProvider
 import UIKit
 import UserNotifications
+import WebKit
 
 @UIApplicationMain
 public class AppDelegate: ExpoAppDelegate {
@@ -335,6 +336,36 @@ final class AglitForegroundNotificationPresenter {
   }
 }
 
+/// Starts WebKit's helper processes while React Native loads, so the first
+/// chat WebView does not pay WebKit's cold start. It renders an empty local
+/// document: no network request, no page script and no native bridge. It is
+/// released after 30 seconds.
+final class AglitWebKitPrewarm: NSObject, WKNavigationDelegate {
+  static let shared = AglitWebKitPrewarm()
+  private var webView: WKWebView?
+  private var started = false
+
+  func start() {
+    guard !started else { return }
+    started = true
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: WKWebViewConfiguration())
+    view.navigationDelegate = self
+    webView = view
+    view.loadHTMLString("<!doctype html><title></title>", baseURL: nil)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.release() }
+  }
+
+  private func release() {
+    webView?.navigationDelegate = nil
+    webView?.stopLoading()
+    webView = nil
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { release() }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { release() }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { release() }
+}
+
 // Expo SDK 54 prepares its root and dev-launcher subscribers during app launch.
 // Attach that same window to UIKit's scene instead of starting a second React host.
 class AglitSceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -362,6 +393,8 @@ class AglitSceneDelegate: UIResponder, UIWindowSceneDelegate {
     preparedWindow.frame = windowScene.coordinateSpace.bounds
     window = preparedWindow
     preparedWindow.makeKeyAndVisible()
+    // Foreground launches only: a background notification launch connects no scene.
+    DispatchQueue.main.async { AglitWebKitPrewarm.shared.start() }
 
     DispatchQueue.main.async { [weak self] in
       self?.open(connectionOptions.urlContexts)

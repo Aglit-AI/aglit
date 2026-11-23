@@ -32,6 +32,10 @@
       "types": "./provider/codex-voice.d.cts",
       "default": "./provider/codex-voice.cjs"
     },
+    "./provider/codex-voice-names": {
+      "types": "./provider/codex-voice-names.d.cts",
+      "default": "./provider/codex-voice-names.cjs"
+    },
     "./provider/expiring-credentials": {
       "types": "./provider/expiring-credentials.d.cts",
       "default": "./provider/expiring-credentials.cjs"
@@ -166,6 +170,9 @@
       "provider/ssh-access": ["./provider/ssh-access.d.cts"],
       "provider/codex-voice": [
         "provider/codex-voice.d.cts"
+      ],
+      "provider/codex-voice-names": [
+        "provider/codex-voice-names.d.cts"
       ],
       "provider/rpc": [
         "provider/rpc.d.cts"

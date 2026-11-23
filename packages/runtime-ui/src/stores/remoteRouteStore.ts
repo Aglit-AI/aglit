@@ -279,8 +279,8 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
 
   const url = new URL(window.location.href);
   const routeState = matchRemoteRoute(url.pathname, url.search);
-  const isCodePage = /^\/(projects|code)\/*$/.test(url.pathname);
-  const queryDeviceId = isCodePage ? null : trimString(url.searchParams.get('deviceId'));
+  const isProjectsPage = /^\/projects\/*$/.test(url.pathname);
+  const queryDeviceId = isProjectsPage ? null : trimString(url.searchParams.get('deviceId'));
   const queryView =
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
@@ -294,7 +294,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   // An employee route's query may select a peripheral, so it cannot bootstrap
   // the runtime. A new document resolves the employee through the account roster.
   const deviceId = routeState.employeeId ? employeeRouteDevice
-    : (isCodePage ? trimString(historyScope?.deviceId) : routeState.deviceId ?? queryDeviceId) ??
+    : (isProjectsPage ? trimString(historyScope?.deviceId) : routeState.deviceId ?? queryDeviceId) ??
       trimString(defaultPageScope?.deviceId) ?? getNativeRemoteDeviceId();
   // The private local chat keeps its selection in this exact history entry,
   // without putting native employee metadata in the public URL. Reloading the
@@ -318,7 +318,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     employeeId: routeState.employeeId ??
       trimString(url.searchParams.get('employeeId')) ?? trimString(url.searchParams.get('agent')) ??
-      (isCodePage ? trimString(historyScope?.employeeId) : null) ??
+      (isProjectsPage ? trimString(historyScope?.employeeId) : null) ??
       trimString(defaultPageScope?.employeeId),
     sessionInitEmployeeId: trimString(url.searchParams.get('sessionInitEmployeeId')),
   });
@@ -353,7 +353,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   } else if (nextState.view === 'file-editor') {
     url.pathname = REMOTE_ROUTE_PATTERNS.deviceFileEditor;
     if (deviceId) url.searchParams.set('deviceId', deviceId);
-  } else if (replace && /^\/(projects|code)\/*$/.test(sourceUrl.pathname) && nextState.view === 'new-chat') {
+  } else if (replace && /^\/projects\/*$/.test(sourceUrl.pathname) && nextState.view === 'new-chat') {
     url.pathname = '/projects';
     if (sourceUrl.searchParams.get('view') === 'pipelines') {
       url.searchParams.set('view', 'pipelines');

@@ -171,7 +171,7 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
         else if (code === 0) resolve({exitCode:code,signal});
         else {
           const frame = terminal?.finish(code, signal);
-          reject(Object.assign(Error(`Package command exited ${signal || code}`), outcome, frame ? { capacityReason: frame.capacityReason } : {}));
+          reject(Object.assign(Error(`Package command exited ${signal || code}`), outcome, frame ? { capacityReason: frame.capacityReason, capacityFrame: true } : {}));
         }
       });
     });

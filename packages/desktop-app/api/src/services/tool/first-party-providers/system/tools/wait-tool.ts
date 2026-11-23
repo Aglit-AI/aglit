@@ -90,7 +90,10 @@ export class WaitTool extends BaseTool {
           ? output.waitedSeconds
           : null;
     // Presentation text is intentionally separate from provider instructions and mailbox contents.
-    const statusLabel = failed
+    const durable = output.mode === 'durable' && !failed;
+    const statusLabel = durable
+      ? `Waiting on ${String(output.waitingOn ?? 'a condition')}`
+      : failed
       ? 'Wait interrupted'
       : receivedMessage
         ? 'New message received'
@@ -103,7 +106,9 @@ export class WaitTool extends BaseTool {
               : output.mode === 'mailbox'
                 ? 'No new messages'
                 : 'Wait finished';
-    const statusDetail = failed
+    const statusDetail = durable
+      ? 'The task wakes automatically when this is true or its deadline passes.'
+      : failed
       ? 'The wait could not complete.'
       : receivedMessage
         ? 'The wait ended early so the assistant can respond.'
@@ -130,17 +135,62 @@ export class WaitTool extends BaseTool {
     };
   }
 
+  /** Ends the turn: the task pauses on the condition and the runtime wakes it later. */
+  private async executeDurableWait(
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const sessionId = (context?.sessionId ?? '').trim();
+    const employeeId = (context?.employeeId ?? '').trim();
+    if (!sessionId || !employeeId)
+      return this.createErrorResult('A durable wait needs the current task session.', { windowId: 'system' });
+    if (args.tool_execution_id !== undefined || args.task_id !== undefined || args.seconds !== undefined)
+      return this.createErrorResult('Pass until on its own (with optional deadline_hours), not with seconds, tool_execution_id or task_id.',
+        { windowId: 'system' });
+    const durableWait = await import('../../../../task/durable-wait');
+    const parsed = durableWait.parseDurableWaitUntil(args.until);
+    if ('error' in parsed) return this.createErrorResult(parsed.error, { windowId: 'system' });
+    const { TaskExecutionService } = await import('../../../../task/task-execution-service');
+    const scheduler = container.resolve(TaskExecutionService);
+    const task = await scheduler.getActiveTaskForSession(sessionId);
+    if (!task)
+      return this.createErrorResult(
+        'Durable waits need a running task in this chat. Use seconds (up to 300) for a short wait.',
+        { windowId: 'system' });
+    const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
+    const prepared = durableWait.prepareDurableWait({
+      employeeId, sessionId, sessionPath, until: parsed.until, label: parsed.label,
+      deadlineHours: args.deadline_hours,
+    });
+    if ('refused' in prepared)
+      return this.createErrorResult(prepared.refused, { windowId: 'system', mode: 'durable', refused: true });
+    const { condition } = prepared;
+    await scheduler.pauseTaskUntil({
+      task, sessionId, callerSessionId: sessionId,
+      reason: `Waiting on ${condition.label}`,
+      condition: condition as unknown as Record<string, unknown>,
+    });
+    durableWait.recordDurableWaitStarted(sessionPath, condition);
+    const deadline = new Date(condition.deadline_at).toISOString();
+    return this.createSuccessResult({
+      action: 'wait', success: true, waited: 0, mode: 'durable', windowId: 'system',
+      waitingOn: condition.label, deadlineAt: deadline,
+      message: `Waiting on ${condition.label}. End your turn now. The task wakes automatically when it is true, or at ${deadline}.`,
+    });
+  }
+
   private async executeWait(
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args.until !== undefined) return this.executeDurableWait(args, context);
     const requestedSeconds = Number(args.seconds ?? args.timeout_seconds ?? args.timeoutSeconds);
     const hasExplicitSeconds = Number.isFinite(requestedSeconds);
     let seconds = requestedSeconds;
 
     if (hasExplicitSeconds && requestedSeconds > MAX_WAIT_SECONDS) {
       return this.createErrorResult(
-        `System wait can only pause for up to ${MAX_WAIT_SECONDS} seconds per call. Requested ${requestedSeconds} seconds. Run the wait tool again if you need more time.`,
+        `System wait can only pause for up to ${MAX_WAIT_SECONDS} seconds per call. For longer waits pass until (and deadline_hours) instead; the task wakes automatically.`,
         {
           windowId: 'system',
           requestedSeconds,

@@ -4,6 +4,7 @@
 // the Host YAML parser is not installed (filtered installs), --write skips instead of failing.
 const path=require('node:path'),fs=require('node:fs'),{createRequire}=require('node:module'),{spawnSync}=require('node:child_process');
 const write=process.argv.includes('--write');
+if(write&&(process.env.AGLIT_PIPELINE_SOURCE_COMMIT||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT)){console.log('[managed-viewer-policy] Pipeline source is committed; skipped regeneration');return;}
 const own=createRequire(path.join(__dirname,'../package.json'));
 let parser;
 try{parser=fs.realpathSync(path.dirname(own.resolve('yaml/package.json')));}

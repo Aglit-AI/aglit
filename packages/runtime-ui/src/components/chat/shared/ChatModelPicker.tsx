@@ -37,7 +37,7 @@ const effortLabel = (effort: string) => effort === 'xhigh' ? 'Extra high' : effo
 const effectiveEffort = (value?: ProviderModelSettings | null, defaults?: ProviderModelSettings | null) =>
   value?.reasoningEffort ?? defaults?.reasoningEffort;
 
-function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatModelPickerProps, open = true, eager = true) {
+function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatModelPickerProps, open = true) {
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const authReady = useRemoteScopeStore(state => state.authReady);
   const remoteEnabled = useRemoteScopeStore(state => state.enabled);
@@ -47,7 +47,7 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
   const scope = JSON.stringify([employeeId, deviceId, routeDeviceId, epoch, account]);
   const [catalog, setCatalog] = useState<{ scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean }>();
   const [attempt, setAttempt] = useState(0);
-  const canLoad = (open || eager) && (!connectionPending || (open && Boolean(connectForCatalog)));
+  const canLoad = !connectionPending || (open && Boolean(connectForCatalog));
   useEffect(() => {
     if (!canLoad) return;
     let active = true;
@@ -260,7 +260,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
   </div>;
 }
 
-export function ChatModelPicker({ compact = false, ...props }: ChatModelPickerProps & { compact?: boolean }) {
+export function ChatModelPicker(props: ChatModelPickerProps) {
   const [open, setOpen] = useState(false);
   const [setupTarget, setSetupTarget] = useState<string | null>(null);
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId);
@@ -270,7 +270,7 @@ export function ChatModelPicker({ compact = false, ...props }: ChatModelPickerPr
     ? props.employeeId === mobileNativeRuntimeEmployeeId() && (!props.deviceId || props.deviceId === mobileNativeRuntimeDeviceId())
     : !props.deviceId || props.deviceId === routeDeviceId || (!routeDeviceId
       && props.deviceId === `agent:${props.employeeId}` && customerHostConfiguredEmployeeId() === props.employeeId);
-  const catalog = useChatModelCatalog(props, open, !compact);
+  const catalog = useChatModelCatalog(props, open);
   const modelLabel = props.value?.chatModel || catalog.data?.settings?.model || props.defaults?.chatModel;
   const provider = props.value?.chatProvider ?? catalog.data?.settings?.provider ?? props.defaults?.chatProvider;
   const effort = provider === 'codex' ? effectiveEffort(props.value, props.defaults) : undefined;
@@ -280,10 +280,10 @@ export function ChatModelPicker({ compact = false, ...props }: ChatModelPickerPr
   return <div className="relative min-w-0">
     <button ref={trigger} type="button" aria-expanded={open} aria-label="Chat model and reasoning effort"
       title={modelLabel ? (effortText ? `${modelLabel} · ${effortText}` : modelLabel) : 'Choose model'}
-      className={`flex h-10 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-medium text-current hover:bg-neutral-500/10 focus-visible:outline focus-visible:outline-2 aria-expanded:bg-neutral-500/10 ${compact ? 'max-w-20 sm:max-w-36' : 'max-w-36'}`}
+      className={`flex h-10 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-medium text-current hover:bg-neutral-500/10 focus-visible:outline focus-visible:outline-2 aria-expanded:bg-neutral-500/10 max-w-36`}
       onClick={() => setOpen(!open)}>
       {modelLabel ? <span className="min-w-0 truncate">{modelLabel}</span> : null}
-      {modelLabel && effortText ? <span className={`shrink-0 opacity-65 ${compact ? 'hidden sm:inline' : ''}`}>{effortText}</span> : null}
+      {modelLabel && effortText ? <span className="shrink-0 opacity-65">{effortText}</span> : null}
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
     </button>
     <AnchoredMenu isOpen={open} onClose={close} anchorRef={trigger} side="top" align="start"

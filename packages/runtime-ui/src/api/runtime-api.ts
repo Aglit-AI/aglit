@@ -317,6 +317,7 @@ import {
 } from '../utils/symmetricCrypto';
 
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
+import { devFlipRetryableResponse, devFlipRetryDelay, isIdempotentRead, sleepForDevFlipRetry } from './dev-flip-retry';
 type EncryptedPayloadEnvelope = publicApiClient.EncryptedPayloadEnvelope;
 export type RuntimeEncryptedPayloadEnvelope = EncryptedPayloadEnvelope;
 
@@ -633,6 +634,8 @@ type RuntimeRequestRetryState = {
   remoteDecryptRecoveryAttempted?: boolean;
   remoteCredentialDriftRecoveryAttempted?: boolean;
   remoteTunnelRetryAttempt?: number;
+  /** Dev only: re-sends during a dev backend flip (see api/dev-flip-retry.ts). */
+  devFlipRetryAttempt?: number;
 };
 
 const DEFAULT_REMOTE_TUNNEL_RETRY_LIMIT = 2;
@@ -2460,6 +2463,14 @@ const makeRequest = async <T>(
     });
   } catch (fetchError) {
     throwIfRequestAborted(options?.signal);
+    // Dev only: a backend flip drops reads in flight. Re-run the request (re-signed).
+    const devFlipAttempt = retryState?.devFlipRetryAttempt ?? 0;
+    const devFlipDelay = isIdempotentRead(method) ? devFlipRetryDelay(devFlipAttempt) : null;
+    if (devFlipDelay !== null) {
+      await sleepForDevFlipRetry(devFlipDelay, options?.signal);
+      assertRequestScope();
+      return makeRequest<T>(context, method, path, body, options, { ...retryState, devFlipRetryAttempt: devFlipAttempt + 1 });
+    }
     if (isRemoteSessionContext && method === 'POST' && getRetryRoutePath(path) === '/chats/init') {
       throw Object.defineProperty(
         new Error('Could not confirm whether the chat was created. Check Recent Chats before sending again.'),
@@ -2472,6 +2483,16 @@ const makeRequest = async <T>(
   }
 
   assertRequestScope();
+  if (devFlipRetryableResponse(method, response)) {
+    const devFlipAttempt = retryState?.devFlipRetryAttempt ?? 0;
+    const devFlipDelay = devFlipRetryDelay(devFlipAttempt);
+    if (devFlipDelay !== null) {
+      await response.body?.cancel().catch(() => undefined);
+      await sleepForDevFlipRetry(devFlipDelay, options?.signal);
+      assertRequestScope();
+      return makeRequest<T>(context, method, path, body, options, { ...retryState, devFlipRetryAttempt: devFlipAttempt + 1 });
+    }
+  }
   const revokeRejectedChatRead = () => {
     if (chatRead && readAccount && [401, 403, 404, 410].includes(response.status)) {
       revokeWarmChatRead(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId);

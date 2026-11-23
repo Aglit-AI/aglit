@@ -15,6 +15,9 @@ export type TaskReassignment = {
   originalStatus: string; updatedAt: number; retryAt?: number; error?: string; snapshotSha256?: string;
   sourceName?: string; destinationName?: string; project?: ReassignmentProject;
   modelSettings?: ReassignmentModel;
+  /** After the cutover the receiver owns the lifecycle. The source record mirrors its
+   * terminal state; `sourceSettledAt` ends the bounded recovery checks. */
+  sourceSettledAt?: number; settleCheckAt?: number;
 };
 
 export function readReassignmentModel(model: unknown, effort: unknown): ReassignmentModel | undefined {

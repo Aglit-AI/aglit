@@ -153,5 +153,5 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       </form>}
     </div>;
   return embedded ? content : <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? 'Add project' : 'Choose a project'} maxWidth="lg"
-    description={creating ? 'Choose a folder for the project.' : onAddProject ? 'Choose a synced project or add one from a computer.' : 'Choose a recent or shared project. New chats start in your last selected project.'}>{content}</Dialog>;
+    description={creating ? 'Choose a folder for the project.' : onAddProject ? 'Choose a synced project or add one from a computer.' : 'Choose a recent or shared project for this chat. New chats start without a project until you pick one.'}>{content}</Dialog>;
 }

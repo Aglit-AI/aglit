@@ -1,12 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
 import { oversightKey, type OpenTodoChat, type ReviewChat, type OversightItem } from '../components/approvalOversightModel';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
 
@@ -15,17 +13,12 @@ export type NotificationDevice = { deviceId: string; employeeId?: string | null 
 /** Use the authorized action inventory for the badge and the Notifications dialog. */
 export function useNotificationActionCount(devices: readonly NotificationDevice[] | string) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
-  const routeDeviceId = useRemoteScopeStore(state => state.deviceId);
-  const native = isNativeRemoteSessionContext();
-  const selectedDeviceId = getNativeRemoteDeviceId() ?? routeDeviceId;
   const inventory: readonly NotificationDevice[] = typeof devices === 'string' ? [{ deviceId: devices }] : devices;
   const deviceOwners = new Map<string, string | null>();
   for (const { deviceId, employeeId } of inventory) {
-    if (deviceId && (!native || deviceId === selectedDeviceId)) {
-      deviceOwners.set(deviceId, employeeId || deviceOwners.get(deviceId) || null);
-    }
+    // Every accessible computer is read on its own e2e connection; one failing never hides the others.
+    if (deviceId) deviceOwners.set(deviceId, employeeId || deviceOwners.get(deviceId) || null);
   }
-  if (native && selectedDeviceId && !deviceOwners.has(selectedDeviceId)) deviceOwners.set(selectedDeviceId, null);
   const deviceIds = [...deviceOwners.keys()].sort();
   const deviceScopes = deviceIds.map(deviceId => ({ deviceId, employeeId: deviceOwners.get(deviceId) }));
   const enabled = Boolean(account && deviceIds.length);

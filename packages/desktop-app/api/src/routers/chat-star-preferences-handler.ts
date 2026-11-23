@@ -16,7 +16,7 @@ export function createChatStarPreferencesHandler(storage: FileStorageManager) {
     const deviceId = remote.authorizedSessionEventScope?.deviceId;
     const employeeId = remote.employeeId;
     res.setHeader('Cache-Control', 'private, no-store');
-    if (!viewerEmail || viewerEmail === 'api-key@aglit.ai' || !deviceId ||
+    if (!viewerEmail || (await import('../middleware/remote-api-access-security-middleware')).isWorkerApiKeyIdentityEmail(viewerEmail) || !deviceId ||
         deviceId !== getLocalSessionDeviceId() || deviceId !== req.query.deviceId ||
         !employeeId || employeeId !== req.query.employeeId || !chatIdentifier.test(employeeId)) {
       return res.status(403).json({ error: 'Authenticated chat device scope required' });

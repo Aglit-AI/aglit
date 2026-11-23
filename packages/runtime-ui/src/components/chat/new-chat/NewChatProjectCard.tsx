@@ -21,7 +21,6 @@ type Props = {
   disabled: boolean;
   onSelect: (path: string) => void;
   onOpenChange: (open: boolean) => void;
-  onAvailabilityChange?: (available: boolean) => void;
 };
 const chip = 'inline-flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-left text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
 
@@ -42,17 +41,16 @@ export function ProjectPickerButton({ path, label, disabled, open, onClick }: {
   </button>;
 }
 
-export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSelectorHostRef, employeeId: requestedEmployeeId, deviceId, teamId, value, projectLabel, projects = [], preferenceError, disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
+export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSelectorHostRef, employeeId: requestedEmployeeId, deviceId, teamId, value, projectLabel, projects = [], preferenceError, disabled, onSelect, onOpenChange }: Props) {
   const drag = useRef<{ pointerId: number; x: number; scrollLeft: number; moved: boolean } | null>(null);
   const employeeId = useProjectEmployeeIdentity(requestedEmployeeId);
   const [available, setAvailable] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
-  const report = useRef(onAvailabilityChange);
   useEffect(() => {
     let current = true;
     const publish = (supported: boolean) => {
       if (!current) return;
-      setAvailable(supported); report.current?.(supported);
+      setAvailable(supported);
     };
     publish(false);
     if (!employeeId) return () => { current = false; };

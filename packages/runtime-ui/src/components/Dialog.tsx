@@ -13,6 +13,7 @@ import {
 } from './ResponsiveOverlay';
 
 import { OverlayLayerContext } from './overlayLayer';
+import { matchRemoteRoute } from '../config/remote-route-paths';
 
 type DialogVariant = 'default' | 'chromeless' | 'floating-window';
 
@@ -325,6 +326,9 @@ export const Dialog = memo(function Dialog({
             role="dialog"
             aria-modal="true"
             onClick={e => e.stopPropagation()}
+            onClickCapture={event => {
+              if (navigatesAwayFromDialog(event, isCompact || mobilePage)) onClose();
+            }}
           >
             {mobileSheet ? <ResponsiveOverlayGrabber /> : null}
             {mobilePage ? (
@@ -396,6 +400,21 @@ export const Dialog = memo(function Dialog({
     document.body
   );
 });
+
+/**
+ * In-app navigation from a dialog reveals its destination, so the dialog closes:
+ * chat links on every layout, and any same-origin link on one-screen (compact) layouts.
+ */
+const navigatesAwayFromDialog = (event: React.MouseEvent, compact: boolean): boolean => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
+  if (!anchor || anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self')) return false;
+  let url: URL;
+  try { url = new URL(anchor.href, window.location.href); } catch { return false; }
+  if (url.origin !== window.location.origin || url.searchParams.has('settings')) return false;
+  if (url.pathname === window.location.pathname && url.search === window.location.search) return false;
+  return compact || matchRemoteRoute(url.pathname, url.search)?.page === 'chat';
+};
 
 // Convenience components for common dialog types
 interface ConfirmDialogProps {

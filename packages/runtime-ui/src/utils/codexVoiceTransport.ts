@@ -1,5 +1,5 @@
 import { RuntimeApiEndpoint, type OpenAiCodexRealtimeVoice } from '@aglit-ai/types';
-import { codexVoiceWireName } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { codexVoiceWireName } from '@aglit-ai/runtime-api/provider/codex-voice-names';
 import type { RuntimeAPI } from '../api/runtime-api';
 
 export type CodexVoiceScope = {

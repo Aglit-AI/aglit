@@ -6,6 +6,8 @@ import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.j
 import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 
 import { useTypedTranslation } from '../../i18n';
+import { useMemo } from 'react';
+import { useDevicePalette } from '../../styles/devicePalette';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
 import { APP_SURFACE_BACKGROUND, mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileEmailAuthDialog } from '../dialogs/MobileEmailAuthDialog';
@@ -17,7 +19,7 @@ const INTERFACE_MONO = Platform.select({
   default: 'monospace',
 });
 
-const newChatLoginStyles = {
+const createLoginStyles = (palette: ReturnType<typeof useDevicePalette>) => ({
   ...styles,
   heroCard: [
     styles.heroCard,
@@ -31,8 +33,8 @@ const newChatLoginStyles = {
       paddingHorizontal: 22,
       borderRadius: 2,
       borderWidth: 2,
-      borderColor: '#111111',
-      backgroundColor: APP_SURFACE_BACKGROUND,
+      borderColor: palette.text,
+      backgroundColor: palette.dark ? palette.surface : APP_SURFACE_BACKGROUND,
       shadowColor: '#000000',
       shadowOpacity: 0.24,
       shadowRadius: 0,
@@ -44,7 +46,7 @@ const newChatLoginStyles = {
     styles.heroCardGradient,
     {
       borderRadius: 0,
-      backgroundColor: APP_SURFACE_BACKGROUND,
+      backgroundColor: palette.dark ? palette.surface : APP_SURFACE_BACKGROUND,
       opacity: 1,
     },
   ],
@@ -56,7 +58,7 @@ const newChatLoginStyles = {
       bottom: undefined,
       height: 5,
       borderRadius: 0,
-      backgroundColor: '#111111',
+      backgroundColor: palette.text,
       opacity: 1,
     },
   ],
@@ -82,7 +84,7 @@ const newChatLoginStyles = {
   logoBadgeTextHero: [
     styles.logoBadgeTextHero,
     {
-      color: '#111827',
+      color: palette.text,
       fontFamily: INTERFACE_MONO,
       fontSize: 9,
       fontWeight: '800',
@@ -93,7 +95,7 @@ const newChatLoginStyles = {
     styles.heroTitle,
     {
       marginTop: 8,
-      color: '#090909',
+      color: palette.text,
       fontSize: 38,
       lineHeight: 39,
       fontWeight: '800',
@@ -104,7 +106,7 @@ const newChatLoginStyles = {
   heroTitleAccent: [
     styles.heroTitleAccent,
     {
-      color: '#090909',
+      color: palette.text,
     },
   ],
   heroSubtitle: [
@@ -114,21 +116,21 @@ const newChatLoginStyles = {
       borderLeftWidth: 0,
       borderLeftColor: '#111111',
       paddingLeft: 0,
-      color: '#525252',
+      color: palette.secondary,
       fontSize: 14,
       lineHeight: 21,
       textAlign: 'left',
       maxWidth: undefined,
     },
   ],
-  requirementNote: [styles.requirementNote, { color: '#525252', fontSize: 14, lineHeight: 21, textAlign: 'left', maxWidth: undefined, marginTop: 0 }],
+  requirementNote: [styles.requirementNote, { color: palette.secondary, fontSize: 14, lineHeight: 21, textAlign: 'left', maxWidth: undefined, marginTop: 0 }],
   emailButton: [
     styles.emailButton,
     {
       borderWidth: 1,
       borderRadius: 0,
-      borderColor: '#111111',
-      backgroundColor: '#111111',
+      borderColor: palette.action,
+      backgroundColor: palette.action,
       shadowOpacity: 0,
       elevation: 0,
     },
@@ -143,7 +145,7 @@ const newChatLoginStyles = {
   emailButtonLabel: [
     styles.emailButtonLabel,
     {
-      color: '#ffffff',
+      color: palette.onAction,
       fontWeight: '700',
       fontFamily: INTERFACE_MONO,
       fontSize: 11,
@@ -156,8 +158,8 @@ const newChatLoginStyles = {
     {
       borderWidth: 1,
       borderRadius: 0,
-      borderColor: '#111111',
-      backgroundColor: APP_SURFACE_BACKGROUND,
+      borderColor: palette.border,
+      backgroundColor: palette.dark ? palette.surface : APP_SURFACE_BACKGROUND,
       shadowOpacity: 0,
       elevation: 0,
     },
@@ -165,7 +167,7 @@ const newChatLoginStyles = {
   googleButtonLabel: [
     styles.googleButtonLabel,
     {
-      color: '#111111',
+      color: palette.text,
       fontWeight: '650',
       fontFamily: INTERFACE_MONO,
       fontSize: 11,
@@ -216,7 +218,7 @@ const newChatLoginStyles = {
   legalLink: [
     styles.legalLink,
     {
-      color: '#404040',
+      color: palette.secondary,
       fontFamily: INTERFACE_MONO,
       fontSize: 10,
       fontWeight: '600',
@@ -250,21 +252,21 @@ const newChatLoginStyles = {
     {
       borderWidth: 2,
       borderRadius: 2,
-      borderColor: '#111111',
-      backgroundColor: APP_SURFACE_BACKGROUND,
+      borderColor: palette.border,
+      backgroundColor: palette.dark ? palette.surface : APP_SURFACE_BACKGROUND,
     },
   ],
   anywhereAccessTitleBlue: [
     styles.anywhereAccessTitleBlue,
     {
-      color: '#111111',
+      color: palette.text,
       fontFamily: INTERFACE_MONO,
     },
   ],
   anywhereAccessSubtitleBlue: [
     styles.anywhereAccessSubtitleBlue,
     {
-      color: '#525252',
+      color: palette.secondary,
     },
   ],
   shieldIconContainer: [
@@ -279,7 +281,7 @@ const newChatLoginStyles = {
   twoFactorLabelBlue: [
     styles.twoFactorLabelBlue,
     {
-      color: '#525252',
+      color: palette.secondary,
       fontFamily: INTERFACE_MONO,
       fontSize: 10,
       letterSpacing: 0.8,
@@ -288,39 +290,39 @@ const newChatLoginStyles = {
   twoFactorDeviceInput: [
     styles.twoFactorDeviceInput,
     {
-      borderColor: '#d4d4d4',
+      borderColor: palette.border,
       borderRadius: 0,
-      backgroundColor: '#ffffff',
-      color: '#111111',
+      backgroundColor: palette.surface,
+      color: palette.text,
       fontFamily: INTERFACE_MONO,
     },
   ],
   twoFactorCodeInput: [
     styles.twoFactorCodeInput,
     {
-      borderColor: '#d4d4d4',
+      borderColor: palette.border,
       borderRadius: 0,
-      backgroundColor: '#ffffff',
-      color: '#111111',
+      backgroundColor: palette.surface,
+      color: palette.text,
       fontFamily: INTERFACE_MONO,
     },
   ],
   twoFactorHintBlue: [
     styles.twoFactorHintBlue,
     {
-      color: '#525252',
+      color: palette.secondary,
     },
   ],
   twoFactorInstructions: [
     styles.twoFactorInstructions,
     {
-      color: '#525252',
+      color: palette.secondary,
     },
   ],
   twoFactorFooterHint: [
     styles.twoFactorFooterHint,
     {
-      color: '#737373',
+      color: palette.secondary,
     },
   ],
   twoFactorGradientButton: [
@@ -345,9 +347,10 @@ const newChatLoginStyles = {
       textTransform: 'uppercase',
     },
   ],
-};
+});
 
 function NewChatLoginWordmark() {
+  const palette = useDevicePalette();
   return (
     <View
       style={[
@@ -369,7 +372,7 @@ function NewChatLoginWordmark() {
           styles.logoBadgeText,
           styles.logoBadgeTextHero,
           {
-            color: '#111111',
+            color: palette.text,
             fontFamily: INTERFACE_MONO,
             fontSize: 9,
             fontWeight: '800',
@@ -384,6 +387,8 @@ function NewChatLoginWordmark() {
 }
 
 export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
+  const palette = useDevicePalette();
+  const newChatLoginStyles = useMemo(() => createLoginStyles(palette), [palette]);
   const { t } = useTypedTranslation();
   const state = useMobileLoginPageStore(store => store.pageState);
   if (!state) {
@@ -392,7 +397,7 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
 
   return (
     <>
-      {readMobileAccountServer().origin?<View style={{padding:24,paddingTop:56}}><Text style={{fontSize:28,fontWeight:'700'}}>Company sign-in</Text><Text style={{marginTop:12,color:'#555'}}>Your account is hosted at {readMobileAccountServer().origin}</Text></View>:<MobileUnauthenticatedHero
+      {readMobileAccountServer().origin?<View style={{padding:24,paddingTop:56}}><Text style={{fontSize:28,fontWeight:'700',color:palette.text}}>Company sign-in</Text><Text style={{marginTop:12,color:palette.secondary}}>Your account is hosted at {readMobileAccountServer().origin}</Text></View>:<MobileUnauthenticatedHero
         styles={newChatLoginStyles}
         titleFirstAccent=""
         titleFirstRest={productIntro.marketingHeadline}

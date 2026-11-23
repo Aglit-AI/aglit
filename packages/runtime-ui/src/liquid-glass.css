@@ -1,0 +1,424 @@
+/*
+ * Liquid Glass preview (material only).
+ *
+ * Every rule here is scoped under html[data-aglit-glass='on'], which only the
+ * preview flag sets (?glass=1, see config/liquidGlassPreview.ts). It restyles
+ * fills, edges, shadows, blur and press feedback, and never changes layout:
+ * no size, padding, margin, gap, position, order or display changes, and no
+ * border-width changes (the gradient edge is painted into the existing 1px
+ * border with a border-box background layer).
+ *
+ * Performance budget: blur only on fixed chrome (header buttons, composer,
+ * the one open menu/sheet/dialog, the chat title bar and the viewer toolbar).
+ * Timeline asset cards, caption chips, suggestion chips and list rows never blur.
+ */
+
+html[data-aglit-glass='on'] {
+  --lg-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --lg-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Light chrome glass (header buttons, account pill). */
+  --lg-fill: linear-gradient(180deg, rgb(255 255 255 / 0.66), rgb(255 255 255 / 0.46));
+  --lg-fill-hover: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.72));
+  --lg-edge: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.98) 0%,
+    rgb(255 255 255 / 0.42) 38%,
+    rgb(15 23 42 / 0.1) 72%,
+    rgb(255 255 255 / 0.55) 100%
+  );
+  --lg-chrome-text: #171717;
+  --lg-blur: blur(20px) saturate(185%) brightness(1.05);
+  --lg-blur-strong: blur(32px) saturate(190%) brightness(1.04);
+  --lg-inner: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 -1px 1px rgb(255 255 255 / 0.28),
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.4);
+  --lg-depth: 0 1px 2px rgb(15 23 42 / 0.05), 0 10px 26px -12px rgb(15 23 42 / 0.32);
+  --lg-depth-hover: 0 1px 2px rgb(15 23 42 / 0.06), 0 14px 32px -12px rgb(15 23 42 / 0.38);
+
+  /* Opaque white controls inside white panels get a raised edge instead. */
+  --lg-edge-raised: linear-gradient(180deg, rgb(15 23 42 / 0.07), rgb(15 23 42 / 0.17));
+
+  /* Composer and floating panels. Fill stays dense enough for AA text. */
+  --lg-composer-fill: linear-gradient(180deg, rgb(255 255 255 / 0.8), rgb(248 250 255 / 0.68));
+  --lg-panel-fill: linear-gradient(180deg, rgb(255 255 255 / 0.93), rgb(250 250 252 / 0.88));
+
+  /* Smoked glass for surfaces that sit on or beside dark media. */
+  --lg-smoke-fill: linear-gradient(180deg, rgb(30 41 59 / 0.58), rgb(2 6 23 / 0.76));
+  --lg-smoke-edge: linear-gradient(180deg, rgb(255 255 255 / 0.32), rgb(255 255 255 / 0.06) 55%, rgb(255 255 255 / 0.14));
+}
+
+/* The Console chrome is a light design (html.dark is the theme store's default
+   even while the Console renders light), so the light material is used there.
+   Surfaces that sit on dark media use the smoked variant below. */
+
+/* ---------- Top header bar: icon buttons and profile pill ---------- */
+
+html[data-aglit-glass='on'] .aglit-remote-header-icon-button,
+html[data-aglit-glass='on'] .aglit-new-chat-account-button {
+  border-color: transparent;
+  background: var(--lg-fill) padding-box, var(--lg-edge) border-box;
+  color: var(--lg-chrome-text);
+  box-shadow: var(--lg-depth), var(--lg-inner);
+  -webkit-backdrop-filter: var(--lg-blur);
+  backdrop-filter: var(--lg-blur);
+  transition:
+    transform 460ms var(--lg-spring),
+    box-shadow 220ms var(--lg-ease),
+    background 220ms var(--lg-ease),
+    color 160ms ease;
+}
+
+html[data-aglit-glass='on'] .aglit-remote-header-icon-button:hover:not(:disabled),
+html[data-aglit-glass='on'] .aglit-remote-header-icon-button.is-active,
+html[data-aglit-glass='on'] .aglit-new-chat-account-button:hover {
+  border-color: transparent;
+  background: var(--lg-fill-hover) padding-box, var(--lg-edge) border-box;
+  box-shadow: var(--lg-depth-hover), var(--lg-inner);
+}
+
+html[data-aglit-glass='on'] .aglit-new-chat-account-avatar {
+  background: radial-gradient(120% 100% at 50% 0%, #3f3f46 0%, #0a0a0a 70%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 1px 2px rgb(0 0 0 / 0.2);
+}
+
+/* The dark "New Chat" pill becomes dark glass with a specular top edge. */
+html[data-aglit-glass='on'] .aglit-remote-new-chat-link {
+  background: linear-gradient(180deg, #2b2b2e 0%, #0a0a0a 62%, #000 100%);
+  box-shadow:
+    0 10px 24px -12px rgb(0 0 0 / 0.6),
+    inset 0 1px 0 rgb(255 255 255 / 0.24),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06);
+  transition:
+    transform 460ms var(--lg-spring),
+    box-shadow 220ms var(--lg-ease),
+    background 220ms var(--lg-ease);
+}
+
+html[data-aglit-glass='on'] .aglit-remote-new-chat-link:hover {
+  background: linear-gradient(180deg, #3a3a3e 0%, #18181b 62%, #0a0a0a 100%);
+}
+
+/* ---------- Notification and count badges ---------- */
+
+html[data-aglit-glass='on'] .aglit-count-badge {
+  background: linear-gradient(180deg, #3a3a3d 0%, #050505 70%);
+  box-shadow:
+    0 0 0 1.5px rgb(255 255 255 / 0.92),
+    0 2px 6px rgb(0 0 0 / 0.22),
+    inset 0 1px 0 rgb(255 255 255 / 0.32);
+}
+
+/* White on #b91c1c..#dc2626 stays at or above 4.5:1. */
+html[data-aglit-glass='on'] .aglit-count-badge.aglit-notification-count-badge {
+  background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%);
+  box-shadow:
+    0 0 0 1.5px rgb(255 255 255 / 0.92),
+    0 2px 8px rgb(220 38 38 / 0.38),
+    inset 0 1px 0 rgb(255 255 255 / 0.36);
+}
+
+/* ---------- Composer ---------- */
+
+@media (min-width: 641px) {
+  html[data-aglit-glass='on']:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface {
+    border-color: transparent;
+    background: var(--lg-composer-fill) padding-box, var(--lg-edge) border-box;
+    -webkit-backdrop-filter: var(--lg-blur-strong);
+    backdrop-filter: var(--lg-blur-strong);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      inset 0 -1px 1px rgb(255 255 255 / 0.36),
+      0 2px 6px rgb(15 23 42 / 0.05),
+      0 22px 52px -20px rgb(15 23 42 / 0.34);
+    transition: box-shadow 260ms var(--lg-ease);
+  }
+
+  html[data-aglit-glass='on']:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface:focus-within {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.98),
+      inset 0 -1px 1px rgb(255 255 255 / 0.4),
+      0 2px 6px rgb(15 23 42 / 0.06),
+      0 26px 60px -20px rgb(15 23 42 / 0.4);
+  }
+}
+
+/* Mobile and narrow layouts draw the composer as the inner white field. */
+html[data-aglit-glass='on'][data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface .aglit-new-chat-composer,
+html[data-aglit-glass='on'].aglit-mobile-webview-embed .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  background: var(--lg-composer-fill);
+  -webkit-backdrop-filter: var(--lg-blur-strong);
+  backdrop-filter: var(--lg-blur-strong);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    inset 0 0 0 1px rgb(255 255 255 / 0.55),
+    0 0 0 0.5px rgb(15 23 42 / 0.1),
+    0 14px 34px -16px rgb(15 23 42 / 0.32) !important;
+}
+
+@media (max-width: 640px) {
+  html[data-aglit-glass='on'] .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+    background: var(--lg-composer-fill);
+    -webkit-backdrop-filter: var(--lg-blur-strong);
+    backdrop-filter: var(--lg-blur-strong);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      inset 0 0 0 1px rgb(255 255 255 / 0.55),
+      0 0 0 0.5px rgb(15 23 42 / 0.1),
+      0 14px 34px -16px rgb(15 23 42 / 0.32) !important;
+  }
+}
+
+/* In-chat composer row (attach, tasks, stop, send). */
+html[data-aglit-glass='on'] .chat-input-mobile-actions button,
+html[data-aglit-glass='on'] .aglit-new-chat-composer-actions button,
+html[data-aglit-glass='on'] .aglit-new-chat-speak-action {
+  transition:
+    transform 460ms var(--lg-spring),
+    box-shadow 220ms var(--lg-ease),
+    background-color 220ms var(--lg-ease),
+    color 160ms ease,
+    opacity 160ms ease;
+}
+
+html[data-aglit-glass='on'] .chat-input-mobile-actions button.rounded-full:not([class*='from-red-600']):not(.aglit-accent-primary-button):not(:disabled),
+html[data-aglit-glass='on'] .aglit-new-chat-composer-actions button[title]:not([aria-haspopup]):not(:disabled) {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 1px 2px rgb(15 23 42 / 0.06);
+}
+
+/* Stop: keep the warm gradient, add a glassy cap and a softer coloured glow. */
+html[data-aglit-glass='on'] .chat-input-mobile-actions button[class*='from-red-600'] {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.48),
+    inset 0 -2px 4px rgb(127 29 29 / 0.25),
+    0 8px 20px -8px rgb(244 63 94 / 0.6);
+}
+
+/* Send buttons: a specular top edge on the black disc. */
+html[data-aglit-glass='on'] .aglit-new-chat-composer-actions button[aria-label='Send message']:not(:disabled),
+html[data-aglit-glass='on'] .chat-input-mobile-actions .aglit-accent-primary-button:not(:disabled) {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0) 55%);
+}
+
+/* ---------- Suggestion and answer buttons ---------- */
+
+html[data-aglit-glass='on'] .chat-follow-up-suggestion-chip {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.92), rgb(248 250 252 / 0.8));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 1px 2px rgb(15 23 42 / 0.05),
+    0 6px 16px -10px rgb(15 23 42 / 0.3);
+  transition:
+    transform 460ms var(--lg-spring),
+    box-shadow 220ms var(--lg-ease),
+    background 220ms var(--lg-ease);
+}
+
+html[data-aglit-glass='on'] .chat-follow-up-suggestion-chip:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fff, rgb(255 255 255 / 0.92));
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 1px 2px rgb(15 23 42 / 0.06),
+    0 10px 22px -12px rgb(15 23 42 / 0.36);
+}
+
+html[data-aglit-glass='on'] .aglit-remote-chat-light-theme .chat-dialog-action-theme,
+html[data-aglit-glass='on'] .aglit-new-chat-embedded-panel .chat-dialog-action-theme {
+  border-color: transparent !important;
+  background: linear-gradient(180deg, #fff, rgb(246 247 249)) padding-box, var(--lg-edge-raised) border-box !important;
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 1px 2px rgb(15 23 42 / 0.06),
+    0 8px 18px -12px rgb(15 23 42 / 0.32) !important;
+  transition:
+    transform 460ms var(--lg-spring),
+    box-shadow 220ms var(--lg-ease),
+    color 160ms ease;
+}
+
+html[data-aglit-glass='on'] .aglit-remote-chat-light-theme .chat-dialog-action-theme:hover:not(:disabled),
+html[data-aglit-glass='on'] .aglit-new-chat-embedded-panel .chat-dialog-action-theme:hover:not(:disabled) {
+  border-color: transparent !important;
+  background: linear-gradient(180deg, #fff, #fafafa) padding-box,
+    linear-gradient(180deg, rgb(15 23 42 / 0.12), rgb(15 23 42 / 0.26)) border-box !important;
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 1px 2px rgb(15 23 42 / 0.07),
+    0 12px 24px -12px rgb(15 23 42 / 0.38) !important;
+}
+
+/* ---------- Chat title card ---------- */
+
+html[data-aglit-glass='on'] .aglit-remote-chat-light-theme .chat-dialog-header-theme,
+html[data-aglit-glass='on'] .aglit-new-chat-embedded-panel .chat-dialog-header-theme {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.78)) !important;
+  -webkit-backdrop-filter: var(--lg-blur);
+  backdrop-filter: var(--lg-blur);
+  box-shadow: inset 0 1px 0 #fff, 0 8px 20px -18px rgb(15 23 42 / 0.4) !important;
+}
+
+/* ---------- Timeline asset cards (terminal and browser previews) ---------- */
+
+/* No blur here: these sit in the scrolling timeline. */
+html[data-aglit-glass='on'] .stream-preview-frame {
+  border-color: transparent;
+  background:
+    linear-gradient(rgb(2 6 23 / 0.98), rgb(2 6 23 / 0.98)) padding-box,
+    linear-gradient(180deg, rgb(255 255 255 / 0.7), rgb(148 163 184 / 0.22) 45%, rgb(100 116 139 / 0.4)) border-box;
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.08),
+    0 16px 32px -20px rgb(15 23 42 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.12);
+  transition:
+    transform 460ms var(--lg-spring),
+    box-shadow 240ms var(--lg-ease);
+}
+
+html[data-aglit-glass='on'] .stream-preview-card:hover .stream-preview-frame {
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.1),
+    0 22px 40px -20px rgb(15 23 42 / 0.6),
+    inset 0 1px 0 rgb(255 255 255 / 0.14);
+}
+
+html[data-aglit-glass='on'] .stream-preview-label {
+  border-color: transparent;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.96), rgb(241 245 249 / 0.9)) padding-box,
+    linear-gradient(180deg, #fff, rgb(148 163 184 / 0.5)) border-box;
+  color: rgb(30 41 59 / 0.96);
+  box-shadow: 0 3px 10px -3px rgb(2 6 23 / 0.45), inset 0 1px 0 #fff;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* ---------- Desktop viewer bottom toolbar ---------- */
+
+html[data-aglit-glass='on'] .stream-window-footer-theme {
+  border-top-color: rgb(255 255 255 / 0.12);
+  background: var(--lg-smoke-fill);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
+}
+
+html[data-aglit-glass='on'] .stream-window-control-button {
+  border-color: transparent;
+  background:
+    linear-gradient(180deg, rgb(51 65 85 / 0.7), rgb(15 23 42 / 0.82)) padding-box,
+    var(--lg-smoke-edge) border-box;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 6px 14px -8px rgb(0 0 0 / 0.6);
+  transition:
+    transform 460ms var(--lg-spring),
+    box-shadow 220ms var(--lg-ease),
+    background 220ms var(--lg-ease),
+    color 160ms ease;
+}
+
+/* ---------- Menus, popovers, sheets and dialogs ---------- */
+
+/* Full-page mobile dialogs (!rounded-none) stay solid: they cover the whole screen. */
+html[data-aglit-glass='on'] [data-responsive-overlay='true'][class*='backdrop-blur-2xl']:not([class*='!rounded-none']),
+html[data-aglit-glass='on'] [data-aglit-glass-surface='dialog'] {
+  border-color: transparent;
+  background: var(--lg-panel-fill) padding-box, var(--lg-edge) border-box;
+  -webkit-backdrop-filter: var(--lg-blur-strong);
+  backdrop-filter: var(--lg-blur-strong);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 2px 8px rgb(15 23 42 / 0.06),
+    0 32px 80px -30px rgb(15 23 42 / 0.45);
+}
+
+html[data-aglit-glass='on'] [data-responsive-overlay-layout='mobile-sheet']:not([class*='!rounded-none']) {
+  border-bottom-color: transparent;
+}
+
+/* Let the panel material show through its own header strip and grabber. */
+html[data-aglit-glass='on'] [data-responsive-overlay='true']:not([class*='!rounded-none']) [data-responsive-overlay-header='true'],
+html[data-aglit-glass='on'] [data-responsive-overlay='true']:not([class*='!rounded-none']) [data-responsive-overlay-grabber='true'] {
+  background: transparent;
+}
+
+/* Secondary text on the slightly translucent panel keeps AA contrast. */
+html[data-aglit-glass='on'] [data-responsive-overlay='true'] .text-neutral-500,
+html[data-aglit-glass='on'] [data-aglit-glass-surface='dialog'] .text-neutral-500 {
+  color: #5c5c5c;
+}
+
+html[data-aglit-glass='on'] [data-responsive-overlay-menu-item='true'] {
+  transition:
+    transform 420ms var(--lg-spring),
+    background-color 160ms ease;
+}
+
+/* ---------- Press feedback ---------- */
+
+html[data-aglit-glass='on'] .aglit-remote-header-icon-button:active:not(:disabled),
+html[data-aglit-glass='on'] .aglit-new-chat-account-button:active,
+html[data-aglit-glass='on'] .aglit-remote-new-chat-link:active,
+html[data-aglit-glass='on'] .chat-input-mobile-actions button:active:not(:disabled),
+html[data-aglit-glass='on'] .aglit-new-chat-composer-actions button:active:not(:disabled),
+html[data-aglit-glass='on'] .chat-follow-up-suggestion-chip:active:not(:disabled),
+html[data-aglit-glass='on'] .chat-dialog-action-theme:active:not(:disabled),
+html[data-aglit-glass='on'] .stream-window-control-button:active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: 110ms;
+}
+
+html[data-aglit-glass='on'] [data-responsive-overlay-menu-item='true']:active {
+  transform: scale(0.985);
+  transition-duration: 110ms;
+}
+
+/* ---------- Accessibility and capability fallbacks ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-aglit-glass='on'] {
+    --lg-spring: ease;
+  }
+
+  html[data-aglit-glass='on'] .aglit-remote-header-icon-button:active,
+  html[data-aglit-glass='on'] .aglit-new-chat-account-button:active,
+  html[data-aglit-glass='on'] .aglit-remote-new-chat-link:active,
+  html[data-aglit-glass='on'] .chat-input-mobile-actions button:active,
+  html[data-aglit-glass='on'] .aglit-new-chat-composer-actions button:active,
+  html[data-aglit-glass='on'] .chat-follow-up-suggestion-chip:active,
+  html[data-aglit-glass='on'] .chat-dialog-action-theme:active,
+  html[data-aglit-glass='on'] .stream-window-control-button:active,
+  html[data-aglit-glass='on'] [data-responsive-overlay-menu-item='true']:active {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-aglit-glass='on'] {
+    --lg-blur: none;
+    --lg-blur-strong: none;
+    --lg-fill: linear-gradient(#fff, #fafafa);
+    --lg-fill-hover: linear-gradient(#fff, #fff);
+    --lg-composer-fill: linear-gradient(#fff, #fafafa);
+    --lg-panel-fill: linear-gradient(#fff, #fff);
+    --lg-smoke-fill: linear-gradient(#1e293b, #020617);
+  }
+
+  html[data-aglit-glass='on'] .stream-window-footer-theme,
+  html[data-aglit-glass='on'] .chat-dialog-header-theme {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  html[data-aglit-glass='on'] .aglit-remote-chat-light-theme .chat-dialog-header-theme,
+  html[data-aglit-glass='on'] .aglit-new-chat-embedded-panel .chat-dialog-header-theme {
+    background: #fff !important;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-aglit-glass='on'] {
+    --lg-fill: linear-gradient(#fff, #fafafa);
+    --lg-fill-hover: linear-gradient(#fff, #fff);
+    --lg-composer-fill: linear-gradient(#fff, #fafafa);
+    --lg-panel-fill: linear-gradient(#fff, #fff);
+    --lg-smoke-fill: linear-gradient(#1e293b, #020617);
+  }
+}

@@ -266,6 +266,9 @@ const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS = 2 * 60_000;
 const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
+// A durable row parked without a wait, reply or user pause has no owner that will resume it.
+// After this long without a live provider its `running` projection is reported as interrupted.
+const STALE_PARKED_RUN_RECONCILE_MS = 10 * 60_000;
 const TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS = 2 * 60_000;
 // Remove recovery turns written by older builds. Current recovery starts the provider directly
 // and never places a synthetic "continue" message in the pending-user queue.
@@ -4370,7 +4373,8 @@ export class TaskExecutionService {
     ) {
       throw new Error(
         "resource_available must match this run's declared exclusive resource. " +
-          'For credentials, broken tools, or external readiness, update the task to paused and resume explicitly after recovery.'
+          'For external readiness (Dev or a URL healthy, a release landing), use p1_system action="wait" with until. ' +
+          'Resolve credentials and broken tools yourself first.'
       );
     }
     const resourceKey = input.resourceKey ?? run.resourceKey ?? undefined;
@@ -4608,6 +4612,12 @@ export class TaskExecutionService {
         return { cancelRequested: false, providerTerminated: false, runReconciled: false };
       }
       await this.durableRuntime.pauseTask(task.id);
+    }
+    if (isTaskTerminalForAutomaticScheduling(task)) {
+      // Durable maintenance retires waiting/running rows of terminal tasks, but its recovery
+      // list skips paused rows. A parked pause_until wait would otherwise outlive the task and
+      // be reopened by resumeSatisfiedWaits once its prerequisite completes.
+      await this.retirePausedRunsForTerminalTask(task);
     }
     const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
       | TaskRunDetail
@@ -5578,6 +5588,10 @@ export class TaskExecutionService {
         // Pausing is durable before native shutdown. Do not satisfy its wait while
         // the old provider is still recording its final tool response or exiting.
         if (run.sessionId && residentSessions.has(run.sessionId)) continue;
+        // A satisfied prerequisite must never reopen a task that is itself completed or
+        // cancelled (resumeTaskRun reopens terminal projections and reactivates the task).
+        // Only an explicit continuation (p1_task resume, a user message) may do that.
+        if (await this.retireTerminalTaskWait(run)) continue;
         const condition = run.waitCondition!;
         const type = condition.type;
         let satisfied = false;
@@ -5607,6 +5621,14 @@ export class TaskExecutionService {
               | undefined
           )?.workflowContext;
           satisfied = workflowContext?.nodes?.[condition.action_id]?.status === 'succeeded';
+        } else if (type === 'wait_until') {
+          // Durable p1_system wait: met, or its deadline passed (which escalates once).
+          const durableWait = await import('./durable-wait');
+          if (durableWait.isDurableWaitCondition(condition)) {
+            const result = await durableWait.evaluateDurableWait(condition, run.id);
+            satisfied = result.met;
+            if (satisfied) await durableWait.recordDurableWaitWake(condition, result);
+          }
         }
         if (!satisfied) continue;
         const task = await this.taskService.getTaskForExecution(run.taskId);
@@ -7281,6 +7303,156 @@ export class TaskExecutionService {
     return false;
   }
 
+  /**
+   * Retire a parked wait whose task can no longer continue automatically: the task is completed or
+   * cancelled, or the run's own projection already reached a succeeded/cancelled outcome.
+   */
+  private async retireTerminalTaskWait(run: DurableTaskRun): Promise<boolean> {
+    const task = await this.taskService.getTaskForLifecycle(run.taskId).catch(() => null);
+    if (!task) return false;
+    const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
+    if (isTaskTerminalForAutomaticScheduling(task)) {
+      await this.reconcileTerminalTaskDurableRun(run, task, persistedRun);
+      appendTaskSchedulerDebugLog('durable_runtime.terminal_task_wait_retired', {
+        taskId: run.taskId,
+        ticketId: task.ticketId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        taskStatus: task.status,
+        condition: run.waitCondition,
+      });
+      return true;
+    }
+    if (persistedRun?.status === 'succeeded' || persistedRun?.status === 'cancelled') {
+      // pause_until only parks a live run, so a terminal projection was written by a later stop,
+      // cancel or completion. That outcome supersedes the wait.
+      await this.durableRuntime.finish({
+        runId: run.id,
+        state: persistedRun.status,
+        eventType: `run.${persistedRun.status}`,
+        eventKey: `${run.id}:wait-retired:${persistedRun.status}`,
+        payload: {
+          taskId: run.taskId,
+          sessionId: run.sessionId,
+          reason: 'terminal_run_projection',
+          condition: run.waitCondition,
+        },
+      });
+      appendTaskSchedulerDebugLog('durable_runtime.terminal_run_wait_retired', {
+        taskId: run.taskId,
+        ticketId: task.ticketId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        persistedRunStatus: persistedRun.status,
+      });
+      return true;
+    }
+    return false;
+  }
+
+  private async retirePausedRunsForTerminalTask(task: Task): Promise<void> {
+    const pausedRuns = (await this.durableRuntime.list(500)).filter(
+      run => run.taskId === task.id && run.state === 'paused'
+    );
+    for (const run of pausedRuns) {
+      const persistedRun = await this.taskService.getTaskRun(task.id, run.id).catch(() => null);
+      await this.reconcileTerminalTaskDurableRun(run, task, persistedRun);
+      appendTaskSchedulerDebugLog('durable_runtime.terminal_task_paused_run_retired', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        taskStatus: task.status,
+        hadWaitCondition: Boolean(run.waitCondition),
+      });
+    }
+  }
+
+  /**
+   * A `running` projection over a stopped durable row means the runtime lost the session. Project
+   * the durable outcome, or report a parked row nobody will resume as interrupted. The durable row
+   * is left as it is, so a user message or p1_task resume still continues the same run/session.
+   */
+  private async reconcileStoppedRunningProjection(
+    task: Task,
+    run: TaskRunDetail,
+    durableRun: DurableTaskRun,
+    now: Date
+  ): Promise<string | null> {
+    if (durableRun.id !== run.id || run.status !== 'running') return null;
+    const name = task.name || task.id;
+    const continueHint =
+      'Send a message or resume the task to continue in the same session.';
+    if (durableRun.state === 'paused') {
+      // pause_until waits and explicit user pauses own their resumption; leave them running.
+      if (durableRun.waitCondition || durableRun.waitReason || task.status !== 'active') {
+        return null;
+      }
+      if (now.getTime() - durableRun.updatedAt < STALE_PARKED_RUN_RECONCILE_MS) return null;
+      const current = await this.durableRuntime.get(run.id).catch(() => null);
+      if (!current || current.state !== 'paused' || current.updatedAt !== durableRun.updatedAt) {
+        return null;
+      }
+      const parkedAt = new Date(durableRun.updatedAt).toISOString();
+      const reason =
+        `Interrupted: task "${name}" lost its provider session. Its run was parked at ${parkedAt} ` +
+        `with no live provider, reply or wait, so nothing would resume it. ${continueHint}`;
+      await this.taskService.recordTaskRun(task.id, {
+        ...run,
+        status: 'failed',
+        finishedAt: now.toISOString(),
+        summary: reason,
+        errorDetails: reason,
+      });
+      appendTaskSchedulerDebugLog('task.run.lost_session_interrupted', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        runId: run.id,
+        sessionId: durableRun.sessionId,
+        parkedAt,
+      });
+      return 'interrupted';
+    }
+    if (
+      durableRun.state !== 'succeeded' &&
+      durableRun.state !== 'failed' &&
+      durableRun.state !== 'cancelled'
+    ) {
+      return null;
+    }
+    const state = durableRun.state;
+    const finishedAt = new Date(durableRun.finishedAt ?? now.getTime()).toISOString();
+    let failureMessage = '';
+    if (state === 'failed') {
+      const failure = await this.durableRuntime
+        .getEvent(`${run.id}:provider-failed`)
+        .catch(() => null);
+      const message = failure?.payload?.message;
+      failureMessage = typeof message === 'string' ? message.trim().slice(0, 400) : '';
+    }
+    const summary =
+      state === 'succeeded'
+        ? `Task "${name}" finished its run; the stale running record was reconciled.`
+        : `Interrupted: task "${name}" ${state === 'failed' ? 'failed' : 'was cancelled'} at ` +
+          `${finishedAt}${failureMessage ? ` (${failureMessage})` : ''}, but its run stayed ` +
+          `marked running after the provider session ended. ${continueHint}`;
+    await this.taskService.recordTaskRun(task.id, {
+      ...run,
+      status: state,
+      finishedAt,
+      summary,
+      errorDetails: state === 'succeeded' ? undefined : summary,
+    });
+    appendTaskSchedulerDebugLog('task.run.stale_running_reconciled', {
+      taskId: task.id,
+      ticketId: task.ticketId,
+      runId: run.id,
+      sessionId: durableRun.sessionId,
+      durableState: state,
+    });
+    return state;
+  }
+
   private async recordOrphanedRunningTaskRun(
     task: Task,
     run: TaskRunDetail,
@@ -7301,7 +7473,9 @@ export class TaskExecutionService {
       // Durable terminal/paused state is an explicit stop boundary. A stale `running` task-run
       // projection must never reopen it merely because its provider process is absent. Doing so
       // resurrected cancelled Codex sessions every scheduler tick and let their browser work keep
-      // consuming the managed device after the task had been stopped.
+      // consuming the managed device after the task had been stopped. The projection itself is
+      // still wrong, though: reconcile it so attention, the hint and waits see the real state.
+      const reconciledAs = await this.reconcileStoppedRunningProjection(task, run, durableRun, now);
       appendTaskSchedulerDebugLog('task.provider_recovery_suppressed', {
         taskId: task.id,
         ticketId: task.ticketId,
@@ -7310,6 +7484,7 @@ export class TaskExecutionService {
         sessionId,
         durableState: durableRun.state,
         reason: 'durable_stop_boundary',
+        reconciledAs,
       });
       return null;
     }

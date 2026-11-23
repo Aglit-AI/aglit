@@ -84,7 +84,8 @@ async function listenLazyVite({
       if (socket.destroyed || socket.writableEnded) return;
       const body = 'Aglit Dev is starting. Try again shortly.\n';
       socket.resume();
-      socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 3\r\n' +
+      // Flip contract: this 503 never reached Vite, so dev clients may retry it.
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 3\r\nX-Aglit-Dev-Unavailable: starting\r\n' +
         'Cache-Control: no-store\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n' +
         'Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
       socket.destroySoon();

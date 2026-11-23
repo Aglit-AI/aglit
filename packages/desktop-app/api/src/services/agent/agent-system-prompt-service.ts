@@ -35,7 +35,7 @@ export interface OpenAppInfo {
 
 // Native final answers leave task completion explicit.
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Before a native final answer, check saved todos. Continue unfinished work; keep blocked work open. If a concrete user answer or user-only action is required, call native request_user_input and await it before finalizing; a final message saying blocked does not create Needs input. Continue independent work and handle resource waits through supported waiting/recovery. Never cancel work merely to reply. Complete tasks explicitly only after verifying the outcome. Attach useful evidence.';
+  'Before a native final answer, check saved todos. Continue unfinished work; keep blocked work open. If a concrete user answer or user-only action is required, call native request_user_input and await it before finalizing; a final message saying blocked does not create Needs input. Continue independent work. Unblock yourself first; for blockers that clear on their own, call p1_system action="wait" with until instead of re-checking. Never cancel work merely to reply. Complete tasks explicitly only after verifying the outcome. Attach useful evidence.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT = FINALIZE_MESSAGE_DESCRIPTION;
 
 // Shared memory guideline description

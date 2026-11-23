@@ -807,12 +807,22 @@ export class TaskTool extends BaseTool {
         assertIncomingTaskActivated(container.resolve(FileStorageManager).userDataPath, requestedTask.id, requestedTask.chatSessionId);
       }
       if (requestedTask?.reassignment && !['get', 'list_runs', 'get_run'].includes(action)) {
-        const transfer = requestedTask.reassignment;
-        if (!['committed', 'completed'].includes(transfer.status))
-          return this.createErrorResult('Task reassignment is pending; the original execution is fenced.');
-        if (!validateGeneratedToolInput('p1_task', args).ok)
-          return this.createErrorResult('Invalid forwarded task input.');
-        return executeEmployeeTaskOperation({ ...args, employee_id: transfer.destination.employeeId }, context);
+        const storage = container.resolve(FileStorageManager);
+        const transfer = await import('../../../../devices/task-reassignment');
+        if (['committed', 'completed'].includes(requestedTask.reassignment.status)) {
+          if (!validateGeneratedToolInput('p1_task', args).ok)
+            return this.createErrorResult('Invalid forwarded task input.');
+          return transfer.forwardReassignedTaskOperation(storage, requestedTask.id, args, context);
+        }
+        // Before the cutover this computer still owns the task. The same authority
+        // that may cancel, resume or resolve it may abandon the unfinished transfer.
+        const resolves = action === 'update' && (args.status === 'completed' ||
+          (args.resolution !== undefined && args.resolution !== null));
+        if (action !== 'cancel' && action !== 'resume' && !resolves)
+          return this.createErrorResult('Task reassignment is pending; the original execution is fenced. ' +
+            'Resume, cancel or resolve this task to abandon the unfinished transfer.');
+        const { advisory } = await transfer.abandonTaskReassignment(storage, requestedTask.id);
+        if (advisory) console.warn('[TaskReassignment] Abandoned transfer for ' + requestedTask.id + ': ' + advisory);
       }
 
       // Only the authenticated request context may provide delegation authority.

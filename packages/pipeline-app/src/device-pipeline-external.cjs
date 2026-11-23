@@ -161,7 +161,7 @@ function createExternalNodeService(deps,options){
       if(Number.isInteger(receipt.exitCode))row.exitCode=receipt.exitCode;
       if(receipt.error)row.reason=receipt.error;
       if(row.status==='failed'||row.status==='interrupted'){if(await observeRetainedRepair(row)){saveRow(row);return;}}
-      if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting'&&!(receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result))row.notBefore=Date.now()+30000;else index.active=index.active.filter(id=>id!==row.id);save();}
+      if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting'&&!(receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result)){row.capacityWaits=(row.capacityWaits||0)+1;row.notBefore=Date.now()+Math.min(600000,30000*2**Math.min(5,row.capacityWaits-1));}else index.active=index.active.filter(id=>id!==row.id);save();}
       saveRow(row);
     }else if(receipt.status==='running'){
       if(row.status==='interrupted'&&row.reason==='Native command receipt is unavailable; original command closure remains unconfirmed'){

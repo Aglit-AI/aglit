@@ -10,7 +10,7 @@ const {listenLazyVite} = require('./lazy-vite-listener.cjs');
 // else, including @aglit-ai/types, is served from source so edits hot-update.
 function desktopContractPrebundle(root, reload) {
   const optimizedWorkspaceSources = {
-    '@aglit-ai/runtime-api/provider/codex-voice': ['runtime-api/provider/codex-voice.cjs', 'runtime-api/provider/prompt.cjs'],
+    '@aglit-ai/runtime-api/provider/codex-voice-names': ['runtime-api/provider/codex-voice-names.cjs'],
     '@aglit-ai/runtime-api/provider/conversation-history': ['runtime-api/provider/conversation-history.cjs'],
     '@aglit-ai/runtime-api/provider/employee-profiles': ['runtime-api/provider/employee-profiles.cjs'],
     '@aglit-ai/runtime-api/provider/teams': ['runtime-api/provider/teams.cjs'],
@@ -225,7 +225,7 @@ async function start({ports = {app: 58888, website: 58889, desktop: 58884}, requ
         ]},
         optimizeDeps: {exclude: ['@aglit-ai/crypto'], include: ['@serenity-kit/opaque', '@noble/hashes/hmac', '@noble/hashes/sha256', '@noble/ciphers/aes', '@noble/curves/p256',
           // Linked CommonJS leaves need interop; keep React workspace source on HMR.
-          ...(surface === 'desktop' ? ['@aglit-ai/runtime-api/provider/codex-voice'] : []),
+          ...(surface === 'desktop' ? ['@aglit-ai/runtime-api/provider/codex-voice-names'] : []),
         ]},
         define: {
           __AGLIT_HOSTED_LOCAL_APP__: 'true',
@@ -266,7 +266,11 @@ async function backend() {
     process.send({type: 'recycle'});
   }});
   const [app, website, desktop] = servers.map(server => server.port);
-  process.on('message', message => {if (message?.type === 'shutdown') process.kill(process.pid, 'SIGTERM');});
+  // Let dev plugins broadcast their drain frame (aglit:dev-backend-draining) to
+  // HMR clients before Vite closes its sockets; the supervisor already flipped.
+  process.on('message', message => {
+    if (message?.type === 'shutdown') setTimeout(() => process.kill(process.pid, 'SIGTERM'), 300);
+  });
   process.once('disconnect', () => process.kill(process.pid, 'SIGTERM'));
   process.send({type: 'ready', ports: {app, website, desktop}});
 }

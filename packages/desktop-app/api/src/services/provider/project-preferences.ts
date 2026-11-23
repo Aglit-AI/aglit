@@ -1,8 +1,9 @@
 import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
-import {resolveProjectChoices, projectPreferencePrincipal, type Choice} from './project-preference-resolution';
+import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { AglitProjectDrive, projectFolderName } from '../devices/aglit-project-drive.cjs';
 import { container } from 'tsyringe';
@@ -13,7 +14,6 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { SystemSettingsService } from '../system-settings-service';
 import { folderSync } from '../devices/folder-sync-service';
 import { currentModelOwner } from './user-model-connections';
-import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
@@ -23,9 +23,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const isReviewAction = reviewAction || publicationAction || feedbackAction;
   const byProjectId = (reviewAction || feedbackAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
-  if (!isReviewAction && !['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
+  if (!isReviewAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
     Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
-    !isReviewAction && !['select_project','initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
+    !isReviewAction && !['initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
     args.commit_sha !== undefined && (!isReviewAction || !sha(args.commit_sha) && !(reviewAction && !byProjectId && args.commit_sha === 'local')) ||
@@ -40,13 +40,15 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const assertOwner = async () => {const now = await currentModelOwner(storage); if (now.ownerId !== owner.ownerId || now.sessionId !== owner.sessionId) throw Error('Project account changed');};
   if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) throw Error('Employee unavailable');
   const deviceId = getLocalSessionDeviceId();
+  // Personal projects are untagged or tagged with the owner's personal team (the Worker's personalTeamId).
+  const personalTeam = `personal:${createHash('sha256').update(owner.ownerId).digest('hex')}`;
   if (action === 'get_team_projects' && args.project_id !== undefined) {
     if (principal.ownerId !== owner.ownerId || typeof args.project_id !== 'string' ||
         !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) throw Error('Registered owner project required');
     const sync = folderSync(storage);
     const {record} = await sync.account.admission(args.project_id);
     if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
-        (record.folder.team_id && record.folder.team_id !== teamId)) throw Error('Project is outside the selected employee or team');
+        (record.folder.team_id && record.folder.team_id !== teamId && record.folder.team_id !== personalTeam)) throw Error('Project is outside the selected employee or team');
     const selected = await sync.mounts.open(record);
     await assertOwner();
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
@@ -58,8 +60,12 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const scope = await sync.scope(employeeId,deviceId);
     const settings = await sync.list(scope,teamId || undefined);
     const personal = teamId ? await sync.list(scope) : settings;
-    folders = [...personal.folders,...settings.folders.filter((folder:RuntimeApi.FolderSyncFolderView)=>!personal.folders.some((value:RuntimeApi.FolderSyncFolderView)=>value.id===folder.id))];
-    syncUnavailable = !!settings.account_error || !!personal.account_error;
+    const personalTeamFolders = teamId === personalTeam ? settings : await sync.list(scope,personalTeam);
+    const listed = [...personal.folders,...personalTeamFolders.folders,...settings.folders];
+    // Projects hosted on this computer lead, so review defaults and pickers start with local checkouts.
+    folders = listed.filter((folder,index)=>listed.findIndex(value=>value.id===folder.id)===index)
+      .sort((a,b)=>Number(b.role==='share')-Number(a.role==='share'));
+    syncUnavailable = !!settings.account_error || !!personal.account_error || !!personalTeamFolders.account_error;
   }
   const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({
     id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
@@ -88,7 +94,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
       : candidate.local_path === args.path));
     const folder = matches.find(candidate => candidate.team_id === (teamId || undefined)) ??
-      (teamId ? matches.find(candidate => !candidate.team_id) : undefined);
+      (teamId ? matches.find(candidate => !candidate.team_id) : undefined) ??
+      (teamId !== personalTeam ? matches.find(candidate => candidate.team_id === personalTeam) : undefined);
     if (!folder?.account_group_id) throw Error('Choose a registered project in this team.');
     await assertOwner();
     if (byProjectId) {
@@ -162,86 +169,49 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       selected:remaining.find(folder=>folder.enabled)?.local_path??null,projects:remaining.filter(folder=>folder.enabled).map(folder=>folder.local_path),
       team_projects:remaining.filter(folder=>folder.account_group_id).map(folder=>({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled})),sync_unavailable:!!listed.account_error};
   }
-  const client = createDesktopPublicApiClient();
-  const url = new URL(client.resolveUrl('/users/me/project-preferences', {}));
-  url.searchParams.set('teamId', teamId);
-  let choice: Choice | undefined;
-  if (['select_project','initialize_project','rename_project','remove_project'].includes(action)) {
-    await container.resolve(SystemSettingsService).admitLocalExecution();
-    if (action === 'initialize_project' && args.path === undefined) {
-      if (principal.ownerId !== owner.ownerId || typeof args.name !== 'string' || !args.name.trim()) throw Error('A project name or absolute directory is required');
-      const name = projectFolderName(args.name);
-      if (name !== args.name.normalize('NFC').trim()) throw Error('Use a portable project folder name');
-      const root = new AglitProjectDrive().root;
-      await assertOwner();
-      await mkdir(root, {recursive:true,mode:0o700});
-      const original = await lstat(root);
-      if (!original.isDirectory() || original.isSymbolicLink() || await realpath(root) !== resolve(root) ||
-          process.getuid && original.uid !== process.getuid()) throw Error('Original project drive required');
-      args = {...args,path:join(root,name)};
-    }
-    if (typeof args.path !== 'string' || !args.path || !isAbsolute(args.path) || args.path.length > 4096 || /[\u0000\r\n]/.test(args.path)) throw Error('Invalid project directory');
-    if (action === 'initialize_project') {
-      if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can initialize synced projects');
-      await assertOwner();
-      await mkdir(args.path,{recursive:true});
-    }
-    const path = await realpath(args.path);
-    if (!(await stat(path)).isDirectory()) throw Error('Project directory unavailable');
-    let folder: RuntimeApi.FolderSyncFolderView | undefined;
-    const sync = folderSync(storage);
-    const mountedRecords = (await sync.engine.records()).filter(record =>
-      record.scope.ownerId === owner.ownerId && record.scope.employeeId === employeeId && sync.mounts.supports(record));
-    for (const candidate of folders) {
-      const record = mountedRecords.find(item => item.folder.id === candidate.id);
-      const mounted = record && sync.mounts.status(record).directory;
-      try { if ((mounted && await realpath(mounted) === path) || await realpath(candidate.local_path) === path) {folder=candidate;break;} } catch { /* Unavailable project is never selected by name. */ }
-    }
-    // Selection also registers new folders; explicit initialization enables sync.
-    if (action !== 'select_project' || !folder?.account_group_id) {
-      if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can manage synced projects');
-      if(action==='rename_project'&&!folder?.account_group_id)throw Error('Initialize this project before renaming it');
-      const sync=folderSync(storage),scope=await sync.scope(employeeId,deviceId);
-      const projectTeam=folder?folder.team_id:teamId||undefined;
-      await assertOwner();
-      const saved=await sync.account.project(scope,{path,...(args.name?{name:args.name.trim()}:{}),
-        initialize:action==='initialize_project',rename:action==='rename_project'},projectTeam);
-      const listed=(await sync.list(scope,projectTeam)).folders;
-      folders=[...folders.filter(value=>value.team_id!==projectTeam),...listed];
-      folder=folders.find(value=>value.account_group_id===saved.account_group_id);
-      if(!folder)throw Error('Project registration could not be verified');
-      if(action!=='select_project'){
-        await assertOwner();
-        return {action,success:true,project_id:folder.account_group_id,project_name:folder.name,sync_enabled:folder.enabled,
-          selected:folder.local_path,projects:[...new Set([folder.local_path,...folders.filter(value=>value.enabled&&value.account_group_id).map(value=>value.local_path)])],
-          team_projects:folders.filter(value=>value.account_group_id).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),sync_unavailable:syncUnavailable};
-      }
-    }
-    choice = {teamId,deviceId,employeeId,path:folder.local_path,groupId:folder.account_group_id};
-  }
-  await assertOwner();
-  const response = await fetch(url,{method:choice?'POST':'GET',headers:{...createBearerAuthHeaders(principal.token),...(choice?{'Content-Type':'application/json'}:{})},
-    ...(choice?{body:JSON.stringify(choice)}:{}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
-  if (!response.ok) throw Error(`Unable to sync project selection (HTTP ${response.status}). Your local choice is retained.`);
-  const text = await response.text();
-  if (text.length > 120000) throw Error('Invalid project preferences');
-  const data = JSON.parse(text) as {projects?:Choice[]};
-  if (!Array.isArray(data.projects) || data.projects.length > 20 || data.projects.some(p => !p || p.teamId !== teamId || typeof p.path !== 'string' || !p.path || p.path.length > 4096 || /[\u0000\r\n]/.test(p.path) || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(p.path) || typeof p.deviceId !== 'string' || typeof p.employeeId !== 'string' || p.groupId !== undefined && typeof p.groupId !== 'string')) throw Error('Invalid project preferences');
-  await assertOwner();
-  const resolved=resolveProjectChoices(data.projects,deviceId,employeeId,folders);
-  const selectedProject=folders.find(folder=>folder.local_path===resolved.selected && folder.account_group_id);
-  if (['darwin','win32'].includes(process.platform) && selectedProject?.role === 'follow' && selectedProject.account_group_id) {
-    if (principal.ownerId !== owner.ownerId) throw Error('Open the project from its enrolled owner session');
-    const sync = folderSync(storage);
-    const {record} = await sync.account.admission(selectedProject.account_group_id);
-    if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
-        record.folder.id !== selectedProject.id) throw Error('Selected project registration changed');
-    const mounted = await sync.mounts.open(record);
+  // Only initialization and renaming remain: both register the project with account sync.
+  await container.resolve(SystemSettingsService).admitLocalExecution();
+  if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can manage synced projects');
+  if (action === 'initialize_project' && args.path === undefined) {
+    if (typeof args.name !== 'string' || !args.name.trim()) throw Error('A project name or absolute directory is required');
+    const name = projectFolderName(args.name);
+    if (name !== args.name.normalize('NFC').trim()) throw Error('Use a portable project folder name');
+    const root = new AglitProjectDrive().root;
     await assertOwner();
-    resolved.projects = resolved.projects.map(directory => directory === resolved.selected ? mounted : directory);
-    resolved.selected = mounted;
+    await mkdir(root, {recursive:true,mode:0o700});
+    const original = await lstat(root);
+    if (!original.isDirectory() || original.isSymbolicLink() || await realpath(root) !== resolve(root) ||
+        process.getuid && original.uid !== process.getuid()) throw Error('Original project drive required');
+    args = {...args,path:join(root,name)};
   }
-  return {action,success:true,...resolved,...(selectedProject?{project_id:selectedProject.account_group_id,project_name:selectedProject.name}:{}),
-    team_projects:folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled})),
-    sync_unavailable:syncUnavailable};
+  if (typeof args.path !== 'string' || !args.path || !isAbsolute(args.path) || args.path.length > 4096 || /[\u0000\r\n]/.test(args.path)) throw Error('Invalid project directory');
+  if (action === 'initialize_project') {
+    await assertOwner();
+    await mkdir(args.path,{recursive:true});
+  }
+  const path = await realpath(args.path);
+  if (!(await stat(path)).isDirectory()) throw Error('Project directory unavailable');
+  let folder: RuntimeApi.FolderSyncFolderView | undefined;
+  const sync = folderSync(storage);
+  const mountedRecords = (await sync.engine.records()).filter(record =>
+    record.scope.ownerId === owner.ownerId && record.scope.employeeId === employeeId && sync.mounts.supports(record));
+  for (const candidate of folders) {
+    const record = mountedRecords.find(item => item.folder.id === candidate.id);
+    const mounted = record && sync.mounts.status(record).directory;
+    try { if ((mounted && await realpath(mounted) === path) || await realpath(candidate.local_path) === path) {folder=candidate;break;} } catch { /* Unavailable project is never matched by name. */ }
+  }
+  if (action === 'rename_project' && !folder?.account_group_id) throw Error('Initialize this project before renaming it');
+  const scope = await sync.scope(employeeId,deviceId);
+  const projectTeam = folder ? folder.team_id : teamId || undefined;
+  await assertOwner();
+  const saved = await sync.account.project(scope,{path,...(args.name?{name:args.name.trim()}:{}),
+    initialize:action==='initialize_project',rename:action==='rename_project'},projectTeam);
+  const listed = (await sync.list(scope,projectTeam)).folders;
+  folders = [...folders.filter(value=>value.team_id!==projectTeam),...listed];
+  folder = folders.find(value=>value.account_group_id===saved.account_group_id);
+  if (!folder) throw Error('Project registration could not be verified');
+  await assertOwner();
+  return {action,success:true,project_id:folder.account_group_id,project_name:folder.name,sync_enabled:folder.enabled,
+    selected:folder.local_path,projects:[...new Set([folder.local_path,...folders.filter(value=>value.enabled&&value.account_group_id).map(value=>value.local_path)])],
+    team_projects:folders.filter(value=>value.account_group_id).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),sync_unavailable:syncUnavailable};
 }
