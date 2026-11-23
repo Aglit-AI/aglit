@@ -74,7 +74,7 @@ async function main() {
     codex: [],
     'desktop-capture': [],
     'desktop-status': ['json'], 'desktop-setup': ['json'],
-    'account-server':['server','auth-provider','json'],
+    'account-server':['server','auth-provider','json'], 'access-codes': ['json'],
     'projects-mount': ['smb-port'], 'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
@@ -278,6 +278,11 @@ async function main() {
   }
   if (command === 'models-accounts') { const view=await require('../src/model-connections.cjs').listModelConnections(control,true);ui.result({accounts:view.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:team-pool:')),warnings:view.warnings||[]});ui.finish('Model accounts');return; }
   if (command === 'status') { ui.result(state); ui.finish('Computer status'); return; }
+  if (command === 'access-codes') {
+    const codes = require('../src/access-codes.cjs');
+    if (!interactive) { ui.result(await control('remote-codes')); ui.finish('Verification codes'); return; }
+    await codes.watchAccessCodes(control, ui); return;
+  }
   if (command === 'browser') {
     ui.result(email === 'status' ? await control('browser-status') : await require('../src/browser-setup.cjs').setupBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name}));
     ui.finish('Browser extension'); return;

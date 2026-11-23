@@ -117,15 +117,15 @@ async function createUi(interactive, prompts) {
       message: 'Company sign-in provider',
       options: providers.map(provider => ({value:provider.id, label:clean(provider.displayName)})),
     })),
-    account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'local',
+    account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'login',
       options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
-        [{value:'local',label:'Continue locally'},{value:'login',label:'Sign in to Aglit',hint:'Access your teams and other computers'}] })),
+        [{value:'login',label:'Sign in to Aglit',hint:'Recommended: use your teams and other computers'},{value:'local',label:'Continue locally',hint:'This computer only'}] })),
     registrationTeam: (teams, initialValue) => answer(p.select({
       message: 'Team for this computer',
       initialValue,
       options: teams.map(({ id, label }) => ({ value: id, label: clean(label) })),
     })),
-    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:false,active:'Yes',inactive:'Not now'})),
+    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:true,active:'Yes',inactive:'Not now'})),
     async unsignedWindows({version}) {
       activeSpinner?.stop('Desktop release selected');
       try {
