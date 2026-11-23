@@ -1,48 +1,25 @@
 # Git on a newly enrolled device
 
-A team is one machine. A newly enrolled device gets the synced project and the
-team's GitHub access with no per-device keys and no manual copying.
+Enrollment can sync project source. Private Git access uses the receiving
+device's existing OS account, SSH configuration and credential helper.
 
-## Team GitHub key
+Confirm the project is materialized, check `git --version`, and run
+`git ls-remote origin HEAD` to verify the original repository access.
+Keep GitHub's host verification enabled and preserve the shared origin URL.
+Device-specific credential paths belong in the OS account's configuration.
 
-The team has one GitHub SSH key, shared once through the team credential
-channel (`p1_passwords`, website `github`, username `git`; the tool normalizes `github.com` to `github`). The sharing
-device keeps the key in its own managed accounts file and shares it with
-`p1_passwords share_file` (`credential_source: private_file`). Other devices
-read it over the enrolled private channel. Nothing goes through Cloudflare
-storage or Git.
+## Credential custody
 
-The Desktop Pipeline runtime on every device (Mac and Windows) fetches the
-shared key at startup and every 10 minutes, then keeps it in a private file:
+Project sync keeps `.env` credentials, OAuth tokens, managed-device secrets and
+the project's `.aglit-ai` directory on their original computer.
+Automatic private-key copying into a global Pipeline key file is disabled.
+Automatic Git provisioning needs an owner- and repository-scoped, revocable
+integration; an existing copied key file does not establish current access.
 
-- `~/.aglit-ai/pipelines/repository-access/github-team-key`
-- Mode 0600 on macOS. On Windows the ACL is limited to the current user.
+Existing explicit team credential sharing uses website `github` (the tool
+normalizes `github.com` to `github`). That channel does not provision a global
+Pipeline Git key or change project sync exclusions.
 
-The private file means steps still fetch while the sharing device is briefly
-offline. `scripts/deploy/pipeline-git-environment.cjs` offers this key to every
-Pipeline git command when the file exists. The device's own SSH config still
-applies after it.
-
-To rotate the key, share the new one under the same website and username. Each
-device picks it up on its next refresh.
-
-## Interactive Git on a device
-
-Pipelines need nothing more. For ordinary `git` in a checkout, point the OS
-account's SSH config at the same file:
-
-```sshconfig
-Host github.com
-    IdentityFile ~/.aglit-ai/pipelines/repository-access/github-team-key
-```
-
-Then confirm access with `git ls-remote origin HEAD`. Keep GitHub's host
-verification enabled. Pull requests and comments use the connected GitHub API
-account.
-
-## Checking a device
-
-A missing key file means the device has not read the shared credential yet. The
-API log shows `[Pipelines] Team GitHub key unavailable:` with the reason, such
-as the device not being enrolled in the team or the sharing device being
-offline. The log never includes key material.
+When the receiving device has no working repository credential, complete its
+normal authorized Git integration. Pull requests and comments use the connected
+GitHub API account.

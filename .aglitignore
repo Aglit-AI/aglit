@@ -1,6 +1,5 @@
-# A team is one machine: everything in the project, credentials included,
-# reaches every teammate. Only machine-local dependencies and generated
-# runtime/build state stay on their computer. Agle owns the Git checkout.
+# Source sharing keeps machine-local dependencies, credentials and generated
+# runtime/build state on their original computer. Agle owns the Git checkout.
 /.git
 node_modules/
 !packages/desktop-app/api/src/services/agent/scenario-defaults/**/node_modules/
@@ -19,6 +18,7 @@ node_modules/
 /.build-logs/
 /.sandbox-home/
 /.npm/
+/.aglit-ai/
 dist/
 dist-electron/
 dist-dev-electron/
@@ -38,6 +38,14 @@ packages/public-api/remote-access-dev-dist/
 packages/mobile-app/android/app/build/
 packages/web-app/dist-app/
 packages/web-app/dist-store/
+packages/managed-devices/secrets/
+.env
+.env.development
+.env.production
+.env.local
+.env.*.local
+credentials.json
+oauth-tokens.json
 *.sync.json
 *.tsbuildinfo
 *.log
