@@ -164,14 +164,14 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
   const teams = [...new Set(challenges.flatMap(challenge => challenge.teamLabel ? [challenge.teamLabel] : []))];
   const hasUnlabeledDevices = challenges.some(challenge => !challenge.teamLabel);
 
-  return <div className={`safe-area-container flex ${embedded ? 'm-auto w-full' : 'min-h-screen'} items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950`}>
+  return <div className={`safe-area-container flex ${embedded ? 'm-auto w-full' : 'min-h-screen'} items-center justify-center bg-[var(--aglit-color-canvas)] px-4 py-8 text-[var(--aglit-color-text)]`}>
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
-      className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8"
+      className="w-full max-w-md space-y-6 rounded-3xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-8"
       onSubmit={event => { event.preventDefault(); void submit(); }}>
       <TwoFactorHeader title={stage === 'complete' ? 'Device verified' : 'Verify this device'}
         description="Approve sign-in on an available computer, then enter its security code. Aglit connects to the computer that approved." />
-      {teams.length > 0 && <section className="space-y-1 text-sm text-neutral-600" aria-label="Teams receiving approval requests">
-        <p className="font-medium text-neutral-950">{teams.length === 1 ? 'Team receiving the request' : 'Teams receiving the request'}</p>
+      {teams.length > 0 && <section className="space-y-1 text-sm text-[var(--aglit-color-secondary)]" aria-label="Teams receiving approval requests">
+        <p className="font-medium text-[var(--aglit-color-text)]">{teams.length === 1 ? 'Team receiving the request' : 'Teams receiving the request'}</p>
         <ul className="space-y-1 break-words">
           {teams.map(team => <li key={team}>{team}</li>)}
           {hasUnlabeledDevices && <li>Other eligible computers</li>}
@@ -190,30 +190,28 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
             .then(value => { if (current()) { setChallenges(value); setError(''); } })
             .catch(failure => { if (current()) setError(failure instanceof Error ? failure.message : 'Unable to request a new code.'); })
             .finally(() => { if (current()) setBusy(false); });
-        }}
-        labelClassName="text-neutral-500" resendClassName="text-neutral-600"
-        inputClassName="border-neutral-200 bg-neutral-50 text-neutral-950" />}
-      {stage === 'entry' && replacingIdentity && <label className="block space-y-2 text-sm text-neutral-700">
+        }} />}
+      {stage === 'entry' && replacingIdentity && <label className="block space-y-2 text-sm text-[var(--aglit-color-text)]">
         <span className="font-medium">Computer fingerprint</span>
-        <span className="block text-xs text-neutral-600">Copy the fingerprint from Anywhere Access on the original computer.</span>
+        <span className="block text-xs text-[var(--aglit-color-secondary)]">Copy the fingerprint from Anywhere Access on the original computer.</span>
         <input type="text" aria-label="Computer fingerprint" value={fingerprint} onChange={event => setFingerprint(event.target.value)}
           disabled={busy} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={100}
-          className="w-full rounded-lg border border-neutral-200 p-2 font-mono text-sm" />
+          className="w-full rounded-lg border border-[var(--aglit-line-soft)] p-2 font-mono text-sm" />
       </label>}
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
       {error === noApprovalDevicesMessage && account.current && <TeamApprovalRecovery account={account.current} onDeleted={() => setRetry(value => value + 1)} />}
       {stage === 'cancelled' && <p role="status">Sign-in canceled.</p>}
-      {stage === 'complete' && <CheckCircle2 className="mx-auto text-emerald-600" />}
-      {(stage === 'loading' || stage === 'connecting') && <div role="status" className="flex items-center gap-3 text-sm text-neutral-600">
+      {stage === 'complete' && <CheckCircle2 className="mx-auto text-[var(--aglit-color-success)]" />}
+      {(stage === 'loading' || stage === 'connecting') && <div role="status" className="flex items-center gap-3 text-sm text-[var(--aglit-color-secondary)]">
         <Loader2 className="h-5 w-5 animate-spin" />{stage === 'connecting' ? 'Verifying the accepting device…' : 'Requesting device approval…'}
       </div>}
       <div className="flex justify-end gap-3">
         {stage !== 'complete' && stage !== 'cancelled' && <button type="button" disabled={busy || stage === 'connecting'} onClick={cancel}
-          className="rounded-full border border-neutral-200 px-5 py-3 text-sm disabled:opacity-50">Cancel</button>}
+          className="rounded-full border border-[var(--aglit-line-soft)] px-5 py-3 text-sm disabled:opacity-50">Cancel</button>}
         {stage === 'entry' && <button type="submit" disabled={busy || code.length !== 6 || (replacingIdentity && !fingerprintReady)}
-          className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white disabled:opacity-50">{busy ? 'Verifying…' : replacingIdentity ? 'Verify replacement' : 'Verify and connect'}</button>}
+          className="rounded-full bg-[var(--aglit-color-primary)] px-5 py-3 text-sm text-[var(--aglit-color-on-primary)] disabled:opacity-50">{busy ? 'Verifying…' : replacingIdentity ? 'Verify replacement' : 'Verify and connect'}</button>}
         {stage === 'error' && <button type="button" onClick={() => setRetry(value => value + 1)}
-          className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white">Try again</button>}
+          className="rounded-full bg-[var(--aglit-color-primary)] px-5 py-3 text-sm text-[var(--aglit-color-on-primary)]">Try again</button>}
       </div>
     </form>
   </div>;
@@ -356,13 +354,13 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
   };
 
   const waiting = stage === 'loading' || stage === 'requesting' || stage === 'opening';
-  return <div className={`safe-area-container flex ${embedded ? 'm-auto w-full' : 'min-h-screen'} items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950`}>
+  return <div className={`safe-area-container flex ${embedded ? 'm-auto w-full' : 'min-h-screen'} items-center justify-center bg-[var(--aglit-color-canvas)] px-4 py-8 text-[var(--aglit-color-text)]`}>
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
-      className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8"
+      className="w-full max-w-md space-y-6 rounded-3xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-8"
       onSubmit={event => { event.preventDefault(); void verify(); }}>
       <TwoFactorHeader title="Verify this device"
         description="Approve sign-in on a computer from this team, then enter its security code." />
-      {prompt && <p className="break-words text-sm text-neutral-600">Team: <strong className="font-medium text-neutral-950">{prompt.team.label}</strong></p>}
+      {prompt && <p className="break-words text-sm text-[var(--aglit-color-secondary)]">Team: <strong className="font-medium text-[var(--aglit-color-text)]">{prompt.team.label}</strong></p>}
       {stage === 'entry' && prompt && <OneTimeCodeField inputId="team-approval-code" label="Security code" value={code}
         onChange={value => {
           const nextCode = value.replace(/\D/g, '').slice(0, 6);
@@ -376,23 +374,21 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
         onResend={() => {
           const email = account.current, epoch = generation.current;
           if (email && !verifyingNow.current) void requestTeam(email, prompt.team, () => generation.current === epoch, true);
-        }}
-        labelClassName="text-neutral-500" resendClassName="text-neutral-600"
-        inputClassName="border-neutral-200 bg-neutral-50 text-neutral-950" />}
-      {waiting && <div role="status" className="flex items-center gap-3 text-sm text-neutral-600">
+        }} />}
+      {waiting && <div role="status" className="flex items-center gap-3 text-sm text-[var(--aglit-color-secondary)]">
         <Loader2 className="h-5 w-5 animate-spin" />
         {stage === 'loading' ? 'Loading teams…' : stage === 'requesting' ? 'Requesting device approval…' : 'Opening Aglit…'}
       </div>}
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
       {error === noApprovalDevicesMessage && account.current && <TeamApprovalRecovery account={account.current} teamId={prompt?.team.teamId} onDeleted={() => setRetry(value => value + 1)} />}
       {stage === 'cancelled' && <p role="status">Sign-in canceled.</p>}
       {stage !== 'cancelled' && <div className="flex justify-end gap-3">
         <button type="button" disabled={verifying || stage === 'opening'} onClick={cancel}
-          className="rounded-full border border-neutral-200 px-5 py-3 text-sm disabled:opacity-50">Cancel</button>
+          className="rounded-full border border-[var(--aglit-line-soft)] px-5 py-3 text-sm disabled:opacity-50">Cancel</button>
         {stage === 'entry' && <button type="submit" disabled={verifying || code.length !== 6 || !prompt?.challenges.length}
-          className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white disabled:opacity-50">{verifying ? 'Verifying…' : 'Verify'}</button>}
+          className="rounded-full bg-[var(--aglit-color-primary)] px-5 py-3 text-sm text-[var(--aglit-color-on-primary)] disabled:opacity-50">{verifying ? 'Verifying…' : 'Verify'}</button>}
         {stage === 'error' && <button type="button" onClick={() => setRetry(value => value + 1)}
-          className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white">Try again</button>}
+          className="rounded-full bg-[var(--aglit-color-primary)] px-5 py-3 text-sm text-[var(--aglit-color-on-primary)]">Try again</button>}
       </div>}
     </form>
   </div>;
