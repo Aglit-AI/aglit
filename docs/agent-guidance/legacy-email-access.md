@@ -1,19 +1,15 @@
-# Established email-code accounts and legacy team access
+# Established email-code accounts and team access
 
-The scoped legacy restoration added for Google identities also needs to recognize existing email-code identities. App Review uses an email-code account created on May 21, 2026. Its literal Demo grant survived in the policy, but the Google-only identity check rejected it, leaving the employee list empty and direct employee access forbidden.
+Established email-code accounts keep their original identity and use normal email-code sign-in. An account's age or a historical literal email rule does not grant current team access.
 
-The canonical email index must resolve to either a Google numeric ID or the existing email-code UUID format, and the registry record must match the indexed ID, exact email, expected provider, stable user ID, and creation before the October 15 policy cutoff. This does not create a new invitation or expand access to the whole team.
+The scoped legacy restoration introduced on October 19, 2026 was retired by the subsequent team-access changes. The current policy removes retired email rules and per-device grants during policy operations. An existing explicit invitation remains pending; a retired grant without an invitation is revoked. The older restoration helper and migration endpoint no longer exist.
 
-The original transactional restoration still requires an unmigrated literal grant and preserves its device list. Pending or revoked members override restoration. Explicit whole-team migration remains a separate reviewed invitation-and-acceptance flow. The no-device fixture has no literal grant and stays empty.
+Restore intended access through the existing invitation and acceptance flow:
 
-```mermaid
-flowchart LR
-  Login[Verified existing account] --> Index[Canonical email index and registry]
-  Index --> Cutoff[Matching provider and pre-policy creation]
-  Cutoff --> Grant[Original literal device grant]
-  Grant --> Policy[Transactional scoped restoration]
-  Policy --> Device[Only original authorized devices]
-  Policy --> Audit[Durable restoration receipt]
-```
+1. An accepted administrator reads the team's current access revision and invites the exact existing account email through the normal team access controls.
+2. The recipient signs in using that same existing account and explicitly accepts the invitation.
+3. Verify the team appears in the recipient's authenticated team catalog, its intended computers are accessible, and unrelated teams remain forbidden.
 
-After publication, verify the real reviewer login, nonempty authorized employee/device result, an allowed original Demo employee, and forbidden access to an unrelated team. Verify that the no-device account still has no devices. Signing in alone is not sufficient proof.
+The revision-bound management API is `POST /api/team/access` with `action: "invite"`, `teamId`, `expectedRevision`, and `email`. Recipient acceptance is `POST /api/teams/:teamId/accept` with an empty body, authenticated as the invited recipient. The server rechecks administrator authority and the recipient's explicit invitation.
+
+App Review account instructions are maintained in [the internal App Review README](../app-review/README.md). Do not recreate accounts, grant database access directly, restore retired rules, or bypass pending or revoked membership. An intentionally empty account must remain without team devices unless separately invited.
