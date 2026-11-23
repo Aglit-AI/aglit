@@ -21,7 +21,7 @@ export const FileTextContent = React.memo(function FileTextContent({
 
   if (isMarkdown) {
     return (
-      <div className={`${heightClassName} flex min-h-0 min-w-0 flex-col overflow-hidden rounded border border-border/60 bg-white text-neutral-900`}>
+      <div className={`${heightClassName} flex min-h-0 min-w-0 flex-col overflow-hidden rounded border border-[var(--aglit-line-soft)] bg-white text-neutral-900`}>
         <div className="flex shrink-0 gap-1 border-b border-neutral-200 px-2 py-1 text-[10px]">
           {['Preview', 'Source'].map((label, index) => (
             <button key={label} type="button" aria-pressed={showSource === Boolean(index)}
@@ -43,7 +43,7 @@ export const FileTextContent = React.memo(function FileTextContent({
   }
 
   return (
-    <div className={`${heightClassName} min-h-0 overflow-hidden rounded border border-border/60`}>
+    <div className={`${heightClassName} min-h-0 overflow-hidden rounded border border-[var(--aglit-line-soft)]`}>
       <CodePreview
         value={content}
         language={language ?? getLanguageFromPath(filePath) ?? 'plaintext'}

@@ -649,7 +649,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           </button>
         )}
         {hasAttachment ? (
-          <div className="-mx-1 flex overflow-x-auto pb-2">
+          <div className="chat-composer-attachments -mx-1 flex overflow-x-auto pb-2">
             <div className="flex flex-nowrap items-center gap-2 px-1">
               {attachedInputs.map((input, index) => (
                 <AttachmentPill
