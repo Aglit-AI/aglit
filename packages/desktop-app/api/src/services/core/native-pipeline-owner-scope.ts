@@ -74,11 +74,22 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
     throw Error('Native pipeline owner account changed');
   // Runner selection uses this same authenticated inventory; shared/team-only
   // devices never become automatic execution targets.
-  const devices: {deviceId:string;platform:string}[] = catalog.devices.filter((row: any) => {
+  const devices: {deviceId:string;platform:string;employeeId?:string}[] = [];
+  const seenDevices = new Set<string>();
+  for (const row of catalog.devices) {
     const matches = membership.devices.filter((member: any) => member.deviceId === row.deviceId);
-    return matches.length === 1 && matches[0].registrationType === 'personal' && matches[0].enabled === true &&
-      !matches[0].shared && !matches[0].localOnly && row.enabled === true;
-  }).map((row: any) => ({ deviceId: String(row.deviceId), platform: String(row.platform) }));
+    if (matches.length > 1) throw Error('Duplicate native pipeline owner device');
+    if (matches.length !== 1 || matches[0].registrationType !== 'personal' || matches[0].enabled !== true ||
+        matches[0].shared || matches[0].localOnly || row.enabled !== true) continue;
+    if (typeof row.deviceId !== 'string' || !row.deviceId || typeof row.platform !== 'string' || !row.platform ||
+        seenDevices.has(row.deviceId)) throw Error('Invalid native pipeline owner device');
+    const employeeId = matches[0].employeeId;
+    if (employeeId !== undefined && (typeof employeeId !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(employeeId)))
+      throw Error('Invalid enrolled pipeline employee');
+    seenDevices.add(row.deviceId);
+    devices.push({deviceId:row.deviceId,platform:row.platform,...(employeeId === undefined ? {} : {employeeId})});
+  }
   return { ownerId: owner.ownerId, email: owner.email, keys, devices };
 }
 export const ownerPipelineEmployeeId = (deviceId: string) => 'pipeline-device:' + deviceId;
