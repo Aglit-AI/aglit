@@ -1,5 +1,5 @@
 import { StreamParticipantCursor } from './StreamParticipantCursor';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import type { StreamCollaborationState, StreamPoint } from '../../../../../desktop-app/shared/remote-media/streamCollaboration';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import { getContainedMediaContentRect } from './mediaContentRect';
@@ -35,10 +35,10 @@ export function useStreamCollaboration(channel: RemoteDesktopInputTransport | nu
 }
 
 const color = (id: string) => `hsl(${Array.from(id).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 0)} 75% 48%)`;
-export function StreamCollaborationOverlay({state, send, surface, video, drawing}: {
+export function StreamCollaborationOverlay({state, send, surface, video, drawing, onStopDrawing}: {
   state: StreamCollaborationState | null; send(packet: Record<string, unknown>): void;
   surface: RefObject<HTMLDivElement | null>; video: RefObject<HTMLVideoElement | null>;
-  drawing: boolean;
+  drawing: boolean; onStopDrawing?: () => void;
 }) {
   const [rect, setRect] = useState({left:0,top:0,width:0,height:0});
   const stroke = useRef<string | null>(null);
@@ -73,7 +73,33 @@ export function StreamCollaborationOverlay({state, send, surface, video, drawing
     const box = event.currentTarget.getBoundingClientRect();
     return {x:Math.max(0,Math.min(1,(event.clientX-box.left)/box.width)),y:Math.max(0,Math.min(1,(event.clientY-box.top)/box.height))};
   };
+  // Banner buttons must not reach the remote desktop as clicks.
+  const keepLocal = {
+    onPointerDown: (event: ReactPointerEvent) => event.stopPropagation(),
+    onPointerUp: (event: ReactPointerEvent) => event.stopPropagation(),
+    onMouseDown: (event: ReactMouseEvent) => event.stopPropagation(),
+    onMouseUp: (event: ReactMouseEvent) => event.stopPropagation(),
+  };
   return <>
+    {drawing ? (
+      <div className="pointer-events-none absolute inset-x-4 z-[78] flex justify-center"
+        style={{top:'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 3.5rem)'}}>
+        <div role="status" className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 aglit-stream-status-pill rounded-2xl border px-3 py-1.5 text-[13px] shadow-lg backdrop-blur-sm"
+          {...keepLocal} onClick={event => event.stopPropagation()}>
+          <span className="font-semibold">Annotation mode is on</span>
+          <button type="button" className="shrink-0 aglit-stream-action-pill rounded-full border px-2.5 py-0.5 text-[12px] font-semibold transition"
+            {...keepLocal} onClick={event => { event.preventDefault(); event.stopPropagation(); send({type:'streamClear'}); }}>
+            Clear
+          </button>
+          {onStopDrawing ? (
+            <button type="button" className="shrink-0 aglit-stream-action-pill rounded-full border px-2.5 py-0.5 text-[12px] font-semibold transition"
+              {...keepLocal} onClick={event => { event.preventDefault(); event.stopPropagation(); onStopDrawing(); }}>
+              Turn off
+            </button>
+          ) : null}
+        </div>
+      </div>
+    ) : null}
     <div className="pointer-events-none absolute z-[75] overflow-hidden" style={rect}>
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-label="Shared stream annotations"
         style={{pointerEvents:drawing?'auto':'none',touchAction:'none',cursor:drawing?'crosshair':undefined}}

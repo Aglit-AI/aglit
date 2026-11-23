@@ -28,7 +28,6 @@ import {
   Power,
   RotateCw,
   Terminal,
-  Trash2,
   Volume,
   Volume2,
   VolumeX,
@@ -455,6 +454,11 @@ export function WebRtcLiveStreamHeaderControls({
       ? 'bg-white/25'
       : isTouchLayout ? 'bg-transparent active:bg-white/15' : 'bg-transparent hover:bg-white/10 active:bg-white/15',
   ].join(' ');
+  // Annotate and Clear read better as words; a side rail keeps icons for width.
+  const textActions = useHorizontalDockLayout;
+  const textActionButtonClass = (isActive = false) =>
+    actionButtonClass(isActive).replace(isTouchLayout ? 'h-11 w-11' : 'h-10 w-10',
+      `${isTouchLayout ? 'h-11' : 'h-10'} w-auto px-3 text-[13px] font-semibold whitespace-nowrap`);
   const interactiveActionButtonClass = (isActive = false) =>
     `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent`;
   const lastPointerActivationRef = useRef(0);
@@ -511,7 +515,7 @@ export function WebRtcLiveStreamHeaderControls({
 
   const actionItems: React.ReactNode[] = [];
   const touchGroupStarts = new Set(['passwords', 'terminal']);
-  const pushAction = (key: string, node: React.ReactNode) => {
+  const pushAction = (key: string, node: React.ReactNode, wide = false) => {
     if (actionItems.length > 0 && touchGroupStarts.has(key)) {
       actionItems.push(
         <div key={`${key}-group`} aria-hidden="true"
@@ -521,7 +525,7 @@ export function WebRtcLiveStreamHeaderControls({
     actionItems.push(
       <div
         key={key}
-        className={`flex ${isTouchLayout ? 'h-11 w-11' : 'h-10 w-10'} shrink-0 items-center justify-center leading-none ${
+        className={`flex ${isTouchLayout ? 'h-11' : 'h-10'} ${wide ? 'w-auto' : isTouchLayout ? 'w-11' : 'w-10'} shrink-0 items-center justify-center leading-none ${
           rotateDockItems ? 'rotate-90' : ''
         }`}
       >
@@ -531,7 +535,9 @@ export function WebRtcLiveStreamHeaderControls({
   };
 
   const showNativeBack = isFullscreenLike && isMobileNativeRuntimeView();
-  const floatNativeBack = showNativeBack && isTouchLayout && !isPhysicalLandscapeViewport;
+  // Portrait touch viewers (phone app and phone browser) leave through a floating
+  // Back pill at the top left, so the dock holds only desktop actions.
+  const floatNativeBack = isFullscreenLike && isTouchLayout && !isPhysicalLandscapeViewport;
   if (onToggleFullscreen && !floatNativeBack) {
     pushAction(
       'fullscreen',
@@ -847,18 +853,12 @@ export function WebRtcLiveStreamHeaderControls({
     if (onToggleAnnotation) {
       pushAction('annotate', <button type="button"
         {...buildActionButtonHandlers(onToggleAnnotation)}
-        className={actionButtonClass(annotationEnabled)} title="Annotate" aria-label="Annotate"
-        aria-pressed={annotationEnabled}>
-        {renderActionContent('Annotate', <Pencil className="h-4 w-4" aria-hidden="true" />)}
-      </button>);
+        className={textActions ? textActionButtonClass(annotationEnabled) : actionButtonClass(annotationEnabled)}
+        title="Annotate" aria-label="Annotate" aria-pressed={annotationEnabled}>
+        {textActions ? 'Annotate' : renderActionContent('Annotate', <Pencil className="h-4 w-4" aria-hidden="true" />)}
+      </button>, textActions);
     }
-    if (onClearAnnotations) {
-      pushAction('clear-annotations', <button type="button"
-        {...buildActionButtonHandlers(onClearAnnotations)}
-        className={actionButtonClass()} title="Clear mine" aria-label="Clear mine">
-        {renderActionContent('Clear mine', <Trash2 className="h-4 w-4" aria-hidden="true" />)}
-      </button>);
-    }
+    // Clear lives in the annotation banner on the stream while drawing is on.
   }
 
   if (actionItems.length === 0) {
