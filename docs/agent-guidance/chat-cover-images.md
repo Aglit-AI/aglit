@@ -1,4 +1,6 @@
 # Chat cover images
+> Readable guide: [Chat](../../.aglit/wiki/product/chat.md). This file remains the working note.
+
 
 Recent chats can keep a recognizable cover while tool previews continue changing.
 The existing `p1_system` `set_chat_title` action accepts optional `cover_image`:

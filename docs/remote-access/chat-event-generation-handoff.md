@@ -1,4 +1,6 @@
 # Chat events across managed generation promotion
+> Readable guide: [Chat](../../.aglit/wiki/product/chat.md). This file remains the working note.
+
 
 Provider event subscribers are owned by the Electron process running the native provider.
 Persisted invocation records expose ownership and status across generations, but do not transport

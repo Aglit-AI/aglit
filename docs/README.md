@@ -1,4 +1,6 @@
 # Aglit internal docs — topic map
+> Readable guide: [Aglit](../.aglit/wiki/index.md). This file remains the working note.
+
 
 Curated entry points. For everything else use the generated [INDEX.md](INDEX.md)
 (one line per doc and skill; regenerate with `node scripts/docs/generate-docs-index.mjs`).

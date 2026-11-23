@@ -1,4 +1,6 @@
 # Stable device-local staging
+> Readable guide: [Environments](../../.aglit/wiki/product/environments.md). This file remains the working note.
+
 
 `https://staging.aglit.ai` runs a built candidate from integrated `master`, with a separate Aglit (Staging) mobile identity (`ai.aglit.mobile.staging`). Dev continues to run HMR/Metro; `aglit.app` remains available during migration. Staging does not start Vite, Metro, a source watcher or a Cloudflare resource.
 

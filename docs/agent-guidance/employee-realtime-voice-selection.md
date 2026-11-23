@@ -1,4 +1,6 @@
 # Employee realtime voice selection
+> Readable guide: [Voice](../../.aglit/wiki/product/voice.md). This file remains the working note.
+
 
 ## Team persistence foundation
 

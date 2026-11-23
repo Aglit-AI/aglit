@@ -1,0 +1,33 @@
+---
+type: guide
+title: Where the notes live
+description: This wiki is the version meant to be read. docs/ keeps working notes, and it keeps anything that names a machine or a credential.
+tags: [docs, wiki]
+---
+
+Read a feature here first. The pages are short on purpose, with a picture of how the pieces move.
+
+`docs/` is the working shelf. A note there can be a decision, a bug, or a procedure. When a note explains a feature, the readable copy is the wiki page in the table. The original file stays so older links still open, and so the detail an agent needs is not thrown away.
+
+| You might have opened | Read this |
+| --- | --- |
+| `docs/computer-use.md` | [Computer Use](../product/computer-use.md) and [CLI](../product/cli.md) |
+| `docs/task-lifecycle-and-proof.md` and the other task notes | [Tasks](../product/tasks.md) |
+| `docs/chat-approval-settings.md` and the other chat notes | [Chat](../product/chat.md) and [Approvals](../product/approvals.md) |
+| `docs/new-chat-voice-capture.md` | [Voice](../product/voice.md) |
+| `docs/notification-event-stream.md` | [Notifications](../product/notifications.md) |
+| `docs/development/folder-sync.md` | [Project files](../product/folder-sync.md) |
+| `docs/development/staging-environment.md` | [Environments](../product/environments.md) |
+
+> [!IMPORTANT]
+> Notes that name a machine, a hostname, or a place to find a credential stay in `docs/`. They are not copied here. The public site at `aglit.ai/docs` is a third copy: it renders the CLI readme, and it does not include those notes either.
+
+`AGENTS.md` is still the first file a linked agent loads. It stays short and points at the rules. This wiki does not replace it.
+
+When a change alters behavior a page describes, update the page in the same change.
+
+## Related
+
+- [Product](../product/index.md)
+- [Practices](practices.md)
+- [Architecture](architecture.md)

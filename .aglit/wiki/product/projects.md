@@ -5,7 +5,7 @@ description: A project is a synced folder. Its screen shows Review, Pipelines, a
 tags: [projects, sync, wiki]
 ---
 
-A project is a folder registered for account sync. Copy a folder into the account drive, or register an existing folder in place with `aglit repos register`. Sync is two-way, including deletions. Removing the registration keeps the local files. Sign-in is required on each computer that participates.
+A project is a folder registered to the signed-in account. The files stay on the computer that owns the folder. Other computers open that folder while it is on. How that works is on [Project files](folder-sync.md). Register an existing folder in place with `aglit repos register`. Removing the registration keeps the local files. Sign-in is required on each computer that opens the folder.
 
 The project screen has three views:
 

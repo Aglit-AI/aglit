@@ -1,4 +1,6 @@
 # Canonical task Projects
+> Readable guide: [Tasks](../../.aglit/wiki/product/tasks.md). This file remains the working note.
+
 
 Projects are ordinary task records with `kind: project`, a stable `projectColor`, and their own persistent `chatSessionId`. Existing records without `kind` remain tasks. New Project chats persist an agent-scoped session config and timeline linked to the task, workspace, and title. Project promotion retains any existing chat; a chat is created if none exists. A Project cannot have a parent.
 

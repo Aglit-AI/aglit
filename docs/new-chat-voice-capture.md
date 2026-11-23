@@ -1,4 +1,6 @@
 # New-chat voice capture
+> Readable guide: [Voice](../.aglit/wiki/product/voice.md). This file remains the working note.
+
 
 Web and mobile use `NewChatComposer` to listen before allocating a chat. Speak opens an authenticated voice WebSocket configured with an explicit agent, no session ID, and `transcriptionOnly: true`. The existing transport authentication and encryption checks still apply.
 

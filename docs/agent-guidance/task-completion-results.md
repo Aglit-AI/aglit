@@ -1,4 +1,6 @@
 # Task completion results
+> Readable guide: [Tasks](../../.aglit/wiki/product/tasks.md). This file remains the working note.
+
 
 Task details let users add up to ten optional labeled HTTPS result links while completing a task. Each result has a title (1–120 characters), URL (at most 2048 characters), and `link` or `image` kind. The canonical task stores `completionArtifacts`; the strict `p1_task` update input uses `completion_artifacts`. An empty list clears results, and omitted input preserves existing results. Reopening a task preserves its result history.
 

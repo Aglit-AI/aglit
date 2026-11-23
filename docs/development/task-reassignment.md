@@ -1,4 +1,6 @@
 # Employee task reassignment
+> Readable guide: [Tasks](../../.aglit/wiki/product/tasks.md). This file remains the working note.
+
 
 `p1_employee` exposes `reassign_task` for an employee whose current computer lacks a required device or sufficient resources. Discover a destination with `list`, `list_devices` and `computer_load` first, including its standing reservations. The destination must be an enrolled computer in the same authenticated account and environment.
 

@@ -1,4 +1,6 @@
 # Chat errors and follow-up delivery
+> Readable guide: [Chat](../../.aglit/wiki/product/chat.md). This file remains the working note.
+
 
 Provider error dialogs follow the current conversation. The newest user or assistant
 message determines whether an error remains actionable. A newer message clears the

@@ -1,4 +1,6 @@
 # New chat first-message handoff
+> Readable guide: [Chat](../../.aglit/wiki/product/chat.md). This file remains the working note.
+
 
 Text submission chooses its presentation before session initialization: a 360px window on floating-chat viewports and the embedded chat panel on compact viewports. The pending surface displays the submitted user turn and active state; it never fetches a provisional session or opens a second full-screen chat.
 

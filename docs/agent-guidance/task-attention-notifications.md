@@ -1,4 +1,6 @@
 # Task attention and notification controls
+> Readable guide: [Tasks](../../.aglit/wiki/product/tasks.md). This file remains the working note.
+
 
 `p1_task attention` is a paginated read of tasks owned by the authenticated caller or its assigned direct reports in the installed device team. Delegated callers see only their exact employee task. Unknown inputs fail before reads or mutations. IDs, role claims and cursor contents never grant access.
 
