@@ -206,7 +206,7 @@ async function main() {
     else process.stdout.write(require('../src/management.cjs').format(command,result));
     if (['messages-send','tasks-send'].includes(command) && !result.queued) process.exitCode = 1;
     if (command === 'tasks-get' && !result.task && result.tasks?.length !== 1) process.exitCode = 1;
-    if (command === 'chats-wait') process.exitCode = {finished:0,blocked_or_failed:2,timeout:124}[result.outcome];
+    if (command === 'chats-wait' && !result.forwarded) process.exitCode = {finished:0,blocked_or_failed:2,timeout:124}[result.outcome];
     return;
   }
   if (['desktop-status','desktop-setup'].includes(command)) {

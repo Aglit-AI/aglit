@@ -262,9 +262,22 @@ async function managementCommand(configPath, control, command, argument, values,
       const count = Number(values.last ?? 1);
       const cursors = new Set();
       const query = {action:'get',employee_id:employee,session_id:argument,include_tool_executions:false,message_limit:50};
-      let detail;
+      // Bound history traversal even when many pages contain no visible assistant reply.
+      const signal = AbortSignal.timeout(30000), maxPages = 20;
+      const read = args => callInstalledTool(input => request({...input,signal}),employee,
+        'CLI chats get','p1_chat',args);
+      let detail, pagesRead = 0, truncated = false, truncationReason = null;
       while (messages.length < count) {
-        const page = (await call('p1_chat',query)).conversation;
+        if (signal.aborted || pagesRead >= maxPages) {
+          truncated = true; truncationReason = signal.aborted ? 'deadline' : 'page_limit'; break;
+        }
+        let page;
+        try { page = (await read(query)).conversation; }
+        catch (error) {
+          if (!signal.aborted) throw error;
+          truncated = true; truncationReason = 'deadline'; break;
+        }
+        pagesRead++;
         if (page?.id !== argument || !Array.isArray(page.messages)) throw Error('The runtime did not return the selected chat.');
         detail ??= page;
         for (const message of [...page.messages].reverse()) {
@@ -281,12 +294,19 @@ async function managementCommand(configPath, control, command, argument, values,
         if (cursor) query.message_cursor = cursor;
         else query.message_offset = offset;
       }
-      const context = detail.sessionContext ?? {};
-      const listing = await call('p1_chat',{action:'list',employee_id:employee,limit:100});
-      const summary = listing.summaries?.find(row => row.id === argument);
-      return {employeeId:employee,sessionId:argument,title:detail.title,
-        executionStatus:summary?.executionStatus ?? detail.executionStatus ?? context.executionStatus ?? 'unknown',
-        todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count)};
+      if (!detail) throw Error('Selected chat history could not be verified before the read deadline.');
+      const context = detail?.sessionContext ?? {};
+      let summary;
+      if (!signal.aborted) {
+        try {
+          const listing = await read({action:'list',employee_id:employee,limit:100});
+          summary = listing.summaries?.find(row => row.id === argument);
+        } catch (error) { if (!signal.aborted) throw error; }
+      }
+      return {employeeId:employee,sessionId:argument,title:detail?.title,
+        executionStatus:summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown',
+        todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count),
+        history:{truncated,reason:truncationReason,pagesRead,requestedAssistantReplies:count}};
     }
     if (!sending) {
       const result = await call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
@@ -504,7 +524,8 @@ function format(command,value) {
   else if (command === 'chats-wait') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),'Outcome: '+clean(value.outcome)];
   else if (command === 'chats-get') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),
     'Todos: '+(value.todoSummary ? JSON.stringify(value.todoSummary) : 'none'),
-    ...(value.messages.length ? value.messages.map(message => '\n'+message.content) : ['No assistant messages.'])];
+    ...(value.history?.truncated ? ['History truncated ('+value.history.reason+'); older replies may remain unread.'] : []),
+    ...(value.messages.length ? value.messages.map(message => '\n'+message.content) : [value.history?.truncated ? 'No assistant replies read before the history limit.' : 'No assistant messages.'])];
   else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
   else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
