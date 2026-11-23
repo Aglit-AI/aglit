@@ -37,22 +37,44 @@ const verifiedChat = {
   deviceId: 'verified-device',
 };
 const client = types.createRuntimeApiClient({ baseUrl: 'https://relay.invalid', context: 'remote' });
+const { createPendingPhoneNotificationResponses, routeMobileNotificationResponse } = load('./mobileNotificationRuntime.ts', {});
 
-test('opens the signed chat before sending, even with an old device link and a failed send', async () => {
+test('dispatches phone and remote responses to their origin regardless of the current selection', async () => {
+  const localResponse = { actionIdentifier: 'view_local_task', notification: { request: { identifier: 'phone-receipt', content: { data: { aglitLocalTask: true } } } } };
+  const remoteResponse = { notification: { request: { content: { data: { encryptedPayload: 'envelope' } } } } };
+  const events = [];
+  const pending = createPendingPhoneNotificationResponses();
+  const remote = async response => { assert.equal(response, remoteResponse); events.push('remote'); };
+  const clearLocalResponse = async () => { events.push('clear'); };
+  const starting = { remote, clearLocalResponse, deferLocal: pending.remember };
+  await routeMobileNotificationResponse(localResponse, starting);
+  await routeMobileNotificationResponse(localResponse, starting);
+  await routeMobileNotificationResponse(remoteResponse, starting);
+  assert.deepEqual(events, ['remote']);
+  const runtime = {
+    ...starting,
+    local: async response => { assert.equal(response, localResponse); events.push('local'); return true; },
+  };
+  for (const response of pending.drain()) await routeMobileNotificationResponse(response, runtime);
+  assert.deepEqual(events, ['remote', 'local', 'clear']);
+  assert.deepEqual(pending.drain(), []);
+});
+
+test('replies to the signed chat without navigating, even with an old device link and a failed send', async () => {
   const action = readMobileNotificationAction({
     ...verifiedChat,
     deepLink: 'aglit-ai://devices/old-device/chats/old-chat',
   }, 'reply', ' My answer ');
   assert.equal(action.kind, 'reply');
   assert.equal(action.target.sessionId, 'chat');
-  let selected = { deviceId: 'old-device', sessionId: 'old-chat' };
   let sends = 0;
   await assert.rejects(() => dispatchMobileNotificationChatAction(
     action,
-    (target, followUp) => { selected = target; assert.equal(followUp, null); },
+    () => assert.fail('Inline reply must not navigate'),
     async reply => {
       sends++;
-      assert.equal(selected, reply.target);
+      assert.equal(reply.target.deviceId, verifiedChat.deviceId);
+      assert.equal(reply.target.sessionId, verifiedChat.sessionId);
       const request = prepareMobileNotificationChatRequest(client, reply);
       assert.equal(request.method, 'POST');
       assert.equal(request.url, 'https://relay.invalid/remote-access/api/chats/stream?deviceId=verified-device');
@@ -62,7 +84,6 @@ test('opens the signed chat before sending, even with an old device link and a f
       throw new Error('Offline');
     },
   ), /Offline/);
-  assert.equal(selected.sessionId, 'chat');
   assert.equal(sends, 1);
 });
 
@@ -139,6 +160,7 @@ test('iOS approvals with the native handoff stay in the notification and reject 
       './mobileNotificationCategories': {
         setMobileNotificationCategoryAsync: (id, actions) => { categories.set(id, actions); },
       },
+      './mobileNotificationRuntime': load('./mobileNotificationRuntime.ts', {}),
       '../on-device-computer/taskNotifications': {},
     });
     configureMobileNotificationSetup();

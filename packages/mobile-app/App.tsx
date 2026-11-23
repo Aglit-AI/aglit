@@ -58,7 +58,7 @@ import { deactivateKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
-import { isNativeTaskNotification } from './on-device-computer/taskNotifications';
+import { createPendingPhoneNotificationResponses, routeMobileNotificationResponse } from './notifications/mobileNotificationRuntime';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 
@@ -478,6 +478,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const notificationCatalogRef = useRef<{ accountId: string | null; deviceIds: Set<string> }>({
     accountId: null, deviceIds: new Set(),
   });
+  const [pendingPhoneResponses] = useState(createPendingPhoneNotificationResponses);
   const pendingNotificationResponsesRef = useRef(new Map<string, {
     response: Notifications.NotificationResponse; expiresAt: number; requestedInventory?: boolean;
   }>());
@@ -1271,6 +1272,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     remoteDevicesAccountId,
     remoteDevicesError,
     loadRemoteDevices,
+    readRemoteDevices,
   } = useMobileRemoteDevices({
     hasSession,
     accountId: hasSession ? userEmail?.trim().toLowerCase() ?? null : null,
@@ -1286,7 +1288,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     applyRemoteSessionForDevice,
   });
 
-  const notificationDeviceIdsKey = JSON.stringify(remoteDevices
+  const remoteEmployeeAccount = hasSession && !isPublicLoginRequired && remoteAuthBootstrapReady && !isRestoringSession
+    ? userEmail?.trim().toLowerCase() || null : null;
+  const rosterAccount = remoteDevicesLoaded && !remoteDevicesError && remoteDevicesAccountId === remoteEmployeeAccount
+    ? remoteEmployeeAccount : null;
+  const notificationDeviceIdsKey = JSON.stringify((rosterAccount ? remoteDevices : [])
     .filter(device => device.enabled !== false).map(device => device.deviceId).sort());
   const notificationAvailabilityKey = JSON.stringify(remoteDevices.map(device =>
     [device.deviceId, device.enabled, device.isHealthy]).sort(([left], [right]) =>
@@ -1295,9 +1301,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     .map(([deviceId, session]) => [deviceId, session.verifiedAccountId, session.verifiedIdentityFingerprint])
     .sort(([left], [right]) => String(left).localeCompare(String(right))));
   notificationCatalogRef.current = {
-    accountId: hasSession && !isPublicLoginRequired && remoteAuthBootstrapReady &&
-      !isRestoringSession && remoteDevicesAccountId === userEmail?.trim().toLowerCase()
-      ? remoteDevicesAccountId : null,
+    accountId: rosterAccount,
     deviceIds: new Set(JSON.parse(notificationDeviceIdsKey) as string[]),
   };
 
@@ -1337,6 +1341,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   } : undefined, [computerAdmissionOwner, computerAdmissionIssuer, computerAdmissionSelectionKey]);
   const localComputers = useMobileComputers(mobileComputerAccount, openMobileComputerAutomatically,
     Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)), verifiedComputerAccount);
+  const { leave: leaveLocalComputer, receiveTaskNotification } = localComputers;
   const nativeComputerGateSnapshot = JSON.stringify({
     issuerMatches:new URL(API_BASE_URL).origin === computerAdmissionIssuer,hasSession,needsNativeLogin:shouldShowNativeLogin,
     bootstrapReady:remoteAuthBootstrapReady,restoring:isRestoringSession,userPresent:Boolean(userEmail),
@@ -1349,12 +1354,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // Once opened, closing setup returns to the remote list. Automatic startup
   // must not cover that destination with a loading screen for a hidden computer.
   const waitingForMobileComputer = openMobileComputerAutomatically && !localComputers.active;
-  const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && remoteAuthBootstrapReady
-    ? userEmail?.trim().toLowerCase() ?? null : null;
   // The native local-computer document has no public-auth transport. Supply its
   // selector from the same authenticated roster used by the remote WebView.
-  const mobileRosterRef = useRef({ account: remoteEmployeeAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError });
-  mobileRosterRef.current = { account: remoteEmployeeAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError };
+  const remoteEmployeeAccountRef = useRef(remoteEmployeeAccount);
+  remoteEmployeeAccountRef.current = remoteEmployeeAccount;
+  const loadMobileRosterRef = useRef(loadRemoteDevices);
+  loadMobileRosterRef.current = loadRemoteDevices;
   const nativeVerificationRequiredRef = useRef(new Set<string>());
   const [nativeVerificationRevision, setNativeVerificationRevision] = useState(0);
   useEffect(() => {
@@ -1368,14 +1373,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const nativeEmployeeToolRef = useRef<ReturnType<typeof createMobileEmployeeTool> | undefined>(undefined);
   const mobileEmployeeComputers = useMemo(() => {
     if (!localComputers.computers) return localComputers.computers;
-    if (!remoteEmployeeAccount) return shouldShowNativeLogin ? {
+    if (!remoteEmployeeAccount || shouldShowNativeLogin) return shouldShowNativeLogin ? {
       ...localComputers.computers,
       async signIn() { await localComputers.prepareSignIn(); setNativeAccountRequested(true); },
     } : localComputers.computers;
     const roster = () => {
-      const value = mobileRosterRef.current;
-      if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
-      return value.devices;
+      const devices = readRemoteDevices(remoteEmployeeAccount);
+      if (remoteEmployeeAccountRef.current !== remoteEmployeeAccount || !devices) throw new Error('Employee list unavailable');
+      return devices;
     };
     const openRemoteEmployee = (id: string, employeeId: string) => {
       const target: ScopedMobileChatTarget = { deviceId: id, employeeId, title: 'Chat', surface: 'chat' };
@@ -1399,18 +1404,16 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     };
     return { ...localComputers.computers,
       async listRemote(input) {
-        const current = mobileRosterRef.current;
-        if (current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        if (remoteEmployeeAccountRef.current !== remoteEmployeeAccount) throw new Error('Employee account changed');
         // Retry must refresh the authenticated inventory, not replay its cached error.
-        const devices = await loadRemoteDevices();
-        if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
+        await loadMobileRosterRef.current();
+        roster();
         let paired: Set<string> | undefined;
         if (input?.includeConnectionWarnings) {
           paired = await readMobilePairedDevices(remoteEmployeeAccount, clientInstanceIdRef.current ?? '',
-            signingKeysRef.current?.publicKeyBase64, encryptionKeysRef.current?.publicKeyBase64);
+            signingKeysRef.current?.publicKeyBase64, encryptionKeysRef.current?.publicKeyBase64).catch(() => undefined);
         }
-        if (mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
-        return { employees: devices.map(device => {
+        return { employees: roster().map(device => {
           const session = remoteSessionByDeviceRef.current[device.deviceId];
           const hasSession = session?.verifiedAccountId === remoteEmployeeAccount && Boolean(session.sessionToken);
           let connectionWarning: 'disconnected' | 'pairing' | undefined;
@@ -1438,6 +1441,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           try { employeeId = (await inspectEmployee(id)).employeeId; }
           catch { /* The destination still presents its normal verification flow. */ }
         }
+        if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
         openRemoteEmployee(id, employeeId);
       },
       async removeRemote({ id }: { id: string }) {
@@ -1445,12 +1449,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const tool = nativeEmployeeToolRef.current;
         if (!tool) throw new Error('Employee removal unavailable');
         await tool.removeRegistration(id);
-        if (nativeEmployeeToolRef.current !== tool || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
-        const devices = await loadRemoteDevices();
-        if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount || devices.some(device => device.deviceId === id)) throw new Error('Employee removal could not be verified');
+        if (nativeEmployeeToolRef.current !== tool || remoteEmployeeAccountRef.current !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        const devices = await loadMobileRosterRef.current(true);
+        if (!devices || roster().some(device => device.deviceId === id)) throw new Error('Employee removal could not be verified');
       },
     };
-  }, [localComputers.computers, localComputers.prepareSignIn, remoteEmployeeAccount, shouldShowNativeLogin, applyRemoteSessionForDevice, loadRemoteDevices, setActiveRemoteDeviceId]);
+  }, [localComputers.computers, localComputers.leave, localComputers.prepareSignIn, remoteEmployeeAccount, shouldShowNativeLogin, applyRemoteSessionForDevice, readRemoteDevices]);
   useEffect(() => {
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
@@ -2094,7 +2098,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const signing = signingKeysRef.current, encryption = encryptionKeysRef.current;
       const clientInstanceId = clientInstanceIdRef.current;
       if (!clientInstanceId || !signing?.privateKeyBase64 || !signing.publicKeyBase64 ||
-          !encryption?.privateKeyBase64 || !encryption.publicKeyBase64) return;
+          !encryption?.privateKeyBase64 || !encryption.publicKeyBase64) {
+        scheduleRetry();
+        return;
+      }
       const authentication = { clientInstanceId, signing: { ...signing }, encryption: { ...encryption } };
       const { signing: clientSigning, encryption: clientEncryption } = authentication;
       const authenticationIsCurrent = () => accountIsCurrent() &&
@@ -2361,7 +2368,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         | undefined;
       const rawData = { ...contentData, ...trigger?.payload };
       const notificationData = await decryptNotificationData(rawData);
-      if (!notificationData) {
+      if (!notificationData || !accountId || accountId !== nativeSessionScopeRef.current.accountId) {
         console.warn('[Notifications] Ignoring notification without current-account sender proof');
         return false;
       }
@@ -2385,6 +2392,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
 
       if (action.kind === 'open_pipeline') {
+        leaveLocalComputer();
         activeRemoteDeviceIdRef.current = action.target.deviceId;
         setActiveRemoteDeviceId(action.target.deviceId);
         setExternalLaunchRevision(value => value + 1);
@@ -2397,6 +2405,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
 
       const openNotificationChat = (target: NotificationChatTarget, followUp: string | null) => {
+        if (accountId !== nativeSessionScopeRef.current.accountId) return;
+        leaveLocalComputer();
         activeRemoteDeviceIdRef.current = target.deviceId;
         setActiveRemoteDeviceId(target.deviceId);
 
@@ -2436,13 +2446,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (!isCurrent()) throw new Error('Notification action scope changed');
 
         let remoteSession = remoteSessionByDeviceRef.current[deviceId];
-        let signingKeys = signingKeysRef.current;
-        let encryptionKeys = encryptionKeysRef.current;
-        if (approvalDeadline !== undefined) {
+        const signingKeys = signingKeysRef.current;
+        const encryptionKeys = encryptionKeysRef.current;
+        if (approvalDeadline !== undefined || !remoteSession?.sessionToken || remoteSession.verifiedAccountId !== accountId ||
+            !/^[0-9a-f]{64}$/.test(remoteSession.verifiedIdentityFingerprint ?? '') || !remoteSession.serverPublicKey) {
           const clientInstanceId = clientInstanceIdRef.current;
           if (!accountId || !clientInstanceId || !signingKeys?.privateKeyBase64 || !signingKeys.publicKeyBase64 ||
               !encryptionKeys?.privateKeyBase64 || !encryptionKeys.publicKeyBase64) {
-            throw new Error('Notification approval credentials are unavailable');
+            throw new Error('Notification action credentials are unavailable');
           }
           remoteSession = await bootstrapVerifiedMobileDeviceSession({
             accountId, deviceId, clientInstanceId,
@@ -2454,20 +2465,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               signingKeysRef.current === signingKeys && encryptionKeysRef.current === encryptionKeys,
             authenticate: (target, options) => requestRemoteAuthenticate(target, { ...options, credentials: 'omit' }),
           });
-        } else {
-          activeRemoteDeviceIdRef.current = deviceId;
-          setActiveRemoteDeviceId(deviceId);
-          if (!remoteSession?.sessionToken || remoteSession.verifiedAccountId !== accountId ||
-              !/^[0-9a-f]{64}$/.test(remoteSession.verifiedIdentityFingerprint ?? '') ||
-              !remoteSession.serverPublicKey || !signingKeys?.privateKeyBase64 || !encryptionKeys?.privateKeyBase64) {
-            const repaired = await bootstrapOrRepairAnywhereAccessSession('notification_action');
-            if (!repaired) throw new Error('Unable to restore Anywhere Access for the notification action');
-            remoteSession = remoteSessionByDeviceRef.current[deviceId];
-            signingKeys = signingKeysRef.current;
-            encryptionKeys = encryptionKeysRef.current;
-          }
         }
-        if (!isCurrent() || !remoteSession?.sessionToken || remoteSession.verifiedAccountId !== accountId ||
+        if (!isCurrent() || signingKeysRef.current !== signingKeys || encryptionKeysRef.current !== encryptionKeys ||
+            !remoteSession?.sessionToken || remoteSession.verifiedAccountId !== accountId ||
             !/^[0-9a-f]{64}$/.test(remoteSession.verifiedIdentityFingerprint ?? '') ||
             !remoteSession.serverPublicKey || !signingKeys?.privateKeyBase64 || !encryptionKeys?.privateKeyBase64) {
           throw new Error('Notification action credentials are incomplete after repair');
@@ -2584,9 +2584,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return false;
     };
 
-    const handleResponseOnce = async (response: Notifications.NotificationResponse) => {
-      // The native computer registry accepts local receipts through its own listener.
-      if (isNativeTaskNotification(response.notification.request.content.data)) return;
+    const handleRemoteResponseOnce = async (response: Notifications.NotificationResponse) => {
       // Use the same durable claim/send ledger for Expo's foreground listener,
       // cached response and the headless task; none of them navigate the UI.
       if (Platform.OS === 'android' && response.actionIdentifier === 'reply' &&
@@ -2645,7 +2643,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             waitingForScope = true;
             // A background launch has no foreground roster refresh. Fetch
             // the authenticated inventory once after session restoration.
-            if (isNativeBackgroundAction && account && remoteAuthBootstrapReady && !isRestoringSession &&
+            if (typeof source === 'string' && account && remoteAuthBootstrapReady && !isRestoringSession &&
                 !isPublicLoginRequired && notificationCatalogRef.current.accountId !== account && !pending.requestedInventory) {
               pending.requestedInventory = true;
               void loadRemoteDevices();
@@ -2688,6 +2686,19 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
     };
 
+    let responseSubscriptionActive = true;
+    const handleResponseOnce = (response: Notifications.NotificationResponse) => responseSubscriptionActive && routeMobileNotificationResponse(response, {
+      local: receiveTaskNotification,
+      deferLocal: pendingPhoneResponses.remember,
+      remote: handleRemoteResponseOnce,
+      clearLocalResponse: async () => {
+        const latest = await Notifications.getLastNotificationResponseAsync();
+        if (latest?.notification.request.identifier === response.notification.request.identifier &&
+            latest.actionIdentifier === response.actionIdentifier) {
+          await Notifications.clearLastNotificationResponseAsync();
+        }
+      },
+    }).catch(() => console.warn('[Notifications] Could not handle notification response'));
     const subscription = Notifications.addNotificationResponseReceivedListener(response => {
       void handleResponseOnce(response);
     });
@@ -2700,9 +2711,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     for (const pending of pendingNotificationResponsesRef.current.values()) {
       void handleResponseOnce(pending.response);
     }
+    if (receiveTaskNotification) {
+      for (const response of pendingPhoneResponses.drain()) void handleResponseOnce(response);
+    }
     void Notifications.getLastNotificationResponseAsync().then(response => {
       if (response) void handleResponseOnce(response);
-    });
+    }).catch(() => console.warn('[Notifications] Could not read last notification response'));
     // Expo's foreground listener can miss a response on a cold iOS launch.
     const pendingNativeActions = SharedKeychainModule?.pendingNotificationActions ??
       SharedKeychainModule?.pendingNotificationApprovals;
@@ -2710,7 +2724,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       for (const response of responses) void handleResponseOnce(response);
     }).catch(() => {});
 
-    return () => { subscription.remove(); receivedSubscription.remove(); };
+    return () => { responseSubscriptionActive = false; subscription.remove(); receivedSubscription.remove(); };
   }, [
     activeRemoteDeviceIdRef,
     deriveAESKey,
@@ -2730,6 +2744,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     isRestoringSession,
     isPublicLoginRequired,
     loadRemoteDevices,
+    leaveLocalComputer,
+    receiveTaskNotification,
+    pendingPhoneResponses,
   ]);
 
   const repairMobileWebRemoteSessionAuthViaBindings = useCallback(
@@ -2926,9 +2943,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const nativeEmployeeTool = useMemo(() => remoteEmployeeAccount ? createMobileEmployeeTool(
     getNativeEmployeeContext,
     () => {
-      const value = mobileRosterRef.current;
-      if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
-      return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName,
+      const devices = readRemoteDevices(remoteEmployeeAccount);
+      if (remoteEmployeeAccountRef.current !== remoteEmployeeAccount || !devices) throw new Error('Employee list unavailable');
+      return devices.map(device => ({ id: device.deviceId, name: device.deviceName,
         team: device.employeeTeam?.name, teamId: device.employeeTeam?.id, teamKind: device.employeeTeam?.kind,
         registrationType: device.registrationType, shared: device.shared }));
     },
@@ -2936,10 +2953,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       if (signal?.aborted) throw new Error('Employee action stopped');
       const captured = getNativeEmployeeContext();
       const assertCurrent = () => {
-        const current = getNativeEmployeeContext(), roster = mobileRosterRef.current;
+        const current = getNativeEmployeeContext();
         if (captured.accountId !== remoteEmployeeAccount || current.accountId !== captured.accountId || current.scopeId !== captured.scopeId ||
             current.signing !== captured.signing || current.encryption !== captured.encryption ||
-            roster.account !== remoteEmployeeAccount || roster.owner !== remoteEmployeeAccount || !roster.loaded || roster.error ||
+            remoteEmployeeAccountRef.current !== remoteEmployeeAccount ||
+            !readRemoteDevices(remoteEmployeeAccount)?.some(device => device.deviceId === deviceId) ||
             !current.deviceIds.includes(deviceId)) throw new Error('Employee account scope changed');
       };
       assertCurrent();
@@ -3008,7 +3026,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         throw error;
       } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
     }
-  ) : undefined, [remoteEmployeeAccount, getNativeEmployeeContext, persistRemoteSessionMap]);
+  ) : undefined, [remoteEmployeeAccount, getNativeEmployeeContext, persistRemoteSessionMap, readRemoteDevices]);
   nativeEmployeeToolRef.current = nativeEmployeeTool;
   const nativeBrowserSessionBridge = useMemo(() => {
     const origin = browserAccountOrigin(REMOTE_SURFACE_HOST_URL);

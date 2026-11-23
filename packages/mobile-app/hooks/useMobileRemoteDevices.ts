@@ -229,9 +229,18 @@ export function useMobileRemoteDevices(props: any) {
   const [remoteDevicesAccountId, setRemoteDevicesAccountId] = useState<string | null>(null);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
   const remoteDevicesRequestGenerationRef = useRef(0);
-  const loadedInventoryAccountRef = useRef<string | null>(null);
-  const currentAccountRef = useRef<string | null>(accountId);
-  currentAccountRef.current = accountId;
+  const verifiedInventoryRef = useRef<{ accountId: string; devices: RemoteDesktopDevice[] } | null>(null);
+  const inventoryAccount = hasSession ? accountId : null;
+  const canLoadInventory = Boolean(inventoryAccount && publicAuthReady && remoteAuthBootstrapReady);
+  const inventoryScope = useRef({ account: inventoryAccount, ready: canLoadInventory, apiBaseUrl, refreshKey });
+  if (inventoryScope.current.account !== inventoryAccount || inventoryScope.current.ready !== canLoadInventory ||
+      inventoryScope.current.apiBaseUrl !== apiBaseUrl || inventoryScope.current.refreshKey !== refreshKey) {
+    if (inventoryScope.current.account !== inventoryAccount || inventoryScope.current.apiBaseUrl !== apiBaseUrl) {
+      verifiedInventoryRef.current = null;
+    }
+    inventoryScope.current = { account: inventoryAccount, ready: canLoadInventory, apiBaseUrl, refreshKey };
+    ++remoteDevicesRequestGenerationRef.current;
+  }
   const publicApiClient = useMemo(
     () =>
       createMobilePublicApiClient(apiBaseUrl, {
@@ -242,33 +251,20 @@ export function useMobileRemoteDevices(props: any) {
       }),
     [apiBaseUrl, buildAuthHeaders]
   );
-  const refreshRemoteDevices = useCallback(async () => {
+  const refreshRemoteDevices = useCallback(async (requireFresh: boolean) => {
+    const scope = inventoryScope.current;
+    if (!scope.ready || scope.account !== accountId || scope.apiBaseUrl !== apiBaseUrl) return;
     const requestGeneration = ++remoteDevicesRequestGenerationRef.current;
-    if (!hasSession) {
-      loadedInventoryAccountRef.current = null;
-      setRemoteDevices([]);
-      setRemoteDevicesLoaded(false);
-      setRemoteDevicesAccountId(null);
-      return;
-    }
-    if (!publicAuthReady || !remoteAuthBootstrapReady) {
-      // Device inventory is user-global and requires public auth. During a
-      // partial restore, preserve the scoped session selected from storage and
-      // wait for the established auth repair path instead of replacing it with
-      // an unauthenticated empty/error result.
-      setRemoteDevicesLoading(false);
-      setRemoteDevicesError(null);
-      return;
-    }
+    const isCurrent = () => scope === inventoryScope.current && requestGeneration === remoteDevicesRequestGenerationRef.current;
     setRemoteDevicesLoading(true);
-    // A same-account refresh does not revoke an already authenticated roster.
-    // Account switches and failed refreshes still discard it immediately.
-    if (loadedInventoryAccountRef.current !== accountId) {
+    if (!accountId || verifiedInventoryRef.current?.accountId !== accountId) {
+      verifiedInventoryRef.current = null;
       setRemoteDevicesLoaded(false);
       setRemoteDevicesAccountId(null);
       setRemoteDevices([]);
     }
     setRemoteDevicesError(null);
+    let authRejected = false;
     try {
       const fetchDevices = () => {
         const authHeaders = buildAuthHeaders();
@@ -290,8 +286,15 @@ export function useMobileRemoteDevices(props: any) {
         payload = (await fetchDevices()) as PublicApiDeviceListResponse;
       } catch (error) {
         const status = (error as { status?: unknown } | null)?.status;
-        if ((status === 401 || status === 403) && typeof refreshAccessTokenSafely === 'function') {
+        authRejected = status === 401 || status === 403;
+        if (authRejected && typeof refreshAccessTokenSafely === 'function') {
+          if (!isCurrent()) return;
+          verifiedInventoryRef.current = null;
+          setRemoteDevicesLoaded(false);
+          setRemoteDevicesAccountId(null);
+          setRemoteDevices([]);
           await refreshAccessTokenSafely();
+          if (!isCurrent()) return;
           payload = (await fetchDevices()) as PublicApiDeviceListResponse;
         } else {
           throw error;
@@ -301,14 +304,13 @@ export function useMobileRemoteDevices(props: any) {
         throw new Error('Device inventory response is missing devices');
       }
       const fetchedDevices = normalizeRemoteDesktopDevices(payload.devices);
-      if (requestGeneration !== remoteDevicesRequestGenerationRef.current ||
-          accountId !== currentAccountRef.current) {
+      if (!isCurrent()) {
         console.info('[remote-access] Ignoring stale devices response');
         return;
       }
       const devices = fetchedDevices;
       const availableDeviceIds = new Set(devices.map(device => device.deviceId));
-      loadedInventoryAccountRef.current = accountId;
+      verifiedInventoryRef.current = accountId ? { accountId, devices } : null;
       setRemoteDevices(devices);
       setRemoteDevicesLoaded(true);
       setRemoteDevicesAccountId(accountId);
@@ -364,19 +366,25 @@ export function useMobileRemoteDevices(props: any) {
       }
       return devices;
     } catch (error) {
-      if (requestGeneration !== remoteDevicesRequestGenerationRef.current ||
-          accountId !== currentAccountRef.current) {
+      if (!isCurrent()) {
         console.info('[remote-access] Ignoring stale devices error');
         return;
       }
       console.warn('[remote-access] Failed to load devices:', error);
-      loadedInventoryAccountRef.current = null;
+      const status = (error as { status?: unknown } | null)?.status;
+      const verified = verifiedInventoryRef.current;
+      if (!authRejected && verified && verified.accountId === accountId &&
+          (status === 429 || (typeof status === 'number' && status >= 500 && status < 600) ||
+            (status === undefined && error instanceof TypeError && /fetch|network/i.test(error.message)))) {
+        return requireFresh ? undefined : verified.devices;
+      }
+      verifiedInventoryRef.current = null;
       setRemoteDevicesError('Failed to load devices');
       setRemoteDevicesLoaded(false);
       setRemoteDevicesAccountId(null);
       setRemoteDevices([]);
     } finally {
-      if (requestGeneration === remoteDevicesRequestGenerationRef.current) {
+      if (isCurrent()) {
         setRemoteDevicesLoading(false);
       }
     }
@@ -395,26 +403,42 @@ export function useMobileRemoteDevices(props: any) {
     remoteSessionByDeviceRef,
   ]);
   const inFlightInventory = useRef<{
-    refresh: typeof refreshRemoteDevices;
+    scope: typeof inventoryScope.current;
     result: ReturnType<typeof refreshRemoteDevices>;
   } | null>(null);
-  const loadRemoteDevices = useCallback(() => {
+  const loadRemoteDevices = useCallback((force = false) => {
+    const scope = inventoryScope.current;
+    if (!scope.ready || scope.account !== inventoryAccount || scope.apiBaseUrl !== apiBaseUrl ||
+        scope.refreshKey !== refreshKey) return Promise.resolve(undefined);
     const existing = inFlightInventory.current;
-    if (existing?.refresh === refreshRemoteDevices) return existing.result;
-    const result = refreshRemoteDevices().finally(() => {
+    if (!force && existing?.scope === scope) return existing.result;
+    const result = refreshRemoteDevices(force).finally(() => {
       if (inFlightInventory.current?.result === result) inFlightInventory.current = null;
     });
-    inFlightInventory.current = { refresh: refreshRemoteDevices, result };
+    inFlightInventory.current = { scope, result };
     return result;
-  }, [refreshRemoteDevices]);
+  }, [apiBaseUrl, inventoryAccount, refreshKey, refreshRemoteDevices]);
+  const readRemoteDevices = useCallback((account: string) => {
+    const scope = inventoryScope.current;
+    const verified = verifiedInventoryRef.current;
+    return scope.ready && scope.account === account && verified?.accountId === account
+      ? verified.devices : undefined;
+  }, []);
 
   useEffect(() => {
     if (!hasSession) {
+      verifiedInventoryRef.current = null;
       setRemoteDevices([]);
+      setRemoteDevicesLoading(false);
       setRemoteDevicesLoaded(false);
+      setRemoteDevicesAccountId(null);
+      setRemoteDevicesError(null);
       return;
     }
-    if (!publicAuthReady || !remoteAuthBootstrapReady) return;
+    if (!canLoadInventory) {
+      setRemoteDevicesLoading(false);
+      return;
+    }
     const refresher = createDeviceMetadataRefresher(async () => { await loadRemoteDevices(); });
     const subscription = AppState.addEventListener('change', state =>
       refresher.setActive(state === 'active')
@@ -424,15 +448,19 @@ export function useMobileRemoteDevices(props: any) {
       subscription.remove();
       refresher.stop();
     };
-  }, [hasSession, loadRemoteDevices, refreshKey, publicAuthReady, remoteAuthBootstrapReady]);
+  }, [hasSession, loadRemoteDevices, refreshKey, canLoadInventory]);
 
+  const hasOwnedInventory = Boolean(inventoryAccount &&
+    verifiedInventoryRef.current?.accountId === inventoryAccount && remoteDevicesAccountId === inventoryAccount);
+  const emptyInventory = useMemo<RemoteDesktopDevice[]>(() => [], []);
   return {
-    remoteDevices,
+    remoteDevices: hasOwnedInventory ? remoteDevices : emptyInventory,
     setRemoteDevices,
     remoteDevicesLoading,
-    remoteDevicesLoaded,
-    remoteDevicesAccountId,
+    remoteDevicesLoaded: hasOwnedInventory && remoteDevicesLoaded,
+    remoteDevicesAccountId: hasOwnedInventory ? remoteDevicesAccountId : null,
     remoteDevicesError,
     loadRemoteDevices,
+    readRemoteDevices,
   };
 }

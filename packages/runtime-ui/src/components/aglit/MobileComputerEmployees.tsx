@@ -2,16 +2,35 @@ import { employeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWar
 import type { EmployeeDeviceInventoryState } from './useEmployeeDeviceInventory';
 import { useEffect, useMemo, useState } from 'react';
 import { resolveEmployeeDesktopPreview } from './EmployeeStreamThumbnail';
-import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage } from '../../../../host-setup-shared/src/contracts/mobile-computers';
+import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage, type MobileRemoteEmployee } from '../../../../host-setup-shared/src/contracts/mobile-computers';
 import { ComputerEmployeeOptions, type ComputerEmployeeSource } from './ComputerEmployeeOptions';
 
-export function MobileComputerEmployees({ onClose, includeRemote = true, inventory }: { onClose(): void; includeRemote?: boolean; inventory?: EmployeeDeviceInventoryState }) {
+function readRemoteEmployee(row: MobileRemoteEmployee): MobileRemoteEmployee | null {
+  if (!row || typeof row !== 'object' || typeof row.name !== 'string' || !row.name.trim()) return null;
+  try { parseMobileRemoteEmployeeSelection({ id: row.id }); } catch { return null; }
+  return {
+    id: row.id,
+    name: row.name.slice(0, 256),
+    team: typeof row.team === 'string' ? row.team.slice(0, 256) : undefined,
+    connectionWarning: row.connectionWarning === 'disconnected' || row.connectionWarning === 'pairing' ? row.connectionWarning : undefined,
+    lastDesktopFrameUrl: typeof row.lastDesktopFrameUrl === 'string' && row.lastDesktopFrameUrl.length <= 4096 ? row.lastDesktopFrameUrl : undefined,
+    lastDesktopFrameUpdatedAt: typeof row.lastDesktopFrameUpdatedAt === 'string' && row.lastDesktopFrameUpdatedAt.length <= 128 ? row.lastDesktopFrameUpdatedAt : undefined,
+    platform: row.platform === 'mac' || row.platform === 'win' || row.platform === 'linux' ? row.platform : undefined,
+  };
+}
+
+function useMobileEmployeeRuntime() {
   const [bridge, setBridge] = useState(getMobileComputersBridge);
   useEffect(() => {
     const update = () => setBridge(getMobileComputersBridge());
     window.addEventListener('aglit-mobile-computers-changed', update); update();
     return () => window.removeEventListener('aglit-mobile-computers-changed', update);
   }, []);
+  return bridge;
+}
+
+export function MobileComputerEmployees({ onClose, includeRemote = true, inventory }: { onClose(): void; includeRemote?: boolean; inventory?: EmployeeDeviceInventoryState }) {
+  const bridge = useMobileEmployeeRuntime();
   const sources = useMemo<ComputerEmployeeSource[]>(() => {
     if (!bridge) return [];
     const local: ComputerEmployeeSource = {
@@ -34,12 +53,10 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, invento
       grouped: true,
       async list() {
         const page = await bridge.listRemote!({ includeConnectionWarnings: true });
-        if (!page || Object.keys(page).join(',') !== 'employees' || !Array.isArray(page.employees) || page.employees.length > 1000 ||
-            page.employees.some(item => {
-              try { parseMobileRemoteEmployeeSelection({ id: item.id }); } catch { return true; }
-              return Object.keys(item).some(key => !['id', 'name', 'team', 'connectionWarning', 'lastDesktopFrameUrl', 'lastDesktopFrameUpdatedAt', 'platform'].includes(key)) || typeof item.name !== 'string' || item.name.length > 256 || (item.connectionWarning !== undefined && !['disconnected', 'pairing'].includes(item.connectionWarning)) || (item.team !== undefined && (typeof item.team !== 'string' || item.team.length > 256)) || (item.lastDesktopFrameUrl !== undefined && (typeof item.lastDesktopFrameUrl !== 'string' || item.lastDesktopFrameUrl.length > 4096)) || (item.lastDesktopFrameUpdatedAt !== undefined && (typeof item.lastDesktopFrameUpdatedAt !== 'string' || item.lastDesktopFrameUpdatedAt.length > 128)) || (item.platform !== undefined && !['mac', 'win', 'linux'].includes(item.platform));
-            })) throw new Error('Remote employee list unavailable');
-        return { computers: page.employees.map(employee => ({ id: employee.id, hostDeviceId: employee.id, name: employee.name, group: employee.team, connectionWarning: employee.connectionWarning && employeeConnectionWarnings[employee.connectionWarning], canDelete: Boolean(bridge.removeRemote), desktopPreview: resolveEmployeeDesktopPreview({ deviceId: employee.id, deviceName: employee.name, lastDesktopFrameUrl: employee.lastDesktopFrameUrl, lastDesktopFrameUpdatedAt: employee.lastDesktopFrameUpdatedAt }).src ?? undefined, platform: employee.platform })) };
+        if (!page || !Array.isArray(page.employees) || page.employees.length > 1000) throw new Error('Remote employee list unavailable');
+        const employees = page.employees.map(readRemoteEmployee).filter(employee => employee !== null);
+        if (page.employees.length && !employees.length) throw new Error('Remote employee list unavailable');
+        return { computers: employees.map(employee => ({ id: employee.id, hostDeviceId: employee.id, name: employee.name, group: employee.team, connectionWarning: employee.connectionWarning && employeeConnectionWarnings[employee.connectionWarning], canDelete: Boolean(bridge.removeRemote), desktopPreview: resolveEmployeeDesktopPreview({ deviceId: employee.id, deviceName: employee.name, lastDesktopFrameUrl: employee.lastDesktopFrameUrl, lastDesktopFrameUpdatedAt: employee.lastDesktopFrameUpdatedAt }).src ?? undefined, platform: employee.platform })) };
       },
       removalKind: 'registration',
       ...(bridge.removeRemote ? { delete: (id: string) => bridge.removeRemote!({ id }) } : {}),
@@ -52,14 +69,9 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, invento
 }
 
 export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {
-  const [bridge, setBridge] = useState(getMobileComputersBridge);
+  const bridge = useMobileEmployeeRuntime();
   const [signInError, setSignInError] = useState('');
   const [signingIn, setSigningIn] = useState(false);
-  useEffect(() => {
-    const update = () => setBridge(getMobileComputersBridge());
-    window.addEventListener('aglit-mobile-computers-changed', update); update();
-    return () => window.removeEventListener('aglit-mobile-computers-changed', update);
-  }, []);
   async function signIn() {
     if (!bridge?.signIn || signingIn) return;
     setSigningIn(true); setSignInError('');
@@ -76,13 +88,8 @@ export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {
 
 /** Pairing must not trap the native app on a previously selected computer. */
 export function MobilePairingComputerSelector() {
-  const [bridge, setBridge] = useState(getMobileComputersBridge);
+  const bridge = useMobileEmployeeRuntime();
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const update = () => setBridge(getMobileComputersBridge());
-    window.addEventListener('aglit-mobile-computers-changed', update); update();
-    return () => window.removeEventListener('aglit-mobile-computers-changed', update);
-  }, []);
   if (!bridge) return null;
   return <div className="space-y-2">
     <button type="button" className="min-h-11 text-sm font-semibold underline" aria-expanded={open} onClick={() => setOpen(value => !value)}>Choose another computer</button>

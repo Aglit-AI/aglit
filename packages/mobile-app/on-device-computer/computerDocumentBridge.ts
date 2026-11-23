@@ -44,7 +44,14 @@ export function createComputerDocumentBridge(options: {
         if (!options.current() || new URL(event.nativeEvent.url).origin !== options.origin || event.nativeEvent.data.length > 65536 || Array.isArray(frame) ||
             Object.keys(frame).some(key => !['type', 'version', 'token', 'document', 'id', 'method', 'payload'].includes(key)) || frame.version !== 1 || frame.token !== options.token ||
             typeof frame.document !== 'string' || !/^[a-f0-9]{32}$/.test(frame.document) || typeof frame.id !== 'string' || !/^(bootstrap|computer-[0-9]{1,12})$/.test(frame.id)) return true;
-        if (frame.method === 'hello') { if (frame.id === 'bootstrap' && frame.payload === undefined) document = frame.document; return true; }
+        if (frame.method === 'hello') {
+          if (frame.id === 'bootstrap' && frame.payload === undefined && document !== frame.document) {
+            generation++;
+            pending.clear();
+            document = frame.document;
+          }
+          return true;
+        }
         if (frame.document !== document || pending.has(frame.id) || pending.size >= 8) return true;
         const epoch = generation, id = frame.id, target = document;
         pending.add(id);
@@ -77,7 +84,7 @@ export function createComputerDocumentBridge(options: {
           const message = JSON.stringify({ token: options.token, document: target, id, result: result ?? null, ...(error ? { error } : {}) }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
           options.send(`window.__aglitMobileComputersReceive?.(${message});true;`);
         }
-        pending.delete(id);
+        if (generation === epoch && document === target) pending.delete(id);
       } catch { /* Invalid document capabilities have no side effects. */ }
       return true;
     },
