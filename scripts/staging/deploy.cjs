@@ -2,7 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync,execFileSync}=require('node:child_process');
-const {privateJson,stagingServerRuntime,ORIGIN}=require('./runtime.cjs');
+const {privateJson,stagingServerRuntime,requireOpenOrangeNode,ORIGIN}=require('./runtime.cjs');
 const {readSharedEngine,probeSharedEngine}=require('./open-orange.cjs');
 const STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS=10*60*1000;
 const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
@@ -291,15 +291,18 @@ function preflight(selected,shared){
  const provisioned='test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"';
  const receiver=JSON.parse(readPreflight(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
  const runtimeState="(async()=>{const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');"+
+  "const nodeVersion=("+requireOpenOrangeNode.toString()+")(process.versions.node);"+
   "const state=path.join(require('node:os').homedir(),'.aglit-ai/staging');"+
   "const shared=("+readSharedEngine.toString()+")(state,"+JSON.stringify(shared)+");"+
   "const keys=shared?("+privateJson.toString()+")(path.join(state,'server/installation-keys.json')):null;"+
   "if(shared)await ("+probeSharedEngine.toString()+")(shared.environment);"+
-  "console.log(JSON.stringify({serverRuntime:("+stagingServerRuntime.toString()+")(state),"+
+  "console.log(JSON.stringify({nodeVersion,nodeExecutable:fs.realpathSync(process.execPath),serverRuntime:("+stagingServerRuntime.toString()+")(state),"+
   "engineSha256:shared?.sha256??null,installationSha256:keys?crypto.createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(keys).sort().map(key=>[key,keys[key]])))).digest('hex'):null}));"+
   "})().catch(error=>{console.error(error.message);process.exitCode=1;});";
  const runtime=JSON.parse(readPreflight(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
  if(runtime.serverRuntime!=='open-orange')throw Error('Shared Staging requires OpenOrange on every client');
+ requireOpenOrangeNode(runtime.nodeVersion);
+ if(runtime.nodeExecutable!==selected.nodeBinary)throw Error('Staging target Node must be the qualified original canonical executable');
  if(shared&&(!/^[a-f0-9]{64}$/.test(runtime.engineSha256||'')||!/^[a-f0-9]{64}$/.test(runtime.installationSha256||'')))throw Error('Provision the shared Staging engine and installation identity before deployment');
  return {selected,receiver,...runtime};
 }

@@ -158,12 +158,22 @@ function hostCensus(servicePid,childPid,limitMb){
 function resolveStaticFile(artifact,pathname,req){return resolveSharedStaticFile(artifact,pathname,req,ORIGIN);}
 function proxyStagingRequest(req,res,headers,port=58988){return proxyRequest(req,res,headers,port);}
 
+function requireOpenOrangeNode(version=process.versions.node){
+ // Older Node24 AbortSignal finalizers scan the entire dependent-signal set,
+ // blocking OpenOrange's event loop under request fan-out. Use the fixed LTS line.
+ const match=/^(\d+)\.(\d+)\.(\d+)$/.exec(String(version));
+ if(!match||match.slice(1).some(value=>!Number.isSafeInteger(Number(value)))||
+  Number(match[1])!==24||Number(match[2])<16)
+  throw Error('Staging OpenOrange requires a qualified Node.js 24 LTS runtime at version 24.16.0 or newer');
+ return version;
+}
 async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')){
  if(process.platform!=='darwin')throw Error('Initial staging host requires its original macOS launchd session');
  directory=fs.realpathSync(directory);state=path.resolve(state);
  const s=fs.lstatSync(state);
  if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(state)!==state)throw Error('Owner-only staging state required');
  const serverRuntime=stagingServerRuntime(state);
+ if(serverRuntime==='open-orange')requireOpenOrangeNode();
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:10000}).match(/"IOPlatformUUID"\s*=\s*"([A-F0-9-]+)"/)?.[1];
  if(host.version!==1||host.hardwareUuid!==uuid||host.port!==58987)throw Error('Original staging host and front loopback port required');
@@ -346,5 +356,5 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  refreshCensus(true);
  return {server,get child(){return child;},stop,shutdown,recycle};
 }
-module.exports={start,hostCensus,descendants,treeRssMb,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,ORIGIN};
+module.exports={start,requireOpenOrangeNode,hostCensus,descendants,treeRssMb,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,ORIGIN};
 if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});
