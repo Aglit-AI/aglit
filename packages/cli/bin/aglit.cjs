@@ -363,7 +363,18 @@ async function main() {
     state = await setupAccount(control, ui, server.state, {
       interactive, expectedEmail: values.account, accountServer: server.accountServer, providerId: values['auth-provider'],
     });
-    const teamSelection = await require('../src/setup-team.cjs').chooseSetupTeam(control, ui, state, interactive);
+    if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
+    const requestedAnywhereAccess = Boolean(state.email) &&
+      (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
+    if (requestedAnywhereAccess)
+      state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
+    const useAnywhereAccess = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId);
+    const accessPending = requestedAnywhereAccess && !useAnywhereAccess;
+    const pendingAccess = accessPending ? { requiresLocalApproval: state.requiresLocalApproval === true,
+      nextAction: state.setup?.nextAction } : undefined;
+    if (accessPending) ui.info('Anywhere Access is not connected. Continue with models on this computer, then rerun aglit init to finish access setup.');
+    const teamSelection = useAnywhereAccess
+      ? await require('../src/setup-team.cjs').chooseSetupTeam(control, ui, state, interactive) : undefined;
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
@@ -372,7 +383,7 @@ async function main() {
     const setupControl = (action, fields) => action === 'models-list'
       ? ui.step('Look for connected model accounts', () => require('../src/control.cjs').control(configPath, action, fields, undefined, 15_000))
       : control(action, fields);
-    const selected = await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, allowDeferred: true, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
+    const selected = await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, allowDeferred: true, localOnly: !useAnywhereAccess, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
     for (const warning of selected?.view.warnings || []) ui.info(warning);
     await ui.step('Save computer settings', () => control('configure', { name,
       ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
@@ -393,17 +404,6 @@ async function main() {
         throw Error(label + ' was not approved. Setup has not advanced. Rerun aglit init to continue.');
     }
     state = await control('status');
-    if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
-    const useAnywhereAccess = Boolean(state.email) &&
-      (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
-    if (useAnywhereAccess) {
-      state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
-      if (state.setup?.complete === false) {
-        ui.result(state); process.exitCode = 1;
-        ui.finish('Setup needs local OS approval. Rerun aglit init to resume.');
-        return;
-      }
-    }
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
     let registrationTeam;
@@ -422,8 +422,13 @@ async function main() {
     await control('window', { mode });
     state = await require('../src/setup-readiness.cjs').verifySetup(setupControl, {
       name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess,
-      deferModelCheck: selected.unavailable === true, allowUnavailableDiscovery: true,
+      deferModelCheck: selected.unavailable === true, allowUnavailableDiscovery: true, localOnly: !useAnywhereAccess,
     });
+    if (pendingAccess) {
+      state.setup.anywhereAccessStatus = 'pending';
+      state.setup.nextAction = pendingAccess.nextAction;
+      if (pendingAccess.requiresLocalApproval) state.requiresLocalApproval = true;
+    }
     if (state.setup.modelStatus === 'deferred')
       ui.info('Model setup deferred. Run aglit models setup when you are ready to choose a model.');
     state = { ...state, ...(ssh ? {ssh} : {}), ...(registrationTeam ? {registrationTeam} : {}), browser, ...(useAnywhereAccess ?

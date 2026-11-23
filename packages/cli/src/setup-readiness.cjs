@@ -3,7 +3,7 @@ const {listModelConnections} = require('./model-connections.cjs');
 
 // Read-only completion checks shared by installed and source setup. A running
 // process is not proof of a usable model or an enrolled remote connection.
-async function verifySetup(control, {name, connectionId, anywhereAccess = false, deferModelCheck = false, allowUnavailableDiscovery = false} = {}) {
+async function verifySetup(control, {name, connectionId, anywhereAccess = false, deferModelCheck = false, allowUnavailableDiscovery = false, localOnly = false} = {}) {
   const state = await control('status');
   if (state.running !== true) throw Error('Desktop is not running. Rerun aglit init to resume.');
   if (name !== undefined && state.name !== name) throw Error('Computer name did not persist. Rerun aglit init.');
@@ -12,7 +12,7 @@ async function verifySetup(control, {name, connectionId, anywhereAccess = false,
     throw Error('Screen Recording or Accessibility permission is missing. Grant it in System Settings and rerun aglit init.');
   if (anywhereAccess && (!state.email || state.enabled !== true || state.connected !== true || !state.deviceId))
     throw Error('Anywhere Access is not connected. Complete sign-in and approve Anywhere Access in desktop settings, then rerun aglit init.');
-  const selection = deferModelCheck ? null : (await listModelConnections(control)).selection;
+  const selection = deferModelCheck ? null : (await listModelConnections(control, localOnly)).selection;
   const modelDeferred = !selection || allowUnavailableDiscovery && selection.status === 'discovery-unavailable';
   if (!modelDeferred && (selection.status !== 'selected' || !selection.connection_id ||
       connectionId && selection.connection_id !== connectionId))
@@ -34,8 +34,9 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
   }
   return ui.step('Verify Anywhere Access connection', async () => {
     const deadline = Date.now() + (interactive ? 5 * 60000 : 30000);
+    let latest = state;
     while (Date.now() < deadline) {
-      const current = await control('status');
+      const current = latest = await control('status');
       if (current.email !== ownerEmail || deviceId && current.deviceId !== deviceId)
         throw Error('The setup account or device changed. Existing access was preserved; rerun aglit init.');
       if (current.enabled === true && current.connected === true && current.deviceId) {
@@ -45,7 +46,8 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
       }
       await delay(1500);
     }
-    throw Error('Anywhere Access setup is still incomplete. Check local settings and rerun aglit init to resume.');
+    return {...latest, requiresLocalApproval: latest.enabled !== true, setup: {complete: false, scope: 'anywhere-access',
+      nextAction: latest.enabled !== true ? 'approve-anywhere-access-in-local-settings' : 'finish-anywhere-access-setup'}};
   });
 }
 module.exports = {verifySetup, completeAnywhereAccess};

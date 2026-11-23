@@ -1273,6 +1273,7 @@ function isTaskSchedulingDisabled(task: Task): boolean {
     isDeviceMaintenanceTask(task) ||
     task.delegatedExecution?.role === 'manager' ||
     task.status === 'paused' ||
+    task.status === 'ready_for_review' ||
     task.status === 'draft'
   );
 }

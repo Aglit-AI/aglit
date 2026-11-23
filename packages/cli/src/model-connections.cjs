@@ -12,11 +12,13 @@ async function listModelConnections(control, localOnly = false) {
       warnings: ['Model endpoint discovery is unavailable. Existing provider settings are unchanged; retry aglit models list later.'] };
   }
 }
-async function chooseModelConnection(control, { provider, question, selectChoice, allowDeferred = false } = {}) {
-  let localOnly = Boolean(selectChoice);
+async function chooseModelConnection(control, { provider, question, selectChoice, allowDeferred = false, localOnly: restrictToLocal = false } = {}) {
+  let localOnly = restrictToLocal || Boolean(selectChoice);
   let view = await listModelConnections(control, localOnly);
   const deferred = () => ({ view, connectionId: null, unavailable: true });
-  if (!localOnly && view.selection.status === 'discovery-unavailable') return deferred();
+  if ((!localOnly || restrictToLocal) && view.selection.status === 'discovery-unavailable') return deferred();
+  if (restrictToLocal) view = { ...view, connections: view.connections.filter(value => value.kind === 'local' &&
+    !(value.source_connection_id ?? value.id).startsWith('local:team-pool:')) };
   if (selectChoice) {
     const getChoices = snapshot => {
       const choices = snapshot.connections.filter(value => value.models.length && value.available &&
@@ -26,27 +28,29 @@ async function chooseModelConnection(control, { provider, question, selectChoice
         !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
     };
     let choices = getChoices(view);
-    if (!choices.length || view.preferred_connection_id && !choices.some(account =>
-      account.id === view.preferred_connection_id || account.connection_ids?.includes(view.preferred_connection_id))) {
+    if (!restrictToLocal && (!choices.length || view.preferred_connection_id && !choices.some(account =>
+      account.id === view.preferred_connection_id || account.connection_ids?.includes(view.preferred_connection_id)))) {
       view = await listModelConnections(control);
       if (view.selection.status === 'discovery-unavailable') return deferred();
       localOnly = false;
       choices = getChoices(view);
     }
-    let choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred, localOnly);
-    if (choice?.showAll) {
+    const preferred = restrictToLocal && !choices.some(account => account.id === view.preferred_connection_id ||
+      account.connection_ids?.includes(view.preferred_connection_id)) ? choices[0]?.id : view.preferred_connection_id;
+    let choice = await selectChoice(choices, preferred, allowDeferred, localOnly && !restrictToLocal);
+    if (choice?.showAll && !restrictToLocal) {
       const full = await listModelConnections(control);
       if (full.selection.status !== 'discovery-unavailable') view = full;
       choices = getChoices(view);
       choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred);
     }
     if (allowDeferred && choice?.deferred) return deferred();
-    if (choice?.refresh) return chooseModelConnection(control, { provider, question, selectChoice, allowDeferred });
+    if (choice?.refresh) return chooseModelConnection(control, { provider, question, selectChoice, allowDeferred, localOnly: restrictToLocal });
     if (choice?.addLocal) {
       if (!question) throw Error('Connect a provider in Settings > AI Models, then rerun aglit models setup.');
       await control('window', { mode: 'headed' });
       await question('In Aglit, open Settings > AI Models and connect a provider (for example OpenAI).\nAfter saving your credentials, press Enter to refresh: ');
-      return chooseModelConnection(control, { provider, question, selectChoice, allowDeferred });
+      return chooseModelConnection(control, { provider, question, selectChoice, allowDeferred, localOnly: restrictToLocal });
     }
     const id = typeof choice === 'string' ? choice : choice?.connectionId;
     const selected = choices.find(value=>value.id===id); if (!selected) throw Error('Choose a listed model connection');
@@ -55,6 +59,15 @@ async function chooseModelConnection(control, { provider, question, selectChoice
     // Commit only after all prompts finish, through configure/models-setup.
     // Cancelling a model choice must leave the saved connection unchanged.
     return {view,connectionId:id,...(typeof choice === 'string' ? {} : {modelId:choice.modelId,provider:choice.provider})};
+  }
+  if (restrictToLocal) {
+    const choices = view.connections.filter(value => value.available && value.models.some(model =>
+      !provider || ['auto','aglit'].includes(provider) || model.provider === provider));
+    const selected = choices.find(value => value.id === view.preferred_connection_id ||
+      value.connection_ids?.includes(view.preferred_connection_id)) ?? choices[0];
+    if (!selected) return deferred();
+    const model = selected.models.find(value => !provider || ['auto','aglit'].includes(provider) || value.provider === provider);
+    return { view, connectionId: selected.id, modelId: model.id, provider: model.provider };
   }
   // Init/choose is an explicit connection action. Passive models-list never
   // prompts; reconnect only the saved/chosen endpoint, never every known host.
