@@ -763,6 +763,9 @@ function createDevicePipelineService(options = {}) {
             Date.parse(command.cancelRequestedAt) || 0,
             Date.parse(run.cancelRequestedAt) || 0,
             Date.parse(attempt.timeoutRequestedAt) || 0,
+            // A removed definition can never use an admission its runner never
+            // acknowledged. Fence it before start; started work stays observed.
+            attempt.execution ? 0 : Date.parse(run.retiredAt) || 0,
           );
           const canCancel = attempt.execution ? options.executionAdapter.cancel : options.executionAdapter.recoverAdmission;
           // Older controllers marked agent cancellation sent on mere admission.
@@ -1061,7 +1064,7 @@ function createDevicePipelineService(options = {}) {
         }
       }
       const stillOwned=run.commands.some(unsettled) || Boolean(value.preparationHold);
-      run.retiredBySourceCommit=value.removedSourceCommit;
+      run.retiredBySourceCommit=value.removedSourceCommit; run.retiredAt??=now();
       if (stillOwned) {
         run.status='waiting'; run.waitReason='Definition removed; waiting for admitted work to close';
       } else {
