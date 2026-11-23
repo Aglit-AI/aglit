@@ -19,6 +19,7 @@ flowchart TB
 | Feature | What you came for |
 | --- | --- |
 | [Employees](teams.md) | Who you talk to, on which computer |
+| [Soul](soul.md) | The standing prompt for one employee |
 | [Invitations](invitations.md) | How someone joins a team |
 | [Skills](skills.md) | Procedures an employee can follow |
 | [Chat](chat.md) | The conversation with an employee |
@@ -36,6 +37,7 @@ flowchart TB
 | Feature | What you came for |
 | --- | --- |
 | [Computer Use](computer-use.md) | The desktop app employees work in |
+| [Devices](devices.md) | Enrolled computers, phones, and attached equipment |
 | [Browser](browser.md) | Chrome on that computer, after the screen is allowed |
 | [Host](host.md) | A physical computer and the mini computers on it |
 | [Projects](projects.md) | A folder attached to the account, plus Review, Pipelines, and this Wiki |
