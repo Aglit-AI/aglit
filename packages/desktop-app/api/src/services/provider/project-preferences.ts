@@ -2,7 +2,7 @@ import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
-import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
+import { stat, lstat, realpath, mkdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { AglitProjectDrive, projectFolderName } from '../devices/aglit-project-drive.cjs';
@@ -14,6 +14,18 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { SystemSettingsService } from '../system-settings-service';
 import { folderSync } from '../devices/folder-sync-service';
 import { currentModelOwner } from './user-model-connections';
+
+// `.aglit-config` `{"project":{"kind":"credentials"}}` (or `"hidden": true`) keeps a project
+// registered and synced (deploy tooling reads it) while hiding it from project pickers.
+async function hiddenProjectKind(directory: string) {
+  try {
+    const file = join(directory, '.aglit-config');
+    const info = await lstat(file);
+    if (!info.isFile() || info.size > 65536) return false;
+    const project = (JSON.parse(await readFile(file, 'utf8')) as {project?: {kind?: unknown; hidden?: unknown}} | null)?.project;
+    return project?.kind === 'credentials' || project?.hidden === true;
+  } catch { return false; }
+}
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
@@ -67,7 +79,27 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       .sort((a,b)=>Number(b.role==='share')-Number(a.role==='share'));
     syncUnavailable = !!settings.account_error || !!personal.account_error || !!personalTeamFolders.account_error;
   }
-  const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({
+  // Pickers hide credential bundles, throwaway temp-dir projects and duplicate aliases of one
+  // directory. They stay registered, synced and addressable by every other action.
+  const hiddenGroups = new Set<string>();
+  {
+    const seenSources = new Set<string>();
+    for (const folder of folders) {
+      if (!folder.account_group_id) continue;
+      // Only local checkouts are read; a stale project mount must never block the picker.
+      const local = folder.role === 'share';
+      const source = local ? await realpath(folder.local_path).catch(() => undefined) : folder.local_path;
+      // A local source that no longer resolves (archived, deleted, broken temp alias) is not pickable.
+      if (!source) { hiddenGroups.add(folder.account_group_id); continue; }
+      const hidden = local ? await hiddenProjectKind(source) :
+        // Followers cannot read the source's .aglit-config without mounting it.
+        /\bcredentials\b/i.test(folder.name);
+      if (hidden || /^(?:\/private)?\/(?:tmp|var\/folders)\//.test(source) || local && seenSources.has(source)) hiddenGroups.add(folder.account_group_id);
+      else if (local) seenSources.add(source);
+    }
+  }
+  const pickerFolders = (list: RuntimeApi.FolderSyncFolderView[]) => list.filter(folder => folder.account_group_id && !hiddenGroups.has(folder.account_group_id));
+  const teamProjects = pickerFolders(folders).map(folder => ({
     id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
     ...(['darwin','win32'].includes(process.platform) && folder.role === 'follow' ? {requires_mount:true} : {}),
   }));
@@ -85,7 +117,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     if(!folder)throw Error('Adopted project readback unavailable; preserve the source and recovery copy');
     return {action,success:true,project_id:args.project_id,project_name:folder.name,sync_enabled:folder.enabled,
       selected:folder.local_path,projects:listed.folders.filter(value=>value.enabled).map(value=>value.local_path),
-      team_projects:listed.folders.filter(value=>value.account_group_id).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),
+      team_projects:pickerFolders(listed.folders).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),
       recovery_path:adopted.recovery,sync_unavailable:!!listed.account_error};
   }
   if (isReviewAction) {
@@ -167,7 +199,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const remaining=listed.folders.filter(folder=>folder.account_group_id!==groupId);
     return {action,success:true,project_id:removed.id,project_name:removed.name,sync_enabled:false,
       selected:remaining.find(folder=>folder.enabled)?.local_path??null,projects:remaining.filter(folder=>folder.enabled).map(folder=>folder.local_path),
-      team_projects:remaining.filter(folder=>folder.account_group_id).map(folder=>({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled})),sync_unavailable:!!listed.account_error};
+      team_projects:pickerFolders(remaining).map(folder=>({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled})),sync_unavailable:!!listed.account_error};
   }
   // Only initialization and renaming remain: both register the project with account sync.
   await container.resolve(SystemSettingsService).admitLocalExecution();
@@ -213,5 +245,5 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   await assertOwner();
   return {action,success:true,project_id:folder.account_group_id,project_name:folder.name,sync_enabled:folder.enabled,
     selected:folder.local_path,projects:[...new Set([folder.local_path,...folders.filter(value=>value.enabled&&value.account_group_id).map(value=>value.local_path)])],
-    team_projects:folders.filter(value=>value.account_group_id).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),sync_unavailable:syncUnavailable};
+    team_projects:pickerFolders(folders).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),sync_unavailable:syncUnavailable};
 }

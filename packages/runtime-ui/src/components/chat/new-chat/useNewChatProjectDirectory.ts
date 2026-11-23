@@ -27,11 +27,17 @@ const pathKey = (value: string) => {
   const normalized = value.replace(/\\/g, '/').replace(/\/$/, '');
   return /^(?:[A-Za-z]:\/|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized;
 };
-const managedDrivePath = (value: string) => /(?:^|\/)aglit-ai\//i.test(value.replace(/\\/g, '/'));
+// Once the catalog is authoritative, recents are limited to registered projects, so removed,
+// hidden (credential) and temporary folders drop out of the picker.
 const recentProjects = (selected: string | null, shared: SharedProject[], saved: string[], authoritative: boolean) => {
-  const registered = new Set(shared.map(project => pathKey(project.path)));
+  const registered = new Set(shared.flatMap(project => [pathKey(project.path), ...(project.mountedPath ? [pathKey(project.mountedPath)] : [])]));
   return [...new Set([...(selected ? [selected] : []), ...shared.filter(project => project.enabled).map(project => project.path),
-    ...saved.filter(path => !authoritative || !managedDrivePath(path) || registered.has(pathKey(path)))])].slice(0, 20);
+    ...saved.filter(path => !authoritative || registered.has(pathKey(path)))])].slice(0, 20);
+};
+// New chats open in the most recently used project that is still available, else the first listed one.
+const defaultProject = (shared: SharedProject[], recent: string[]) => {
+  const enabled = shared.filter(project => project.enabled);
+  return recent.map(path => enabled.find(project => pathKey(project.path) === pathKey(path) || project.mountedPath === path)).find(Boolean) ?? enabled[0];
 };
 
 const readChoice = (scope: string, reviewOnly: boolean) => ({
@@ -124,14 +130,15 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           catalog.current = {scope, projects: available};
           const remembered = available.find(project => project.id === saved.id);
           if (remembered?.requires_mount || saved.id && !remembered) return;
-          const selected = saved.path ?? (reviewOnly ? available.find(project => project.enabled && !project.requires_mount)?.path : undefined) ?? null;
+          const fallback = defaultProject(available.filter(project => !project.requires_mount || project.mountedPath), readProjects(scope));
+          const selected = saved.path ?? fallback?.mountedPath ?? fallback?.path ?? null;
           persist(selected, recentProjects(selected, available, readProjects(scope), false));
           return;
         }
         catalog.current = {scope, projects: shared};
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (project.id === rememberedId || !rememberedId && !!local && local.includes(project.id)));
-        const selected = remembered?.path ?? (rememberedId ? null : local) ?? (reviewOnly ? shared.find(project => project.enabled)?.path : undefined) ?? null;
+        const selected = remembered?.path ?? (rememberedId ? null : local) ?? defaultProject(shared, readProjects(scope))?.path ?? null;
         const project = shared.find(item => item.enabled && item.path === selected);
         if (project?.requires_mount) {
           try { await openShared(project, version); }
@@ -221,8 +228,12 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     revision.current++;
     pending.current = null;
     rememberedChoice.current = readChoice(scope, false);
-    setSelection(current => ({scope, path: null, projects: current.scope === scope ? current.projects : readProjects(scope)}));
+    // The next draft returns to the default project instead of starting without one.
+    const fallback = catalog.current.scope === scope ? defaultProject(catalog.current.projects, readProjects(scope)) : undefined;
+    const next = fallback ? fallback.mountedPath ?? (fallback.requires_mount ? null : fallback.path) : null;
+    setSelection(current => ({scope, path: next, label: fallback?.name, projects: current.scope === scope ? current.projects : readProjects(scope)}));
     setFailure({scope, error: ''});
+    if (fallback && !next) setRefresh(value => value + 1);
   }, [scope, identity, reviewOnly]);
   const label = selection.scope === scope ? selection.label : readChoice(scope, reviewOnly).name;
   return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject] as const;
