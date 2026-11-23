@@ -83,7 +83,7 @@ function browserRoute(request, hostname, url) {
   }
   // Only explicit Console hosts select Console browser pages.
   if (hostname === consoleHost && !pathname.startsWith('/remote-access') &&
-      (pathname === '/login' || matchRemoteBrowserRoute(pathname) || accountPage.test(pathname))) {
+      (pathname === '/login' || pathname === '/account/server' || matchRemoteBrowserRoute(pathname) || accountPage.test(pathname))) {
     return {path: '/remote-access' + pathname + url.search};
   }
   return null;
