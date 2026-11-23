@@ -1,4 +1,6 @@
 # Shared employee resources
+> Readable guide: [Skills](../.aglit/wiki/product/skills.md). This file remains the working note.
+
 
 `@aglit-ai/root-workspace` contains reusable prompts, roles, skills and tool source.
 Its package name is retained for existing resource imports. It does not define

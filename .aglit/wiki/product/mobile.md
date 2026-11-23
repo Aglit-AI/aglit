@@ -1,17 +1,28 @@
 ---
 type: feature
 title: Mobile
-description: The iOS and Android app presents the signed-in web experience on a phone.
+description: The iPhone and Android app is the signed-in product in your pocket.
 tags: [mobile, ios, android]
 ---
 
-The mobile app is a React Native client in `packages/mobile-app`. It shows the web experience inside a WebView, so the home screen, sign-in, and agent controls stay the same as the browser. iOS and Android builds and store submission are separate from the web deploy.
+The phone app is the same product you use in the browser. Sign-in, the home screen, and the controls match, because the phone shows that experience inside its own window.
 
-Shared WebView surfaces still have to work with touch, a trackpad, and a mouse. Horizontal scrolling needs a swipe, a trackpad gesture, and a scrollbar a mouse can drag. Vertical scrolling inside the page stays available.
+```mermaid
+flowchart LR
+  Phone[iPhone or Android] --> App[Aglit app]
+  App --> Same[The same signed-in product]
+  Same --> Computer[The computer that owns the work]
+```
 
-Store screenshots and listing text are a separate workflow from changing the app.
+Touch has to work. A trackpad has to work. A mouse has to work when the same screen is on a larger display. A row that scrolls sideways needs a finger swipe, a horizontal trackpad gesture, and a scrollbar you can drag. Scrolling up and down inside the page still works.
+
+Sending the app to the Apple or Google store is separate from publishing the website. Store pictures and the words on the listing are their own job. Changing the app does not update those.
+
+The app lives in `packages/mobile-app`.
 
 ## Related
 
 - [Console and site](console.md)
-- [Chat and tasks](chat-and-tasks.md)
+- [The screen](screen.md)
+- [Chat](chat.md)
+- [Invitations](invitations.md)

@@ -21,4 +21,6 @@ Signing in is the account. The computer is the machine. The employee is the work
 
 - [Chat](chat.md)
 - [Computer Use](computer-use.md)
+- [Invitations](invitations.md)
+- [Skills](skills.md)
 - [Anywhere Access](anywhere-access.md)

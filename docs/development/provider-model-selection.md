@@ -1,4 +1,6 @@
 # Shared provider and model selection
+> Readable guide: [Model proxy](../../.aglit/wiki/product/model-proxy.md). This file remains the working note.
+
 
 Host setup, native-mobile setup, desktop agent settings and native-mobile agent
 settings render CustomerProviderModelSelection from host-setup-shared.
