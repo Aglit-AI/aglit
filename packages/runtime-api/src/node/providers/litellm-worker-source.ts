@@ -73,6 +73,12 @@ async def handle(envelope, reply):
         kwargs['model'] = 'openai/' + binding['model']
         kwargs['extra_headers'] = {'ChatGPT-Account-Id': binding['upstreamAccountId'],
                                    'originator': 'codex_cli_rs'}
+        # Codex uses its thread id as both prompt_cache_key and the session_id
+        # routing header. Without the header the backend spreads one thread's
+        # requests across cache replicas and only the shared prefix hits.
+        cache_key = request.get('prompt_cache_key')
+        if isinstance(cache_key, str) and 0 < len(cache_key) <= 256 and cache_key.isprintable():
+            kwargs['extra_headers']['session_id'] = cache_key
         request['store'] = False
         if isinstance(request.get('input'), str):
             request['input'] = [{'role': 'user', 'content': request['input']}]
