@@ -55,6 +55,7 @@ type UseSessionPreludeEventsParams = {
     string,
     { items: SessionTodoItem[]; pendingCount: number; fetchedAt: number }
   >;
+  queuedTodoRefreshInflight: Map<string, Promise<unknown>>;
   setSlowTextFillerPending: Dispatch<SetStateAction<boolean>>;
   setSlowTextFillerText: Dispatch<SetStateAction<string>>;
   setLoading: Dispatch<SetStateAction<boolean>>;
@@ -80,6 +81,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
     setQueuedMessages,
     setQueuedPendingCount,
     queuedTodoRefreshCache,
+    queuedTodoRefreshInflight,
     setSlowTextFillerPending,
     setSlowTextFillerText,
     setLoading,
@@ -218,11 +220,16 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
             ? payload.todos
             : undefined;
         let nextPendingCount: number | null = null;
+        const todoEmployeeId = currentSession?.id === trackedSessionId
+          ? currentSession.employeeId ?? employeeId
+          : employeeId;
+        // Must match useChatTodo's refresh key, or a stale cached/in-flight
+        // fetch overwrites this pushed snapshot until the todo dialog re-fetches.
+        const cacheKey = todoEmployeeId
+          ? JSON.stringify([deviceId ?? null, todoEmployeeId, trackedSessionId])
+          : null;
         if (items) {
           setQueuedMessages(items);
-          const todoEmployeeId = currentSession?.id === trackedSessionId
-            ? currentSession.employeeId ?? employeeId
-            : employeeId;
           if (todoEmployeeId) publishSessionTodoProgress(todoEmployeeId, trackedSessionId, items);
         }
         const summaryRaw = payload?.summary;
@@ -246,8 +253,9 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
           setQueuedPendingCount(nextPendingCount);
         }
 
-        if (items) {
-          const cacheKey = JSON.stringify([deviceId ?? null, employeeId ?? 'unknown', trackedSessionId]);
+        if (items && cacheKey) {
+          // Drop any fetch that started before this change so it cannot land after it.
+          queuedTodoRefreshInflight.delete(cacheKey);
           queuedTodoRefreshCache.set(cacheKey, {
             items,
             pendingCount:
@@ -256,8 +264,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
                 : items.filter(item => isTodoPendingLikeStatus(item.status)).length,
             fetchedAt: Date.now(),
           });
-        } else {
-          const cacheKey = JSON.stringify([deviceId ?? null, employeeId ?? 'unknown', trackedSessionId]);
+        } else if (cacheKey) {
           const cached = queuedTodoRefreshCache.get(cacheKey);
           if (cached && typeof nextPendingCount === 'number') {
             queuedTodoRefreshCache.set(cacheKey, {
@@ -291,9 +298,12 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
       employeeId,
       deviceId,
       currentSession?.id,
+      currentSession?.employeeId,
       sessionId,
       markSessionActive,
       updateAwaitingUserMessageState,
+      queuedTodoRefreshCache,
+      queuedTodoRefreshInflight,
     ]
   );
 

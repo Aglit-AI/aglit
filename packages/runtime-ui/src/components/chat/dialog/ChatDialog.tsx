@@ -2567,6 +2567,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setQueuedMessages,
     setQueuedPendingCount,
     queuedTodoRefreshCache,
+    queuedTodoRefreshInflight,
     setSlowTextFillerPending,
     setSlowTextFillerText,
     setLoading,
