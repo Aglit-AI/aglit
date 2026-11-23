@@ -1,0 +1,118 @@
+import { createHash, randomUUID, sign } from 'node:crypto';
+import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { getAppBaseUrl } from '../../config/remote-config';
+import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
+
+/**
+ * Aglit Account Pool: inference for a team that an Aglit operator granted a managed pool.
+ * The Public API derives the team from this computer's enrolled device key on every request
+ * and forwards inference to the pool host. No OAuth token, API key or refresh token is ever
+ * sent to this computer; it only receives the model response.
+ *
+ * This is an explicit Model proxying connection, never an automatic fallback.
+ */
+export const AGLIT_ACCOUNT_POOL_CONNECTION_ID = 'local:aglit-account-pool';
+
+type TeamPoolMetadata = {
+  object: 'aglit.team_model_pool';
+  name: string;
+  team: { id: string; name: string };
+  pool: string;
+  models: { id: string; provider: string }[];
+};
+
+const METADATA_TTL_MS = 30_000;
+let cached: { key: string; at: number; value: TeamPoolMetadata | null } | undefined;
+
+const modelsBaseUrl = () => `${getAppBaseUrl().replace(/\/+$/, '')}/api/models`;
+
+async function deviceSignedHeaders(userDataPath: string, method: 'GET' | 'POST', url: URL, body: Buffer) {
+  const deviceId = getLocalSessionDeviceId();
+  if (!deviceId) throw Error('Aglit Account Pool requires an enrolled computer');
+  const { key } = await readRemoteDeviceIdentity(userDataPath);
+  const signedPath = `${url.pathname}${url.search}`;
+  const timestamp = new Date().toISOString();
+  const nonce = randomUUID();
+  const bodySha256 = createHash('sha256').update(body).digest('hex');
+  const canonical = [`method=${method}`, `path=${signedPath}`, `timestamp=${timestamp}`, `nonce=${nonce}`,
+    `deviceId=${deviceId}`, `bodySha256=${bodySha256}`].join('\n');
+  return {
+    'x-aglit-device-id': deviceId,
+    'x-aglit-request-timestamp': timestamp,
+    'x-aglit-request-nonce': nonce,
+    'x-aglit-signed-path': signedPath,
+    'x-aglit-body-sha256': bodySha256,
+    'x-aglit-signature-version': 'v1',
+    'x-aglit-signature-algorithm': 'RSA-SHA256',
+    'x-aglit-request-signature': sign('RSA-SHA256', Buffer.from(canonical, 'utf8'), key).toString('base64url'),
+  };
+}
+
+const validMetadata = (value: unknown): value is TeamPoolMetadata => {
+  const data = value as TeamPoolMetadata;
+  return Boolean(data) && data.object === 'aglit.team_model_pool' && typeof data.team?.id === 'string' &&
+    typeof data.team?.name === 'string' && typeof data.pool === 'string' && Array.isArray(data.models) &&
+    data.models.length > 0 && data.models.length <= 32 &&
+    data.models.every(model => typeof model?.id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model.id));
+};
+
+/** Reads the team's grant. A device with no team or no grant gets null (connection not offered). */
+async function readTeamPool(userDataPath: string, force = false): Promise<TeamPoolMetadata | null> {
+  const key = `${getAppBaseUrl()}\n${getLocalSessionDeviceId() ?? ''}`;
+  if (!force && cached?.key === key && Date.now() - cached.at < METADATA_TTL_MS) return cached.value;
+  let value: TeamPoolMetadata | null = null;
+  try {
+    const url = new URL(`${modelsBaseUrl()}/team-pool`);
+    const response = await fetch(url, {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10_000),
+      headers: await deviceSignedHeaders(userDataPath, 'GET', url, Buffer.alloc(0)),
+    });
+    const data = response.ok ? await response.json().catch(() => null) : null;
+    value = validMetadata(data) ? data : null;
+    if (!response.ok) await response.body?.cancel().catch(() => undefined);
+  } catch {
+    value = null;
+  }
+  cached = { key, at: Date.now(), value };
+  return value;
+}
+
+export async function aglitAccountPoolConnections(deps: {
+  userDataPath: string;
+  assertOwner(): Promise<unknown>;
+  connectionIds?: readonly string[];
+}): Promise<LocalModelConnection[]> {
+  if (deps.connectionIds && !deps.connectionIds.includes(AGLIT_ACCOUNT_POOL_CONNECTION_ID)) return [];
+  await deps.assertOwner();
+  const pool = await readTeamPool(deps.userDataPath);
+  if (!pool) return [];
+  const models = pool.models.map(model => model.id);
+  return [{
+    id: AGLIT_ACCOUNT_POOL_CONNECTION_ID,
+    name: `Aglit Account Pool (${pool.team.name})`,
+    kind: 'local',
+    native_voice: false,
+    available: true,
+    // Served by the pool host; this computer holds no provider credential for it.
+    models: pool.models.map(model => ({ id: model.id, name: model.id, provider: 'codex', transport: 'private-endpoint' })),
+    async dispatch(body, signal) {
+      await deps.assertOwner();
+      if (!models.includes(body.model) || signal.aborted) throw Error('Aglit Account Pool model unavailable');
+      const payload = Buffer.from(JSON.stringify(body));
+      const url = new URL(`${modelsBaseUrl()}/v1/responses`);
+      const response = await fetch(url, {
+        method: 'POST', redirect: 'error', body: payload,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
+        headers: {
+          ...(await deviceSignedHeaders(deps.userDataPath, 'POST', url, payload)),
+          'content-type': 'application/json',
+          accept: body.stream ? 'text/event-stream' : 'application/json',
+        },
+      });
+      // A revoked team grant or removed device shows up here; refresh the offer next time.
+      if (response.status === 401 || response.status === 403) cached = undefined;
+      return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
+    },
+  }];
+}

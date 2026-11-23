@@ -7,7 +7,10 @@ The user dialog owns Model proxying, connected accounts and account pools.
 For named providers, the account host issues current access credentials over
 the authorized E2E device channel; the requesting device runs Codex and LiteLLM.
 Refresh credentials stay on the account host. Custom endpoints retain inference
-forwarding through their original device's private encrypted tunnel. A single
+forwarding through their original device's private encrypted tunnel.
+The one server-side inference path is the operator-granted **Aglit Account Pool**
+for a team (`team-v1` dispatches, `MODEL_PROXY_TEAM_POOL_IDS`,
+`MODEL_PROXY_TEAM_USAGE_PATH`); see the contract's "Aglit Account Pool" section. A single
 hosting device remains supported. No Aglit provider choice or public inference
 fallback belongs in that UI or dispatch path.
 
@@ -20,9 +23,10 @@ logic; they are not an alternative agent loop.
 
 ## Legacy installed-service operations
 
-The remaining instructions below describe the older deployed gateway and its
-release/recovery tooling. They do not define current model selection and must
-not be used to restore an inference fallback. Existing installed services are
+The remaining instructions below describe the deployed gateway and its
+release/recovery tooling. Apart from the explicit team-granted Aglit Account Pool,
+they do not define current model selection and must not be used to restore an
+inference fallback. Existing installed services are
 not changed without a separately authorized release.
 
 

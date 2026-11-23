@@ -7,6 +7,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { customModelConnections } from './custom-model-connections';
+import { aglitAccountPoolConnections } from './aglit-account-pool-connection';
 import { ModelConnectionService, type ModelAccessCredential } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { readLocalModelConnections } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
@@ -65,7 +66,8 @@ export async function userModelConnections(storage: FileStorageManager, expected
     const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
     const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
       readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
-    return [...accounts, ...endpoints];
+    const aglitPool = await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
+    return [...accounts, ...endpoints, ...aglitPool];
   };
   const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId);
   const dispatchCredential = async (body: RuntimeApi.ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>) => {

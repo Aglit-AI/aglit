@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// Operator tool: grant (or revoke) a team's access to an Aglit Account Pool.
+// Writes `model-team:<teamId>` in the Production MODEL_COMPANY_ALLOWLIST KV namespace.
+// The record holds only a pool id, model ids and a daily token limit; never a credential.
+//
+//   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --pool demo \
+//     --models gpt-6-astra --daily-token-limit 5000000 [--tier demo] [--apply]
+//   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --show
+//   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --disable [--apply]
+//
+// Without --apply it prints the record it would write. Production writes require
+// explicit human approval (docs/agent-guidance/standing-policies.md).
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
+const auth = require(join(root, 'scripts/deploy/cloudflare-deploy-auth.cjs'));
+
+const args = process.argv.slice(2);
+const flag = name => args.includes(name);
+const value = name => {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+};
+const teamId = value('--team-id')?.trim();
+if (!teamId || teamId.length > 200 || /[\s/]/.test(teamId)) throw Error('--team-id is required');
+
+const wrangler = readFileSync(join(root, 'packages/public-api/wrangler.toml'), 'utf8');
+const namespaceId = wrangler.match(/binding = "MODEL_COMPANY_ALLOWLIST"\s*\nid = "([0-9a-f]{32})"/)?.[1];
+if (!namespaceId) throw Error('MODEL_COMPANY_ALLOWLIST namespace id not found in wrangler.toml');
+const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || '8ccd8a0c0c37fbe50594937c55680004';
+const key = `model-team:${teamId}`;
+const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${namespaceId}/values/${encodeURIComponent(key)}`;
+const token = () => auth.resolveCloudflareDeployToken();
+
+const read = async () => {
+  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${token()}` }, redirect: 'error' });
+  if (response.status === 404) return null;
+  if (!response.ok) throw Error(`KV read failed: ${response.status}`);
+  return JSON.parse(await response.text());
+};
+
+if (flag('--show')) {
+  console.log(JSON.stringify({ key, record: await read() }, null, 2));
+  process.exit(0);
+}
+
+let record;
+if (flag('--disable')) {
+  const current = await read();
+  if (!current) throw Error(`${key} does not exist`);
+  record = { ...current, enabled: false };
+} else {
+  const poolId = value('--pool')?.trim().toLowerCase();
+  const models = (value('--models') ?? '').split(',').map(model => model.trim()).filter(Boolean);
+  const dailyTokenLimit = Number(value('--daily-token-limit'));
+  const tier = value('--tier') ?? 'demo';
+  if (!poolId || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(poolId) || poolId === 'default' || poolId.startsWith('local'))
+    throw Error('--pool must be a named Aglit Account Pool id (not default/local)');
+  if (!models.length || models.length > 32 || models.some(model => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model)))
+    throw Error('--models must list 1-32 model ids');
+  if (!Number.isSafeInteger(dailyTokenLimit) || dailyTokenLimit <= 0) throw Error('--daily-token-limit must be a positive integer');
+  if (!['demo', 'business'].includes(tier)) throw Error('--tier must be demo or business');
+  record = { teamId, poolId, tier, enabled: true, models, dailyTokenLimit, updatedAt: new Date().toISOString() };
+}
+
+console.log(JSON.stringify({ key, record, apply: flag('--apply') }, null, 2));
+if (!flag('--apply')) {
+  console.log('Dry run. Re-run with --apply to write this Production record.');
+  process.exit(0);
+}
+const response = await fetch(endpoint, {
+  method: 'PUT', redirect: 'error', body: JSON.stringify(record),
+  headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'text/plain' },
+});
+if (!response.ok) throw Error(`KV write failed: ${response.status}`);
+const written = await read();
+if (JSON.stringify(written) !== JSON.stringify(record)) throw Error('KV read-back did not match');
+console.log(`Wrote ${key}.`);

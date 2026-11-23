@@ -109,6 +109,12 @@ const trustedKey = trustedKeyFile
 const codexHomes = process.env.MODEL_PROXY_CODEX_HOMES?.trim() || null;
 const codexAccountHomesJson = process.env.MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON?.trim() || null;
 const codexAccountPoolsJson = process.env.MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON?.trim() || null;
+const teamPoolIds = process.env.MODEL_PROXY_TEAM_POOL_IDS?.trim() || null;
+const teamUsagePath = process.env.MODEL_PROXY_TEAM_USAGE_PATH?.trim() || null;
+if (teamPoolIds && !/^[a-z0-9][a-z0-9._-]{0,63}(,[a-z0-9][a-z0-9._-]{0,63})*$/.test(teamPoolIds))
+  throw new Error('MODEL_PROXY_TEAM_POOL_IDS must be a comma-separated list of pool ids.');
+if (teamUsagePath && !/^\/[A-Za-z0-9._/-]+$/.test(teamUsagePath))
+  throw new Error('MODEL_PROXY_TEAM_USAGE_PATH must be an absolute path.');
 const normalizedTrustedKey = trustedKey
   ? trustedKey.includes('BEGIN PUBLIC KEY')
     ? trustedKey
@@ -638,6 +644,14 @@ configured_codex_account_pools_json=${JSON.stringify(codexAccountPoolsJson || ''
 if [ -z "$configured_codex_account_pools_json" ] && [ -f "$configuration_plist" ]; then
   configured_codex_account_pools_json="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON' "$configuration_plist" 2>/dev/null || true)"
 fi
+configured_team_pool_ids=${JSON.stringify(teamPoolIds || '')}
+if [ -z "$configured_team_pool_ids" ] && [ -f "$configuration_plist" ]; then
+  configured_team_pool_ids="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TEAM_POOL_IDS' "$configuration_plist" 2>/dev/null || true)"
+fi
+configured_team_usage_path=${JSON.stringify(teamUsagePath || '')}
+if [ -z "$configured_team_usage_path" ] && [ -f "$configuration_plist" ]; then
+  configured_team_usage_path="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TEAM_USAGE_PATH' "$configuration_plist" 2>/dev/null || true)"
+fi
 configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation || '')}
 if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$configuration_plist" ]; then
   configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$configuration_plist" 2>/dev/null || true)"
@@ -718,6 +732,14 @@ fi
 if [ -n "$configured_codex_account_pools_json" ]; then
   printf '    <key>MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_codex_account_pools_json" >> "$plist"
+fi
+if [ -n "$configured_team_pool_ids" ]; then
+  printf '    <key>MODEL_PROXY_TEAM_POOL_IDS</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_team_pool_ids" >> "$plist"
+fi
+if [ -n "$configured_team_usage_path" ]; then
+  printf '    <key>MODEL_PROXY_TEAM_USAGE_PATH</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_team_usage_path" >> "$plist"
 fi
 if [ -n "$configured_retry_after_quota_rotation" ]; then
   printf '    <key>MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION</key>\n' >> "$plist"

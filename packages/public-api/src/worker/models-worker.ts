@@ -8,6 +8,9 @@ import {
   validNativeBrowserScope, validateNativeBrowserRequest, type NativeBrowserScope,
 } from './native-browser-relay-contract';
 import type { DeviceAuthResult } from './third-party-api/device-signature-auth';
+import { teamsForDevice } from './team-access-catalog';
+import { authorizedDevicesInTeam } from './remote-access/team-device-access';
+import type { ComputerIdentityEnv } from './computer-identity';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
@@ -34,7 +37,30 @@ type ModelUserAccountRecord = ModelAccountSettings & {
   enabled?: boolean;
 };
 
-type ModelsWorkerEnv = {
+/**
+ * Aglit Account Pool grant for one team (`model-team:<teamId>` in MODEL_COMPANY_ALLOWLIST).
+ * Written only by an Aglit operator. Provider credentials never leave the pool host:
+ * the team's devices receive inference responses, not OAuth tokens or API keys.
+ */
+type ModelTeamPoolRecord = {
+  teamId: string;
+  poolId: string;
+  tier: 'demo' | 'business';
+  enabled?: boolean;
+  models: string[];
+  dailyTokenLimit: number;
+};
+
+type TeamPoolAccess = {
+  teamId: string;
+  teamName: string;
+  deviceId: string;
+  poolId: string;
+  models: string[];
+  dailyTokenLimit: number;
+};
+
+type ModelsWorkerEnv = ComputerIdentityEnv & {
   MODEL_COMPANY_ALLOWLIST?: KVNamespace;
   MODEL_WORKER_BASE_URL?: string;
   MODEL_WORKER_RESOLVE_OVERRIDE?: string;
@@ -61,6 +87,10 @@ type ModelsWorkerDependencies = {
 const encoder = new TextEncoder();
 const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const WORKER_IDENTITY_VERSION = 'v1';
+const TEAM_POOL_SIGNATURE_VERSION = 'team-v1';
+const TEAM_POOL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const TEAM_POOL_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const TEAM_POOL_METADATA_PATH = '/team-pool';
 const MODEL_WORKER_MAX_ATTEMPTS = 5;
 // Retry only failures that indicate Cloudflare could not establish a usable
 // origin connection. Do not replay 524 responses: the origin may already have
@@ -188,6 +218,74 @@ const proxyError = (
 const normalizeModelAccountPoolId = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
+const validTeamPoolRecord = (record: ModelTeamPoolRecord | null | undefined, teamId: string): record is ModelTeamPoolRecord =>
+  Boolean(record) && record!.teamId === teamId && record!.enabled !== false &&
+  ['demo', 'business'].includes(record!.tier) &&
+  typeof record!.poolId === 'string' && TEAM_POOL_ID_PATTERN.test(record!.poolId) &&
+  record!.poolId !== 'default' && !record!.poolId.startsWith('local') &&
+  Array.isArray(record!.models) && record!.models.length > 0 && record!.models.length <= 32 &&
+  record!.models.every(model => typeof model === 'string' && TEAM_POOL_MODEL_PATTERN.test(model)) &&
+  Number.isSafeInteger(record!.dailyTokenLimit) && record!.dailyTokenLimit > 0;
+
+/**
+ * Device key -> team -> Aglit Account Pool. Only a request signed by the device's enrolled key
+ * qualifies, and membership is re-read for every request so removing the device from its team,
+ * revoking its key or deleting/disabling the team grant stops the next request.
+ * Returns undefined when the device has no team grant; the account path then applies unchanged.
+ */
+const resolveTeamPoolAccess = async (
+  c: Context<ModelsWorkerContext>
+): Promise<TeamPoolAccess | Response | undefined> => {
+  const user = c.get('authenticatedUser');
+  const proof = c.get('managedDeviceAuth');
+  if (!user?.deviceId || !proof?.ok || proof.deviceId !== user.deviceId || !proof.ownerUserId ||
+      !proof.ownerEmail || proof.ownerUserId !== (user.userId ?? user.id)) return undefined;
+  const kv = c.env.MODEL_COMPANY_ALLOWLIST;
+  if (!kv) return undefined;
+  let teams: Awaited<ReturnType<typeof teamsForDevice>>;
+  try {
+    teams = await teamsForDevice(c.env as never, proof.deviceId);
+  } catch {
+    return proxyError(503, 'team_pool_unavailable', 'Team membership is temporarily unavailable.', { fallbackAllowed: false });
+  }
+  if (teams.length !== 1) return undefined;
+  const [team] = teams;
+  if (team.ownerUserId !== proof.ownerUserId || !team.deviceIds.includes(proof.deviceId)) return undefined;
+  const record = await kv.get<ModelTeamPoolRecord>(`model-team:${team.teamId}`, { type: 'json', cacheTtlBypass: true } as any);
+  if (!record) return undefined;
+  if (!validTeamPoolRecord(record, team.teamId))
+    return proxyError(403, 'team_pool_unavailable', 'The Aglit Account Pool is not enabled for this team.', { fallbackAllowed: false });
+  let allowed: Set<string>;
+  try {
+    allowed = await authorizedDevicesInTeam(c.env as never, team, [proof.deviceId], proof.ownerEmail);
+  } catch {
+    return proxyError(503, 'team_pool_unavailable', 'Team membership is temporarily unavailable.', { fallbackAllowed: false });
+  }
+  if (!allowed.has(proof.deviceId))
+    return proxyError(403, 'team_device_unavailable', 'This computer is not a current member of the team.', { fallbackAllowed: false });
+  return {
+    teamId: team.teamId, teamName: team.teamName, deviceId: proof.deviceId,
+    poolId: record.poolId, models: [...record.models], dailyTokenLimit: record.dailyTokenLimit,
+  };
+};
+
+/** Team pools serve Responses inference and the model list only: no status, voice or browser relay. */
+const teamPoolPathAllowed = (method: string, proxyPath: string): boolean => {
+  const pathname = new URL(proxyPath, 'https://model-proxy.invalid').pathname;
+  return (method === 'POST' && (pathname === '/v1/responses' || pathname === '/backend-api/codex/responses')) ||
+    (method === 'GET' && (pathname === '/v1/models' || pathname === '/backend-api/codex/models'));
+};
+
+const requestedModelId = (body: ArrayBuffer | null): string | null => {
+  if (!body) return null;
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(body)) as { model?: unknown };
+    return typeof parsed.model === 'string' ? parsed.model : null;
+  } catch {
+    return null;
+  }
+};
+
 /** Model-provider access belongs to the verified account, without domain/email/device grants. */
 const resolveAccountModelAccess = async (
   c: Context<ModelsWorkerContext>
@@ -219,6 +317,7 @@ const buildCanonicalDispatch = (params: {
   bodySha256: string;
   localOwnerId?: string;
   localPoolId?: string;
+  team?: TeamPoolAccess;
 }) =>
   [
     `method=${params.method.toUpperCase()}`,
@@ -231,6 +330,14 @@ const buildCanonicalDispatch = (params: {
       ? [
           `localOwnerId=${JSON.stringify(params.localOwnerId)}`,
           `localPoolId=${JSON.stringify(params.localPoolId)}`,
+        ]
+      : []),
+    ...(params.team
+      ? [
+          `teamId=${JSON.stringify(params.team.teamId)}`,
+          `teamPoolId=${JSON.stringify(params.team.poolId)}`,
+          `teamDeviceId=${JSON.stringify(params.team.deviceId)}`,
+          `teamDailyTokenLimit=${JSON.stringify(params.team.dailyTokenLimit)}`,
         ]
       : []),
   ].join('\n');
@@ -275,9 +382,35 @@ export const resolveProxyPath = (requestUrl: string, method: string): string => 
 
 
 const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
-  const allowlist = await resolveAccountModelAccess(c);
+  const teamPool = await resolveTeamPoolAccess(c);
+  if (teamPool instanceof Response) return teamPool;
+  if (teamPool && c.req.method === 'GET' && resolveProxyPath(c.req.url, 'GET') === TEAM_POOL_METADATA_PATH) {
+    // Catalog metadata only. It names the pool and models; it never contains a credential.
+    return c.json({
+      object: 'aglit.team_model_pool', name: 'Aglit Account Pool',
+      team: { id: teamPool.teamId, name: teamPool.teamName },
+      pool: teamPool.poolId, daily_token_limit: teamPool.dailyTokenLimit,
+      models: teamPool.models.map(id => ({ id, provider: 'codex' })),
+    }, 200, { 'Cache-Control': 'no-store' });
+  }
+  const allowlist: Awaited<ReturnType<typeof resolveAccountModelAccess>> = teamPool
+    ? {
+        user: c.get('authenticatedUser')!,
+        modelAccountPoolId: teamPool.poolId,
+        record: {
+          userId: c.get('authenticatedUser')?.userId ?? c.get('authenticatedUser')?.id ?? '',
+          company: { id: teamPool.teamId, name: teamPool.teamName },
+          tier: 'demo',
+          modelAccountPoolId: teamPool.poolId,
+          localModelAccountRequired: false,
+        },
+      }
+    : await resolveAccountModelAccess(c);
   if (allowlist instanceof Response) {
     return allowlist;
+  }
+  if (teamPool && !teamPoolPathAllowed(c.req.method, resolveProxyPath(c.req.url, c.req.method))) {
+    return proxyError(404, 'team_pool_route_unavailable', 'This route is not available for the Aglit Account Pool.', { fallbackAllowed: false });
   }
 
   const isRealtimeCall =
@@ -347,6 +480,12 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   }
   // Do not retain an unsanitized duplicate while inference streams.
   rawRequestBody = null;
+  if (teamPool && c.req.method === 'POST') {
+    const model = requestedModelId(requestBody);
+    if (!model || !teamPool.models.includes(model)) {
+      return proxyError(403, 'team_pool_model_unavailable', 'This model is not in the team\'s Aglit Account Pool.', { fallbackAllowed: false });
+    }
+  }
   const bodySha256 = await sha256Hex(requestBody ?? '');
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
@@ -370,6 +509,18 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   headers.set('x-aglit-company-id', allowlist.record.company.id);
   headers.set('x-aglit-company-tier', allowlist.record.tier);
   headers.set('x-aglit-model-account-pool-id', allowlist.modelAccountPoolId);
+  if (teamPool) {
+    // The device signature was verified above; the pool host trusts only the Worker's team-v1 signature.
+    headers.delete('x-aglit-device-id');
+    headers.set('x-aglit-company-tier', allowlist.record.tier);
+    headers.set('x-aglit-team-id', teamPool.teamId);
+    headers.set('x-aglit-team-device-id', teamPool.deviceId);
+    headers.set('x-aglit-team-daily-token-limit', String(teamPool.dailyTokenLimit));
+  } else {
+    headers.delete('x-aglit-team-id');
+    headers.delete('x-aglit-team-device-id');
+    headers.delete('x-aglit-team-daily-token-limit');
+  }
   if (nativeScope) {
     headers.set('x-aglit-device-id', nativeScope.deviceId);
     headers.set('x-aglit-authenticated-user-id', nativeScope.ownerId);
@@ -404,6 +555,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     bodySha256,
     localOwnerId,
     localPoolId: localOwnerId !== undefined ? allowlist.modelAccountPoolId : undefined,
+    team: teamPool,
   });
   if (workerIdentityPrivateKey) {
     const signature = await signDispatchWithWorkerIdentity(
@@ -412,7 +564,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     );
     headers.set(
       'x-aglit-signature-version',
-      nativeScope ? NATIVE_BROWSER_SIGNATURE_VERSION : localOwnerId !== undefined ? 'v2' : WORKER_IDENTITY_VERSION
+      nativeScope ? NATIVE_BROWSER_SIGNATURE_VERSION : teamPool ? TEAM_POOL_SIGNATURE_VERSION
+        : localOwnerId !== undefined ? 'v2' : WORKER_IDENTITY_VERSION
     );
     headers.set('x-aglit-signature-algorithm', WORKER_IDENTITY_ALGORITHM);
     headers.set('x-aglit-request-signature', signature);
@@ -453,6 +606,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     companyId: allowlist.record.company.id,
     companyTier: allowlist.record.tier,
     modelAccountPoolId: allowlist.modelAccountPoolId,
+    teamId: teamPool?.teamId ?? null,
+    teamDeviceId: teamPool?.deviceId ?? null,
     userEmail: allowlist.user.email ?? null,
   });
 

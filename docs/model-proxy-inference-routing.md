@@ -50,6 +50,51 @@ Gemini through Antigravity delegates renewal to the original signed-in CLI.
 API keys and custom endpoints use their configured authentication. An admitted
 response may finish while the same OAuth account rotates its credential.
 
+## Aglit Account Pool (team grant)
+
+An Aglit operator can grant a whole team an **Aglit Account Pool**. It is the one named
+exception to "credentials go to the requesting device", and it exists for teams whose
+computers must not hold provider credentials. The main case is Production Demo teams,
+whose Host VM guests are operated by external demo users and App Review.
+
+- **Grant.** `model-team:<teamId>` in the Production `MODEL_COMPANY_ALLOWLIST` KV:
+  `{ teamId, poolId, tier, enabled, models[], dailyTokenLimit }`. It holds no credential.
+  Write it with `node packages/public-api/scripts/grant-team-model-pool.mjs` (dry run by
+  default; `--apply` writes, `--disable` revokes, `--show` reads). Production writes need
+  explicit human approval.
+- **Device key → team.** `/api/models/*` requests signed with the computer's enrolled
+  device key resolve the device's single team (`teamsForDevice`) and current authorized
+  membership (`authorizedDevicesInTeam`) on every request, with no cache. No team, no
+  grant, or more than one team means the ordinary account path applies unchanged.
+  A disabled or invalid grant, or a device that is no longer an authorized member, is
+  denied (`fallback_allowed: false`).
+- **Forwarding.** The Worker allows only Responses inference and the model list for the
+  team, checks the model against the grant, and signs a `team-v1` dispatch binding
+  `teamId`, `poolId`, the device id and `dailyTokenLimit`. The pool host
+  (`model-proxy-service`) serves pools listed in `MODEL_PROXY_TEAM_POOL_IDS` only to
+  verified `team-v1` dispatches, never falls back to `default`, and calls the provider
+  with its own accounts. OAuth tokens, API keys and refresh tokens never leave the pool
+  host. The device receives only the response stream.
+- **Quota.** The pool host keeps a rolling 24-hour token count per team in
+  `MODEL_PROXY_TEAM_USAGE_PATH` (device-owned state) and returns 429
+  `team_quota_exhausted` at the signed limit, without switching pools.
+- **Client.** Model proxying offers **Aglit Account Pool (<team>)**
+  (`local:aglit-account-pool`) only when signed `GET /api/models/team-pool` returns the
+  team's grant. It is selected explicitly, like any connection (`useModelProxy` plus the
+  connection id), and it is never an automatic fallback. If it is unavailable, the turn
+  fails visibly.
+- **Revocation.** Removing the computer from the team, revoking or replacing its device
+  key, or disabling or deleting the grant stops the next request. A removed user loses
+  access to the team's computers and cannot start turns. In-flight responses end within
+  the existing request bound.
+- **Trust boundary.** On this path prompts pass through the Public API Worker (TLS ends
+  at Cloudflare) and are not device end-to-end encrypted. A device key works as a bearer
+  credential for its team's pool, so the per-team daily limit bounds misuse by whoever
+  controls a team computer. That person still never obtains a provider credential.
+
+User-owned connected accounts, credential issuance to a user's own team computers,
+custom-endpoint E2E forwarding and `model-user:` records are unchanged.
+
 ## Custom endpoints
 
 Custom endpoints retain private inference proxying. The original host owns the

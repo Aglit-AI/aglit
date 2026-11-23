@@ -20,7 +20,14 @@ export type CanonicalModelDispatchInput = {
   localPoolId?: string;
   localGrantId?: string;
   localSessionId?: string;
+  /** team-v1: the public API derived this team from the verified device key. */
+  teamId?: string;
+  teamPoolId?: string;
+  teamDeviceId?: string;
+  teamDailyTokenLimit?: number;
 };
+
+export const TEAM_POOL_SIGNATURE_VERSION = 'team-v1';
 
 export const buildCanonicalDispatch = (params: CanonicalModelDispatchInput): string =>
   [
@@ -40,6 +47,14 @@ export const buildCanonicalDispatch = (params: CanonicalModelDispatchInput): str
       ? [
           `localGrantId=${JSON.stringify(params.localGrantId)}`,
           `localSessionId=${JSON.stringify(params.localSessionId)}`,
+        ]
+      : []),
+    ...(params.teamId !== undefined
+      ? [
+          `teamId=${JSON.stringify(params.teamId)}`,
+          `teamPoolId=${JSON.stringify(params.teamPoolId)}`,
+          `teamDeviceId=${JSON.stringify(params.teamDeviceId)}`,
+          `teamDailyTokenLimit=${JSON.stringify(params.teamDailyTokenLimit)}`,
         ]
       : []),
   ].join('\n');

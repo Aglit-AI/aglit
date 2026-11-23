@@ -57,8 +57,10 @@ import {
 } from './sanitize-codex-responses.js';
 import {
   buildCanonicalDispatch,
+  TEAM_POOL_SIGNATURE_VERSION,
   type LocalModelSessionGrant,
 } from './local-model-dispatch-contract.js';
+import { recordTeamTokens, teamQuotaRetryAfterSeconds, teamTokensUsed } from './team-pool-quota.js';
 export {
   buildCanonicalDispatch,
   buildLocalModelDispatchSigningInput,
@@ -130,6 +132,9 @@ type ServiceConfig = GlmFallbackConfig & {
   allowUnsignedRequests?: boolean;
   trustedWorkerPublicKey?: string;
   nativeBrowserStateDir?: string;
+  /** Aglit Account Pool ids served only to Worker-signed team-v1 dispatches. */
+  teamPoolIds?: string[];
+  teamUsagePath?: string;
 };
 
 type CodexHomeFailureKind = 'auth_unusable' | 'quota_exhausted';
@@ -2415,6 +2420,20 @@ const normalizeDispatchSignature = (signature: string): string => {
   return `${restored}${pad}`;
 };
 
+type SignedTeamScope = { teamId: string; poolId: string; deviceId: string; dailyTokenLimit: number };
+/** Headers of a team-v1 dispatch; their values are bound by the Worker signature. */
+const signedTeamScope = (headers: IncomingHttpHeaders): SignedTeamScope | undefined => {
+  const teamId = singleHeader(headers, 'x-aglit-team-id');
+  const poolId = singleHeader(headers, 'x-aglit-model-account-pool-id');
+  const deviceId = singleHeader(headers, 'x-aglit-team-device-id');
+  const limitHeader = singleHeader(headers, 'x-aglit-team-daily-token-limit');
+  const dailyTokenLimit = limitHeader && /^[1-9][0-9]{0,14}$/.test(limitHeader) ? Number(limitHeader) : NaN;
+  if (!teamId || teamId.length > 200 || !deviceId || deviceId.length > 200 || !poolId ||
+      !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(poolId) || poolId === 'default' || poolId.startsWith('local') ||
+      !Number.isSafeInteger(dailyTokenLimit)) return undefined;
+  return { teamId, poolId, deviceId, dailyTokenLimit };
+};
+
 const verifyDispatch = (
   req: IncomingMessage,
   body: Buffer,
@@ -2451,7 +2470,8 @@ const verifyDispatch = (
   if (signedPath && signedPath !== requestUrl) {
     return { ok: false, status: 401, message: 'Dispatch signed path mismatch.' };
   }
-  if ((version !== 'v1' && version !== 'v2' && version !== 'v3') || algorithm !== 'RSA-SHA256') {
+  if ((version !== 'v1' && version !== 'v2' && version !== 'v3' && version !== TEAM_POOL_SIGNATURE_VERSION) ||
+      algorithm !== 'RSA-SHA256') {
     return { ok: false, status: 401, message: 'Unsupported dispatch signature algorithm.' };
   }
   const localPoolId = singleHeader(req.headers, 'x-aglit-model-account-pool-id');
@@ -2475,6 +2495,11 @@ const verifyDispatch = (
   if (version === 'v2' && (!workerId || !localPoolId?.startsWith('local:') || !localOwnerId)) {
     return { ok: false, status: 401, message: 'Invalid local account dispatch scope.' };
   }
+  const team = version === TEAM_POOL_SIGNATURE_VERSION ? signedTeamScope(req.headers) : undefined;
+  if (version === TEAM_POOL_SIGNATURE_VERSION && (!workerId || deviceId || !team ||
+      !config.teamPoolIds?.includes(team.poolId))) {
+    return { ok: false, status: 401, message: 'Invalid team pool dispatch scope.' };
+  }
 
   const path = signedPath ?? requestUrl;
   const normalizedSignature = normalizeDispatchSignature(signature);
@@ -2491,6 +2516,8 @@ const verifyDispatch = (
     localPoolId: version === 'v2' || version === 'v3' ? localPoolId! : undefined,
     localGrantId: version === 'v3' ? localGrantId! : undefined,
     localSessionId: version === 'v3' ? localSessionId! : undefined,
+    ...(team ? { teamId: team.teamId, teamPoolId: team.poolId, teamDeviceId: team.deviceId,
+      teamDailyTokenLimit: team.dailyTokenLimit } : {}),
   });
   if (version === 'v3') {
     const localKey = config.localSignerPublicKey?.trim();
@@ -5119,6 +5146,12 @@ const handleProxyRequest = async (
           estimateGlmFallbackCostUsd(responseMetrics.usage)
         );
       }
+      const finishedTeam = singleHeader(req.headers, 'x-aglit-signature-version') === TEAM_POOL_SIGNATURE_VERSION
+        ? signedTeamScope(req.headers) : undefined;
+      if (finishedTeam && config.teamUsagePath && res.statusCode < 400 &&
+          config.teamPoolIds?.includes(finishedTeam.poolId)) {
+        recordTeamTokens(config.teamUsagePath, finishedTeam.teamId, responseMetrics.usage.totalTokens ?? 0);
+      }
       recordUsageEvent(runtimeState, {
         atMs: requestStartedAt,
         statusCode: res.statusCode,
@@ -5301,6 +5334,32 @@ const handleProxyRequest = async (
         error: 'Unauthorized',
         message: verification.message,
       });
+      return;
+    }
+  }
+
+  const teamDispatch = singleHeader(req.headers, 'x-aglit-signature-version') === TEAM_POOL_SIGNATURE_VERSION;
+  const teamScope = teamDispatch ? signedTeamScope(req.headers) : undefined;
+  if (teamDispatch || config.teamPoolIds?.includes(normalizePoolId(requestedModelAccountPoolId))) {
+    // A team pool is reachable only through a verified team-v1 dispatch, and never falls back.
+    const pathname = requestPathname;
+    const allowedPath =
+      (req.method === 'POST' && (pathname === '/v1/responses' || pathname === '/backend-api/codex/responses')) ||
+      (req.method === 'GET' && (pathname === '/v1/models' || pathname === '/backend-api/codex/models'));
+    if (!teamDispatch || !teamScope || config.allowUnsignedRequests || codexPool.fallbackApplied ||
+        codexPool.poolId !== teamScope.poolId || !allowedPath) {
+      json(res, 403, { error: 'team_pool_unavailable', message: 'The Aglit Account Pool is unavailable for this request.' });
+      return;
+    }
+    if (req.method === 'POST' && config.teamUsagePath &&
+        teamTokensUsed(config.teamUsagePath, teamScope.teamId) >= teamScope.dailyTokenLimit) {
+      res.setHeader('Retry-After', String(teamQuotaRetryAfterSeconds(config.teamUsagePath, teamScope.teamId)));
+      json(res, 429, { error: { type: 'aglit_model_proxy_error', code: 'team_quota_exhausted',
+        message: 'This team has used its daily Aglit Account Pool allowance.', fallback_allowed: false } });
+      return;
+    }
+    if (!config.teamUsagePath) {
+      json(res, 503, { error: 'team_pool_unavailable', message: 'Team usage accounting is not configured.' });
       return;
     }
   }
@@ -5837,6 +5896,11 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       const parsed = Number.parseFloat(env.MODEL_PROXY_GLM_FALLBACK_SPEND_LIMIT_USD || '');
       return Number.isFinite(parsed) && parsed >= 0 ? parsed : GLM_FALLBACK_SPEND_LIMIT_USD;
     })(),
+    teamPoolIds: (env.MODEL_PROXY_TEAM_POOL_IDS || '').split(',').map(value => value.trim().toLowerCase())
+      .filter(value => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value) && value !== 'default' && !value.startsWith('local')),
+    teamUsagePath:
+      env.MODEL_PROXY_TEAM_USAGE_PATH?.trim() ||
+      join(process.env.HOME || '.', '.aglit-ai', 'runtime', 'model-proxy-team-usage.json'),
     glmFallbackSpendPath:
       env.MODEL_PROXY_GLM_FALLBACK_SPEND_PATH?.trim() ||
       join(process.env.HOME || '.', '.aglit-ai', 'runtime', 'model-proxy-glm-spend.json'),
