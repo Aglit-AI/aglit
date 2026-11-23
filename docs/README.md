@@ -10,6 +10,13 @@ Public product docs are separate: `https://aglit.ai/docs`, rendered by
 `packages/web-app/src/pages/DocsPage.tsx` from [`packages/cli/README.md`](../packages/cli/README.md).
 Keep internal docs (hostnames, device IDs, credential locations) out of the web-app.
 
+## Product guide
+
+Read the feature pages in [`.aglit/wiki`](../.aglit/wiki/index.md). They are ordinary markdown in this checkout. [Every feature](../.aglit/wiki/product/index.md) is grouped the way a person meets it. [Where the notes live](../.aglit/wiki/code/where-notes-live.md) says which older file matches which page.
+
+The lists below are the working notes: procedures, devices, and credentials.
+
+
 ## Start here
 - [Standing policies](agent-guidance/standing-policies.md) — full rules (former AGENTS.md body)
 - [Memories](agent-guidance/memories.md) — durable facts from past sessions
