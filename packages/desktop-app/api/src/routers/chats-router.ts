@@ -17,6 +17,7 @@ import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
+import { TodoAttentionProjection, scopeTodoAttention } from '../services/task/todo-attention-projection';
 import { streamDeviceChanges } from './device-changes-stream';
 import {
   resolveEmployeeDeviceInventory,
@@ -439,6 +440,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const taskService = container.resolve(TaskService);
 
   const chatHistoryService = container.resolve(ChatHistoryService);
+  const todoAttentionProjection = new TodoAttentionProjection({
+    storage: container.resolve(FileStorageManager), tasks: taskService, todos: sessionTodoService,
+    conversations: chatHistoryService, approvals: toolApprovalService,
+  });
   const browserProfileService = container.resolve(BrowserProfileService);
 
   const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler(
@@ -593,91 +598,63 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         canDeliverSession(session.sessionId, session.employeeId)
       );
       if (String(req.query.todoAttention) === 'true') {
-        try {
-          await toolApprovalService.ensureStorageLoaded();
-          type TodoCandidate = {
-            sessionId: string; employeeId: string; taskId?: string; taskName?: string; ticketId?: string;
-          };
-          const candidates = new Map<string, TodoCandidate>();
-          const excludedSessions = new Set(initialSessions.filter(session =>
-            session.pausedByUser || session.prewarm || (session.status !== 'stopped' && session.status !== 'ended'))
-            .map(session => session.sessionId));
-          const pendingManualInput = new Set(initialSessions.filter(session =>
-            session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending')
-            .map(session => session.sessionId));
-          for (const session of initialSessions) {
-            if (!session.sessionId || !session.employeeId || excludedSessions.has(session.sessionId)) continue;
-            candidates.set(session.sessionId, {
-              sessionId: session.sessionId, employeeId: session.employeeId, taskId: session.taskId,
-              taskName: session.title,
-            });
+        const follow = String(req.query.follow) === 'true';
+        let lastFrame = '';
+        // Each frame is a full scoped inventory; identical frames are not re-sent.
+        const writeAttention = async (): Promise<boolean> => {
+          const sessions = getActiveProviderInvocations().filter(session =>
+            canDeliverSession(session.sessionId, session.employeeId));
+          let frame: Record<string, unknown>;
+          try {
+            const rows = scopeTodoAttention(await todoAttentionProjection.read(), canDeliverSession);
+            frame = { type: 'sessions', sessions, ...rows, ...(follow ? { follow: true } : {}) };
+          } catch {
+            frame = { type: 'sessions', sessions, todoAttentionIncomplete: true, ...(follow ? { follow: true } : {}) };
           }
-          const tasks = await taskService.listTasks({ includeLatestRuns: false });
-          const reviewChats: TodoCandidate[] = [];
-          // Durable p1_system waits: listed as "waiting on X" (paused tasks are never stuck).
-          const waitingChats: Array<TodoCandidate & { waitingOn: string; since?: string; deadlineAt?: string }> = [];
-          for (const task of tasks) {
-            const employeeId = getTaskDefinitionEmployeeId(task);
-            const sessionIds = [task.chatSessionId, task.latestRunChatSessionId];
-            for (const sessionId of sessionIds) {
-              if (typeof sessionId !== 'string' || !sessionId || !employeeId || !canDeliverSession(sessionId, employeeId)) continue;
-              if (task.status === 'ready_for_review') {
-                excludedSessions.add(sessionId);
-                if (sessionId === (task.chatSessionId || task.latestRunChatSessionId) && !reviewChats.some(row => row.taskId === task.id)) {
-                  reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId });
-                }
-                continue;
-              }
-              const wait = task.waitingCondition as
-                { type?: unknown; label?: unknown; started_at?: unknown; deadline_at?: unknown } | null | undefined;
-              if (task.status === 'paused' && wait?.type === 'wait_until' &&
-                  sessionId === (task.chatSessionId || task.latestRunChatSessionId) && !waitingChats.some(row => row.taskId === task.id)) {
-                const iso = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? new Date(value).toISOString() : undefined;
-                waitingChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
-                  waitingOn: typeof wait.label === 'string' && wait.label ? wait.label : task.waitingReason || 'a condition',
-                  since: iso(wait.started_at), deadlineAt: iso(wait.deadline_at) });
-              }
-              if (task.status === 'completed' || task.status === 'paused'
-                || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
-                excludedSessions.add(sessionId);
-                continue;
-              }
-              candidates.set(sessionId, {
-                sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
-              });
-            }
-          }
-          // A ready task with no real todos (or only cancelled todos) has no work to review.
-          const reviewableChats: TodoCandidate[] = [];
-          for (let offset = 0; offset < reviewChats.length && !res.destroyed; offset += 16) {
-            const batch = await Promise.all(reviewChats.slice(offset, offset + 16).map(async candidate => {
-              const items = await sessionTodoService.list(candidate.employeeId, candidate.sessionId);
-              return items.some(item => (!item.type || item.type === 'todo') && item.status !== 'cancelled') ? candidate : null;
-            }));
-            for (const candidate of batch) if (candidate) reviewableChats.push(candidate);
-          }
-          const openTodoChats: Array<TodoCandidate & { openTodoCount: number }> = [];
-          const eligible = [...candidates.values()].filter(({ sessionId }) =>
-            !excludedSessions.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
-          for (let offset = 0; offset < eligible.length && !res.destroyed; offset += 16) {
-            await Promise.all(eligible.slice(offset, offset + 16).map(async candidate => {
-              const { sessionId, employeeId } = candidate;
-              const todo = await sessionTodoService.getSummary(employeeId, sessionId);
-              const openTodoCount = todo.unresolvedItems.filter(item => item.type !== 'message').length;
-              if (!openTodoCount || toolApprovalService.listPendingApprovalsForSession(sessionId)
-                .some(entry => entry.employeeId === employeeId && entry.pausedType === 'manual')) return;
-              const conversation = await chatHistoryService.getConversationById(sessionId, employeeId, {
-                includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
-              });
-              if (conversation?.employeeId !== employeeId) return;
-              openTodoChats.push({ ...candidate, openTodoCount });
-            }));
-          }
-          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats, reviewChats: reviewableChats, waitingChats });
-        } catch {
-          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, todoAttentionIncomplete: true });
+          const serialized = JSON.stringify(frame);
+          if (serialized === lastFrame) return true;
+          lastFrame = serialized;
+          return res.destroyed ? false : writeRemoteSseData(remoteReq, res, frame);
+        };
+        if (!follow) {
+          await writeAttention();
+          res.end();
+          return;
         }
-        res.end();
+        // Follow: push the inventory after each change that can alter it. No timers.
+        let closed = false;
+        let writing = false;
+        let again = false;
+        const release = todoAttentionProjection.subscribe(() => void push());
+        const heartbeat = setInterval(() => {
+          if (!writeRemoteSseComment(remoteReq, res)) close();
+        }, 30_000);
+        const close = () => {
+          if (closed) return;
+          closed = true;
+          release();
+          clearInterval(heartbeat);
+          if (!res.writableEnded) res.end();
+        };
+        const push = async (): Promise<void> => {
+          if (closed) return;
+          if (writing) {
+            again = true;
+            return;
+          }
+          writing = true;
+          try {
+            do {
+              again = false;
+              if (!(await writeAttention())) close();
+            } while (again && !closed);
+          } finally {
+            writing = false;
+          }
+        };
+        req.once('aborted', close);
+        res.once('close', close);
+        await push();
         return;
       }
       writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions });

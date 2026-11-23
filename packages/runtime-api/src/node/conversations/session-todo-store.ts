@@ -6,9 +6,10 @@ import type { HistoryStorage } from './history-runtime-bindings';
 import { resolveSessionPath } from './session-path-resolver';
 export type { TodoListSummary, TodoCompletionCheck } from '../../../provider/session-todos.cjs';
 
-const todoChanges = new Set<() => void>();
+const todoChanges = new Set<(todoPath?: string) => void>();
 
-export function subscribeSessionTodoChanges(listener: () => void): () => void {
+/** Listeners receive the todo file that changed, so readers can invalidate one chat. */
+export function subscribeSessionTodoChanges(listener: (todoPath?: string) => void): () => void {
   todoChanges.add(listener);
   return () => { todoChanges.delete(listener); };
 }
@@ -30,7 +31,7 @@ export class SessionTodoService extends TodoRuntime {
           await fs.promises.rm(temporaryPath, { force: true }).catch(() => {});
           throw error;
         }
-        for (const listener of todoChanges) listener();
+        for (const listener of todoChanges) listener(key);
       },
     }, randomUUID);
   }
