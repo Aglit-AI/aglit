@@ -34,7 +34,7 @@ Keep internal docs (hostnames, device IDs, credential locations) out of the web-
 - [Pipeline controller restart](agent-guidance/pipeline-controller-restart.md) · [Blocked status reader](agent-guidance/pipeline-blocked-status-reader.md)
 - [Pipeline native releases](agent-guidance/pipeline-native-releases.md) · [Package build observation](agent-guidance/package-build-observation.md)
 - [Persistent build areas](architecture/pipeline-persistent-build-areas.md) · [Agle disk budget](operations/agle-disk-budget.md) · [Disposable build storage](development/disposable-build-storage.md)
-- ⚠️ [Pipeline control](architecture/pipeline-control.md) describes the older Worker-hosted design.
+- [Pipelines](architecture/pipeline-control.md) — the retired cloud console was removed. Runs stay on the device. See [package pipelines](agent-guidance/package-pipelines.md).
 
 ## Desktop and Host releases
 - [GitHub installer releases](agent-guidance/github-package-releases.md) · [Customer installer release](agent-guidance/customer-installer-release.md) (large)

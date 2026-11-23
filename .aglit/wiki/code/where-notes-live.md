@@ -7,7 +7,9 @@ tags: [docs, wiki]
 
 Read a feature here first. The pages are short on purpose, with a picture of how the pieces move.
 
-`docs/` is the working shelf. A note there can be a decision, a bug, or a procedure. When a note explains a feature, the readable copy is the wiki page in the table. The original file stays so older links still open, and so the detail an agent needs is not thrown away.
+`docs/` is the working shelf. A note there can be a decision, a bug, or a procedure. When a note explains a feature, the readable copy is the wiki page in the table. The original stays when an agent still needs the procedure, or when the note names a machine or a credential.
+
+A note that describes a retired design is removed. Two of those designs are gone: two-way project replication, and a cloud console that stored pipeline jobs. What replaced them is [Project files](../product/folder-sync.md) and [Pipelines](../product/pipelines.md). The short files under `docs/` keep the current fact and point here.
 
 | You might have opened | Read this |
 | --- | --- |

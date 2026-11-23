@@ -75,5 +75,4 @@ lists `retainedGenerationIds`. A complete runtime retirement receipt must not be
 as deletion or reclaimed disk space for these deliberately retained bundles. The next
 promotion releases the older rollback bundle to ordinary verified cleanup. macOS app-path
 markers and Windows supervisor-aware collection protect the selected rollback payload.
-See [pipeline control](architecture/pipeline-control.md) for authentication, inventory,
-source/artifact provenance and force rollback behavior.
+Rollback keeps the selected previous bundle and stops the displaced generation's processes. See [device-owned handoffs](development/device-owned-pipeline-handoffs.md). The retired cloud console is not the source for inventory or rollback.

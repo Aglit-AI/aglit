@@ -170,7 +170,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native terminal, file and search execution](architecture/native-io-backend.md) — Aglit registry tools authorize requests and resolve agent/session/profile and canonical paths before calling the replaceable NativeIoBackend interface.
 - [Office automation retirement](architecture/office-automation-retirement.md) — The first-party p1_office automation surface is retired.
 - [Pipeline build performance TODO](architecture/pipeline-build-performance-todo.md) — - [ ] Scope Worker release dependencies to their actual web/Worker prerequisites instead of the desktop/native installer closure.
-- [Aglit Pipeline](architecture/pipeline-control.md) — pipelines.aglit.ai is Allen's release console.
+- [Pipelines](architecture/pipeline-control.md) — Pipelines run on the computer that is allowed to run them. The old cloud console was removed.
 - [Pipeline host controller updates](architecture/pipeline-host-controller-updates.md) — Pipeline distinguishes the host controller installer from the desktop runtime in its VM.
 - [Pipeline managed VM releases](architecture/pipeline-managed-runtime.md) — The host application owns VM setup, adoption and local display.
 - [Native desktop CD qualification](architecture/pipeline-native-desktop-qualification.md) — Mac desktop CD uses the canonical authenticated native build and command connections.
@@ -215,7 +215,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Disposable build storage budgets](development/disposable-build-storage.md) — Allen requested permanent disk-growth prevention on November 6, 2026.
 - [Account authentication SPI and enterprise self-hosting](development/enterprise-self-hosting.md) — Account login and model-provider access are different boundaries.
 - [Dev and staging account-provider registration](development/environment-auth-registration.md) — Keep all existing aglit.app and production registrations.
-- [Team project synchronization](development/folder-sync.md) — Use the project chip above the chat input to choose a project for the selected team, then open Sync to manage that team’s project across computers.
+- [Shared project files](development/folder-sync.md) — A registered project lives on its source computer. The retired two-way replication design was removed.
 - [Frontend refresh continuity](development/frontend-hot-refresh.md) — The React root remains mounted for ordinary component edits.
 - [Aglit-managed Headscale for optional SSH](development/headscale-ssh-evaluation.md) — Subsequent decision: use standard SSH over the existing private Cloudflare WebSocket path to avoid an additional coordinator/relay fleet.
 - [Retired navigation and speech services](development/legacy-navigation-retirement.md) — The app uses Account Settings and Agent Settings, including the agent's Skills dialog.
