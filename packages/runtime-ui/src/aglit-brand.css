@@ -34,3 +34,172 @@
       linear-gradient(180deg, #101827, #0b1220);
   }
 }
+
+/* Shared Console design tokens (web + mobile; one web view).
+   Values follow the shared token proposal agreed by the web and mobile design passes.
+   New UI reads these; older components keep their classes until restyled. */
+:root {
+  --aglit-canvas: #fafafa;
+  --aglit-surface-1: #ffffff;
+  --aglit-raised: #ffffff;
+  --aglit-sunken: #f4f4f5;
+  --aglit-line: #e7e7ea;
+  --aglit-line-soft: #f0f0f2;
+  --aglit-ink-1: #0a0a0b;
+  --aglit-ink-2: #3f3f46;
+  --aglit-muted: #71717a;
+  --aglit-accent: #2563eb;
+  --aglit-accent-soft: #eff4ff;
+  --aglit-success: #15803d;
+  --aglit-success-soft: #ecfdf3;
+  --aglit-warning: #b45309;
+  --aglit-warning-soft: #fffbeb;
+  --aglit-danger: #b91c1c;
+  --aglit-danger-soft: #fef2f2;
+
+  --aglit-font-ui: 'Manrope', system-ui, -apple-system, sans-serif;
+  --aglit-font-display: 'Sora', 'Manrope', system-ui, sans-serif;
+  --aglit-text-caption: 11px/16px; /* floor: nothing smaller */
+  --aglit-text-meta: 12px/16px;
+  --aglit-text-ui: 13px/18px;
+  --aglit-text-body: 14px/20px;
+  --aglit-text-lead: 16px/24px;
+  --aglit-text-title: 20px/28px;
+  --aglit-text-display: 28px/34px;
+
+  --aglit-space-1: 4px;
+  --aglit-space-2: 8px;
+  --aglit-space-3: 12px;
+  --aglit-space-4: 16px;
+  --aglit-space-5: 20px;
+  --aglit-space-6: 24px;
+  --aglit-space-8: 32px;
+  --aglit-space-12: 48px;
+
+  --aglit-radius-xs: 6px;
+  --aglit-radius-sm: 8px;
+  --aglit-radius-md: 12px;
+  --aglit-radius-lg: 16px;
+  --aglit-radius-xl: 24px;
+
+  --aglit-elev-1: 0 0 0 1px var(--aglit-line), 0 1px 2px rgb(0 0 0 / 0.04);
+  --aglit-elev-2: 0 8px 24px -8px rgb(0 0 0 / 0.12);
+  --aglit-elev-3: 0 24px 64px -16px rgb(0 0 0 / 0.24);
+
+  --aglit-motion-fast: 120ms;
+  --aglit-motion-base: 180ms;
+  --aglit-motion-slow: 260ms;
+  --aglit-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Touch: controls keep a 44px hit area on coarse pointers. */
+  --aglit-touch-target: 36px;
+  --aglit-icon-size: 16px;
+  /* Translucent bar/overlay material for docks and floating controls. */
+  --aglit-material-bar: rgb(250 250 250 / 0.72);
+  --aglit-material-overlay: rgb(24 24 27 / 0.62);
+  --aglit-material-filter: blur(18px) saturate(1.6);
+  --aglit-material-edge: rgb(255 255 255 / 0.16);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --aglit-touch-target: 44px;
+    --aglit-icon-size: 20px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --aglit-canvas: #0b0b0c;
+    --aglit-surface-1: #141416;
+    --aglit-raised: #1c1c1f;
+    --aglit-sunken: #0f0f11;
+    --aglit-line: #26262b;
+    --aglit-line-soft: #1d1d21;
+    --aglit-ink-1: #f4f4f5;
+    --aglit-ink-2: #d4d4d8;
+    --aglit-muted: #a1a1aa;
+    --aglit-accent: #60a5fa;
+    --aglit-accent-soft: rgb(96 165 250 / 0.14);
+    --aglit-success: #4ade80;
+    --aglit-success-soft: rgb(74 222 128 / 0.12);
+    --aglit-warning: #fbbf24;
+    --aglit-warning-soft: rgb(251 191 36 / 0.12);
+    --aglit-danger: #f87171;
+    --aglit-danger-soft: rgb(248 113 113 / 0.12);
+    --aglit-elev-1: 0 0 0 1px var(--aglit-line);
+    --aglit-material-bar: rgb(20 20 22 / 0.72);
+  }
+}
+
+:root.dark {
+  --aglit-canvas: #0b0b0c;
+  --aglit-surface-1: #141416;
+  --aglit-raised: #1c1c1f;
+  --aglit-sunken: #0f0f11;
+  --aglit-line: #26262b;
+  --aglit-line-soft: #1d1d21;
+  --aglit-ink-1: #f4f4f5;
+  --aglit-ink-2: #d4d4d8;
+  --aglit-muted: #a1a1aa;
+  --aglit-accent: #60a5fa;
+  --aglit-accent-soft: rgb(96 165 250 / 0.14);
+  --aglit-success: #4ade80;
+  --aglit-success-soft: rgb(74 222 128 / 0.12);
+  --aglit-warning: #fbbf24;
+  --aglit-warning-soft: rgb(251 191 36 / 0.12);
+  --aglit-danger: #f87171;
+  --aglit-danger-soft: rgb(248 113 113 / 0.12);
+  --aglit-elev-1: 0 0 0 1px var(--aglit-line);
+  --aglit-material-bar: rgb(20 20 22 / 0.72);
+}
+
+/* Segmented tabs: the default navigation inside dialogs (DialogTabs).
+   One horizontal track at every width; it scrolls sideways when tabs overflow. */
+.aglit-segmented {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--aglit-radius-md);
+  background: var(--aglit-sunken);
+  box-shadow: inset 0 0 0 1px var(--aglit-line-soft);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.aglit-segmented::-webkit-scrollbar { display: none; }
+.aglit-segmented-item {
+  display: inline-flex;
+  flex: 1 0 auto;
+  min-height: calc(var(--aglit-touch-target) - 6px);
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 var(--aglit-space-3);
+  border-radius: calc(var(--aglit-radius-md) - 3px);
+  color: var(--aglit-muted);
+  font: 600 var(--aglit-text-ui) var(--aglit-font-ui);
+  white-space: nowrap;
+  scroll-snap-align: start;
+  transition: background-color var(--aglit-motion-fast) var(--aglit-ease),
+    color var(--aglit-motion-fast) var(--aglit-ease),
+    box-shadow var(--aglit-motion-fast) var(--aglit-ease);
+}
+.aglit-segmented-item svg { width: 16px; height: 16px; flex: none; }
+.aglit-segmented-item:hover { color: var(--aglit-ink-1); }
+.aglit-segmented-item[aria-selected='true'] {
+  background: var(--aglit-raised);
+  color: var(--aglit-ink-1);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--aglit-line-soft);
+}
+.aglit-segmented-item:focus-visible {
+  outline: 2px solid var(--aglit-accent);
+  outline-offset: 2px;
+}
+.aglit-segmented[data-compact='true'] .aglit-segmented-item { padding: 0 var(--aglit-space-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .aglit-segmented-item { transition: none; }
+}
