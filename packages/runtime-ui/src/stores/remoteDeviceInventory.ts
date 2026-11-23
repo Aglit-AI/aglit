@@ -16,6 +16,7 @@ import {
 // Credentials stay private to this closure, never in Zustand state or persistence.
 let authFingerprint: string | null = null;
 let authEpoch = 0;
+let deviceListRevision: number | undefined;
 const getInventoryScope = (): string => {
   const headers = Object.entries(getRemotePublicApiAuthHeaders()).sort(
     ([a], [b]) => a.localeCompare(b)
@@ -29,19 +30,19 @@ const getInventoryScope = (): string => {
   if (fingerprint !== authFingerprint) {
     authFingerprint = fingerprint;
     authEpoch++;
+    deviceListRevision = undefined;
   }
   return String(authEpoch);
 };
-// Revision from the account stream's devices_ready/devices_changed notices. Until one
-// arrives (older Public API, stream not connected) reads keep the short max age.
-let deviceListRevision: number | undefined;
+// Push notices invalidate early; finite active-read freshness also covers missed
+// notices, failed revision publication and disconnected or older account streams.
 export const remoteDeviceInventoryStore = createRemoteDeviceInventoryStore({
   getScopeKey: getInventoryScope,
-  maxAgeMs: () => (deviceListRevision === undefined ? DEVICE_INVENTORY_MAX_AGE_MS : Infinity),
+  maxAgeMs: () => DEVICE_INVENTORY_MAX_AGE_MS,
 });
 export const invalidateRemoteDeviceInventory = () =>
   remoteDeviceInventoryStore.getState().invalidate();
-/** A connect replays the current revision; any change since the last one re-reads once. */
+/** Reconnect replays the published revision; changed notices invalidate the snapshot. */
 export const noteDeviceInventoryRevision = (revision: number) => {
   if (revision === deviceListRevision) return;
   deviceListRevision = revision;
