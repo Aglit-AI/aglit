@@ -151,6 +151,7 @@ const MOBILE_DESKTOP_SCREEN_CODEC_PRIORITY = new Map<string, number>([
 
 type ViewerQualityStatsSample = {
   sampledAt: number;
+  inputMessagesSent: number;
   framesDecoded?: number;
   framesDropped?: number;
   bytesReceived?: number;
@@ -1881,6 +1882,7 @@ export const useWebRtcLiveStreamViewer = ({
         }, restartGraceMs);
       };
 
+      let consecutivePollFailures = 0;
       const scheduleInputChannelRestart = (reason: string): void => {
         if (webRtcInputChannelRestartTimerRef.current != null) {
           return;
@@ -1905,9 +1907,9 @@ export const useWebRtcLiveStreamViewer = ({
             peer.connectionState === 'connected' ||
             peer.iceConnectionState === 'connected' ||
             peer.iceConnectionState === 'completed';
-          if (mediaStillUsable) {
+          if (mediaStillUsable && consecutivePollFailures > 0) {
             console.warn(
-              '[WebRTCLiveStreamWindow] Input channel unavailable while media remains connected',
+            '[WebRTCLiveStreamWindow] Deferring input recovery while signaling is unavailable and media is connected',
               formatWebRtcDebugPayload({
                 sessionId,
                 streamId,
@@ -1919,6 +1921,7 @@ export const useWebRtcLiveStreamViewer = ({
                 connectionState: peer.connectionState,
               })
             );
+            return;
           }
           console.warn(
             '[WebRTCLiveStreamWindow] Restarting WebRTC viewer after input channel loss',
@@ -2568,7 +2571,6 @@ export const useWebRtcLiveStreamViewer = ({
       }, handshakeTimeoutMs);
 
       webRtcSinceRef.current = 0;
-      let consecutivePollFailures = 0;
       const pollEvents = async (): Promise<void> => {
         if (
           !isCurrentWebRtcInstance(instanceToken, peer) ||
@@ -2608,7 +2610,9 @@ export const useWebRtcLiveStreamViewer = ({
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
           }
+          const signalingRecovered = consecutivePollFailures > 0;
           consecutivePollFailures = 0;
+          if (signalingRecovered) scheduleInputChannelRestart('signaling-recovered');
           const events = Array.isArray(payload?.events) ? payload.events : [];
           if (events.length > 0) {
             recordViewerDebugStep('signaling-events', {
@@ -3590,8 +3594,16 @@ export const useWebRtcLiveStreamViewer = ({
       let inboundVideoCodec: any | null = null;
       let localCandidate: any | null = null;
       let remoteCandidate: any | null = null;
+      let inputMessagesSent = 0;
+      const inputLabels = new Set([
+        webRtcInputReliableChannelRef.current?.label,
+        webRtcInputVolatileChannelRef.current?.label,
+      ].filter(Boolean));
       stats.forEach(report => {
         const next = report as any;
+        if (next.type === 'data-channel' && inputLabels.has(next.label)) {
+          inputMessagesSent += getFiniteNumber(next.messagesSent) ?? 0;
+        }
         if (next.type === 'inbound-rtp' && (next.kind === 'video' || next.mediaType === 'video')) {
           inboundVideo = next;
           return;
@@ -3614,6 +3626,7 @@ export const useWebRtcLiveStreamViewer = ({
       const now = Date.now();
       const sample: ViewerQualityStatsSample = {
         sampledAt: now,
+        inputMessagesSent,
         framesDecoded: getFiniteNumber(inboundVideo?.framesDecoded),
         framesDropped: getFiniteNumber(inboundVideo?.framesDropped),
         bytesReceived: getFiniteNumber(inboundVideo?.bytesReceived),
@@ -3731,24 +3744,22 @@ export const useWebRtcLiveStreamViewer = ({
           : null,
       };
       publishWebRtcQualityDebugState('viewer', qualityPayload);
-      const qualityLooksPoor =
-        (bitrateKbps !== undefined && bitrateKbps < 2_500) ||
-        (avgQp !== undefined && avgQp >= 38) ||
-        (droppedFps !== undefined && droppedFps > 1) ||
-        (renderScaleX !== undefined && Math.abs(renderScaleX - 1) > 0.02) ||
-        (renderScaleY !== undefined && Math.abs(renderScaleY - 1) > 0.02);
+      const inputActive = Boolean(previous && inputMessagesSent > previous.inputMessagesSent);
+      const screenActive = (decodedFps ?? 0) + (droppedFps ?? 0) >= 2;
+      const reasons = {
+        lowBitrate: (screenActive || inputActive) && bitrateKbps !== undefined && bitrateKbps < 2_500,
+        lowFps: inputActive && decodedFps !== undefined && decodedFps < 2,
+        highQp: avgQp !== undefined && avgQp >= 38,
+        droppingFrames: droppedFps !== undefined && droppedFps > 1,
+        browserDownscaled:
+          (renderScaleX !== undefined && Math.abs(renderScaleX - 1) > 0.02) ||
+          (renderScaleY !== undefined && Math.abs(renderScaleY - 1) > 0.02),
+      };
 
-      if (qualityLooksPoor) {
+      if (Object.values(reasons).some(Boolean)) {
         console.warn('[WebRTCLiveStreamWindow][Quality] Poor desktop viewer quality sample', {
           ...qualityPayload,
-          reasons: {
-            lowBitrate: bitrateKbps !== undefined && bitrateKbps < 2_500,
-            highQp: avgQp !== undefined && avgQp >= 38,
-            droppingFrames: droppedFps !== undefined && droppedFps > 1,
-            browserDownscaled:
-              (renderScaleX !== undefined && Math.abs(renderScaleX - 1) > 0.02) ||
-              (renderScaleY !== undefined && Math.abs(renderScaleY - 1) > 0.02),
-          },
+          reasons,
         });
       } else {
         console.info(

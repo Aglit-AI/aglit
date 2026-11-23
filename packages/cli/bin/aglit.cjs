@@ -373,7 +373,8 @@ async function main() {
       (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
     if (requestedAnywhereAccess)
       state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
-    const useAnywhereAccess = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId);
+    const useAnywhereAccess = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId &&
+      state.setup?.complete !== false);
     const accessPending = requestedAnywhereAccess && !useAnywhereAccess;
     const pendingAccess = accessPending ? { requiresLocalApproval: state.requiresLocalApproval === true,
       nextAction: state.setup?.nextAction } : undefined;

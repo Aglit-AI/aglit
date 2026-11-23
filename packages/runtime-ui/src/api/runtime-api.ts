@@ -2638,7 +2638,9 @@ const makeRequest = async <T>(
     // invalidate the route that needs to display the original challenge.
     const remoteSessionSetupReason = isPublicAuthPath(path)
       ? null
-      : reason ?? (isRemoteSessionContext && response.status === 401 ? 'invalid_session' : null);
+      : isRemoteSessionContext && response.status === 401 && (!reason || reason === 'not_authorized')
+        ? 'invalid_session'
+        : reason;
     const messageToCheck = typeof errorMessage === 'string' ? errorMessage : '';
     const isInvalidPublicCsrf =
       response.status === 403 &&
