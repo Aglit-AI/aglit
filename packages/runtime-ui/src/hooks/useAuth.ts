@@ -236,9 +236,12 @@ export function useAuth(): UseAuthResult {
           return;
         }
 
-        if (typeof window !== 'undefined' && !isElectronDesktopContext() &&
-            (isBrowserHostedAppHostname(window.location.hostname) ||
-              isBrowserHostedAppContext() || customerHostBridge())) {
+        // Host guest views expose native controls, but account sign-in belongs
+        // to the public Console rather than the guest Desktop OAuth service.
+        if (typeof window !== 'undefined' &&
+            (customerHostBridge() || (!isElectronDesktopContext() &&
+              (isBrowserHostedAppHostname(window.location.hostname) ||
+                isBrowserHostedAppContext())))) {
           await openExternalUrl(buildBrowserHostedLoginUrl(provider));
           return;
         }
