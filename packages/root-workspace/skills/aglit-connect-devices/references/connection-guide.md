@@ -151,14 +151,16 @@ synced, check `git --version`, and install Git through the OS if needed. Run
 `git ls-remote origin HEAD` from the synced checkout to verify GitHub access
 before claiming the device is ready.
 
-A team works as one machine, so GitHub access is shared rather than set up
-per device. One teammate shares the team's GitHub SSH key once with
-`p1_passwords` (`share_file`, website `github`, username `git`). Each
-computer's Pipeline service reads it over the team's private channel and keeps
-it in `~/.aglit-ai/pipelines/repository-access/github-team-key`, readable only
-by that account. Pipeline Git uses it automatically. For Git in a terminal,
-point the account's SSH config at that file. Never copy keys between computers
-or commit them to the project.
+Enrollment sets up project sync; it does not configure GitHub authorization.
+Reuse the original computer's working GitHub login or repository-scoped Git
+configuration. If the user explicitly authorizes sharing a GitHub credential
+with the intended team, use `p1_passwords` through that team's private channel.
+Sharing a credential does not automatically configure Pipeline Git or terminal
+Git on receiving computers. Keep each computer's Git configuration scoped to
+the authorized repository and credential; do not install a shared key as a
+global Git identity. Keep private keys and tokens out of project sync and
+repositories, and verify access to the exact repository before claiming the
+computer is ready.
 
 ## Phones, simulators, and other peripherals
 
