@@ -488,9 +488,11 @@ aglit approvals reject APPROVAL_ID --chat CHAT_ID --reason "Use the staging bran
 ```
 
 `approvals list` shows a chat's pending tool approvals and questions with their
-IDs. Approve one, or answer a question with `--choice` and one of its choice
-IDs. Reject with a reason, which the chat's agent receives. An agent can
-answer other chats' requests but never its own.
+IDs. CLI approval changes are unavailable: its profile-wide SDK credential does
+not establish the originating agent chat or prove a human decision. Use the
+original Console approval UI, or the native `p1_approvals` tool with its genuine
+caller context. Native self-approval and any required authentication still apply;
+a caller-supplied chat ID or environment variable is not approval authority.
 
 ### Soul
 
