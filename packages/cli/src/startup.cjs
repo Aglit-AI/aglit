@@ -22,7 +22,7 @@ function startupPlan(input){
  if(process.platform==='win32'){
   const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
   const script='$ErrorActionPreference="Stop";$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$a=Get-Acl -LiteralPath $env:AGLIT_STARTUP_ROOT;if(!$a.AreAccessRulesProtected -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw "Private startup owner required"};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -ne "Allow" -or $r.IdentityReference.Value -notin @($sid.Value,"S-1-5-18")){throw "Private startup ACL required"}}';
-  execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,AGLIT_STARTUP_ROOT:root}});
+  execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules'),AGLIT_STARTUP_ROOT:root}});
  }
  const installed=privateJson(path.join(root,'installation.json'));
  need(installed.kind==='aglit-computer-use-installation-v1'&&installed.root===root&&installed.profile===profile&&installed.executable===executable&&
@@ -48,7 +48,7 @@ function setStartup(input,enabled,{refreshOnly=false}={}){
   // Hidden PowerShell is the OS launcher only; the fixed private CLI owns app startup and updating.
   const command='"'+powershell+'" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& '+plan.args.map(ps).join(' ')+'"';
   const script=`$ErrorActionPreference='Stop';$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';$n=$env:AGLIT_STARTUP_NAME;$old=$null;$run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run');if($null -ne $run){try{$old=$run.GetValue($n,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}finally{$run.Dispose()}};if($env:AGLIT_STARTUP_REFRESH -eq '1' -and $null -eq $old){return};$allowed=ConvertFrom-Json $env:AGLIT_STARTUP_ALLOWED;if($null -ne $old -and $old -cne $env:AGLIT_STARTUP_COMMAND -and $old -cnotin $allowed){throw 'Unrelated startup entry preserved'};if($env:AGLIT_STARTUP_ENABLED -eq '1'){New-Item -Path $k -Force|Out-Null;Set-ItemProperty -LiteralPath $k -Name $n -Value $env:AGLIT_STARTUP_COMMAND}elseif($null -ne $old){Remove-ItemProperty -LiteralPath $k -Name $n}`;
-  execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,AGLIT_STARTUP_NAME:plan.name,AGLIT_STARTUP_COMMAND:command,AGLIT_STARTUP_ALLOWED:JSON.stringify(priorExecutables.map(p=>'"'+p+'" --computer-use')),AGLIT_STARTUP_ENABLED:enabled?'1':'0',AGLIT_STARTUP_REFRESH:refreshOnly?'1':'0'}});
+  execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules'),AGLIT_STARTUP_NAME:plan.name,AGLIT_STARTUP_COMMAND:command,AGLIT_STARTUP_ALLOWED:JSON.stringify(priorExecutables.map(p=>'"'+p+'" --computer-use')),AGLIT_STARTUP_ENABLED:enabled?'1':'0',AGLIT_STARTUP_REFRESH:refreshOnly?'1':'0'}});
   return {enabled,label:plan.name};
  }
  need(process.platform==='darwin','Unsupported CLI startup platform');
