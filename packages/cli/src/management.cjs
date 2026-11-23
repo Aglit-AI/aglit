@@ -303,9 +303,16 @@ async function managementCommand(configPath, control, command, argument, values,
           summary = listing.summaries?.find(row => row.id === argument);
         } catch (error) { if (!signal.aborted) throw error; }
       }
+      // A chat paused on an approval or a question looks stalled from outside; name
+      // the waiting item so a supervisor can answer it with `aglit approvals`.
+      const paused = detail?.pausedAction;
+      const waiting = paused && paused.status === 'pending' && typeof paused.id === 'string' ? {approvalId:paused.id,
+        kind:paused.type === 'manual' ? 'question' : 'approval',tool:paused.tool?.name ?? null,
+        question:String(paused.tool?.arguments?.x_aglit_ai_approval_request || paused.message || '').slice(0,2000) || null,
+        since:paused.createdAt ?? null} : null;
       return {employeeId:employee,sessionId:argument,title:detail?.title,
         executionStatus:summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown',
-        todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count),
+        waiting,todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count),
         history:{truncated,reason:truncationReason,pagesRead,requestedAssistantReplies:count}};
     }
     if (!sending) {
@@ -523,6 +530,9 @@ function format(command,value) {
     [row.id,row.title,row.lastActivity,row.model,row.lastError].map(clean).join('\t'))];
   else if (command === 'chats-wait') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),'Outcome: '+clean(value.outcome)];
   else if (command === 'chats-get') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),
+    ...(value.waiting ? ['Waiting on '+value.waiting.kind+' '+clean(value.waiting.approvalId)+(value.waiting.tool ? ' ('+clean(value.waiting.tool)+')' : '')+
+      (value.waiting.question ? ': '+clean(value.waiting.question) : ''),
+      '  Details: aglit approvals list --chat '+clean(value.sessionId)] : []),
     'Todos: '+(value.todoSummary ? JSON.stringify(value.todoSummary) : 'none'),
     ...(value.history?.truncated ? ['History truncated ('+value.history.reason+'); older replies may remain unread.'] : []),
     ...(value.messages.length ? value.messages.map(message => '\n'+message.content) : [value.history?.truncated ? 'No assistant replies read before the history limit.' : 'No assistant messages.'])];
