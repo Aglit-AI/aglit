@@ -42,15 +42,15 @@ const resolveToolExecutionPillClassName = ({
   isExecuteToolsGroup?: boolean;
 }): string => {
   if (isError) {
-    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 transition';
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--aglit-color-border)] bg-[var(--aglit-danger-soft)] px-2.5 py-1 text-xs font-medium text-[var(--aglit-color-danger)] transition';
   }
   if (timedOut || showLoadingState) {
-    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 transition';
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--aglit-color-border)] bg-[var(--aglit-warning-soft)] px-2.5 py-1 text-xs font-medium text-[var(--aglit-color-warning)] transition';
   }
   if (isExecuteToolsGroup) {
-    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-slate-400 hover:bg-slate-100';
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-2.5 py-1 text-xs font-medium text-[var(--aglit-color-text)] transition hover:border-[var(--aglit-color-focus)] hover:bg-[var(--aglit-color-raised)]';
   }
-  return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800';
+  return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-2.5 py-1 text-xs font-medium text-[var(--aglit-color-text)] transition hover:border-[var(--aglit-color-focus)] hover:bg-[var(--aglit-color-accent-surface)] hover:text-[var(--aglit-color-link)]';
 };
 
 export const isToolExecutionHiddenFromPill = (
@@ -149,7 +149,7 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
     <>
       {isWaitPreviewExecution(tool) ? (
         <>
-          <Hourglass className="h-3.5 w-3.5 shrink-0 text-neutral-950" aria-hidden="true" />
+          <Hourglass className="h-3.5 w-3.5 shrink-0 text-[var(--aglit-color-text)]" aria-hidden="true" />
           <WaitPillLabel execution={tool} />
         </>
       ) : (
@@ -161,17 +161,17 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
         />
       )}
       {nativeActions.length > 0 ? (
-        <span className={failedNativeActions ? 'text-red-700' : 'text-neutral-500'}>
+        <span className={failedNativeActions ? 'text-[var(--aglit-color-danger)]' : 'text-[var(--aglit-color-secondary)]'}>
           {nativeActions.length} {nativeActions.length === 1 ? 'action' : 'actions'}
           {failedNativeActions > 0 ? ` · ${failedNativeActions} failed` : ''}
         </span>
       ) : null}
       {visualState?.isError ? (
-        <AlertCircle size={12} className="text-red-600" aria-hidden="true" />
+        <AlertCircle size={12} className="text-[var(--aglit-color-danger)]" aria-hidden="true" />
       ) : visualState?.timedOut ? (
-        <Clock size={12} className="text-amber-700" aria-hidden="true" />
+        <Clock size={12} className="text-[var(--aglit-color-warning)]" aria-hidden="true" />
       ) : showLoadingState ? (
-        <Loader2 size={12} className="animate-spin text-amber-700" aria-hidden="true" />
+        <Loader2 size={12} className="animate-spin text-[var(--aglit-color-warning)]" aria-hidden="true" />
       ) : null}
     </>
   );

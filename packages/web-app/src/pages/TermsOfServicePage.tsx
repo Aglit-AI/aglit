@@ -22,50 +22,50 @@ export function TermsOfServicePage(): React.JSX.Element {
   }, []);
 
   return (
-    <div className="min-h-screen overflow-y-auto bg-white font-sans text-neutral-950">
+    <div className="min-h-screen overflow-y-auto bg-[var(--aglit-color-canvas)] font-sans text-[var(--aglit-color-text)]">
       <div className="mx-auto flex min-h-screen w-full max-w-3xl flex-col px-4 py-10 sm:px-6 lg:px-8">
         <header className="mb-10">
           <div className="flex flex-wrap items-center justify-between gap-4">
             {!isMobileClient && (
               <Link
                 to="/"
-                className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-700 transition-colors hover:text-black"
+                className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--aglit-color-text)] transition-colors hover:text-[var(--aglit-color-text)]"
               >
                 <span aria-hidden="true">←</span> {t('webApp.legal.terms.backToAglit')}
               </Link>
             )}
-            <p className="text-sm text-neutral-500">
+            <p className="text-sm text-[var(--aglit-color-secondary)]">
               {t('webApp.legal.terms.lastUpdated', { date: termsVersion })}
             </p>
           </div>
-          <h1 className="mt-6 text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">
+          <h1 className="mt-6 text-4xl font-semibold tracking-tight text-[var(--aglit-color-text)] sm:text-5xl">
             {t('webApp.legal.terms.title')}
           </h1>
-          <p className="mt-4 max-w-3xl text-lg text-neutral-600">
+          <p className="mt-4 max-w-3xl text-lg text-[var(--aglit-color-secondary)]">
             {t('webApp.legal.terms.subtitle')}
           </p>
         </header>
 
-        <main className="space-y-10 border-t border-neutral-200 pt-8">
+        <main className="space-y-10 border-t border-[var(--aglit-color-border)] pt-8">
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.acceptance.title')}
             </h2>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.acceptance.body')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.acceptance.body')}</p>
           </section>
 
           {(['license', 'billing', 'automation'] as const).map(section => (
             <section key={section} id={section === 'license' ? 'aglit-license' : section} className="space-y-4">
-              <h2 className="text-2xl font-semibold text-neutral-950">
+              <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
                 {t(`webApp.legal.terms.sections.${section}.title`)}
               </h2>
-              <p className="text-neutral-600">{t(`webApp.legal.terms.sections.${section}.body`)}</p>
+              <p className="text-[var(--aglit-color-secondary)]">{t(`webApp.legal.terms.sections.${section}.body`)}</p>
               {section === 'license' && (
                 <details>
                   <summary className="cursor-pointer font-semibold">
                     {t('webApp.legal.terms.sections.license.fullText')}
                   </summary>
-                  <div lang="en" className="mt-4 whitespace-pre-line text-neutral-600">
+                  <div lang="en" className="mt-4 whitespace-pre-line text-[var(--aglit-color-secondary)]">
                     {aglitLicense}
                   </div>
                 </details>
@@ -73,14 +73,14 @@ export function TermsOfServicePage(): React.JSX.Element {
             </section>
           ))}
 
-          <section className="space-y-4 rounded-2xl border border-neutral-300 bg-neutral-50 p-6">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+          <section className="space-y-4 rounded-2xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-6">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.criticalWarnings.title')}
             </h2>
-            <p className="text-neutral-700">
+            <p className="text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.criticalWarnings.intro')}
             </p>
-            <ul className="ml-4 list-disc space-y-2 text-neutral-600">
+            <ul className="ml-4 list-disc space-y-2 text-[var(--aglit-color-secondary)]">
               <li>
                 {t('webApp.legal.terms.sections.criticalWarnings.items.unintendedConsequences')}
               </li>
@@ -95,34 +95,34 @@ export function TermsOfServicePage(): React.JSX.Element {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.disclaimer.title')}
             </h2>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.disclaimer.body')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.disclaimer.body')}</p>
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.limitation.title')}
             </h2>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.limitation.body')}</p>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.limitation.excludedDamages')}</p>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.limitation.aggregateLimit')}</p>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.limitation.applicability')}</p>
-            <h3 className="text-lg font-semibold text-neutral-950">
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.limitation.body')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.limitation.excludedDamages')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.limitation.aggregateLimit')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.limitation.applicability')}</p>
+            <h3 className="text-lg font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.mandatoryRights.title')}
             </h3>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.mandatoryRights.body')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.mandatoryRights.body')}</p>
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.responsibilities.title')}
             </h2>
-            <p className="text-neutral-600">
+            <p className="text-[var(--aglit-color-secondary)]">
               {t('webApp.legal.terms.sections.responsibilities.intro')}
             </p>
-            <ul className="ml-4 list-disc space-y-2 text-neutral-600">
+            <ul className="ml-4 list-disc space-y-2 text-[var(--aglit-color-secondary)]">
               <li>{t('webApp.legal.terms.sections.responsibilities.items.backups')}</li>
               <li>{t('webApp.legal.terms.sections.responsibilities.items.monitorActions')}</li>
               <li>{t('webApp.legal.terms.sections.responsibilities.items.providerCredits')}</li>
@@ -132,59 +132,59 @@ export function TermsOfServicePage(): React.JSX.Element {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.indemnification.title')}
             </h2>
-            <p className="text-neutral-600">
+            <p className="text-[var(--aglit-color-secondary)]">
               {t('webApp.legal.terms.sections.indemnification.body')}
             </p>
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.termination.title')}
             </h2>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.termination.body')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.termination.body')}</p>
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.changes.title')}
             </h2>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.changes.body')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.changes.body')}</p>
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.dataUsage.title')}
             </h2>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.dataUsage.intro')}</p>
-            <ul className="ml-4 list-disc space-y-2 text-neutral-600">
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.dataUsage.intro')}</p>
+            <ul className="ml-4 list-disc space-y-2 text-[var(--aglit-color-secondary)]">
               <li>{t('webApp.legal.terms.sections.dataUsage.items.anonymizedData')}</li>
               <li>{t('webApp.legal.terms.sections.dataUsage.items.patterns')}</li>
               <li>{t('webApp.legal.terms.sections.dataUsage.items.conversationProcessing')}</li>
             </ul>
-            <p className="mt-4 text-neutral-600">
+            <p className="mt-4 text-[var(--aglit-color-secondary)]">
               {t('webApp.legal.terms.sections.dataUsage.optOut')}
             </p>
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.governingLaw.title')}
             </h2>
-            <p className="text-neutral-600">{t('webApp.legal.terms.sections.governingLaw.body')}</p>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.governingLaw.body')}</p>
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-neutral-950">
+            <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.contact.title')}
             </h2>
-            <p className="text-neutral-600">
+            <p className="text-[var(--aglit-color-secondary)]">
               {t('webApp.legal.terms.sections.contact.prefix')}{' '}
               <a
                 href="mailto:legal@aglit.ai"
-                className="font-semibold text-neutral-950 underline underline-offset-4 hover:text-neutral-600"
+                className="font-semibold text-[var(--aglit-color-text)] underline underline-offset-4 hover:text-[var(--aglit-color-secondary)]"
               >
                 legal@aglit.ai
               </a>

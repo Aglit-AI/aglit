@@ -1,3 +1,4 @@
+import { StartupSplash } from '../../shared-ui/src/components/StartupSplash';
 import { DesktopWebPage } from '../../runtime-ui/src/pages/DesktopWebPage';
 import { detectMobileEmbed } from '../../runtime-ui/src/utils/mobileEmbed';
 import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppLinkHandoff';
@@ -85,7 +86,7 @@ const BLOG_INDEX_STRUCTURED_DATA = {
   })),
 };
 
-const APP_ROUTE_FALLBACK = <div className="min-h-screen bg-white" aria-hidden="true" />;
+const APP_ROUTE_FALLBACK = <StartupSplash />;
 const LOCAL_REMOTE_ACCESS_PORT =
   typeof import.meta !== 'undefined' &&
   typeof import.meta.env?.VITE_SUBDOMAIN_PROXY_PORT === 'string' &&
@@ -489,7 +490,7 @@ function App() {
     <Router>
       <AnalyticsListener />
       <SeoListener />
-      <div className="min-h-screen bg-white text-black">
+      <div className="min-h-screen bg-[var(--aglit-color-canvas)] text-[var(--aglit-color-text)]">
         <Suspense fallback={APP_ROUTE_FALLBACK}>
           <Routes>
             {/* Landing page routes (aglit.ai) */}

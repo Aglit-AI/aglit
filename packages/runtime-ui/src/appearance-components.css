@@ -135,3 +135,5 @@ html .aglit-new-chat-composer-surface .aglit-new-chat-composer { background: tra
   color: var(--aglit-color-text);
 }
 .aglit-media-cursor-fill { background-color: var(--aglit-color-media-text); }
+
+:root .aglit-model-menu { border-color: var(--aglit-line-soft); }

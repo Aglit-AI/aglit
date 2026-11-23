@@ -107,8 +107,8 @@ export const InitializeTaskRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-1.5">
       <RequestHeader title="Initialize Task" />
       {title && (
-        <div className="text-[10px] text-slate-400">
-          <span className="font-medium text-slate-300">Task Title:</span> “{title}”
+        <div className="text-[10px] text-[var(--aglit-color-secondary)]">
+          <span className="font-medium text-[var(--aglit-color-text)]">Task Title:</span> “{title}”
         </div>
       )}
     </div>

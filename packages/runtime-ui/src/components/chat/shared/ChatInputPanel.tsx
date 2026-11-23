@@ -749,7 +749,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 aria-label={t('chat.terminateRequest')}
               >
                 <span
-                  className={`${isInlineLayout ? 'h-[11px] w-[11px]' : 'h-2.5 w-2.5'} rounded-sm bg-white`}
+                  className={`${isInlineLayout ? 'h-[11px] w-[11px]' : 'h-2.5 w-2.5'} rounded-sm bg-[var(--aglit-color-voice)]`}
                 />
               </button>
             ) : (

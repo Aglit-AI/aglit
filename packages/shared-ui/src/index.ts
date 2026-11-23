@@ -81,3 +81,5 @@ export {
 } from './utils/sanitize';
 
 export { AuthenticationDialogHeader } from './components/AuthenticationDialogHeader';
+
+export { StartupSplash } from './components/StartupSplash';
