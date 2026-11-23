@@ -117,7 +117,7 @@ import { desktopStreamForTarget } from '../live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
-import { ChatModelPicker, saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
+import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -6832,9 +6832,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .join(' ')
     .trim();
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
-  const projectFolderName = currentSession && normalizeSessionId(currentSession.id) === effectiveSessionId
-    ? currentSession.sessionContext?.projectFolderName
-    : undefined;
   const chatModelSettings = currentSession?.sessionContext?.providerSettings;
   const chatModelDefaults = resolvedApiAgent?.providerSettings ?? agent?.providerSettings;
   const hasChatModelSelection = Boolean(chatModelSettings?.chatEndpointId || (
@@ -7300,18 +7297,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
-        {projectFolderName !== undefined && (
-          <p className={`mb-1 truncate px-1 text-xs ${isPublicLayout ? 'text-neutral-600' : 'text-slate-300'}`} title={projectFolderName ?? undefined}>
-            Project: {projectFolderName ?? 'None'}
-          </p>
-        )}
         {!nativeHistoryReadOnly && linkedTaskId && persistedTaskMetadata?.status === 'ready_for_review' && (
           <TaskReviewCompletion className="mb-2" taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
             onCompleted={() => void refreshReviewStatus()} onError={showError} />
         )}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
-          modelPicker={chatModelPicker ? <ChatModelPicker key={settingsSessionId} {...chatModelPicker} compact /> : undefined}
           attachmentStorageKey={attachmentKey}
           showUnsafeWarning={false}
           followUpMessage={message}
