@@ -9,6 +9,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
+import { devFlipResilience } from '../../scripts/dev/vite-dev-flip-resilience.cjs';
+import { lastGoodModules } from '../../scripts/dev/vite-last-good-modules.cjs';
 import { LOCAL_WEB_VITE_PORT } from '../types/src/local-dev-origins';
 import { firstPartyObfuscation } from '../../scripts/deploy/vite-first-party-obfuscation.cjs';
 
@@ -86,7 +88,7 @@ export default defineConfig(({ mode, command }) => {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('website'),
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [{
+  plugins: [devFlipResilience(), lastGoodModules({ name: 'website' }), {
     name: 'home-marketing-metadata',
     transformIndexHtml: {
       order: 'pre',

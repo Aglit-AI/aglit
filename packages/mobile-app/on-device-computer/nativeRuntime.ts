@@ -5,12 +5,13 @@ import { browseNativeProjectDirectory } from './nativeProjectDirectory';
 import {mobileAccountServerController} from './accountServer';
 import { describeMobileSshAccess } from './mobileSsh';
 import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
-import { DEFAULT_AGENT_EXAMPLE_PHRASES, getToolSchema } from '@aglit-ai/types';
+import { DEFAULT_AGENT_EXAMPLE_PHRASES, getToolSchema, normalizeProviderReasoningEffort, type ProviderModelSettings } from '@aglit-ai/types';
 import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import type { NativeTaskStore } from './taskStore';
 import { NativeSessionStore } from './sessionStore';
+import { readMobileLocalAccountId, readMobileModelSelection } from './mobileModelSelection';
 
 type Schema = Record<string, unknown>;
 type RuntimeOptions = {
@@ -26,7 +27,7 @@ type RuntimeOptions = {
   sharedMemories?(input:{memory_query?:string;memory_path?:string}):Promise<unknown>;
   models?(): Promise<Array<{ id: string; name: string }>>;
   modelSettings?(): { useModelProxy: boolean; connectionId: string | null };
-  modelCatalog?(useModelProxy?: boolean, connectionId?: string | null): Promise<{ models: Array<{ id: string; name: string; provider?: string }>; accounts: unknown[]; proxyingEnabled: boolean }>;
+  modelCatalog?(useModelProxy?: boolean, connectionId?: string | null): Promise<{ models: Array<{ id: string; name: string; provider?: string }>; accounts: import('@aglit-ai/types').RuntimeApi.ModelConnectionSnapshot['connections']; proxyingEnabled: boolean }>;
   voiceAvailable?(): Promise<boolean>;
   voiceGeneration?(): number;
   settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string; voiceGender?: 'female' | 'male' };
@@ -137,8 +138,10 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     else if (input.body !== undefined) throw new Error('Unexpected native request body');
     if (object(input.body) && input.operationId !== 'executeAgentTool') {
       const body = input.body;
-      if ((body.employeeId !== undefined && body.employeeId !== sessions.employeeId) || (input.operationId !== 'updateAgentModelSelection' && body.model !== undefined && body.model !== options.state().model) ||
-          (input.operationId !== 'updateAgentModelSelection' && body.provider !== undefined && body.provider !== (options.state().provider ?? 'codex'))) throw new Error('Foreign mobile provider scope denied');
+      const chatSettings = input.operationId === 'providerStreamPublic' && typeof body.sessionId === 'string' ? sessions.chatProviderSettings(body.sessionId) : undefined;
+      const state = options.state();
+      if ((body.employeeId !== undefined && body.employeeId !== sessions.employeeId) || (input.operationId !== 'updateAgentModelSelection' && body.model !== undefined && body.model !== (chatSettings?.chatModel ?? state.model)) ||
+          (input.operationId !== 'updateAgentModelSelection' && body.provider !== undefined && body.provider !== (chatSettings?.chatProvider ?? state.provider ?? 'codex'))) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
       if (Array.isArray(body.attachments) && body.attachments.length && (input.operationId !== 'providerStreamPublic' || !options.chatAttachments))
         throw new Error('Attachments are not supported by this phone computer yet. Your message and attachments have not been sent.');
@@ -375,7 +378,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256)
               throw new Error('Invalid native tool envelope');
             if (!closed(params, ['name', 'arguments'])) throw new Error('Invalid native tool parameter fields');
-            if (!['p1_task', 'p1_todo', 'p1_system', 'p1_employee', 'p1_file', 'p1_pipeline'].includes(String((params as Record<string, unknown>).name))) {
+            if (!['p1_task', 'p1_todo', 'p1_system', 'p1_employee', 'p1_file', 'p1_pipeline', 'p1_chat'].includes(String((params as Record<string, unknown>).name))) {
               const knownNames = ['p1_terminal', 'p1_file', 'p1_desktop', 'p1_browser', 'p1_browser_use', 'p1_computer_use', 'p1_livestream'];
               const name = (params as Record<string, unknown>).name;
               throw new Error('Unsupported native tool name: ' + (typeof name === 'string' && (knownNames.includes(name) || /^(?:aglit[._])?p1_[a-z_]{1,48}$/.test(name)) ? name : typeof name));
@@ -392,10 +395,42 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             if (values.x_aglit_ai_tool_reason !== undefined && typeof values.x_aglit_ai_tool_reason !== 'string' || values.x_aglit_ai_risk_score !== undefined && (typeof values.x_aglit_ai_risk_score !== 'number' || !Number.isInteger(values.x_aglit_ai_risk_score) || values.x_aglit_ai_risk_score < 0 || values.x_aglit_ai_risk_score > 100) || values.__userInitiated !== undefined && typeof values.__userInitiated !== 'boolean') throw new Error('Invalid task metadata');
             delete values.x_aglit_ai_tool_reason; delete values.x_aglit_ai_risk_score; delete values.__userInitiated;
             const name = (params as Record<string, unknown>).name;
+            if (name === 'p1_chat') {
+              if (values.action !== 'set_provider_settings' || values.employee_id !== sessions.employeeId ||
+                  typeof values.session_id !== 'string' || !closed(values, ['action', 'employee_id', 'session_id', 'provider_settings']))
+                throw Error('Unsupported native chat settings request');
+              const sessionId = values.session_id;
+              for (const selector of [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId]) {
+                if (selector !== undefined && selector !== 'hidden' && selector !== sessionId) throw Error('Chat session selectors disagree');
+              }
+              sessions.conversation(sessionId);
+              const settings = values.provider_settings;
+              if (!object(settings) || !closed(settings, ['chatProvider', 'chatModel', 'chatEndpointId', 'useModelProxy', 'reasoningEffort']) ||
+                  typeof settings.chatModel !== 'string' || typeof settings.chatEndpointId !== 'string') throw Error('Invalid native chat settings');
+              const effort = typeof settings.reasoningEffort === 'string' ? normalizeProviderReasoningEffort(settings.reasoningEffort) : null;
+              if (settings.reasoningEffort !== undefined && !effort) throw Error('Invalid reasoning effort');
+              const next: ProviderModelSettings = effort ? { reasoningEffort: effort } : {};
+              if (settings.chatModel) {
+                const selection = readMobileModelSelection({ provider: settings.chatProvider, model: settings.chatModel,
+                  useModelProxy: settings.useModelProxy, connectionId: settings.useModelProxy === true ? settings.chatEndpointId || null : null });
+                if (!options.modelCatalog || (!selection.useModelProxy && !readMobileLocalAccountId(selection.provider, settings.chatEndpointId))) throw Error('Choose an available account for this chat');
+                const catalog = await options.modelCatalog(selection.useModelProxy, settings.chatEndpointId);
+                if (!catalog.accounts.some(account => account.available && account.id === settings.chatEndpointId &&
+                    account.models.some(model => model.provider === selection.provider && model.id === selection.model)))
+                  throw Error('Selected account model unavailable');
+                Object.assign(next, { chatProvider: selection.provider, chatModel: selection.model,
+                  useModelProxy: selection.useModelProxy, chatEndpointId: settings.chatEndpointId });
+              } else if (settings.chatProvider !== undefined || settings.chatEndpointId || settings.useModelProxy !== undefined) {
+                throw Error('An account override requires a model');
+              }
+              await sessions.setChatProviderSettings(sessionId, next, () => admit(input));
+              const data = { success: true, sessionId, providerSettings: sessions.chatProviderSettings(sessionId) };
+              return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
+            }
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
             const settingsControl=name==='p1_system'&&['get_account_server','inspect_account_server','set_account_server','sign_in_account_server','get_device_metadata','get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
-            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project','initialize_project','rename_project','remove_project'].includes(String(values.action));
+            const projectPreferences = name === 'p1_system' && ['get_team_projects','initialize_project','rename_project','remove_project'].includes(String(values.action));
             const projectRead = name === 'p1_file' && values.action === 'browse';
             const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
             const employeeDirectory = name === 'p1_employee' && values.action === 'list';
@@ -441,7 +476,6 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 if (!schema || !options.computer) throw Error('Native projects unavailable');
                 options.validate(schema as Schema, values);
                 if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
-                if (values.action === 'select_project' && (typeof values.path !== 'string' || !values.path)) throw Error('Project directory required');
                 let folders = await options.computer.projectDirectories(values.team_id as string | undefined);
                 if(values.action==='remove_project'){
                   const sync=options.employeeTool?.projectSync;
@@ -520,11 +554,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                     }
                   } finally { invalidationListeners.delete(cancel); }
                 } else {
-                  const projects = folders.filter(folder => folder.enabled).map(folder => folder.path);
-                  const selected = values.action === 'select_project'
-                    ? (await browseNativeProjectDirectory(options.computer, values.path as string)).path
-                    : projects[0] ?? null;
-                  data = {action:values.action,success:true,projects:[...new Set([...(selected?[selected]:[]),...projects])],selected,team_projects:folders};
+                  data = {action:values.action,success:true,projects:folders.filter(folder => folder.enabled).map(folder => folder.path),team_projects:folders};
                 }
               } else if (projectSchemaRead) {
                 if (!options.computer || values.tool_name !== 'p1_file' || values.tool_action !== undefined && values.tool_action !== 'browse' ||
@@ -540,7 +570,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             } else if (name === 'p1_employee') {
               if (!options.employeeTool) throw new Error('Employee communication unavailable');
               data = await options.employeeTool.execute(values);
-            } else data = name === 'p1_todo' ? await sessions.todo(selectors[0] as string, values) : await options.tasks!.execute(values);
+            } else if (name === 'p1_todo') {
+              const sessionId = selectors[0] as string;
+              data = await sessions.todo(sessionId, values);
+              if (values.action !== 'view') await options.tasks?.reconcileTodoReview(sessionId, values.action === 'add');
+            } else data = await options.tasks!.execute(values);
             if (projectPreferences || projectRead || projectSchemaRead) admit(input);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
           }
@@ -639,7 +673,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               ticketId: tickets.get(session.id), openTodoCount,
             } : null;
           }))).filter(Boolean);
-          send({ type: 'sessions', sessions: sessions.activeSummaries(), openTodoChats });
+          send({ type: 'sessions', sessions: sessions.activeSummaries(), openTodoChats, reviewChats: options.tasks?.reviewChats() ?? [] });
         } catch {
           send({ type: 'sessions', sessions: sessions.activeSummaries(), todoAttentionIncomplete: true });
         } finally {

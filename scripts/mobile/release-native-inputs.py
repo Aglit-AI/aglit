@@ -416,6 +416,52 @@ def remove_owned_cohort(path):
     shutil.rmtree(path)
 
 
+def closed_incomplete_cohort(path):
+    """True only when an incomplete owned cohort provably has no live writer.
+
+    An interrupted build (disk reserve stop, cancellation, reboot) leaves a
+    cohort without manifest.json. Every recorded builder must be gone (its
+    original process occurrence absent and its process group absent), no
+    consumer pin may be live, and no running process may reference the cohort
+    path (detached Gradle/Kotlin/Cargo daemons run in other groups). Anything
+    unknown keeps the cohort preserved.
+    """
+    if not owned_cohort(path) or (path / 'manifest.json').exists():
+        return False
+    try:
+        if pinned(path):
+            return False
+        for receipt_path in sorted(path.glob('*.process.json')):
+            if receipt_path.is_symlink() or not receipt_path.is_file() or receipt_path.stat().st_size > 8192 or receipt_path.stat().st_uid != os.getuid():
+                return False
+            receipt = json.loads(receipt_path.read_text())
+            native, group = receipt.get('startedOccurrence'), receipt.get('pgid')
+            if receipt.get('owner') != OWNER or not isinstance(native, dict) or type(native.get('pid')) is not int or type(group) is not int or group < 1:
+                return False
+            if occurrence(native['pid']) == native:
+                return False
+            try:
+                os.killpg(group, 0)
+                return False
+            except ProcessLookupError:
+                pass
+        listing = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,command='], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True, timeout=30, check=True).stdout
+        for line in listing.splitlines():
+            pid, _, command = line.strip().partition(' ')
+            if pid.isdigit() and int(pid) != os.getpid() and str(path) in command:
+                return False
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def retire_closed_incomplete_cohort(path):
+    print(json.dumps({'kind': 'aglit-native-cohort-retired-v1', 'cohort': path.name,
+                      'reason': 'incomplete cohort with closed builders and no live references'}), file=sys.stderr, flush=True)
+    remove_owned_cohort(path)
+
+
 def prune(cohorts, current):
     completed, incomplete = [], []
     for path in cohorts.iterdir():
@@ -425,6 +471,8 @@ def prune(cohorts, current):
             raise RuntimeError('Unknown native cache cohort preserved: ' + str(path))
         if (path / 'manifest.json').is_file():
             completed.append(path)
+        elif closed_incomplete_cohort(path):
+            retire_closed_incomplete_cohort(path)  # proven closed failed build; never reusable as-is
         else:
             incomplete.append(path)  # never infer orphan compiler closure from helper exit
     completed.sort(key=lambda path: (path / 'manifest.json').stat().st_mtime, reverse=True)
@@ -564,7 +612,11 @@ def main():
         if current.exists() and not owned_cohort(current):
             raise RuntimeError('Unknown native cohort preserved')
         if current.exists() and not (current / 'manifest.json').exists():
-            raise RuntimeError('Incomplete native cohort preserved; verify native child-group closure before explicit retirement: ' + str(current))
+            # A proven-closed interrupted build is rebuilt from a fresh cohort;
+            # one without closure proof stays preserved for explicit review.
+            if not closed_incomplete_cohort(current):
+                raise RuntimeError('Incomplete native cohort preserved; verify native child-group closure before explicit retirement: ' + str(current))
+            retire_closed_incomplete_cohort(current)
         prune(cohorts, current)
         current.mkdir(exist_ok=True)
         (current / 'owner.json').write_text(json.dumps({'owner': OWNER, 'fingerprint': fingerprint}) + '\n')

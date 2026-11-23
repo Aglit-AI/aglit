@@ -3,6 +3,7 @@ import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
 import { manualTodoActor } from '../chat/todo-manual-completion';
 import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
+import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
@@ -85,6 +86,12 @@ const TOOL_PERFORMANCE_LOG_MAX_BYTES = 8 * 1024 * 1024;
 
 let toolPerformanceLogWrite: Promise<void> = Promise.resolve();
 
+
+/** Tool name plus its action and caller, so tool time can be attributed (never argument values). */
+const toolPerformanceLabel = (toolName: string, args: Record<string, any> | undefined): string => {
+  const action = typeof args?.action === 'string' && /^[a-z][a-z0-9_]{0,47}$/.test(args.action) ? `.${args.action}` : '';
+  return `${toolName}${action}${args?.__remoteAccess === true ? ' [remote]' : ''}`;
+};
 
 const appendToolPerformanceLog = (line: string): void => {
   toolPerformanceLogWrite = toolPerformanceLogWrite
@@ -1823,7 +1830,7 @@ export class EmployeeToolExecution {
       toolStartTimeMs = Date.now();
       const preExecMs = toolStartTimeMs - executeStart;
       // Log ALL tool timings to file for debugging (async to not block)
-      const perfLog = `[${new Date().toISOString()}] ${toolName}: preExec=${preExecMs}ms\n`;
+      const perfLog = `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: preExec=${preExecMs}ms\n`;
       appendToolPerformanceLog(perfLog);
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
@@ -1839,6 +1846,10 @@ export class EmployeeToolExecution {
         (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req)))
         ? 'user' : 'automation';
       const userHidden = toolSource === 'user' && req.body?.context?.userHidden === true;
+      const userAuthor = toolSource === 'user' && !userHidden &&
+        getAuthenticatedRemoteChannel(req)?.kind === 'viewer'
+        ? await resolveAuthenticatedMessageAuthor(this.ports.storageManager, (req as RemoteAccessRequest).remoteUser?.email)
+        : null;
       let toolDisplayName = tool.displayName || toolName;
       let resolvedToolIdForMetadata = tool.id;
       let toolWebsite = normalizeOptionalString(tool.website);
@@ -1913,6 +1924,7 @@ export class EmployeeToolExecution {
         sessionId: requestSessionId ?? null,
         isExecuting: true,
         source: toolSource,
+        ...(userAuthor ? { author: userAuthor } : {}),
         ...(userHidden ? { userHidden } : {}),
         displayName: toolDisplayName,
         resolvedToolId: resolvedToolIdForMetadata,
@@ -1937,6 +1949,7 @@ export class EmployeeToolExecution {
       };
       const toolMetadataForLogs: Record<string, unknown> = {
         ...(toolSource === 'user' ? { source: toolSource } : {}),
+        ...(userAuthor ? { author: userAuthor } : {}),
         ...(userHidden ? { userHidden } : {}),
         resolvedToolId: resolvedToolIdForMetadata,
         ...(toolActionLabel ? { actionLabel: toolActionLabel } : {}),
@@ -2206,7 +2219,7 @@ export class EmployeeToolExecution {
         const execMs = Date.now() - toolStartTimeMs;
         // Log tool execution time to file (async to not block)
         appendToolPerformanceLog(
-          `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
+          `[${new Date().toISOString()}] ${toolPerformanceLabel(toolName, args)}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
         );
         return executionResult;
       }, {

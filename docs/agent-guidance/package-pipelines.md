@@ -59,7 +59,20 @@ stages:
 ```
 
 The controller keeps a reusable local checkout and coalesces pending source
-revisions. The build command decides what it can reuse on its runner. Use a
+revisions. The build command decides what it can reuse on its runner.
+
+Queue rule: pushing never cancels. Each pipeline has one active run and one
+"next" slot. Once a run is created it finishes its automatic stages through
+Staging (including Staging publish workflows), even while its first step waits
+for admission or its runner is unavailable. Newer pushes only overwrite the next
+slot, so it always holds the latest commit and commits in between are never
+built. When the active run settles, the next slot's commit starts. A run that
+failed, or that is idle at a closed production approval or paused stage, yields
+to the next slot without blocking it; an approved or started production stage
+keeps its candidate. In a multi-branch run (for example Host or Mobile), a branch
+that never started because its runner is unavailable yields once the other
+branches finish; a run with no started work waits for its runner. An explicit
+**Run** request from the Console keeps its existing replacement rules. Use a
 source-bound artifact handoff when separate devices build and deploy a release.
 The schema is `packages/types/schema/pipeline-config.schema.json`. The installed
 Desktop generation supplies the controller through its signed updater.
@@ -315,8 +328,14 @@ submit the listing with their existing store releases. The
 draft verification, receipts and continuation for locked placements.
 
 An optional `watch` list narrows subsequent automatic source admission to literal
-package-relative files/directories. Initial discovery admits the current source;
-the watch list filters later changes.
+package-relative files/directories. An entry with a leading `/` names a
+repository-root path instead (for example `/packages/shared-ui`, `/pnpm-lock.yaml`,
+`/scripts/deploy`), so a package can watch the workspace packages and root inputs
+its build reads. Without `watch`, every commit to the branch admits a new candidate.
+Initial discovery admits the current source; the watch list filters later changes.
+Older controllers reject `/` entries as invalid configuration, so add them to a
+`pipelines.yaml` only after every device that discovers the repository runs a
+Staging app that includes root watch support.
 Inputs remain available in the frozen source; `watch` changes trigger selection,
 not source custody or access. Native publishers always retain mandatory publisher
 input freshness, and `selfUpdate: false`/existing operator gates still take priority.

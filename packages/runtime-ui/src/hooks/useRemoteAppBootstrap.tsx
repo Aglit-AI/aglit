@@ -132,6 +132,9 @@ const getTimingNow = (): number =>
 const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
 
 const TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000] as const;
+// Only pairing on the computer itself clears an enrollment requirement, so probing it every
+// 10s just loads the relay. Returning to the tab and Retry still recheck immediately.
+const ENROLLMENT_REQUIRED_RECHECK_DELAY_MS = 60_000;
 const GOOGLE_WEB_CLIENT_ID = privateDevAccountValue('googleLoginClientId',
   import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com');
@@ -2640,7 +2643,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       transientBootstrapRetryAttemptRef.current,
       TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS.length - 1
     );
-    const retryDelayMs = TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS[retryIndex];
+    const retryDelayMs = isRemoteDeviceEnrollmentRequired(retryableBootstrapError)
+      ? ENROLLMENT_REQUIRED_RECHECK_DELAY_MS
+      : TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS[retryIndex];
     const timer = window.setTimeout(() => {
       transientBootstrapRetryAttemptRef.current += 1;
       console.info('[RemoteSurface] Retrying transient device bootstrap failure', {
@@ -2860,7 +2865,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const handleRemoteHeaderDeviceSelect = useCallback(
     (nextDeviceId: string) => {
       const normalized = nextDeviceId.trim();
-      const projectsPage = /^\/(projects|code)\/*$/.test(window.location.pathname);
+      const projectsPage = /^\/projects\/*$/.test(window.location.pathname);
       if (!normalized || (!projectsPage && normalized === (deviceId || remoteHeaderSelectedDeviceId))) {
         return;
       }

@@ -191,6 +191,7 @@ $defs:
                 - draft
                 - active
                 - paused
+                - ready_for_review
                 - completed
               description: Candidate task status.
             score:

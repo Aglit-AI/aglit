@@ -80,6 +80,12 @@ async function main(action){
  }
  const selection=path.join(context.cache,'staging-ios-'+context.run+'.json');
  const selected=fs.existsSync(selection)?readPrivate(selection):null;
+ // A distributed run deleted its local payload after upload (see below); a
+ // re-run of either step is complete and must not look for the ipa again.
+ if(selected&&selected.run===context.run&&selected.source===context.source&&path.isAbsolute(selected.out||'')&&require('../../../scripts/deploy/delete-uploaded-artifacts.cjs').deletedAfterUpload(selected.out)){
+  const done=readPrivate(path.join(selected.out,'pipeline-upload.json'));
+  if(done.phase==='internal-testflight-completed'&&done.run===context.run&&done.sha256===selected.sha256){console.log('Staging iOS build already distributed to internal TestFlight; local payload was deleted after upload');return;}
+ }
  const candidate=selected&&await readSelectedCandidate(selected,context);
  if(action==='build'&&candidate){
   console.log('Reusing the signed Staging iOS candidate for this run');
@@ -150,9 +156,19 @@ async function main(action){
   version:identity.version,build:identity.build,groupSelectors:['Aglit Staging Internal'],submitBetaReview:false,internalOnly:true,
  }));
  state.phase='internal-testflight-completed';fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});console.log('Pipeline completed staging internal TestFlight distribution');
+ // Delete after upload (Allen, 2026-11-22): TestFlight now holds this build and
+ // App Store Connect its dSYMs; keep only the journal and build receipts.
+ try{
+  const payloads=fs.readdirSync(selected.out).filter(name=>name.endsWith('.xcarchive')||name==='export');
+  if(path.dirname(receipt.ipa).startsWith(selected.out+path.sep))payloads.push(path.relative(selected.out,receipt.ipa));
+  require('../../../scripts/deploy/delete-uploaded-artifacts.cjs').deleteUploadedArtifacts({directory:selected.out,payloads,
+   upload:{store:'app-store-connect',appId,bundleId:bundle,version:identity.version,build:String(identity.build),sha256:receipt.sha256,testflight:'internal'}});
+ }catch(error){console.error('Uploaded artifact deletion deferred: '+error.message);}
  // The archive writer is closed by the time the independent upload finishes.
  try{require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire('staging-ios');}
  catch(error){console.error('Prepared-input retirement deferred: '+error.message);}
 }
 module.exports={validateContext,validateReceipt,assertStagingAppIdentity,prepareStagingDependencies,stagingIosToolchainEnvironment,main};
-if(require.main===module)main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=e.exitCode||1;});
+// Exit 75 forwards the heavy lease's terminal waiting frame; adding a message after it
+// would invalidate that frame and turn a disk wait into a failed build.
+if(require.main===module)main(process.argv[2]).catch(e=>{if(e.exitCode!==75)console.error(e.message);process.exitCode=e.exitCode||1;});

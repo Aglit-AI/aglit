@@ -1,6 +1,6 @@
-import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
+import { buildEmployeeChatPath, isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
 import { useEffect, useRef, useState } from 'react';
-import { Bell, ChevronLeft, ChevronRight, CircleAlert, Settings } from 'lucide-react';
+import { Bell, ChevronLeft, ChevronRight, CircleAlert, ClipboardCheck, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
@@ -14,11 +14,13 @@ import { NotificationUpdates } from './NotificationUpdates';
 import { NotificationPreferencesSettings } from './settings/NotificationPreferencesSettings';
 import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
+import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
   type OversightApproval,
   type OpenTodoChat,
+  type ReviewChat,
   type OversightItem,
   type OversightResult,
   oversightKey,
@@ -32,6 +34,7 @@ export interface ApprovalOversightDialogProps {
   isOpen: boolean;
   onClose: () => void;
   items: readonly OversightItem[];
+  reviewChats?: readonly ReviewChat[];
   todoChats?: readonly OpenTodoChat[];
   teamInvitations?: ReturnType<typeof useTeamInvitations>;
   notice?: string;
@@ -43,6 +46,48 @@ export interface ApprovalOversightDialogProps {
 const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 const queueAction = `${secondaryApprovalActionClass} min-w-0 flex-1 basis-0`;
 const pagerButton = 'inline-flex size-9 items-center justify-center rounded-full border border-neutral-300 text-neutral-700 hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+
+/** One card at a time: previous, position and next. */
+function NotificationPager({ index, total, disabled, onNavigate }: {
+  index: number; total: number; disabled: boolean; onNavigate: (offset: -1 | 1) => void;
+}) {
+  return <div className="flex shrink-0 items-center gap-2">
+    {total > 1 && <button type="button" className={pagerButton} aria-label="Previous"
+      disabled={disabled} onClick={() => onNavigate(-1)}>
+      <ChevronLeft size={16} aria-hidden="true" />
+    </button>}
+    <span aria-live="polite" className="whitespace-nowrap text-xs tabular-nums text-neutral-600">{index + 1} / {total}</span>
+    {total > 1 && <button type="button" className={pagerButton} aria-label="Next"
+      disabled={disabled} onClick={() => onNavigate(1)}>
+      <ChevronRight size={16} aria-hidden="true" />
+    </button>}
+  </div>;
+}
+
+type AttentionEntry =
+  | { kind: 'request'; key: string; row: OversightItem }
+  | { kind: 'stuck'; key: string; row: OpenTodoChat };
+
+const stuckKey = (row: OpenTodoChat) => JSON.stringify(['stuck', row.deviceId, row.employeeId, row.sessionId]);
+const reviewKey = (row: ReviewChat) => JSON.stringify([row.deviceId, row.employeeId, row.sessionId, row.taskId]);
+
+/** Keep the selection; when it leaves the queue, stay at the same position. */
+function usePagedSelection<T extends { key: string }>(entries: readonly T[]) {
+  const [selectedKey, setSelectedKey] = useState<string>();
+  const lastIndex = useRef(0);
+  const found = entries.findIndex(entry => entry.key === selectedKey);
+  const index = found >= 0 ? found : Math.min(lastIndex.current, entries.length - 1);
+  const selected = index >= 0 ? entries[index] : undefined;
+  lastIndex.current = Math.max(index, 0);
+  const currentKey = selected?.key;
+  useEffect(() => {
+    if (currentKey && currentKey !== selectedKey) setSelectedKey(currentKey);
+  }, [currentKey, selectedKey]);
+  const adjacent = (offset: -1 | 1) => index >= 0 && entries.length > 1
+    ? entries[(index + offset + entries.length) % entries.length]
+    : undefined;
+  return { selected, index, currentKey, adjacent, select: (key: string | undefined) => setSelectedKey(key) };
+}
 
 function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, onResolved }: {
   row: OversightItem;
@@ -135,11 +180,10 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 }
 
 export function ApprovalOversightDialog({
-  isOpen, onClose, items, todoChats = [], teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
+  isOpen, onClose, items, todoChats = [], reviewChats = [], teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
 }: ApprovalOversightDialogProps) {
-  const [tab, setTab] = useState<'attention' | 'updates' | 'settings'>('attention');
+  const [tab, setTab] = useState<'attention' | 'review' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
-  const [selectedKey, setSelectedKey] = useState<string>();
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const [error, setError] = useState('');
@@ -160,34 +204,33 @@ export function ApprovalOversightDialog({
 
   const requests = items.filter(item => !resolved.has(oversightKey(item)))
     .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-  const selected = requests.find(item => oversightKey(item) === selectedKey) ?? requests[0];
-  const currentKey = selected && oversightKey(selected);
-  useEffect(() => {
-    if (currentKey && currentKey !== selectedKey) setSelectedKey(currentKey);
-  }, [currentKey, selectedKey]);
-  const selectedIndex = selected ? requests.indexOf(selected) : -1;
-  const adjacentRequest = (offset: -1 | 1) => selectedIndex >= 0 && requests.length > 1
-    ? requests[(selectedIndex + offset + requests.length) % requests.length]
-    : undefined;
+  const attention: AttentionEntry[] = [
+    ...requests.map(row => ({ kind: 'request' as const, key: oversightKey(row), row })),
+    ...todoChats.map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
+  ];
+  const { selected, index: selectedIndex, currentKey, adjacent: adjacentRequest, select: setSelectedKey } =
+    usePagedSelection(attention);
 
   const navigateRequest = (offset: -1 | 1) => {
     if (inFlight.current) return;
     const target = adjacentRequest(offset);
     if (!target) return;
-    setSelectedKey(oversightKey(target));
+    setSelectedKey(target.key);
     setError('');
   };
 
   const finish = (row: OversightItem) => {
     const key = oversightKey(row);
     setResolved(previous => new Set(previous).add(key));
-    if (key === currentKey) {
-      const nextRequest = adjacentRequest(1);
-      setSelectedKey(nextRequest && oversightKey(nextRequest));
-    }
+    if (key === currentKey) setSelectedKey(adjacentRequest(1)?.key);
     setError('');
     onResolved(row);
   };
+
+  const [completedReviews, setCompletedReviews] = useState<Set<string>>(() => new Set());
+  const reviews = reviewChats.filter(row => !completedReviews.has(reviewKey(row)))
+    .map(row => ({ key: reviewKey(row), row }));
+  const review = usePagedSelection(reviews);
 
   const decide = async (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => {
     if (inFlight.current || oversightKey(row) !== currentKey || !row.canApprove) return;
@@ -223,14 +266,34 @@ export function ApprovalOversightDialog({
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length + invitations.length + todoChats.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'review', label: 'Ready for Review', icon: <ClipboardCheck className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
       <div hidden={tab !== 'settings'}>
         {settingsOpened && <NotificationPreferencesSettings />}
       </div>
+      {tab === 'review' && <div className="space-y-3 py-2">
+        {review.selected && <>
+          <div className="flex items-start justify-between gap-3">
+            <NotificationChatLink {...review.selected.row} href={buildEmployeeChatPath(review.selected.row.employeeId,
+              { deviceId: review.selected.row.deviceId, sessionId: review.selected.row.sessionId })} />
+            <NotificationPager index={review.index} total={reviews.length} disabled={false}
+              onNavigate={offset => review.select(review.adjacent(offset)?.key)} />
+          </div>
+          <OversightReviewChat key={review.currentKey} row={review.selected.row} onCompleted={() => {
+            const completed = review.selected;
+            if (!completed) return;
+            review.select(review.adjacent(1)?.key);
+            setCompletedReviews(previous => new Set(previous).add(completed.key));
+            onTodoChatChanged?.();
+          }} />
+        </>}
+        {notice && <p role="status">{notice}</p>}
+        {!notice && !reviews.length && <p className="text-sm text-neutral-600">No tasks are ready for review.</p>}
+      </div>}
       <div hidden={tab !== 'updates'}>
-        {tab === 'updates' && <NotificationUpdates onOpenChat={close} />}
+        {tab === 'updates' && <NotificationUpdates />}
       </div>
       <div hidden={tab !== 'attention'} className="space-y-3">
         {invitations.map(invitation => <section key={invitation.teamId} className="space-y-3 rounded-xl border border-neutral-200 p-4">
@@ -246,28 +309,19 @@ export function ApprovalOversightDialog({
         {selected ? (
           <>
             <div className="flex items-start justify-between gap-3">
-              <NotificationChatLink {...selected} href={selected.chatPath} onOpen={close} />
-              <div className="flex shrink-0 items-center gap-2">
-                {requests.length > 1 && <button type="button" className={pagerButton} aria-label="Previous request"
-                  disabled={Boolean(busy || sendingReply || invitationBusy)} onClick={() => navigateRequest(-1)}>
-                  <ChevronLeft size={16} aria-hidden="true" />
-                </button>}
-                <span aria-live="polite" className="whitespace-nowrap text-xs tabular-nums text-neutral-600">{selectedIndex + 1} / {requests.length}</span>
-                {requests.length > 1 && <button type="button" className={pagerButton} aria-label="Next request"
-                  disabled={Boolean(busy || sendingReply || invitationBusy)} onClick={() => navigateRequest(1)}>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>}
-              </div>
+              <NotificationChatLink {...selected.row} href={selected.kind === 'request' ? selected.row.chatPath
+                : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />
+              <NotificationPager index={selectedIndex} total={attention.length}
+                disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />
             </div>
-            <OversightRequest key={currentKey} row={selected} onClose={close} busy={busy}
-              onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)} />
-            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            {selected.kind === 'request' ? <>
+              <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
+                onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)} />
+              {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            </> : <OversightStuckEmployee key={currentKey}
+              row={selected.row} onResolved={() => onTodoChatChanged?.()} />}
           </>
-        ) : !notice && !invitations.length && !todoChats.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">No requests to show.</p>}
-        {todoChats.length > 0 && <section className="space-y-2" aria-label="Stuck employees">
-          {todoChats.map(row => <OversightStuckEmployee key={JSON.stringify([row.deviceId, row.employeeId, row.sessionId])}
-            row={row} onOpen={close} onResolved={() => onTodoChatChanged?.()} />)}
-        </section>}
+        ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">No requests to show.</p>}
         {notice && <p role="status" className="text-xs text-neutral-500">{notice}</p>}
       </div>
       </DialogTabs>

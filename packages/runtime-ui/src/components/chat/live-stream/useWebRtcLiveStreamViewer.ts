@@ -2279,6 +2279,20 @@ export const useWebRtcLiveStreamViewer = ({
         if (instanceToken !== webRtcInstanceTokenRef.current) {
           return;
         }
+        if (event.track.kind === 'video') {
+          // Interactive desktop: render each frame as soon as it decodes instead of
+          // letting the jitter buffer grow for smoothness.
+          const receiver = event.receiver as unknown as {
+            jitterBufferTarget?: number | null;
+            playoutDelayHint?: number | null;
+          };
+          try {
+            if ('jitterBufferTarget' in event.receiver) receiver.jitterBufferTarget = 0;
+            else if ('playoutDelayHint' in event.receiver) receiver.playoutDelayHint = 0;
+          } catch {
+            // Older engines without a writable jitter target keep their default.
+          }
+        }
         const [remoteStream] = event.streams;
         if (remoteStream) {
           remoteStream.getTracks().forEach(track => {

@@ -1669,7 +1669,7 @@ export function buildTimelineItems(
         role: 'user',
         content: '',
         timestamp,
-        metadata: { source: 'user_tool_execution' },
+        metadata: { source: 'user_tool_execution', author: tool.metadata?.author },
         tools: [tool],
       },
     });

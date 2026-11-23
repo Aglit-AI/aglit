@@ -41,6 +41,8 @@ export interface ToolExecutionResult<T = unknown> {
   data?: T;
   error?: string;
   httpStatus?: number;
+  /** Transport error code (for example device_pairing_required); never a tool error. */
+  code?: string;
   isError?: boolean;
   deferred?: boolean;
   raw?: unknown;
@@ -466,10 +468,13 @@ export async function executeTool<
     const message = error instanceof Error ? error.message : String(error);
     const httpStatus = error instanceof Error && 'status' in error && typeof error.status === 'number'
       ? error.status : undefined;
+    const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
+      ? error.code : undefined;
     return {
       success: false,
       error: message,
       ...(httpStatus === undefined ? {} : { httpStatus }),
+      ...(code === undefined ? {} : { code }),
       isError: true,
     };
   }

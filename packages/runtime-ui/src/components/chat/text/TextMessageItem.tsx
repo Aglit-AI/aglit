@@ -316,7 +316,7 @@ const isSameAssistantMessage = (
   return false;
 };
 
-const resolveMessageContentText = (content: unknown, depth = 0): string => {
+export const resolveMessageContentText = (content: unknown, depth = 0): string => {
   if (depth > 4 || content == null) {
     return '';
   }
@@ -874,9 +874,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
 
   const { user: knownUser } = useAuth();
   const requesterEmail = requesterEmailFromSession(session.sessionContext);
-  const labelText = message.role === 'user' && message.metadata?.source === 'user_tool_execution'
-    ? 'User'
-    : resolveMessageSenderLabel({
+  const labelText = resolveMessageSenderLabel({
         message,
         isAssistantMessage,
         agentName: agentName || session.agentName,

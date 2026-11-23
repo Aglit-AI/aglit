@@ -8,7 +8,8 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
 import { executeEmployeeTaskOperation } from './employee-task-dispatch';
-import { listOutboundReceipts, readEmployeeTaskReference, type EmployeeTaskReference } from './employee-task-receipts';
+import { linkEmployeeCompletionRun, listOutboundReceipts, readEmployeeTaskReference, safeEmployeeReferenceId,
+  type EmployeeTaskReference } from './employee-task-receipts';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
@@ -17,6 +18,28 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 let running = false;
 let checkedAt = 0;
 let cursor = 0;
+// Unlinked receipts are observed for a bounded time; older ones stay readable but are no longer polled.
+const UNLINKED_RECEIPT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** An active delegated task is launched by the employee's own scheduler, so the manager
+ * may never call `run`. Read the employee's runs over the same signed path and bind the
+ * newest succeeded run of exactly this task to the original receipt. */
+async function linkLaunchedRun(storage: FileStorageManager, reference: EmployeeTaskReference) {
+  const scope = reference.delegation;
+  const result = await executeEmployeeTaskOperation(
+    {action:'list_runs',employee_id:scope.employeeId,taskId:scope.employeeTaskId,limit:5},
+    {id:randomUUID(),employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,abortSignal:AbortSignal.timeout(8000)});
+  if (result.isError || result._meta?.remoteDeviceId !== scope.targetDeviceId || result._meta?.remoteEmployeeId !== scope.employeeId) return null;
+  const outcome = result._meta?.result as { success?: unknown; action?: unknown; taskId?: unknown; runs?: unknown } | undefined;
+  if (outcome?.success !== true || outcome.action !== 'list_runs' || outcome.taskId !== scope.employeeTaskId ||
+      !Array.isArray(outcome.runs)) return null;
+  const run = (outcome.runs as Array<Record<string, unknown> | null>).find(value => value?.status === 'succeeded');
+  if (!run || run.taskId !== scope.employeeTaskId || !safeEmployeeReferenceId(run.id) ||
+      !safeEmployeeReferenceId(run.chatSessionId)) return null;
+  await linkEmployeeCompletionRun(storage, scope.managerEmployeeId, scope.sourceDeviceId, scope.employeeTaskId,
+    scope.employeeTaskId, scope.employeeId, scope.targetDeviceId, run.id, run.chatSessionId);
+  return { runId: run.id, sessionId: run.chatSessionId };
+}
 
 async function deliverCompletion(storage: FileStorageManager, reference: EmployeeTaskReference,
   runId: string, sessionId: string, ticketId: string) {
@@ -46,14 +69,17 @@ export async function deliverEmployeeCompletions(tasks: Task[]) {
     const owner = await container.resolve(EmployeeManagementService).getInstalledEmployee();
     const sourceDeviceId = getLocalSessionDeviceId();
     const receipts = sourceDeviceId ? await listOutboundReceipts(storage, owner.id) : [];
-    const pending = [
+    type ReceiptItem = { reference: EmployeeTaskReference; runId?: string; sessionId?: string; ticketId: string };
+    const pending: Array<{ task: Task } | ReceiptItem> = [
       ...tasks.filter(task => task.delegatedExecution?.role === 'manager').map(task => ({ task })),
-      ...receipts.flatMap(reference => {
+      ...receipts.flatMap((reference): ReceiptItem[] => {
         const { delegation, completionDelivery } = reference;
-        return delegation.managerEmployeeId === owner.id && delegation.sourceDeviceId === sourceDeviceId &&
-          completionDelivery?.runId && completionDelivery.sessionId
-          ? [{ reference, runId: completionDelivery.runId, sessionId: completionDelivery.sessionId, ticketId: completionDelivery.ticketId }]
-          : [];
+        if (delegation.managerEmployeeId !== owner.id || delegation.sourceDeviceId !== sourceDeviceId || !completionDelivery) return [];
+        if (completionDelivery.runId && completionDelivery.sessionId)
+          return [{ reference, runId: completionDelivery.runId, sessionId: completionDelivery.sessionId, ticketId: completionDelivery.ticketId }];
+        const since = Date.parse(reference.createdAt ?? reference.updatedAt);
+        return Number.isFinite(since) && Date.now() - since < UNLINKED_RECEIPT_WINDOW_MS
+          ? [{ reference, ticketId: completionDelivery.ticketId }] : [];
       }),
     ];
     const batch = Array.from({length:Math.min(8,pending.length)},(_,index)=>pending[(cursor+index)%pending.length]);
@@ -61,6 +87,13 @@ export async function deliverEmployeeCompletions(tasks: Task[]) {
     for (const item of batch) {
       try {
         if ('reference' in item) {
+          if (!item.runId || !item.sessionId) {
+            const scope = item.reference.delegation;
+            if (!existsSync(resolveSessionPath(storage, {employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,ensureDirectory:false}))) continue;
+            const linked = await linkLaunchedRun(storage, item.reference);
+            if (linked) await deliverCompletion(storage, item.reference, linked.runId, linked.sessionId, item.ticketId);
+            continue;
+          }
           await deliverCompletion(storage, item.reference, item.runId, item.sessionId, item.ticketId);
           continue;
         }

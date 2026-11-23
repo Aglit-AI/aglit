@@ -390,7 +390,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Google connector authorization recovery](google-connector-recovery.md) — Google Workspace connector recovery uses the executing device's browser context.
 - [Hourly report tasks](hourly-report-chat.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Isolated physical Mac setup shell](isolated-local-host-shell.md) — The production customer entry now mounts electron/customer-host-session.ts from the existing electron/main.ts service composition.
-- [Assigning historical task trees to Projects](legacy-task-project-assignment.md) — A metadata-only p1_task update with an accessible Project parentTaskId assigns the original local root and adopts missing legacy workspace fields from the Pr…
 - [Mac host protected account custody](local-account-host-custody.md) — This is an unmounted host-only adapter checkpoint.
 - [Local development resource use](local-development-performance.md) — Keep physical-device mobile tooling enabled.
 - [Unmanaged Mac local guest](local-mac-guest.md) — The physical Mac runs the existing Electron application as a local bridge.

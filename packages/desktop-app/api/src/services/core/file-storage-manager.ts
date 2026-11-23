@@ -80,6 +80,13 @@ async function renameWithRetry(
 export class FileStorageManager implements StorageInterface {
   private static readonly sqliteBackends = new Map<string, SqliteStorageBackend>();
   private static readonly sqliteBackendOwners = new Map<string, number>();
+
+  /** True when any shared SQLite backend in this process has stopped recovering. */
+  static hasPermanentStorageFailure(): boolean {
+    for (const backend of FileStorageManager.sqliteBackends.values())
+      if (backend.permanentlyFailed) return true;
+    return false;
+  }
   private userDataRoot: string;
   private isElectronContext: boolean;
   private isDevelopment: boolean;

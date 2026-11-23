@@ -1,18 +1,15 @@
 import { useId, useRef, useState } from 'react';
-import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
 import { RuntimeAPI } from '../api/runtime-api';
 import { executeTool } from '../hooks/useToolsAPI';
-import { NotificationChatLink } from './NotificationChatLink';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { OpenTodoChat } from './approvalOversightModel';
 
 const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
 
-export function OversightStuckEmployee({ row, onOpen, onResolved }: {
+export function OversightStuckEmployee({ row, onResolved }: {
   row: OpenTodoChat;
-  onOpen: () => void;
   onResolved: () => void;
 }) {
   const [draft, setDraft] = useState('');
@@ -111,7 +108,6 @@ export function OversightStuckEmployee({ row, onOpen, onResolved }: {
     <h3 className="text-sm font-semibold text-neutral-950">The Employee is stuck</h3>
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-neutral-600">
       {!row.ticketId && taskId && <span className="break-all font-medium">{taskId}</span>}
-      <NotificationChatLink compact {...row} href={buildEmployeeChatPath(employeeId, row)} onOpen={onOpen} />
       <span>{row.openTodoCount} open {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}</span>
     </div>
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>

@@ -97,6 +97,10 @@ type LoadRecentConversationsOptions = {
   force?: boolean;
 };
 
+// A refresh that arrives while a read is in flight runs once more after it: the in-flight read
+// may have started before the change (e.g. a just-created chat) that asked for the refresh.
+let recentConversationsTrailingRefresh: Promise<unknown> | null = null;
+
 let recentConversationsActiveQuery: {
   limit: number;
   employeeId?: string;
@@ -795,7 +799,18 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       for (const entry of recentConversationPages.values()) entry.invalidated = true;
     }
     // Do not let a live refresh supersede a page that is already being appended.
-    if (refreshActiveQuery && recentConversationsLoadPromise) return recentConversationsLoadPromise;
+    if (refreshActiveQuery && recentConversationsLoadPromise) {
+      if (!recentConversationsTrailingRefresh) {
+        const trailing = recentConversationsLoadPromise
+          .catch(() => undefined)
+          .then(() => {
+            if (recentConversationsTrailingRefresh === trailing) recentConversationsTrailingRefresh = null;
+            return get().loadRecentConversations(undefined, undefined, undefined, options);
+          });
+        recentConversationsTrailingRefresh = trailing;
+      }
+      return recentConversationsTrailingRefresh as ReturnType<SessionHistoryState['loadRecentConversations']>;
+    }
     const activeQuery = recentConversationsActiveQuery;
     if (refreshActiveQuery && activeQuery && buildRecentConversationScopeKey(activeQuery.employeeId, activeQuery.options) ===
           recentConversationsActiveScopeKey) {

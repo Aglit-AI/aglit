@@ -1,6 +1,6 @@
+import { readChatStarMetadata } from '../../../hooks/chatStarMetadata';
 import { useEffect, useState } from 'react';
 
-import { getRuntimeAPI } from '../../../api/runtime-api';
 import { chatStarIdentity, useChatStars } from '../../../hooks/useChatStars';
 import { ChatStarButton } from './ChatStarButton';
 
@@ -22,7 +22,7 @@ export function ChatHeaderStar({
   inverted?: boolean;
 }) {
   const ref = deviceId && employeeId && sessionId ? { deviceId, employeeId, sessionId } : null;
-  const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { deviceId }, false);
+  const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { deviceId, employeeId, sessionId }, false);
   const [sessionDefault, setSessionDefault] = useState<{ key: string; starred: boolean } | null>(
     null
   );
@@ -33,13 +33,7 @@ export function ChatHeaderStar({
     if (!stars.ready || !deviceId || !sessionId || defaultStarred !== undefined || hasChoice)
       return;
     let cancelled = false;
-    void getRuntimeAPI()
-      .getChat(
-        sessionId,
-        employeeId,
-        { includeMessages: false, includeToolExecutions: false },
-        deviceId
-      )
+    void readChatStarMetadata({ deviceId, employeeId, sessionId })
       .then(response => {
         const chat = response.conversation;
         if (!cancelled && chat)

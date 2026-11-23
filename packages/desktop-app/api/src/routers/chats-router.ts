@@ -9,6 +9,7 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
+import { createChatStarPreferencesHandler } from './chat-star-preferences-handler';
 import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
 import { canDecideApprovalOversight, createApprovalOversightHandlers } from './approval-oversight-handler';
 import { resolveLegacyLocalApprovalOwner } from '../services/remote/notification-session-scope';
@@ -69,7 +70,7 @@ import {
 } from '../services/chat/chat-stop-request-policy';
 import { persistSessionTerminalState } from '../runtime/desktop-conversation-lifecycle';
 import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context';
-import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
+import { readSessionConfig, updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
@@ -571,27 +572,47 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             sessionId: string; employeeId: string; taskId?: string; taskName?: string; ticketId?: string;
           };
           const candidates = new Map<string, TodoCandidate>();
-          const terminal = new Set(initialSessions.filter(session =>
-            session.status === 'stopped').map(session => session.sessionId));
+          const excludedSessions = new Set(initialSessions.filter(session =>
+            session.pausedByUser || session.prewarm || (session.status !== 'stopped' && session.status !== 'ended'))
+            .map(session => session.sessionId));
           const pendingManualInput = new Set(initialSessions.filter(session =>
             session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending')
             .map(session => session.sessionId));
           for (const session of initialSessions) {
-            if (!session.sessionId || !session.employeeId || session.prewarm || session.status === 'ended') continue;
+            if (!session.sessionId || !session.employeeId || excludedSessions.has(session.sessionId)) continue;
             candidates.set(session.sessionId, {
               sessionId: session.sessionId, employeeId: session.employeeId, taskId: session.taskId,
               taskName: session.title,
             });
           }
           const tasks = await taskService.listTasks({ includeLatestRuns: false });
+          const reviewChats: TodoCandidate[] = [];
+          // Durable p1_system waits: listed as "waiting on X" (paused tasks are never stuck).
+          const waitingChats: Array<TodoCandidate & { waitingOn: string; since?: string; deadlineAt?: string }> = [];
           for (const task of tasks) {
             const employeeId = getTaskDefinitionEmployeeId(task);
             const sessionIds = [task.chatSessionId, task.latestRunChatSessionId];
             for (const sessionId of sessionIds) {
               if (typeof sessionId !== 'string' || !sessionId || !employeeId || !canDeliverSession(sessionId, employeeId)) continue;
-              if (task.status === 'completed'
+              if (task.status === 'ready_for_review') {
+                excludedSessions.add(sessionId);
+                if (sessionId === (task.chatSessionId || task.latestRunChatSessionId) && !reviewChats.some(row => row.taskId === task.id)) {
+                  reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId });
+                }
+                continue;
+              }
+              const wait = task.waitingCondition as
+                { type?: unknown; label?: unknown; started_at?: unknown; deadline_at?: unknown } | null | undefined;
+              if (task.status === 'paused' && wait?.type === 'wait_until' &&
+                  sessionId === (task.chatSessionId || task.latestRunChatSessionId) && !waitingChats.some(row => row.taskId === task.id)) {
+                const iso = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? new Date(value).toISOString() : undefined;
+                waitingChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
+                  waitingOn: typeof wait.label === 'string' && wait.label ? wait.label : task.waitingReason || 'a condition',
+                  since: iso(wait.started_at), deadlineAt: iso(wait.deadline_at) });
+              }
+              if (task.status === 'completed' || task.status === 'paused'
                 || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
-                terminal.add(sessionId);
+                excludedSessions.add(sessionId);
                 continue;
               }
               candidates.set(sessionId, {
@@ -601,7 +622,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           }
           const openTodoChats: Array<TodoCandidate & { openTodoCount: number }> = [];
           const eligible = [...candidates.values()].filter(({ sessionId }) =>
-            !terminal.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
+            !excludedSessions.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
           for (let offset = 0; offset < eligible.length && !res.destroyed; offset += 16) {
             await Promise.all(eligible.slice(offset, offset + 16).map(async candidate => {
               const { sessionId, employeeId } = candidate;
@@ -616,7 +637,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               openTodoChats.push({ ...candidate, openTodoCount });
             }));
           }
-          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats });
+          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats, reviewChats, waitingChats });
         } catch {
           writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, todoAttentionIncomplete: true });
         }
@@ -1522,6 +1543,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           };
         }
       }
+      if (ownsDelivery && sessionPath) {
+        const config = readSessionConfig(sessionPath);
+        if (config) {
+          const directory = config.workingDirectorySource === 'user' || config.syncedProject || config.reassignedProject
+            ? toTrimmedString(config.workingDirectory) ?? toTrimmedString(config.project)
+            : undefined;
+          conversation = {
+            ...conversation,
+            sessionContext: {
+              ...conversation.sessionContext,
+              projectFolderName: directory ? path.basename(directory) || null : null,
+            },
+          };
+        }
+      }
       if (initialCompactHistory && includeMessages && includeToolExecutions) {
         conversation.sessionContext = { ...conversation.sessionContext, compactHistory: true };
       }
@@ -1719,7 +1755,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     },
   });
 
+  const chatStarPreferences = createChatStarPreferencesHandler(storageManager);
   baseRouter.registerRoutes([
+    { path: '/star-preferences', method: 'GET', handler: chatStarPreferences },
+    { path: '/star-preferences', method: 'PUT', handler: chatStarPreferences },
     {
       path: '/:sessionId/notification-presentation/:eventId',
       method: 'GET',

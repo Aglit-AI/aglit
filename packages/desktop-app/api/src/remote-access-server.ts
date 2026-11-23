@@ -1661,7 +1661,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const sendRemoteAccessHealth = (req: any, res: any) => {
     const continuity = getCandidateChatEventReadiness();
-    if (continuity === 'pending' || continuity === 'failed') {
+    // A storage backend that stopped recovering fails every settings, chat and
+    // agent read; report it so watchers restart the app instead of trusting 200.
+    if (continuity === 'pending' || continuity === 'failed' || FileStorageManager.hasPermanentStorageFailure()) {
       res.status(503).json({ status: 'unavailable' });
       return;
     }
@@ -1675,10 +1677,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
     if (Object.keys(req.query || {}).length) return res.status(400).json({ error: 'Unknown runtime identity input' });
     const continuity = getCandidateChatEventReadiness();
-    const ready = continuity !== 'pending' && continuity !== 'failed';
+    const storageFailed = FileStorageManager.hasPermanentStorageFailure();
+    const ready = continuity !== 'pending' && continuity !== 'failed' && !storageFailed;
     res.status(ready ? 200 : 503).json({
       success: ready,
       status: ready ? 'ready' : 'unavailable',
+      ...(storageFailed ? { reason: 'storage_failed' } : {}),
       generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
     });
   });

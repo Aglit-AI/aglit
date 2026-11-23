@@ -43,7 +43,9 @@ function parseOne(value, root) {
   if (value.watch !== undefined) {
     if (!Array.isArray(value.watch) || !value.watch.length || value.watch.length > 128 ||
         new Set(value.watch).size !== value.watch.length || value.watch.some(input => typeof input !== 'string' || input.length > 1024 ||
-          !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(input) || input.split('/').some(part => part === '.' || part === '..'))) throw Error('Invalid pipeline watch paths');
+          // A leading "/" names a repository-root path (shared workspace packages,
+          // lockfile, scripts); other entries stay package-relative.
+          !/^\/?[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(input) || input.replace(/^\//, '').split('/').some(part => part === '.' || part === '..'))) throw Error('Invalid pipeline watch paths');
   }
   let commands = 0, branches = 0;
   const keys = new Set(),candidateCommands=new Set();

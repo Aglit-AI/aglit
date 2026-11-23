@@ -37,6 +37,24 @@ function isTransientUnauthorizedRead(error: unknown): boolean {
   return codes.length > 0 && codes.every(code => TRANSIENT_UNAUTHORIZED_CODES.has(code));
 }
 
+// The encrypted request could not be set up or its reply could not be decrypted, usually
+// while the device rotates keys or reconnects. The chat read still counts as rejected
+// (shouldRevokeChatRead drops any cached copy), but a fresh read may succeed, so retry it
+// briefly instead of flashing "Chat unavailable". A retry re-runs full authorization.
+const ENCRYPTION_SETUP_CODES = new Set(['no_encryption_key', 'e2e_decrypt_failed']);
+const ENCRYPTION_SETUP_RETRIES = 2;
+
+function isEncryptionSetupFailure(error: unknown): boolean {
+  const value = error as { status?: unknown; code?: unknown; body?: unknown };
+  if (value.status !== 401) return false;
+  const body = value.body && typeof value.body === 'object'
+    ? value.body as Record<string, unknown> : null;
+  const codes = [value.code, body?.code, body?.reason]
+    .filter((code): code is string => typeof code === 'string' && Boolean(code.trim()))
+    .map(code => code.trim());
+  return codes.length > 0 && codes.every(code => ENCRYPTION_SETUP_CODES.has(code));
+}
+
 export function isInterruptedChatRead(error: unknown): boolean {
   if (!(error && typeof error === 'object')) return false;
   const { name, message } = error as { name?: string; message?: string };
@@ -54,6 +72,8 @@ export function chatReadReconnectDelay(error: unknown, attempt: number): number 
   // A fresh scoped read may repair a rotated transport. A second interruption
   // waits for a user retry or foreground transition.
   if (isInterruptedChatRead(error)) return attempt === 0 ? 5_100 : null;
+  if (isEncryptionSetupFailure(error))
+    return attempt < ENCRYPTION_SETUP_RETRIES ? 2_000 * 2 ** Math.max(0, attempt) : null;
   const networkFailure = failure.name === 'NetworkError' ||
     (failure.name === 'TypeError' && /^(?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? '')) ||
     (failure.name === 'Error' && /^Fetch failed for GET https?:\/\/[^\s]+: (?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? ''));

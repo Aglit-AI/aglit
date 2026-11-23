@@ -55,8 +55,7 @@ services or changing production traffic.
 The isolated task fixture renders the real `TaskListPanel` and `TaskBoardPanel`
 with unscheduled, running hourly-trigger, and blocked task examples. Cycle labels
 are illustrative; these fixtures do not exercise persisted cycle membership. Open
-`?surface=page-controls` to render the extracted `TaskProjectHeading` consumed
-by `TasksPage`, the exported `NewTaskDialog`, and the presentation view shared
+`?surface=page-controls` to render the exported `NewTaskDialog` and the presentation view shared
 with `TaskTriggerSettingsCard` next to the real `ChatInputPanel`. Click
 **Show scheduled composer** to review the one-time date, time, and timezone;
 click **Review** on the scheduled-task card to inspect active triggers, next

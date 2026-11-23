@@ -529,10 +529,11 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'] | components['schemas']['PublicApiUpdateUserProfileResponse'];
   };
   '/users/me/chat-stars': {
-    input: {} | components['schemas']['PublicApiChatStarChoice'];
+    input: {};
     output: {
   "choices": components['schemas']['PublicApiChatStarChoice'][];
-} | components['schemas']['PublicApiChatStarChoice'];
+  "viewerEmail"?: string;
+};
   };
   '/users/me/delete-account': {
     input: {};
@@ -596,12 +597,6 @@ export interface GeneratedPublicApiRoutes {
   '/users/me/passkeys/enroll': {
     input: Record<string, unknown>;
     output: components['schemas']['GenericObject'];
-  };
-  '/users/me/project-preferences': {
-    input: {
-  "teamId"?: string;
-} | components['schemas']['PublicApiProjectChoice'];
-    output: components['schemas']['PublicApiProjectPreferences'];
   };
   '/users/me/push/attention': {
     input: {
@@ -1784,7 +1779,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   '/users/me/chat-stars': {
     pathTemplate: '/users/me/chat-stars',
     method: 'GET',
-    methods: ["GET","PUT"],
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
@@ -1884,14 +1879,6 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: [],
-  },
-  '/users/me/project-preferences': {
-    pathTemplate: '/users/me/project-preferences',
-    method: 'GET',
-    methods: ["GET","POST"],
-    target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: null,
   },
   '/users/me/push/attention': {
     pathTemplate: '/users/me/push/attention',

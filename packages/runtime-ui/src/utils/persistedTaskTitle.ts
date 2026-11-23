@@ -32,6 +32,7 @@ export type PersistedTaskPresentationMetadata = {
   title: string;
   kind?: 'chat' | 'task';
   icon?: Task['icon'];
+  status?: string;
   ticketLabel: string;
   requestedByEmail: string;
   participantEmails?: string[];
@@ -53,6 +54,7 @@ export const readPersistedTaskPresentationMetadata = (
   const kind = record?.kind === 'project' ? 'task' : record?.kind;
   return {
     title: readPersistedTaskTitle(record),
+    status: readString(record?.status),
     ...(Array.isArray(record?.participantEmails)
       ? { participantEmails: record.participantEmails.filter((value): value is string => typeof value === 'string') }
       : {}),

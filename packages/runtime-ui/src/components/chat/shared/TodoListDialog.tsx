@@ -16,6 +16,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useContext,
   useMemo,
   useRef,
   useState,
@@ -472,7 +473,9 @@ export const TodoListDialog = memo(function TodoListDialog({
   onAddTodo,
 }: TodoListDialogProps) {
   const { t } = useTypedTranslation();
-  useEscapeToClose(isOpen, onClose, 100002);
+  // Stack above the overlay that opened it (e.g. Notifications), never below.
+  const zIndex = Math.max(100002, useContext(OverlayLayerContext) + 1);
+  useEscapeToClose(isOpen, onClose, zIndex);
   const conversationToolExecutions = useSessionConversationStore(
     useCallback(
       state => {
@@ -731,8 +734,8 @@ export const TodoListDialog = memo(function TodoListDialog({
   }
 
   return ReactDOM.createPortal(
-    <OverlayLayerContext.Provider value={100002}>
-    <div className="fixed inset-0 z-[100002]">
+    <OverlayLayerContext.Provider value={zIndex}>
+    <div className="fixed inset-0" style={{ zIndex }}>
       <button
         type="button"
         className="absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"

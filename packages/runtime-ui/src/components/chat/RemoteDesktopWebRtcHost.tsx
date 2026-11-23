@@ -7,7 +7,10 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { getRemoteDesktopInputMaxAgeMs } from './live-stream/cloudflareRealtimeReconnectPolicy';
-import { REMOTE_DESKTOP_MEDIA_PROFILE } from './live-stream/remoteDesktopMediaProfile';
+import {
+  REMOTE_DESKTOP_MEDIA_PROFILE,
+  remoteDesktopScaleResolutionDownBy,
+} from './live-stream/remoteDesktopMediaProfile';
 import {
   WEBRTC_FIRST_ICE_CANDIDATE_TIMEOUT_MS,
   WEBRTC_HOST_CURSOR_CHANNEL_LABEL,
@@ -913,6 +916,12 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
       continue;
     }
 
+    const trackSettings =
+      typeof sender.track.getSettings === 'function' ? sender.track.getSettings() : {};
+    const scaleResolutionDownBy = remoteDesktopScaleResolutionDownBy(
+      trackSettings.width,
+      trackSettings.height
+    );
     const parameters = sender.getParameters();
     const nextEncodings =
       Array.isArray(parameters.encodings) && parameters.encodings.length > 0
@@ -920,13 +929,13 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
             ...encoding,
             maxBitrate: DESKTOP_WEBRTC_MAX_BITRATE_BPS,
             maxFramerate: DESKTOP_WEBRTC_TARGET_FPS,
-            scaleResolutionDownBy: 1,
+            scaleResolutionDownBy,
           }))
         : [
             {
               maxBitrate: DESKTOP_WEBRTC_MAX_BITRATE_BPS,
               maxFramerate: DESKTOP_WEBRTC_TARGET_FPS,
-              scaleResolutionDownBy: 1,
+              scaleResolutionDownBy,
             },
           ];
 

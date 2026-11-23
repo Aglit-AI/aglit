@@ -18,6 +18,7 @@ import {
 } from '../../terminal/TerminalSessionHeader';
 import { useStandaloneTerminalStream } from '../../terminal/useStandaloneTerminalStream';
 import { TerminalStreamView } from '../live-stream/LazyTerminalStreamView';
+import { readTerminalSnapshot } from '../live-stream/terminalSnapshotCache';
 import { useTerminalStream } from '../live-stream/useTerminalStream';
 import { ChatSurfaceDialog } from './ChatSurfaceDialog';
 import { shouldFillParentTerminalOverlay } from './terminalOverlayLayout';
@@ -199,6 +200,11 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
     employeeId: resolvedEmployeeId,
   });
   const terminalState = isStandalone ? standaloneState : regularState;
+  // Show the text the card already loaded until the PTY stream delivers its own.
+  const savedSnapshot =
+    session && !terminalState.content && !terminalState.lastChunk
+      ? readTerminalSnapshot(session.sessionId, session.streamId)
+      : null;
 
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-[#1f1f1f]">
@@ -210,13 +216,15 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
       {session && terminalState.status !== 'running' ? (
         <div role="status" className="flex-none border-b border-slate-700 px-4 py-2 text-xs text-slate-300">
           {terminalState.status === 'error'
-            ? 'Terminal connection unavailable.'
+            ? savedSnapshot
+              ? 'Terminal connection unavailable. Showing the last saved output.'
+              : 'Terminal connection unavailable.'
             : 'Terminal session ended.'}
         </div>
       ) : null}
       {session ? (
         <TerminalStreamView
-          content={terminalState.content}
+          content={savedSnapshot ?? terminalState.content}
           chunk={terminalState.lastChunk}
           chunkRevision={terminalState.lastChunkRevision}
           className="min-h-0 w-full flex-1 px-[max(env(safe-area-inset-left),0.75rem)] pb-[env(safe-area-inset-bottom)] pr-[max(env(safe-area-inset-right),0.75rem)]"

@@ -1238,42 +1238,6 @@ paths:
         '403': { description: Current email has no explicit invitation }
         '409': { description: An accepted membership cannot be rejected }
         '503': { description: Consistent storage unavailable }
-  /api/users/me/project-preferences:
-    get:
-      operationId: get_user_project_preferences
-      summary: Read the authenticated person's recent and last selected team projects
-      parameters:
-        - in: query
-          name: teamId
-          schema: {type: string, maxLength: 200}
-      responses:
-        '200':
-          description: Recent choices, newest first; references never grant access
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiProjectPreferences'
-        '401': {description: Authentication required}
-        '503': {description: Preferences unavailable}
-    post:
-      operationId: select_user_project
-      summary: Select a project for the authenticated person
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PublicApiProjectChoice'
-      responses:
-        '200':
-          description: Updated recent choices
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiProjectPreferences'
-        '400': {description: Invalid choice}
-        '401': {description: Authentication required}
-        '503': {description: Preferences unavailable}
   /api/users/me/opened-chats:
     get:
       operationId: get_user_opened_chats
@@ -1327,8 +1291,8 @@ paths:
   /api/users/me/chat-stars:
     get:
       operationId: get_user_chat_stars
-      summary: Read authenticated user chat-star choices across devices
-      description: Returns only the current user's choices. References never grant chat access. Explicit false choices override default stand-up stars.
+      summary: Export legacy chat-star choices for device migration
+      description: Read-only compatibility for device import. Returns only the authenticated user's choices. Explicit false choices override default stand-up stars.
       responses:
         '200':
           description: Persisted choices
@@ -1342,34 +1306,12 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/PublicApiChatStarChoice'
+                  viewerEmail:
+                    type: string
         '401':
           description: Authentication required
         '503':
           description: Consistent preference storage unavailable; no stale fallback is used
-    put:
-      operationId: put_user_chat_star
-      summary: Set one authenticated user chat-star choice
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PublicApiChatStarChoice'
-      responses:
-        '200':
-          description: Saved choice
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiChatStarChoice'
-        '400':
-          description: Invalid or unknown inputs
-        '401':
-          description: Authentication required
-        '403':
-          description: Workspace or device unavailable to this user
-        '503':
-          description: Consistent preference storage unavailable; the choice was not acknowledged
   /remote-access/api/devices/{deviceId}/chats/{sessionId}/remote-desktop/realtime/sessions:
     post:
       operationId: create_remote_desktop_realtime_session
@@ -4547,26 +4489,6 @@ components:
         type: string
         minLength: 1
   schemas:
-    PublicApiProjectChoice:
-      type: object
-      additionalProperties: false
-      required: [teamId, deviceId, employeeId, path]
-      properties:
-        teamId: {type: string, maxLength: 200}
-        deviceId: {type: string, maxLength: 200}
-        employeeId: {type: string, maxLength: 200}
-        path: {type: string, minLength: 1, maxLength: 4096}
-        groupId: {type: string, maxLength: 200}
-    PublicApiProjectPreferences:
-      type: object
-      required: [projects]
-      properties:
-        projects:
-          type: array
-          maxItems: 20
-          items:
-            $ref: '#/components/schemas/PublicApiProjectChoice'
-
     AccountFolderSyncGroupInput: {"type":"object","additionalProperties":false,"required":["name","employee_id","enabled","deleted","source","excludes"],"properties":{"name":{"type":"string","minLength":1,"maxLength":100},"employee_id":{"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"},"enabled":{"type":"boolean"},"deleted":{"type":"boolean"},"source":{"type":"object","additionalProperties":false,"required":["device_id","employee_id","folder_id","identity_fingerprint"],"properties":{"device_id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"employee_id":{"type":"string","minLength":1,"maxLength":128},"folder_id":{"type":"string","minLength":1,"maxLength":128},"identity_fingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}}},"excludes":{"type":"array","maxItems":64,"items":{"type":"string","minLength":1,"maxLength":200}},"team_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}|personal:[a-f0-9]{64})$"}}}
     AccountFolderSyncGroup: {"type":"object","additionalProperties":false,"required":["name","employee_id","enabled","deleted","source","excludes","id","updated_at"],"properties":{"name":{"type":"string","minLength":1,"maxLength":100},"employee_id":{"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"},"enabled":{"type":"boolean"},"deleted":{"type":"boolean"},"source":{"type":"object","additionalProperties":false,"required":["device_id","employee_id","folder_id","identity_fingerprint"],"properties":{"device_id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"employee_id":{"type":"string","minLength":1,"maxLength":128},"folder_id":{"type":"string","minLength":1,"maxLength":128},"identity_fingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}}},"excludes":{"type":"array","maxItems":64,"items":{"type":"string","minLength":1,"maxLength":200}},"id":{"type":"string","format":"uuid"},"updated_at":{"type":"string","format":"date-time"},"team_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}|personal:[a-f0-9]{64})$"}}}
     AccountFolderSyncRegistry: {"type":"object","additionalProperties":false,"required":["groups","devices","teams"],"properties":{"groups":{"type":"array","items":{"$ref":"#/components/schemas/AccountFolderSyncGroup"}},"devices":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["device_id","public_key","identity_fingerprint"],"properties":{"device_id":{"type":"string"},"public_key":{"type":"string"},"identity_fingerprint":{"type":"string"}}}},"teams":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["team_id","device_ids"],"properties":{"team_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}|personal:[a-f0-9]{64})$"},"device_ids":{"type":"array","maxItems":1000,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":63}}}}}}}

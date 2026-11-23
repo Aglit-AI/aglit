@@ -50,7 +50,7 @@ import {
   type DurableTaskExecutionEvidence,
 } from '../../runtime/desktop-task-runtime';
 import { projectTaskExecution } from './task-execution-projection';
-import { completedTodoTaskUpdate, taskTodoItems } from './task-todo-completion';
+import { taskTodoReviewUpdate, taskTodoItems } from './task-todo-completion';
 import { createTaskParentResolver } from './task-parent-reference';
 
 // Type-safe tool IDs to catch renames at compile time
@@ -1875,7 +1875,7 @@ export class TaskService {
         await fs.promises.readFile(path.join(sessionPath, 'todo-list.json'), 'utf8')
       ));
       if (!items) return null;
-      const updates = completedTodoTaskUpdate(current, items);
+      const updates = taskTodoReviewUpdate(current, items);
       return updates ? await this.updateTask(current.id, updates) : null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -1893,7 +1893,7 @@ export class TaskService {
     switch (event) {
       case 'user_message': {
         const currentTask = await this.resolveTaskBySessionId(sessionId);
-        if (currentTask?.status === 'completed' || currentTask?.status === 'paused') {
+        if (currentTask?.status === 'completed' || currentTask?.status === 'ready_for_review' || currentTask?.status === 'paused') {
           // A chat follow-up is not a task lifecycle transition. Completed work must remain
           // terminal or paused until explicit continuation reopens it; otherwise queued
           // coordination messages revive quota-bearing task runs before their dependency clears.
@@ -1940,7 +1940,7 @@ export class TaskService {
         const currentTask = await this.resolveTaskBySessionId(sessionId);
         // Stop suspends unfinished work; cancellation is an explicit task action.
         // Teardown must preserve both an existing pause and an audited terminal result.
-        if (currentTask?.status === 'paused' || currentTask?.status === 'completed') {
+        if (currentTask?.status === 'paused' || currentTask?.status === 'ready_for_review' || currentTask?.status === 'completed') {
           return currentTask;
         }
         return this.syncChatSessionTaskMetadata(sessionId, {
@@ -2665,18 +2665,18 @@ export class TaskService {
     const unambiguous = this.omitAmbiguousSharedSessionTodoSummaries(enriched);
     // Repair missed completion events for historical chats as their progress is loaded.
     // Keep scheduler-only reads free of session IO and bound writes per refresh.
-    let completionBudget = 10;
-    for (let index = 0; index < unambiguous.length && completionBudget > 0; index += 1) {
+    let reviewUpdateBudget = 10;
+    for (let index = 0; index < unambiguous.length && reviewUpdateBudget > 0; index += 1) {
       const task = unambiguous[index];
       const summary = asRecord((task as Record<string, unknown>).todoSummary);
       const sessionId = getTaskChatSessionId(task);
       const employeeId = getTaskDefinitionEmployeeId(task);
       if (task.status === 'completed' || !sessionId || !employeeId || !summary ||
-          !summary.total || summary.completed !== summary.total) continue;
-      const completed = await this.reconcileTaskTodos(task, sessionId, employeeId);
-      if (completed) {
-        completionBudget -= 1;
-        unambiguous[index] = { ...task, ...completed };
+          !summary.total || (!summary.allResolved && summary.completed !== summary.total && task.status !== 'ready_for_review')) continue;
+      const reconciled = await this.reconcileTaskTodos(task, sessionId, employeeId);
+      if (reconciled) {
+        reviewUpdateBudget -= 1;
+        unambiguous[index] = { ...task, ...reconciled };
       }
     }
     return this.attachResolvedProjectReferences(this.sortTasks(unambiguous));
@@ -2858,11 +2858,12 @@ export class TaskService {
 
   /** Internal reassignment projection. The transfer journal owns execution fences;
    * this record makes every task board/list expose the same current chat owner. */
-  async recordTaskReassignment(taskId: string, reassignment: NonNullable<Task['reassignment']>): Promise<void> {
+  async recordTaskReassignment(taskId: string, reassignment: NonNullable<Task['reassignment']> | null): Promise<void> {
     const task = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
     if (!task) throw new Error('Original reassigned task is unavailable');
-    if (JSON.stringify(task.reassignment) === JSON.stringify(reassignment)) return;
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), { ...task, reassignment });
+    if (JSON.stringify(task.reassignment ?? null) === JSON.stringify(reassignment)) return;
+    const { reassignment: _previous, ...rest } = task;
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), reassignment ? { ...rest, reassignment } : rest);
     this.clearTaskListCache();
   }
 
@@ -4113,9 +4114,15 @@ export class TaskService {
         incomplete.push(dependencyId);
         continue;
       }
+      // The task's own resolution is authoritative: a prerequisite closed as done without a
+      // succeeded run (completed by hand, or after a failed attempt) must not block forever.
+      // A cancelled prerequisite never delivered its work, so it still blocks.
+      if (dependencyTask.status === 'completed') {
+        if (dependencyTask.resolution === 'cancelled') incomplete.push(dependencyId);
+        continue;
+      }
       const runs = await this.listTaskRuns(dependencyTask.id);
-      const latestRun = runs[0];
-      if (latestRun?.status !== 'succeeded') {
+      if (runs[0]?.status !== 'succeeded') {
         incomplete.push(dependencyId);
       }
     }

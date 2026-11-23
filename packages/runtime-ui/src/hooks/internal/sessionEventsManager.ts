@@ -1,6 +1,7 @@
 import { deviceFetch } from '../../api/device-channel';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
+import { isMobileAppBackgrounded, subscribeMobileAppBackground } from '../../utils/mobileAppLifecycle';
 import {
   runtimeAPI,
   getRuntimeAPI,
@@ -271,6 +272,12 @@ class SessionEventsManager {
       let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
       const onVisibilityChange = () => {
         clearTimeout(hiddenTimer);
+        // The OS suspends a backgrounded mobile app within seconds, so the grace
+        // timer below would never fire there. Release its streams right away.
+        if (isMobileAppBackgrounded()) {
+          this.pauseHiddenBrowserStreams();
+          return;
+        }
         if (document.visibilityState === 'hidden') {
           hiddenTimer = setTimeout(() => this.pauseHiddenBrowserStreams(), HIDDEN_BROWSER_STREAM_GRACE_MS);
           return;
@@ -283,13 +290,14 @@ class SessionEventsManager {
         this.pausedBrowserStreams.clear();
       };
       document.addEventListener('visibilitychange', onVisibilityChange);
+      subscribeMobileAppBackground(onVisibilityChange);
       onVisibilityChange();
     }
   }
 
   private pauseHiddenBrowserStreams(): void {
     // Native clients have their own lifecycle and can have a different visibility state.
-    if (document.visibilityState !== 'hidden' || mobileNativeRuntimeBridge()
+    if ((document.visibilityState !== 'hidden' && !isMobileAppBackgrounded()) || mobileNativeRuntimeBridge()
       || !isRemoteSessionEventsContext()) return;
     this.browserStreamsPaused = true;
     for (const sessionId of this.subscriptions.keys()) {
@@ -1449,6 +1457,7 @@ class SessionEventsManager {
 
     // Track messages
     if (normalizedType === 'message_added') {
+      this.announceNewRecentConversation(sessionId);
       const message = (event as Record<string, unknown>).message as
         | Record<string, unknown>
         | undefined;
@@ -1515,6 +1524,20 @@ class SessionEventsManager {
   /**
    * Refresh the cached recent conversations so the Recents panel picks up finished sessions
    */
+  // Sessions already announced to Recent chats; each new chat refreshes the list once.
+  private readonly announcedRecentSessions = new Set<string>();
+
+  /** A message in a chat Recent chats does not list yet (a chat just started) refreshes it now. */
+  private announceNewRecentConversation(sessionId: string): void {
+    if (!sessionId || this.announcedRecentSessions.has(sessionId)) return;
+    if (useSessionHistoryStore.getState().summaries.some(summary => summary.id === sessionId)) return;
+    this.announcedRecentSessions.add(sessionId);
+    if (this.announcedRecentSessions.size > 500) {
+      this.announcedRecentSessions.delete(this.announcedRecentSessions.values().next().value as string);
+    }
+    this.triggerRecentHistoryRefresh();
+  }
+
   private triggerRecentHistoryRefresh(): void {
     if (typeof window === 'undefined') {
       return;

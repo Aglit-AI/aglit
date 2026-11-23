@@ -245,14 +245,21 @@ export class ModelConnectionService {
   }
   async snapshot(model?: string, routing?: { connectionId?: string; provider?: string; configuredCodexModel?: boolean }, options?: { localOnly?: boolean }): Promise<ModelConnectionSnapshot> {
     const state = await this.state();
+    const explicitConnection = routing?.connectionId;
+    const onDeviceOnly = options?.localOnly || Boolean(explicitConnection && (explicitConnection.startsWith('account:') ||
+      explicitConnection.startsWith('local:') && !explicitConnection.startsWith('local:team-pool:')));
     const chosen = routing?.connectionId || state.preferred_connection_id;
     const codexModel = routing?.configuredCodexModel && routing.provider === 'codex' ? model : undefined;
     const requestedRemote = routing && chosen?.startsWith('remote:') ? chosen : undefined;
-    const original = !routing && this.deps.originalEndpoint
+    const original = !onDeviceOnly && !routing && this.deps.originalEndpoint
       ? await this.deps.originalEndpoint().then(endpoint => this.deps.catalogFolder.read(endpoint)).catch(() => undefined)
       : undefined;
-    let localViews = original?.accounts;
-    if (localViews) {
+    let localViews: ModelConnection[];
+    if (onDeviceOnly) {
+      localViews = (await this.readLocalAccounts(explicitConnection?.startsWith('local:') ? [explicitConnection] : undefined, codexModel))
+        .map(connection => this.accountView(connection));
+    } else if (original?.accounts) {
+      localViews = original.accounts;
       const pool = await this.deps.teamPool?.();
       if (pool) localViews = [...localViews, this.accountView(pool)];
     } else {
@@ -268,7 +275,7 @@ export class ModelConnectionService {
     const localOnly = routing && (chosen ? chosen.startsWith('local:') || localAccount : localViews.some(connection =>
       connection.available && connection.models.some(entry =>
         (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider))));
-    const endpoints = options?.localOnly || localOnly ? [] : (await this.endpoints(state, true)).filter(endpoint =>
+    const endpoints = onDeviceOnly || localOnly ? [] : (await this.endpoints(state, true)).filter(endpoint =>
       !requestedRemote || requestedRemote === endpoint.id || requestedRemote.startsWith(endpoint.id + ':'),
     );
     const remote = await Promise.all(endpoints.map(async endpoint => {
@@ -361,10 +368,13 @@ export class ModelConnectionService {
     await this.deps.state('set-proxying',{ownerId:this.deps.ownerId,enabled,expected_revision});return this.snapshot();
   }
   async prefer(connection_id: string | null, expected_revision: number) {
-    const snapshot = await this.snapshot();
+    const localOnly = Boolean(connection_id && (connection_id.startsWith('account:') ||
+      connection_id.startsWith('local:') && !connection_id.startsWith('local:team-pool:')));
+    const routing = localOnly && connection_id ? { connectionId: connection_id } : undefined;
+    const snapshot = await this.snapshot(undefined, routing, { localOnly });
     if (connection_id !== null && !snapshot.connections.some(value => value.id === connection_id && value.available && value.models.length)) throw unavailable();
     await this.deps.assertOwner();
-    await this.deps.state('prefer', { ownerId: this.deps.ownerId, connection_id, expected_revision }); return this.snapshot();
+    await this.deps.state('prefer', { ownerId: this.deps.ownerId, connection_id, expected_revision }); return this.snapshot(undefined, routing, { localOnly });
   }
   async remove(connection_id: string, expected_revision: number) {
     await this.deps.assertOwner();

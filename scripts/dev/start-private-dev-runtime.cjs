@@ -89,5 +89,35 @@ process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--
 const reloadOnce = process.env.AGLIT_DEV_RELOAD_NATIVE_ONCE === '1';
 if(reloadOnce || process.env.AGLIT_DEV_RELOAD_NATIVE === '1') process.argv.push('--reload-native');
 if(reloadOnce) process.argv.push('--once');
+if(!reloadOnce) watchRuntimeHealth();
 require('./watch-computer-use.cjs');
+}
+
+// The long-running watcher restarts an original app whose health reports it
+// cannot recover by itself (for example storage that stopped replacing crashed
+// workers). Only sustained 503s count: refused connections during a normal
+// reload do not. reload-private-dev-runtime.sh unloads this LaunchAgent, so it
+// runs detached, and a cooldown file keeps a failing restart from looping.
+function watchRuntimeHealth() {
+ const url = process.env.AGLIT_DEV_RUNTIME_HEALTH_URL || 'http://127.0.0.1:58818/health';
+ const cooldownFile = path.join(os.homedir(), '.aglit-ai/development/private-dev-runtime-autorestart.json');
+ const intervalMs = 60_000, threshold = 5, cooldownMs = 30 * 60_000;
+ let unhealthy = 0;
+ const check = async () => {
+  let status = 0;
+  try { status = (await fetch(url, {signal: AbortSignal.timeout(10_000)})).status; } catch {}
+  unhealthy = status === 503 ? unhealthy + 1 : 0;
+  if (unhealthy < threshold) return;
+  let last = 0;
+  try { last = JSON.parse(fs.readFileSync(cooldownFile, 'utf8')).at || 0; } catch {}
+  if (Date.now() - last < cooldownMs) return;
+  fs.mkdirSync(path.dirname(cooldownFile), {recursive: true});
+  fs.writeFileSync(cooldownFile, JSON.stringify({at: Date.now(), reason: 'health 503 x' + unhealthy}) + '\n', {mode: 0o600});
+  console.error('[dev] Original app health stayed 503 for ' + unhealthy + ' checks; restarting it');
+  unhealthy = 0;
+  const {spawn} = require('node:child_process');
+  spawn('/bin/bash', [path.join(__dirname, 'reload-private-dev-runtime.sh'), '--restart'],
+   {cwd: root, detached: true, stdio: 'ignore'}).unref();
+ };
+ setInterval(() => { void check(); }, intervalMs).unref();
 }

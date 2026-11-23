@@ -1,5 +1,6 @@
 import { mobileNativeAccountSignIn } from '@/api/private-native-runtime';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
+import { useAuth } from '@/hooks/useAuth';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { detectMobileEmbed } from '@/utils/mobileEmbed';
@@ -65,6 +66,7 @@ export function EmployeePageHeader({
   const connectionWarnings = useEmployeeConnectionWarnings(previewDevices);
   const accountWarning = connectionWarnings.size ? 'Some computers need attention in Teams.' : undefined;
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
+  const { user } = useAuth();
   const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
     && !isElectronDesktopContext() && !detectMobileEmbed();
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
@@ -228,7 +230,7 @@ export function EmployeePageHeader({
               <ListTodo className="h-4 w-4" />
             </a>
           ) : null}
-          {isConsoleWeb && account ? (
+          {account || user ? (
             <a
               href="/projects"
               onClick={event => {

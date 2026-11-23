@@ -85,13 +85,25 @@ async function supervise(file) {
         });
       finish('succeeded',{exitCode:outcome.exitCode});
     } catch(error) {
-      let status=error.capacityReason&&error.packageCommandStarted===false?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
+      // A validated terminal heavy-lease waiting frame (exit 1/75, nothing after it)
+      // proves the package refused disk admission before any heavy work: wait and
+      // re-admit instead of recording a failure that consumes automatic retries.
+      const capacityRefusal=error.capacityFrame===true&&error.packageCommandClosed===true&&error.nativeClosureUnconfirmed!==true;
+      let status=error.capacityReason&&(error.packageCommandStarted===false||capacityRefusal)?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
       if (androidCustody && error.capacityReason === 'guest-reserve' &&
           error.packageCommandStarted === true && error.packageCommandClosed === true) {
         let disposition = 'unconfirmed';
         try { disposition = androidCustody.reclaimAfterReserve(); } catch { /* Unknown custody retains the lane. */ }
         if (disposition === 'unconfirmed') status = 'interrupted';
         logger.feed('stderr', Buffer.from('Android compiler intermediates after guest-reserve: ' + disposition + '\n'));
+      }
+      if (status==='waiting'&&error.capacityReason==='low-space') {
+        // Reclaim retention-bounded device outputs once before waiting, so the
+        // capacity wait can clear on re-admission instead of never changing.
+        try {
+          require('./device-storage-reclaim.cjs').reclaimForCapacityWait({sourceRoots:[plan.buildDirectory],
+            log:line=>logger.feed('stderr',Buffer.from('Device storage reclaim before capacity wait: '+line+'\n'))});
+        } catch { /* The collector is best effort; the wait and re-admission still apply. */ }
       }
       const exitCode=Number.isInteger(error.packageCommandExitCode)?error.packageCommandExitCode:undefined;
       finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(exitCode===undefined?{}:{exitCode}),

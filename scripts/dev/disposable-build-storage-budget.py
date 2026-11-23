@@ -8,6 +8,9 @@ except ImportError:
 import shutil, stat, subprocess, sys, tempfile, time
 
 GIB = 1024 ** 3
+# Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
+# installed copy from Pipeline source so devices never keep a stale collector.
+VERSION = 5
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -22,9 +25,53 @@ PATTERNS = [
     ('Library/Developer/Xcode/DerivedData/*', 0),
     ('Library/Developer/Xcode/Archives/*/*.xcarchive', 2),
 ]
+# Bounded retention for terminal Pipeline outputs (Allen, 2026-11-22: "prevent it
+# from happening for good"). These are collected by count, not only under disk
+# pressure: keep the newest `keep` per family, preserve run metadata/receipts,
+# and remove only the payload folder. TestFlight keeps uploaded builds and
+# `uploadSymbols` sends dSYMs to App Store Connect, so the two newest archives
+# cover local rollback/re-export while older ones are regenerable from source.
+RETENTION = [
+    # (glob relative to home, keep, family)
+    ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/*.xcarchive', 2, 'ios-run-archive'),
+    ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/export*', 2, 'ios-run-export'),
+    ('.aglit-ai/pipelines/mobile-staging-ios-retained/*/output', 2, 'ios-superseded-output'),
+]
+# ~/.aglit-ai/pipelines/mobile-native-ios is never collected here: its cohorts
+# are retired only by scripts/mobile/release-native-inputs.py under build.lock
+# (a non-blocking flock, so a collector holding it would fail a real build).
+# Size caps with LRU eviction (oldest entry first) for regenerable caches. Each
+# cap waits only for its own writer, not for every package manager on the Mac.
+CAPS = [
+    # (glob of evictable entries, cap bytes, writer pattern in ps argv)
+    ('.npm/_cacache', 3 * GIB, r'(?:^|[ /])(?:npm|npx)(?:-cli\.js)?(?:\s|$)'),
+    ('Library/Caches/pnpm/v11/metadata*', 1 * GIB, r'(?:^|[ /])pnpm(?:\.c?js)?(?:\s|$)'),
+    ('Library/Developer/Xcode/DerivedData/*', 10 * GIB, r'(?:^|[ /])(?:xcodebuild|XCBBuildService|swift-build)(?:\s|$)'),
+    ('.gradle/caches/build-cache-*', 2 * GIB, r'[Gg]radle[A-Za-z]*Daemon|(?:^|[ /])gradlew?(?:\s|$)'),
+]
+# Near the Pipeline build floor (10 GB reserve + 2 GB allowance) the scheduled
+# pass uses the pressure removal budget instead of waiting for a capacity wait.
+NEAR_FLOOR_BYTES = 15_000_000_000
+# Delete once uploaded (Allen, 2026-11-22): the run's own upload journal decides.
+# An archive goes once App Store Connect accepted the upload; the ipa/export only
+# after TestFlight distribution, because a resumed testflight step re-reads it.
+# An uncertain upload keeps its ipa for inspection.
+UPLOADED = {'upload-command-succeeded', 'internal-testflight-completed'}
+UNCERTAIN = {'upload-starting', 'upload-failed-or-uncertain'}
+
+def upload_phase(run):
+    try:
+        journal = run / 'pipeline-upload.json'
+        if journal.is_symlink() or journal.stat().st_size > 65536:
+            return None
+        return json.loads(journal.read_text()).get('phase')
+    except (OSError, ValueError, AttributeError):
+        return None
 MAX_BYTES = 40 * GIB
 MAX_ENTRIES = 200000
 QUIET_SECONDS = 2 * 3600
+MAX_REMOVALS = 12
+PRESSURE_REMOVALS = 32
 
 class Deferred(Exception):
     pass
@@ -58,8 +105,11 @@ def native_references():
         raise Deferred('native-platform-unavailable')
     ps = subprocess.run(['/bin/ps', '-axo', 'pid=,args='], capture_output=True,
                         text=True, timeout=10, check=True).stdout
-    if re.search(r'(?:^|[ /])(?:pnpm|npm|npx|uv|pip3?|go|cargo|rustc|clang(?:\+\+)?|gcc|cmake|ninja|xcodebuild|gradle|bundle|pod)(?:\.c?js)?(?:\s|$)', ps, re.MULTILINE):
-        raise Deferred('build-or-package-writer-active')
+    # A live compiler/package writer may be filling a shared cache without naming
+    # it in argv, so generic cache candidates wait for it. Terminal retention
+    # candidates rely on the exact path/scope reference check below instead:
+    # a capacity wait runs inside a pnpm script and must still reclaim them.
+    writer = bool(re.search(r'(?:^|[ /])(?:pnpm|npm|npx|uv|pip3?|go|cargo|rustc|clang(?:\+\+)?|gcc|cmake|ninja|xcodebuild|gradle|bundle|pod)(?:\.c?js)?(?:\s|$)', ps, re.MULTILINE))
     opened = subprocess.run(['/usr/sbin/lsof', '-nP', '-Fpcn'], capture_output=True,
                             text=True, timeout=30)
     if opened.returncode not in (0, 1) or any(x in opened.stderr.lower() for x in ('permission denied', 'can\'t stat', 'cannot stat')):
@@ -76,9 +126,40 @@ def native_references():
                 pins.extend(value.get('ProgramArguments', []))
             except (OSError, ValueError, plistlib.InvalidFileException):
                 raise Deferred('service-pin-inventory-incomplete')
-    return ps + '\n' + opened.stdout + '\n' + '\n'.join(str(x) for x in pins)
+    return ps + '\n' + opened.stdout + '\n' + '\n'.join(str(x) for x in pins), writer
 
-def measure(p, deadline, remaining):
+SECRET_NAMES = {'.ssh', 'keychains', 'signing', 'credentials.json', 'auth.json'}
+
+def du_bytes(p):
+    result = subprocess.run(['/usr/bin/du', '-skx', str(p)], capture_output=True, text=True, timeout=180)
+    if result.returncode:
+        raise Deferred('native-measure-unavailable')
+    return int(result.stdout.split()[0]) * 1024
+
+def capped(home, retained):
+    rows = []
+    for pattern, cap, writer in CAPS:
+        entries = []
+        for text in glob.glob(str(home / pattern))[:500]:
+            p = pathlib.Path(text)
+            try:
+                if p.is_symlink() or not p.is_dir() or p.resolve() != p or p.lstat().st_uid != os.getuid():
+                    continue
+                entries.append({'path': str(p), 'bytes': du_bytes(p), 'mtime': p.stat().st_mtime, 'identity': stamp(p)})
+            except (OSError, subprocess.SubprocessError, Deferred):
+                retained.append({'path': str(p), 'reason': 'cap-measure-unavailable'})
+        total = sum(row['bytes'] for row in entries)
+        for row in sorted(entries, key=lambda v: v['mtime']):
+            if total <= cap:
+                break
+            if time.time() - row['mtime'] < QUIET_SECONDS:
+                retained.append({'path': row['path'], 'reason': 'recent-writer'})
+                continue
+            rows.append({**row, 'family': 'cap:' + pattern, 'terminal': True, 'writerPattern': writer})
+            total -= row['bytes']
+    return rows
+
+def measure(p, deadline, remaining, generated=False):
     initial = stamp(p)
     bytes_used = 0
     newest = 0
@@ -91,7 +172,9 @@ def measure(p, deadline, remaining):
             remaining[0] -= 1
             if remaining[0] < 0:
                 raise Deferred('scan-entry-budget')
-            if name.lower() in PROTECTED:
+            if generated and name.lower() not in SECRET_NAMES:
+                pass
+            elif name.lower() in PROTECTED:
                 generated_swift_checkout = name.lower() == '.git' and str(p).startswith(str(pathlib.Path.home() / 'Library/Developer/Xcode/DerivedData') + os.sep)
                 if not generated_swift_checkout:
                     raise Deferred('protected-content')
@@ -119,10 +202,11 @@ def candidates(deadline):
     # Keep its warm toolchains and custody records outside generic pruning.
     producer_owned = {home / '.aglit-ai/pipelines/cache' / name
                       for name in ('ios-native-compiler', 'mobile-preparations')}
+    native_cohort_root = home / '.aglit-ai/pipelines/mobile-native-ios'
     for pattern, keep in PATTERNS:
         for text in glob.glob(str(home / pattern))[:1000]:
             p = pathlib.Path(text)
-            if p in producer_owned:
+            if p in producer_owned or native_cohort_root in p.parents or p == native_cohort_root:
                 continue
             if not p.is_dir() or p.is_symlink() or p.resolve() != p or p.name.lower() in PROTECTED:
                 continue
@@ -155,20 +239,36 @@ def candidates(deadline):
                 groups.setdefault((manifest.parent, 0), []).append(p)
         except (OSError, ValueError, TypeError):
             continue
-    visited = set()
+    for pattern, keep, family in RETENTION:
+        for text in glob.glob(str(home / pattern))[:1000]:
+            p = pathlib.Path(text)
+            if p.is_dir() and not p.is_symlink() and p.resolve() == p:
+                groups.setdefault((family, keep), []).append(p)
+    capped_rows = capped(home, retained)
+    found.extend(capped_rows)
+    visited = {pathlib.Path(row['path']) for row in capped_rows}
+    families = {family for _, _, family in RETENTION}
     for (parent, keep), items in groups.items():
+        terminal = parent in families
         for index, p in enumerate(sorted(set(items), key=lambda v: v.stat().st_mtime, reverse=True)):
             if p in visited:
                 continue
             visited.add(p)
-            if index < keep:
+            phase = upload_phase(p.parent) if parent in ('ios-run-archive', 'ios-run-export') else None
+            if parent == 'ios-run-export' and phase in UNCERTAIN:
+                retained.append({'path': str(p), 'reason': 'upload-outcome-uncertain'})
+                continue
+            uploaded = phase == 'internal-testflight-completed' or parent == 'ios-run-archive' and phase in UPLOADED
+            if index < keep and not uploaded:
                 retained.append({'path': str(p), 'reason': 'newest-release'})
                 continue
             try:
                 if p.lstat().st_uid != os.getuid() or p.resolve() != p:
                     raise Deferred('owner-or-path')
-                row = measure(p, deadline, remaining)
-                if time.time() - row['mtime'] < QUIET_SECONDS:
+                row = measure(p, deadline, remaining, generated=terminal)
+                if terminal:
+                    row.update(family=parent, terminal=True, **({'uploadPhase': phase} if phase else {}))
+                if time.time() - row['mtime'] < QUIET_SECONDS and not uploaded:
                     retained.append({'path': str(p), 'reason': 'recent-writer'})
                     continue
                 found.append(row)
@@ -178,7 +278,7 @@ def candidates(deadline):
                     return found, retained
     return found, retained
 
-def collect(apply):
+def collect(apply, pressure=False):
     if sys.platform != "darwin":
         raise Deferred("native-platform-unavailable")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -188,24 +288,34 @@ def collect(apply):
         except BlockingIOError:
             return {'state': 'already-running'}
         before = disk()
-        report = {'version': 1, 'checkedAt': time.time(), 'apply': apply, 'before': before,
+        report = {'version': VERSION, 'pressure': pressure, 'checkedAt': time.time(), 'apply': apply, 'before': before,
                   'poolLimitBytes': MAX_BYTES, 'results': [], 'retained': []}
         paths, retained = candidates(time.monotonic() + 60)
         report['retained'] = retained[:100]
-        known = sum(v['bytes'] for v in paths)
+        known = sum(v['bytes'] for v in paths if not v.get('terminal'))
         report['eligibleBytesBefore'] = known
-        for row in sorted(paths, key=lambda v: v['mtime']):
+        report['retentionBytesBefore'] = sum(v['bytes'] for v in paths if v.get('terminal'))
+        if before['freeBytes'] < NEAR_FLOOR_BYTES:
+            pressure = report['pressure'] = True
+        limit = PRESSURE_REMOVALS if pressure else MAX_REMOVALS
+        # Retention (count-bounded terminal outputs) first, oldest first; generic
+        # caches only while the volume is below its reserve or over the pool cap.
+        for row in sorted(paths, key=lambda v: (not v.get('terminal'), v['mtime'])):
             current = disk()
-            if current['freeBytes'] >= current['reserveBytes'] and known <= MAX_BYTES:
-                break
-            if len(report['results']) >= 6:
+            if not row.get('terminal') and current['freeBytes'] >= current['reserveBytes'] and known <= MAX_BYTES:
+                continue
+            if len(report['results']) >= limit:
                 break
             p = pathlib.Path(row['path'])
-            outcome = {'path': str(p), 'estimatedBytes': row['bytes']}
+            outcome = {'path': str(p), 'estimatedBytes': row['bytes'], **({'family': row['family']} if row.get('family') else {})}
             try:
                 if stamp(p) != tuple(row['identity']) or p.resolve() != p:
                     raise Deferred('path-changed')
-                references = native_references()
+                references, writer = native_references()
+                if writer and not row.get('terminal'):
+                    raise Deferred('build-or-package-writer-active')
+                if row.get('writerPattern') and re.search(row['writerPattern'], references, re.MULTILINE):
+                    raise Deferred('cache-writer-active')
                 scope = p
                 generated_root = pathlib.Path.home() / '.aglit-ai/pipelines'
                 if generated_root in p.parents:
@@ -230,7 +340,8 @@ def collect(apply):
                     outcome['state'] = 'removed'
                 else:
                     outcome['state'] = 'would-remove'
-                known -= row['bytes']
+                if not row.get('terminal'):
+                    known -= row['bytes']
             except (OSError, subprocess.SubprocessError, Deferred) as error:
                 outcome['state'] = 'retained'
                 outcome['reason'] = str(error) if isinstance(error, Deferred) else 'native-or-filesystem-unavailable'
@@ -269,16 +380,22 @@ def install():
     os.chmod(agent, 0o600)
     subprocess.run(['launchctl', 'bootstrap', domain, str(agent)], check=True, capture_output=True)
     subprocess.run(['launchctl', 'print', domain + '/' + LABEL], check=True, capture_output=True)
-    return {'installed': True, 'domain': domain, 'intervalSeconds': 900,
+    return {'installed': True, 'version': VERSION, 'domain': domain, 'intervalSeconds': 900,
             'sha256': hashlib.sha256(dest.read_bytes()).hexdigest(), 'statusFile': str(STATE / 'status.json')}
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--install', action='store_true')
+    parser.add_argument('--pressure', action='store_true',
+                        help='Apply now with a larger removal budget (used before a Pipeline capacity wait)')
+    parser.add_argument('--version', action='store_true')
     args = parser.parse_args()
     try:
-        print(json.dumps(install() if args.install else collect(args.apply)))
+        if args.version:
+            print(json.dumps({'version': VERSION}))
+            sys.exit(0)
+        print(json.dumps(install() if args.install else collect(args.apply or args.pressure, args.pressure)))
     except (OSError, subprocess.SubprocessError, Deferred) as error:
         value = {'state': 'deferred', 'reason': str(error) if isinstance(error, Deferred) else 'native-or-filesystem-unavailable', 'checkedAt': time.time()}
         with contextlib.suppress(Exception):

@@ -86,6 +86,7 @@ $defs:
           - draft
           - active
           - paused
+          - ready_for_review
           - completed
         description: Task status. After inspecting original acceptance evidence, the assigned manager may set completed on the canonical delegated manager record; this does not rerun or stop the employee execution. Use p1_employee for delegated pauses, edits and continuation. A pause rejection does not prohibit manager acceptance.
       priority:

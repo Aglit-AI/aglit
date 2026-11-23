@@ -15,7 +15,7 @@ type FilesListing = {stage:'started'|'complete'|'failed';pathClass:'home'|'root'
 type FilesConsumer = {stage:'started'|'complete'|'discarded'|'failed'|'rendered';pathClass:'home'|'root'|'drive'|'other';count:number;driveIncluded:boolean;at:number};
 type SyncReadKind='block'|'state'|'source'|'other';
 type SyncReadRoute='snapshot'|'legacy';
-const latest: {syncReads?:{implementation:string;calls:number;failed:number;elapsedMs:number;maxMs:number;kinds:Record<string,number>;routes:Record<string,number>;at:number};memoryRetrieval?:Record<string,unknown>;filesConsumer?:FilesConsumer;filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+const latest: {syncReads?:{implementation:string;calls:number;failed:number;elapsedMs:number;maxMs:number;kinds:Record<string,number>;routes:Record<string,number>;at:number};memoryRetrieval?:Record<string,unknown>;filesConsumer?:FilesConsumer;filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; startup?: {stage:string;ms:number;stages:Record<string,number>;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -83,6 +83,14 @@ export function recordNativeTurnTiming(value: {run:number;phase:string;elapsedMs
   if (!['accepted','message_saved','runtime_ready','account_ready','thread_ready','turn_started','first_response','provider_complete','provider_error','complete','stopped','error'].includes(value.phase) ||
       [value.run,value.elapsedMs,value.phaseMs].some(item=>!Number.isSafeInteger(item)||item<0)) return;
   latest.turn = {...value,at:Date.now()}; persist();
+}
+
+const startupStageNames = ['computer', 'sessions', 'tasks', 'previews'];
+/** Employee-open stage durations only (fixed names and milliseconds). */
+export function recordNativeStartupTiming(value: {stage:string;ms:number;stages:Record<string,number>}) {
+  if (value.stage !== 'local-host-ready' || !Number.isSafeInteger(value.ms) || value.ms < 0 ||
+      Object.entries(value.stages).some(([name, ms]) => !startupStageNames.includes(name) || !Number.isSafeInteger(ms) || ms < 0)) return;
+  latest.startup = {stage:value.stage,ms:value.ms,stages:{...value.stages},at:Date.now()}; persist();
 }
 
 /** Fixed catalog stages/counts only; never record a computer, profile or path. */

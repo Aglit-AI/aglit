@@ -98,13 +98,11 @@ Continue fixing and exercising the actual product until changes are pushed and t
 
 ## Completion requires published evidence
 
-Pushing code is a work-in-progress checkpoint, not delivery. Capture the baseline before changing a UI when feasible. Once the first relevant visible behavior has been exercised, upload its actual capture in that validation phase and update the owner's proof comment; do not defer every attachment until a large feature or build finishes. Label partial results and failures honestly, and retain the exact tested revision/device. Never stage a convenient unrelated screen as proof.
+Todo proof is captured automatically: marking a todo done attaches the newest successful check you ran (a browser/desktop/device screenshot first, otherwise the command or file output), and `mark_done` fails if no check ran since the todo was created. Reuse those saved captures in the PR proof comment; you have the browser, desktop and GitHub tools to upload them yourself, so publishing proof is part of the work, not a reason to wait.
 
 Before claiming completion, check the requested outcomes against actual product runs, then open the current PR and inspect the owner's published evidence. Required images must be embedded and accessible, required interaction videos playable, and the changed behavior/source/device identified. Local paths, text-only assertions, build logs, prior-revision media and promises to upload do not satisfy that check. Reuse existing proof when it still applies; do not manufacture extra changes, duplicate comments or require a video for nonvisual instruction-only work.
 
 The final delivery reply links directly to the owner's proof comment and states what actually passed plus any remaining limits. If required acceptance or media is missing, keep the work unfinished; do not use completed/ready/verified language or close the task merely because the code was pushed. Continue independent authorized recovery. Use native request-input for a concrete missing user answer or user-only action, preserving original approvals. Resource/dependency waits use the supported waiting state and retain unfinished work; do not invent a question to make them appear user-blocked. If an unavoidable yield is necessary, explicitly report partial delivery and the exact missing acceptance rather than imply completion.
-
-In a workflow experiment or supervisory role, report which owner omitted proof. Do not silently upload it for them and then count that as their compliance. A user-authorized rescue upload must be attributed and does not establish that the original agent followed the convention. This is a required workflow check, not a claim that the harness mechanically enforces attachments.
 
 ## Merge the rolling PR
 

@@ -507,6 +507,25 @@ class NativeSessionStore {
     }
     conversation(sessionId) { return restore(this.entry(sessionId).conversation); }
     getChatTitle(sessionId) { return this.entry(sessionId).conversation.title; }
+    chatProviderSettings(sessionId) { return clone(this.entry(sessionId).conversation.sessionContext.providerSettings ?? {}); }
+    async setChatProviderSettings(sessionId, settings, assertCurrent) {
+        await this.mutate(() => {
+            assertCurrent?.();
+            const entry = this.entry(sessionId), context = entry.conversation.sessionContext;
+            if (this.active.has(sessionId) || this.voiceRunners.has(sessionId) || this.textTurns.has(sessionId) ||
+                entry.conversation.messages.some(message => message.metadata?.nativeDelivery === 'pending'))
+                throw new Error('Finish the current chat turn before changing models.');
+            const previous = context.providerSettings;
+            if (previous?.chatProvider !== settings.chatProvider || previous?.chatEndpointId !== settings.chatEndpointId ||
+                previous?.useModelProxy !== settings.useModelProxy) {
+                delete entry.threadId;
+                this.preparedVoiceRunners.delete(sessionId);
+            } else if (previous?.chatModel !== settings.chatModel || previous?.reasoningEffort !== settings.reasoningEffort) {
+                this.preparedVoiceRunners.delete(sessionId);
+            }
+            context.providerSettings = clone(settings);
+        });
+    }
     async setVoiceMode(sessionId, voiceMode) {
         if (typeof voiceMode !== 'boolean') throw new Error('Invalid voice mode');
         await this.mutate(() => { this.entry(sessionId).conversation.sessionContext.voiceMode = voiceMode; });
@@ -738,7 +757,7 @@ class NativeSessionStore {
         if (this.voiceRunners.size) throw new Error('End the voice session before sending a typed message.');
         if (!text.trim() || text.length > 16000)
             throw new Error('Enter a message of at most 16000 characters');
-        if (!this.state().provider_connected)
+        if (!this.state().provider_connected && !this.entry(sessionId).conversation.sessionContext.providerSettings?.chatEndpointId)
             throw new Error('Connect your ChatGPT account first');
         if (this.active.size && (!this.textTurns.has(sessionId) || this.textTurns.get(sessionId).closed))
             throw new Error('Wait for the running chat to finish');

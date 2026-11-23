@@ -10,7 +10,7 @@ const {listenLazyVite} = require('./lazy-vite-listener.cjs');
 // else, including @aglit-ai/types, is served from source so edits hot-update.
 function desktopContractPrebundle(root, reload) {
   const optimizedWorkspaceSources = {
-    '@aglit-ai/runtime-api/provider/codex-voice': ['runtime-api/provider/codex-voice.cjs', 'runtime-api/provider/prompt.cjs'],
+    '@aglit-ai/runtime-api/provider/codex-voice-names': ['runtime-api/provider/codex-voice-names.cjs'],
     '@aglit-ai/runtime-api/provider/conversation-history': ['runtime-api/provider/conversation-history.cjs'],
     '@aglit-ai/runtime-api/provider/employee-profiles': ['runtime-api/provider/employee-profiles.cjs'],
     '@aglit-ai/runtime-api/provider/teams': ['runtime-api/provider/teams.cjs'],
@@ -67,7 +67,9 @@ function desktopContractPrebundle(root, reload) {
   };
 }
 
-async function start() {
+// ports: public loopback ports, or 0 for a blue-green backend behind the
+// supervisor. requestRecycle replaces the process-exit recycle in that mode.
+async function start({ports = {app: 58888, website: 58889, desktop: 58884}, requestRecycle} = {}) {
   const root = path.resolve(__dirname, '../..');
   const origins = require('./private-dev-origins.cjs').privateDevOrigins();
   const account = require('./private-dev-account-config.cjs').loadPrivateDevAccountConfig({publicOnly: true, optional: true});
@@ -113,13 +115,15 @@ async function start() {
   };
   try {
     for (const [surface, filename, port, hostname] of [
-      ['app', 'vite.config.app.private-dev.cts', 58888, origins.appHost],
-      ['website', 'vite.config.private-dev.cts', 58889, origins.webHost],
-      ['desktop', '../desktop-app/vite.config.ts', 58884, origins.appHost],
+      ['app', 'vite.config.app.private-dev.cts', ports.app, origins.appHost],
+      ['website', 'vite.config.private-dev.cts', ports.website, origins.webHost],
+      ['desktop', '../desktop-app/vite.config.ts', ports.desktop, origins.appHost],
     ]) {
       const listener = await listenLazyVite({port, onGenerationBudgetExceeded: generations => {
         // Closed Vite generations stay pinned by native plugin callbacks. A graceful
-        // process recycle under launchd KeepAlive is the only release; clients reconnect.
+        // process recycle is the only release. Behind the supervisor a warm
+        // replacement takes over first; standalone, launchd KeepAlive restarts it.
+        if (requestRecycle) {requestRecycle(surface, generations); return;}
         console.error('Recycling private development web after', generations, 'Vite generations:', surface);
         void stop();
       }, onColdStartStalled: () => {
@@ -221,7 +225,7 @@ async function start() {
         ]},
         optimizeDeps: {exclude: ['@aglit-ai/crypto'], include: ['@serenity-kit/opaque', '@noble/hashes/hmac', '@noble/hashes/sha256', '@noble/ciphers/aes', '@noble/curves/p256',
           // Linked CommonJS leaves need interop; keep React workspace source on HMR.
-          ...(surface === 'desktop' ? ['@aglit-ai/runtime-api/provider/codex-voice'] : []),
+          ...(surface === 'desktop' ? ['@aglit-ai/runtime-api/provider/codex-voice-names'] : []),
         ]},
         define: {
           __AGLIT_HOSTED_LOCAL_APP__: 'true',
@@ -246,10 +250,36 @@ async function start() {
       servers.push(listener);
     }
   } catch (error) {await Promise.all(servers.map(server => server.close())); throw error;}
-  console.log('Private development web available on demand on loopback ports 58884, 58888 and 58889');
+  console.log('Private development web available on demand on loopback ports', servers.map(server => server.port).join(', '));
 
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
   return servers;
 }
+// Backend of the blue-green supervisor: Vite on ephemeral loopback ports,
+// reporting them over IPC and asking for a warm replacement instead of exiting.
+async function backend() {
+  let asked = false;
+  const servers = await start({ports: {app: 0, website: 0, desktop: 0}, requestRecycle: (surface, generations) => {
+    if (asked) return;
+    asked = true;
+    console.error('Requesting warm private development web replacement after', generations, 'Vite generations:', surface);
+    process.send({type: 'recycle'});
+  }});
+  const [app, website, desktop] = servers.map(server => server.port);
+  // Let dev plugins broadcast their drain frame (aglit:dev-backend-draining) to
+  // HMR clients before Vite closes its sockets; the supervisor already flipped.
+  process.on('message', message => {
+    if (message?.type === 'shutdown') setTimeout(() => process.kill(process.pid, 'SIGTERM'), 300);
+  });
+  process.once('disconnect', () => process.kill(process.pid, 'SIGTERM'));
+  process.send({type: 'ready', ports: {app, website, desktop}});
+}
+
 module.exports = {start, desktopContractPrebundle};
-if (require.main === module) start().catch(error => {console.error(error.message); process.exitCode = 1;});
+if (require.main === module) {
+  const run = process.argv.includes('--backend') ? backend :
+    process.env.AGLIT_DEV_WEB_SINGLE_PROCESS === '1' ? start :
+      () => require('./private-dev-web-supervisor.cjs').supervise({script: __filename});
+  // The IPC channel keeps a failed backend alive; exit so the supervisor retries.
+  run().catch(error => {console.error(error.message); if (process.send) process.exit(1); process.exitCode = 1;});
+}

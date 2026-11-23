@@ -20,10 +20,10 @@ import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { parseTaskReassignmentHistory, readReassignmentModel } from './task-reassignment-state';
 import { parseReassignmentProject, resolveReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY, type ReassignmentProject } from './task-reassignment-project';
 
-type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate' | 'status';
+type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate' | 'status' | 'abandon';
   request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string; project?: ReassignmentProject };
 type Incoming = { version: 1; requestId: string; taskId: string; sourceDeviceId: string;
-  employeeId: string; status: 'staging' | 'staged' | 'activating' | 'activated'; sha256: string;
+  employeeId: string; status: 'staging' | 'staged' | 'activating' | 'activated' | 'abandoned'; sha256: string;
   originalStatus: string; reason: string; project?: ReassignmentProject; activationRunId?: string };
 const flights = new Map<string, Promise<unknown>>();
 const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -81,7 +81,24 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       return { ...reply('ready'), model_settings_supported: true };
     }
     if (body.operation === 'status') return reply(saved?.status === 'activated' ? 'activated' :
-      saved?.status === 'staged' || saved?.status === 'activating' ? 'staged' : 'missing');
+      saved?.status === 'staged' || saved?.status === 'activating' ? 'staged' :
+      saved?.status === 'abandoned' ? 'abandoned' : 'missing');
+    if (saved?.status === 'abandoned' && body.operation !== 'abandon') throw fail('The source abandoned this reassignment');
+    if (body.operation === 'abandon') {
+      // The source never committed, so this staged copy never owned the task.
+      if (!saved) return reply('missing');
+      if (saved.status === 'activating' || saved.status === 'activated') throw fail('The destination already owns this task');
+      if (saved.status !== 'abandoned') {
+        const staged = await tasks.getTaskForLifecycle(body.task_id);
+        if (staged && (getTaskDefinitionEmployeeId(staged) !== employee.id || staged.chatSessionId !== body.request_id))
+          throw fail('Staged task identity changed', 'task_identity');
+        await principal.assertCurrent();
+        // Persist first so a retried stage or activation cannot revive the copy.
+        await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'abandoned' }));
+        if (staged) await tasks.deleteTask(staged.id);
+      }
+      return reply('abandoned');
+    }
     if (body.operation === 'stage') {
       if (!body.bundle || !body.sha256 || body.bundle.length > 22369624) throw fail('Full bounded task snapshot required');
       const compressed = Buffer.from(body.bundle, 'base64');

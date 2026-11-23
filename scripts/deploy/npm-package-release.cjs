@@ -10,6 +10,9 @@ const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src
 files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
 files.push('src/management.cjs', 'src/setup-team.cjs', 'src/setup-repair.cjs');
+// ssh.cjs mounts projects through this module, which runs the expect login helper.
+const smbProjectFiles = ['src/smb-project-mount.cjs', 'src/smb-project-login.exp'];
+files.push(...smbProjectFiles);
 const serverFiles = ['src/server.cjs', 'src/server-profile-file.cjs', 'src/server-env.cjs', 'src/server-managed.cjs', 'src/server-tsidp.cjs'];
 const consoleRoutes = 'src/console-routes.generated.cjs';
 files.push(consoleRoutes);
@@ -20,7 +23,7 @@ const vendorFile = 'src/npm-vendors.json';
 files.push(...installers, 'LICENSE');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs','src/setup-repair.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...installers,'LICENSE']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs','src/setup-repair.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...installers,'LICENSE']);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;
@@ -43,6 +46,7 @@ function sourceFiles(revision, bootstrap = false){
  need(!screenControl||present.has('src/screen-control.cjs')&&present.has('src/screen-control-identity.cjs'),'RELEASE_SOURCE_COHORT');
  need(serverFiles.every(name=>present.has(name))||serverFiles.every(name=>!present.has(name)),'RELEASE_SERVER_COHORT');
  need(installers.every(name=>present.has(name))||installers.every(name=>!present.has(name)),'RELEASE_INSTALLER_COHORT');
+ need(smbProjectFiles.every(name=>present.has(name))||smbProjectFiles.every(name=>!present.has(name)),'RELEASE_SOURCE_COHORT');
  const selected=files.filter(name=>(!bootstrap||!installers.includes(name))&&(!featureFiles.has(name)||present.has(name)));
  if(modes)need(selected.every(name=>['100644','100755'].includes(modes.get(name))),'RELEASE_SOURCE_TREE');
  return selected;

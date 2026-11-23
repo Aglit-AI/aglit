@@ -1,3 +1,4 @@
+import { deviceFetch } from '../../api/device-channel';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 /* eslint-disable max-lines */
@@ -940,7 +941,7 @@ class SSESubscriptionManager {
                   path: '/chats/active',
                 });
                 headers['Accept'] = 'text/event-stream';
-                return fetch(signedUrl, {
+                return deviceFetch(signedUrl, {
                   signal: controller.signal,
                   credentials: 'include',
                   headers,
@@ -2143,9 +2144,14 @@ class SSESubscriptionManager {
       TRANSIENT_TUNNEL_RECONNECT_DELAYS_MS[
         Math.min(this.retryAttempt, TRANSIENT_TUNNEL_RECONNECT_DELAYS_MS.length - 1)
       ];
-    const delay = options?.transientTunnel
+    const backoffDelay = options?.transientTunnel
       ? transientTunnelDelay
       : Math.min(this.MAX_RETRY_DELAY_MS, this.MIN_RETRY_DELAY_MS * Math.pow(2, this.retryAttempt));
+    // Dev only: a dev backend flip ends every stream at once. Reconnect the first time
+    // almost immediately, and jitter every attempt so open pages do not reconnect in step.
+    const delay = import.meta.env.DEV
+      ? Math.round((this.retryAttempt === 0 ? 300 : backoffDelay) * (0.5 + Math.random()))
+      : backoffDelay;
     this.retryAttempt = Math.min(this.retryAttempt + 1, 6);
     this.updateConnectionState('reconnecting');
 

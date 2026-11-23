@@ -1,3 +1,4 @@
+import { deviceFetch } from './device-channel';
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { getApiUrl } from '../config/api';
 import type { SessionConversation } from '@aglit-ai/types';
@@ -32,10 +33,10 @@ import {
   type ScopedConnection,
 } from './scoped-remote-connection-cache';
 
-import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
 import { withRemoteReadBackoff } from './remote-read-backoff';
 import { SCOPED_CHAT_SESSION_REJECTED } from '../utils/restoredChatRead';
 import { deviceCooldownRemaining, noteDeviceResponse } from '../utils/deviceReachability';
+import { devFlipRetryableResponse, devFlipRetryDelay, isIdempotentRead, sleepForDevFlipRetry } from './dev-flip-retry';
 
 export function bindScopedRemoteDevicePath(deviceScope: string, path: string, body?: unknown, headers?: Record<string, string>): string {
   const requestUrl = new URL(path, window.location.origin);
@@ -183,6 +184,26 @@ async function getTeamApprovalKeys(deviceId: string, account: string, refresh = 
   return current() ? refreshed : null;
 }
 
+// A device that answers "pair this computer" keeps answering it until someone pairs. Background
+// connections stop asking for a while; an interactive pairing attempt always goes through.
+const PAIRING_REQUIRED_MS = 10 * 60_000;
+const pairingRequiredKey = (account: string, deviceId: string) =>
+  `aglit:pairing-required:${account}:${deviceId.trim().toLowerCase()}`;
+const pairingRequired = (account: string, deviceId: string): boolean => {
+  try {
+    return Number(sessionStorage.getItem(pairingRequiredKey(account, deviceId))) > Date.now();
+  } catch { return false; }
+};
+const notePairingRequired = (account: string, deviceId: string, required: boolean) => {
+  try {
+    if (required) sessionStorage.setItem(pairingRequiredKey(account, deviceId), String(Date.now() + PAIRING_REQUIRED_MS));
+    else sessionStorage.removeItem(pairingRequiredKey(account, deviceId));
+  } catch { /* Storage unavailable: fall back to asking the device. */ }
+};
+const pairingRequiredError = () => Object.assign(
+  new Error('Pair this computer using the code shown on the target computer.'),
+  { status: 401, code: 'device_pairing_required' });
+
 async function authenticate(
   scope: Scope,
   account: string,
@@ -199,6 +220,8 @@ async function authenticate(
     if (getAuthorizationEpoch() !== authorizationEpoch) throw new Error('Remote authorization changed; refresh to retry.');
   };
   assertAccount();
+  const canPromptForPairing = !enrollmentOnly && Boolean(dependencies.requestDevicePairingCode);
+  if (!canPromptForPairing && pairingRequired(account, scope.deviceId)) throw pairingRequiredError();
   const sharedClientId = getRemoteSessionClientId();
   // A transport retry is still the same requesting browser. Creating an ephemeral
   // identity here produces unrelated native approval codes that the page cannot use.
@@ -240,7 +263,7 @@ async function authenticate(
         { status: 502, code: 'device_unreachable' });
     }
     const response = await fetch(endpoint, {
-      method: body ? 'POST' : 'GET', ...remoteRequestPriority(endpoint.pathname),
+      method: body ? 'POST' : 'GET',
       credentials: browserAccountServerRequestCredentials(), signal: AbortSignal.timeout(30_000),
       headers: { ...publicHeaders(), 'Content-Type': 'application/json',
         'X-Aglit-Client-Instance': clientInstanceId,
@@ -260,10 +283,26 @@ async function authenticate(
   };
   const registeredFingerprint = dependencies.getRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
   const needsPairing = !enrollment && !registeredFingerprint && requiresRemoteDevicePairing(scope.deviceId, account);
-  let payload = await request(needsPairing ? undefined : initialAuthBody, needsPairing);
+  let payload: Awaited<ReturnType<typeof request>>;
+  try {
+    payload = await request(needsPairing ? undefined : initialAuthBody, needsPairing);
+  } catch (error) {
+    // The device no longer accepts this browser's saved enrollment (never paired here,
+    // or the enrollment was revoked). Background connections remember that instead of
+    // asking on every page load; an interactive connection asks for the local code.
+    const failure = error as { status?: number; body?: { reason?: unknown } } | null;
+    if (failure?.status !== 401 || failure.body?.reason !== 'enrollment_pairing_required') throw error;
+    if (!canPromptForPairing || needsPairing) {
+      notePairingRequired(account, scope.deviceId, true);
+      throw pairingRequiredError();
+    }
+    payload = await request(undefined, true);
+  }
   if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
-    if (enrollmentOnly || !dependencies.requestDevicePairingCode)
-      throw Object.assign(new Error('Pair this computer using the code shown on the target computer.'), { status: 401 });
+    if (enrollmentOnly || !dependencies.requestDevicePairingCode) {
+      notePairingRequired(account, scope.deviceId, true);
+      throw pairingRequiredError();
+    }
     const code = await dependencies.requestDevicePairingCode(scope.deviceId);
     assertAccount();
     if (!code) throw Object.assign(new Error('Computer pairing cancelled. Refresh to connect.'), { status: 401 });
@@ -302,6 +341,7 @@ async function authenticate(
     clientSigningPublicKey: signing.publicKeyBase64,
     serverEncryptionPublicKey: payload.serverEncryptionPublicKey,
   }, registeredFingerprint);
+  notePairingRequired(account, scope.deviceId, false);
   const aesKey = await deriveScopedConnectionAesKey(
     encryption.privateKey,
     payload.serverEncryptionPublicKey
@@ -451,16 +491,33 @@ async function requestScopedRemote<T>(
     payload,
   });
   assertAccount();
-  const response = await fetch(getApiUrl(path), {
-    method,
-    ...remoteRequestPriority(path),
-    headers,
-    credentials: browserAccountServerRequestCredentials(),
-    signal: options?.signal,
-    cache: options?.cache,
-    ...(hasBody ? { body: JSON.stringify(payload) } : {}),
-  });
+  let response: Response;
+  try {
+    response = await deviceFetch(getApiUrl(path), {
+      method,
+      headers,
+      credentials: browserAccountServerRequestCredentials(),
+      signal: options?.signal,
+      cache: options?.cache,
+      ...(hasBody ? { body: JSON.stringify(payload) } : {}),
+    });
+  } catch (error) {
+    // Dev only: a backend flip closes the device channel under reads in flight.
+    // Re-run the whole request so it is signed again with a fresh nonce.
+    const devFlipDelay = isIdempotentRead(method) && !options?.signal?.aborted ? devFlipRetryDelay(transientRetry) : null;
+    if (devFlipDelay === null) throw error;
+    await sleepForDevFlipRetry(devFlipDelay, options?.signal);
+    return requestScopedRemote<T>(scope, path, method, body, options, authRecoveryAttempted, transientRetry + 1);
+  }
   assertAccount();
+  if (devFlipRetryableResponse(method, response)) {
+    const devFlipDelay = devFlipRetryDelay(transientRetry);
+    if (devFlipDelay !== null) {
+      await response.body?.cancel().catch(() => undefined);
+      await sleepForDevFlipRetry(devFlipDelay, options?.signal);
+      return requestScopedRemote<T>(scope, path, method, body, options, authRecoveryAttempted, transientRetry + 1);
+    }
+  }
   // Data-path 502s can be a hidden device denial, so they only clear the cooldown.
   if (response.ok) noteDeviceResponse(scope.deviceId, response.status);
   // A relay or tunnel blip on a read is retried with a freshly signed request
@@ -583,12 +640,11 @@ const requestScopedRemoteJson = <T>(
   const deviceKey = JSON.stringify([getRemoteUserEmail(), scope.deviceId]);
   const readKey = JSON.stringify([deviceKey, options?.sessionId ?? null]);
   const operation = () => requestScopedRemote<T>(scope, path, method, body, { ...options, signal });
-  return waitForScopedRequest(scheduleRemoteAssetRead(
-    path,
-    () => finiteRead ? withRemoteReadBackoff(readKey, operation) : operation(),
-    signal,
-    deviceKey
-  ), signal);
+  // The device channel multiplexes reads on one socket; no per-connection queue is needed.
+  return waitForScopedRequest(
+    finiteRead ? withRemoteReadBackoff(readKey, operation) : operation(),
+    signal
+  );
 };
 
 /** Authenticate and decrypt media with the target device's credentials, never the open page's. */

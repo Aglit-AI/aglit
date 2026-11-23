@@ -161,6 +161,7 @@ import {
 import { useMobileRemoteAuthStore } from './stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-store';
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
+import { useDevicePalette } from './styles/devicePalette';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
 import { readMobilePairedDevices, verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
@@ -363,6 +364,12 @@ async function requestRemoteAuthenticate(
 }
 
 function AppContent({ orientationViewTag }: { orientationViewTag: number | null }): React.JSX.Element {
+  const palette = useDevicePalette();
+  const { canvas: shellBackground, dark: darkAppearance } = palette;
+  const shellSurface = { backgroundColor: palette.surface };
+  const shellText = { color: palette.text };
+  const shellLink = { color: palette.link };
+  const shellStatus = <StatusBar style={darkAppearance ? 'light' : 'dark'} backgroundColor={palette.surface} />;
   const openLegalDocument = useMobileLegalDocuments();
   const nativeWindow = useWindowDimensions();
   const [authenticatedSafeAreaLayout, setAuthenticatedSafeAreaLayout] = useState({
@@ -3279,8 +3286,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const renderSurface = () => {
   if (!remoteAuthBootstrapReady || !pendingInvitation.ready || isSwitchingAccount) {
     return (
-      <View style={[styles.safeArea, { backgroundColor: '#ffffff', justifyContent: 'center' }]}>
-        <StatusBar style="dark" backgroundColor="#ffffff" />
+      <View style={[styles.safeArea, shellSurface, { justifyContent: 'center' }]}>
+        {shellStatus}
         <MobileStartupStatus stage={isSwitchingAccount ? 'Switching account'
           : !remoteAuthBootstrapReady ? 'Restoring account' : 'Opening your destination'} />
       </View>
@@ -3288,42 +3295,43 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }
 
   if (!shouldShowNativeLogin && hasNoAccessibleEmployees && localComputers.active && !localComputers.visible) {
-    return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
-      <StatusBar style="dark" backgroundColor="#ffffff" />
-      <Text accessibilityRole="header" style={{ fontSize: 24, fontWeight: '600' }}>No other computers yet</Text>
-      <Text>Set up this phone, or connect another computer to your Aglit account.</Text>
-      <Pressable accessibilityRole="button" onPress={localComputers.reopen} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: '#171717', borderRadius: 12 }}><Text style={{ color: '#ffffff', fontWeight: '600' }}>Set up this phone</Text></Pressable>
+    return <View style={[styles.safeArea, shellSurface, { justifyContent: 'center', padding: 24, gap: 16 }]}>
+      {shellStatus}
+      <Text accessibilityRole="header" style={[shellText, { fontSize: 24, fontWeight: '600' }]}>No other computers yet</Text>
+      <Text style={shellText}>Set up this phone, or connect another computer to your Aglit account.</Text>
+      <Pressable accessibilityRole="button" onPress={localComputers.reopen} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: palette.action, borderRadius: 12 }}><Text style={{ color: palette.onAction, fontWeight: '600' }}>Set up this phone</Text></Pressable>
     </View>;
   }
 
   if (!shouldShowNativeLogin && waitingForMobileComputer) {
-    return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
-      <StatusBar style="dark" backgroundColor="#f3f4f7" />
-      {localComputers.error && <Text accessibilityRole="alert" style={styles.mobileWebShellLoadingText}>
+    return <View style={[styles.safeArea, styles.mobileWebShellLoading, shellSurface]}>
+      {shellStatus}
+      {localComputers.error && <Text accessibilityRole="alert" style={[styles.mobileWebShellLoadingText, shellText]}>
         Unable to open your mobile computer. {localComputers.error}
       </Text>}
-      {localComputers.error && <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>}
+      {localComputers.error && <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text style={shellLink}>Retry</Text></Pressable>}
     </View>;
   }
 
   if (shouldShowNativeLogin) {
-    if (!nativeAccountRequested && localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
-      <Text accessibilityRole="alert">Unable to open your mobile computer. {localComputers.error}</Text>
-      <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry setup</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text>Sign in to Aglit</Text></Pressable>
+    if (!nativeAccountRequested && localComputers.error) return <View style={[styles.safeArea, shellSurface, { justifyContent: 'center', padding: 24, gap: 16 }]}>
+      {shellStatus}
+      <Text accessibilityRole="alert" style={shellText}>Unable to open your mobile computer. {localComputers.error}</Text>
+      <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text style={shellLink}>Retry setup</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text style={shellLink}>Sign in to Aglit</Text></Pressable>
     </View>;
     if (!nativeAccountRequested && !localComputers.error && (!localComputers.computers || localComputers.opening)) {
-      return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
-        <StatusBar style="dark" backgroundColor="#f3f4f7" />
-        <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text>Sign in to Aglit</Text></Pressable>
+      return <View style={[styles.safeArea, styles.mobileWebShellLoading, shellSurface]}>
+        {shellStatus}
+        <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text style={shellLink}>Sign in to Aglit</Text></Pressable>
       </View>;
     }
     if (releasePolicy.paidAccessEnabled && showSignedOutPlans) return <MobileSubscriptionGate client={invitationClient} accountEmail={null} startWithPlans onDismissPlans={() => setShowSignedOutPlans(false)} onSignOut={() => setShowSignedOutPlans(false)}>{null}</MobileSubscriptionGate>;
     return (
-      <View style={styles.safeArea}>
-        <StatusBar style="dark" backgroundColor="#ffffff" />
+      <View style={[styles.safeArea, shellSurface]}>
+        {shellStatus}
         <LinearGradient
-          colors={['#ffffff', '#f8fbff', '#eef6ff']}
+          colors={darkAppearance ? [palette.surface, palette.canvas, palette.canvas] : ['#ffffff', '#f8fbff', '#eef6ff']}
           locations={[0, 0.48, 1]}
           style={styles.safeArea}
         >
@@ -3337,14 +3345,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               contentContainerStyle={[styles.content, styles.unauthenticatedContent, { justifyContent: 'flex-start', paddingHorizontal: 20, paddingTop: 8, gap: 16, alignSelf: 'center', width: '100%', maxWidth: 460 }]}
             >
               {localComputers.error && <>
-                <Text accessibilityRole="alert">Unable to open your mobile computer: {localComputers.error}</Text>
-                <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>
+                <Text accessibilityRole="alert" style={shellText}>Unable to open your mobile computer: {localComputers.error}</Text>
+                <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text style={shellLink}>Retry</Text></Pressable>
               </>}
               {(nativeAccountRequested || localComputers.reopen) && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={() => {
                 setNativeAccountRequested(false);
                 if (!localComputers.visible) localComputers.reopen?.();
               }} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
-                <Text style={{ fontSize: 16, fontWeight: '600' }}>‹ Back</Text>
+                <Text style={[shellLink, { fontSize: 16, fontWeight: '600' }]}>‹ Back</Text>
               </Pressable>}
               <MobileLoginPage onViewPlans={() => setShowSignedOutPlans(true)} />
             </ScrollView>
@@ -3361,7 +3369,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   return (
     <MobileSubscriptionGate active={remoteSurfaceVisible} client={invitationClient} accountEmail={userEmail} onSignOut={handleReturnToSignIn}>
     <LinearGradient
-      colors={['#f3f4f7', '#f3f4f7', '#f3f4f7']}
+      colors={[shellBackground, shellBackground, shellBackground]}
       locations={[0, 0.48, 1]}
       style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}
     >
@@ -3370,7 +3378,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           full-frame WebView keeps its own background behind iPhone system UI. */}
       {remoteSurfaceVisible && <StatusBar
         hidden={false}
-        style={mobileDesktopStreamFullscreen ? 'light' : 'dark'}
+        style={mobileDesktopStreamFullscreen || darkAppearance ? 'light' : 'dark'}
         backgroundColor="transparent"
         translucent
       />}

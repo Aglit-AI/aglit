@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { container } from 'tsyringe';
 import { exportCodexHistory } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
@@ -18,7 +18,8 @@ import { currentModelOwner } from '../provider/user-model-connections';
 import { prepareNativeSessionHistory } from '../provider/codex-session-history';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
-import { privateEmployeeRoster } from './private-employee-tools';
+import type { CallToolResult } from '@aglit-ai/types';
+import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment } from './task-reassignment-state';
 
@@ -41,7 +42,7 @@ const receipt = (value: TaskReassignment) => ({
     : 'Durable transfer pending. The original execution is fenced. Reuse request_id to inspect this transfer.'),
 });
 async function exchange(storage: FileStorageManager, value: TaskReassignment,
-  operation: 'preflight' | 'stage' | 'activate' | 'status', extra: Record<string, unknown> = {}) {
+  operation: 'preflight' | 'stage' | 'activate' | 'status' | 'abandon', extra: Record<string, unknown> = {}) {
   const response = await requestPrivateDevice(privateAccountDeviceChannel(storage, {
     device_id: value.destination.deviceId, identity_fingerprint: value.fingerprint,
   }), 'exchangeTaskReassignment', {
@@ -283,9 +284,125 @@ export async function recoverTaskReassignments(storage: FileStorageManager): Pro
     const taskId = file.slice(0, -5);
     if (inFlight.has(storage.userDataPath + ':' + taskId)) continue;
     const value = readTaskReassignment(storage.userDataPath, taskId);
-    if (value && value.status !== 'completed' && (value.retryAt ?? 0) <= Date.now()) {
+    if (!value) continue;
+    if (value.status !== 'completed') {
+      if ((value.retryAt ?? 0) > Date.now()) continue;
       await advanceTaskReassignment(storage, value).catch(() => undefined);
       return; // Bound recovery to one transfer per scheduler pass.
     }
+    if (value.sourceSettledAt || (value.settleCheckAt ?? 0) > Date.now()) continue;
+    await writeTaskReassignment(storage.userDataPath, { ...value, settleCheckAt: Date.now() + SETTLE_CHECK_INTERVAL_MS });
+    await settleReassignedSourceTask(storage, value).catch(() => undefined);
+    return;
   }
+}
+
+const SETTLE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const RESOLUTIONS = new Set(['completed', 'cancelled', 'duplicate', 'wont_do', 'not_reproducible', 'merged', 'other']);
+type ForwardedTask = { status?: unknown; resolution?: unknown; resolutionNote?: unknown };
+const destinationEmployee = (value: TaskReassignment): PrivateEmployee => ({
+  employeeId: value.destination.employeeId, deviceId: value.destination.deviceId,
+  fingerprint: value.fingerprint, name: value.destinationName ?? 'Receiving employee', local: false,
+});
+const destinationLabel = (value: TaskReassignment) => value.destinationName ?? 'the receiving employee';
+const resultError = (result: CallToolResult) => typeof result._meta?.error === 'string' ? result._meta.error
+  : result.content?.[0]?.type === 'text' ? result.content[0].text : '';
+
+/** Close the fenced source record. It never runs again; the receiver owns its outcome. */
+async function resolveSourceRecord(storage: FileStorageManager, value: TaskReassignment,
+  resolution: unknown, note: string) {
+  const tasks = container.resolve(TaskService);
+  const source = await tasks.getTaskForLifecycle(value.taskId);
+  if (source && source.status !== 'completed') {
+    await tasks.updateTask(value.taskId, { status: 'completed', nextRunAt: null,
+      resolution: typeof resolution === 'string' && RESOLUTIONS.has(resolution) ? resolution : 'completed',
+      resolutionNote: note.slice(0, 2000) } as Parameters<TaskService['updateTask']>[1]);
+  }
+  const current = readTaskReassignment(storage.userDataPath, value.taskId);
+  if (current?.status === 'completed' || current?.status === 'committed')
+    await writeTaskReassignment(storage.userDataPath, { ...current, sourceSettledAt: Date.now() });
+}
+
+/** Mirror the receiving task's terminal state onto the original record. */
+export async function settleReassignedSourceTask(storage: FileStorageManager, value: TaskReassignment): Promise<boolean> {
+  const source = await container.resolve(TaskService).getTaskForLifecycle(value.taskId);
+  if (!source || source.status === 'completed') {
+    await resolveSourceRecord(storage, value, undefined, '');
+    return true;
+  }
+  const result = await executePrivateEmployeeTool(storage, destinationEmployee(value), 'p1_task', {
+    action: 'get', task_id: value.taskId,
+    x_aglit_ai_tool_reason: 'Mirror a reassigned task outcome onto its original record',
+  }, { id: randomUUID(), abortSignal: AbortSignal.timeout(30000) });
+  const task = (result.isError ? undefined : result._meta?.result?.task) as ForwardedTask | undefined;
+  if (task?.status !== 'completed') return false;
+  await resolveSourceRecord(storage, value, task.resolution, typeof task.resolutionNote === 'string' &&
+    task.resolutionNote.trim() ? task.resolutionNote : 'Resolved by ' + destinationLabel(value) + ' after reassignment.');
+  return true;
+}
+
+/** Task operations on a moved task go to the receiving employee named by the
+ * transfer journal. SDK and CLI callers need no chat session for this. */
+export async function forwardReassignedTaskOperation(storage: FileStorageManager, taskId: string,
+  args: Record<string, unknown>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  const value = readTaskReassignment(storage.userDataPath, taskId);
+  if (!value || (value.status !== 'committed' && value.status !== 'completed'))
+    throw Error('Task reassignment changed; retry this operation');
+  const resolves = args.action === 'update' && (args.status === 'completed' ||
+    (args.resolution !== undefined && args.resolution !== null));
+  const forwarded = Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'employee_id'));
+  const result = await executePrivateEmployeeTool(storage, destinationEmployee(value), 'p1_task', forwarded, context ?? { id: randomUUID() });
+  const meta = { remoteEmployeeId: value.destination.employeeId, remoteDeviceId: value.destination.deviceId };
+  if (!result.isError) {
+    await settleReassignedSourceTask(storage, value).catch(error =>
+      console.warn('[TaskReassignment] Original record not yet settled:', error instanceof Error ? error.message : 'unknown'));
+    return { ...result, _meta: { ...result._meta, ...meta } } as CallToolResult;
+  }
+  if (!/^Task not found\b/.test(resultError(result))) return { ...result, _meta: { ...result._meta, ...meta } } as CallToolResult;
+  // The receiving task was deleted. Only an explicit resolution closes this record.
+  if (!resolves) return { ...result, isError: true, content: [{ type: 'text', text:
+    'The reassigned task no longer exists on ' + destinationLabel(value) +
+    '. Resolve this original record with update status "completed" and a resolution.' }],
+    _meta: { ...result._meta, ...meta } } as CallToolResult;
+  const note = typeof args.resolutionNote === 'string' && args.resolutionNote.trim() ? args.resolutionNote
+    : 'The reassigned task no longer exists on ' + destinationLabel(value) + '.';
+  await resolveSourceRecord(storage, value, args.resolution ?? 'other', note);
+  const outcome = { success: true, action: 'update', taskId, resolvedOriginalRecord: true,
+    advisory: 'The reassigned task no longer exists on ' + destinationLabel(value) + '; this original record is now resolved.' };
+  return { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }], isError: false,
+    _meta: { toolName: 'p1_task', result: outcome, ...meta } } as CallToolResult;
+}
+
+/** Abandon a transfer before its ownership cutover. The receiver activates only
+ * after this source commits, so a pending or staged transfer still belongs here. */
+export async function abandonTaskReassignment(storage: FileStorageManager, taskId: string): Promise<{ advisory?: string }> {
+  const key = storage.userDataPath + ':' + taskId;
+  if (inFlight.has(key) || admissions.has(key)) throw Error('This task reassignment is advancing now; retry shortly.');
+  let outcome: { advisory?: string } = {};
+  const work = (async () => {
+    const current = readTaskReassignment(storage.userDataPath, taskId);
+    if (!current) return;
+    if (current.status !== 'pending' && current.status !== 'staged')
+      throw Error('This task already moved to the receiving employee.');
+    try {
+      const abandoned = await exchange(storage, current, 'abandon');
+      if (abandoned.status !== 'abandoned' && abandoned.status !== 'missing') throw Error('Destination did not confirm');
+    } catch (error) {
+      // Safe without the receiver: it never activates an uncommitted transfer.
+      outcome = { advisory: destinationLabel(current) + ' did not confirm discarding its staged copy (' +
+        (error instanceof Error ? error.message : 'unavailable') + '). It cannot run without this computer.' };
+    }
+    const file = taskReassignmentPath(storage.userDataPath, taskId);
+    fs.rmSync(file + '.snapshot.gz', { force: true });
+    fs.rmSync(file, { force: true });
+    const tasks = container.resolve(TaskService);
+    await tasks.recordTaskReassignment(taskId, null);
+    const task = await tasks.getTaskForLifecycle(taskId);
+    if (task && task.status !== 'completed')
+      await tasks.updateTask(taskId, { status: current.originalStatus === 'draft' ? 'draft' : 'paused',
+        waitingReason: 'Task reassignment was cancelled' });
+  })();
+  const fence = work.then(() => undefined, () => undefined);
+  inFlight.set(key, fence);
+  try { await work; return outcome; } finally { if (inFlight.get(key) === fence) inFlight.delete(key); }
 }

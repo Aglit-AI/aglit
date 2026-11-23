@@ -968,7 +968,26 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /** The routing identity used by registration, chat provenance, and external links. */
+  // Auth paths read the device ID on every request; resolving it checks the native identity
+  // file synchronously. Share one resolution for a few seconds (failures are never kept).
+  private registeredDeviceIdMemo: { value: string; at: number } | null = null;
+  private registeredDeviceIdPending: Promise<string> | null = null;
+
   public async getRegisteredDeviceId(): Promise<string> {
+    const memo = this.registeredDeviceIdMemo;
+    if (memo && Date.now() - memo.at < 5_000) return memo.value;
+    if (this.registeredDeviceIdPending) return this.registeredDeviceIdPending;
+    const pending = this.resolveRegisteredDeviceId().then(value => {
+      this.registeredDeviceIdMemo = { value, at: Date.now() };
+      return value;
+    }).finally(() => {
+      if (this.registeredDeviceIdPending === pending) this.registeredDeviceIdPending = null;
+    });
+    this.registeredDeviceIdPending = pending;
+    return pending;
+  }
+
+  private async resolveRegisteredDeviceId(): Promise<string> {
     const nativeComputer = process.argv.includes('--computer-use') ||
       Boolean(require('../../../../shared/desktop-environment.cjs').packagedDescriptor());
     const developmentDeviceId = nativeComputer ? null : resolveDevelopmentSquadRoutingDeviceId(this.storageManager.userDataPath);

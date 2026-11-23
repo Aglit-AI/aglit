@@ -14,10 +14,12 @@ $defs:
             resolvedToolId: p1_system
             appIcon: ⏳
         description: >-
-          Wait for a tool_execution_id or task_id, with a bounded timeout.
+          Wait for a tool_execution_id or task_id (up to 300 seconds, inside the turn), or
+          durably wait `until` a condition: the turn ends, the task shows as waiting (not stuck),
+          and the runtime wakes it when the condition is met or deadline_hours passes.
       seconds:
         type: number
-        description: 'Max seconds (1-300) for a tool execution or message wait.'
+        description: 'Max seconds (1-300) for a tool execution or message wait. Not used with until.'
         minimum: 1
         maximum: 300
       interrupt_on_user_message:
@@ -46,6 +48,58 @@ $defs:
       stream_id:
         type: string
         description: 'Live stream to show in the wait preview while this call is active. Populate this whenever the work being awaited has an associated browser, desktop, terminal, camera, or other live stream; omit it only when no relevant stream exists. The stream is presentation context only and does not change wait completion semantics.'
+      until:
+        type: object
+        description: >-
+          Durable wait condition for this task. Use it instead of re-checking a blocker that
+          clears on its own: Dev or a URL becoming healthy, a release or Pipeline commit landing,
+          a user reply, or a time. Requires a running task. Waiting again on the same condition
+          without todo progress is refused; ask the user once instead.
+        additionalProperties: false
+        required:
+          - type
+        properties:
+          type:
+            type: string
+            enum:
+              - url_ok
+              - release_landed
+              - user_reply
+              - time
+            description: >-
+              url_ok: url returns expect_status (default any 2xx/3xx), and contains expect_text if set,
+              on two checks at least 30 seconds apart. release_landed: the device Pipeline for package
+              (or pipeline name) has succeeded on a source commit that contains commit. user_reply: a
+              user message arrives in this chat. time: the time `at` is reached.
+          label:
+            type: string
+            description: 'Short human label shown in Notifications, e.g. "Dev on Agle is healthy".'
+          url:
+            type: string
+            description: 'url_ok: http(s) URL on loopback, *.localhost, the tailnet (*.ts.net, TAILNET_IP/10) or *.aglit.ai.'
+          expect_status:
+            type: number
+            description: 'url_ok: exact HTTP status to require.'
+          expect_text:
+            type: string
+            description: 'url_ok: text the response body must contain, e.g. a revision.'
+          package:
+            type: string
+            description: 'release_landed: Pipeline name (e.g. Desktop and CLI) or its full package name.'
+          commit:
+            type: string
+            description: 'release_landed: commit (7-40 hex) that must be contained in the succeeded run.'
+          question:
+            type: string
+            description: 'user_reply: the one concrete question or action you asked the user for.'
+          at:
+            type: string
+            description: 'time: ISO 8601 timestamp to wake at.'
+      deadline_hours:
+        type: number
+        description: 'Durable wait only. Wake anyway after this many hours (default 24, max 168), then escalate once.'
+        minimum: 0.1
+        maximum: 168
       poll_interval_ms:
         type: number
         description: 'Optional: Polling interval in milliseconds when waiting for tool_execution_id (25-5000).'

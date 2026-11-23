@@ -1,4 +1,5 @@
 import { recordNativeComputerBridge } from './nativeComputerDiagnostics';
+import { markEmployeeOpen } from './mobileStartupTiming';
 import { NATIVE_RUNTIME_UI_HOST_URL } from '../config/mobileRuntimeConfig';
 import {mobileAccountServerController} from './accountServer';
 import {readMobileAccountServer} from '../config/accountServerSelection';
@@ -211,6 +212,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     if (diagnosticRemaining.current-- > 0) onViewerDiagnostic?.(`chat-document/${stage}`);
   };
   useEffect(() => {
+    markEmployeeOpen('chat-mount');
     diagnostic('mounted');
     return () => diagnostic('unmounted');
   }, []);
@@ -435,6 +437,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     if (frame.method === 'hello') {
       if (frame.id !== 'bootstrap' || frame.payload !== undefined) return;
       retainedDocumentReady.current = true;
+      markEmployeeOpen('chat-connected');
       if (state.document !== frame.document) { diagnostic(state.document ? 'replaced' : 'connected'); reset(); onDocumentReset?.(); state.document = frame.document; }
       syncAppState();
       applyPendingRoute();
@@ -442,6 +445,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       return;
     }
     if (frame.document !== state.document) return;
+    if (['state', 'request', 'openStream', 'setupState'].includes(frame.method)) markEmployeeOpen('chat-first-request');
+    if (frame.method === 'request' && record(frame.payload) && frame.payload.operationId === 'listChats') markEmployeeOpen('chat-list-request');
     // A real runtime request clears a previous screen error.
     if (['state', 'setupState', 'request'].includes(frame.method)) {
       setStartupError(null);
@@ -606,11 +611,11 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   return <View style={{ flex: 1 }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); applyPendingRoute(); }}
+    onLoadEnd={() => { diagnostic('load-end'); markEmployeeOpen('chat-load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); applyPendingRoute(); }}
     onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }}
     // Android reports SPA route changes here too. Only a new document handshake
     // replaces the capability; navigating within chat must retain its streams.
-    onLoadStart={() => { if (!retainedDocumentReady.current) { setStartupError(null); } diagnostic('load-start'); }}
+    onLoadStart={() => { if (!retainedDocumentReady.current) { setStartupError(null); } diagnostic('load-start'); markEmployeeOpen('chat-load-start'); }}
     // Recovery reuses the same document capabilities; neither bootstrap replaces a live installation.
     onLoadProgress={() => {
       if (Platform.OS === 'android') ref.current?.injectJavaScript(documentBootstrap);

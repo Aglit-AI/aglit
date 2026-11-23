@@ -4,7 +4,7 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
@@ -26,7 +26,7 @@ $defs:
             - required: [project_id]
             - required: [path]
       - if:
-          properties: {action: {enum: [select_project, rename_project]}}
+          properties: {action: {const: rename_project}}
         then: {required: [path]}
       - if:
           properties: {action: {enum: [review_dev_swarm, prepare_dev_swarm_feedback]}}
@@ -54,7 +54,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}

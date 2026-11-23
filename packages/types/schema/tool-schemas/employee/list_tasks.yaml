@@ -28,7 +28,7 @@ $defs:
         description: Read bounded canonical details for an exact ticket or UUID and employee_id. Cannot be combined with current_work or a cursor.
       status:
         type: string
-        enum: [ draft, active, paused, completed ]
+        enum: [ draft, active, paused, ready_for_review, completed ]
       project_id:
         type: string
         minLength: 1

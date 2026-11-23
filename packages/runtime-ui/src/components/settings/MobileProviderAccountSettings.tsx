@@ -13,7 +13,7 @@ import { customerProviderLabels, customerSetupButton, customerSetupPrimaryButton
 type ModelCatalog = RuntimeApi.GetAgentModelCatalogOutput;
 
 /** The native adapter owns account custody; credentials never enter this form. */
-export function MobileProviderAccountSettings({ employeeId }: { employeeId: string }) {
+export function MobileProviderAccountSettings({ employeeId, startWithLocalAccounts = false }: { employeeId: string; startWithLocalAccounts?: boolean }) {
   const deviceId = useAgentSettingsDeviceId();
   const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,deviceId);
   const adapter = isMobileNativeRuntimeView() && mobileNativeRuntimeEmployeeId() === employeeId ? mobileNativeRuntimeBridge()?.setup : undefined;
@@ -46,8 +46,6 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
       setModel(previous => next.account.models.some(value => value.id === previous)
         ? previous : next.account.defaultModel ?? '');
     }
-    const value = await readCatalog(false);
-    if (alive.current) setCatalog(value);
   };
   const loadSaved = async () => {
     // Keep source recovery available even if the saved connection is unavailable.
@@ -56,6 +54,10 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
     if (!agent.success || !settings?.chatProvider) throw new Error('Couldn’t load model settings.');
     if (!alive.current) return;
     setSaved({ provider: settings.chatProvider, model: settings.chatModel ?? null, useModelProxy: settings.useModelProxy });
+    if (startWithLocalAccounts) {
+      await loadLocal(mobileOAuthProviders.find(provider => provider === settings.chatProvider));
+      return;
+    }
     setUseModelProxy(settings.useModelProxy === true); setModel(settings.chatModel ?? '');
     // Local sign-in and provider choices must remain usable before a catalog exists.
     if (!settings.useModelProxy) { await loadLocal(settings.chatProvider as MobileOAuthProvider); return; }
@@ -70,7 +72,7 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
     alive.current = true;
     void run(loadSaved);
     return () => { alive.current = false; void adapter?.resetProviderSelection?.().catch(() => {}); };
-  }, [adapter, employeeId]);
+  }, [adapter, employeeId, startWithLocalAccounts]);
   if (!adapter) return <p role="status" className="text-sm text-neutral-500">Open this mini computer in the mobile app to manage its provider accounts.</p>;
   const accounts = catalog?.accounts ?? [];
   const connection = accounts.find(account => account.id === connectionId || account.connection_ids?.includes(connectionId ?? ''));

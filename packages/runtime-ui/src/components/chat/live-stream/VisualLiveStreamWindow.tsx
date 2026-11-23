@@ -441,7 +441,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const suppressNextClickRef = useRef(false);
 
   const updateZoom = useCallback((nextZoom: number) => {
-    const clamped = Math.min(3, Math.max(1, nextZoom));
+    const clamped = Number.isFinite(nextZoom) ? Math.max(1, nextZoom) : 1;
     zoomRef.current = clamped;
     setZoom(prev => (prev === clamped ? prev : clamped));
   }, []);

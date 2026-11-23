@@ -213,7 +213,7 @@ const desktop = createDesktopClient({ baseUrl });
 const tasks = await desktop.GET('/tasks');
 console.log(tasks.data?.tasks?.length);
 
-// Execute tools via IPC (requires x_aglit_ai_tool_reason)
+// Execute tools via IPC with a user-facing reason and assessed risk score
 const response = await executeTool({
   employeeId,
   request: {
@@ -224,6 +224,7 @@ const response = await executeTool({
       arguments: {
         action: 'open',
         x_aglit_ai_tool_reason: 'SDK example: open terminal via IPC',
+        x_aglit_ai_risk_score: 10,
       },
     },
     context: {
@@ -251,6 +252,7 @@ const { executeTool } = require('@aglit-ai/sdk');
         arguments: {
           action: 'list',
           x_aglit_ai_tool_reason: 'SDK IPC example: list todos',
+          x_aglit_ai_risk_score: 0,
         },
       },
       context: {
@@ -274,8 +276,13 @@ requests from trusted apps and will prompt in the desktop app if a new app reque
 endpoint is never written to disk. For local development, set `AGLIT_SDK_XPC_ONLY=0` to keep the legacy
 socket config.
 
-Always include `x_aglit_ai_tool_reason` and pass structured arguments rather than raw shell strings. The IPC broker
-also enforces the same tool policies you see in the UI, including approval flows and logging.
+Supply a user-facing `x_aglit_ai_tool_reason` and an assessed integer
+`x_aglit_ai_risk_score` from 0 to 100 on every tool call. Pass structured arguments
+rather than raw shell strings. In intelligent approval mode, scores above 75 require
+approval; stricter approval modes and sensitive-action policies still take precedence.
+Assess each action rather than assigning a default low score. A missing score is not
+low risk: an unclassified mutation falls back to approval. The IPC broker enforces
+the same tool policies as the UI, including native approval handoffs and logging.
 Scripts started from an Aglit chat terminal inherit `AGLIT_EMPLOYEE_ID`, `AGLIT_SESSION_ID`, and
 `AGLIT_SDK_MODULE_PATH`. Load the bundled SDK with `require(process.env.AGLIT_SDK_MODULE_PATH)`
 to avoid an older workspace copy. `executeTool` uses the inherited session ID automatically; an
@@ -283,7 +290,8 @@ explicit request `_meta.sessionId` takes precedence.
 
 ## Examples
 
-The SDK ships ready-to-run examples for common automation surfaces. Always include `x_aglit_ai_tool_reason` to explain why the tool is being called.
+The SDK ships ready-to-run examples for common automation surfaces. Include the reason
+and risk score for each action, as shown below.
 
 ### Terminal Commands
 
@@ -298,6 +306,7 @@ await executeTool({
       arguments: {
         action: 'open',
         x_aglit_ai_tool_reason: 'SDK example: open terminal',
+        x_aglit_ai_risk_score: 10,
       },
     },
     context: { sessionId: 'sdk-shell', employeeId: 'root-agent' },
@@ -317,6 +326,7 @@ await executeTool({
         text: 'ls -la /tmp',
         submit_command: true,
         x_aglit_ai_tool_reason: 'SDK example: list temp files',
+        x_aglit_ai_risk_score: 0,
       },
     },
     context: { sessionId: 'sdk-shell', employeeId: 'root-agent' },
@@ -334,15 +344,16 @@ click/fill actions to change a page.
 ```ts
 import { executeNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 
-const call = (args: Record<string, unknown>, reason: string) => executeNativeControl({
-  toolName: 'p1_browser_use', employeeId: 'root-agent', sessionId: 'sdk-browser', args, reason,
+const call = (args: Record<string, unknown>, reason: string, riskScore: number) => executeNativeControl({
+  toolName: 'p1_browser_use', employeeId: 'root-agent', sessionId: 'sdk-browser',
+  args: { ...args, x_aglit_ai_risk_score: riskScore }, reason,
 });
 const nav = unwrapNativeControlResult(await call(
-  { action: 'navigate', url: 'https://example.com' }, 'Open example.com'
+  { action: 'navigate', url: 'https://example.com' }, 'Open example.com', 10
 ));
 if (!nav?.tabId) throw new Error('Native browser returned no exact tab ID');
 await call({ action: 'execute_javascript', tabId: nav.tabId, code: 'document.title' },
-  'Read the page title');
+  'Read the page title', 0);
 ```
 
 ### Create Chat Sessions
@@ -388,12 +399,14 @@ The SDK resolves the current OpenAPI source files from `@aglit-ai/types`:
 `executeNativeControl({toolName, args, reason, employeeId, sessionId})` adapts structured
 custom-tool browser/app actions to `p1_browser_use` and `p1_computer_use`. Existing
 native execute/capture/stream/focus calls pass through. The retired IDs remain rejected.
+Pass the action's assessed risk score in `args.x_aglit_ai_risk_score`; the helper
+adds `reason` as `x_aglit_ai_tool_reason` and preserves supplied approval metadata.
 
 ```ts
 import { executeNativeControl } from '@aglit-ai/sdk';
 const result = await executeNativeControl({
   toolName: 'p1_browser_use',
-  args: {action: 'navigate', url: 'https://example.com'},
+  args: {action: 'navigate', url: 'https://example.com', x_aglit_ai_risk_score: 10},
   reason: 'Open the requested example page',
   employeeId, sessionId,
 });

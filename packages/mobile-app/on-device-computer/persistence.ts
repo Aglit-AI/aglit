@@ -92,10 +92,10 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
   const writeValue = (value: string, text: string | null) => writeComputerRecord(computer, value, () => write(key(value), text));
-  let deviceId = await readValue('device_id');
-  if (!deviceId) { deviceId = `mobile-${Crypto.randomUUID()}`; await writeValue('device_id', deviceId); }
+  // Independent Keychain reads; employeeIdentity serializes its own writes.
   // This is the same employee ID used by the native chat/session store.
-  const employeeId = await employeeIdentity(readValue, writeValue);
+  let [deviceId, employeeId] = await Promise.all([readValue('device_id'), employeeIdentity(readValue, writeValue)]);
+  if (!deviceId) { deviceId = `mobile-${Crypto.randomUUID()}`; await writeValue('device_id', deviceId); }
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
@@ -207,16 +207,21 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef, 
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
   const writeValue = (value: string, text: string | null) => writeComputerRecord(computer, value, () => write(key(value), text));
-  let employeeId = await employeeIdentity(readValue, writeValue);
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
   const sessions = nativeSnapshot(root, 'sessions', readValue, writeValue, onMissing);
+  // The identity check below reads the same committed snapshot the store opens
+  // with. Hand that one read to the store's first load instead of reading and
+  // parsing the largest saved file twice on every employee open.
+  let preloaded: { snapshot: unknown } | undefined;
+  let employeeId: string;
   if (computer && Platform.OS !== 'web') {
-    const saved = await sessions.load() as import('./sessionStore').NativeSessionSnapshot | null;
-    const originalDeviceId = await readValue('device_id');
+    const [identity, saved, originalDeviceId] = await Promise.all([employeeIdentity(readValue, writeValue),
+      sessions.load() as Promise<import('./sessionStore').NativeSessionSnapshot | null>, readValue('device_id')]);
+    employeeId = identity; preloaded = { snapshot: saved };
     if (saved?.version === 1 && Array.isArray(saved.sessions) && saved.sessions.length > 0 && saved.sessions.length <= 100) {
       const owners = new Set(saved.sessions.map(entry => {
         const conversation = entry.conversation as typeof entry.conversation & {agentId?: string};
@@ -231,15 +236,17 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef, 
         employeeId = original;
       }
     }
-  }
+  } else employeeId = await employeeIdentity(readValue, writeValue);
   return {
     employeeId,
     async load(): Promise<unknown> {
       if (Platform.OS === 'web') { const saved = await readValue('sessions'); return saved === null ? null : JSON.parse(saved); }
-      return sessions.load();
+      const first = preloaded; preloaded = undefined;
+      return first ? first.snapshot : sessions.load();
     },
     async save(snapshot: import('./sessionStore').NativeSessionSnapshot) {
       if (Platform.OS === 'web') { await writeValue('sessions', JSON.stringify(snapshot)); return; }
+      preloaded = undefined;
       await sessions.save(snapshot);
     },
   };

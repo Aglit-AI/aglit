@@ -119,12 +119,20 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   const settings = container.resolve(SystemSettingsService);
   const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
   const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
+  // Each native history read proves the original installation. The proof reads the receipt
+  // and resolves three paths synchronously, so reuse a passing proof for a few seconds.
+  let installationProvenAt = 0;
   const releaseHistoryOwner = mountComputerUseHistoryOwner(profile, async () => {
-    const receipt = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
-    if (storage.userDataPath !== profile || fs.realpathSync(profile) !== profile ||
-        receipt.kind !== installation.kind || receipt.executable !== installation.executable ||
-        fs.realpathSync(receipt.executable) !== fs.realpathSync(app.getPath('exe')))
-      throw Error('Original Computer Use installation required');
+    if (storage.userDataPath !== profile) throw Error('Original Computer Use installation required');
+    if (Date.now() - installationProvenAt >= 5_000) {
+      installationProvenAt = 0;
+      const receipt = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
+      if (fs.realpathSync(profile) !== profile ||
+          receipt.kind !== installation.kind || receipt.executable !== installation.executable ||
+          fs.realpathSync(receipt.executable) !== fs.realpathSync(app.getPath('exe')))
+        throw Error('Original Computer Use installation required');
+      installationProvenAt = Date.now();
+    }
     const owner = await currentModelOwner(storage);
     const config = await settings.getSettings();
     const registered = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
@@ -490,7 +498,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
         if (!installed) throw Error('Original installed employee is unavailable');
         const { projectPreferences } = await import('../api/src/services/provider/project-preferences');
-        return projectPreferences(storage,{action:input.action === 'projects-register' ? 'initialize_project' : input.action === 'projects-rename' ? 'rename_project' : input.action === 'projects-remove' ? 'remove_project' : 'get_project_preferences',
+        return projectPreferences(storage,{action:input.action === 'projects-register' ? 'initialize_project' : input.action === 'projects-rename' ? 'rename_project' : input.action === 'projects-remove' ? 'remove_project' : 'get_team_projects',
           employee_id:installed.id,...(input.teamId?{team_id:input.teamId}:{}),...(input.path?{path:input.path}:{}),...(input.name?{name:input.name}:{})});
       }
       case 'pipelines-list':

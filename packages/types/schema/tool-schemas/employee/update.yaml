@@ -29,6 +29,6 @@ $defs:
         enum: [p0, p1, p2]
       status:
         type: string
-        enum: [draft, active, paused, completed]
+        enum: [draft, active, paused, ready_for_review, completed]
   P1EmployeeUpdateOutput:
     $ref: ../task/update.yaml#/$defs/P1TaskUpdateOutput

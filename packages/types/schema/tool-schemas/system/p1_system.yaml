@@ -26,13 +26,12 @@ p1_system:
     speak: "Speak on device"
     view_tool_result: "View tool result"
     computer_metrics: "View computer resource usage"
-  description: Core session/system actions. Use speak with text to speak on this device using the selected Voice provider and voice, falling back to built-in device TTS only when provider speech is unavailable. Use set_chat_title with title to name this chat; createTask=true reuses its linked task or creates tracked work. Use initialize_project to register a directory with sync enabled, rename_project to update its shared name, remove_project to remove its account registration while retaining local files, and get_project_preferences to list available projects.
+  description: Core session/system actions. Use speak with text to speak on this device using the selected Voice provider and voice, falling back to built-in device TTS only when provider speech is unavailable. Use set_chat_title with title to name this chat; createTask=true reuses its linked task or creates tracked work. Use initialize_project to register a directory with sync enabled, rename_project to update its shared name, remove_project to remove its account registration while retaining local files, and get_team_projects to list available projects.
   x_aglit_ai_autoexecute:
     - get_account_server
     - inspect_account_server
     - review_dev_swarm
     - prepare_dev_swarm_feedback
-    - get_project_preferences
     - get_team_projects
     - get_agent_settings
     - get_device_metadata
@@ -111,8 +110,6 @@ p1_system:
         record_dev_swarm_publication: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         prepare_dev_swarm_feedback: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_team_projects: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
-        get_project_preferences: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
-        select_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         initialize_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         rename_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         remove_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput

@@ -4,9 +4,12 @@ export const TEAM_PAIRING_REQUIRED_WARNING = 'Complete 2FA to Access this Team';
 /** These are per-computer reads. Keep task and pipeline operation errors visible. */
 export function isEmployeeConnectionError(error: unknown): boolean {
   if (typeof error !== 'string' && (!error || typeof error !== 'object')) return false;
-  const { status, code, message, name } = (typeof error === 'string' ? { message: error } : error) as {
-    status?: number; code?: string; message?: string; name?: string;
-  };
+  const { status: transportStatus, httpStatus, code, message, name } =
+    (typeof error === 'string' ? { message: error } : error) as {
+      status?: number; httpStatus?: number; code?: string; message?: string; name?: string;
+    };
+  // Tool results (executeTool, taskLoadError) carry the transport status as httpStatus.
+  const status = typeof transportStatus === 'number' ? transportStatus : httpStatus;
   const description = (typeof message === 'string' ? message : '').replace(/^(?:failed to execute tool|tool execution failed):\s*/i, '');
   return status === 401 || status === 403 || status === 408 ||
     status === 502 || status === 503 || status === 504 || name === 'TimeoutError' ||

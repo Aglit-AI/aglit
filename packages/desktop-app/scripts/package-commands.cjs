@@ -28,6 +28,31 @@ function policy(value = platform === 'win' ? 'unsigned-user-accepted' : 'signed'
   return value;
 }
 const assets = (directory, version) => receiptCustody.assets(directory, version, 'desktop-app', platform);
+const PENDING_EXIT = 76;
+const PENDING_MESSAGE = 'Desktop runtime uploads were accepted by npm. Waiting for public archive verification.';
+// Allen, 2026-11-22: "After upload, they should be deleted." Once npm confirms a
+// receipt's runtime for the channel that consumes it (Staging: the staging
+// identity; Production: stable), delete that receipt's local package payload.
+// npm keeps every published runtime, so rollback never needs local bytes. The
+// emptied slot is removed later by package-output-allocation retireSuperseded.
+const uploadedArtifacts = require('../../../scripts/deploy/delete-uploaded-artifacts.cjs');
+const archiveSha256 = built => built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256;
+function deletePublishedPayload(built, upload) {
+  try {
+    const payloads = fs.readdirSync(built.directory).filter(name => name !== uploadedArtifacts.RECEIPT);
+    uploadedArtifacts.deleteUploadedArtifacts({directory: built.directory, payloads,
+      upload: {registry: 'npm', package: 'desktop-app', platform: built.platform, version: built.version,
+        sourceCommit: built.source, archiveSha256: archiveSha256(built), ...upload}});
+  } catch (error) { console.warn('Uploaded Desktop payload deletion deferred: ' + error.message); }
+}
+// A re-run after deletion is complete for the same receipt, source and channel.
+function deletedAfterPublish(built, channel) {
+  if (!uploadedArtifacts.deletedAfterUpload(built.directory)) return false;
+  try {
+    const {upload} = JSON.parse(fs.readFileSync(path.join(built.directory, uploadedArtifacts.RECEIPT), 'utf8'));
+    return upload?.channel === channel && upload.sourceCommit === built.source && upload.archiveSha256 === archiveSha256(built);
+  } catch { return false; }
+}
 function writeStagingResult(value, pending = false) {
   const file = process.env.AGLIT_PIPELINE_RESULT_FILE;
   if (file === undefined) return false;
@@ -58,31 +83,67 @@ async function runStaging(verifyOnly) {
   delete defaultEnvironment.AGLIT_CLI_ENVIRONMENT;
   const stagingEnvironment = {...defaultEnvironment, AGLIT_DESKTOP_ENVIRONMENT: 'staging'};
   const command = verifyOnly ? ['verify-staging'] : ['deploy', '--channel', 'staging'];
+  const file = path.join(root, '.deploy-state', 'desktop-app-staging-package.json');
+  async function confirm() {
+    const held = receiptFiles.read(file);
+    if (!held) throw Error('Original native staging receipt required');
+    const built = JSON.parse(held.bytes);
+    receiptCustody.validateBuild(built, 'desktop-app', platform);
+    if (built.source !== source || built.aglitDesktopEnvironment?.environment !== 'staging') throw Error('Native staging receipt identity changed');
+    const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').stagingRuntimeVersion(built.version, platform, source, built.aglitDesktopEnvironment);
+    const verified = await require('../../../scripts/deploy/npm-runtime-readiness.cjs').qualifiedVersion(platform, runtimeVersion);
+    if (verified.sourceCommit !== source || verified.runtimeVersion !== runtimeVersion ||
+        verified.aglitDesktopEnvironment?.environment !== 'staging' || verified.archiveSha256 !== archiveSha256(built))
+      throw Error('Native staging qualification changed');
+    receiptFiles.unchanged(file, held);
+    const result = {kind: 'aglit-npm-staging-runtime-v1', sourceCommit: source, platform, runtimeVersion, archiveSha256: verified.archiveSha256};
+    writeStagingResult(result); console.log(JSON.stringify(result));
+    return {built, runtimeVersion};
+  }
+  if (!verifyOnly) {
+    const held = receiptFiles.read(file), prior = held && JSON.parse(held.bytes);
+    if (prior && prior.source === source && deletedAfterPublish(prior, 'staging')) {
+      console.log('Desktop staging runtime already published to npm; its local payload was deleted after upload.');
+      await confirm();
+      return;
+    }
+  }
   const authority = require('../../../scripts/deploy/pipeline-publication-source-admission.cjs');
   const paired = authority.hasPipelineContext() &&
     authority.supervisedStaging({root,packageName:'desktop-app',platform,source}).pairedDesktop === true;
   const environments = paired ? [defaultEnvironment, stagingEnvironment] : [stagingEnvironment];
-  for (const env of environments) {
+  if (paired && !verifyOnly) {
+    // Stage both identities for the paired CLI concurrently. Registry writes stay
+    // serial through the publisher's host lock; one identity's public readback
+    // (7-10 min of npm propagation) overlaps the other identity's uploads.
+    // Children report availability-pending by exit code so only this process
+    // writes the bound Pipeline result. The staging channel never moves a production tag.
+    if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
+    const {spawn} = require('node:child_process');
+    const exits = await Promise.all(environments.map(env => new Promise(resolve => {
+      const child = spawn(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'),
+        env: {...env, AGLIT_NPM_RUNTIME_SERIAL_WRITES: '1', AGLIT_DESKTOP_STAGING_PENDING_EXIT: '1'}, stdio: 'inherit', windowsHide: true});
+      child.on('error', error => resolve({error}));
+      child.on('close', (code, signal) => resolve({code, signal}));
+    })));
+    if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
+    const failed = exits.find(exit => exit.error || exit.signal || ![0, PENDING_EXIT].includes(exit.code));
+    if (failed) throw failed.error || Error('Native staging publication failed (' + (failed.signal || 'exit ' + failed.code) + ')');
+    if (exits.some(exit => exit.code === PENDING_EXIT)) {
+      if (writeStagingResult({sourceCommit: source, message: PENDING_MESSAGE}, true)) return;
+      throw Error('NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING');
+    }
+  } else for (const env of environments) {
     if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
     // Stage both identities for the paired CLI. The staging channel never moves a production tag.
     execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
     const resultFile = process.env.AGLIT_PIPELINE_RESULT_FILE;
     if (resultFile && require('../../pipeline-app/src/device-pipeline-result.cjs').readCommandState(resultFile)?.pending) return;
   }
-  const file = path.join(root, '.deploy-state', 'desktop-app-staging-package.json');
-  const held = receiptFiles.read(file);
-  if (!held) throw Error('Original native staging receipt required');
-  const built = JSON.parse(held.bytes);
-  receiptCustody.validateBuild(built, 'desktop-app', platform);
-  if (built.source !== source || built.aglitDesktopEnvironment?.environment !== 'staging') throw Error('Native staging receipt identity changed');
-  const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').stagingRuntimeVersion(built.version, platform, source, built.aglitDesktopEnvironment);
-  const verified = await require('../../../scripts/deploy/npm-runtime-readiness.cjs').qualifiedVersion(platform, runtimeVersion);
-  if (verified.sourceCommit !== source || verified.runtimeVersion !== runtimeVersion ||
-      verified.aglitDesktopEnvironment?.environment !== 'staging' || verified.archiveSha256 !== built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256)
-    throw Error('Native staging qualification changed');
-  receiptFiles.unchanged(file, held);
-  const result = {kind: 'aglit-npm-staging-runtime-v1', sourceCommit: source, platform, runtimeVersion, archiveSha256: verified.archiveSha256};
-  writeStagingResult(result); console.log(JSON.stringify(result));
+  const {built, runtimeVersion} = await confirm();
+  // Staging is the only consumer of the staging identity's payload. The paired
+  // production identity keeps its payload for the Production step.
+  if (!verifyOnly) deletePublishedPayload(built, {channel: 'staging', runtimeVersion});
 }
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
@@ -231,6 +292,11 @@ async function main() {
   const built = JSON.parse(originalReceipt.bytes);
   if (built.source !== source || typeof built.continuous !== 'boolean' || built.version !== packageVersion(root, 'desktop-app', source, built.continuous) || built.platform !== platform || typeof built.directory !== 'string' || !path.isAbsolute(built.directory)) throw Error('The selected source/version/platform changed; run pnpm run build again.');
   receiptCustody.validateBuild(built,'desktop-app',platform);
+  if (!verificationChannel && deletedAfterPublish(built, channel)) {
+    receiptFiles.unchanged(state,originalReceipt);
+    console.log('Desktop runtime already published to npm (' + channel + '); its local payload was deleted after upload.');
+    return;
+  }
   let windowsSigningPolicy = policy(built.windowsSigningPolicy);
   if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Built artifact bytes changed; run pnpm run build again.');
   if (platform === 'win' && process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT !== undefined) {
@@ -256,14 +322,21 @@ async function main() {
   } catch (error) {
     if (channel !== 'staging' || error?.message !== 'NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING') throw error;
     receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
+    // A concurrent paired child leaves the bound result to its parent (runStaging).
+    if (process.env.AGLIT_DESKTOP_STAGING_PENDING_EXIT === '1' && process.env.AGLIT_PIPELINE_RESULT_FILE !== undefined) { process.exitCode = PENDING_EXIT; return; }
     if (writeStagingResult({
       sourceCommit: source,
-      message: 'Desktop runtime uploads were accepted by npm. Waiting for public archive verification.',
+      message: PENDING_MESSAGE,
     }, true)) return;
     throw error;
   }
   receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
   console.log('Desktop runtime published to npm.');
   } finally { acceptance?.close(); }
+  // Production (stable) is the last consumer of this receipt's payload. Staging
+  // deletes the staging identity in runStaging; canary still precedes stable.
+  if (channel === 'stable') deletePublishedPayload(built, {channel});
 }
-main().catch(error => { console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; });
+// Exit 75 forwards the heavy lease's terminal waiting frame unchanged (see
+// scripts/deploy/package-build-dependencies.cjs) so the Pipeline waits for disk.
+main().catch(error => { if (error?.exitCode === 75) { process.exitCode = 75; return; } console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; });

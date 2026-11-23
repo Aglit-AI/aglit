@@ -70,7 +70,7 @@ function validate(command, argument, values) {
   if (command === 'tasks-get') id(argument,'task');
   if (values.limit !== undefined && (!/^[0-9]+$/.test(values.limit) || Number(values.limit) < 1 || Number(values.limit) > 100))
     throw Error('--limit must be an integer from 1 to 100.');
-  if (values.status !== undefined && !['draft','active','paused','completed'].includes(values.status)) throw Error('Use --status draft|active|paused|completed.');
+  if (values.status !== undefined && !['draft','active','paused','ready_for_review','completed'].includes(values.status)) throw Error('Use --status draft|active|paused|ready_for_review|completed.');
   if (values.search !== undefined && (!values.search.trim() || values.search.length > 200)) throw Error('--search must contain 1–200 characters.');
   if (values.cursor !== undefined && (!values.cursor || values.cursor.length > 2048)) throw Error('Use the cursor returned by the previous page.');
   if (command === 'soul-set' && !values.file) throw Error('Provide --file UTF8_FILE. An empty file explicitly clears the saved soul.');

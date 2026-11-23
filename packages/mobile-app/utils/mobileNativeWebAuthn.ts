@@ -28,9 +28,18 @@ export function createMobileNativeWebAuthn(readScope: () => Scope) {
       if (pending === owner && !visible) cancel();
     }).catch(() => { if (pending === owner) cancel(); });
   });
-  const timer = setInterval(() => { if (pending && pending.scope !== fingerprint()) cancel(); }, 250);
+  // Watch for an account/device switch only while a credential request is pending;
+  // an always-on 250ms timer woke the JS thread four times a second for the app's lifetime.
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const watchScope = () => {
+    if (timer !== undefined) return;
+    timer = setInterval(() => {
+      if (!pending) { clearInterval(timer); timer = undefined; return; }
+      if (pending.scope !== fingerprint()) cancel();
+    }, 250);
+  };
   return {
-    dispose() { cancel(); subscription.remove(); clearInterval(timer); },
+    dispose() { cancel(); subscription.remove(); clearInterval(timer); timer = undefined; },
     async request(input: unknown): Promise<unknown> {
       const x = parseNativeWebAuthnMessage(input);
       const scope = readScope();
@@ -48,6 +57,7 @@ export function createMobileNativeWebAuthn(readScope: () => Scope) {
       return new Promise<string>((resolve, reject) => {
         const owner: NonNullable<typeof pending> = { id: x.id, scope: identity, reject };
         pending = owner;
+        watchScope();
         const expiry = setTimeout(() => { if (pending === owner) cancel(); }, 120000);
         owner.timer = expiry;
         const finish = () => { clearTimeout(expiry); if (pending === owner) pending = null; };

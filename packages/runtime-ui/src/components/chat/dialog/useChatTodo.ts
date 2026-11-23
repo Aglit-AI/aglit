@@ -30,7 +30,7 @@ type UseChatTodoParams = {
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
-const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
+export const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
   const nowIso = new Date().toISOString();
 
   return items.map(item => {

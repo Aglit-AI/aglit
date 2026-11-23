@@ -13,7 +13,7 @@ test('todo hint is ordinary native input with display-only automation metadata',
    dispatcher:{prepare:async intent=>(calls.push('prepare'),{intent}),ready:async()=>calls.push('ready'),dispatch:async()=>calls.push('dispatch'),forget:async()=>calls.push('forget')},
    canContinue:async()=>true,emit:()=>{}};
   assert.equal(await queuePendingTodoFollowUp(options),true);
-  assert.equal(queued[0].message,mod.exports.PENDING_TODO_FOLLOW_UP);
+  assert.match(queued[0].message,/^Hint: Your turn ended with these todos still open:\n- \[in_progress\] original\n/);
   assert.doesNotMatch(queued[0].message,/Message context|kind.*agent/);
   assert.equal(queued[0].source,'pending_todo_automation');
   assert.equal(entries.at(-1).role,'user');
