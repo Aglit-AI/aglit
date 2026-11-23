@@ -103,10 +103,17 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
     // Only fixed provider CLIs run, and no credential crosses the tool boundary.
     if (!(PROVIDER_LOGIN_PROVIDERS as readonly unknown[]).includes(args.provider)) throw Error('Sign-in on this device supports Claude, Codex and Grok.');
     if (args.mode !== undefined && args.mode !== 'login' && args.mode !== 'relogin') throw Error('Invalid sign-in mode');
-    await assertOwner();
+    const caller = projectPreferencePrincipal(owner, context);
+    if (caller.ownerId !== owner.ownerId) throw Error('The original model account owner is required for sign-in.');
+    const assertLoginOwner = async () => {
+      await assertOwner();
+      const currentCaller = projectPreferencePrincipal(owner, context);
+      if (currentCaller.ownerId !== owner.ownerId) throw Error('The model sign-in owner changed.');
+    };
+    await assertLoginOwner();
     const { launchProviderLoginTerminal } = await import('../../../../../routers/setup-router');
     await launchProviderLoginTerminal({ providerId: args.provider, requestedMode: args.mode ?? 'login',
-      operator: 'owner-tool', sendAuthSequence: true });
+      operator: 'owner-tool', assertOwner: assertLoginOwner, sendAuthSequence: true });
     return { action: 'model_proxy', success: true, provider_login: { provider: args.provider, status: 'started' } };
   }
   if (operation === 'voice_profiles') return { action: 'model_proxy', voice_profiles: listConsumerVoiceProfiles(owner) };
