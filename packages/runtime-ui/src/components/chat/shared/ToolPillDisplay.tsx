@@ -78,13 +78,13 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
         <ExecuteToolsBatchIcons
           items={model.batchIconItems}
           totalCount={model.batchIconItems.length}
-          overflowClassName="ml-1 text-[10px] text-cyan-200"
+          overflowClassName="ml-1 text-[10px] text-[var(--aglit-color-secondary)]"
         />
       ) : (
         <ToolIcon
           presentation={presentation}
           iconClassName="rounded-sm"
-          glyphClassName="h-3.5 w-3.5 shrink-0 text-neutral-950"
+          glyphClassName="h-3.5 w-3.5 shrink-0 text-[var(--aglit-color-text)]"
           tone="dark"
         />
       )}
