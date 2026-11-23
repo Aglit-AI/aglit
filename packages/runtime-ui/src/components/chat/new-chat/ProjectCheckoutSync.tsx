@@ -66,8 +66,20 @@ function resolvePrompt(status: Status, conflicts: Conflict[], ref: string) {
   ].join('\n');
 }
 
+// Last status per project computer and path, so returning to the tab (or a
+// brief device reconnect) shows the checkout at once while it refreshes.
+const statusCache = new Map<string, Status>();
+
+const pill = 'inline-flex items-center rounded-full bg-[var(--aglit-color-raised)] px-2 py-0.5 text-[11px] text-[var(--aglit-color-secondary)]';
+
 export function ProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStartProjectChat }: Props) {
-  const [status, setStatus] = useState<Status>();
+  const cacheKey = `${deviceId ?? employeeId}|${path}`;
+  const [cached, setCached] = useState<{ key: string; status: Status | undefined }>(() => ({ key: cacheKey, status: statusCache.get(cacheKey) }));
+  const status = cached.key === cacheKey ? cached.status : statusCache.get(cacheKey);
+  const setStatus = (value: Status | undefined) => {
+    if (value) statusCache.set(cacheKey, value); else statusCache.delete(cacheKey);
+    setCached({ key: cacheKey, status: value });
+  };
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'' | 'refresh' | 'sync' | 'resolve' | 'rebuild'>('');
   const [notice, setNotice] = useState('');
@@ -152,32 +164,36 @@ export function ProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStar
     setTimeout(() => setRefresh(value => value + 1), 15_000);
   });
 
-  if (!status) return error ? <p role="alert" className="text-xs text-[var(--aglit-color-secondary)]">Checkout status unavailable: {error}</p> : null;
+  if (!status) return error ? <p role="alert" className="text-xs text-[var(--aglit-color-secondary)]">Checkout status unavailable: {error}</p>
+    : <div aria-hidden="true" className="h-[74px] animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;
   const onIntegration = status.branch === status.integration_branch;
   const dev = status.dev_runtime;
   const upToDate = onIntegration && !status.behind_base && !status.behind_integration;
-  return <section aria-label="Checkout" className="space-y-3 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
-    <div className="flex flex-wrap items-center gap-2">
-      <p className="min-w-0 flex-1 text-sm">
-        <span className="font-semibold">{status.branch ?? 'Detached HEAD'}</span>{' '}
-        <code className="text-[var(--aglit-color-secondary)]">{short(status.head)}</code>
-        <span className="text-[var(--aglit-color-secondary)]">
-          {' · '}{status.behind_base ? `${status.behind_base} behind ${status.base_branch}` : `contains ${status.base_branch}`}
-          {status.behind_integration > 0 && ` · ${status.behind_integration} behind origin/${status.integration_branch}`}
-          {status.unpublished > 0 && ` · ${status.unpublished} unpublished`}
-          {status.local_changes > 0 && ` · ${status.local_changes} local changes`}
-        </span>
-      </p>
-      <button type="button" className={small} aria-label="Refresh checkout status" disabled={!!busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={13} aria-hidden="true" /></button>
-      {onIntegration && <button type="button" className={small} disabled={!!busy || upToDate || !!status.fetch_error} onClick={() => void sync()}
-        title={status.preview ? `${status.preview.updates} file(s) update; ${status.preview.merged_local} keep local edits merged in` : undefined}>
+  const devTone = dev && (dev.state === 'failed' || dev.serving === 'committed') ? 'bg-[var(--aglit-color-danger)]' : dev?.state === 'building' ? 'bg-[var(--aglit-color-warning)]' : 'bg-[var(--aglit-color-success)]';
+  return <section aria-label="Checkout" className="space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
+    <div className="flex flex-wrap items-start gap-2">
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="text-sm"><span className="font-semibold">{status.branch ?? 'Detached HEAD'}</span>{' '}
+          <code className="text-[var(--aglit-color-secondary)]">{short(status.head)}</code></p>
+        <div className="flex flex-wrap gap-1">
+          <span className={pill}>{status.behind_base ? `${status.behind_base} behind ${status.base_branch}` : `up to date with ${status.base_branch}`}</span>
+          {status.behind_integration > 0 && <span className={pill}>{status.behind_integration} behind origin</span>}
+          {status.unpublished > 0 && <span className={pill}>{status.unpublished} unpublished</span>}
+          {status.local_changes > 0 && <span className={pill}>{status.local_changes} local changes</span>}
+        </div>
+      </div>
+      <button type="button" className={small} aria-label="Refresh checkout status" title="Refresh" disabled={!!busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={13} aria-hidden="true" /></button>
+      {onIntegration && <button type="button" className={`${small} ${upToDate ? '' : 'border-transparent bg-[var(--aglit-color-primary)] font-semibold text-[var(--aglit-color-on-primary)]'}`}
+        disabled={!!busy || upToDate || !!status.fetch_error} onClick={() => void sync()}
+        title="Merges origin, then the base, into this checkout. Other agents keep working; a file changed after the preview waits for the next sync.">
         {busy === 'sync' ? 'Syncing…' : upToDate ? 'Up to date' : `Sync from ${status.base_branch}`}
       </button>}
     </div>
+    {error && <p role="status" className="text-[var(--aglit-color-secondary)]">Reconnecting to the project computer… showing the last status.</p>}
     {!onIntegration && <p className="text-[var(--aglit-color-secondary)]">Sync is available when this checkout is on {status.integration_branch}.</p>}
     {status.fetch_error && <p role="alert" className="text-[var(--aglit-color-danger)]">Couldn’t fetch from origin: {status.fetch_error}</p>}
     {onIntegration && status.preview && !upToDate && !conflicts.length && <p className="text-[var(--aglit-color-secondary)]">
-      Preview: {status.preview.updates} file(s) update{status.preview.merged_local ? `, ${status.preview.merged_local} merged with local edits` : ''}. Other agents keep working; a file changed after the preview is left for the next sync.
+      Sync brings in {status.preview.updates} file(s){status.preview.merged_local ? `, ${status.preview.merged_local} merged with local edits` : ''}.
     </p>}
     {conflicts.length > 0 && <div className="space-y-2 rounded-md bg-[var(--aglit-color-raised)] p-2">
       <p className="font-semibold">{conflicts.length} file(s) need a resolution before {conflictRef} can merge</p>
@@ -196,9 +212,10 @@ export function ProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStar
       <p className="mt-1 text-[var(--aglit-color-secondary)]">These files on disk match the version before the listed commit, so committing them would revert it. Restore them from {status.branch ?? 'HEAD'} unless that is intended.</p>
       <ul className="mt-1 space-y-0.5 font-mono">{status.stale.slice(0, 30).map(file => <li key={file.path} className="break-all">{file.path} <span className="text-[var(--aglit-color-secondary)]">← {short(file.commit)}</span></li>)}</ul>
     </details>}
-    {dev && <div className="space-y-1">
+    {dev && <div className="space-y-1 border-t border-[var(--aglit-color-border)] pt-2">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1">
+          <span aria-hidden="true" className={`mr-1.5 inline-block h-2 w-2 rounded-full align-middle ${devTone}`} />
           <span className="font-semibold">Dev runtime</span>{' '}
           <span className={dev.state === 'failed' || dev.serving === 'committed' ? 'text-[var(--aglit-color-danger)]' : 'text-[var(--aglit-color-secondary)]'}>
             {dev.state === 'building' ? 'building…' : dev.serving === 'committed' ? `serving committed ${short(dev.commit)} (working tree failed)` : dev.state === 'failed' ? 'build failed' : 'serving working tree'}

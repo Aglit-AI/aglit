@@ -204,7 +204,10 @@ async function readEndpointDiff(projectPath: string, base: string, head: string)
 
 async function readRangeFiles(projectPath: string, root: string, base: string, head: string, comparison?: RangeComparison, pullFiles?: string) {
   const range = comparison ?? await github<RangeComparison>(`${root}/compare/${base}...${head}?per_page=1`);
-  if (range.merge_base_commit.sha !== base) return readEndpointDiff(projectPath, base, head);
+  // When the base moved past the branch point, diff from the branch point (like
+  // GitHub's base...head): a diff from the base tip would show the base's newer
+  // commits as if the range removed them.
+  if (range.merge_base_commit.sha !== base) return readEndpointDiff(projectPath, range.merge_base_commit.sha, head);
   if (pullFiles) return { files: await readFiles(pullFiles), files_limited: false, usedPullFiles: true };
   const files = range.files ?? [];
   return { files: files.map(createPatchLimiter()), files_limited: files.length >= 300 };
@@ -424,37 +427,49 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
   const repository = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/[\w.-]+?)(?:\.git)?$/i.exec(origin)?.[1];
   if (!repository) throw new DevSwarmReviewError('The selected Git checkout does not have a GitHub origin.');
   const root = `repos/${repository}`;
-  const repo = await github<{ default_branch: string }>(root).catch(error => {
-    if (error?.code === 'ENOENT') throw new DevSwarmReviewError('GitHub CLI is not available to Code on this computer.');
-    if (typeof error?.stderr === 'string' && /gh auth login|HTTP (401|403|404)\b/i.test(error.stderr)) {
-      throw new DevSwarmReviewError('GitHub CLI cannot access this repository on the project computer.');
-    }
-    throw error;
-  });
   const branches = await readReviewBranches(projectPath);
-  const master = branches.baseBranch ? undefined : await readGitHubBranch(root, 'master');
-  const baseBranch = branches.baseBranch ?? (master ? 'master' : repo.default_branch);
+  // Each `gh api` call costs a round trip (about 0.4 s), so independent calls run
+  // together: the repository check, the base branch and its open PR.
+  const pullsFor = (branch: string) => github<Pull[]>(`${root}/pulls?state=open&head=${encodeURIComponent(`${repository.split('/')[0]}:${branches.integrationBranch}`)}&base=${encodeURIComponent(branch)}`);
+  const guessedBase = branches.baseBranch ?? 'master';
+  const [repo, guessed, guessedPulls, integrationHead] = await Promise.all([
+    github<{ default_branch: string }>(root).catch(error => {
+      if (error?.code === 'ENOENT') throw new DevSwarmReviewError('GitHub CLI is not available to Code on this computer.');
+      if (typeof error?.stderr === 'string' && /gh auth login|HTTP (401|403|404)\b/i.test(error.stderr)) {
+        throw new DevSwarmReviewError('GitHub CLI cannot access this repository on the project computer.');
+      }
+      throw error;
+    }),
+    guessedBase === branches.integrationBranch ? undefined : readGitHubBranch(root, guessedBase),
+    guessedBase === branches.integrationBranch ? undefined : pullsFor(guessedBase).catch(() => undefined),
+    // Used when no PR is open (readBranchReview).
+    readGitHubBranch(root, branches.integrationBranch).then(value => ({ value }), () => undefined),
+  ]);
+  const baseBranch = branches.baseBranch ?? (guessed ? 'master' : repo.default_branch);
   if (baseBranch === branches.integrationBranch) {
     throw new DevSwarmReviewError('The base and integration branches must be different. Check .aglit/dev-swarm.json.');
   }
-  const base = master?.sha ?? (await readGitHubBranch(root, baseBranch))?.sha;
+  const usedGuess = baseBranch === guessedBase;
+  const [baseHead, pulls] = usedGuess && guessedPulls ? [guessed, guessedPulls]
+    : await Promise.all([usedGuess ? guessed : readGitHubBranch(root, baseBranch), pullsFor(baseBranch)]);
+  const base = baseHead?.sha;
   if (!base) throw new DevSwarmReviewError(`Could not find the base branch ${baseBranch} on GitHub. Check .aglit/dev-swarm.json.`);
-  const pulls = await github<Pull[]>(`${root}/pulls?state=open&head=${encodeURIComponent(`${repository.split('/')[0]}:${branches.integrationBranch}`)}&base=${encodeURIComponent(baseBranch)}`);
-  if (!pulls.length) return readBranchReview(projectPath, root, repository, baseBranch, branches.integrationBranch, base, commitSha);
+  if (!pulls.length) return readBranchReview(projectPath, root, repository, baseBranch, branches.integrationBranch, base, commitSha, integrationHead);
   if (pulls.length !== 1) throw Error('More than one open dev swarm pull request.');
   const pr = pulls[0];
   const prPath = `${root}/pulls/${pr.number}`;
   const url = `https://github.com/${repository}/pull/${pr.number}`;
-  const comparison = await readSwarmComparison(root, base, pr.head.sha);
+  // The comparison, comments and the PR's current state are independent reads.
+  const [comparison, comments, latest] = await Promise.all([
+    readSwarmComparison(root, base, pr.head.sha),
+    github<Comment[]>(`${root}/issues/${pr.number}/comments?per_page=${pageSize}&sort=created&direction=desc`),
+    github<Pull & { state: string }>(prPath),
+  ]);
   const commits = comparison.commits;
   if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the dev swarm comparison.');
   const selectedHead = commitSha ?? pr.head.sha;
   const partial = selectedHead !== pr.head.sha || base !== pr.base.sha;
-  const [range, comments] = await Promise.all([
-    readRangeFiles(projectPath, root, base, selectedHead, selectedHead === pr.head.sha ? comparison : undefined, partial ? undefined : `${prPath}/files`),
-    github<Comment[]>(`${root}/issues/${pr.number}/comments?per_page=${pageSize}&sort=created&direction=desc`),
-  ]);
-  const latest = await github<Pull & { state: string }>(prPath);
+  const range = await readRangeFiles(projectPath, root, base, selectedHead, selectedHead === pr.head.sha ? comparison : undefined, partial ? undefined : `${prPath}/files`);
   if (latest.state !== 'open' || latest.head.sha !== pr.head.sha || latest.base.sha !== pr.base.sha)
     throw Error('The dev swarm PR changed. Refresh the review.');
   const { files } = range;
@@ -471,8 +486,9 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
   };
 }
 
-async function readBranchReview(projectPath: string, root: string, repository: string, baseBranch: string, integrationBranch: string, base: string, commitSha?: string) {
-  const head = await readGitHubBranch(root, integrationBranch);
+async function readBranchReview(projectPath: string, root: string, repository: string, baseBranch: string, integrationBranch: string, base: string, commitSha?: string,
+  known?: { value: Awaited<ReturnType<typeof readGitHubBranch>> }) {
+  const head = known ? known.value : await readGitHubBranch(root, integrationBranch);
   if (!head) return {
     url: `https://github.com/${repository}/compare/${base}..${base}`,
     repository: repository.toLowerCase(),

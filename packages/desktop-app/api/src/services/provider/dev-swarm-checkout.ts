@@ -9,7 +9,7 @@
 // Policy: docs/agent-guidance/shared-checkout-concurrency.md
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, realpath } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -36,6 +36,8 @@ async function branches(projectPath: string) {
   const configured = await readReviewBranches(projectPath);
   const branch = (await git(projectPath, 'symbolic-ref', '-q', '--short', 'HEAD').catch(() => '')) || null;
   let baseBranch = configured.baseBranch;
+  // A local origin/master answers without the ls-remote round trip (about 1.5 s).
+  if (!baseBranch && await tip(projectPath, 'refs/remotes/origin/master')) baseBranch = 'master';
   if (!baseBranch) {
     const remote = await git(projectPath, 'ls-remote', '--symref', 'origin', 'HEAD', 'refs/heads/master').catch(() => '');
     baseBranch = /\trefs\/heads\/master$/m.test(remote) ? 'master' : /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(remote)?.[1];
@@ -53,6 +55,14 @@ async function fetchBranches(projectPath: string, names: string[]) {
   } catch (error) {
     return error instanceof Error ? error.message.split('\n').filter(Boolean).pop()?.slice(0, 300) : 'fetch failed';
   }
+}
+
+// Agents in a shared checkout fetch constantly; the status view skips its own
+// fetch when one finished in the last 30 s. Sync and merge always fetch.
+async function fetchedRecently(projectPath: string) {
+  const gitDir = resolve(projectPath, await git(projectPath, 'rev-parse', '--git-dir').catch(() => '.git'));
+  const fetched = await stat(join(gitDir, 'FETCH_HEAD')).catch(() => null);
+  return Boolean(fetched && Date.now() - fetched.mtimeMs < 30_000);
 }
 
 async function tip(projectPath: string, ref: string) {
@@ -107,7 +117,7 @@ async function devRuntime(projectPath: string) {
 
 export async function inspectDevSwarmCheckout(projectPath: string) {
   const names = await branches(projectPath);
-  const fetch_error = await fetchBranches(projectPath, [names.baseBranch, names.integrationBranch]);
+  const fetch_error = await fetchedRecently(projectPath) ? undefined : await fetchBranches(projectPath, [names.baseBranch, names.integrationBranch]);
   const head = await tip(projectPath, 'HEAD');
   const baseTip = await tip(projectPath, `refs/remotes/origin/${names.baseBranch}`);
   const integrationTip = await tip(projectPath, `refs/remotes/origin/${names.integrationBranch}`);

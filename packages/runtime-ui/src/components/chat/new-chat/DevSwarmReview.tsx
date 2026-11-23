@@ -68,6 +68,13 @@ async function loadReview(localTarget: ReviewTarget, commit?: string) {
   return review ? { review, target } : undefined;
 }
 
+// Last loaded review per computer, project and endpoint: revisiting the tab or
+// switching endpoints back shows it at once while a fresh copy loads.
+type LoadedReview = { employeeId: string; deviceId?: string; teamId?: string; path: string; revision: string; review: Review; target: ReviewTarget };
+const reviewCache = new Map<string, LoadedReview>();
+const reviewKey = (value: { employeeId: string; deviceId?: string; teamId?: string; path: string; revision: string }) =>
+  JSON.stringify([value.employeeId, value.deviceId ?? '', value.teamId ?? '', value.path, value.revision]);
+
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>['review'] & {
   base?: string;
   base_branch?: string;
@@ -276,7 +283,7 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
 export function DevSwarmReview(props: Props) {
   const { employeeId, deviceId, teamId, path, onClose, embedded = false, collapseLocalChanges = false } = props;
   const [revision, setRevision] = useState('');
-  const [loaded, setLoaded] = useState<{ employeeId: string; deviceId?: string; teamId?: string; path: string; revision: string; review: Review; target: ReviewTarget }>();
+  const [loaded, setLoaded] = useState<LoadedReview>();
   const [error, setError] = useState('');
   const [unavailable, setUnavailable] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
@@ -310,13 +317,18 @@ export function DevSwarmReview(props: Props) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     setError('');
     setUnavailable(false);
+    const key = reviewKey({ employeeId, deviceId, teamId, path, revision });
+    const hit = reviewCache.get(key);
+    if (hit) setLoaded(hit);
     const refresh = async () => {
       try {
         const result = await loadReview({ employeeId, deviceId, teamId, path }, revision || undefined);
         if (!current) return;
         setError('');
         setUnavailable(!result);
-        setLoaded(result ? { employeeId, deviceId, teamId, path, revision, ...result } : undefined);
+        const next = result ? { employeeId, deviceId, teamId, path, revision, ...result } : undefined;
+        if (next) reviewCache.set(key, next); else reviewCache.delete(key);
+        setLoaded(next);
       } catch (failure) {
         if (current) setError(revision === 'local'
           ? 'Couldn’t read Local changes. Select the employee computer with this project’s Git checkout.'
@@ -393,6 +405,13 @@ export function DevSwarmReview(props: Props) {
       setMergeState({ step: 'failed', through, message: failure instanceof Error ? failure.message : 'The merge was not published.' });
     }
   };
+  const githubLink = (target: Review, compact: boolean) => <a href={target.url} target="_blank" rel="noreferrer"
+    title={target.number && !target.url.includes('/compare/') ? `GitHub PR #${target.number}` : 'Compare on GitHub'}
+    aria-label={target.number && !target.url.includes('/compare/') ? `GitHub PR #${target.number}` : 'Compare on GitHub'}
+    onClick={event => { if (openExternalUrl(event.currentTarget.href)) event.preventDefault(); }}
+    className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--aglit-color-border)] px-3 text-xs font-semibold hover:bg-[var(--aglit-color-raised)]`}>
+    <GitPullRequest size={14} aria-hidden="true" />{!compact && <>{target.number && !target.url.includes('/compare/') ? `GitHub PR #${target.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} aria-hidden="true" /></>}
+  </a>;
   const header = <div className="flex flex-wrap items-center justify-between gap-2">
         {!embedded && <h2 className="text-base font-semibold">Changes</h2>}
         {local && !!review?.files.length && props.onCommitLocalChanges && <button type="button"
@@ -401,37 +420,37 @@ export function DevSwarmReview(props: Props) {
           {startingCommitChat ? 'Starting commit chat…' : 'Commit Local Changes'}
         </button>}
         {local && commitError && <p role="alert" className="w-full text-xs text-[var(--aglit-color-danger)]">{commitError}</p>}
-        {review && !local && <a href={review.url} target="_blank" rel="noreferrer"
-            onClick={event => {
-              if (openExternalUrl(event.currentTarget.href)) event.preventDefault();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-xs font-semibold">
-            <GitPullRequest size={14} /> {review.number && !review.url.includes('/compare/') ? `GitHub PR #${review.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} />
-          </a>}
+        {review && !local && !embedded && githubLink(review, false)}
       </div>;
   const content = <div className="space-y-4 text-[var(--aglit-color-text)]">
-        {embedded ? header : <p className="break-all text-xs text-[var(--aglit-color-secondary)]">{path}</p>}
+        {embedded ? (local && !!review?.files.length && props.onCommitLocalChanges) || (local && commitError) ? header : null
+          : <p className="break-all text-xs text-[var(--aglit-color-secondary)]">{path}</p>}
         {unavailable && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">
           No published comparison is available on this computer. Open the project on a computer with a Git checkout, a GitHub remote, and a published integration branch.
         </p>}
-        {current && endpoints.length > 0 && <div className="flex flex-wrap items-start gap-2">
-          <p className="px-1 py-2 text-sm text-[var(--aglit-color-secondary)]">{current.review.base_branch ?? 'Base'} tip {current.review.base && <code>{current.review.base.slice(0, 8)}</code>} <span aria-hidden="true">→</span></p>
-          <select aria-label="Review endpoint" value={revision} onChange={event => setRevision(event.target.value)}
-            className="min-h-10 min-w-0 max-w-md flex-1 truncate rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 text-sm font-medium">
-            {endpoints.map(commit => <option key={commit.sha} value={commit.sha}>
-              {commit.sha && commit.sha !== 'local' ? `${commit.sha.slice(0, 8)} · ` : ''}{commit.title}
-            </option>)}
-          </select>
+        {current && endpoints.length > 0 && <div className="flex flex-wrap items-center gap-2">
+          <label className="flex min-w-[14rem] flex-1 items-center gap-2 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] pl-3 text-sm">
+            <span className="shrink-0 text-xs text-[var(--aglit-color-secondary)]" title={current.review.base ? `${current.review.base_branch ?? 'Base'} tip ${current.review.base.slice(0, 8)}` : undefined}>
+              {current.review.base_branch ?? 'Base'} <span aria-hidden="true">→</span>
+            </span>
+            <select aria-label="Review endpoint" value={revision} onChange={event => setRevision(event.target.value)}
+              className="min-h-10 min-w-0 flex-1 truncate bg-transparent pr-2 font-medium outline-none">
+              {endpoints.map(commit => <option key={commit.sha} value={commit.sha}>
+                {commit.sha && commit.sha !== 'local' ? `${commit.sha.slice(0, 8)} · ` : ''}{commit.title}
+              </option>)}
+            </select>
+          </label>
+          {embedded && review && !local && githubLink(review, true)}
           {mergeTarget && mergeState?.step !== 'confirm' && <button type="button" disabled={mergeState?.step === 'merging' || mergeState?.step === 'checking'}
             onClick={() => setMergeState({ step: 'confirm', through: mergeTarget })}
-            className="min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 text-xs font-semibold hover:bg-[var(--aglit-color-raised)] disabled:opacity-50">
+            className="min-h-10 rounded-lg bg-[var(--aglit-color-primary)] px-3 text-xs font-semibold text-[var(--aglit-color-on-primary)] hover:opacity-90 disabled:opacity-50">
             {mergeState?.step === 'merging' ? 'Merging…' : mergeState?.step === 'checking' ? 'Checking the build…' : `Merge into ${current.review.base_branch ?? 'base'}`}
           </button>}
           {mergeState?.step === 'checking' && <button type="button" className="min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 text-xs"
             onClick={() => { mergeRun.current++; setMergeState(undefined); }}>Stop waiting</button>}
           {mergeState?.step === 'confirm' && mergeState.through && <div role="group" aria-label="Confirm merge" className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-[var(--aglit-color-raised)] p-2 text-xs">
             <p className="min-w-0 flex-1">Merge {review?.integration_branch ?? 'dev-swarm'} through <code>{mergeState.through.slice(0, 8)}</code> ({commits.length} commit(s)) into {current.review.base_branch ?? 'the base'} and push? The merged result is built on its own first, without later commits or uncommitted changes, and pushed only if it builds. Later commits stay on {review?.integration_branch ?? 'dev-swarm'}. Commits are merged as published, never rewritten.</p>
-            <button type="button" className="min-h-9 rounded-md bg-black px-3 font-semibold text-[var(--aglit-color-on-primary)]" onClick={() => void mergeRange(mergeState.through!)}>Merge and push</button>
+            <button type="button" className="min-h-9 rounded-md bg-[var(--aglit-color-primary)] px-3 font-semibold text-[var(--aglit-color-on-primary)]" onClick={() => void mergeRange(mergeState.through!)}>Merge and push</button>
             <button type="button" className="min-h-9 rounded-md border border-[var(--aglit-color-border)] px-3" onClick={() => setMergeState(undefined)}>Cancel</button>
           </div>}
           {mergeState?.message && <p role={mergeState.step === 'failed' ? 'alert' : 'status'} className={`w-full text-xs ${mergeState.step === 'failed' ? 'text-[var(--aglit-color-danger)]' : ''}`}>{mergeState.message}</p>}
@@ -440,7 +459,10 @@ export function DevSwarmReview(props: Props) {
             <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--aglit-color-code)] p-2">{failure.output}</pre>
           </details>)}
         </div>}
-        {pending && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Loading changes…</p>}
+        {pending && <div role="status" aria-label="Loading changes" className="space-y-2">
+          <div className="h-10 animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />
+          <div className="h-28 animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />
+        </div>}
         {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-xs">
           <p>{review ? 'Couldn’t refresh changes. Showing the last loaded comparison.' : error}</p>
           <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>Try again</button>
@@ -466,9 +488,8 @@ export function DevSwarmReview(props: Props) {
             {!embedded && <h3 className="text-sm font-semibold">Published changes {revision && <code>through {revision.slice(0, 8)}</code>}</h3>}
             {!embedded && review.base && <p className="text-xs text-[var(--aglit-color-secondary)]">Default branch <code>{review.base.slice(0, 8)}</code> → <code>{review.head.slice(0, 8)}</code></p>}
             {review.files_limited && <p className="text-xs text-[var(--aglit-color-secondary)]">Showing the first {review.files.length} files.{!local && ' Open GitHub to review the rest.'}</p>}
-            {embedded && !local && review.files.length > 0 && <p className="text-xs text-[var(--aglit-color-secondary)]">{feedback
-              ? 'Open a file and use the comment icon next to an added line to send feedback to its publishing chat.'
-              : 'Line feedback is available for published pull requests.'}</p>}
+            {embedded && !local && review.files.length > 0 && feedback && <p className="text-xs text-[var(--aglit-color-secondary)]">
+              Open a file and use the comment icon next to an added line to send feedback to its publishing chat.</p>}
             {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-[var(--aglit-color-secondary)]">No feature chapters were published for this range. Files are still available below.</p>}
             {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} />}
             {local && <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>}
