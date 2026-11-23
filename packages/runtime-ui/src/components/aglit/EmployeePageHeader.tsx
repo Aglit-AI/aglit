@@ -10,7 +10,9 @@ import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPre
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { FolderOpen, ListTodo, MessageCircle, MoreHorizontal, Plus, SquarePen, User } from 'lucide-react';
+import { FolderOpen, ListTodo, Menu, MessageCircle, MoreHorizontal, Plus, SquarePen, User } from 'lucide-react';
+
+
 
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
@@ -42,47 +44,22 @@ type EmployeePageHeaderProps = {
   chatMode: 'new' | 'existing';
 };
 
-const CONTROL_PAD_QUERY = '(max-width: 639px)';
+const PHONE_HEADER_QUERY = '(max-width: 639px)';
 
-function subscribeControlPadQuery(onChange: () => void) {
+function subscribePhoneHeaderQuery(onChange: () => void) {
   if (typeof window === 'undefined' || !window.matchMedia) return () => undefined;
-  const query = window.matchMedia(CONTROL_PAD_QUERY);
+  const query = window.matchMedia(PHONE_HEADER_QUERY);
   query.addEventListener('change', onChange);
   return () => query.removeEventListener('change', onChange);
 }
 
-/** Phone widths move the primary actions into a footer control pad. */
-function useControlPadLayout() {
+/** Phone widths fold Account, Tasks and Projects into one header menu. */
+function usePhoneHeaderLayout() {
   return useSyncExternalStore(
-    subscribeControlPadQuery,
-    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(CONTROL_PAD_QUERY).matches),
+    subscribePhoneHeaderQuery,
+    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(PHONE_HEADER_QUERY).matches),
     () => false,
   );
-}
-
-/** True while a text field has focus, when a phone's keyboard is normally open. */
-function useTextEntryFocused(enabled: boolean) {
-  const [focused, setFocused] = useState(false);
-  useEffect(() => {
-    if (!enabled) {
-      setFocused(false);
-      return;
-    }
-    const isTextEntry = (target: EventTarget | null) =>
-      target instanceof HTMLElement && target.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), [contenteditable="true"]');
-    const onFocusIn = (event: FocusEvent) => setFocused(isTextEntry(event.target));
-    const onFocusOut = (event: FocusEvent) => {
-      if (!isTextEntry(event.relatedTarget)) setFocused(false);
-    };
-    document.addEventListener('focusin', onFocusIn);
-    document.addEventListener('focusout', onFocusOut);
-    setFocused(isTextEntry(document.activeElement));
-    return () => {
-      document.removeEventListener('focusin', onFocusIn);
-      document.removeEventListener('focusout', onFocusOut);
-    };
-  }, [enabled]);
-  return focused;
 }
 
 const isModifiedClick = (event: React.MouseEvent) =>
@@ -116,8 +93,7 @@ export function EmployeePageHeader({
   const { user } = useAuth();
   const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
     && !isElectronDesktopContext() && !detectMobileEmbed();
-  const controlPad = useControlPadLayout();
-  const hideControlPad = useTextEntryFocused(controlPad);
+  const phone = usePhoneHeaderLayout();
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLButtonElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -128,7 +104,13 @@ export function EmployeePageHeader({
   }, [chatsOpen, onToggleChats]);
 
   useEscapeToClose(Boolean(chatsOpen && chatsPanel), closeChatsMenu, 1050);
-  useEffect(() => setMoreOpen(false), [controlPad]);
+  useEffect(() => setMoreOpen(false), [phone]);
+  const openAccount = () => {
+    // Native exposes signIn only while the Aglit account is signed out.
+    const signIn = mobileNativeAccountSignIn();
+    if (signIn) void signIn().catch(() => openSettings('account'));
+    else openSettings('account');
+  };
 
   const showProjects = Boolean(account || user);
   const openProjects = () => {
@@ -146,7 +128,13 @@ export function EmployeePageHeader({
   const navigateTo = (href: string) => {
     window.location.assign(href);
   };
-  const moreItems: { id: string; label: string; icon: React.ReactNode; run: () => void }[] = [];
+  const moreItems: { id: string; label: string; icon: React.ReactNode; run: () => void; active?: boolean }[] = [];
+  if (phone) {
+    moreItems.push({
+      id: 'account', label: accountWarning ? 'Account (needs attention)' : 'Account',
+      icon: <User className="h-4 w-4" aria-hidden="true" />, run: openAccount,
+    });
+  }
   if (onNewTask || newTaskHref) {
     moreItems.push({
       id: 'new-task', label: 'New task', icon: <SquarePen className="h-4 w-4" aria-hidden="true" />,
@@ -155,7 +143,7 @@ export function EmployeePageHeader({
   }
   if (onToggleTasks || tasksHref) {
     moreItems.push({
-      id: 'tasks', label: 'Tasks', icon: <ListTodo className="h-4 w-4" aria-hidden="true" />,
+      id: 'tasks', label: 'Tasks', icon: <ListTodo className="h-4 w-4" aria-hidden="true" />, active: tasksOpen,
       run: () => onToggleTasks ? onToggleTasks() : navigateTo(tasksHref!),
     });
   }
@@ -172,22 +160,20 @@ export function EmployeePageHeader({
         ref={chatsMenuRef}
         type="button"
         onClick={onToggleChats}
-        className={controlPad
-          ? `aglit-control-pad-button ${chatsOpen ? 'is-active' : ''}`
-          : `aglit-remote-header-icon-button relative ${chatsOpen ? 'is-active' : ''}`}
+        className={`aglit-remote-header-icon-button relative ${chatsOpen ? 'is-active' : ''}`}
         aria-label="Recent chats"
         aria-expanded={chatsOpen}
         aria-haspopup="dialog"
         title="Recent chats"
       >
-        <MessageCircle className={controlPad ? 'h-5 w-5' : 'h-4 w-4'} />
+        <MessageCircle className="h-4 w-4" aria-hidden="true" />
       </button>
       <AnchoredMenu
         isOpen={Boolean(chatsOpen && chatsPanel)}
         onClose={closeChatsMenu}
         anchorRef={chatsMenuRef}
-        side={controlPad ? 'top' : 'bottom'}
-        align={controlPad ? 'start' : 'end'}
+        side="bottom"
+        align="end"
         widthClassName="w-[min(440px,calc(100vw-1.5rem))]"
         bodyClassName="aglit-header-chat-panel flex h-[min(680px,calc(100dvh-7rem))] min-h-[420px] flex-col p-0"
         hideHeader={false}
@@ -216,15 +202,15 @@ export function EmployeePageHeader({
         event.preventDefault();
         onNewChat();
       }}
-      className={controlPad
-        ? 'aglit-control-pad-button aglit-control-pad-primary no-underline'
+      className={phone
+        ? 'aglit-remote-header-icon-button aglit-header-new-chat-icon relative no-underline'
         : 'aglit-remote-new-chat-link inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-neutral-950 px-3 text-[13px] font-semibold text-white no-underline shadow-sm transition hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20'}
       aria-label="New chat"
       aria-current={chatMode === 'new' && !tasksOpen ? 'page' : undefined}
       title="New chat"
     >
-      <Plus className={controlPad ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />
-      {controlPad ? null : <span className="aglit-remote-new-chat-label">New Chat</span>}
+      <Plus className="h-4 w-4" aria-hidden="true" />
+      {phone ? null : <span className="aglit-remote-new-chat-label">New Chat</span>}
     </a>
   ) : null;
 
@@ -240,28 +226,27 @@ export function EmployeePageHeader({
         ref={moreMenuRef}
         type="button"
         onClick={() => setMoreOpen(open => !open)}
-        className={controlPad
-          ? `aglit-control-pad-button ${moreOpen || tasksOpen ? 'is-active' : ''}`
-          : `aglit-remote-header-icon-button relative ${moreOpen || tasksOpen ? 'is-active' : ''}`}
-        aria-label="More"
+        className={`aglit-remote-header-icon-button relative ${moreOpen || tasksOpen ? 'is-active' : ''}`}
+        aria-label={phone ? 'Menu' : 'More'}
         aria-expanded={moreOpen}
         aria-haspopup="menu"
-        title="More"
+        title={phone ? (accountWarning ?? 'Menu') : 'More'}
       >
-        <MoreHorizontal className={controlPad ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />
+        {phone ? <Menu className="h-4 w-4" aria-hidden="true" /> : <MoreHorizontal className="h-4 w-4" aria-hidden="true" />}
+        {phone && accountWarning ? <EmployeeConnectionWarning message={accountWarning} className="absolute -right-1 -top-1 rounded-full bg-white p-0.5" /> : null}
       </button>
       <AnchoredMenu
         isOpen={moreOpen}
         onClose={() => setMoreOpen(false)}
         anchorRef={moreMenuRef}
-        side={controlPad ? 'top' : 'bottom'}
+        side="bottom"
         align="end"
         widthClassName="w-[220px]"
         bodyClassName="p-1"
         mobilePresentation="popover"
         zIndex={100140}
       >
-        <div role="menu" aria-label="More">
+        <div role="menu" aria-label={phone ? 'Menu' : 'More'}>
           {moreItems.map(item => (
             <ResponsiveOverlayMenuItem key={item.id} icon={item.icon} label={item.label}
               onClick={() => {
@@ -314,44 +299,35 @@ export function EmployeePageHeader({
             {reviewSummary}
           </div>
         ) : null}
-        <div className="aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          {controlPad ? null : <>
+        <div className={'aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3'
+          + (phone ? ' aglit-header-segment' : '')}>
+          {phone ? <>
+            {newChat}
+            {recentChats}
+            {notifications}
+            {more}
+          </> : <>
             {recentChats}
             {newChat}
             {notifications}
             {more}
           </>}
-          <button
-            type="button"
-            onClick={() => {
-              // Native exposes signIn only while the Aglit account is signed out.
-              const signIn = mobileNativeAccountSignIn();
-              if (signIn) void signIn().catch(() => openSettings('account'));
-              else openSettings('account');
-            }}
-            className="aglit-new-chat-account-button relative"
-            aria-label={accountWarning ? `Account. ${accountWarning}` : "Account"}
-            title={accountWarning ?? "Account"}
-          >
-            <span className="aglit-new-chat-account-avatar">
-              <User className="h-4 w-4" aria-hidden="true" />
-            </span>
-            {accountWarning && <EmployeeConnectionWarning message={accountWarning} className="absolute -right-1 -top-1 rounded-full bg-white p-0.5" />}
-          </button>
+          {phone ? null : (
+            <button
+              type="button"
+              onClick={openAccount}
+              className="aglit-new-chat-account-button relative"
+              aria-label={accountWarning ? `Account. ${accountWarning}` : "Account"}
+              title={accountWarning ?? "Account"}
+            >
+              <span className="aglit-new-chat-account-avatar">
+                <User className="h-4 w-4" aria-hidden="true" />
+              </span>
+              {accountWarning && <EmployeeConnectionWarning message={accountWarning} className="absolute -right-1 -top-1 rounded-full bg-white p-0.5" />}
+            </button>
+          )}
         </div>
       </header>
-      {controlPad ? (
-        <nav
-          aria-label="Primary"
-          className="aglit-control-pad"
-          data-hidden={hideControlPad ? 'true' : undefined}
-        >
-          {recentChats}
-          {newChat}
-          {notifications}
-          {more}
-        </nav>
-      ) : null}
     </>
   );
 }

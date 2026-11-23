@@ -237,68 +237,51 @@
   .aglit-material-dock { transition: none; }
 }
 
-/* Phone footer control pad (EmployeePageHeader below 640px): Recent chats,
-   New chat, Notifications and More, one tap each, in the thumb zone. It is the
-   last item in the page column, so the content above shrinks instead of
-   sliding underneath it. */
-.aglit-control-pad {
-  order: 100;
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  gap: var(--aglit-space-1);
-  height: 56px;
-  margin: var(--aglit-space-1) var(--aglit-space-1) 0;
-  padding: 0 var(--aglit-space-2);
-  border-radius: 20px;
+/* Phone composer: the selector chips and the input card sit straight on the
+   page. The shared gradient surface is for wider layouts only. */
+@media (max-width: 640px) {
+  html body .aglit-new-chat-composer-surface { background: none; box-shadow: none; }
+}
+html[data-aglit-mobile-layout='true'] body .aglit-new-chat-composer-surface,
+html.aglit-mobile-webview-embed body .aglit-new-chat-composer-surface { background: none; box-shadow: none; }
+
+/* Phone header: New chat, Chats, Notifications and Menu share one capsule. */
+html .aglit-remote-workspace-actions.aglit-header-segment {
+  gap: 2px;
+  height: 44px;
+  padding: 0 4px;
+  border-radius: 16px;
   background: var(--aglit-material-bar);
   -webkit-backdrop-filter: var(--aglit-material-filter);
   backdrop-filter: var(--aglit-material-filter);
   box-shadow: var(--aglit-elev-1), var(--aglit-elev-2);
 }
-.aglit-control-pad[data-hidden='true'] { display: none; }
-html .aglit-control-pad .aglit-control-pad-button,
-html .aglit-control-pad .aglit-remote-header-icon-button {
+html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) {
   position: relative;
   display: inline-flex;
-  width: 52px;
-  height: 44px;
+  width: 40px;
+  height: 36px;
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 14px;
+  border-radius: 12px;
   background: transparent;
   box-shadow: none;
   color: var(--aglit-ink-2);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color var(--aglit-motion-fast) var(--aglit-ease),
-    transform var(--aglit-motion-fast) var(--aglit-ease);
 }
-html .aglit-control-pad .aglit-remote-header-icon-button svg { width: 20px; height: 20px; }
-html .aglit-control-pad .aglit-control-pad-button.is-active,
-html .aglit-control-pad .aglit-remote-header-icon-button[aria-expanded='true'] {
-  background: var(--aglit-sunken);
-  color: var(--aglit-ink-1);
+html .aglit-header-segment .aglit-new-chat-account-avatar {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
-html .aglit-control-pad .aglit-control-pad-button:active,
-html .aglit-control-pad .aglit-remote-header-icon-button:active { transform: scale(0.94); }
-html .aglit-control-pad .aglit-control-pad-primary {
-  width: 56px;
-  border-radius: 22px;
-  background: var(--aglit-ink-1);
-  color: var(--aglit-canvas);
-}
-html .aglit-control-pad .aglit-control-pad-primary[aria-current='page'] {
-  box-shadow: 0 0 0 3px var(--aglit-accent-soft);
-}
-html .aglit-control-pad :is(.aglit-control-pad-button, .aglit-remote-header-icon-button):focus-visible {
+html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) svg { width: 18px; height: 18px; }
+html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):active { background: var(--aglit-sunken); }
+html .aglit-header-segment .aglit-remote-header-icon-button:is([aria-expanded='true'], .is-active) { background: var(--aglit-sunken); color: var(--aglit-ink-1); }
+html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):focus-visible {
   outline: 2px solid var(--aglit-accent);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
-html .aglit-control-pad .aglit-notification-count-badge { top: 4px; right: 8px; }
-@media (prefers-reduced-motion: reduce) {
-  html .aglit-control-pad :is(.aglit-control-pad-button, .aglit-remote-header-icon-button) { transition: none; }
-}
+
