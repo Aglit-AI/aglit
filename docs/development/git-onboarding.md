@@ -1,50 +1,48 @@
 # Git on a newly enrolled device
 
-A newly enrolled device should receive the synced project and be able to
-use ordinary Git in that checkout. Confirm Folder Sync has materialized
-the project, check `git --version`, and run `git ls-remote origin HEAD`
-to verify GitHub access from the receiving device.
+A team is one machine. A newly enrolled device gets the synced project and the
+team's GitHub access with no per-device keys and no manual copying.
 
-Enrollment supports automatic project sync. Private GitHub access currently
-requires a one-time authorization when the device has no working credentials.
-Reuse existing access where available. To make this step automatic, the
-enrollment flow needs to provision a repository-scoped GitHub credential from
-an authorized integration and configure Git on the new device.
+## Team GitHub key
 
-## Per-device key location
+The team has one GitHub SSH key, shared once through the team credential
+channel (`p1_passwords`, website `github.com`, username `git`). The sharing
+device keeps the key in its own managed accounts file and shares it with
+`p1_passwords share_file` (`credential_source: private_file`). Other devices
+read it over the enrolled private channel. Nothing goes through Cloudflare
+storage or Git.
 
-Store a project-specific private key under `.aglit-ai/ssh/` inside the checkout.
-For `Aglit-AI/monorepo`, use `.aglit-ai/ssh/github-aglit-monorepo`. The root
-`.gitignore` and `.aglitignore` both exclude this directory. Check both rules
-in the local checkout before saving a key. Keep the directory and private key
-accessible only to the device's OS account.
+The Desktop Pipeline runtime on every device (Mac and Windows) fetches the
+shared key at startup and every 10 minutes, then keeps it in a private file:
 
-Generate a key for each device that needs one. Register its public key with
-GitHub for the exact repository and grant write access only if the device
-needs to push.
+- `~/.aglit-ai/pipelines/repository-access/github-team-key`
+- Mode 0600 on macOS. On Windows the ACL is limited to the current user.
 
-## Use the key with Git
+The private file means steps still fetch while the sharing device is briefly
+offline. `scripts/deploy/pipeline-git-environment.cjs` offers this key to every
+Pipeline git command when the file exists. The device's own SSH config still
+applies after it.
 
-Add an alias to the device's `~/.ssh/config` with that device's absolute path.
+To rotate the key, share the new one under the same website and username. Each
+device picks it up on its next refresh.
+
+## Interactive Git on a device
+
+Pipelines need nothing more. For ordinary `git` in a checkout, point the OS
+account's SSH config at the same file:
 
 ```sshconfig
-Host github-aglit-monorepo
-    HostName github.com
-    User git
-    IdentitiesOnly yes
-    IdentityFile /absolute/path/to/monorepo/.aglit-ai/ssh/github-aglit-monorepo
+Host github.com
+    IdentityFile ~/.aglit-ai/pipelines/repository-access/github-team-key
 ```
 
-For a checkout with the standard SSH origin, map that URL in the device's Git
-config. Folder Sync includes `.git`, so keep device-specific paths in the OS
-account's SSH config and leave the shared origin in place.
+Then confirm access with `git ls-remote origin HEAD`. Keep GitHub's host
+verification enabled. Pull requests and comments use the connected GitHub API
+account.
 
-```sh
-git config --global url."git@github-aglit-monorepo:Aglit-AI/monorepo.git".insteadOf \
-  git@github.com:Aglit-AI/monorepo.git
-git ls-remote origin HEAD
-```
+## Checking a device
 
-Keep GitHub's host verification enabled. Once the read succeeds, use
-`git fetch`, `git pull`, and `git push` as usual with the device's granted
-permissions. Pull requests and comments use the connected GitHub API account.
+A missing key file means the device has not read the shared credential yet. The
+API log shows `[Pipelines] Team GitHub key unavailable:` with the reason, such
+as the device not being enrolled in the team or the sharing device being
+offline. The log never includes key material.
