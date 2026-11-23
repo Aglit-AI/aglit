@@ -24,6 +24,8 @@ import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/r
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
 import './index.css';
+import './liquid-glass.css';
+import { installLiquidGlassPreview } from './config/liquidGlassPreview';
 import { useThemeStore } from './stores/themeStore';
 
 // main.tsx is the bootstrap: it reads these modules once at startup and must
@@ -276,6 +278,9 @@ useThemeStore.getState();
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'before-root-create';
 }
+
+// Liquid Glass is a preview flag (?glass=1 / ?glass=0); it never changes layout.
+installLiquidGlassPreview();
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 
