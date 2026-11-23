@@ -4562,6 +4562,14 @@ export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: strin
   return hasRecentCodexFailure(sessionPath ?? resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { sessionId }), 'auth', CODEX_QUOTA_RECOVERY_COOLDOWN_MS);
 }
 
+/** The owning task's saved blocker, named in pending-todo hints. */
+async function readSessionTaskAttentionReason(sessionId: string): Promise<string | null> {
+  const { TaskService } = await import('../task/task-service');
+  const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
+  const reason = (task as { attentionReason?: unknown } | null)?.attentionReason;
+  return typeof reason === 'string' && reason.trim() ? reason : null;
+}
+
 export function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
   try {
     // A previous turn's completion cannot finish a newer user/manager request.
@@ -5443,6 +5451,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                 await queuePendingTodoFollowUp({ employeeId, sessionId, sessionPath,
                   mailbox: container.resolve(PendingUserMessageService),
                   dispatcher: getFollowUpDispatcher(),
+                  readBlocker: () => readSessionTaskAttentionReason(sessionId),
                   canContinue: async () => {
                     const { PausedToolService } = await import('../../runtime/desktop-approvals');
                     // Re-read stop/pause state after asynchronous inspection, immediately before queueing.

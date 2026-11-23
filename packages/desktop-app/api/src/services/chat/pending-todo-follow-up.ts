@@ -8,21 +8,59 @@ import {
 import type { PendingUserMessageService } from './pending-user-message-service';
 import type { FollowUpDispatcher } from './follow-up-dispatcher';
 
-export const PENDING_TODO_FOLLOW_UP =
-  'Hint: You must resolve your open todos before ending the turn. ' +
-  'Do all actionable work and verify results before marking todos done. Cancel only todos that were abandoned or are truly impossible. ' +
-  'If a blocker remains, exhaust the available authorized recovery options. If only the user can unblock you, ' +
-  'you must call Require user input with the exact answer or action needed and keep the blocked todos open. ' +
-  'Do not end with only a description of the blocker. If the blocker can clear without the user, ' +
-  'use the supported wait or recovery path instead of asking for input.';
+/** Leading line of every pending-todo hint; the body names the open todos and blocker. */
+export const PENDING_TODO_FOLLOW_UP = 'Hint: Your turn ended with open todos.';
+const MAX_LISTED_TODOS = 8;
+
+export type PendingTodo = { id: string; content: string; status: string };
+
+const clip = (value: string, max: number) => {
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+};
+
+/** One concrete, bounded instruction. It never asks to restart or replace preserved processes. */
+export function buildPendingTodoFollowUp(input: {
+  todos: PendingTodo[];
+  blocker?: string | null;
+  failure?: string | null;
+}): string {
+  const listed = input.todos.slice(0, MAX_LISTED_TODOS)
+    .map(todo => `- [${todo.status}] ${clip(todo.content || todo.id, 200)}`);
+  if (input.todos.length > listed.length) listed.push(`- …and ${input.todos.length - listed.length} more`);
+  const blocker = input.blocker?.trim();
+  return [
+    input.failure
+      ? `Hint: Your last turn failed (${clip(input.failure, 240)}) and these todos are still open:`
+      : 'Hint: Your turn ended with these todos still open:',
+    ...listed,
+    blocker
+      ? `Recorded blocker: ${clip(blocker, 500)}`
+      : 'No blocker is recorded on this task.',
+    'End your next turn with exactly one of these:',
+    '1. Do the next concrete step on one of these todos now, then mark it done or update it with what changed.',
+    '2. If only the user can unblock it, call request_user_input asking for one concrete action or answer that only they can give. ' +
+      'Do not ask them for work you are allowed to do yourself.',
+    '3. If the blocker will clear on its own (another task or action finishing, a device becoming free), ' +
+      'call p1_task action="pause_until" with that condition.',
+    'Do not re-check a blocker that has not changed, and do not restart or replace processes your instructions say to preserve. ' +
+      'Keep blocked todos open; cancel one only if it was abandoned or is impossible. Ending with only a description of the blocker counts as stuck.',
+  ].join('\n');
+}
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 const MAX_REMINDERS_PER_INPUT = 3;
+// Session-wide limits on top of the per-input rule, so no failure loop can repeat
+// the AGLE-131 storm (1,278 hints in four hours).
+const MAX_HINTS_PER_DAY = 12;
+const MIN_FAILED_TURN_HINT_INTERVAL_MS = 10 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const CONTINUATION_FILE = 'pending-todo-continuation.json';
 
 type TodoContinuation = {
   hintSequence: number;
   reminderCount: number;
   unresolvedIds: string[];
+  sentAt?: number[];
 };
 
 function readContinuation(sessionPath: string): TodoContinuation | null {
@@ -32,7 +70,8 @@ function readContinuation(sessionPath: string): TodoContinuation | null {
   if (!Number.isSafeInteger(value.hintSequence) || value.hintSequence < 1 ||
       !Number.isSafeInteger(value.reminderCount) || value.reminderCount < 1 ||
       value.reminderCount > MAX_REMINDERS_PER_INPUT || !Array.isArray(value.unresolvedIds) ||
-      !value.unresolvedIds.every(id => typeof id === 'string' && id.length > 0))
+      !value.unresolvedIds.every(id => typeof id === 'string' && id.length > 0) ||
+      (value.sentAt !== undefined && (!Array.isArray(value.sentAt) || !value.sentAt.every(Number.isFinite))))
     throw new Error('Cannot inspect pending todo continuation');
   return value;
 }
@@ -60,26 +99,38 @@ export function canQueuePendingTodoFollowUp(state: {
   return !Object.values(state).some(Boolean);
 }
 
+function sameState(
+  current: ReturnType<typeof readPendingTodoFollowUpState>,
+  expected: NonNullable<ReturnType<typeof readPendingTodoFollowUpState>>
+): boolean {
+  return current !== null && current.latestInputSequence === expected.latestInputSequence &&
+    current.reminderCount === expected.reminderCount &&
+    JSON.stringify(current.unresolvedIds) === JSON.stringify(expected.unresolvedIds) &&
+    JSON.stringify(current.sentAt) === JSON.stringify(expected.sentAt);
+}
+
 /** Read eligibility without publishing input before the current MCP reply finishes. */
-export function readPendingTodoFollowUpState(sessionPath: string): {
+export function readPendingTodoFollowUpState(sessionPath: string, options: { afterFailedTurn?: boolean } = {}): {
   unresolvedIds: string[];
+  todos: PendingTodo[];
   latestInputSequence: number;
   reminderCount: number;
+  sentAt: number[];
 } | null {
   const todoPath = path.join(sessionPath, 'todo-list.json');
   if (!fs.existsSync(todoPath)) return null;
   const list = JSON.parse(fs.readFileSync(todoPath, 'utf8'));
   if (!Array.isArray(list.items)) throw new Error('Cannot inspect pending todos');
-  const unresolvedIds: string[] = list.items
+  const todos: PendingTodo[] = list.items
     .filter(
       (item: any) =>
         item?.type === 'todo' && ['pending', 'in_progress', 'processing'].includes(item.status)
     )
     .map((item: any) => {
       if (typeof item.id !== 'string' || !item.id) throw new Error('Todo identity unavailable');
-      return item.id;
-    })
-    .sort();
+      return { id: item.id, content: typeof item.content === 'string' ? item.content : '', status: item.status };
+    });
+  const unresolvedIds = todos.map(todo => todo.id).sort();
   if (!unresolvedIds.length) return null;
 
   const latestInputSequence = readLatestSessionUserSequence(sessionPath);
@@ -93,11 +144,19 @@ export function readPendingTodoFollowUpState(sessionPath: string): {
   if (continuing && (reminderCount >= MAX_REMINDERS_PER_INPUT ||
       unresolvedIds.length >= previous.unresolvedIds.length ||
       !unresolvedIds.every(id => previous.unresolvedIds.includes(id)))) return null;
+  // Read the clock only for the persisted window; equal state must compare equal on recheck.
+  const now = Date.now();
+  const sentAt = (previous?.sentAt ?? []).filter(at => at <= now && at > now - DAY_MS);
+  if (sentAt.length >= MAX_HINTS_PER_DAY) return null;
+  if (options.afterFailedTurn && sentAt.some(at => at > now - MIN_FAILED_TURN_HINT_INTERVAL_MS)) return null;
 
-  return { unresolvedIds, latestInputSequence, reminderCount };
+  return { unresolvedIds, todos, latestInputSequence, reminderCount, sentAt };
 }
 
-/** Called only by the current native turn owner after a successful ordinary turn. */
+/**
+ * Called by the current native turn owner after a successful ordinary turn, or by the
+ * failed-turn recovery path (with `failure`) once the failed owner has been released.
+ */
 export async function queuePendingTodoFollowUp(options: {
   employeeId: string;
   sessionId: string;
@@ -106,12 +165,18 @@ export async function queuePendingTodoFollowUp(options: {
   dispatcher: Pick<FollowUpDispatcher, 'prepare' | 'ready' | 'dispatch' | 'forget'>;
   canContinue: () => Promise<boolean>;
   emit: (event: Record<string, unknown>) => void;
+  /** The task's saved attention reason, if any. Failures to read it never block the hint. */
+  readBlocker?: () => Promise<string | null | undefined>;
+  failure?: string;
 }): Promise<boolean> {
   const { employeeId, sessionId, sessionPath, mailbox } = options;
+  const stateOptions = { afterFailedTurn: Boolean(options.failure) };
   // Real input owns the next turn; automation must not overtake it.
   if (mailbox.hasPending(sessionId)) return false;
-  const state = readPendingTodoFollowUpState(sessionPath);
+  const state = readPendingTodoFollowUpState(sessionPath, stateOptions);
   if (!state) return false;
+  const blocker = await options.readBlocker?.().catch(() => null);
+  const content = buildPendingTodoFollowUp({ todos: state.todos, blocker, failure: options.failure });
   const { unresolvedIds, latestInputSequence } = state;
   const messageId =
     'pending-todo:' +
@@ -124,7 +189,7 @@ export async function queuePendingTodoFollowUp(options: {
     employeeId, sessionId, sessionPath, messageId, userInitiated: false,
   });
   if (!(await options.canContinue()) || mailbox.hasPending(sessionId) ||
-      JSON.stringify(readPendingTodoFollowUpState(sessionPath)) !== JSON.stringify(state)) {
+      !sameState(readPendingTodoFollowUpState(sessionPath, stateOptions), state)) {
     await options.dispatcher.forget(dispatchRecord);
     return false;
   }
@@ -132,21 +197,22 @@ export async function queuePendingTodoFollowUp(options: {
     source: TODO_AUTOMATION_SOURCE,
     clientMessageId: messageId,
     unresolvedTodoIds: unresolvedIds,
+    ...(options.failure ? { afterFailedTurn: true } : {}),
   };
   // Publish only after rechecking current ownership and user-input/stop state.
   mailbox.queue(
     sessionId,
-    PENDING_TODO_FOLLOW_UP,
+    content,
     {
       source: TODO_AUTOMATION_SOURCE,
-      displayMessage: PENDING_TODO_FOLLOW_UP,
+      displayMessage: content,
       idempotencyKey: messageId,
     }
   );
   const timestamp = new Date().toISOString();
   const hint = appendSessionTimelineEntry(sessionPath, {
     role: 'user',
-    content: PENDING_TODO_FOLLOW_UP,
+    content,
     timestamp,
     metadata,
   });
@@ -154,12 +220,13 @@ export async function queuePendingTodoFollowUp(options: {
     hintSequence: hint.sequence,
     reminderCount: state.reminderCount + 1,
     unresolvedIds,
+    sentAt: [...state.sentAt, Date.now()],
   });
   options.emit({
     type: 'message_added',
     message: {
       role: 'user',
-      content: PENDING_TODO_FOLLOW_UP,
+      content,
       timestamp,
       metadata,
     },
