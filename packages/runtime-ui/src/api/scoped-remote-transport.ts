@@ -36,6 +36,7 @@ import {
 import { withRemoteReadBackoff } from './remote-read-backoff';
 import { SCOPED_CHAT_SESSION_REJECTED } from '../utils/restoredChatRead';
 import { deviceCooldownRemaining, noteDeviceResponse } from '../utils/deviceReachability';
+import { devFlipRetryableResponse, devFlipRetryDelay, isIdempotentRead, sleepForDevFlipRetry } from './dev-flip-retry';
 
 export function bindScopedRemoteDevicePath(deviceScope: string, path: string, body?: unknown, headers?: Record<string, string>): string {
   const requestUrl = new URL(path, window.location.origin);
@@ -490,15 +491,33 @@ async function requestScopedRemote<T>(
     payload,
   });
   assertAccount();
-  const response = await deviceFetch(getApiUrl(path), {
-    method,
-    headers,
-    credentials: browserAccountServerRequestCredentials(),
-    signal: options?.signal,
-    cache: options?.cache,
-    ...(hasBody ? { body: JSON.stringify(payload) } : {}),
-  });
+  let response: Response;
+  try {
+    response = await deviceFetch(getApiUrl(path), {
+      method,
+      headers,
+      credentials: browserAccountServerRequestCredentials(),
+      signal: options?.signal,
+      cache: options?.cache,
+      ...(hasBody ? { body: JSON.stringify(payload) } : {}),
+    });
+  } catch (error) {
+    // Dev only: a backend flip closes the device channel under reads in flight.
+    // Re-run the whole request so it is signed again with a fresh nonce.
+    const devFlipDelay = isIdempotentRead(method) && !options?.signal?.aborted ? devFlipRetryDelay(transientRetry) : null;
+    if (devFlipDelay === null) throw error;
+    await sleepForDevFlipRetry(devFlipDelay, options?.signal);
+    return requestScopedRemote<T>(scope, path, method, body, options, authRecoveryAttempted, transientRetry + 1);
+  }
   assertAccount();
+  if (devFlipRetryableResponse(method, response)) {
+    const devFlipDelay = devFlipRetryDelay(transientRetry);
+    if (devFlipDelay !== null) {
+      await response.body?.cancel().catch(() => undefined);
+      await sleepForDevFlipRetry(devFlipDelay, options?.signal);
+      return requestScopedRemote<T>(scope, path, method, body, options, authRecoveryAttempted, transientRetry + 1);
+    }
+  }
   // Data-path 502s can be a hidden device denial, so they only clear the cooldown.
   if (response.ok) noteDeviceResponse(scope.deviceId, response.status);
   // A relay or tunnel blip on a read is retried with a freshly signed request

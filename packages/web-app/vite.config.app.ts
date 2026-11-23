@@ -10,6 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
+import { devFlipResilience } from '../../scripts/dev/vite-dev-flip-resilience.cjs';
 import fs from 'node:fs';
 import type { Plugin } from 'vite';
 import type { ProxyOptions } from 'vite';
@@ -214,7 +215,7 @@ export default defineConfig(({ mode, command }) => {
   return {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('app'),
-  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline).replaceAll('%AGLIT_MARKETING_HEADLINE%', productIntro.marketingHeadline).replaceAll('%AGLIT_MARKETING_DESCRIPTION%', productIntro.marketingDescription) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
+  plugins: [devFlipResilience(), { name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline).replaceAll('%AGLIT_MARKETING_HEADLINE%', productIntro.marketingHeadline).replaceAll('%AGLIT_MARKETING_DESCRIPTION%', productIntro.marketingDescription) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,

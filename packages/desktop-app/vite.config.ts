@@ -11,6 +11,7 @@ import path from 'path';
 import { defineConfig, loadEnv, normalizePath } from 'vite';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
+import { devFlipResilience } from '../../scripts/dev/vite-dev-flip-resilience.cjs';
 import { operatorConfigurationRoots, readOperatorFile } from '../../scripts/deploy/pipeline-operator-config.cjs';
 
 const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
@@ -483,7 +484,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // Bundled DEV assets use the production JSX transform while the runtime
     // stays in development mode; JSX self metadata must not reference CJS exports.
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
-    plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
+    plugins: [devFlipResilience(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
       ...(obfuscate ? [firstPartyObfuscation(__dirname, [path.resolve(__dirname, 'src'), path.resolve(__dirname, '../runtime-ui/src')])] : []),
       ...(command === 'serve'
         ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT ? [] : [localSdkToolExecutionBridge()])]
