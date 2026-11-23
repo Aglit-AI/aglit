@@ -6,6 +6,7 @@ import { ManagementSettings } from '../../settings/ManagementSettings';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { DevSwarmReview } from './DevSwarmReview';
 import { ProjectCheckoutSync } from './ProjectCheckoutSync';
+import { ProjectWiki } from './ProjectWiki';
 import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { projectName } from './projectDirectory';
@@ -31,8 +32,12 @@ const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-l
 const projectViews = ['Review', 'Pipelines', 'Wiki'] as const;
 
 export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onClose }: Props) {
-  const [projectView, setProjectView] = useState<typeof projectViews[number]>(() =>
-    new URLSearchParams(window.location.search).get('view') === 'pipelines' ? 'Pipelines' : 'Review');
+  const [projectView, setProjectView] = useState<typeof projectViews[number]>(() => {
+    const view = new URLSearchParams(window.location.search).get('view');
+    if (view === 'pipelines') return 'Pipelines';
+    if (view === 'wiki') return 'Wiki';
+    return 'Review';
+  });
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
   const [view, setView] = useState<'changes' | 'projects' | 'new'>(path ? 'changes' : 'projects');
   const [previousView, setPreviousView] = useState<'changes' | 'projects'>(path ? 'changes' : 'projects');
@@ -82,7 +87,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {!employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
       {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to open its review, pipelines, or wiki.</p>}
       {employeeId && path && projectView === 'Pipelines' && <div className="py-4"><ManagementSettings view="pipelines" /></div>}
-      {employeeId && path && projectView === 'Wiki' && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Project wiki is coming soon.</p>}
+      {employeeId && path && projectView === 'Wiki' && <ProjectWiki key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
         </DialogTabs>
       </div>
       {projectPicker === 'select' && employeeId && <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}

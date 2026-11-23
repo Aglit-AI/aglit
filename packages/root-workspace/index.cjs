@@ -23,6 +23,7 @@ exports.ROOT_COMPLETION_PROOF_SKILL = skills.ROOT_COMPLETION_PROOF_SKILL;
 
 exports.ROOT_MUSIC_CREATION_SKILL = skills.ROOT_MUSIC_CREATION_SKILL;
 exports.ROOT_PRIVATE_SITES_SKILL = skills.ROOT_PRIVATE_SITES_SKILL;
+exports.ROOT_PROJECT_WIKI_SKILL = skills.ROOT_PROJECT_WIKI_SKILL;
 
 const codeManagedSkills = require('./code-managed-skills.cjs');
 exports.getCodeManagedRootSkills = codeManagedSkills.getCodeManagedRootSkills;

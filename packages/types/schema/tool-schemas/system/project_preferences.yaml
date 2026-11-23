@@ -4,11 +4,12 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
+      page: {type: string, minLength: 1, maxLength: 512, pattern: '^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,80}/)*[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.md$', description: 'Page path relative to .aglit/wiki. Omit to open index.md when that page exists.'}
       commit_sha: {type: string, pattern: '^(?:[a-f0-9]{40}|local)$', description: 'Optional end commit for the cumulative dev swarm review. Use local only to review the selected checkout’s working tree. Omit to review through the latest published commit.'}
       pull_request: {type: integer, minimum: 1, description: 'Number of the open rolling PR.'}
       base_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Pinned review base.'}
@@ -29,7 +30,7 @@ $defs:
           properties: {action: {const: rename_project}}
         then: {required: [path]}
       - if:
-          properties: {action: {enum: [review_dev_swarm, prepare_dev_swarm_feedback]}}
+          properties: {action: {enum: [review_dev_swarm, prepare_dev_swarm_feedback, read_project_wiki]}}
         then:
           oneOf:
             - required: [path]
@@ -60,7 +61,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}

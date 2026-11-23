@@ -19,6 +19,7 @@ export declare const ROOT_COMPLETION_PROOF_SKILL: RootSkill & { actions: NonNull
 
 export declare const ROOT_MUSIC_CREATION_SKILL: RootSkill;
 export declare const ROOT_PRIVATE_SITES_SKILL: RootSkill;
+export declare const ROOT_PROJECT_WIKI_SKILL: RootSkill;
 
 export interface CodeManagedRootSkill extends RootSkill {
   readOnly: true;

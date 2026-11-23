@@ -1,4 +1,5 @@
 import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
+import { isWikiPagePath, readProjectWiki } from './project-wiki';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
 import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, syncDevSwarmCheckout } from './dev-swarm-checkout';
 import {projectPreferencePrincipal} from './project-preference-resolution';
@@ -33,13 +34,14 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const publicationAction = action === 'record_dev_swarm_publication';
   const feedbackAction = action === 'prepare_dev_swarm_feedback';
   const reviewAction = action === 'review_dev_swarm';
+  const wikiAction = action === 'read_project_wiki';
   // Project page checkout actions: path-based, on this computer's checkout only.
   const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','rebuild_dev_runtime'].includes(action);
   const isReviewAction = reviewAction || publicationAction || feedbackAction || checkoutAction;
-  const byProjectId = (reviewAction || feedbackAction) && args.project_id !== undefined;
+  const byProjectId = (reviewAction || feedbackAction || wikiAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
-  if (!isReviewAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+  if (!isReviewAction && !wikiAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
+    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
     !isReviewAction && !['initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
@@ -51,7 +53,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       args.base_sha !== undefined || args.file_path !== undefined || args.head_line !== undefined) ||
     args.project_id !== undefined && !byProjectId && !['remove_project','rebind_project','get_team_projects'].includes(action) ||
     byProjectId && (args.path !== undefined || typeof args.project_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) ||
-    action === 'rename_project' && args.name === undefined) throw Error('Invalid project preference input');
+    action === 'rename_project' && args.name === undefined ||
+    args.page !== undefined && (!wikiAction || typeof args.page !== 'string' || !isWikiPagePath(args.page))) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
   const principal = projectPreferencePrincipal(owner,context);
   const assertOwner = async () => {const now = await currentModelOwner(storage); if (now.ownerId !== owner.ownerId || now.sessionId !== owner.sessionId) throw Error('Project account changed');};
@@ -204,6 +207,28 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
         project_id: folder.account_group_id, device_id: source.device_id, employee_id: source.employee_id,
       } };
     }
+  }
+  if (wikiAction) {
+    if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can read this project wiki.');
+    const matches = folders.filter(candidate => candidate.account_group_id && (byProjectId
+      ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
+      : candidate.local_path === args.path));
+    const folder = matches.find(candidate => candidate.team_id === (teamId || undefined)) ??
+      (teamId ? matches.find(candidate => !candidate.team_id) : undefined) ??
+      (teamId !== personalTeam ? matches.find(candidate => candidate.team_id === personalTeam) : undefined);
+    if (!folder?.account_group_id) throw Error('Choose a registered project in this team.');
+    await assertOwner();
+    if (byProjectId) {
+      const { registry, record } = await folderSync(storage).account.admission(folder.account_group_id);
+      const source = registry.groups.find(group => group.id === folder.account_group_id)?.source;
+      if (!source || source.device_id !== deviceId || source.folder_id !== folder.id || source.employee_id !== record.scope.employeeId) {
+        throw Error('The registered project source changed. Refresh the wiki.');
+      }
+      await assertOwner();
+    }
+    const project_wiki = await readProjectWiki(folder.local_path, typeof args.page === 'string' ? args.page : undefined);
+    await assertOwner();
+    return { action, success: true, projects: [], project_wiki };
   }
   if (action === 'get_team_projects') {
     await assertOwner();
