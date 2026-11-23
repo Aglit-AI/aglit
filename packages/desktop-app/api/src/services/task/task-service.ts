@@ -4113,9 +4113,15 @@ export class TaskService {
         incomplete.push(dependencyId);
         continue;
       }
+      // The task's own resolution is authoritative: a prerequisite closed as done without a
+      // succeeded run (completed by hand, or after a failed attempt) must not block forever.
+      // A cancelled prerequisite never delivered its work, so it still blocks.
+      if (dependencyTask.status === 'completed') {
+        if (dependencyTask.resolution === 'cancelled') incomplete.push(dependencyId);
+        continue;
+      }
       const runs = await this.listTaskRuns(dependencyTask.id);
-      const latestRun = runs[0];
-      if (latestRun?.status !== 'succeeded') {
+      if (runs[0]?.status !== 'succeeded') {
         incomplete.push(dependencyId);
       }
     }
