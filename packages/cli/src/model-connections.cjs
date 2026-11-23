@@ -18,6 +18,7 @@ async function chooseModelConnection(control, { provider, question, selectChoice
   const deferred = () => ({ view, connectionId: null, unavailable: true });
   if ((!localOnly || restrictToLocal) && view.selection.status === 'discovery-unavailable') return deferred();
   if (restrictToLocal) view = { ...view, connections: view.connections.filter(value => value.kind === 'local' &&
+    (value.source_connection_id ?? value.id) !== 'local:aglit-account-pool' &&
     !(value.source_connection_id ?? value.id).startsWith('local:team-pool:')) };
   if (selectChoice) {
     const getChoices = snapshot => {
