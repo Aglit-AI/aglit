@@ -34,6 +34,54 @@ function startupPlan(input){
  }
  return {name,label:'ai.aglit.computer-use'+(environment==='production'?'':'.'+environment),args:[startup.nodeExecutable,startup.launcher,'ui'],installed};
 }
+
+function verifiedHistoricalMacStartup(input,old,file){
+ // This only recognizes an existing legacy registration for replacement with
+ // the current CLI launcher. It never authorizes launching an old runtime.
+ if(input.environment!=='production'||old.Label!=='ai.aglit.computer-use'||
+    Object.keys(old).sort().join(',')!=='Label,ProgramArguments,RunAtLoad'||
+    old.RunAtLoad!==true||!Array.isArray(old.ProgramArguments)||
+    old.ProgramArguments.length!==2||old.ProgramArguments[1]!=='--computer-use')return false;
+ const executable=old.ProgramArguments[0];
+ if(typeof executable!=='string')return false;
+ const runtimes=path.join(input.root,'runtimes'),relative=path.relative(runtimes,executable);
+ const parts=relative.split(path.sep),match=/^(\d+\.\d+\.\d+)-[A-Za-z0-9]{6}$/.exec(parts[0]||'');
+ if(!match||parts.length!==6||parts.slice(1).join('/')!=='runtime/Aglit AI.app/Contents/MacOS/Aglit AI')return false;
+ for(const directory of [runtimes,path.join(runtimes,parts[0]),path.join(runtimes,parts[0],'runtime')]){
+  const s=fs.lstatSync(directory);
+  need(s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&!(s.mode&0o077)&&
+   fs.realpathSync(directory)===directory,'Private historical startup custody required');
+ }
+ const entry=fs.lstatSync(file),binary=fs.lstatSync(executable);
+ need(!(entry.mode&0o077)&&binary.isFile()&&!binary.isSymbolicLink()&&binary.nlink===1&&
+  binary.uid===process.getuid()&&!(binary.mode&0o022)&&fs.realpathSync(executable)===executable,
+  'Original historical startup executable required');
+ const bundle=path.resolve(executable,'../../..');
+ execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement',
+  '=anchor apple generic and identifier "ai.aglit.desktop" and (certificate leaf[subject.OU] = "JXF6MR68Q8" or certificate leaf[subject.OU] = "8DVJD3J343")',bundle],
+  {timeout:120000,stdio:'pipe'});
+ const resources=path.join(bundle,'Contents/Resources');
+ const packaged=require('./environment.cjs').packageMetadata(resources);
+ need(packaged.aglitDesktopEnvironment===undefined&&packaged.version===match[1],
+  'Historical Production startup identity differs');
+ const metadata=path.join(resources,'app.asar.unpacked/dist-electron/desktop-app/build-info.json');
+ const stat=fs.lstatSync(metadata);
+ need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stat.uid===process.getuid()&&
+  !(stat.mode&0o022)&&stat.size<=16*1024*1024&&fs.realpathSync(metadata)===metadata,
+  'Published historical startup metadata required');
+ const info=JSON.parse(fs.readFileSync(metadata,'utf8'));
+ need(info.version===match[1]&&/^[a-f0-9]{40}$/.test(info.gitCommit)&&info.dirty===false&&
+  info.runtimeMinified===true&&info.computerUseControlVersion===1,
+  'Published historical startup build differs');
+ const current=privateJson(path.join(input.root,'installation.json'));
+ const version=value=>/^\d+\.\d+\.\d+$/.test(value||'')?value.split('.').map(Number):null;
+ const before=version(info.version),after=version(current.version);
+ need(before&&after&&before.every(Number.isSafeInteger)&&after.every(Number.isSafeInteger)&&
+  before.some((value,index)=>value<after[index]&&before.slice(0,index).every((n,i)=>n===after[i])),
+  'Only an older retained startup registration may migrate');
+ return true;
+}
+
 function setStartup(input,enabled,{refreshOnly=false}={}){
  need(typeof refreshOnly==='boolean','Explicit startup refresh policy required');
  need(typeof enabled==='boolean','Explicit startup setting required');
@@ -57,7 +105,8 @@ function setStartup(input,enabled,{refreshOnly=false}={}){
  if(fs.existsSync(file)){
   const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.uid===process.getuid()&&s.size<=65536,'Original startup entry required');
   const old=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',file],{encoding:'utf8',timeout:10000,maxBuffer:65536}));
-  need(old.Label===plan.label&&[plan.args,...priorExecutables.map(p=>[p,'--computer-use'])].some(args=>JSON.stringify(old.ProgramArguments)===JSON.stringify(args)),'Unrelated startup entry preserved');
+  need(old.Label===plan.label&&([plan.args,...priorExecutables.map(p=>[p,'--computer-use'])].some(args=>JSON.stringify(old.ProgramArguments)===JSON.stringify(args))||
+   verifiedHistoricalMacStartup(input,old,file)),'Unrelated startup entry preserved');
  }else if(!enabled||refreshOnly)return {enabled:false,label:plan.label};
  const target='gui/'+process.getuid()+'/'+plan.label;
  if(!enabled){execFileSync('/bin/launchctl',['disable',target],{timeout:10000,stdio:'pipe'});fs.unlinkSync(file);return {enabled:false,label:plan.label};}
