@@ -1,4 +1,5 @@
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
+import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
 
 export const taskKeys = {
   all: ['tasks'] as const,
@@ -26,16 +27,38 @@ export const isTransientTaskLoadError = (error: unknown): boolean => {
 };
 
 export const taskLoadError = (
-  result: { error?: string; httpStatus?: number },
+  result: { error?: string; httpStatus?: number; code?: string },
   fallback: string
-): Error => Object.assign(new Error(result.error || fallback), { httpStatus: result.httpStatus });
+): Error => Object.assign(new Error(result.error || fallback), {
+  httpStatus: result.httpStatus,
+  ...(result.code ? { code: result.code } : {}),
+});
 
 export const shouldRetryTaskList = (failureCount: number, error: unknown): boolean =>
   failureCount < 2 && isTransientTaskLoadError(error);
 
+// Quick retries cover a blip. A computer that is restarting for an update, or briefly
+// off the relay, takes longer: keep rechecking that scope instead of leaving it failed
+// until someone presses Retry. A computer that wants pairing is rechecked slowly; the
+// request still goes through normal device authentication and grants nothing.
+const TASK_LOAD_RECHECK_MS = 15_000;
+const TASK_LOAD_PAIRING_RECHECK_MS = 60_000;
+export const taskLoadRecheckInterval = (
+  query: { state: { status: string; error: unknown } }
+): number | false => {
+  const { status, error } = query.state;
+  if (status !== 'error') return false;
+  if (isTransientTaskLoadError(error)) return TASK_LOAD_RECHECK_MS;
+  if (!isEmployeeConnectionError(error)) return false;
+  const { httpStatus, status: transportStatus } = (error ?? {}) as { httpStatus?: number; status?: number };
+  const authStatus = transportStatus ?? httpStatus;
+  return authStatus === 401 || authStatus === 403 ? TASK_LOAD_PAIRING_RECHECK_MS : TASK_LOAD_RECHECK_MS;
+};
+
 export const taskLoadRecovery = {
   retry: shouldRetryTaskList,
   retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 4000),
+  refetchInterval: taskLoadRecheckInterval,
 };
 
 export const toTimestamp = (value: unknown): number => {
