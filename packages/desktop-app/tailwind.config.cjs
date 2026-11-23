@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  presets: [require('../shared-ui/src/styles/tailwind-preset.cjs')],
   content: {
     relative: true,
     files: [

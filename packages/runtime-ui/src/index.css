@@ -333,12 +333,13 @@ body,
 }
 
 .settings-section-shell {
-  color: #111827;
+  color: var(--aglit-color-text);
+  color-scheme: inherit;
 }
 
 .settings-section-shell [class*='bg-slate-950'],
 .settings-section-shell [class*='bg-slate-900'] {
-  background-color: #ffffff !important;
+  background-color: var(--aglit-color-surface) !important;
 }
 
 .settings-section-shell [class*='bg-slate-800'],
@@ -350,29 +351,30 @@ body,
 .settings-section-shell [class*='border-slate-700'],
 .settings-section-shell [class*='border-slate-600'],
 .settings-section-shell [class*='border-slate-500'] {
-  border-color: #d4d4d4 !important;
+  border-color: var(--aglit-line-soft) !important;
 }
 
 .settings-section-shell [class*='text-slate-50'],
 .settings-section-shell [class*='text-slate-100'],
 .settings-section-shell [class*='text-slate-200'] {
-  color: #111827 !important;
+  color: var(--aglit-color-text) !important;
 }
 
 .settings-section-shell [class*='text-slate-300'] {
-  color: #374151 !important;
+  color: var(--aglit-color-secondary) !important;
 }
 
 .settings-section-shell [class*='text-slate-400'],
 .settings-section-shell [class*='text-slate-500'] {
-  color: #6b7280 !important;
+  color: var(--aglit-color-secondary) !important;
 }
 
 .settings-section-shell input,
 .settings-section-shell select,
 .settings-section-shell textarea {
-  background-color: #ffffff;
-  color: #111827;
+  background-color: var(--aglit-color-surface);
+  color: var(--aglit-color-text);
+  color-scheme: inherit;
 }
 
 .aglit-accent-icon-button {
@@ -615,19 +617,19 @@ body,
 }
 
 .chat-input-textarea-theme {
-  background: #334155;
-  border-color: rgb(100 116 139 / 0.5);
-  color: rgb(248 250 252 / 0.98);
+  background: var(--aglit-composer-fill);
+  border-color: var(--aglit-line-soft);
+  color: var(--aglit-color-text);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
 }
 
 .chat-input-textarea-theme::placeholder {
-  color: rgb(226 232 240 / 0.8);
+  color: var(--aglit-color-secondary);
 }
 
 .chat-input-textarea-theme:focus {
-  border-color: rgb(56 189 248 / 0.7);
-  box-shadow: 0 0 0 2px rgb(14 165 233 / 0.3);
+  border-color: var(--aglit-color-focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--aglit-color-focus) 20%, transparent);
 }
 
 .chat-message-agent-bubble {
@@ -759,26 +761,19 @@ body,
 }
 
 .workspace-chat-theme-active .chat-input-textarea-theme {
-  background:
-    linear-gradient(
-      145deg,
-      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08),
-      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.04)
-    ),
-    #0f172a;
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.04),
-    0 0 0 1px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.06);
+  background: var(--aglit-composer-fill);
+  border-color: var(--aglit-line-soft);
+  color: var(--aglit-color-text);
+  box-shadow: none;
 }
 
 .workspace-chat-theme-active .chat-input-textarea-theme::placeholder {
-  color: rgb(var(--aglit-theme-primary-rgb, 224 242 254) / 0.58);
+  color: var(--aglit-color-secondary);
 }
 
 .workspace-chat-theme-active .chat-input-textarea-theme:focus {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.54);
-  box-shadow: 0 0 0 2px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.18);
+  border-color: var(--aglit-color-focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--aglit-color-focus) 20%, transparent);
 }
 
 .workspace-chat-theme-active .chat-message-agent-bubble {
@@ -2745,7 +2740,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-f
   isolation: isolate;
   /* Keep the stream-facing edge square so the split panes join cleanly. */
   border-radius: 0 12px 12px 0 !important;
-  background: #fff !important;
+  background: var(--aglit-color-surface) !important;
 }
 
 .aglit-new-chat-composer-dock {
@@ -2824,7 +2819,7 @@ html[data-aglit-mobile-layout='true'] [data-testid='chat-context-controls'] butt
 
 
 .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
-  background: #ffffff;
+  background: var(--aglit-color-canvas);
 }
 
 .aglit-remote-chat-layout .aglit-public-stream-pane {
@@ -2839,7 +2834,7 @@ html[data-aglit-mobile-layout='true'] [data-testid='chat-context-controls'] butt
 
 .aglit-remote-chat-layout .chat-dialog-footer-theme,
 .aglit-remote-chat-layout footer {
-  background: #ffffff !important;
+  background: var(--aglit-color-surface) !important;
 }
 
 html[data-aglit-mobile-layout='false'] .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
@@ -2891,8 +2886,8 @@ html[data-aglit-mobile-layout='false'] .aglit-remote-chat-layout .aglit-public-c
 
   .aglit-remote-chat-layout .chat-dialog-footer-theme,
   .aglit-remote-chat-layout footer {
-    border-top-color: rgb(229 229 229 / 0.9) !important;
-    background: #ffffff !important;
+    border-top-color: var(--aglit-line-soft) !important;
+    background: var(--aglit-color-surface) !important;
     padding: 0.625rem max(0.75rem, env(safe-area-inset-right))
       max(0.625rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left)) !important;
   }
@@ -3112,7 +3107,7 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
   }
 
 html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
-    background: #ffffff;
+    background: var(--aglit-color-surface);
   }
 
 html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .aglit-public-stream-chat-layout-stacked .aglit-public-stream-pane {
@@ -3123,8 +3118,8 @@ html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .aglit-public-st
 
 html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .chat-dialog-footer-theme,
   html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout footer {
-    border-top-color: rgb(229 229 229 / 0.9) !important;
-    background: #ffffff !important;
+    border-top-color: var(--aglit-line-soft) !important;
+    background: var(--aglit-color-surface) !important;
     padding: 0.5rem max(0.5rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom))
       max(0.5rem, env(safe-area-inset-left)) !important;
   }
@@ -3135,7 +3130,7 @@ html[data-aglit-mobile-layout='true'][data-aglit-native-platform='android'] .agl
 
 html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .aglit-public-chat-pane-stacked {
     min-height: 0;
-    background: #ffffff;
+    background: var(--aglit-color-surface);
   }
 
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-remote-workspace-brand,
@@ -3792,13 +3787,13 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 /* Frost only the shared outer surface so text and previews stay sharp. */
 .aglit-web-mini-chat.aglit-remote-chat-light-theme,
 .aglit-new-chat-composer-surface {
-  border-color: rgb(255 255 255 / 0.72);
+  border-color: var(--aglit-line-soft);
   background: linear-gradient(145deg,
     rgb(var(--aglit-glass-start) / var(--aglit-chat-glass-opacity)),
     rgb(var(--aglit-glass-end) / calc(var(--aglit-chat-glass-opacity) - 0.04)));
   -webkit-backdrop-filter: blur(28px) saturate(140%);
   backdrop-filter: blur(28px) saturate(140%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 -1px 0 rgb(255 255 255 / 0.32),
+  box-shadow: inset 0 1px 0 rgb(var(--aglit-color-surface-gradient-start-rgb) / 0.95), inset 0 -1px 0 rgb(var(--aglit-color-surface-gradient-end-rgb) / 0.32),
     0 12px 36px rgb(15 23 42 / 0.16);
 }
 
@@ -3860,7 +3855,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 
 .aglit-new-chat-composer-surface {
   padding: 0;
-  border: 1px solid rgb(255 255 255 / 0.72);
+  border: 1px solid var(--aglit-line-soft);
   border-radius: 32px;
 }
 
@@ -3961,9 +3956,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface [data-testid='c
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface .aglit-new-chat-composer,
 html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface .aglit-new-chat-composer {
-  background: linear-gradient(145deg,
-    var(--aglit-color-surface-gradient-start),
-    var(--aglit-color-surface-gradient-end));
+  background: var(--aglit-composer-fill);
   border-radius: 20px;
 }
 
@@ -3983,9 +3976,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
   }
 
   .aglit-new-chat-composer-surface .aglit-new-chat-composer {
-    background: linear-gradient(145deg,
-      var(--aglit-color-surface-gradient-start),
-      var(--aglit-color-surface-gradient-end));
+    background: var(--aglit-composer-fill);
     border-radius: 20px;
   }
 
@@ -4021,7 +4012,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-remote-chat-light-theme footer,
 .aglit-new-chat-embedded-panel footer {
   background: var(--aglit-surface) !important;
-  border-top: 1px solid var(--aglit-divider) !important;
+  border-top: 1px solid var(--aglit-line-soft) !important;
 }
 
 .aglit-new-chat-embedded-panel .aglit-accent-icon,
@@ -4060,8 +4051,8 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 
 .aglit-new-chat-embedded-panel .chat-input-textarea-theme,
 .aglit-remote-chat-light-theme .chat-input-textarea-theme {
-  background: var(--aglit-surface) !important;
-  border-color: var(--aglit-divider) !important;
+  background: var(--aglit-composer-fill) !important;
+  border-color: var(--aglit-line-soft) !important;
   color: var(--aglit-ink) !important;
   box-shadow: none !important;
 }
@@ -4073,7 +4064,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 
 .aglit-new-chat-embedded-panel .chat-input-textarea-theme:focus,
 .aglit-remote-chat-light-theme .chat-input-textarea-theme:focus {
-  border-color: rgb(115 115 115 / 0.95) !important;
+  border-color: var(--aglit-color-focus) !important;
   box-shadow: none !important;
 }
 
@@ -4822,7 +4813,7 @@ html.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame:not(.has-stream-su
 html.aglit-mobile-webview-embed
   .aglit-new-chat-desktop-frame:not(.has-stream-surface)
   .aglit-new-chat-stream-stage {
-  background: #f3f4f7 !important;
+  background: var(--aglit-color-canvas) !important;
 }
 
 /* Keep spare preview space above the bottom-docked mobile composer. */
@@ -4900,12 +4891,12 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     border-radius: inherit !important;
   }
 /* The stream stays mounted but hidden behind the mobile conversation.
-     Match the drawer backing so its rounded white corners cannot expose black. */
+     Match the drawer backing so its rounded corners retain the same themed backing. */
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
     .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
       .is-stream-fullscreen
     ) {
-    background: #fff !important;
+    background: var(--aglit-color-surface) !important;
   }
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
     .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
@@ -4923,8 +4914,8 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit
   }
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer {
     border-radius: 14px !important;
-    border-color: rgba(255, 255, 255, 0.72) !important;
-    background: #fff !important;
+    border-color: var(--aglit-line-soft);
+    background: var(--aglit-composer-fill);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -5007,7 +4998,7 @@ html.aglit-mobile-webview-embed [data-employee-selector-dialog='true'] {
   padding: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
-  background: white !important;
+  background: var(--aglit-color-surface) !important;
 }
 
 html.aglit-mobile-webview-embed [data-employee-selector-mobile-header='true'] {
@@ -5021,7 +5012,7 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
     .is-mobile-stream-expanded
   ):not(.is-stream-fullscreen) {
   gap: 0 !important;
-  background: #f3f4f7 !important;
+  background: var(--aglit-color-canvas) !important;
 }
 
 html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
@@ -5041,7 +5032,7 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
     [data-testid='webrtc-live-stream-video'],
     [data-testid='webrtc-live-stream-video-mobile']
   ) {
-  background: #f3f4f7 !important;
+  background: var(--aglit-color-canvas) !important;
 }
 
 /* Compact artifacts share one density, regardless of a renderer's detail-view defaults. */
