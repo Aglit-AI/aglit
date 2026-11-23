@@ -18,6 +18,7 @@ import { currentModelOwner } from '../provider/user-model-connections';
 import { prepareNativeSessionHistory } from '../provider/codex-session-history';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
+import type { CallToolResult } from '@aglit-ai/types';
 import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment } from './task-reassignment-state';
@@ -304,6 +305,8 @@ const destinationEmployee = (value: TaskReassignment): PrivateEmployee => ({
   fingerprint: value.fingerprint, name: value.destinationName ?? 'Receiving employee', local: false,
 });
 const destinationLabel = (value: TaskReassignment) => value.destinationName ?? 'the receiving employee';
+const resultError = (result: CallToolResult) => typeof result._meta?.error === 'string' ? result._meta.error
+  : result.content?.[0]?.type === 'text' ? result.content[0].text : '';
 
 /** Close the fenced source record. It never runs again; the receiver owns its outcome. */
 async function resolveSourceRecord(storage: FileStorageManager, value: TaskReassignment,
@@ -336,4 +339,36 @@ export async function settleReassignedSourceTask(storage: FileStorageManager, va
   await resolveSourceRecord(storage, value, task.resolution, typeof task.resolutionNote === 'string' &&
     task.resolutionNote.trim() ? task.resolutionNote : 'Resolved by ' + destinationLabel(value) + ' after reassignment.');
   return true;
+}
+
+/** Task operations on a moved task go to the receiving employee named by the
+ * transfer journal. SDK and CLI callers need no chat session for this. */
+export async function forwardReassignedTaskOperation(storage: FileStorageManager, taskId: string,
+  args: Record<string, unknown>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  const value = readTaskReassignment(storage.userDataPath, taskId);
+  if (!value || (value.status !== 'committed' && value.status !== 'completed'))
+    throw Error('Task reassignment changed; retry this operation');
+  const resolves = args.action === 'update' && (args.status === 'completed' ||
+    (args.resolution !== undefined && args.resolution !== null));
+  const forwarded = Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'employee_id'));
+  const result = await executePrivateEmployeeTool(storage, destinationEmployee(value), 'p1_task', forwarded, context ?? { id: randomUUID() });
+  const meta = { remoteEmployeeId: value.destination.employeeId, remoteDeviceId: value.destination.deviceId };
+  if (!result.isError) {
+    await settleReassignedSourceTask(storage, value).catch(error =>
+      console.warn('[TaskReassignment] Original record not yet settled:', error instanceof Error ? error.message : 'unknown'));
+    return { ...result, _meta: { ...result._meta, ...meta } } as CallToolResult;
+  }
+  if (!/^Task not found\b/.test(resultError(result))) return { ...result, _meta: { ...result._meta, ...meta } } as CallToolResult;
+  // The receiving task was deleted. Only an explicit resolution closes this record.
+  if (!resolves) return { ...result, isError: true, content: [{ type: 'text', text:
+    'The reassigned task no longer exists on ' + destinationLabel(value) +
+    '. Resolve this original record with update status "completed" and a resolution.' }],
+    _meta: { ...result._meta, ...meta } } as CallToolResult;
+  const note = typeof args.resolutionNote === 'string' && args.resolutionNote.trim() ? args.resolutionNote
+    : 'The reassigned task no longer exists on ' + destinationLabel(value) + '.';
+  await resolveSourceRecord(storage, value, args.resolution ?? 'other', note);
+  const outcome = { success: true, action: 'update', taskId, resolvedOriginalRecord: true,
+    advisory: 'The reassigned task no longer exists on ' + destinationLabel(value) + '; this original record is now resolved.' };
+  return { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }], isError: false,
+    _meta: { toolName: 'p1_task', result: outcome, ...meta } } as CallToolResult;
 }
