@@ -1616,9 +1616,10 @@ export class TaskService {
 
     const normalizedTicketId = normalizedTaskId.toUpperCase();
     let previousTicketTaskId: string | null = null;
-    const taskKeys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
-    for (const key of taskKeys) {
-      const localTask = await this.storageManager.get<Task>(TASK_DATABASE, key);
+    // Agents often pass a ticket (EFTO-123) or chat id. Read every task record in one
+    // query: a get per key (588 on Agle) took 5-30 s per p1_task get under load.
+    const taskEntries = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
+    for (const [, localTask] of taskEntries) {
       const localRecord = asRecord(localTask);
       if (!localTask || !localRecord) {
         continue;
