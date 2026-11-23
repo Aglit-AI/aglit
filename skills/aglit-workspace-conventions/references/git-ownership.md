@@ -29,7 +29,7 @@ Allen's November 6, 2026 [Agentic Dev Swarm setup](../../agentic-dev-swarm/SKILL
 ## Delivery
 
 - Summarize repository changes before committing.
-- Commit feature and fix work with Conventional Commits.
+- Commit feature and fix work with Conventional Commits, and give every commit a review guide in its body (`Guide: stable-key | Title`, an overview, `* path` summaries). The project Review tab builds its chapters from it; `node scripts/dev/commit-guide.cjs --template -- <paths>` prints a template, and `commit-owned-paths.cjs` and the `commit-msg` guard refuse a commit without one.
 - Split unrelated work into multiple focused commits.
 - Push completed commits to the active branch after validation unless the user explicitly asks not to.
 

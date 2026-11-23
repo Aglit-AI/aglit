@@ -1,0 +1,20 @@
+#!/bin/sh
+# Refuse a commit whose message has no review guide (see
+# scripts/dev/commit-guide.cjs). The project Review tab builds its feature
+# chapters from it. Merges, reverts, fixup/squash commits are exempt.
+# Install: scripts/dev/install-git-guards.sh   Override: AGLIT_ALLOW_NO_GUIDE=1
+[ "${AGLIT_ALLOW_NO_GUIDE:-}" = 1 ] && exit 0
+MSG_FILE=$1
+git_dir=$(git rev-parse --git-dir 2>/dev/null) || exit 0
+[ -f "$git_dir/MERGE_HEAD" ] && exit 0
+subject=$(sed -n '/^[^#]/{p;q;}' "$1")
+case "$subject" in Merge\ *|Revert\ *|revert:*|revert\(*|fixup!*|squash!*|amend!*) exit 0 ;; esac
+command -v node >/dev/null 2>&1 || exit 0
+root=$(git rev-parse --show-toplevel) || exit 0
+[ -f "$root/scripts/dev/commit-guide.cjs" ] || exit 0
+# Staged paths, NUL-safe enough for repository paths (no newlines in names).
+git diff --cached --name-only --no-renames | {
+  set --
+  while IFS= read -r file; do set -- "$@" "$file"; done
+  exec node "$root/scripts/dev/commit-guide.cjs" --check "$MSG_FILE" -- "$@"
+}

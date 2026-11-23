@@ -5,6 +5,10 @@
 //
 //   node scripts/dev/commit-owned-paths.cjs --branch dev-swarm -F message.txt -- path/a.ts path/b.ts
 //   options: --remote origin  --base <commit> (default HEAD)  -m <message>  --dry-run
+//            --no-guide (merges/reconciliation only; see commit-guide.cjs)
+//
+// The message must carry a review guide (`Guide: key | Title`, overview,
+// `* path` summaries) for the project Review tab; scripts/dev/commit-guide.cjs.
 //
 // For each path, `base` is what your edit started from (the checkout's HEAD by
 // default), `mine` is the file on disk (absent = deletion) and `tip` is the
@@ -19,9 +23,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ZERO, createGit, repoRoot, diskState, mergeBlobs, writeIndexInfo } = require('./git-shared-checkout.cjs');
+const { checkGuide, template } = require('./commit-guide.cjs');
 
 function parseArgs(argv) {
-  const opts = { remote: 'origin', branch: null, base: 'HEAD', message: null, dryRun: false, paths: [] };
+  const opts = { remote: 'origin', branch: null, base: 'HEAD', message: null, dryRun: false, guide: true, paths: [] };
   let i = 0;
   for (; i < argv.length; i++) {
     const arg = argv[i];
@@ -32,12 +37,18 @@ function parseArgs(argv) {
     else if (arg === '-m') opts.message = argv[++i];
     else if (arg === '-F') opts.message = fs.readFileSync(argv[++i], 'utf8');
     else if (arg === '--dry-run') opts.dryRun = true;
+    else if (arg === '--no-guide') opts.guide = false;
     else throw Error(`Unknown argument: ${arg}`);
   }
   opts.paths = argv.slice(i);
   if (!opts.branch || !/^[A-Za-z0-9._/-]+$/.test(opts.branch)) throw Error('--branch <name> is required');
   if (!opts.message?.trim()) throw Error('A commit message (-m or -F) is required');
   if (!opts.paths.length) throw Error('List the owned paths after --');
+  if (opts.guide) {
+    const { problems, warnings } = checkGuide(opts.message, opts.paths);
+    for (const warning of warnings) console.log(`  guide: ${warning}`);
+    if (problems.length) throw Error(`The message needs a review guide for the project Review tab:\n  ${problems.join('\n  ')}\n\nAdd this after the subject's blank line and fill it in:\n\n${template(opts.paths)}\n`);
+  }
   return opts;
 }
 

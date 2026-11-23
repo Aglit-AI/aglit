@@ -36,7 +36,8 @@ was deleted; the branch and the files simply disagreed.
 
 | Task | Command |
 | --- | --- |
-| Install the guard (once per clone) | `sh scripts/dev/install-git-guards.sh` |
+| Install the guards (once per clone) | `sh scripts/dev/install-git-guards.sh` |
+| Write the review guide for a commit | `node scripts/dev/commit-guide.cjs --template -- <paths>` |
 | Publish your owned paths | `node scripts/dev/commit-owned-paths.cjs --branch dev-swarm -F msg.txt -- <paths>` |
 | Bring the checkout up to a newer commit | `node scripts/dev/advance-shared-checkout.cjs <commit>` |
 | Merge another branch into the checked-out one | `node scripts/dev/advance-shared-checkout.cjs --merge origin/master` |
@@ -53,6 +54,22 @@ three-way merge), writes nothing if any path conflicts, re-checks each file just
 before writing, updates the index, and moves the branch last with a
 compare-and-swap on its old value. `--merge` builds the merge commit with
 `git merge-tree` first and refuses on conflicts.
+
+## The review guide
+
+Every commit message carries a guide after the subject's blank line:
+`Guide: stable-key | Feature or fix`, an overview, and `* path` lines with
+indented summaries (more chapters start with `## key | Title`). The project
+Review tab builds its feature chapters from these blocks without running a
+model; a commit without one lands under "Files without a guide". Reuse the key
+and title on follow-up commits for the same feature. `commit-owned-paths.cjs`
+and the `commit-msg` guard refuse a commit without a guide and print a filled-in
+template; merges and reverts are exempt, and `--no-guide` /
+`AGLIT_ALLOW_NO_GUIDE=1` exist for reconciliation commits.
+
+Published commits are never reworded or squashed to add a missing guide: that
+rewrites history other agents build on. Fix the guide on the next commit for the
+feature instead.
 
 ## The guard
 
