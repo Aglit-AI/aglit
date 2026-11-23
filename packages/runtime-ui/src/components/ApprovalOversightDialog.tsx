@@ -43,9 +43,9 @@ export interface ApprovalOversightDialogProps {
   onTodoChatChanged?: () => void;
 }
 
-const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+const button = 'min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 const queueAction = `${secondaryApprovalActionClass} min-w-0 flex-1 basis-0`;
-const pagerButton = 'inline-flex size-9 items-center justify-center rounded-full border border-neutral-300 text-neutral-700 hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+const pagerButton = 'inline-flex size-9 items-center justify-center rounded-full border border-[var(--aglit-color-border)] text-[var(--aglit-color-text)] hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
 /** One card at a time: previous, position and next. */
 function NotificationPager({ index, total, disabled, onNavigate }: {
@@ -56,7 +56,7 @@ function NotificationPager({ index, total, disabled, onNavigate }: {
       disabled={disabled} onClick={() => onNavigate(-1)}>
       <ChevronLeft size={16} aria-hidden="true" />
     </button>}
-    <span aria-live="polite" className="whitespace-nowrap text-xs tabular-nums text-neutral-600">{index + 1} / {total}</span>
+    <span aria-live="polite" className="whitespace-nowrap text-xs tabular-nums text-[var(--aglit-color-secondary)]">{index + 1} / {total}</span>
     {total > 1 && <button type="button" className={pagerButton} aria-label="Next"
       disabled={disabled} onClick={() => onNavigate(1)}>
       <ChevronRight size={16} aria-hidden="true" />
@@ -134,7 +134,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
   );
   if (error) return (
     <div className="space-y-2">
-      <p role="alert" className="text-sm text-red-700">{error}</p>
+      <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>
       <div className="flex items-center gap-2">
         <button type="button" className={queueAction} onClick={() => setRetry(count => count + 1)}>Retry request</button>
       </div>
@@ -142,7 +142,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
   );
   if (!pending) return (
     <div className="space-y-2">
-      <p role="status" className="text-sm text-neutral-600">Loading request…</p>
+      <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading request…</p>
     </div>
   );
 
@@ -155,7 +155,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 
   return (
     <>
-      {!row.canApprove && row.denialReason && <p className="text-sm text-neutral-600">{row.denialReason}</p>}
+      {!row.canApprove && row.denialReason && <p className="text-sm text-[var(--aglit-color-secondary)]">{row.denialReason}</p>}
       <ToolDetailDialog
         inlineApproval
         execution={buildExecutionFromPendingApprovalModel(pending)}
@@ -227,10 +227,17 @@ export function ApprovalOversightDialog({
     onResolved(row);
   };
 
-  const [completedReviews, setCompletedReviews] = useState<Set<string>>(() => new Set());
-  const reviews = reviewChats.filter(row => !completedReviews.has(reviewKey(row)))
+  const [hiddenReviews, setHiddenReviews] = useState<Set<string>>(() => new Set());
+  const reviews = reviewChats.filter(row => !hiddenReviews.has(reviewKey(row)))
     .map(row => ({ key: reviewKey(row), row }));
   const review = usePagedSelection(reviews);
+  useEffect(() => {
+    const present = new Set(reviewChats.map(reviewKey));
+    setHiddenReviews(previous => {
+      const next = new Set([...previous].filter(key => present.has(key)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [reviewChats]);
 
   const decide = async (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => {
     if (inFlight.current || oversightKey(row) !== currentKey || !row.canApprove) return;
@@ -281,31 +288,36 @@ export function ApprovalOversightDialog({
             <NotificationPager index={review.index} total={reviews.length} disabled={false}
               onNavigate={offset => review.select(review.adjacent(offset)?.key)} />
           </div>
-          <OversightReviewChat key={review.currentKey} row={review.selected.row} onCompleted={() => {
+          <OversightReviewChat key={review.currentKey} row={review.selected.row} onUnavailable={() => {
+            const unavailable = review.selected;
+            if (!unavailable) return;
+            review.select(review.adjacent(1)?.key);
+            setHiddenReviews(previous => new Set(previous).add(unavailable.key));
+          }} onCompleted={() => {
             const completed = review.selected;
             if (!completed) return;
             review.select(review.adjacent(1)?.key);
-            setCompletedReviews(previous => new Set(previous).add(completed.key));
+            setHiddenReviews(previous => new Set(previous).add(completed.key));
             onTodoChatChanged?.();
           }} />
         </>}
         {notice && <p role="status">{notice}</p>}
-        {!notice && !reviews.length && <p className="text-sm text-neutral-600">No tasks are ready for review.</p>}
+        {!notice && !reviews.length && <p className="text-sm text-[var(--aglit-color-secondary)]">No tasks are ready for review.</p>}
       </div>}
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}
       </div>
       <div hidden={tab !== 'attention'} className="space-y-3">
-        {invitations.map(invitation => <section key={invitation.teamId} className="space-y-3 rounded-xl border border-neutral-200 p-4">
+        {invitations.map(invitation => <section key={invitation.teamId} className="space-y-3 rounded-xl border border-[var(--aglit-color-border)] p-4">
           <h3 className="text-sm font-semibold">Invitation to {invitation.teamName}</h3>
-          <p className="text-sm text-neutral-600">{invitation.managerName} invited you to join this team.</p>
+          <p className="text-sm text-[var(--aglit-color-secondary)]">{invitation.managerName} invited you to join this team.</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>Accept invitation</button>
             <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
           </div>
-          {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-neutral-500">Saving decision…</p>}
+          {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
         </section>)}
-        {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-red-700">{invitationError || teamInvitations?.error}</p>}
+        {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>}
         {selected ? (
           <>
             <div className="flex items-start justify-between gap-3">
@@ -317,12 +329,12 @@ export function ApprovalOversightDialog({
             {selected.kind === 'request' ? <>
               <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
                 onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)} />
-              {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+              {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
             </> : <OversightStuckEmployee key={currentKey}
               row={selected.row} onResolved={() => onTodoChatChanged?.()} />}
           </>
-        ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">No requests to show.</p>}
-        {notice && <p role="status" className="text-xs text-neutral-500">{notice}</p>}
+        ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">No requests to show.</p>}
+        {notice && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
       </div>
       </DialogTabs>
     </Dialog>

@@ -214,6 +214,7 @@ import {
 import { useChatSessionEventCache } from './useChatSessionEventCache';
 import { useChatTitleRename } from './useChatTitleRename';
 import { TaskReviewCompletion } from '../../tasks/TaskReviewCompletion';
+import { hasReviewableTodos } from '../../tasks/taskStatus';
 import { useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
@@ -7298,7 +7299,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
-        {!nativeHistoryReadOnly && linkedTaskId && persistedTaskMetadata?.status === 'ready_for_review' && (
+        {!nativeHistoryReadOnly && linkedTaskId && persistedTaskMetadata?.status === 'ready_for_review' && hasReviewableTodos(queuedMessages) && (
           <TaskReviewCompletion className="mb-2" taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
             onCompleted={() => void refreshReviewStatus()} onError={showError} />
         )}
