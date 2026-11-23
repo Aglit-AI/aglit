@@ -1880,7 +1880,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           reason: readTrimmedString(payload?.reason),
           authenticated: payload?.authenticated === true,
         });
-      } else if (
+      }
+      // A stale native-session retry can still precede public account restoration.
+      // Confirm the account once before treating its bare 401 as a device denial.
+      if (
         !ok &&
         status === 401 &&
         effectiveDeviceId &&
