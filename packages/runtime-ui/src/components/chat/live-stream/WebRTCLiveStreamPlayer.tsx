@@ -166,17 +166,17 @@ const renderCursorOverlayGlyph = (cursorOverlay: LocalCursorOverlayState): React
   if (shape === 'text') {
     return (
       <span className="absolute -left-[3px] -top-2 h-6 w-2">
-        <span className="absolute left-[3px] top-0 h-6 w-[2px] bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
-        <span className="absolute left-0 top-0 h-[2px] w-2 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
-        <span className="absolute bottom-0 left-0 h-[2px] w-2 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute left-[3px] top-0 h-6 w-[2px] aglit-media-cursor-fill shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute left-0 top-0 h-[2px] w-2 aglit-media-cursor-fill shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute bottom-0 left-0 h-[2px] w-2 aglit-media-cursor-fill shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
       </span>
     );
   }
   if (shape === 'crosshair') {
     return (
       <span className="absolute -left-3 -top-3 h-6 w-6">
-        <span className="absolute left-[11px] top-0 h-6 w-[2px] bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
-        <span className="absolute left-0 top-[11px] h-[2px] w-6 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute left-[11px] top-0 h-6 w-[2px] aglit-media-cursor-fill shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute left-0 top-[11px] h-[2px] w-6 aglit-media-cursor-fill shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
       </span>
     );
   }
@@ -199,7 +199,7 @@ const renderCursorOverlayGlyph = (cursorOverlay: LocalCursorOverlayState): React
       <span
         className={`absolute -left-3 -top-3 flex h-6 w-6 items-center justify-center ${rotationClass}`}
       >
-        <span className="h-[2px] w-5 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="h-[2px] w-5 aglit-media-cursor-fill shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
         <span className="absolute left-0 h-0 w-0 border-y-[4px] border-r-[6px] border-y-transparent border-r-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]" />
         <span className="absolute right-0 h-0 w-0 border-y-[4px] border-l-[6px] border-y-transparent border-l-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]" />
       </span>
@@ -224,7 +224,7 @@ const renderCursorOverlayGlyph = (cursorOverlay: LocalCursorOverlayState): React
   if (shape === 'not-allowed') {
     return (
       <span className="absolute -left-3 -top-3 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]">
-        <span className="h-[2px] w-5 rotate-45 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="h-[2px] w-5 rotate-45 aglit-media-cursor-fill shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
       </span>
     );
   }

@@ -17,6 +17,8 @@ import {
 import WebView, { type WebViewProps } from 'react-native-webview';
 import { useMobileLegalDocuments } from '../MobileLegalDocuments';
 import { MobileStartupStatus } from '../MobileStartupStatus';
+import { useDevicePalette, receiveDeviceAppearanceMessage } from '../../styles/devicePalette';
+import { buildMobileAppearanceBootstrap, buildMobileAppearanceSync } from '../../styles/mobileAppearanceBootstrap';
 
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
@@ -49,6 +51,7 @@ type MobileAuthenticatedWebViewPageProps = {
   styles: MobileAuthenticatedWebViewStyles;
   source: WebViewSource | null;
   ready: boolean;
+  active: boolean;
   webViewRef: RefObject<WebView | null>;
   bridgeScript: string;
   reloadKey: number;
@@ -69,6 +72,7 @@ export function MobileAuthenticatedWebViewPage({
   styles,
   source,
   ready,
+  active,
   webViewRef,
   bridgeScript,
   reloadKey,
@@ -84,6 +88,12 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const palette = useDevicePalette();
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const appearanceScript = buildMobileAppearanceBootstrap(TRUSTED_MOBILE_WEB_ORIGIN, palette.dark);
+  const webViewSurface = [styles.mobileWebShellWebView, { backgroundColor: palette.canvas }];
+  const statusText = [styles.mobileWebShellLoadingText, { color: palette.secondary }];
   // A roster/loading transition may hide the shell without discarding its document.
   // The native bridge revokes account scope without replacing the document.
   const authRefreshRelease = useRef<(() => void) | null>(null);
@@ -107,6 +117,16 @@ export function MobileAuthenticatedWebViewPage({
   const [processGeneration, setProcessGeneration] = useState(0);
   const isCurrentRenderer = () =>
     renderer.current.generation === processGeneration && !renderer.current.terminated;
+  const syncAppearance = () => {
+    if (activeRef.current && AppState.currentState === 'active' && isCurrentRenderer() &&
+        !documentBridgeInjectionPendingRef.current) {
+      webViewRef.current?.injectJavaScript(buildMobileAppearanceSync(TRUSTED_MOBILE_WEB_ORIGIN));
+    }
+  };
+  const appearanceSyncRef = useRef<() => void>(() => {});
+  appearanceSyncRef.current = syncAppearance;
+  useEffect(syncAppearance, [active, processGeneration, webViewRef]);
+
   const reportRenderer = (stage: string, details: Record<string, string | number | boolean> = {}) => {
     if (!__DEV__) return;
     const { generation, phase, startedAt } = renderer.current;
@@ -189,6 +209,7 @@ export function MobileAuthenticatedWebViewPage({
       if (nextState === 'active' && previousState !== 'active') {
         const current = recoveryInputs.current;
         recovery.foreground(current.ready && Boolean(current.source));
+        appearanceSyncRef.current();
       } else if (nextState !== 'active') {
         recovery.cancelProbe();
       }
@@ -267,21 +288,21 @@ export function MobileAuthenticatedWebViewPage({
   };
   const recoveryContent = failureMessage ? (
     <>
-      <Text accessibilityRole="alert" style={styles.mobileWebShellLoadingText}>
+      <Text accessibilityRole="alert" style={statusText}>
         {failureMessage}
       </Text>
       {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 16 }}>
-        <Text style={{ color: '#0369a1' }}>Pro · Anywhere Access</Text>
+        <Text style={{ color: palette.link }}>Pro · Anywhere Access</Text>
       </Pressable> : null}
       <Pressable accessibilityRole="button" onPress={retryDocument} style={{ padding: 16 }}>
-        <Text style={{ color: '#0369a1', fontWeight: '600' }}>Try again</Text>
+        <Text style={{ color: palette.link, fontWeight: '600' }}>Try again</Text>
       </Pressable>
       <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
-        <Text style={{ color: '#0369a1' }}>Return to sign in</Text>
+        <Text style={{ color: palette.link }}>Return to sign in</Text>
       </Pressable>
     </>
   ) : reopening ? (
-    <Text accessibilityLiveRegion="polite" style={styles.mobileWebShellLoadingText}>Reopening chat…</Text>
+    <Text accessibilityLiveRegion="polite" style={statusText}>Reopening chat…</Text>
   ) : null;
   const handleRendererTerminated = (platformEvent: 'ios-content-process' | 'android-renderer') => {
     if (!isCurrentRenderer()) return;
@@ -311,6 +332,12 @@ export function MobileAuthenticatedWebViewPage({
           hasMainDebug?: unknown;
           active?: unknown;
         };
+        if (message.type === 'aglit:appearance') {
+          if (activeRef.current && AppState.currentState === 'active' && !documentBridgeInjectionPendingRef.current) {
+            receiveDeviceAppearanceMessage(event.nativeEvent.data);
+          }
+          return;
+        }
         if (__DEV__ && message.type === 'mobileAuthRefreshHold') {
           if (Object.keys(message).length !== 2) return;
           if (message.active === true && !authRefreshRelease.current) authRefreshRelease.current = holdPrivateMetroRefresh();
@@ -464,12 +491,12 @@ export function MobileAuthenticatedWebViewPage({
   }, [safeAreaScript, webViewRef]);
 
   if (!documentSource || !('uri' in documentSource) || !isTrustedMobileWebUrl(documentSource.uri, TRUSTED_MOBILE_WEB_ORIGIN)) {
-    return <View collapsable={false} testID="aglit-remote-source-unavailable" style={styles.mobileWebShellLoading}>{recoveryContent}</View>;
+    return <View collapsable={false} testID="aglit-remote-source-unavailable" style={[styles.mobileWebShellLoading, { backgroundColor: palette.canvas }]}>{recoveryContent}</View>;
   }
 
   return (
     <KeyboardAvoidingView
-      style={styles.mobileWebShellWebView}
+      style={webViewSurface}
       behavior={Platform.OS === 'android' ? 'padding' : undefined}
       enabled={Platform.OS === 'android' && nativeKeyboardVisible}
     >
@@ -477,12 +504,13 @@ export function MobileAuthenticatedWebViewPage({
         key={processGeneration}
         ref={webViewRef}
         source={documentSource}
-        style={styles.mobileWebShellWebView}
-        containerStyle={styles.mobileWebShellWebView}
-        injectedJavaScriptBeforeContentLoaded={`${documentBridgeScript}\n${safeAreaScript}`}
+        style={webViewSurface}
+        containerStyle={webViewSurface}
+
+        injectedJavaScriptBeforeContentLoaded={`${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
         // Document-start injection can run before the DOM root or an auth redirect.
         // Reapply the idempotent native bridge in the final loaded document.
-        injectedJavaScript={`${documentBridgeScript}\n${safeAreaScript}`}
+        injectedJavaScript={`${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
         javaScriptEnabled
         webviewDebuggingEnabled={__DEV__}
         domStorageEnabled
@@ -576,7 +604,7 @@ export function MobileAuthenticatedWebViewPage({
           if (installDocumentBridge && (Platform.OS === 'android' || Platform.OS === 'ios')) {
             if (renderer.current.phase !== 'shell-visible') renderer.current.phase = 'loaded';
             reportRenderer('load-end');
-            webViewRef.current?.injectJavaScript(`${documentBridgeScript}\n${safeAreaScript}`);
+            webViewRef.current?.injectJavaScript(`${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`);
           }
           onLoadEnd?.(event);
         }}
@@ -604,7 +632,7 @@ export function MobileAuthenticatedWebViewPage({
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
       {recoveryContent ? (
-        <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
+        <View pointerEvents="auto" style={[styles.mobileWebShellLoadingOverlay, { backgroundColor: palette.canvas }]}>
           {recoveryContent}
         </View>
       ) : null}

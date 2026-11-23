@@ -3336,7 +3336,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           style={styles.safeArea}
         >
           <SafeAreaView
-            style={[styles.safeAreaInset, styles.mobileWebShell, styles.mobileLoginShell]}
+            style={[styles.safeAreaInset, styles.mobileWebShell, styles.mobileLoginShell, { backgroundColor: 'transparent' }]}
           >
             <ScrollView
               style={styles.mainScrollView}
@@ -3393,6 +3393,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         />
       </SafeAreaView>
       <MobileAuthenticatedWebViewPage
+        active={remoteSurfaceVisible}
         styles={styles}
         source={mobileWebChatSource}
         ready={isMobileWebViewRenderReady}
@@ -3547,7 +3548,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
     </View>}
-    {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: '#fff' }}>
+    {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: palette.canvas }}>
       <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}
         email={userEmail} client={invitationClient} onSignIn={handleReturnToSignIn} onDecline={pendingInvitation.clear} onContinue={continueFromInvitation} />
     </View>}
@@ -3555,6 +3556,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 }
 
 export default function App(): React.JSX.Element {
+  const palette = useDevicePalette();
   const orientationViewRef = useRef<View | null>(null);
   const [orientationViewTag, setOrientationViewTag] = useState<number | null>(null);
   const handleRootLayout = useCallback(() => {
@@ -3579,7 +3581,7 @@ export default function App(): React.JSX.Element {
   }, []);
 
   return (
-    <View ref={orientationViewRef} collapsable={false} onLayout={handleRootLayout} style={{ flex: 1 }}>
+    <View ref={orientationViewRef} collapsable={false} onLayout={handleRootLayout} style={{ flex: 1, backgroundColor: palette.canvas }}>
       <MobileAdaptiveViewport>
         <MobileStartupBoundary><MobileRuntimeBootstrap /><MobileLegalDocuments><AppContent orientationViewTag={orientationViewTag} /></MobileLegalDocuments></MobileStartupBoundary>
       </MobileAdaptiveViewport>

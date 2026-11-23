@@ -1,3 +1,4 @@
+import { useDevicePalette } from '../styles/devicePalette';
 import { buildMobileRemoteChatPath } from '../lib/mobileRemoteRoutes';
 import { REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 import { MobileSshConsole } from './MobileSshConsole';
@@ -34,6 +35,7 @@ export function NativeComputerHostPage(props: Props & { restoreRoute?: string })
 }
 
 function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, restoreRoute, onClose, onCancelSetup, onSignIn, onDiagnostic, computerRef, computers, readVerifiedAsset, onNamed, employeeTool, onReviewTerms }: Props & { restoreRoute?: string; onReviewTerms(): void }) {
+  const palette = useDevicePalette();
   const employeeToolRef = useRef(employeeTool);
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
@@ -243,15 +245,15 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     else if (editRequest || configured || error) onClose();
     else onReviewTerms();
   };
-  return <View pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
+  return <View pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : palette.canvas }]}>
     {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
     <SafeAreaView style={[s.flex, Platform.OS === 'android' && { paddingTop: StatusBar.currentHeight ?? 0 }]}>
-    {active && <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />}
+    {active && <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop || palette.dark ? 'light-content' : 'dark-content'} />}
     <View style={[s.flex, { overflow: 'hidden' }]}>
     {host || (opening && chatAuthorized && !error) ? <>
-      {host && !!storageNotice && <View style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#f3f4f6', flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-        <Text accessibilityRole="alert" style={{ flex: 1, color: '#525252', fontSize: 14, lineHeight: 20 }}>{storageNotice}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss missing saved data notice" onPress={() => { host.dismissStorageRecoveryNotice(); setStorageNotice(''); }}><Text style={{ color: '#171717', fontSize: 14 }}>Dismiss</Text></Pressable>
+      {host && !!storageNotice && <View style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: palette.raised, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+        <Text accessibilityRole="alert" style={{ flex: 1, color: palette.secondary, fontSize: 14, lineHeight: 20 }}>{storageNotice}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss missing saved data notice" onPress={() => { host.dismissStorageRecoveryNotice(); setStorageNotice(''); }}><Text style={{ color: palette.text, fontSize: 14 }}>Dismiss</Text></Pressable>
       </View>}
       {/* Keep the native computer and its browser attached while the product UI is open. */}
       {host && <View ref={desktopView} collapsable={false} onLayout={event => {
@@ -275,7 +277,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       </View>}
       {host && <MobileSshConsole employeeTool={employeeTool} />}
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
-      {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
+      {<View collapsable={false} style={[s.flex, { backgroundColor: palette.canvas }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
         {opening && <NativeRuntimeWebView authorized={chatAuthorized} onSignIn={onSignIn} agentSettingsRequest={runtimeReady && configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop && !localApproval} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host?.releaseViewers(); }} nativeRuntime={opening.deferred.bridge} computers={computers} readVerifiedAsset={readVerifiedAsset} onProjectSyncRequested={host?.subscribeProjectSync} onGetMemorySharing={chatAuthorized ? async () => (await opening.host).computer.nativeMemorySharingState() : undefined} onPrepareMemorySharing={chatAuthorized ? async enabled => (await opening.host).computer.prepareNativeMemorySharing(enabled) : undefined} sourceUrl={sourceUrl} routeUrl={taskRoute ?? restoredRoute} onOpenComputer={() => { if (!host || !runtimeReady) throw new Error('This computer is still opening'); if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />}
       </View>}
       {host && localApproval && <View style={StyleSheet.absoluteFill}>
@@ -286,11 +288,11 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
           }), sourceUrl).toString()} />
       </View>}
     </> : error ? <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
-      <Text style={{ color: '#525252', fontSize: 15, lineHeight: 22, textAlign: 'center' }}>Unable to open computer</Text>
-      {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-      {!!error && <Pressable accessibilityRole="button" style={s.button} onPress={() => setAttempt(value => value + 1)}><Text style={s.buttonText}>Retry</Text></Pressable>}
-      {onSignIn && <Pressable accessibilityRole="button" style={s.link} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit</Text></Pressable>}
-      <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={[s.linkText, { color: '#171717' }]}>Back</Text></Pressable>
+      <Text style={{ color: palette.secondary, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>Unable to open computer</Text>
+      {!!error && <Text accessibilityRole="alert" style={[s.error, { color: palette.danger }]}>{error}</Text>}
+      {!!error && <Pressable accessibilityRole="button" style={[s.button, { backgroundColor: palette.action }]} onPress={() => setAttempt(value => value + 1)}><Text style={[s.buttonText, { color: palette.onAction }]}>Retry</Text></Pressable>}
+      {onSignIn && <Pressable accessibilityRole="button" style={s.link} onPress={onSignIn}><Text style={[s.linkText, { color: palette.link }]}>Sign in to Aglit</Text></Pressable>}
+      <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={[s.linkText, { color: palette.text }]}>Back</Text></Pressable>
     </View> : null}
   </View></SafeAreaView></View>;
 }

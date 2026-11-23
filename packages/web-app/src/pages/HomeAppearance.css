@@ -372,3 +372,9 @@ html .tour-dialog-phone, html .tour-dialog-proof { background: var(--aglit-color
   border-color: var(--aglit-color-accent-border);
   color: var(--aglit-color-accent);
 }
+
+/* The monochrome wordmark follows the theme; captured artwork does not. */
+:root.dark .home-page .home-landing-brand img {
+  filter: brightness(0) invert(1);
+  opacity: 0.87;
+}

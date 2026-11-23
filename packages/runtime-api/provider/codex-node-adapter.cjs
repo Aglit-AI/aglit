@@ -128,6 +128,9 @@ function linkRelativeDirectoryFromSources(relativePath, sources, targetParent) {
 const stripNullBytes = (value) => value.replace(/\u0000/g, '');
 // Default code-mode exec yield. Every yield costs a full-context model request.
 const CODEX_EXEC_YIELD_MS = 30000;
+// Compact long threads well before the model window. Every request resends the full
+// history, so threads that grew to 245k-450k tokens dominated provider usage.
+const CODEX_AUTO_COMPACT_TOKEN_LIMIT = 150000;
 const GENERATED_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 function collectGeneratedImageArtifacts(sessionPath, options) {
     const generatedImagesDir = path.join(sessionPath, '.codex-home', '.codex', 'generated_images');
@@ -460,6 +463,7 @@ function createCodexSystemAdapter(bindings) {
             // poll `wait` every ~1s, re-sending the full context on each poll.
             sanitizedProviderArgs.push('-c', 'features.code_mode.enabled=false');
             sanitizedProviderArgs.push('-c', `features.code_mode.default_exec_yield_time_ms=${CODEX_EXEC_YIELD_MS}`);
+            sanitizedProviderArgs.push('-c', `model_auto_compact_token_limit=${CODEX_AUTO_COMPACT_TOKEN_LIMIT}`);
             sanitizedProviderArgs.push('-c', 'features.code_mode_only=false');
             const nativeIoEnabled = options?.codexNativeIoEnabled === true && !disableAllTools;
             if (nativeIoEnabled)
@@ -745,6 +749,7 @@ env = { AGLIT_CODEX_NATIVE_LIFECYCLE = "1", AGLIT_SDK_TRANSPORT = "ipc" }
                 .map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join('\n') + '\n';
             return `${modelProviderConfigLine}${nativeVoiceConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
+model_auto_compact_token_limit = ${CODEX_AUTO_COMPACT_TOKEN_LIMIT}
 ${serviceTierConfigLine}${runtimeApprovalConfig}${nativeSearchEnabled ? 'allow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = ${nativeIoEnabled ? 'true' : 'false'}
 web_search = "disabled"
