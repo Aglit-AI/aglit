@@ -6,7 +6,7 @@ import { selectEmployeeDeviceInventory } from './employee-device-menu.model';
 
 export type EmployeeDeviceInventoryState = { value?: unknown; error?: string };
 
-/** Read once per open menu through its already authenticated employee.
+/** Read once per open menu through its already authenticated employee; never re-read on a timer.
  * The runtime owns peer routing, admission and saved assignments.
  */
 export function useEmployeeDeviceInventory(enabled: boolean, deviceId?: string | null): EmployeeDeviceInventoryState {
@@ -19,7 +19,6 @@ export function useEmployeeDeviceInventory(enabled: boolean, deviceId?: string |
   useEffect(() => {
     if (!enabled || !deviceId || !authReady) return;
     let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       try {
         const scope = ownerId ? {deviceId,employeeId:ownerId} : await resolveEmployeeSettingsTarget(deviceId);
@@ -41,12 +40,10 @@ export function useEmployeeDeviceInventory(enabled: boolean, deviceId?: string |
         if (active) setSnapshot(previous => ({key,
           ...(previous?.key === key ? {value:previous.value} : {}),
           error:'Devices unavailable'}));
-      } finally {
-        if (active) timer=setTimeout(refresh,15000);
       }
     };
     void refresh();
-    return () => { active=false; if(timer) clearTimeout(timer); };
+    return () => { active=false; };
   }, [enabled,deviceId,ownerId,epoch,authReady,key]);
   return snapshot?.key === key ? snapshot : {};
 }

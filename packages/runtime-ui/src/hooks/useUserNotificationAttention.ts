@@ -3,6 +3,7 @@ import type { PushNotificationAuditRecord } from '@aglit-ai/types';
 
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { readNotificationEvents } from '../utils/notificationEventStream';
+import { noteDeviceInventoryRevision } from '../stores/remoteDeviceInventory';
 
 const MAX_EVENT_AGE_MS = 10 * 60 * 1_000;
 const publicApiClient = createDesktopPublicApiClient();
@@ -79,6 +80,8 @@ export function useUserNotificationAttention(enabled: boolean, accountScopeKey: 
           if (cancelled || controller.signal.aborted) return;
           invitationStreamAccount = accountScopeKey;
           window.dispatchEvent(new CustomEvent(invitationStreamEvent, { detail: accountScopeKey }));
+        }, revision => {
+          if (!cancelled && !controller.signal.aborted) noteDeviceInventoryRevision(revision);
         });
       } catch (error) {
         if (!controller.signal.aborted)
