@@ -30,7 +30,7 @@ export const createRemoteDeviceInventoryStore = ({
 }: {
   getScopeKey: () => string;
   now?: () => number;
-  /** Infinity once change notices arrive; the list is then re-read only on a notice or force. */
+  /** Maximum snapshot age for active reads, including non-fetching peek calls. */
   maxAgeMs?: () => number;
 }) => {
   let revision = 0;
@@ -57,7 +57,11 @@ export const createRemoteDeviceInventoryStore = ({
       invalidate,
       peek: () => {
         ensureScope();
-        return get().response;
+        const state = get();
+        return state.response && state.fetchedAt !== null &&
+          now() - state.fetchedAt < maxAgeMs()
+          ? state.response
+          : null;
       },
       load: (loader, options = {}) => {
         const scopeKey = ensureScope();
