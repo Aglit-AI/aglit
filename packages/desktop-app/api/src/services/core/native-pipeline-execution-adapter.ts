@@ -45,6 +45,20 @@ export function createNativePipelineExecutionAdapter(options: {
     const store=storage(),deviceId=getLocalSessionDeviceId();
     const owner=await readInstalledDeviceEmployee(store,deviceId);
     if(!owner)throw Error('Original installed pipeline employee unavailable');
+    // Selecting an owner-enrolled native runner does not require opening its
+    // viewer session. The native request below still verifies both device keys.
+    const inventory = await resolveOwnerPipelineEndpoints(store, [deviceId]);
+    const registered = inventory.devices.filter(entry => entry.employeeId === node.employeeId);
+    if (registered.length > 1) throw Error('Multiple enrolled devices report the selected Pipeline employee');
+    if (registered.length === 1) {
+      const targetDeviceId = registered[0].deviceId;
+      const verified = await resolveOwnerPipelineEndpoints(store, [deviceId, targetDeviceId]);
+      if (verified.ownerId !== inventory.ownerId || verified.email !== inventory.email ||
+          verified.devices.filter(entry => entry.employeeId === node.employeeId).length !== 1 ||
+          !verified.devices.some(entry => entry.deviceId === targetDeviceId && entry.employeeId === node.employeeId))
+        throw Error('Original enrolled Pipeline employee changed');
+      return {employeeId:node.employeeId,primaryLaptopDeviceId:targetDeviceId};
+    }
     const roster=await privateEmployeeRoster(store,{id:'native-pipeline-discovery',employeeId:owner.employeeId});
     const matches=roster.employees.filter(entry=>entry.employeeId===node.employeeId);
     if (matches.length > 1) throw Error('Multiple enrolled devices report the selected Pipeline employee');

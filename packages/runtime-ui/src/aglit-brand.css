@@ -193,6 +193,22 @@
   border-radius: 4px;
 }
 
+/* Mouse users: the shared range scrollbar overlays the tab row's bottom line,
+   shows on hover, and stays out of the layout when nothing overflows. */
+.aglit-dialog-tabs-wrap {
+  position: relative;
+  min-width: 0;
+}
+.aglit-dialog-tabs-wrap .aglit-horizontal-scrollbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  transition: opacity var(--aglit-motion-fast) var(--aglit-ease);
+}
+.aglit-dialog-tabs-wrap .aglit-horizontal-scrollbar:disabled { display: none; }
+.aglit-dialog-tabs-wrap:hover .aglit-horizontal-scrollbar:not(:disabled) { opacity: 1; }
+
 /* Floating translucent material for docks and pills over the remote desktop. */
 .aglit-material-dock,
 .aglit-material-pill {

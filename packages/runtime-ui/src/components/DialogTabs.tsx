@@ -1,8 +1,10 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
+import { HorizontalScrollbar } from './shared/HorizontalScrollbar';
 
 /**
  * Shared dialog navigation: one row of plain text tabs with an underline on the
- * selected tab. Sized for 4–5 tabs; extra tabs scroll sideways.
+ * selected tab. Sized for 4–5 tabs; extra tabs scroll sideways by swipe or
+ * trackpad, and mouse users get a hover-revealed, draggable scrollbar.
  */
 export function DialogTabs({ label, value, onChange, items, children }: {
   label: string;
@@ -13,8 +15,10 @@ export function DialogTabs({ label, value, onChange, items, children }: {
   compact?: boolean;
 }) {
   const id = useId();
+  const tablistRef = useRef<HTMLElement>(null);
   return <div className="settings-section-shell grid min-w-0 gap-4">
-    <nav role="tablist" aria-label={label} className="aglit-dialog-tabs"
+    <div className="aglit-dialog-tabs-wrap">
+    <nav ref={tablistRef} role="tablist" aria-label={label} className="aglit-dialog-tabs"
       onKeyDown={event => {
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
         const current = tabs.findIndex(tab => tab === event.target);
@@ -37,6 +41,8 @@ export function DialogTabs({ label, value, onChange, items, children }: {
         {item.label}
       </button>)}
     </nav>
+    <HorizontalScrollbar target={tablistRef} label={`Scroll ${label}`} />
+    </div>
     <section id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${value}`} className="min-w-0">{children}</section>
   </div>;
 }

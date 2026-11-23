@@ -17,21 +17,21 @@ description: Measure Aglit Staging usage and production-equivalent costs by serv
    | Durable Objects | Requests, billed duration, and SQLite rows read or written when available. Show WebSocket request and hibernation assumptions where they affect billing. |
    | KV | Reads, writes, deletes, lists, and stored bytes. Count bulk operations per key and count reads below the request cache. |
    | R2 | Class A and B operations, storage by class, and retrieval where billed. Break out notification, employee delegation, relay, and login-state writes when observed. |
-   | Cloudflare Realtime | SFU egress from provider byte totals. Direct WebRTC media contributes zero Realtime egress. Price any separately operated media relay using its own meter. |
+   | Media relay | Meter egress at the configured TURN provider. Direct peer-to-peer media has no relay egress. |
    | Other active services | Verify configured queues, databases, realtime, messaging, or payment providers and use their own available meters. Flag sandbox activity and inactive bindings explicitly. |
 
 4. Keep actual charges, production-equivalent variable estimates, and any monthly projection separate. Self-hosted OpenOrange bindings incur $0 in direct Cloudflare usage charges. List separately billed providers when they apply. Include any fixed plan minimum once. State allowances shared with other workloads, billing-period rounding, and which meters are unavailable. An hour at a given rate only supports a clearly labeled conditional monthly projection. For a question about current Staging usage, lead with the observed cost by service for the requested interval and its coverage. When current meters are unavailable, say that before showing a separately labeled historical comparison. Use actual usage over the interval as the basis for a production-equivalent amount. Show a measured subtotal when the full amount cannot be supported, and leave unmeasured charges unpriced. Check the current official [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/), [KV](https://developers.cloudflare.com/kv/platform/pricing/), and [R2](https://developers.cloudflare.com/r2/pricing/) terms before pricing.
 
-## KV and Realtime collection
+## KV and media collection
 
 - For Dev and Staging builds that include the local KV counter, read `[LocalKvUsage]` batches from the original server log. Each entry covers `startMs` through `endMs` for one Worker isolate and contains only binding, operation, and count. Add complete batches inside the evaluation window. The Public API and notification-capability Worker count binding calls, including failed attempts. Durable Object internals, host processes, unflushed tails, and isolate restarts are outside coverage. The counter writes no KV, R2 or Durable Object records.
-- For hosted usage, run [the read-only Cloudflare collector](scripts/cloudflare-usage.cjs) with a Cloudflare account analytics token supplied through the existing private credential mechanism. It returns Worker invocation counts, R2 operation types, KV operation types, and SFU egress bytes. Pass inclusive, completed UTC days. By default the rows cover the account. An optional `AGLIT_COST_KV_NAMESPACE_ID` gives namespace operations and daily storage. Optional `AGLIT_COST_SFU_APP_ID` scopes the SFU rows.
+- For hosted usage, run [the read-only Cloudflare collector](scripts/cloudflare-usage.cjs) with a Cloudflare account analytics token supplied through the existing private credential mechanism. It returns Worker invocation counts, R2 operation types, and KV operation types. Pass inclusive, completed UTC days. By default the rows cover the account. An optional `AGLIT_COST_KV_NAMESPACE_ID` gives namespace operations and daily storage.
 
   ```sh
   node /absolute/path/to/cloudflare-usage.cjs ACCOUNT_ID START_UTC_DAY END_UTC_DAY
   ```
 
-  Use the account’s [Billable usage dashboard](https://developers.cloudflare.com/billing/manage/billable-usage/) for actual overages and its invoices or subscriptions for fixed fees and credits. Record the billing-cycle dates. Use GraphQL analytics for traffic attribution. Identify sampling, scope, and time-window differences when reconciled totals differ. Check Cloudflare's current [Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/). Verify which providers are configured for the selected environment and measure video at the viewer.
+  Use the account’s [Billable usage dashboard](https://developers.cloudflare.com/billing/manage/billable-usage/) for actual overages and its invoices or subscriptions for fixed fees and credits. Record the billing-cycle dates. Use GraphQL analytics for traffic attribution. Identify sampling, scope, and time-window differences when reconciled totals differ. Verify which providers are configured for the selected environment and measure video at the viewer.
 
 ## Seat projections and implementation costs
 
