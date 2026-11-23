@@ -35,6 +35,65 @@ export type BlogTopicEntry = {
 
 export const BLOG_POSTS: BlogPostEntry[] = [
   {
+    slug: 'many-agents-one-checkout-git-reconcile',
+    title: 'Many Agents, One Checkout: How We Keep Git From Silently Reverting Our Work',
+    summary: 'A reconcile left 72 files on disk at their old content while the branch moved forward. Here is what happened, why Git did not complain, and the guard and helpers that now stop it.',
+    description: 'How Aglit lets many concurrent agents edit one shared repository checkout: path-scoped commits pushed with compare-and-swap, a checkout advance that merges active edits, and a Git reference-transaction guard against stale files.',
+    topic: 'enterprise-agent-governance',
+    targetKeywords: ['multi-agent development', 'concurrent AI agents git', 'shared git checkout', 'git reference-transaction hook', 'agent merge conflicts'],
+    relatedSlugs: ['multi-agent-development-real-devices-hmr-tailscale', 'enterprise-ai-agent-governance'],
+    publishedAt: '2026-11-23',
+    updatedAt: '2026-11-23',
+    readTime: '6 min read',
+    sections: [
+      {
+        heading: 'One checkout, many writers',
+        paragraphs: [
+          'We build Aglit with many agents working at once. Most of them edit the same checkout on the same development Mac, because that checkout is what our development app, web hot reload and device builds run from. Separate clones per agent would mean separate running environments, and the point of the setup is that an edit reaches a real screen in seconds.',
+          'That makes the checkout a shared resource with an unusual property: its files are always dirty. At any moment dozens of files carry somebody\'s unfinished work. So our agents never stash, reset or check out paths they do not own. They publish with path-scoped commits, built in a temporary Git index on top of the remote branch and pushed without touching the checkout at all.'
+        ]
+      },
+      {
+        heading: 'What went wrong',
+        paragraphs: [
+          'One evening our development desktop stream stopped connecting with "Signaling for an encrypted session must be sealed." The fix for that error had been committed hours earlier and was in the branch. It was not in the running app.',
+          'An agent had reconciled our integration branch with master. Being careful not to disturb anyone, it built the merge commit itself and moved the checked-out branch to it with `git update-ref`, leaving the working files untouched. That protected everyone\'s in-progress edits. It also left every other file the merge changed at its old content. Git now reported 72 files as "modified", and each of those modifications was an exact undo of a change that had just landed. The development app, running from the files on disk, quietly lost all of them.',
+          'Nothing was deleted and nothing conflicted, which is why nothing complained. The branch and the files simply disagreed, and to Git a file that disagrees with the branch looks like someone\'s work.'
+        ]
+      },
+      {
+        heading: 'The rule: a branch never moves without its files',
+        paragraphs: [
+          'A normal `git merge`, `pull` or `reset --hard` updates the files and then the branch. Low-level plumbing such as `update-ref`, and `reset --soft`, move only the branch. On a private clone that is occasionally useful. On a checkout other agents and running services depend on, it is always a bug.',
+          'We turned the rule into three small pieces of tooling that agents use instead of writing their own Git plumbing.'
+        ],
+        bullets: [
+          'Publish owned paths: a helper commits exactly the listed files onto the current remote tip. For each file it compares the agent\'s starting point, the file on disk and the tip. It takes the agent\'s version when nobody else touched the file, three-way merges when both did, and stops on a conflict. The push is not forced, so it acts as a compare-and-swap; if the branch moved, it rebuilds on the new tip and retries.',
+          'Advance the checkout: a second helper moves the shared checkout forward under a lock. Files that still match the old commit are replaced, files that already match are kept, and files carrying someone\'s edits are three-way merged in place, keeping their edits uncommitted on top of the new content. If anything conflicts, it writes nothing and names the paths. The branch moves last.',
+          'Guard every move: a Git `reference-transaction` hook runs before any ref update. When the checked-out branch is about to move, it lists the files the move changes and refuses if any are still byte-identical to the old commit, which is exactly the stale state that bit us. Ordinary commits, merges and rebases pass; so do files with real local edits.'
+        ]
+      },
+      {
+        heading: 'Why a hook and not another tool',
+        paragraphs: [
+          'We considered tools such as GitButler that manage several virtual branches in one working directory. They are good at helping a few people split their own edits. Our writers are many independent agents running plain Git commands, and a workspace that requires every writer to go through one tool is fragile when some of them do not.',
+          'The guard works at the one point every Git client passes through, the reference transaction, and it checks the property we care about rather than a list of forbidden commands. It costs two `git diff` calls when the checked-out branch moves and nothing otherwise. Agents hitting it get a message with the exact command to run instead.'
+        ]
+      },
+      {
+        heading: 'What scales to hundreds of agents',
+        paragraphs: [
+          'The remote branch is the only shared history, and a non-forced push is the only way onto it. Agents own paths, not the checkout. Conflicts stop the operation and go to the owner of the path; no tool resolves one by picking a side. One integration owner advances each shared checkout, and the development runtime reloads from it afterwards.',
+          'None of this replaces coordination. Two agents rewriting the same file still need an owner or a sequence. What it removes is the silent failure: work that is committed, reviewed and pushed can no longer disappear from the place everyone is running it.'
+        ],
+        links: [
+          { label: 'Git hooks: reference-transaction', url: 'https://git-scm.com/docs/githooks#_reference_transaction' },
+          { label: 'git merge-tree --write-tree', url: 'https://git-scm.com/docs/git-merge-tree' }
+        ]
+      }
+    ]
+  },
+  {
     slug: 'multi-agent-development-real-devices-hmr-tailscale',
     title: 'How We Build Aglit with Agents, Real Devices, and Hot Reload',
     summary: 'Inside our development setup: agents working across Macs, Windows, iPhones, and Android devices, connected through private development routes with fast feedback from Metro, web HMR, and backend reloads.',

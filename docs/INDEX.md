@@ -110,6 +110,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Aglit guidance](agent-guidance/remote-web-and-mobile.md) — Follow the project product philosophy.
 - [Repository Pipeline polling](agent-guidance/repository-pipeline-polling.md) — Pipeline definitions come from committed .aglit/pipelines.yaml files in the registered repository.
 - [Completion markers and active provider snapshots](agent-guidance/session-completion-projection.md) — An audited reply completes a turn and persists terminalReason: completed with terminalAt.
+- [Shared checkout concurrency](agent-guidance/shared-checkout-concurrency.md) — How many agents commit to one checkout and advance it without leaving files stale; guard hook and helpers.
 - [Standalone site login returns](agent-guidance/standalone-site-login.md) — Pipeline and Teams use the existing console Google callback and validated session-sync handoff.
 - [Standing agent policies (full text)](agent-guidance/standing-policies.md) — Full standing instructions previously inlined in AGENTS.md, moved verbatim on 2026-11-18.
 - [Reads during large remote-auth snapshots](agent-guidance/storage-read-isolation.md) — The Agle incident captured a 28 MB remote-auth snapshot write taking 17.9 seconds.

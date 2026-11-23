@@ -112,7 +112,7 @@ function HostModelSignIn({ employeeId }: { employeeId: string }) {
   }, [bridge, employeeId, ownsTarget]);
 
   if (!ownsTarget || !bridge?.oauthProvider || !state?.localSetupAvailable || state.vm.configuration?.employeeId !== employeeId) return null;
-  const connect = async (provider: 'claude' | 'muse', label: string) => {
+  const connect = async (provider: 'claude' | 'antigravity' | 'muse', label: string) => {
     const scope = liveScope.current;
     if (busy || !scope) return;
     setBusy(true); setMessage(''); setError('');
@@ -135,7 +135,7 @@ function HostModelSignIn({ employeeId }: { employeeId: string }) {
   return <div className="space-y-2 border-b border-neutral-200 pb-4">
     <p className="text-sm font-medium">Sign in on this Host</p>
     <div className="flex flex-wrap gap-2">
-      {([['claude', 'Claude'], ['muse', 'Muse']] as const).map(([provider, label]) => {
+      {([['claude', 'Claude'], ['antigravity', 'Google (Antigravity)'], ['muse', 'Muse']] as const).map(([provider, label]) => {
         const copy = state.vm.providerAccountCopies?.[provider];
         const connected = state.modelAccounts?.some(account => account.provider === provider && account.status === 'connected');
         return <button key={provider} type="button" className="rounded-lg border border-neutral-300 px-3 py-2 text-sm disabled:opacity-50"

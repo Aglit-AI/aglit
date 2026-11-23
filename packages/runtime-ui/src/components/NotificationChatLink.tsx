@@ -40,7 +40,11 @@ export function NotificationChatTitleLink({ href, label, onOpen, compact }: {
 }) {
   return <a href={href} data-managed-chat-link
     className={`group inline-flex min-w-0 max-w-full items-start gap-1 ${compact ? 'text-xs font-medium' : 'text-sm font-semibold'} leading-5 text-neutral-900 hover:underline underline-offset-4 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400`}
-    onClick={event => { if (navigateEmployeeChatLink(href, event)) onOpen?.(); }}>
+    onClick={event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      navigateEmployeeChatLink(href, event);
+      onOpen?.();
+    }}>
     <span className="min-w-0 truncate" title={label}>{label}</span>
     <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400 group-hover:text-neutral-700" aria-hidden="true" />
   </a>;

@@ -20,9 +20,10 @@ dialog.aglit-auth-dialog::backdrop{background:rgb(0 0 0 / .25)}
 .aglit-auth-dialog button:focus-visible,.aglit-auth-dialog a:focus-visible{outline:2px solid #171717;outline-offset:4px}
 .aglit-auth-dialog button[hidden]{display:none}
 @media(prefers-color-scheme:dark){
-  .aglit-auth-page,.aglit-auth-surface,.aglit-auth-dialog,.aglit-auth-surface .bg-white{color-scheme:dark;background:#172131;color:#f1f5f9;border-color:#405069}
-  .aglit-auth-dialog p,.aglit-auth-dialog .auth-secondary,.aglit-auth-surface .text-neutral-500{color:#b4c0d2}
-  .aglit-auth-dialog .auth-primary,.aglit-auth-dialog button:not(.auth-secondary){background:#e2e8f0;color:#101827}
-  .aglit-auth-dialog :is(button,a):focus-visible{outline-color:#93c5fd}
+  .aglit-auth-page{color-scheme:dark;background:#000;color:#fafafa}
+  .aglit-auth-surface,.aglit-auth-dialog,.aglit-auth-surface .bg-white{color-scheme:dark;background:#101010;color:#fafafa;border-color:#595959}
+  .aglit-auth-dialog p,.aglit-auth-dialog .auth-secondary,.aglit-auth-surface .text-neutral-500{color:#c2c2c2}
+  .aglit-auth-dialog .auth-primary,.aglit-auth-dialog button:not(.auth-secondary){background:#fafafa;color:#101010}
+  .aglit-auth-dialog :is(button,a):focus-visible{outline-color:#fff}
 }
 `;

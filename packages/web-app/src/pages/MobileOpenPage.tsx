@@ -90,7 +90,7 @@ export function MobileOpenPage() {
   return (
     <main className="min-h-screen bg-slate-950 text-white">
       <div className="mx-auto flex min-h-screen w-full max-w-lg flex-col items-center justify-center px-6 py-12 text-center">
-        <img src="/logo-icon.png" alt="Aglit AI" className="mb-8 h-14 w-14 drop-shadow-[0_0_1px_white]" />
+        <img src="/logo-icon-white.png" alt="Aglit AI" className="mb-8 h-14 w-14" />
         <h1 className="text-2xl font-semibold tracking-normal">Opening Aglit AI</h1>
         <p className="mt-3 text-sm leading-6 text-slate-300">
           If the mobile app does not open automatically, continue in the browser or install the app.
