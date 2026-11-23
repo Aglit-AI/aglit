@@ -1,6 +1,6 @@
 import {isCustomerHostDevelopmentVmSettingsEntry} from '../../host-setup-shared/src/contracts/customer-host-console';
 import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
-import {getMacDevelopmentSourceCapability,resumeMacDevelopmentSourceAfterQuitVeto} from './customer-mac-development-capability';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import {startCustomerDesktopSourceReceiver} from './customer-desktop-source-receiver';
 import {ensureCustomerDesktopDevelopmentRuntime} from './customer-desktop-development-runtime';
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
@@ -739,17 +739,15 @@ async function startController() {
     }
     closing = undefined;startManagedPipelineCustody();throw error;
   });
-  app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { cleanupPhase('cleanup-update-custody');await updateCustody?.dispose(); quitting = true; cleanupPhase('cleanup-quit');app.quit(); })
-    .catch(async(error) => { if(signedMacSource)try{await resumeMacDevelopmentSourceAfterQuitVeto(signedMacSource)}catch{console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:'source-resume',reason:'observer-resume-failed'}))}
-      const code=typeof error==='object'&&error!==null&&'code' in error?error.code:undefined;
-      const detail=new Map<unknown,string>([
-        ['AGLIT_GUEST_VIEWERS_ACTIVE','Your mini computer still has a connected viewer. Close its viewers, then try quitting again.'],
-        ['AGLIT_GUEST_SESSIONS_ACTIVE','Finish active mini computer sessions, then try quitting again.'],
-        ['AGLIT_GUEST_PROVIDER_WORK_ACTIVE','Wait for mini computer tasks to finish, then try quitting again.'],
-        ['AGLIT_GUEST_IDLE_UNAVAILABLE','Mini computer idle state could not be verified. Your work was preserved. Keep Aglit open and retry.'],
-        ['AGLIT_GUEST_SUSPEND_UNAVAILABLE','This mini computer does not support saving its running state yet. Use Stop mini computer before quitting. Your connection and controls were preserved.'],
-      ]).get(code)??'Keep Aglit open and stop your mini computer before quitting.';
-      void dialog.showErrorBox('Mini computer cleanup could not finish',detail); }); });
+  // Quitting is never vetoed: app updates (TestFlight, App Store, Microsoft
+  // Store) and the Quit command must close Host. Cleanup gets a bounded
+  // window; the VM engine saves its guest when Host's control pipe closes.
+  app.on('before-quit', event => { if (quitting) return; event.preventDefault(); quitting = true;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const deadline=new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('Host cleanup timed out'),{code:'AGLIT_HOST_QUIT_CLEANUP_TIMEOUT'})),20_000);});
+    void Promise.race([cleanup(),deadline])
+      .catch(error=>{const code=typeof error==='object'&&error!==null&&'code' in error?error.code:undefined;console.error(JSON.stringify({kind:'aglit-host-forced-quit-v1',phase:cleanupStage,code:typeof code==='string'?code:'cleanup-failed'}));})
+      .finally(async()=>{clearTimeout(timer);try{cleanupPhase('cleanup-update-custody');await updateCustody?.dispose();}catch{} cleanupPhase('cleanup-quit');app.exit(0);}); });
   // This controller starts after app.whenReady(). Keep repeat POSIX shutdown
   // requests on the same guarded cleanup path: Electron's native handler
   // restores SIG_DFL after its first signal, which would bypass a prior veto.
