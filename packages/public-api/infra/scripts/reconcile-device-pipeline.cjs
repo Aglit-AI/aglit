@@ -95,10 +95,12 @@ async function main() {
     const state = JSON.parse(files.read(path.join(stateDirectory,'state.json')).bytes);
     const pipeline = state.pipelines?.[pipelineId];
     need(pipeline?.lastRunId === runId, 'A newer Pipeline run has closed');
-    if (pipeline.activeRunId && pipeline.activeRunId !== runId) {
-      const current = JSON.parse(files.read(runFile(pipeline.activeRunId)).bytes);
-      need(current.id === pipeline.activeRunId && current.pipelineId === pipelineId &&
-        current.commands?.find(entry => entry.key === command.key)?.attempts?.length === 0,
+    // Several runs may be open; none of them may have admitted this command.
+    for (const openId of Array.isArray(pipeline.openRunIds) ? pipeline.openRunIds : pipeline.activeRunId ? [pipeline.activeRunId] : []) {
+      if (openId === runId) continue;
+      const current = JSON.parse(files.read(runFile(openId)).bytes);
+      need(current.id === openId && current.pipelineId === pipelineId &&
+        (current.commands?.find(entry => entry.key === command.key)?.attempts?.length ?? 0) === 0,
         'A newer Production command has been admitted');
     }
     const supervisor = native('/bin/ps',['-p',String(identity.pid),'-o','lstart=']);

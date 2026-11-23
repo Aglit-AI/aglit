@@ -2,6 +2,7 @@
 const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
 const {promotionNodes,isRunPromoted,assertPromotionEligible}=require('./pipeline-promotion.cjs');
+const {openRunIds,isOpenRun,openRun,closeRun}=require('./pipeline-open-runs.cjs');
 
 function isClosedStagingReadiness(run, node, command) {
   const platform = node.key === 'staging-mac/ready' ? 'mac' : node.key === 'staging-windows/ready' ? 'win' : null;
@@ -216,7 +217,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
         if(JSON.stringify(retained.binding)!==JSON.stringify(binding))throw conflict('Promotion request identifier already has a different binding');
         return publicRun(run);
       }
-      if(value.activeRunId!==run.id || run.sourceCommit!==input.sourceCommit || run.imported || run.historicalOnly || run.completedAt || run.cancelRequestedAt)
+      if(!isOpenRun(value,run.id) || run.sourceCommit!==input.sourceCommit || run.imported || run.historicalOnly || run.completedAt || run.cancelRequestedAt)
         throw conflict('Pipeline candidate changed; refresh before promoting');
       const revision=value.gateRevision??0;
       if(revision!==input.expectedRevision || revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline progression changed; refresh before promoting');
@@ -260,7 +261,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
             previous.retainedOwners=true;
           }
           retireIdleRun(previous,now,'Superseded by requested build');saveRun(previous);
-          value.lastRunId=previous.id;delete value.activeRunId;
+          closeRun(value,previous);
         }
       }
       value.pendingSourceCommit=sourceCommit;value.requestedAt=now();
@@ -274,7 +275,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       const value = pipeline(id);
       const run = getRunRecord(id, runId);
       if (run.cancelRequestedAt) return publicRun(run);
-      if (value.activeRunId !== runId || run.imported || run.historicalOnly || run.completedAt)
+      if (!isOpenRun(value, runId) || run.imported || run.historicalOnly || run.completedAt)
         throw conflict('The selected run is no longer active. Refresh before cancelling.');
       run.cancelRequestedAt = now();
       run.status = 'waiting';
@@ -288,7 +289,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
     cancelCommand(id, runId, commandId, expectedAttemptId) {
       const value = pipeline(id), run = getRunRecord(id, runId);
-      if (value.activeRunId !== runId || run.imported || run.historicalOnly || run.completedAt || run.cancelRequestedAt)
+      if (!isOpenRun(value, runId) || run.imported || run.historicalOnly || run.completedAt || run.cancelRequestedAt)
         throw conflict('The selected run is no longer active. Refresh before cancelling.');
       const command = run.commands.find(item => item.id === commandId);
       if (!command) throw Error('Pipeline command not found');
@@ -321,40 +322,37 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
       const node=(value.activeRunId?getRunRecord(id,value.activeRunId).nodes:value.nodes).find(item=>item.key===stageId);
       if(enabled&&(node?.manualApproval===true||value.nodes.find(item=>item.key===stageId)?.manualApproval===true)&&(!value.activeRunId||expectedRevision===undefined))throw conflict('Approve the current candidate with its current progression revision');
-      if(!enabled&&value.activeRunId){const run=getRunRecord(id,value.activeRunId);if(run.promotions?.[stageId]){delete run.promotions[stageId];saveRun(run);}}
+      if(!enabled)for(const runId of openRunIds(value)){const run=getRunRecord(id,runId);if(run.promotions?.[stageId]&&!run.deployment){delete run.promotions[stageId];saveRun(run);}}
       value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
     },
     async retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId) {
       const value=pipeline(id),run=getRunRecord(id,runId);
       if(run.imported||run.historicalOnly||run.cancelRequestedAt)throw conflict('Historical and cancelled runs are preserved; start a new build instead');
       const currentRunId=value.activeRunId||value.lastRunId;
-      const retained=currentRunId!==runId;
-      let replaced;
+      const retained=!isOpenRun(value,runId)&&currentRunId!==runId;
       if(retained){
         // Trusted recovery explicitly acknowledges the latest retained run.
         // Ordinary viewer retries still use the original four-argument contract.
         if(!currentRunId||expectedCurrentRunId===undefined||expectedCurrentRunId!==currentRunId||!value.runIds?.includes(runId)||value.preparationHold)
           throw conflict('Pipeline run changed; refresh before retrying');
-        replaced=getRunRecord(id,currentRunId);await reconcile(replaced);
+        // Open runs no longer exclude each other: reopening a closed run never
+        // retires the newer one. Its own work must have confirmed closure.
         const closed=item=>!item.imported&&!item.historicalOnly&&item.commands.every(command=>
           ['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
           !command.retryAt&&!command.capacityRetryAt&&command.attempts.every(attempt=>attempt.closureConfirmed===true));
-        if(!closed(run)||!closed(replaced)||!replaced.commands.some(command=>['failed','interrupted'].includes(command.status)))
-          throw conflict('Original retained and replacement work must have confirmed closure before retrying');
+        if(!closed(run))throw conflict('Original retained work must have confirmed closure before retrying');
       }else if(expectedCurrentRunId!==undefined&&expectedCurrentRunId!==currentRunId)
         throw conflict('Pipeline run changed; refresh before retrying');
       await reconcile(run);
       const command=run.commands.find(item=>item.id===commandId),node=run.nodes.find(item=>item.key===commandId),attempt=command?.attempts.at(-1);
       if(!node||!attempt||attempt.id!==attemptId)throw conflict('Pipeline attempt changed; refresh before retrying');
       if(command.cancelRequestedAt)throw conflict('Cancelled steps are preserved; start a new build instead');
-      if(command.status==='pending'&&value.activeRunId===runId)return publicRun(run);
+      if(command.status==='pending'&&isOpenRun(value,runId))return publicRun(run);
       // Older controllers could skip a retained retry before creating an attempt.
       const supersededReason='Superseded by latest queued source';
       const skippedRetry=retained&&command.status==='skipped'&&command.reason===supersededReason&&['failed','interrupted'].includes(attempt.status);
       if((!['failed','interrupted'].includes(command.status)&&!skippedRetry)||attempt.closureConfirmed!==true||attempt.historicalOnly)throw conflict('Original attempt must have confirmed closure before retrying');
-      if(replaced){
-        retireIdleRun(replaced,now,'Superseded by explicit retained-command recovery');saveRun(replaced);
-        value.pendingSourceCommit=value.sourceCommit;
+      if(retained){
         command.retainedRetryAttemptId=attemptId;
         delete run.supersededBy;delete run.waitReason;
       }
@@ -367,7 +365,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
         const skippedBeforeAdmission=retained&&item.reason===supersededReason&&!item.attempts.length;
         if(item.reason==='Dependency did not succeed'||skippedBeforeAdmission){item.status='pending';delete item.reason;}
       }
-      run.status='running';delete run.completedAt;value.activeRunId=runId;value.status='running';
+      run.status='running';delete run.completedAt;openRun(value,runId);value.status='running';
       saveRun(run);save();return publicRun(run);
     },
   };

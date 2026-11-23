@@ -25,7 +25,7 @@ function project({run,pipeline,repository,node,attempt,request,verified,binding,
  const desktopPromotion=publication && node.command==='deploy';
  const feature=!!(node?.agent&&node.acceptance&&node.acceptance.target!=='cli');
  need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||publication||packagePath==='packages/cli'));
- need(pipeline?.activeRunId===run.id&&!pipeline.configurationError&&pipeline.status!=='configuration-error'&&!repository?.admissionHold );
+ need((Array.isArray(pipeline?.openRunIds)?pipeline.openRunIds:pipeline?.activeRunId?[pipeline.activeRunId]:[]).includes(run.id)&&!pipeline.configurationError&&pipeline.status!=='configuration-error'&&!repository?.admissionHold );
  const enabled=(pipeline.gates[node?.key]??node?.enabledByDefault)!==false;
  if(desktopPromotion){
   need(pairedDesktop && node.manualApproval===true && node.needs?.length>0);

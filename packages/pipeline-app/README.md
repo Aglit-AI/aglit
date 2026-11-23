@@ -126,6 +126,12 @@ Promotion saves intent for those exact runs and sources even while QA is running
 The existing scheduler waits for successful prerequisites and native admission,
 then proceeds without another promotion. Restart preserves the approval; a new
 run/source does not inherit it. Explicit later pauses revoke the affected grant.
+Promotion accepts any open run, not only the newest: a run waiting at its gate
+stays approvable while newer commits build. To deploy or redeploy any stage
+candidate (including a closed run's), use the `deploy` action with `pipelineId`,
+`stage`, `sourceCommit`, `expectedRevision` and `requestId` (optional `rebuild`,
+or `bypass` with `reason`); see the stage-candidate rules in
+`docs/agent-guidance/package-pipelines.md`.
 A batch returns each candidate as approved, blocked or unknown. Retain its request
 and exact bindings after an uncertain reply, inspect the original runs, and reuse
 that same request for recovery; completed per-run receipts prevent duplicate

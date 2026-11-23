@@ -101,6 +101,7 @@ export const pipelineRegistrationStyle = `
 .preview-node svg{width:14px;height:14px}
 .preview-node small,.preview-lane{font-size:10px;line-height:1.25;color:var(--muted);overflow-wrap:break-word}
 .preview-lane{align-self:center}
+.stage-candidates{margin:10px 0}.stage-candidates summary{font-size:12px;font-weight:550;padding:4px 0;cursor:pointer}.candidate-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.candidate-label{min-width:0;font-size:12px;overflow-wrap:anywhere}.candidate-label small{display:block;margin-top:2px}.candidate-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.candidate-field{display:block;font-size:12px;margin:10px 0}.candidate-field input,.candidate-field textarea{display:block;width:100%;margin-top:4px;font:inherit}@media(max-width:700px){.candidate-row{grid-template-columns:minmax(0,1fr)}.candidate-actions{justify-content:flex-start}}
 #pipeline-device-status:empty{display:none}
 #pipeline-device-status{font-size:13px;color:var(--aglit-color-warning);overflow-wrap:anywhere}
 `;

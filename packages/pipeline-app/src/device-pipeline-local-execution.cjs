@@ -84,7 +84,7 @@ function resolvePipelineRunState(input){
   files.directory(stateRoot);const state=pipelineStateRecord(path.join(stateRoot,'state.json'));if(!state||!state.pipelines||!state.repositories)continue;
   files.directory(stateRoot,true);need(state.version===1&&typeof state.pipelines==='object'&&!Array.isArray(state.pipelines)&&typeof state.repositories==='object'&&!Array.isArray(state.repositories),'Original Pipeline state layout required');
   const entries=Object.entries(state.pipelines);need(entries.length<=4096,'Bounded original Pipeline state required');
-  for(const [pipelineId,pipeline]of entries.filter(([,value])=>value.activeRunId===input.runId)){
+  for(const [pipelineId,pipeline]of entries.filter(([,value])=>(Array.isArray(value.openRunIds)?value.openRunIds:value.activeRunId?[value.activeRunId]:[]).includes(input.runId))){
    need(/^pipeline-[a-f0-9]{32}$/.test(pipelineId)&&pipeline.id===pipelineId&&(input.pipelineId===undefined||input.pipelineId===pipelineId),'Original Pipeline package binding differs');
    const repository=state.repositories[pipeline.repositoryId];need(repository&&repository.branch==='master'&&repositoryIdentity(repository.repositoryUrl)===repositoryIdentity(context.repositoryUrl),'Original master Pipeline repository required');
    const runFile=path.join(stateRoot,'runs',pipelineId,input.runId+'.json'),run=pipelineStateRecord(runFile);

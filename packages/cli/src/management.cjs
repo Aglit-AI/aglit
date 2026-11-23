@@ -1,7 +1,8 @@
 'use strict';
 
 const options = {
-  'pipelines-promote':['to','run','source','request-id','source-session','json'],
+  'pipelines-promote':['to','run','source','bypass','reason','rebuild','request-id','source-session','json'],
+  'pipelines-candidates':['to','json'],
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
   'devices-list':['employee','json'],
@@ -62,6 +63,13 @@ function validate(command, argument, values) {
     if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
     if(values.run!==undefined)id(values.run,'run');
     if(values.source!==undefined&&!/^[a-f0-9]{40}$/.test(values.source))throw Error('Provide --source with the full source commit.');
+    if(values.bypass&&(values.source===undefined||typeof values.reason!=='string'||!values.reason.trim()||values.reason.length>500))throw Error('Bypass needs --source FULL_COMMIT and --reason TEXT (1–500 characters).');
+    if(values.reason!==undefined&&!values.bypass)throw Error('--reason is only used with --bypass.');
+    if((values.bypass||values.rebuild)&&values.run!==undefined)throw Error('Deploying a candidate selects it by --source, not --run.');
+  }
+  if(command==='pipelines-candidates'){
+    id(argument,'pipeline');
+    if(values.to!==undefined&&(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)))throw Error('Provide --to STAGE_ID or branch/stage.');
   }
   if (values['request-id'] !== undefined && !requestUuid.test(values['request-id'])) throw Error('Provide a UUID v4 --request-id.');
   if (values.employee !== undefined) id(values.employee,'employee');
@@ -190,6 +198,27 @@ async function managementCommand(configPath, control, command, argument, values,
   }
   if (command === 'devices-list') return call('p1_employee', {action:'list_devices',employee_id:target});
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
+  if(command==='pipelines-candidates'){
+    const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
+    const pipeline=selected.pipeline||selected,stages=pipeline.stageCandidates||{};
+    return {pipeline_id:argument,stages:Object.fromEntries(Object.entries(stages).filter(([stage])=>values.to===undefined||stage===values.to)
+      .map(([stage,list])=>[stage,{deployed:pipeline.stageDeployed?.[stage]||null,candidates:list}]))};
+  }
+  if(command==='pipelines-promote'&&(values.bypass||values.rebuild||values.source!==undefined&&values.run===undefined)){
+    // Deploy or redeploy one stage's candidate (or bypass the workflow for a commit).
+    const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
+    const pipeline=selected.pipeline||selected,requestId=values['request-id']||require('node:crypto').randomUUID();
+    const candidates=pipeline.stageCandidates?.[values.to]||[];
+    const sourceCommit=values.source||candidates[0]?.sourceCommit;
+    if(!sourceCommit)throw Error('No candidate for '+values.to+'; pass --source FULL_COMMIT.');
+    if(!values.bypass&&!candidates.some(item=>item.sourceCommit===sourceCommit))throw Error('Commit is not a candidate for '+values.to+'. Use --bypass --reason TEXT to deploy it anyway.');
+    if (sessionId) await ensureSourceSession('CLI Pipeline deploy');
+    process.stderr.write('Deploy '+requestId+' of '+sourceCommit.slice(0,12)+' to '+values.to+(values.bypass?' (bypass)':'')+'\n');
+    const result=await call('p1_pipeline',{action:'deploy',pipelineId:argument,stage:values.to,sourceCommit,expectedRevision:pipeline.gateRevision??0,requestId,
+      ...(values.bypass?{bypass:true,reason:values.reason}:{}),...(values.rebuild?{rebuild:true}:{}),
+      x_aglit_ai_approval_request:values.bypass?'Bypass the workflow and deploy this commit to the selected stage?':'Deploy this candidate to the selected stage?'},85);
+    return {request_id:requestId,pipeline_id:argument,stage:values.to,source_commit:sourceCommit,result};
+  }
   if(command==='pipelines-promote'){
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
     const pipeline=selected.pipeline||selected,run=pipeline.currentRun;
@@ -275,6 +304,9 @@ function format(command,value) {
   else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
   else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
+  else if (command === 'pipelines-candidates') lines = Object.entries(value.stages || {}).flatMap(([stage,entry]) => [
+    stage+(entry.deployed ? ' (deployed '+clean(entry.deployed.sourceCommit).slice(0,12)+')' : ''),
+    ...entry.candidates.map(item => '  '+[clean(item.sourceCommit).slice(0,12),item.origin,item.deployments?.[0]?.status || 'not deployed',item.subject].map(clean).join('\t'))]);
   else return JSON.stringify(value,null,2)+'\n';
   return [...lines,...notes].join('\n')+'\n';
 }

@@ -312,6 +312,9 @@ components:
         status: { type: string }
         activeRunId: { type: string }
         pendingSourceCommit: { type: string }
+        openRunIds: { type: array, items: { type: string } }
+        stageCandidates: { type: object, additionalProperties: { type: array, items: { type: object, additionalProperties: true } } }
+        stageDeployed: { type: object, additionalProperties: { type: object, additionalProperties: true } }
         repositoryUrl: { type: string }
         branch: { type: string }
         packageName: { type: string }

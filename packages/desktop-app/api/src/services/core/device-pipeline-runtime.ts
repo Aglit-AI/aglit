@@ -310,11 +310,11 @@ export async function readDevicePipelineRepairActivity(): Promise<
     if (pipelines.length > 64) throw new Error('Pipeline activity bound exceeded');
     let activeLocalReferences = 0, runCount = 0, attemptCount = 0;
     for (const entry of pipelines) {
-      const pipeline = entry as typeof entry & { retainedRunIds?: string[]; preparationHold?: unknown };
+      const pipeline = entry as typeof entry & { retainedRunIds?: string[]; openRunIds?: string[]; preparationHold?: unknown };
       if (pipeline.preparationHold) activeLocalReferences++;
       if (pipeline.retainedRunIds !== undefined && !Array.isArray(pipeline.retainedRunIds))
         throw new Error('Retained activity unavailable');
-      for (const id of new Set([...(pipeline.retainedRunIds ?? []), ...(pipeline.activeRunId ? [pipeline.activeRunId] : [])])) {
+      for (const id of new Set([...(pipeline.retainedRunIds ?? []), ...(Array.isArray(pipeline.openRunIds) ? pipeline.openRunIds : pipeline.activeRunId ? [pipeline.activeRunId] : [])])) {
         if (++runCount > 64) throw new Error('Pipeline activity bound exceeded');
         const run = await service.getRun(pipeline.id, id);
         if (!Array.isArray(run.commands) || run.commands.length > 128) throw new Error('Pipeline activity incomplete');
