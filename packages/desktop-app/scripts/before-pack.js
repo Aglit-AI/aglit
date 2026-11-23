@@ -598,6 +598,8 @@ function resolvePackageSourceDir({ projectRoot, packageName }) {
         projectRoot,
         path.join(projectRoot, 'node_modules'),
         path.join(projectRoot, 'packages', 'desktop-app'),
+        // pnpm's isolated Windows install hoists transitive native packages here.
+        path.join(projectRoot, 'node_modules', '.pnpm', 'node_modules'),
       ],
     });
     return path.dirname(packageJsonPath);
