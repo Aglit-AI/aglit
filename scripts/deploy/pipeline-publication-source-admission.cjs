@@ -268,7 +268,9 @@ function controlRejected(error){
 }
 function publicationTransportUnavailable(error){
  const message=error?.message??'';
- return ['ECONNRESET','ECONNREFUSED','EPIPE'].includes(error?.code)||message==='fetch failed'||
+ // Set only by the local timer after this fixed read's native handshake.
+ return error?.authenticatedPublicationReadTimeout === true ||
+   ['ECONNRESET','ECONNREFUSED','EPIPE'].includes(error?.code)||message==='fetch failed'||
    message==='Waiting for the enrolled Pipeline owner inventory'||
    message==='Native connection closed before command acknowledgement'||
    /^Managed-device Realtime request timed out after \d+ms$/.test(message)||

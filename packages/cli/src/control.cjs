@@ -71,7 +71,11 @@ function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTime
     const timeout = setTimeout(() => {
       const phase = authenticated ? 'waiting for the reply' : 'waiting for the Desktop handshake';
       const guidance = authenticated ? ' Its outcome may be uncertain. Check aglit status before retrying.' : '';
-      finish(Error('Native command timed out (' + action + ', ' + phase + ').' + guidance));
+      const error = Error('Native command timed out (' + action + ', ' + phase + ').' + guidance);
+      // Only this authenticated read may be retried by publication admission.
+      if (action === 'pipelines-cli-acceptance' && authenticated)
+        error.authenticatedPublicationReadTimeout = true;
+      finish(error);
     }, timeoutMs);
     const finish = (error, result) => {
       if (settled) return;
