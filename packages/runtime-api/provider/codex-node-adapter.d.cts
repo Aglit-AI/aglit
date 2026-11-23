@@ -38,9 +38,9 @@ export interface CodexSystemBindings<Guard extends { manifestPath: string }> {
   refreshCodexAgentSkills(employeeId: string, codexSkillsDirectory: string): Promise<unknown>;
   resolveProviderPlanInfo(provider: 'codex'): ProviderPlanInfo;
   normalizeCodexCompatibleModel(provider: string | null | undefined, model: string | null | undefined): string | null;
-  buildCodexNativeSearchGuardSource(options: { rgPath: string; workspacePath: string; memoryPath?: string }): string;
-  CODEX_NATIVE_SEARCH_HOOK_FILENAME: string;
-  resolveCodexNativeSearchBinary(envPath?: string): string | null;
+  buildCodexNativeReadGuardSource(binaries: Record<string, string>): string;
+  CODEX_NATIVE_READ_HOOK_FILENAME: string;
+  resolveCodexNativeReadBinaries(): Record<string, string> | null;
   flushNativeControl(context: AdapterInvocationContext): Promise<void>;
   recordDelegatedRepairProviderEvent(sessionId: string, provider: string, event: unknown): { message: string; severity: string; fingerprint: string } | null;
   recordDelegatedRepairQuotaFailure(sessionId: string, provider: string): unknown;

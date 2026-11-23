@@ -143,7 +143,8 @@ export class ProviderProcessManagerService {
         command, args, cwd, displayCommand, cleanupFn, terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
         ...options.codexNative,
-        tools: await createCodexRuntimeTools(options.codexNative.employeeId, options.codexNative.sessionId, options.codexNative.taskRunIdentity),
+        tools: await createCodexRuntimeTools(options.codexNative.employeeId, options.codexNative.sessionId, options.codexNative.taskRunIdentity,
+          { nativeRead: env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1' && env.AGLIT_CODEX_NATIVE_IO_ENABLED !== '1' }),
         guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
       };
       if (!options.codexNative.resident) {
@@ -165,7 +166,7 @@ export class ProviderProcessManagerService {
         developerInstructions: options.codexNative.input.developerInstructions,
         env: Object.entries(nativeOptions.env).sort(([a], [b]) => a.localeCompare(b))}));
       for (const name of ['config.toml', 'hooks.json', 'native-plugin.json', 'mcp-only-guard.cjs',
-        'native-lifecycle.cjs', 'pending-native-mcp-stop.cjs', 'hooks/native-search-guard.cjs']) {
+        'native-lifecycle.cjs', 'pending-native-mcp-stop.cjs', 'hooks/native-read-guard.cjs']) {
         const file = path.join(home, name); digest.update(name);
         try {
           const before = fs.lstatSync(file);

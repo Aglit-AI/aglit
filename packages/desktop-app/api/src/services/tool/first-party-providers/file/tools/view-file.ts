@@ -38,19 +38,13 @@ interface PdfExtractionResult {
   pageCount: number;
 }
 
-const VISION_CAPABLE_PROVIDERS = new Set(['codex', 'claude', 'gemini', 'grok', 'qwen']);
 const MAX_VIEW_FILE_BYTES = 100 * 1024 * 1024; // 100MB hard limit for returned file content/metadata flows
 const MAX_JSON_PRETTY_PRINT_BYTES = 5 * 1024 * 1024;
 const DEFAULT_TEXT_VIEW_LINES = 400;
 const MAX_TEXT_VIEW_LINES = 2_000;
 const MAX_TEXT_VIEW_BYTES = 2 * 1024 * 1024;
-// Providers with a known built-in image viewer tool (view_image).
-// Codex also consumes normal MCP image blocks: return pixels for audited QA,
-// rather than only a path requiring a separate unbound native image-view event.
-const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set<string>();
-// Providers that can consume MCP tool result image content (type: "image").
-// Exclude Gemini and Grok: both should prefer native read_file on the session-read link
-// rather than consuming large image blobs in tool results.
+// Providers that consume MCP tool-result image blocks. An explicit view returns the
+// (downscaled) pixels for audited QA instead of a path needing a second view_image call.
 const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['codex', 'claude', 'qwen']);
 const MAX_INSPECTION_IMAGE_BYTES = 256 * 1024;
 const MODEL_MIME_HINTS = ['gltf', 'stl', 'fbx', 'obj', 'usdz'];
@@ -350,15 +344,10 @@ export class ViewFileTool {
         const fileSize = formatFileSize(stats.size);
         const isUserInitiated = (args as any)?.__userInitiated === true;
         const provider = context?.provider ?? null;
-        const providerSupportsVision = provider ? VISION_CAPABLE_PROVIDERS.has(provider) : false;
-        const providerHasViewImageTool = provider
-          ? PROVIDERS_WITH_VIEW_IMAGE_TOOL.has(provider)
-          : false;
         const shouldInlineImageForAssistant =
           isImage &&
           !isUserInitiated &&
           Boolean(provider) &&
-          !providerHasViewImageTool &&
           PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES.has(provider as any);
 
         let inlineImageContent: {
@@ -397,44 +386,12 @@ export class ViewFileTool {
           }
         }
 
-        const imageGuidanceText = (() => {
-          if (!isImage) {
-            return `Binary file: ${absolutePath} (${fileSize}).${
-              sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
-            }`;
-          }
-
-          // Vision-capable providers should not need the fallback vision sub-invocation tool.
-          if (providerSupportsVision) {
-            if (providerHasViewImageTool) {
-              return `Image file: ${absolutePath} (${fileSize}).${
-                sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
-              } Use the built-in view_image tool to inspect this image${
-                sessionReadPath ? ` (use the session read path above)` : ''
-              }, then answer from what you see.`;
-            }
-            if (provider === 'gemini' || provider === 'grok') {
-              const readerName = provider === 'gemini' ? 'Gemini' : 'Grok';
-              return `Image file: ${absolutePath} (${fileSize}).${
-                sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
-              } ${readerName} should NOT use base64 from tool results. Instead: call p1_file view first (already done), then call ${readerName}'s built-in read_file tool on the session read path${
-                sessionReadPath ? '' : ' (if present)'
-              } and answer from what you see.`;
-            }
-            return `Image file: ${absolutePath} (${fileSize}).${
-              sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
-            } If your provider supports a built-in view_image tool, use it${
-              sessionReadPath ? ` (use the session read path above)` : ''
-            }. Otherwise, use the attached image content in this tool result to answer directly.`;
-          }
-
-          // Text-only providers need the dedicated vision fallback.
-          return `Image file: ${absolutePath} (${fileSize}).${
-            sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
-          } To inspect this image, prefer the built-in view_image tool if available${
-            sessionReadPath ? ` (use the session read path above)` : ''
-          }. Otherwise, inspect the attached image content. If no image-capable reader is available, report that limitation instead of guessing.`;
-        })();
+        const readPathNote = sessionReadPath ? ` Session read path: ${sessionReadPath}.` : '';
+        const imageGuidanceText = !isImage
+          ? `Binary file: ${absolutePath} (${fileSize}).${readPathNote}`
+          : `Image file: ${absolutePath} (${fileSize}).${readPathNote} ${inlineImageContent
+            ? 'The image is attached; answer from what you see.'
+            : 'Open it with view_image if available; otherwise report that no image reader is available instead of guessing.'}`;
 
         let previewAssetUri: string | undefined;
         let previewSharedPath: string | undefined;

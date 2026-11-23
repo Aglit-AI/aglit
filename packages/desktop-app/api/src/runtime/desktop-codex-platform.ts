@@ -13,10 +13,10 @@ import {
 import { resolveProviderPlanInfo } from '../services/provider/provider-plan-status';
 import { normalizeCodexCompatibleModel } from '../services/provider/codex-model-compat';
 import {
-  buildCodexNativeSearchGuardSource,
-  CODEX_NATIVE_SEARCH_HOOK_FILENAME,
-  resolveCodexNativeSearchBinary,
-} from '../services/provider/adapters/codex-native-search';
+  buildCodexNativeReadGuardSource,
+  CODEX_NATIVE_READ_HOOK_FILENAME,
+  resolveCodexNativeReadBinaries,
+} from '../services/provider/adapters/codex-native-read';
 import { getCodexNativeControlService, nativeControlContext } from '../services/provider/adapters/codex-native-control-mirror';
 import {
   recordDelegatedRepairProviderEvent,
@@ -43,9 +43,9 @@ export const DesktopCodexAdapter = createCodexSystemAdapter({
   refreshCodexAgentSkills,
   resolveProviderPlanInfo,
   normalizeCodexCompatibleModel,
-  buildCodexNativeSearchGuardSource,
-  CODEX_NATIVE_SEARCH_HOOK_FILENAME,
-  resolveCodexNativeSearchBinary,
+  buildCodexNativeReadGuardSource,
+  CODEX_NATIVE_READ_HOOK_FILENAME,
+  resolveCodexNativeReadBinaries,
   recordDelegatedRepairProviderEvent,
   recordDelegatedRepairQuotaFailure,
   observeCodexLifecycleHook,

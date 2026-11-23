@@ -10,6 +10,8 @@ process.stdin.on('end', () => {
     // These built-ins manage only the current Codex thread or its input waiter.
     if (['request_user_input','get_goal','create_goal','update_goal'].includes(name)) return;
     if ((policy ? policy.nativeIoEnabled===true : process.env.AGLIT_CODEX_NATIVE_IO_ENABLED==='1') && ['Bash','exec_command','write_stdin','apply_patch','Read','read_file','view_image','ViewImage'].includes(name)) return;
+    // Read-only mode: the read guard hook validates every shell command separately.
+    if ((policy ? policy.nativeReadEnabled===true : process.env.AGLIT_CODEX_NATIVE_READ_ENABLED==='1') && ['Bash','exec_command','view_image','ViewImage'].includes(name)) return;
     if (typeof name==='string' && name.startsWith('mcp__')) return;
     if (typeof name==='string' && (policy ? policy.tools : JSON.parse(process.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES || '[]')).includes(name)) return;
     try {

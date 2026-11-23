@@ -100,19 +100,6 @@ export const resolveProviderWorkingDirectoryForTest = (
   return resolved;
 };
 
-export const canEnableCodexNativeSearchForTest = (params: {
-  provider: string;
-  featureEnabled: boolean;
-  workspacePath: string | undefined;
-  hasSearchAccess: boolean;
-  nativeSearchBinaryPath: string | null;
-}): boolean =>
-  params.provider === 'codex' &&
-  params.featureEnabled &&
-  Boolean(params.workspacePath) &&
-  params.hasSearchAccess &&
-  Boolean(params.nativeSearchBinaryPath);
-
 const normalizeRequestedProviderModel = (
   _provider: Provider | string | null | undefined,
   model: string | null | undefined
@@ -180,7 +167,7 @@ import type {
   StreamEventResult,
 } from '@aglit-ai/runtime-api/provider/contracts';
 import { DesktopCodexAdapter as CodexAdapter } from '../../runtime/desktop-codex-platform';
-import { resolveCodexNativeSearchBinary } from '../provider/adapters/codex-native-search';
+import { resolveCodexNativeReadBinaries } from '../provider/adapters/codex-native-read';
 import {
   isSuccessfulTerminalSystemToolResult,
 } from '@aglit-ai/runtime-api/node/conversations/provider-finalization-policy';
@@ -210,13 +197,6 @@ export interface ProviderInvocationRequest {
   providerArgs?: string[];
   additionalEnv?: Record<string, string>;
   workingDirectory?: string;
-  /**
-   * Canonical project root that provider-native search may inspect. This is
-   * deliberately separate from workingDirectory because deny-by-default chat
-   * sessions may execute from session storage while still having explicit
-   * p1_file search access to a checked-out project.
-   */
-  nativeSearchWorkspacePath?: string;
   imageAttachment?: {
     path: string;
     mimeType: string;
@@ -4988,42 +4968,13 @@ export class ChatOrchestratorService {
     const codexRegistryControlEnabled = true;
     const codexFileWriteEnabled =
       this.hasWritableP1FileAccess(effectiveAgentConfig, request.disableTools === true);
-    const requestedCodexNativeSearchWorkspacePath = request.nativeSearchWorkspacePath?.trim();
-    let codexNativeSearchWorkspacePath: string | undefined;
-    if (requestedCodexNativeSearchWorkspacePath) {
-      try {
-        const canonicalPath = fs.realpathSync(requestedCodexNativeSearchWorkspacePath);
-        if (
-          fs.statSync(canonicalPath).isDirectory() &&
-          !isAppBundleExecutableDirectory(canonicalPath)
-        ) {
-          codexNativeSearchWorkspacePath = canonicalPath;
-        }
-      } catch {
-        codexNativeSearchWorkspacePath = undefined;
-      }
-    }
-    const codexNativeSearchEnabled = canEnableCodexNativeSearchForTest({
-      provider,
-      featureEnabled: !codexRegistryControlEnabled && process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0',
-      workspacePath: codexNativeSearchWorkspacePath,
-      hasSearchAccess: this.hasP1FileSearchAccess(
-        effectiveAgentConfig,
-        request.disableTools === true
-      ),
-      nativeSearchBinaryPath: resolveCodexNativeSearchBinary(),
-    });
-    if (codexNativeSearchEnabled && typeof effectivePrompt === 'string') {
-      effectivePrompt = this.appendPromptSection(
-        effectivePrompt,
-        [
-          'Native Codex repository search is enabled for this turn.',
-          'For a direct ripgrep (`rg`) repository search, use Codex native command execution.',
-          'Do not route that search through p1_terminal or p1_file; Aglit mirrors the completed native command into the normal p1_file search preview.',
-          'The native command guard rejects every command other than a conservative direct rg invocation.',
-        ].join('\n')
-      );
-    }
+    // Read-only native mode: Codex's own view_image plus a read-guarded shell replace
+    // p1_file search. It needs the authority of unrestricted, auto-approved p1_file reads.
+    const codexNativeReadEnabled = provider === 'codex' && autoApproveToolsEnabled &&
+      process.env.AGLIT_ENABLE_CODEX_NATIVE_READ_TOOLS !== '0' &&
+      this.hasToolAccess(effectiveAgentConfig, 'p1_file', request.disableTools === true) &&
+      this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, 'p1_file') &&
+      resolveCodexNativeReadBinaries() !== null;
     const codexComputerUseEnabled =
       !codexRegistryControlEnabled &&
       process.env.AGLIT_ENABLE_CODEX_CUA !== '0' &&
@@ -5039,7 +4990,7 @@ export class ChatOrchestratorService {
         this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, id));
     baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = codexNativeIoEnabled ? '1' : '0';
     baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '0';
-    baseEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '0';
+    baseEnv.AGLIT_CODEX_NATIVE_READ_ENABLED = codexNativeReadEnabled ? '1' : '0';
     baseEnv.AGLIT_CODEX_HOOK_GENERATION = provider === 'codex' && request.isSubInvocation !== true && request.retainCodexProcess === true
       ? idleResidentCodexHookGeneration(sessionId, employeeId, path.join(sessionPath, '.codex-home', '.codex')) ?? randomUUID()
       : randomUUID();
@@ -5047,21 +4998,15 @@ export class ChatOrchestratorService {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
       codexBypassApprovals: autoApproveToolsEnabled,
       codexComputerUseEnabled,
-      codexNativeSearchEnabled,
+      codexNativeReadEnabled,
     });
     {
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
-      providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-search-tools');
+      providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-read-tools');
       if (!codexRegistryControlEnabled && codexFileWriteEnabled && process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0') {
         providerArgs.push('--aglit-enable-native-edit-tools');
       }
-      if (codexNativeSearchEnabled) {
-        providerArgs.push('--aglit-enable-native-search-tools');
-        baseEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '1';
-        if (codexNativeSearchWorkspacePath) {
-          baseEnv.AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH = codexNativeSearchWorkspacePath;
-        }
-      }
+      if (codexNativeReadEnabled) providerArgs.push('--aglit-enable-native-read-tools');
     }
 
 
@@ -5265,7 +5210,7 @@ invocationEnv.OPENAI_MODEL = requestedModel;
       configEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE!;
       configEnv.AGLIT_CODEX_HOOK_GENERATION = baseEnv.AGLIT_CODEX_HOOK_GENERATION!;
       configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
-      configEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = codexNativeSearchEnabled ? '1' : '0';
+      configEnv.AGLIT_CODEX_NATIVE_READ_ENABLED = codexNativeReadEnabled ? '1' : '0';
     }
     // Pass agent config to MCP server to skip ~1 second SDK fetch
     // Use file-based approach to avoid Windows ENAMETOOLONG error with large env vars
@@ -5836,30 +5781,6 @@ configEnv.OPENAI_MODEL = requestedModel;
     return normalizedAllowedActions.some(action => writableActions.has(action));
   }
 
-  private hasP1FileSearchAccess(
-    agentConfig: AgentConfig | null | undefined,
-    disableTools: boolean
-  ): boolean {
-    if (!this.hasToolAccess(agentConfig, 'p1_file', disableTools)) return false;
-    const context = (
-      agentConfig?.toolIdToAgentSpecificToolContext as Record<string, unknown> | undefined
-    )?.p1_file as Record<string, unknown> | undefined;
-    const rawAllowedActions = context?.allowedActions;
-    if (!Array.isArray(rawAllowedActions) || rawAllowedActions.length === 0) return true;
-    const allowedActions = new Set(
-      rawAllowedActions
-        .filter((action): action is string => typeof action === 'string')
-        .map(action => action.trim().toLowerCase())
-        .filter(Boolean)
-    );
-    return (
-      allowedActions.has('*') ||
-      allowedActions.has('search') ||
-      allowedActions.has('search_paths') ||
-      allowedActions.has('search_content')
-    );
-  }
-
   private async hasNativeControlProfiles(agent: AgentConfig | null | undefined): Promise<boolean> {
     const { BrowserProfileService } = await import('../profile/browser-profile-service');
     const { DesktopAppProfileService } = await import('../profile/desktop-app-profile-service');
@@ -5941,11 +5862,11 @@ configEnv.OPENAI_MODEL = requestedModel;
       codexSandboxMode?: 'read-only' | 'workspace-write';
       codexBypassApprovals?: boolean;
       codexComputerUseEnabled?: boolean;
-      codexNativeSearchEnabled?: boolean;
+      codexNativeReadEnabled?: boolean;
     }
   ): string[] {
     const args = [...baseArgs];
-    const enforceMcpOnly = options?.codexNativeSearchEnabled !== true;
+    const enforceMcpOnly = options?.codexNativeReadEnabled !== true;
 
     {
       const ensureConfigOverride = (key: string, value: string) => {

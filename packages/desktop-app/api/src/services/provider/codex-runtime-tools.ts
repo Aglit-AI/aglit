@@ -26,7 +26,16 @@ const nativeTaskExecutions = new AsyncLocalStorage<NativeTaskRunContext | undefi
 export const getNativeTaskRunContext = () => nativeTaskExecutions.getStore();
 
 /** Platform tools stay in the owning runtime. Codex calls never leave this process. */
-export async function createCodexRuntimeTools(employeeId: string, sessionId: string, taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>) {
+// Native read mode serves these with Codex's own read-only shell and view_image.
+const NATIVE_READ_REPLACED_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  p1_file: new Set(['search', 'search_paths', 'search_content']),
+};
+const NATIVE_READ_NOTE = 'Read text files with the native shell (one direct rg, cat, head, tail, sed -n, wc, ls or nl command; ' +
+  'no pipes, redirects or chaining; set workdir instead of cd) and images with view_image. ' +
+  'Use p1_file view for PDFs and other documents, and Aglit tools for every write or other command.';
+
+export async function createCodexRuntimeTools(employeeId: string, sessionId: string, taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>,
+  options: Readonly<{ nativeRead?: boolean }> = {}) {
   const sessionPath = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { employeeId, sessionId });
   // This identity comes only from the provider route's validated durable launch,
   // never the mutable session projection or a model-supplied tool argument.
@@ -48,11 +57,13 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
   // Codex persists dynamic catalogues on thread creation; existing threads retain
   // their original catalogue and history. Fresh threads receive this projection.
   // Codex resends this catalogue on every request; send the model a compacted copy.
-  const definitions = [compactCodexToolCatalogue({ type: 'namespace', name: 'aglit', description: 'Tools on this computer',
+  const definitions = [compactCodexToolCatalogue({ type: 'namespace', name: 'aglit',
+    description: options.nativeRead ? `Tools on this computer. ${NATIVE_READ_NOTE}` : 'Tools on this computer',
     tools: tools.flatMap(tool => {
       const exactSchemas = getToolSchema(tool.id)?.actionInputSchemas;
+      const replaced = options.nativeRead ? NATIVE_READ_REPLACED_ACTIONS[tool.id] : undefined;
       const actions = exactSchemas
-        ? listSchemaActionNames(tool.inputSchema).filter(action => !!exactSchemas[action])
+        ? listSchemaActionNames(tool.inputSchema).filter(action => !!exactSchemas[action] && !replaced?.has(action))
         : undefined;
       if (exactSchemas && !actions?.length) return [];
       return [{ type: 'function', name: tool.id,
