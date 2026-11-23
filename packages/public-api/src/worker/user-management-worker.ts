@@ -103,6 +103,7 @@ import {
 
 // Import Cloudflare Workers types
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
+import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
 
 const isLocalDevHost = (hostname: string): boolean =>
   hostname === 'localhost' ||
@@ -5756,6 +5757,20 @@ app.get('/me/remote-access', requireAuth, async c => {
 // ======================================================================
 userManagementApiOnlyApp.post('/me/devices/:deviceId/heartbeat', requireAuth, handleUserDeviceHeartbeat);
 
+/** Tell this account's open streams (computers and Console tabs) to re-read the list.
+ * Best effort: a missed notice only delays a change until that reader reconnects. */
+async function publishDevicesChanged(env: WorkerContext['env'], userId: string): Promise<void> {
+  try {
+    const stub = notificationEventStub(env as NotificationEventEnv, userId);
+    const response = await stub?.fetch('https://user.internal/devices-changed', { method: 'POST' });
+    if (response && !response.ok) throw Error(`HTTP ${response.status}`);
+  } catch (error) {
+    console.warn('[UserManagement] Device list change notice failed', {
+      userId, error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 /**
  * POST /me/devices
  * Register or update a user-owned device for remote access.
@@ -5926,6 +5941,8 @@ app.post('/me/devices', requireAuth, async c => {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    // Repeat registrations returned above; this write changed the list.
+    await publishDevicesChanged(c.env, authenticatedUser.id);
 
     return c.json({
       success: true,
@@ -6006,6 +6023,7 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
       deleteGlobalRemoteDeviceIndexes(c.env, deviceId),
       syncDemoSubdomainRegistration(c.env, authenticatedUser, nextRecord),
     ]);
+    await publishDevicesChanged(c.env, authenticatedUser.id);
 
     return c.json({
       success: true,
