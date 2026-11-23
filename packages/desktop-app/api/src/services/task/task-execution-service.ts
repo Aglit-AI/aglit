@@ -6198,6 +6198,67 @@ export class TaskExecutionService {
     );
   }
 
+  /**
+   * A triggerless task's explicit `nextRunAt` is its owner's continuation request ("retry at
+   * 04:47"). When it comes due while the run is parked after a reply, continue that same run and
+   * session the way a user message would. Otherwise every tick deduplicates onto the paused row,
+   * returns, and leaves `nextRunAt` due forever. A wait condition or a user pause still owns its
+   * row: then only the stale request is cleared.
+   */
+  private async continueScheduledPausedRun(
+    task: Task,
+    durableRun: DurableTaskRun,
+    context: { triggerSource: string; explicitRunId: boolean }
+  ): Promise<DurableTaskRun> {
+    const due =
+      context.triggerSource === 'time' &&
+      !context.explicitRunId &&
+      !getTimeTrigger(task.trigger) &&
+      typeof task.nextRunAt === 'string' &&
+      Date.parse(task.nextRunAt) <= Date.now();
+    if (!due) return durableRun;
+    const log = {
+      taskId: task.id,
+      ticketId: task.ticketId,
+      runId: durableRun.id,
+      sessionId: durableRun.sessionId,
+      nextRunAt: task.nextRunAt,
+    };
+    if (task.status !== 'active' || durableRun.waitCondition || durableRun.waitReason) {
+      await this.taskService.updateTask(task.id, { nextRunAt: null });
+      appendTaskSchedulerDebugLog('durable_runtime.scheduled_continuation_dropped', {
+        ...log,
+        reason:
+          task.status !== 'active'
+            ? `task_${task.status}`
+            : durableRun.waitCondition
+              ? 'durable_wait_owns_run'
+              : 'paused_by_user',
+      });
+      return durableRun;
+    }
+    try {
+      const { resumedRunId } = await this.prepareTaskForContinuation(task, {
+        sessionId: durableRun.sessionId,
+      });
+      const resumed =
+        resumedRunId === durableRun.id ? await this.durableRuntime.get(durableRun.id) : null;
+      appendTaskSchedulerDebugLog('durable_runtime.scheduled_continuation_resumed', {
+        ...log,
+        resumedRunId,
+        state: resumed?.state ?? null,
+      });
+      return resumed?.state === 'waiting' ? resumed : durableRun;
+    } catch (error) {
+      // e.g. the paused provider is still exiting; nextRunAt stays due for the next tick.
+      appendTaskSchedulerDebugLog('durable_runtime.scheduled_continuation_deferred', {
+        ...log,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return durableRun;
+    }
+  }
+
   private async startTaskExecution(
     task: Task,
     options?: {
@@ -6485,6 +6546,12 @@ export class TaskExecutionService {
       throw new Error(`Persistent task ${task.id} durable run does not own its canonical chat`);
     }
     if (deduplicated) {
+      if (durableRun.state === 'paused') {
+        durableRun = await this.continueScheduledPausedRun(task, durableRun, {
+          triggerSource,
+          explicitRunId: Boolean(options?.runtime?.runId),
+        });
+      }
       // A repeated trigger is not readiness or explicit input. Paused rows must only be
       // reopened by continuation/resume or by a satisfied persisted wait condition.
       if (durableRun.state !== 'waiting') {
