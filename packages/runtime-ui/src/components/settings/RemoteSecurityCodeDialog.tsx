@@ -12,7 +12,7 @@ export function RemoteSecurityCodeDialog({ isOpen, onClose, children, standalone
   if (!isOpen) return null;
   // The native window is already the dialog; do not nest a modal/backdrop in it.
   if (standalone) return <div role="dialog" aria-modal="true" aria-label="Remote sign-in approval"
-    className="flex h-screen min-h-0 w-full flex-col overflow-auto bg-white p-8 text-neutral-950">{content}</div>;
+    className="flex h-screen min-h-0 w-full flex-col overflow-auto bg-[var(--aglit-color-surface)] p-8 text-[var(--aglit-color-text)]">{content}</div>;
   return <Dialog isOpen={isOpen} onClose={onClose} maxWidth="md" headerContent={null}
     showCloseButton={false} compactNavigation={false} fullScreenOnCompact={false}
     zIndex={zIndex} contentClassName="p-0">

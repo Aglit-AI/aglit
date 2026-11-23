@@ -31,9 +31,9 @@ export function OneTimeCodeField({
   placeholder = '000000',
   maxLength = 6,
   autoComplete = 'one-time-code',
-  labelClassName = 'text-blue-200/70',
-  resendClassName = 'text-blue-200/80 hover:text-white',
-  inputClassName = 'border-blue-400/40 bg-slate-950/80 text-blue-50 focus:border-blue-400 focus:ring-blue-500/40',
+  labelClassName = 'text-[var(--aglit-color-secondary)]',
+  resendClassName = 'text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]',
+  inputClassName = 'border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] text-[var(--aglit-color-text)] focus:border-[var(--aglit-color-focus)] focus:ring-[var(--aglit-color-focus)]',
 }: OneTimeCodeFieldProps) {
   return (
     <div className="space-y-2">
