@@ -457,7 +457,11 @@ function start() {
   const installed = readInstallation();
   verifyRuntime(installed.executable, installed, {allowLegacyInstalled: true});
   // Desktop requires a protected profile DACL for native scheduler custody.
-  if (process.platform === 'win32' && !miniComputer) privateDirectory(profile, {protectInherited: true});
+  if (process.platform === 'win32' && !miniComputer) {
+    privateDirectory(profile, {protectInherited: true});
+    const pipelines = path.join(profile, 'pipelines');
+    if (fs.existsSync(pipelines)) privateDirectory(pipelines, {protectInherited: true});
+  }
   runtimePorts();
   const env = { ...process.env };
   // Do not let an operator's guest/development environment adopt another identity.
