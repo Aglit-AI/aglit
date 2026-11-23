@@ -343,7 +343,7 @@ body,
 
 .settings-section-shell [class*='bg-slate-800'],
 .settings-section-shell [class*='bg-slate-700'] {
-  background-color: #f5f5f5 !important;
+  background-color: var(--aglit-color-on-code) !important;
 }
 
 .settings-section-shell [class*='border-slate-800'],
@@ -4171,12 +4171,12 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 .aglit-remote-chat-light-theme .markdown-content pre,
 .aglit-new-chat-embedded-panel .markdown-content pre code,
 .aglit-remote-chat-light-theme .markdown-content pre code {
-  color: #f5f5f5 !important;
+  color: var(--aglit-color-on-code) !important;
 }
 
 .aglit-new-chat-embedded-panel .markdown-content :not(pre) > code,
 .aglit-remote-chat-light-theme .markdown-content :not(pre) > code {
-  color: #f5f5f5 !important;
+  color: var(--aglit-color-on-code) !important;
 }
 
 .aglit-new-chat-drawer {
