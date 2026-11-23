@@ -9,7 +9,7 @@ const options = {
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'chats-list':['employee','limit','json'],
-  'chats-send':['employee','chat','message','file','request-id','json'],
+  'chats-send':['employee','chat','message','file','request-id','model','json'],
   'tasks-create':['employee','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
   'tasks-list':['employee','search','status','limit','cursor','json'], 'tasks-get':['employee','json'],
@@ -76,6 +76,11 @@ function validate(command, argument, values) {
   if (values['source-session'] !== undefined && !uuid.test(values['source-session']))
     throw Error('Provide the original local source-session UUID.');
   if (command === 'tasks-get') id(argument,'task');
+  if (command === 'chats-send' && values.model !== undefined) {
+    if (typeof values.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}$/.test(values.model))
+      throw Error('Provide an exact --model MODEL_ID.');
+    if (values.chat !== undefined) throw Error('--model selects the model for a new chat; omit --chat.');
+  }
   if (values.limit !== undefined && (!/^[0-9]+$/.test(values.limit) || Number(values.limit) < 1 || Number(values.limit) > 100))
     throw Error('--limit must be an integer from 1 to 100.');
   if (values.status !== undefined && !['draft','active','paused','ready_for_review','completed'].includes(values.status)) throw Error('Use --status draft|active|paused|ready_for_review|completed.');
@@ -159,6 +164,7 @@ async function managementCommand(configPath, control, command, argument, values,
       const launcher = name === 'production' ? 'aglit' : 'aglit-'+name;
       const remote = ['chats',sending ? 'send' : 'list','--employee',target];
       if (sending) remote.push('--file','-','--request-id',messageId);
+      if (values.model) remote.push('--model',values.model);
       if (values.chat) remote.push('--chat',values.chat);
       if (values.limit) remote.push('--limit',values.limit);
       if (values.json) remote.push('--json');
@@ -168,7 +174,21 @@ async function managementCommand(configPath, control, command, argument, values,
       await require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
       return {forwarded:true};
     }
-    if (!sending) return call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
+    if (!sending) {
+      const result = await call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
+      return {...result,summaries:(result.summaries ?? []).map(row => ({...row,model:row.sessionContext?.providerSettings?.chatModel ?? null}))};
+    }
+    let selectedModel;
+    if (values.model) {
+      const catalog = await require('./model-connections.cjs').listModelConnections(control);
+      if (catalog.selection.status === 'discovery-unavailable') throw Error('Cannot verify --model: model discovery is unavailable.');
+      const connectionId = catalog.selection.connection_id;
+      const providers = new Set(catalog.connections.filter(connection => connection.available &&
+        (connection.id === connectionId || connection.connection_ids?.includes(connectionId)))
+        .flatMap(connection => (connection.models ?? []).filter(model => model.id === values.model).map(model => model.provider)));
+      if (providers.size !== 1) throw Error('Model is unavailable or ambiguous on the selected connection. See aglit models list.');
+      selectedModel = {provider:[...providers][0],chat_model:values.model};
+    }
     const chatId = values.chat || messageId;
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
     let accepted;
@@ -179,7 +199,7 @@ async function managementCommand(configPath, control, command, argument, values,
     } else {
       const result = await call('p1_chat',{action:'send_message',employee_id:employee,
         message,client_message_id:messageId,create_session_id:chatId,
-        model_connection_source:'device',completion_mode:'queued',focus:false},45);
+        model_connection_source:'device',completion_mode:'queued',focus:false,...selectedModel},45);
       accepted = result.sessionId ?? result._meta?.sessionId;
     }
     if (accepted !== chatId) throw Error('The runtime did not confirm the selected chat. Inspect the chat before retrying.');
@@ -299,8 +319,8 @@ function format(command,value) {
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
   else if (command === 'tasks-create') lines = ['Task: '+clean(value.task?.ticketId || value.taskId),
     'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status)];
-  else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE',...(value.summaries || []).map(row =>
-    [row.id,row.title,row.lastActivity].map(clean).join('\t'))];
+  else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE\tMODEL',...(value.summaries || []).map(row =>
+    [row.id,row.title,row.lastActivity,row.model].map(clean).join('\t'))];
   else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
   else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
