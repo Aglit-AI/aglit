@@ -11,9 +11,25 @@ export type EnrolledAccountDevice = {
   employeeTeam?: { id: string; kind: string; name?: string; ownerEmail?: string };
 };
 
-async function fetchEnrolledAccountDevices(storage: FileStorageManager): Promise<EnrolledAccountDevice[]> {
-  const owner = await currentModelOwner(storage);
-  const response = await fetch(createDesktopPublicApiClient().resolveUrl('/users/me/devices', {}), {
+
+type RosterOwner = Awaited<ReturnType<typeof currentModelOwner>>;
+type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]> };
+let pendingRoster: PendingRoster | undefined;
+const rosterUrl = () => createDesktopPublicApiClient().resolveUrl('/users/me/devices', {});
+const rosterScope = (storage: FileStorageManager, owner: RosterOwner, url: string) =>
+  JSON.stringify([storage.userDataPath, url, owner.ownerId, owner.sessionId]);
+
+async function assertRosterScope(storage: FileStorageManager, scope: string): Promise<void> {
+  const current = await currentModelOwner(storage);
+  if (rosterScope(storage, current, rosterUrl()) !== scope)
+    throw Error('Private device account or API origin changed');
+}
+
+async function fetchEnrolledAccountDevices(
+  storage: FileStorageManager, owner: RosterOwner, url: string, scope: string
+): Promise<EnrolledAccountDevice[]> {
+  await assertRosterScope(storage, scope);
+  const response = await fetch(url, {
     headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store',
     signal: AbortSignal.timeout(10000),
   });
@@ -24,26 +40,15 @@ async function fetchEnrolledAccountDevices(storage: FileStorageManager): Promise
   if (Number(response.headers.get('content-length') ?? 0) > 1024 * 1024) throw Error('Private device inventory is too large');
   const data = await response.json() as { devices?: unknown };
   if (!Array.isArray(data.devices) || data.devices.length > 256) throw Error('Invalid private device inventory');
-  const current = await currentModelOwner(storage);
-  if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Private device account changed');
+  await assertRosterScope(storage, scope);
   return data.devices.filter((device: any) => device && typeof device.deviceId === 'string' &&
     device.enabled !== false && !device.localOnly);
 }
 
-/**
- * One cached device list per signed-in account session. It is never re-read on a timer:
- * (it is cached only once the server has sent a revision on the account stream)
- * the account notification stream says when the list changed (devices_changed), a
- * reconnect replays the current revision (devices_ready), and a lookup that misses
- * re-reads once per revision. Removal may therefore lag until the notice arrives.
- */
-type Roster = { scope: string; refreshed: boolean; devices: Promise<EnrolledAccountDevice[]> };
-let roster: Roster | undefined;
-let knownRevision: number | undefined;
-let following: Promise<void> | undefined;
-
+/** Coalesce only an in-flight authoritative GET. Completed inventories are never cached:
+ * a best-effort notification stream cannot establish continued enrollment or key validity. */
 export function invalidateAccountDeviceRoster(): void {
-  roster = undefined;
+  pendingRoster = undefined;
 }
 
 function abortable<T>(value: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -57,89 +62,23 @@ function abortable<T>(value: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 export async function readEnrolledAccountDevices(storage: FileStorageManager, signal?: AbortSignal,
-  options: { refreshOnce?: boolean } = {}): Promise<EnrolledAccountDevice[]> {
+  _options: { refreshOnce?: boolean } = {}): Promise<EnrolledAccountDevice[]> {
   const owner = await currentModelOwner(storage);
-  const scope = JSON.stringify([owner.ownerId, owner.sessionId]);
-  followAccountDeviceChanges(storage);
-  let entry = roster?.scope === scope ? roster : undefined;
-  if (!entry || (options.refreshOnce && !entry.refreshed)) {
-    const devices = fetchEnrolledAccountDevices(storage);
-    const next: Roster = { scope, refreshed: Boolean(entry || options.refreshOnce), devices };
-    roster = entry = next;
-    // Without a revision from the server (older Public API, or stream not yet up) there is
-    // nothing to say when the list changes, so concurrent readers share one read only.
-    devices.then(() => {
-      if (knownRevision === undefined && roster === next) roster = undefined;
-    }, () => {
-      if (roster === next) roster = undefined;
-    });
+  const url = rosterUrl(), scope = rosterScope(storage, owner, url);
+  let entry = pendingRoster?.scope === scope ? pendingRoster : undefined;
+  if (!entry) {
+    const devices = fetchEnrolledAccountDevices(storage, owner, url, scope);
+    entry = { scope, devices };
+    pendingRoster = entry;
+    const admitted = entry;
+    const settled = () => { if (pendingRoster === admitted) pendingRoster = undefined; };
+    void devices.then(settled, settled);
   }
-  return abortable(entry.devices, signal);
-}
-
-/** Holds the account's notification stream open; reconnects when the server rotates it. */
-function followAccountDeviceChanges(storage: FileStorageManager): void {
-  following ??= (async () => {
-    for (let failures = 0; ;) {
-      let token: string;
-      try {
-        token = (await currentModelOwner(storage)).token;
-      } catch {
-        return; // Signed out: the next read starts following again.
-      }
-      try {
-        const response = await fetch(createDesktopPublicApiClient().resolveUrl('/users/me/push/notifications/stream', {}), {
-          headers: { ...createBearerAuthHeaders(token), Accept: 'text/event-stream' }, redirect: 'error', cache: 'no-store',
-          signal: AbortSignal.timeout(5 * 60_000),
-        });
-        if (response.status === 401 || response.status === 403) {
-          await response.body?.cancel();
-          return;
-        }
-        if (!response.ok || !response.body) throw Error(`Account stream unavailable (HTTP ${response.status})`);
-        await readDeviceRevisions(response.body, revision => {
-          failures = 0;
-          if (revision !== knownRevision) {
-            // The first revision after (re)connecting replays any change made while away.
-            knownRevision = revision;
-            invalidateAccountDeviceRoster();
-          }
-        });
-      } catch {
-        failures++;
-      }
-      const delayMs = failures ? Math.min(60_000, 2_000 * 2 ** Math.min(failures, 5)) : 1_000;
-      await new Promise(resolve => setTimeout(resolve, delayMs).unref?.());
-    }
-  })().finally(() => {
-    following = undefined;
-  });
-}
-
-async function readDeviceRevisions(body: ReadableStream<Uint8Array>, onRevision: (revision: number) => void) {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      buffer += decoder.decode(value, { stream: true });
-      if (buffer.length > 2 * 1024 * 1024) throw Error('Account stream frame too large');
-      let match: RegExpExecArray | null;
-      while ((match = /\r?\n\r?\n/.exec(buffer))) {
-        const lines = buffer.slice(0, match.index).split(/\r?\n/);
-        buffer = buffer.slice(match.index + match[0].length);
-        if (!lines.includes('event: devices_ready') && !lines.includes('event: devices_changed')) continue;
-        try {
-          const data = JSON.parse(lines.filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n'));
-          if (Number.isSafeInteger(data?.revision)) onRevision(data.revision);
-        } catch { /* Malformed notice: keep the cached list. */ }
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
+  const devices = await abortable(entry.devices, signal);
+  signal?.throwIfAborted();
+  await assertRosterScope(storage, scope);
+  signal?.throwIfAborted();
+  return devices;
 }
 
 /** Only enabled native keys enrolled on this account's Personal team. No browser
@@ -149,7 +88,7 @@ export async function personalDeviceEnrollmentTeam(storage: FileStorageManager, 
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
   let enrolled = devices ?? await readEnrolledAccountDevices(storage);
   let own = enrolled.find(device => device.deviceId === deviceId);
-  // A miss or key mismatch may be a change whose notice has not arrived: re-read once.
+  // Enrollment may change during a lookup; re-read a miss or key mismatch once.
   if (!devices && (!own || own.publicKeyFingerprint !== identity.fingerprint)) {
     enrolled = await readEnrolledAccountDevices(storage, undefined, { refreshOnce: true });
     own = enrolled.find(device => device.deviceId === deviceId);
