@@ -97,6 +97,14 @@ async function supervise(file) {
         if (disposition === 'unconfirmed') status = 'interrupted';
         logger.feed('stderr', Buffer.from('Android compiler intermediates after guest-reserve: ' + disposition + '\n'));
       }
+      if (status==='waiting'&&error.capacityReason==='low-space') {
+        // Reclaim retention-bounded device outputs once before waiting, so the
+        // capacity wait can clear on re-admission instead of never changing.
+        try {
+          require('./device-storage-reclaim.cjs').reclaimForCapacityWait({sourceRoots:[plan.buildDirectory],
+            log:line=>logger.feed('stderr',Buffer.from('Device storage reclaim before capacity wait: '+line+'\n'))});
+        } catch { /* The collector is best effort; the wait and re-admission still apply. */ }
+      }
       const exitCode=Number.isInteger(error.packageCommandExitCode)?error.packageCommandExitCode:undefined;
       finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(exitCode===undefined?{}:{exitCode}),
         ...(error.capacityReason?{capacityReason:error.capacityReason}:{}),

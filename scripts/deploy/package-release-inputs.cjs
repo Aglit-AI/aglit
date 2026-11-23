@@ -380,6 +380,7 @@ function releaseInputs(packageName,platform,readManifest){
     'packages/pipeline-app/src/pipeline-agent-acceptance.schema.json',
     'packages/pipeline-app/src/device-pipeline-command-entry.cjs',
     'packages/pipeline-app/src/device-pipeline-command.cjs',
+    'packages/pipeline-app/src/device-storage-reclaim.cjs',
     'packages/pipeline-app/src/device-pipeline-execution-context.cjs',
     'packages/pipeline-app/src/device-pipeline-local-context.schema.json',
     'scripts/deploy/pipeline-host-capacity-sdk.cjs',

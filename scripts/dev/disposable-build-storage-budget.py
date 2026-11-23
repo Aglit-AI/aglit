@@ -8,6 +8,9 @@ except ImportError:
 import shutil, stat, subprocess, sys, tempfile, time
 
 GIB = 1024 ** 3
+# Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
+# installed copy from Pipeline source so devices never keep a stale collector.
+VERSION = 2
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -22,9 +25,25 @@ PATTERNS = [
     ('Library/Developer/Xcode/DerivedData/*', 0),
     ('Library/Developer/Xcode/Archives/*/*.xcarchive', 2),
 ]
+# Bounded retention for terminal Pipeline outputs (Allen, 2026-11-22: "prevent it
+# from happening for good"). These are collected by count, not only under disk
+# pressure: keep the newest `keep` per family, preserve run metadata/receipts,
+# and remove only the payload folder. TestFlight keeps uploaded builds and
+# `uploadSymbols` sends dSYMs to App Store Connect, so the two newest archives
+# cover local rollback/re-export while older ones are regenerable from source.
+RETENTION = [
+    # (glob relative to home, keep, family)
+    ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/*.xcarchive', 2, 'ios-run-archive'),
+    ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/export*', 2, 'ios-run-export'),
+    ('.aglit-ai/pipelines/mobile-staging-ios-retained/*/output', 2, 'ios-superseded-output'),
+]
+NATIVE_COHORTS = '.aglit-ai/pipelines/mobile-native-ios/cohorts'
+NATIVE_COHORT_OWNER = 'aglit-mobile-release-native-v1'
 MAX_BYTES = 40 * GIB
 MAX_ENTRIES = 200000
 QUIET_SECONDS = 2 * 3600
+MAX_REMOVALS = 12
+PRESSURE_REMOVALS = 32
 
 class Deferred(Exception):
     pass
@@ -58,8 +77,11 @@ def native_references():
         raise Deferred('native-platform-unavailable')
     ps = subprocess.run(['/bin/ps', '-axo', 'pid=,args='], capture_output=True,
                         text=True, timeout=10, check=True).stdout
-    if re.search(r'(?:^|[ /])(?:pnpm|npm|npx|uv|pip3?|go|cargo|rustc|clang(?:\+\+)?|gcc|cmake|ninja|xcodebuild|gradle|bundle|pod)(?:\.c?js)?(?:\s|$)', ps, re.MULTILINE):
-        raise Deferred('build-or-package-writer-active')
+    # A live compiler/package writer may be filling a shared cache without naming
+    # it in argv, so generic cache candidates wait for it. Terminal retention
+    # candidates rely on the exact path/scope reference check below instead:
+    # a capacity wait runs inside a pnpm script and must still reclaim them.
+    writer = bool(re.search(r'(?:^|[ /])(?:pnpm|npm|npx|uv|pip3?|go|cargo|rustc|clang(?:\+\+)?|gcc|cmake|ninja|xcodebuild|gradle|bundle|pod)(?:\.c?js)?(?:\s|$)', ps, re.MULTILINE))
     opened = subprocess.run(['/usr/sbin/lsof', '-nP', '-Fpcn'], capture_output=True,
                             text=True, timeout=30)
     if opened.returncode not in (0, 1) or any(x in opened.stderr.lower() for x in ('permission denied', 'can\'t stat', 'cannot stat')):
@@ -76,9 +98,73 @@ def native_references():
                 pins.extend(value.get('ProgramArguments', []))
             except (OSError, ValueError, plistlib.InvalidFileException):
                 raise Deferred('service-pin-inventory-incomplete')
-    return ps + '\n' + opened.stdout + '\n' + '\n'.join(str(x) for x in pins)
+    return ps + '\n' + opened.stdout + '\n' + '\n'.join(str(x) for x in pins), writer
 
-def measure(p, deadline, remaining):
+SECRET_NAMES = {'.ssh', 'keychains', 'signing', 'credentials.json', 'auth.json'}
+
+def du_measure(p):
+    # Producer-owned native cohorts hold >200k generated files (Cargo/Go/Gradle/
+    # Konan/Rust targets); measure natively instead of walking in Python.
+    result = subprocess.run(['/usr/bin/du', '-skx', str(p)], capture_output=True, text=True, timeout=180)
+    if result.returncode:
+        raise Deferred('native-measure-unavailable')
+    return int(result.stdout.split()[0]) * 1024
+
+def cohort_quiet_mtime(p):
+    newest = p.stat().st_mtime
+    for name in ('manifest.json', 'consumers', 'owner.json'):
+        with contextlib.suppress(FileNotFoundError):
+            newest = max(newest, (p / name).stat().st_mtime)
+    consumers = p / 'consumers'
+    if consumers.is_dir():
+        for pin in list(consumers.iterdir())[:4096]:
+            with contextlib.suppress(FileNotFoundError):
+                newest = max(newest, pin.lstat().st_mtime)
+    return newest
+
+def live_cohort_pin(p):
+    consumers = p / 'consumers'
+    if not consumers.exists():
+        return False
+    if consumers.is_symlink() or not consumers.is_dir():
+        return True
+    for pin in list(consumers.iterdir())[:4096]:
+        match = re.fullmatch(r'([1-9][0-9]*)-[0-9a-f]{32}\.json', pin.name)
+        if not match:
+            return True  # unknown pin shape: keep the cohort for the producer
+        try:
+            os.kill(int(match.group(1)), 0)
+            return True  # possibly the original consumer (or PID reuse): keep
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            return True
+    return False
+
+def superseded_native_cohorts(home):
+    """Completed cohorts older than the newest completed one, owned by the iOS
+    native producer. Incomplete cohorts stay with the producer's own closure
+    proof (release-native-inputs.py retires those); the newest completed cohort
+    is the warm cache and component source for the next build."""
+    root = home / NATIVE_COHORTS
+    if not root.is_dir() or root.is_symlink():
+        return []
+    completed = []
+    for c in list(root.iterdir())[:64]:
+        try:
+            if c.is_symlink() or not c.is_dir() or c.lstat().st_uid != os.getuid():
+                continue
+            owner = json.loads((c / 'owner.json').read_text())
+            manifest = c / 'manifest.json'
+            if owner.get('owner') != NATIVE_COHORT_OWNER or owner.get('fingerprint', c.name) != c.name or not manifest.is_file():
+                continue
+            completed.append((manifest.stat().st_mtime, c))
+        except (OSError, ValueError, AttributeError):
+            continue
+    completed.sort(reverse=True)
+    return [c for _, c in completed[1:]]
+
+def measure(p, deadline, remaining, generated=False):
     initial = stamp(p)
     bytes_used = 0
     newest = 0
@@ -91,7 +177,9 @@ def measure(p, deadline, remaining):
             remaining[0] -= 1
             if remaining[0] < 0:
                 raise Deferred('scan-entry-budget')
-            if name.lower() in PROTECTED:
+            if generated and name.lower() not in SECRET_NAMES:
+                pass
+            elif name.lower() in PROTECTED:
                 generated_swift_checkout = name.lower() == '.git' and str(p).startswith(str(pathlib.Path.home() / 'Library/Developer/Xcode/DerivedData') + os.sep)
                 if not generated_swift_checkout:
                     raise Deferred('protected-content')
@@ -155,8 +243,35 @@ def candidates(deadline):
                 groups.setdefault((manifest.parent, 0), []).append(p)
         except (OSError, ValueError, TypeError):
             continue
+    for pattern, keep, family in RETENTION:
+        for text in glob.glob(str(home / pattern))[:1000]:
+            p = pathlib.Path(text)
+            if p.is_dir() and not p.is_symlink() and p.resolve() == p:
+                groups.setdefault((family, keep), []).append(p)
+    # A cohort is first renamed out of cohorts/ so the producer never sees a
+    # half-deleted cohort that still has manifest.json; finish interrupted ones.
+    cohort_parent = (home / NATIVE_COHORTS).parent
+    for p in sorted(cohort_parent.glob('.retiring-cohort-*'))[:8] if cohort_parent.is_dir() else []:
+        with contextlib.suppress(OSError, subprocess.SubprocessError, Deferred):
+            if p.is_dir() and not p.is_symlink() and p.lstat().st_uid == os.getuid():
+                found.append({'path': str(p), 'bytes': du_measure(p), 'mtime': 0, 'identity': stamp(p),
+                              'family': 'ios-retiring-native-cohort', 'terminal': True})
+    for p in superseded_native_cohorts(home):
+        try:
+            if live_cohort_pin(p):
+                retained.append({'path': str(p), 'reason': 'live-native-consumer-pin'})
+                continue
+            if time.time() - cohort_quiet_mtime(p) < QUIET_SECONDS:
+                retained.append({'path': str(p), 'reason': 'recent-writer'})
+                continue
+            found.append({'path': str(p), 'bytes': du_measure(p), 'mtime': cohort_quiet_mtime(p),
+                          'identity': stamp(p), 'family': 'ios-superseded-native-cohort', 'terminal': True})
+        except (OSError, subprocess.SubprocessError, Deferred) as error:
+            retained.append({'path': str(p), 'reason': str(error) if isinstance(error, Deferred) else 'filesystem-unavailable'})
+    families = {family for _, _, family in RETENTION}
     visited = set()
     for (parent, keep), items in groups.items():
+        terminal = parent in families
         for index, p in enumerate(sorted(set(items), key=lambda v: v.stat().st_mtime, reverse=True)):
             if p in visited:
                 continue
@@ -167,7 +282,9 @@ def candidates(deadline):
             try:
                 if p.lstat().st_uid != os.getuid() or p.resolve() != p:
                     raise Deferred('owner-or-path')
-                row = measure(p, deadline, remaining)
+                row = measure(p, deadline, remaining, generated=terminal)
+                if terminal:
+                    row.update(family=parent, terminal=True)
                 if time.time() - row['mtime'] < QUIET_SECONDS:
                     retained.append({'path': str(p), 'reason': 'recent-writer'})
                     continue
@@ -178,7 +295,7 @@ def candidates(deadline):
                     return found, retained
     return found, retained
 
-def collect(apply):
+def collect(apply, pressure=False):
     if sys.platform != "darwin":
         raise Deferred("native-platform-unavailable")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -188,24 +305,30 @@ def collect(apply):
         except BlockingIOError:
             return {'state': 'already-running'}
         before = disk()
-        report = {'version': 1, 'checkedAt': time.time(), 'apply': apply, 'before': before,
+        report = {'version': VERSION, 'pressure': pressure, 'checkedAt': time.time(), 'apply': apply, 'before': before,
                   'poolLimitBytes': MAX_BYTES, 'results': [], 'retained': []}
         paths, retained = candidates(time.monotonic() + 60)
         report['retained'] = retained[:100]
-        known = sum(v['bytes'] for v in paths)
+        known = sum(v['bytes'] for v in paths if not v.get('terminal'))
         report['eligibleBytesBefore'] = known
-        for row in sorted(paths, key=lambda v: v['mtime']):
+        report['retentionBytesBefore'] = sum(v['bytes'] for v in paths if v.get('terminal'))
+        limit = PRESSURE_REMOVALS if pressure else MAX_REMOVALS
+        # Retention (count-bounded terminal outputs) first, oldest first; generic
+        # caches only while the volume is below its reserve or over the pool cap.
+        for row in sorted(paths, key=lambda v: (not v.get('terminal'), v['mtime'])):
             current = disk()
-            if current['freeBytes'] >= current['reserveBytes'] and known <= MAX_BYTES:
-                break
-            if len(report['results']) >= 6:
+            if not row.get('terminal') and current['freeBytes'] >= current['reserveBytes'] and known <= MAX_BYTES:
+                continue
+            if len(report['results']) >= limit:
                 break
             p = pathlib.Path(row['path'])
-            outcome = {'path': str(p), 'estimatedBytes': row['bytes']}
+            outcome = {'path': str(p), 'estimatedBytes': row['bytes'], **({'family': row['family']} if row.get('family') else {})}
             try:
                 if stamp(p) != tuple(row['identity']) or p.resolve() != p:
                     raise Deferred('path-changed')
-                references = native_references()
+                references, writer = native_references()
+                if writer and not row.get('terminal'):
+                    raise Deferred('build-or-package-writer-active')
                 scope = p
                 generated_root = pathlib.Path.home() / '.aglit-ai/pipelines'
                 if generated_root in p.parents:
@@ -223,14 +346,23 @@ def collect(apply):
                             raise Deferred('owner-changed')
                         if not s.st_mode & stat.S_IWUSR:
                             os.chmod(root, s.st_mode | stat.S_IWUSR)
+                    if row.get('family') == 'ios-superseded-native-cohort':
+                        target = p.parent.parent / ('.retiring-cohort-' + p.name)
+                        if target.exists():
+                            raise Deferred('retiring-cohort-exists')
+                        os.rename(p, target)
+                        outcome['retiredAs'] = str(target)
+                        p = target
+                    large = row.get('family', '').endswith('native-cohort')
                     result = subprocess.run(['/bin/rm', '-rf', '--', str(p)],
-                                            capture_output=True, text=True, timeout=180)
+                                            capture_output=True, text=True, timeout=1800 if large else 180)
                     if result.returncode or p.exists():
                         raise Deferred('removal-incomplete')
                     outcome['state'] = 'removed'
                 else:
                     outcome['state'] = 'would-remove'
-                known -= row['bytes']
+                if not row.get('terminal'):
+                    known -= row['bytes']
             except (OSError, subprocess.SubprocessError, Deferred) as error:
                 outcome['state'] = 'retained'
                 outcome['reason'] = str(error) if isinstance(error, Deferred) else 'native-or-filesystem-unavailable'
@@ -269,16 +401,22 @@ def install():
     os.chmod(agent, 0o600)
     subprocess.run(['launchctl', 'bootstrap', domain, str(agent)], check=True, capture_output=True)
     subprocess.run(['launchctl', 'print', domain + '/' + LABEL], check=True, capture_output=True)
-    return {'installed': True, 'domain': domain, 'intervalSeconds': 900,
+    return {'installed': True, 'version': VERSION, 'domain': domain, 'intervalSeconds': 900,
             'sha256': hashlib.sha256(dest.read_bytes()).hexdigest(), 'statusFile': str(STATE / 'status.json')}
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--install', action='store_true')
+    parser.add_argument('--pressure', action='store_true',
+                        help='Apply now with a larger removal budget (used before a Pipeline capacity wait)')
+    parser.add_argument('--version', action='store_true')
     args = parser.parse_args()
     try:
-        print(json.dumps(install() if args.install else collect(args.apply)))
+        if args.version:
+            print(json.dumps({'version': VERSION}))
+            sys.exit(0)
+        print(json.dumps(install() if args.install else collect(args.apply or args.pressure, args.pressure)))
     except (OSError, subprocess.SubprocessError, Deferred) as error:
         value = {'state': 'deferred', 'reason': str(error) if isinstance(error, Deferred) else 'native-or-filesystem-unavailable', 'checkedAt': time.time()}
         with contextlib.suppress(Exception):
