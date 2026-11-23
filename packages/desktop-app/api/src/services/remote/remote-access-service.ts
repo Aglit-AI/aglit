@@ -1920,31 +1920,46 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async enablePrivateRouteAccess(userId: string, policy: NonNullable<RemoteAccessService['privateRoutePolicy']>): Promise<string> {
-    if (!await this.getUserRemoteAccessSetting(userId)) throw Error('Anywhere Access is disabled for this user');
-    await this.assertAnywhereAccessSubscription(userId);
-    await this.ensureRemoteChatServer();
-    await this.refreshUserRemoteAccessDevice(userId);
-    this.userRemoteAccessUserId = userId;
-    this.privateDevelopmentReachable = false;
-    const deviceId = await this.getRegisteredDeviceId();
-    if (policy.provider === 'tailscale') {
-      const {ensureTailscaleTransport} = require('../../../../shared/tailscale-private-transport.cjs');
-      const {origin} = await ensureTailscaleTransport({tailnet: policy.tailnet, port: policy.port, remotePort: this.getUserRemoteAccessTunnelPort()});
-      if (this.privateRoutePolicy?.origin !== policy.origin) throw Error('The Aglit account server changed during Tailscale setup');
-      this.localTailscaleOrigin = origin;
-      const {privateKey} = await this.getOrGenerateAppRSAKeypair();
-      const result = await signedManagedDeviceRequest({
-        baseUrl: policy.origin, path: '/api/subdomains/device-health', method: 'POST',
-        deviceId, privateKey, body: {origin}, fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: 12000,
-      }) as {success?: boolean};
-      if (result.success !== true) throw Error('The Aglit server could not verify this Tailscale route');
+    let phase = 'access-setting';
+    try {
+      if (!await this.getUserRemoteAccessSetting(userId)) throw Error('Anywhere Access is disabled for this user');
+      phase = 'subscription';
+      await this.assertAnywhereAccessSubscription(userId);
+      phase = 'local-server';
+      await this.ensureRemoteChatServer();
+      phase = 'device-registration';
+      await this.refreshUserRemoteAccessDevice(userId);
+      this.userRemoteAccessUserId = userId;
+      this.privateDevelopmentReachable = false;
+      phase = 'device-identity';
+      const deviceId = await this.getRegisteredDeviceId();
+      if (policy.provider === 'tailscale') {
+        phase = 'tailscale-transport';
+        const {ensureTailscaleTransport} = require('../../../../shared/tailscale-private-transport.cjs');
+        const {origin} = await ensureTailscaleTransport({tailnet: policy.tailnet, port: policy.port, remotePort: this.getUserRemoteAccessTunnelPort()});
+        if (this.privateRoutePolicy?.origin !== policy.origin) throw Error('The Aglit account server changed during Tailscale setup');
+        this.localTailscaleOrigin = origin;
+        phase = 'device-key';
+        const {privateKey} = await this.getOrGenerateAppRSAKeypair();
+        phase = 'device-route-verification';
+        const result = await signedManagedDeviceRequest({
+          baseUrl: policy.origin, path: '/api/subdomains/device-health', method: 'POST',
+          deviceId, privateKey, body: {origin}, fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: 12000,
+        }) as {success?: boolean};
+        if (result.success !== true) throw Error('The Aglit server could not verify this Tailscale route');
+      }
+      phase = 'registered-route-health';
+      if (!await this.checkRegisteredDeviceHealth() || this.privateRoutePolicy?.origin !== policy.origin)
+        throw Error('The configured device route could not be reached from the Aglit server');
+      this.privateDevelopmentReachable = true;
+      this.privateRouteVerifiedAt = Date.now();
+      if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
+      return policy.origin + '/remote-access?deviceId=' + encodeURIComponent(deviceId);
+    } catch (error) {
+      // Fixed phase names only: never log transport errors, URLs, identity or credentials.
+      console.error('[RemoteAccess] Private route startup failed', {phase});
+      throw error;
     }
-    if (!await this.checkRegisteredDeviceHealth() || this.privateRoutePolicy?.origin !== policy.origin)
-      throw Error('The configured device route could not be reached from the Aglit server');
-    this.privateDevelopmentReachable = true;
-    this.privateRouteVerifiedAt = Date.now();
-    if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
-    return policy.origin + '/remote-access?deviceId=' + encodeURIComponent(deviceId);
   }
 
   private async checkRegisteredDeviceHealth(): Promise<boolean> {
@@ -7628,7 +7643,10 @@ export class RemoteAccessService extends EventEmitter {
   private async enableUserRemoteAccess(userId: string): Promise<string> {
     if (!this.ensureWorkerModeEnabled('user remote access enable')) throw Error('Worker mode disabled');
     if (selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
-      const policy = await this.discoverPrivateRoutePolicy() ??
+      const policy = await this.discoverPrivateRoutePolicy().catch(error => {
+        console.error('[RemoteAccess] Private route startup failed', {phase: 'transport-policy'});
+        throw error;
+      }) ??
         (this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy : null);
       if (policy?.provider !== 'relay' && this.privateRoutePolicy?.provider === 'relay') this.stopCompanyRelay();
       this.privateRoutePolicy = policy;
@@ -7973,6 +7991,8 @@ export class RemoteAccessService extends EventEmitter {
         this.userRemoteAccessRegistrationFailureCount = 0;
       }
     } catch (error) {
+      if (this.privateRoutePolicy?.provider === 'tailscale')
+        console.error('[RemoteAccess] Private device registration refresh failed', {phase: 'device-registration'});
       if (
         error instanceof RegistrationError &&
         error.message.includes('Remote access auth not ready')
