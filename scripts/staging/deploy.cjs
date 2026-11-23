@@ -320,7 +320,56 @@ async function deploy(reuseOnly=false,shared=false,checkOnly=false){
    throw Error('Original Staging client provisioning changed after preflight');
   await deployClient(current,artifact,gateway);
  }
- console.log('Staging deployment completed for '+clients.length+' client(s); product acceptance remains separate');
+ console.log('Staging deployment check completed for '+clients.length+' client(s); per-client output identifies installed or retained serving revisions; product acceptance remains separate');
+}
+async function retainEquivalentClient({selected,receiver},artifact,source,gateway){
+ if(gateway)return null; // Pooled/API-only topology keeps its existing drained deployment path.
+ const equivalence=require('./output-equivalence.cjs');
+ let candidate,retained;
+ try{
+  candidate=equivalence.describeArtifact(artifact);
+  const hashes=source.files;
+  if(!/^[a-f0-9]{64}$/.test(hashes['output-equivalence.cjs']||'')||
+     !/^[a-f0-9]{64}$/.test(hashes['runtime.cjs']||''))return null;
+  // Execute only the exact prepared helper/runtime; never trust a receiver-shaped
+  // claim or an older helper's interpretation of this output closure.
+  const script="(async()=>{const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');"+
+   "const state=path.join(require('node:os').homedir(),'.aglit-ai/staging'),current=fs.realpathSync(path.join(state,'current'));"+
+   "const expected="+JSON.stringify({'output-equivalence.cjs':hashes['output-equivalence.cjs'],'runtime.cjs':hashes['runtime.cjs']})+";"+
+   "for(const [name,hash] of Object.entries(expected)){const file=path.join(current,name),s=fs.lstatSync(file);"+
+   "if(!s.isFile()||s.isSymbolicLink()||fs.realpathSync(file)!==file||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==hash)throw Error('Receiver helper differs');}"+
+   "console.log(JSON.stringify(await require(path.join(current,'output-equivalence.cjs')).observeRetained(state)));"+
+   "})().catch(()=>{console.log('null');});";
+  const raw=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(script)));
+  if(!raw)return null;
+  retained=equivalence.validateObservation(raw);
+  if(retained.hardwareUuid!==receiver.hardwareUuid||
+    retained.contentSha256!==candidate.contentSha256||retained.fileCount!==candidate.fileCount)return null;
+ }catch{
+  // Missing, malformed, changed or unavailable evidence never authorizes a no-op.
+  // Preserve the original complete deployment and custody path.
+  return null;
+ }
+ const receipt={version:1,kind:'aglit-staging-retained-serving-artifact-v1',
+  id:require('node:crypto').randomUUID(),installed:false,
+  requestedSourceSha:source.sourceSha,requestedArtifactSha256:candidate.artifactSha256,
+  servingSourceSha:retained.sourceSha,servingArtifactSha256:retained.artifactSha256,
+  contentSha256:retained.contentSha256,fileCount:retained.fileCount,
+  hardwareUuid:retained.hardwareUuid,nodeVersion:retained.nodeVersion,
+  processIdentity:retained.processIdentity,ingressProcessIdentity:retained.ingressProcessIdentity,
+  configurationVerified:retained.configurationVerified,apiOnly:retained.apiOnly,observedAt:retained.observedAt};
+ equivalence.validateRetainedReceipt(receipt);
+ const receipts=path.join(path.dirname(artifact),'retained-deployments');
+ fs.mkdirSync(receipts,{recursive:true,mode:0o700});
+ const stat=fs.lstatSync(receipts);
+ if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(receipts)!==receipts||
+    stat.uid!==process.getuid()||stat.mode&0o077)throw Error('Private Staging retention receipts required');
+ const file=path.join(receipts,receipt.id+'.json'),fd=fs.openSync(file,'wx',0o600);
+ try{fs.writeFileSync(fd,JSON.stringify(receipt,null,2)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+ console.log(JSON.stringify(receipt));
+ console.log('Staging retained verified serving source '+receipt.servingSourceSha+
+  '; requested '+receipt.requestedSourceSha+' has identical application output. No install or restart occurred.');
+ return receipt;
 }
 async function deployClient({selected,receiver,serverRuntime},artifact,gateway){
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
@@ -332,6 +381,7 @@ async function deployClient({selected,receiver,serverRuntime},artifact,gateway){
  let installStarted=false,uploadAdmitted=false,drainToken;
  try{
   recoverClosedFailures(selected,binding.producer);
+  if(await retainEquivalentClient({selected,receiver},artifact,source,gateway))return;
   onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(receiverScript('reserve',[binding])));
   uploadAdmitted=true;
   if(selected.mode==='local')fs.cpSync(artifact,path.join(os.homedir(),intake,'artifact'),{recursive:true});
@@ -384,7 +434,7 @@ async function deployClient({selected,receiver,serverRuntime},artifact,gateway){
   }
   if(drainToken)error.message+='; gateway client drain retained for original-owner inspection';
   throw error;
- }finally{if(fs.existsSync(archive))fs.unlinkSync(archive);}
+ }finally{if(uploadAdmitted&&fs.existsSync(archive))fs.unlinkSync(archive);}
  console.log('Staging deployment submitted for '+source.sourceSha+' at '+ORIGIN+'; staging acceptance is pending');
 }
 module.exports={target,targets,validateTarget,preflight,quote,onTarget,receiverScript,readOnTarget,recoverTransfer};

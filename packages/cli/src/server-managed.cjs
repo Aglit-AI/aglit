@@ -102,7 +102,7 @@ function prepareManagedRelease(name, env, config) {
       throw Error('The existing private staging connection is invalid.');
     }
     plan.connectionMode = operator.mode;
-    plan.action = 'Install the prepared OpenOrange server, renderer and private TLS ingress using the shared Staging engine';
+    plan.action = 'Deploy the prepared Staging application, or retain an identical audited healthy release without restarting';
   } else {
     if (operator?.version !== 1 || !operator.workers || typeof operator.workers !== 'object' ||
         Array.isArray(operator.workers) || process.env.AGLIT_PUBLIC_API_ROUTING_CONFIG &&
