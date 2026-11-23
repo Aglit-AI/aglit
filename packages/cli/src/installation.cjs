@@ -461,6 +461,10 @@ function start() {
     privateDirectory(profile, {protectInherited: true});
     const pipelines = path.join(profile, 'pipelines');
     if (fs.existsSync(pipelines)) privateDirectory(pipelines, {protectInherited: true});
+    const ipc = path.join(profile, 'ipc');
+    try { fs.mkdirSync(ipc, {mode: 0o700}); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    if (!fs.lstatSync(ipc).isDirectory()) throw Error('Private SDK IPC directory required');
+    privateDirectory(ipc, {protectInherited: true});
   }
   runtimePorts();
   const env = { ...process.env };
