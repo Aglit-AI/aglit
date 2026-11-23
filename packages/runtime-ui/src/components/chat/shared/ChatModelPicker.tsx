@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Plus, Search } from 'lucide-react';
+import { ChevronDown, Plus, Search } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { PROVIDER_REASONING_EFFORTS, normalizeProviderReasoningEffort, providerDisplayLabel, type Provider, type ProviderModelSettings, type RuntimeApi } from '@aglit-ai/types';
 import { modelProxyAction } from '../../setup/model-proxy-action';
@@ -94,10 +94,11 @@ export function ChatModelFields(props: ChatModelPickerProps) {
   return <ChatModelFieldsContent {...props} catalog={catalog} />;
 }
 
-function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, onAddModels }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; onAddModels?: () => void }) {
+function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, onAddModels, onSelectionComplete }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; onAddModels?: () => void; onSelectionComplete?: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState('');
+  const modelList = useRef<HTMLDivElement>(null);
   const { data, connectionPending, loading, failed, retry } = catalog;
   const accountOptions = (data?.accounts ?? []).flatMap(account => account.models.map(model => ({
     key: modelKey(model.provider, model.id, account.id),
@@ -131,10 +132,14 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
   const key = modelKey(value?.chatProvider, value?.chatModel, value?.chatEndpointId);
   const provider = value?.chatProvider ?? data?.settings?.provider ?? defaults?.chatProvider;
   const defaultModel = data?.settings?.model ?? defaults?.chatModel;
+  const currentModelKey = modelKey(provider, value?.chatModel ?? defaultModel);
+  useEffect(() => {
+    modelList.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [currentModelKey, data]);
   const save = async (next: ProviderModelSettings) => {
     setSaving(true);
     setError(undefined);
-    try { await onChange(next); }
+    try { await onChange(next); onSelectionComplete?.(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save chat model settings.'); }
     finally { setSaving(false); }
   };
@@ -162,37 +167,31 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
       if (accounts) accounts.push(option);
       else models.set(id, [option]);
     }
-    const selectedModelKey = modelKey(value?.chatProvider ?? provider, value?.chatModel);
+    const selectedModelKey = currentModelKey;
     const accounts = models.get(selectedModelKey);
     const selectedAccount = accounts?.find(option => option.accountId === (value?.chatEndpointId ?? '') ||
       (value?.chatEndpointId && option.aliases?.includes(value.chatEndpointId)));
     const poolCount = accounts?.filter(option => option.pool).length;
+    const preferredAccount = selectedAccount ?? accounts?.find(option => option.local && option.pool) ?? accounts?.find(option => option.pool) ?? accounts?.[0];
     const search = query.trim().toLowerCase();
     const visibleModels = [...models].filter(([, [option]]) => `${option.label} ${option.model} ${providerDisplayLabel(option.provider)}`.toLowerCase().includes(search));
     const secondaryText = 'text-current opacity-60';
     const rowClass = 'flex min-h-9 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-current/5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50';
     return <div className="text-sm" aria-busy={saving}>
-      <div className="border-b border-border p-1.5" role="group" aria-label="Model">
-        <button type="button" className={rowClass} aria-pressed={!key} disabled={disabled || saving} onClick={() => selectModel('')}>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate">Use configured model</span>
-            {defaultModel ? <span className={`block truncate text-xs ${secondaryText}`}>{defaultModel}</span> : null}
-          </span>
-          <Check size={14} aria-hidden="true" className={!key ? 'shrink-0' : 'invisible shrink-0'} />
-        </button>
-        {models.size > 7 ? <label className={`mx-2 my-1 flex items-center gap-2 border-b border-border py-1.5 ${secondaryText}`}>
+      <div className="border-b border-[var(--aglit-line-soft)] p-1.5" role="group" aria-label="Model">
+        {models.size > 7 ? <label className={`mx-2 my-1 flex items-center gap-2 border-b border-[var(--aglit-line-soft)] py-1.5 ${secondaryText}`}>
           <Search size={14} aria-hidden="true" />
           <input type="search" aria-label="Search models" placeholder="Search models" value={query}
             onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
             className="w-full min-w-0 bg-transparent text-xs text-current outline-none placeholder:text-current/70 focus-visible:ring-1 focus-visible:ring-ring" />
         </label> : null}
-        <div className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
+        <div ref={modelList} className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
           {key && !accounts && !search ? <div className={`${rowClass} ${secondaryText}`}>
-            <span className="min-w-0 flex-1 truncate">{value?.chatModel}</span><Check size={14} aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">{value?.chatModel}</span>
           </div> : null}
           {visibleModels.map(([id, choices]) => <button type="button" key={id} className={rowClass}
             aria-pressed={selectedModelKey === id} disabled={disabled || saving} onClick={() => {
-              if (selectedModelKey === id && selectedAccount) return;
+              if (selectedModelKey === id && selectedAccount) { onSelectionComplete?.(); return; }
               const preferred = choices.find(option => option.local && option.pool) ?? choices.find(option => option.pool) ??
                 choices.find(option => option.local) ?? choices[0];
               selectModel(preferred.key);
@@ -201,20 +200,22 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
               <span className="block truncate">{choices[0].label}</span>
               <span className={`block truncate text-xs ${secondaryText}`}>{providerDisplayLabel(choices[0].provider)}</span>
             </span>
-            <Check size={14} aria-hidden="true" className={selectedModelKey === id ? 'shrink-0' : 'invisible shrink-0'} />
           </button>)}
           {search && !visibleModels.length ? <p className={`px-2 py-3 text-xs ${secondaryText}`}>No matching models.</p> : null}
         </div>
         {status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 text-xs ${secondaryText}`}>No available models.</p> : null}
       </div>
-      {accounts && accounts.length > 1 ? <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs">
+      {accounts && accounts.length > 1 ? <details className="border-b border-[var(--aglit-line-soft)] px-3 py-2 text-xs">
+        <summary className="cursor-pointer text-[var(--aglit-color-secondary)]">Advanced</summary>
+        <label className="mt-2 flex items-center gap-2">
         <span className={secondaryText}>Account</span>
-        <select className="min-w-0 flex-1 rounded-md border border-current/20 bg-transparent px-2 py-1 text-sm text-current" value={selectedAccount?.key ?? ''}
+        <select className="min-w-0 flex-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent px-2 py-1 text-sm text-current" value={preferredAccount?.key ?? ''}
           disabled={disabled || saving} onChange={event => selectModel(event.target.value)}>
-          {!selectedAccount ? <option value="" disabled>Choose an account</option> : null}
+          {!preferredAccount ? <option value="" disabled>Account Pool</option> : null}
           {accounts.map(option => <option key={option.key} value={option.key}>{option.pool && poolCount === 1 ? 'Account Pool' : option.accountName}</option>)}
         </select>
-      </label> : null}
+        </label>
+      </details> : null}
       {provider === 'codex' ? <div className="px-3 py-2" role="group" aria-label="Reasoning effort">
         <p className={`mb-1 text-xs ${secondaryText}`}>Reasoning effort</p>
         <div className="flex flex-wrap gap-0.5">
@@ -229,7 +230,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
         {value?.reasoningEffort ? <button type="button" className={`mt-1 text-xs ${secondaryText}`} disabled={disabled || saving} onClick={() => selectEffort('')}>Reset effort</button> : null}
       </div> : null}
       {error ? <p role="alert" className="px-3 pb-2 text-xs text-red-600">{error}</p> : null}
-      <div className="border-t border-border p-1.5">
+      <div className="border-t border-[var(--aglit-line-soft)] p-1.5">
         <button type="button" className={rowClass} disabled={disabled || saving} onClick={onAddModels}>
           <Plus size={15} aria-hidden="true" /> Add accounts or models
         </button>
@@ -241,7 +242,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
     <label className="block space-y-1 text-xs font-medium">Model
       <select className={selectClass} value={key} disabled={disabled || saving}
         onChange={event => selectModel(event.target.value)}>
-        <option value="">{defaultModel ? `${defaultModel} · Default` : 'Use configured model'}</option>
+        <option value="">{defaultModel ? `${defaultModel} · Default` : 'Select model'}</option>
         {key && !options.some(option => option.key === key) ? <option value={key}>{value?.chatModel}</option> : null}
         {options.map(option => <option key={option.key} value={option.key} disabled={!option.available}>
           {option.label} · {option.accountName}{option.available ? '' : ' (unavailable on this device)'}
@@ -287,8 +288,8 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
     </button>
     <AnchoredMenu isOpen={open} onClose={close} anchorRef={trigger} side="top" align="start"
-      mobilePresentation="popover" widthClassName="w-[min(18rem,calc(100vw-3rem))]" bodyClassName="p-0">
-      <ChatModelFieldsContent {...props} catalog={catalog} onAddModels={() => { setOpen(false); setSetupTarget(setupScope); }} />
+      mobilePresentation="popover" widthClassName="w-[min(18rem,calc(100vw-3rem))]" className="aglit-model-menu" bodyClassName="p-0">
+      <ChatModelFieldsContent {...props} catalog={catalog} onSelectionComplete={close} onAddModels={() => { setOpen(false); setSetupTarget(setupScope); }} />
     </AnchoredMenu>
     {setupTarget !== null ? <Dialog isOpen title="Add accounts or models" maxWidth="lg" zIndex={100016} showHeaderIcon={false}
       className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950"
