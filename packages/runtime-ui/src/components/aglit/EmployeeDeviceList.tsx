@@ -31,7 +31,7 @@ export function EmployeeDeviceList({ deviceId, employeeName, inventory, knownDev
   const failures=(inventory?.value as {unavailable_devices?:Array<{device_id?:string}>}|undefined)?.unavailable_devices;
   const unavailable=Array.isArray(failures) && failures.some(device => device.device_id === deviceId);
   if (!devices.length && (unavailable || inventory?.error))
-    return <span role="status" className="shrink-0 text-neutral-500" title="Saved devices could not be read">Devices unavailable</span>;
+    return <span role="status" className="shrink-0 text-[var(--aglit-color-secondary)]" title="Saved devices could not be read">Devices unavailable</span>;
   if (!devices.length) return null;
   return <span className="contents">
     {devices.map(device => {

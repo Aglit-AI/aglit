@@ -17,6 +17,87 @@ import {
   TERMINAL_SESSION_TOOL_ID,
 } from './terminal-tool-utils';
 
+/** Keep below the Codex exec-cell yield so a full wait returns inside one cell. */
+export const MAX_VIEW_WAIT_SECONDS = 120;
+const VIEW_WAIT_POLL_MS = 250;
+// Shell hooks can mark a just-typed command as running a moment late.
+const VIEW_WAIT_IDLE_CONFIRM_MS = 750;
+
+type ViewWaitOutcome = 'exited' | 'matched' | 'timeout' | 'cancelled' | 'closed';
+
+/**
+ * Bounded, cancellable wait for `view`. It only watches: the command keeps running
+ * whatever the outcome, so a server or a hung process never holds the turn longer
+ * than `seconds`, and a cancelled turn ends the wait at once.
+ */
+async function waitForTerminal(
+  terminalService: TerminalService,
+  windowId: string,
+  seconds: number,
+  waitFor: string | undefined,
+  signal: AbortSignal | undefined
+): Promise<{ outcome: ViewWaitOutcome; waitedMs: number }> {
+  const startedAt = Date.now();
+  const deadline = startedAt + seconds * 1000;
+  const initialBacklog = terminalService.getTerminalBacklog(windowId);
+  let idleSince: number | null = null;
+  const finish = (outcome: ViewWaitOutcome) => ({ outcome, waitedMs: Date.now() - startedAt });
+  for (;;) {
+    if (signal?.aborted) return finish('cancelled');
+    const session = terminalService.getSession(windowId);
+    if (!session || !session.isActive) return finish('closed');
+    if (waitFor) {
+      // The running (or just finished) command's own output counts even if it was
+      // printed before this view: a server usually reports ready before anyone looks.
+      const history = session.commandHistory ?? [];
+      const current = session.activeCommandEntryId
+        ? history.find(entry => entry.id === session.activeCommandEntryId)
+        : history[history.length - 1];
+      const commandOutput = current?.rawOutput ?? current?.output ?? '';
+      const backlog = terminalService.getTerminalBacklog(windowId);
+      // A rotated backlog no longer starts with the snapshot; search its recent tail.
+      const fresh = backlog.startsWith(initialBacklog)
+        ? backlog.slice(initialBacklog.length)
+        : backlog.slice(-65536);
+      if (commandOutput.includes(waitFor) || fresh.includes(waitFor)) return finish('matched');
+    }
+    const now = Date.now();
+    if (session.activeCommandEntryId) idleSince = null;
+    else if (idleSince === null) idleSince = now;
+    else if (now - idleSince >= VIEW_WAIT_IDLE_CONFIRM_MS) return finish('exited');
+    if (now >= deadline) return finish('timeout');
+    await new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.min(VIEW_WAIT_POLL_MS, deadline - now));
+      signal?.addEventListener('abort', done, { once: true });
+    });
+  }
+}
+
+const describeViewWait = (
+  outcome: ViewWaitOutcome,
+  waitedMs: number,
+  waitFor: string | undefined
+): string => {
+  const waited = `${Math.round(waitedMs / 1000)}s`;
+  switch (outcome) {
+    case 'matched':
+      return `Wait: "${waitFor}" appeared after ${waited}.`;
+    case 'exited':
+      return `Wait: the command finished after ${waited}.`;
+    case 'cancelled':
+      return `Wait: stopped after ${waited} because the turn was cancelled.`;
+    case 'closed':
+      return `Wait: the terminal closed after ${waited}.`;
+    default:
+      return `Wait: still running after ${waited}. The command was not stopped; view again with wait_seconds to keep waiting, or do other work.`;
+  }
+};
+
 const formatTerminalEvent = (event: TerminalEvent): string | null => {
   if (!event || !event.text) {
     return null;
@@ -60,6 +141,21 @@ export class ViewTerminalTool {
     }
     if (args?.listSessions !== undefined && typeof args.listSessions !== 'boolean') {
       throw new Error('listSessions must be a boolean when provided.');
+    }
+    if (
+      args?.wait_seconds !== undefined &&
+      (typeof args.wait_seconds !== 'number' || !Number.isFinite(args.wait_seconds) || args.wait_seconds < 1)
+    ) {
+      throw new Error(`wait_seconds must be a number from 1 to ${MAX_VIEW_WAIT_SECONDS}.`);
+    }
+    if (
+      args?.wait_for !== undefined &&
+      (typeof args.wait_for !== 'string' || !args.wait_for || args.wait_for.length > 200)
+    ) {
+      throw new Error('wait_for must be non-empty text of at most 200 characters.');
+    }
+    if (args?.wait_for !== undefined && args?.wait_seconds === undefined) {
+      throw new Error('wait_for needs wait_seconds.');
     }
 
   }
@@ -176,14 +272,40 @@ Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal window IDs for t
         return notFoundResult;
       }
 
-      return this.captureTerminalOutput(
+      if (args.wait_seconds === undefined) {
+        return this.captureTerminalOutput(
+          terminalService,
+          session,
+          resolvedSessionId,
+          windowId,
+          reason,
+          context
+        );
+      }
+
+      const waitFor: string | undefined = args.wait_for;
+      const { outcome, waitedMs } = await waitForTerminal(
         terminalService,
-        session,
+        windowId,
+        Math.min(Math.floor(args.wait_seconds), MAX_VIEW_WAIT_SECONDS),
+        waitFor,
+        context?.abortSignal
+      );
+      const latestSession = terminalService.getSession(windowId) ?? session;
+      const result = await this.captureTerminalOutput(
+        terminalService,
+        latestSession,
         resolvedSessionId,
         windowId,
         reason,
         context
       );
+      const note = describeViewWait(outcome, waitedMs, waitFor);
+      const first = result.content?.[0];
+      if (first?.type === 'text') first.text = `${note}\n\n${first.text}`;
+      else result.content = [{ type: 'text', text: note }, ...(result.content ?? [])];
+      result._meta = { ...(result._meta ?? {}), waitOutcome: outcome, waitedMs };
+      return result;
     } catch (error: any) {
       console.error(`❌ [ViewTerminalTool] Error:`, error);
 

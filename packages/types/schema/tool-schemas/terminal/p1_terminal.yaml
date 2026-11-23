@@ -15,11 +15,11 @@ p1_terminal:
     separate read-only action. Important lifecycle note for 'type': returned
     output is a short terminal snapshot, not proof that the shell command has
     completed; for long-running commands, watchers, dev servers, sleeps,
-    installs, builds, tests, or commands with delayed output, verify completion
-    with 'view' until the expected sentinel/prompt/exit output appears before
-    sending another command to the same terminal. Do not rely on processStatus/idle
-    alone to sequence a follow-up command. For file searches, prefer p1_file
-    search action as it's faster.
+    installs, builds, tests, or commands with delayed output, call 'view' with
+    wait_seconds (up to 120) to wait for the command to exit, adding wait_for
+    with a server's ready line, before sending another command to the same
+    terminal. 'type' never waits, so servers and watchers keep running. Do not
+    rely on processStatus/idle alone to sequence a follow-up command.
   x_aglit_ai_autoexecute:
     - list
     - view

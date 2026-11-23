@@ -73,19 +73,19 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
   }
   if (!computers.length && !busy && !error && !source.create) return null;
   return <section aria-label={source.label} className="space-y-1">
-    {!source.grouped && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">{source.label}</h3>}
-    {busy && !computers.length && <p role="status" className="px-3 py-2 text-xs text-neutral-500">Loading employees…</p>}
+    {!source.grouped && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-[var(--aglit-color-secondary)]">{source.label}</h3>}
+    {busy && !computers.length && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">Loading employees…</p>}
     {Array.from(computers.reduce((groups, computer) => {
       const label = source.grouped ? computer.group || 'Other computers' : '';
       groups.set(label, [...(groups.get(label) || []), computer]);
       return groups;
     }, new Map<string, ComputerEmployeeOption[]>())).map(([label, options]) => <div key={label}>
-    {label && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">{label}</h3>}
-    {options.map(computer => <div key={computer.id} className="group flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-neutral-50">
-      <button type="button" disabled={busy || computer.canSelect === false} onClick={() => void act(computer.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left text-sm font-semibold text-neutral-950 disabled:opacity-50">
-        {computer.desktopPreview ? <EmployeeStreamThumbnail src={computer.desktopPreview} platform={computer.platform} className="h-12 w-16 shrink-0 rounded-lg" /> : <span style={computer.background ? { backgroundColor: computer.background } : undefined} className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-neutral-100 text-neutral-500"><MonitorSmartphone size={20} aria-hidden="true" />{computer.preview && <SecureImage src={computer.preview} alt="" loading="eager" className="absolute inset-0 h-full w-full object-cover" fallback={<></>} />}</span>}<span className="min-w-0 flex-1"><span className="flex items-center gap-1.5">{computer.name}
-          {computer.connectionWarning && <EmployeeConnectionWarning message={computer.connectionWarning} />}</span>{computer.description && <span className="block text-xs font-normal text-neutral-500">{computer.description}</span>}
-          {computer.hostDeviceId && <HoverScrollTitle autoScrollAfterMs={3000} holdToScroll pixelsPerSecond={18} label={`Devices for ${computer.name}`} className="mt-1 text-[11px] font-normal text-neutral-500">
+    {label && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-[var(--aglit-color-secondary)]">{label}</h3>}
+    {options.map(computer => <div key={computer.id} className="group flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-[var(--aglit-color-raised)]">
+      <button type="button" disabled={busy || computer.canSelect === false} onClick={() => void act(computer.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left text-sm font-semibold text-[var(--aglit-color-text)] disabled:opacity-50">
+        {computer.desktopPreview ? <EmployeeStreamThumbnail src={computer.desktopPreview} platform={computer.platform} className="h-12 w-16 shrink-0 rounded-lg" /> : <span style={computer.background ? { backgroundColor: computer.background } : undefined} className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--aglit-color-raised)] text-[var(--aglit-color-secondary)]"><MonitorSmartphone size={20} aria-hidden="true" />{computer.preview && <SecureImage src={computer.preview} alt="" loading="eager" className="absolute inset-0 h-full w-full object-cover" fallback={<></>} />}</span>}<span className="min-w-0 flex-1"><span className="flex items-center gap-1.5">{computer.name}
+          {computer.connectionWarning && <EmployeeConnectionWarning message={computer.connectionWarning} />}</span>{computer.description && <span className="block text-xs font-normal text-[var(--aglit-color-secondary)]">{computer.description}</span>}
+          {computer.hostDeviceId && <HoverScrollTitle autoScrollAfterMs={3000} holdToScroll pixelsPerSecond={18} label={`Devices for ${computer.name}`} className="mt-1 text-[11px] font-normal text-[var(--aglit-color-secondary)]">
             <span className="inline-flex items-center gap-3"><EmployeeDeviceList deviceId={computer.hostDeviceId} employeeName={computer.name} inventory={inventory} includePrimary /></span>
           </HoverScrollTitle>}
         </span>
@@ -93,25 +93,25 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
       {(source.edit || computer.canDelete && source.delete) && <button type="button" disabled={busy} onClick={() => {
         if (computer.canDelete && source.delete) { setSettings(computer); setSettingsTab(source.edit ? 'general' : 'delete'); }
         else void act(computer.id, 'edit');
-      }} title={`Employee Settings for ${computer.name}`} aria-label={`Employee Settings for ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100 sm:[@media(hover:hover)]:opacity-0 sm:[@media(hover:hover)]:group-hover:opacity-100 sm:[@media(hover:hover)]:group-focus-within:opacity-100"><Settings size={14} aria-hidden="true" /></button>}
+      }} title={`Employee Settings for ${computer.name}`} aria-label={`Employee Settings for ${computer.name}`} className="rounded-lg border border-[var(--aglit-line-soft)] p-2 text-[var(--aglit-color-secondary)] hover:bg-[var(--aglit-color-raised)] sm:[@media(hover:hover)]:opacity-0 sm:[@media(hover:hover)]:group-hover:opacity-100 sm:[@media(hover:hover)]:group-focus-within:opacity-100"><Settings size={14} aria-hidden="true" /></button>}
       {computer.canStop && source.stop && <button type="button" disabled={busy} onClick={() => void act(computer.id, 'stop')}
-        title={`Shut down ${computer.name}`} aria-label={`Shut down ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Power size={14} /></button>}
+        title={`Shut down ${computer.name}`} aria-label={`Shut down ${computer.name}`} className="rounded-lg border border-[var(--aglit-line-soft)] p-2 text-[var(--aglit-color-secondary)] hover:bg-[var(--aglit-color-raised)]"><Power size={14} /></button>}
     </div>)}</div>)}
     {settings && !deleting && <Dialog isOpen title="Employee Settings" description={settings.name}
       onClose={() => { if (!busy) setSettings(null); }} maxWidth="sm" fullScreenOnCompact={false}
       compactNavigation={false} overlayClassName="employee-settings-overlay">
-      <nav aria-label="Employee settings sections" className="mb-4 flex gap-2 border-b border-neutral-200">
+      <nav aria-label="Employee settings sections" className="mb-4 flex gap-2 border-b border-[var(--aglit-line-soft)]">
         {source.edit && <button type="button" aria-current={settingsTab === 'general'} className="px-3 py-2 aria-[current=true]:border-b-2" onClick={() => setSettingsTab('general')}>General</button>}
         <button type="button" aria-current={settingsTab === 'delete'} className="px-3 py-2 aria-[current=true]:border-b-2" onClick={() => setSettingsTab('delete')}>Delete</button>
       </nav>
       {settingsTab === 'general' ? <button type="button" disabled={busy} className="rounded-lg border px-3 py-2" onClick={() => void act(settings.id, 'edit')}>Open employee configuration</button> :
-        <button type="button" disabled={busy} className="rounded-lg bg-red-700 px-3 py-2 text-white" onClick={() => setDeleting(settings)}>Delete employee</button>}
-      {error && <p role="alert" className="mt-3 text-xs text-red-700">{error}</p>}
+        <button type="button" disabled={busy} className="rounded-lg bg-[var(--aglit-color-danger)] px-3 py-2 text-[var(--aglit-color-on-primary)]" onClick={() => setDeleting(settings)}>Delete employee</button>}
+      {error && <p role="alert" className="mt-3 text-xs text-[var(--aglit-color-danger)]">{error}</p>}
     </Dialog>}
     {deleting && <EmployeeRemovalDialog name={deleting.name} removalKind={source.removalKind ?? 'computer-data'} busy={busy} error={error}
       onConfirm={() => void act(deleting.id, 'delete')} onCancel={() => setDeleting(null)} />}
-    {source.create && <button type="button" disabled={busy} onClick={() => void create()} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50"><Plus size={18} aria-hidden="true" />New employee</button>}
+    {source.create && <button type="button" disabled={busy} onClick={() => void create()} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-[var(--aglit-color-raised)] disabled:opacity-50"><Plus size={18} aria-hidden="true" />New employee</button>}
     {cursor && <button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => void load(cursor)}>More employees</button>}
-    {error && <><p role="alert" className="px-3 text-xs text-red-700">{error}</p><button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => setRevision(value => value + 1)}>Retry</button></>}
+    {error && <><p role="alert" className="px-3 text-xs text-[var(--aglit-color-danger)]">{error}</p><button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => setRevision(value => value + 1)}>Retry</button></>}
   </section>;
 }

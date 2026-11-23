@@ -127,7 +127,7 @@ type EmployeeStreamThumbnailProps = {
 
 function PlatformFallback({ platform }: { platform?: RemoteHeaderDeviceOption['platform'] }) {
   const label = platform === 'mac' ? 'Mac' : platform === 'win' ? 'Windows' : 'Desktop';
-  return <MonitorSmartphone className="h-5 w-5 text-neutral-500" aria-label={label} />;
+  return <MonitorSmartphone className="h-5 w-5 text-[var(--aglit-color-secondary)]" aria-label={label} />;
 }
 
 export function EmployeeStreamThumbnail({
@@ -184,7 +184,7 @@ export function EmployeeStreamThumbnail({
   return (
     <StreamPreviewThumbnailFrame
       frameRef={frameRef}
-      className={`bg-neutral-100 text-neutral-800 ${className}`}
+      className={`bg-[var(--aglit-color-raised)] text-[var(--aglit-color-text)] ${className}`}
       label={displayName}
       selected={selected}
       icon={

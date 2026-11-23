@@ -126,8 +126,10 @@ function linkRelativeDirectoryFromSources(relativePath, sources, targetParent) {
     }
 }
 const stripNullBytes = (value) => value.replace(/\u0000/g, '');
-// Default code-mode exec yield. Every yield costs a full-context model request.
-const CODEX_EXEC_YIELD_MS = 30000;
+// Default code-mode exec yield. Every yield costs a full-context model request, so a
+// cell may run a little past p1_terminal's 120s view wait before yielding. A hung tool
+// still yields here, and interrupting the turn stops the cell at any time.
+const CODEX_EXEC_YIELD_MS = 125000;
 // Compact long threads well before the model window. Every request resends the full
 // history, so threads that grew to 245k-450k tokens dominated provider usage.
 const CODEX_AUTO_COMPACT_TOKEN_LIMIT = 150000;

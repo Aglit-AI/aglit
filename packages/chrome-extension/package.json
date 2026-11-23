@@ -6,6 +6,7 @@
   "scripts": {
     "submission:prepare": "node scripts/pipeline-prepare.cjs review",
     "publication:prepare": "node scripts/pipeline-prepare.cjs publish",
-    "submission:deploy": "node scripts/pipeline-prepare.cjs deploy"
+    "submission:deploy": "node scripts/pipeline-prepare.cjs deploy",
+    "staging:update": "node scripts/update-staging-agent.cjs"
   }
 }

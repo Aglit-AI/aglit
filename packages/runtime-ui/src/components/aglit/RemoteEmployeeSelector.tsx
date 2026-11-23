@@ -449,14 +449,14 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             ref={menuRef}
             style={{ ...menuPosition, zIndex: 100150 }}
             data-employee-selector-dialog="true"
-            className={`fixed w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-neutral-200 bg-neutral-50 p-2 text-neutral-950 shadow-lg max-sm:!inset-x-0 max-sm:!bottom-auto max-sm:!top-[var(--employee-selector-viewport-top,0px)] max-sm:!h-[var(--employee-selector-viewport-height,100dvh)] max-sm:!max-h-none max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-neutral-50 max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
+            className={`fixed w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] p-2 text-[var(--aglit-color-text)] shadow-lg max-sm:!inset-x-0 max-sm:!bottom-auto max-sm:!top-[var(--employee-selector-viewport-top,0px)] max-sm:!h-[var(--employee-selector-viewport-height,100dvh)] max-sm:!max-h-none max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-[var(--aglit-color-raised)] max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
             onPointerDown={event => event.stopPropagation()}
             onPointerUp={event => event.stopPropagation()}
             onClick={event => event.stopPropagation()}
           >
             <div
               data-employee-selector-mobile-header="true"
-              className="hidden flex-none items-center gap-3 border-b border-neutral-200 px-3 pb-3 max-sm:flex"
+              className="hidden flex-none items-center gap-3 border-b border-[var(--aglit-line-soft)] px-3 pb-3 max-sm:flex"
               style={{
                 paddingTop:
                   'calc(var(--aglit-native-safe-area-top, env(safe-area-inset-top)) + 0.75rem)',
@@ -465,7 +465,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-neutral-800"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--aglit-color-text)]"
                 aria-label="Back"
               >
                 <ChevronRight className="h-5 w-5 rotate-180" />
@@ -473,14 +473,14 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               <span className="text-base font-semibold">Employees</span>
             </div>
             <div ref={menuListRef} className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
-              {actionError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{actionError}</p>}
-              {workspace.error && <p role="status" className="px-3 py-2 text-xs text-neutral-600">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
-              {workspace.switching && <p role="status" className="px-3 py-2 text-xs text-neutral-500">Connecting…</p>}
+              {actionError && <p role="alert" className="px-3 py-2 text-xs text-[var(--aglit-color-danger)]">{actionError}</p>}
+              {workspace.error && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
+              {workspace.switching && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">Connecting…</p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
               <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
                 <section key={section.id} aria-label={section.label} className="space-y-1">
-                  <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">
+                  <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-[var(--aglit-color-secondary)]">
                     {section.label}
                   </h3>
                   {section.options.map(option => {
@@ -514,8 +514,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                           }}
                           className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
                             isSelected
-                              ? 'border-neutral-300 bg-neutral-100'
-                              : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
+                              ? 'border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)]'
+                              : 'border-transparent bg-[var(--aglit-color-surface)] hover:border-[var(--aglit-line-soft)] hover:bg-[var(--aglit-color-raised)]'
                           } pr-12`}
                         >
                           <EmployeeStreamThumbnail
@@ -524,24 +524,24 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
 
                           />
                           <span className="min-w-0 flex-1">
-                            <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-neutral-950">
+                            <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-[var(--aglit-color-text)]">
                               {warning && <EmployeeConnectionWarning message={warning} />}
                               <span className="truncate">{option.label}</span>
-                              {localEmployee?.employeeId === option.employeeId ? <span className="shrink-0 text-[11px] font-normal text-neutral-500">(This Employee)</span> : null}
+                              {localEmployee?.employeeId === option.employeeId ? <span className="shrink-0 text-[11px] font-normal text-[var(--aglit-color-secondary)]">(This Employee)</span> : null}
                             </span>
                             {metaLine ? (
-                              <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
+                              <span className="mt-0.5 block truncate text-[11px] text-[var(--aglit-color-secondary)]">
                                 {metaLine}
                               </span>
                             ) : null}
                             {deviceTypeLine ? (
                               <HoverScrollTitle autoScrollAfterMs={3000} holdToScroll pixelsPerSecond={18} label={`Devices for ${option.label}`}
-                                className="mt-1 text-[11px] text-neutral-500">
+                                className="mt-1 text-[11px] text-[var(--aglit-color-secondary)]">
                                 <span className="inline-flex items-center gap-3">
                                 <span className="inline-flex shrink-0 items-center gap-1.5">
                                   <DevicePlatformBrandIcon
                                     platform={device.platform}
-                                    className="h-3 w-3 shrink-0 text-neutral-500"
+                                    className="h-3 w-3 shrink-0 text-[var(--aglit-color-secondary)]"
                                   />
                                   <span>{deviceTypeLine}</span>
                                 </span>
@@ -551,7 +551,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               </HoverScrollTitle>
                             ) : null}
                             {option.email ? (
-                              <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
+                              <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--aglit-color-secondary)]">
                                 <Mail size={12} className="shrink-0" aria-hidden="true" />
                                 <span className="truncate">{option.email}</span>
                               </span>
@@ -574,7 +574,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                                   onDeleteEmployee: onDeleteDevice ? () => onDeleteDevice(device.deviceId) : undefined });
                               }).catch(error=>setActionError(error instanceof Error?error.message:'Employee settings unavailable'));
                             }}
-                            className="absolute right-2 top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 sm:[@media(hover:hover)]:opacity-0 sm:[@media(hover:hover)]:group-hover:opacity-100 sm:[@media(hover:hover)]:group-focus-within:opacity-100"
+                            className="absolute right-2 top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-[var(--aglit-color-secondary)] transition hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)] focus:bg-[var(--aglit-color-raised)] focus:text-[var(--aglit-color-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 sm:[@media(hover:hover)]:opacity-0 sm:[@media(hover:hover)]:group-hover:opacity-100 sm:[@media(hover:hover)]:group-focus-within:opacity-100"
                           >
                             <Settings size={14} aria-hidden="true" />
                           </button>
