@@ -6,10 +6,26 @@
  * the sender encoding applies the frame-rate and bitrate ceiling instead.
  */
 export const REMOTE_DESKTOP_MEDIA_PROFILE = {
-  idealFrameRate: 15,
-  maxFrameRate: 18,
+  // Interactive control: frame interval is part of every pointer/key round trip.
+  idealFrameRate: 30,
+  maxFrameRate: 30,
   maxBitrate: 8_000_000,
+  // Encode at most 2560 px on the long edge. A 4K/5K display at 30 fps otherwise
+  // saturates the publisher encoder and queues frames, which the viewer sees as lag.
+  maxEncodedLongEdge: 2560,
 } as const;
+
+/** Sender downscale that keeps the encoded long edge within the profile cap. */
+export const remoteDesktopScaleResolutionDownBy = (
+  width: number | undefined,
+  height: number | undefined
+): number => {
+  const longEdge = Math.max(Number(width) || 0, Number(height) || 0);
+  if (!Number.isFinite(longEdge) || longEdge <= REMOTE_DESKTOP_MEDIA_PROFILE.maxEncodedLongEdge) {
+    return 1;
+  }
+  return longEdge / REMOTE_DESKTOP_MEDIA_PROFILE.maxEncodedLongEdge;
+};
 
 export const buildRemoteDesktopDisplayMediaOptions = (): DisplayMediaStreamOptions => ({
   audio: false,

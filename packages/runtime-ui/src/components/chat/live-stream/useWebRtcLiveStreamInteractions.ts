@@ -285,6 +285,10 @@ const resolveDesktopInteractionContentRect = (
   };
 };
 
+/** Zoom has no upper bound; it only never drops below fit-to-screen. */
+const clampViewerZoom = (value: number): number =>
+  Number.isFinite(value) ? Math.max(1, value) : 1;
+
 const preventDefaultIfAllowed = (
   event: Pick<Event, 'cancelable' | 'defaultPrevented' | 'preventDefault'>
 ): void => {
@@ -1244,9 +1248,33 @@ export const useWebRtcLiveStreamInteractions = ({
     [clampPanOffset]
   );
 
+  // Pan that keeps the content point under `anchor` (seen at fromZoom/fromPan) under `target`
+  // at toZoom. The media transform is translate(pan) scale(zoom) about the container center.
+  const anchoredPanOffset = useCallback(
+    (
+      anchor: { x: number; y: number },
+      target: { x: number; y: number },
+      fromZoom: number,
+      fromPan: { x: number; y: number },
+      toZoom: number
+    ): { x: number; y: number } | null => {
+      const rect = interactiveContainerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0 || !(fromZoom > 0)) return null;
+      if (![anchor.x, anchor.y, target.x, target.y].every(Number.isFinite)) return null;
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const ratio = toZoom / fromZoom;
+      return {
+        x: target.x - centerX - (anchor.x - centerX - fromPan.x) * ratio,
+        y: target.y - centerY - (anchor.y - centerY - fromPan.y) * ratio,
+      };
+    },
+    []
+  );
+
   const updateZoom = useCallback(
     (nextZoom: number) => {
-      const clamped = Math.min(3, Math.max(1, nextZoom));
+      const clamped = clampViewerZoom(nextZoom);
       zoomRef.current = clamped;
       setZoom(prev => (prev === clamped ? prev : clamped));
       setClampedPanOffset(panOffsetRef.current, clamped);
@@ -3398,7 +3426,13 @@ export const useWebRtcLiveStreamInteractions = ({
       event.stopPropagation();
       if (event.ctrlKey || event.metaKey) {
         const zoomFactor = event.deltaY > 0 ? 0.92 : 1.08;
-        updateZoom(zoomRef.current * zoomFactor);
+        const fromZoom = zoomRef.current;
+        const fromPan = panOffsetRef.current;
+        const nextZoom = clampViewerZoom(fromZoom * zoomFactor);
+        const pointer = { x: event.clientX, y: event.clientY };
+        const nextPan = anchoredPanOffset(pointer, pointer, fromZoom, fromPan, nextZoom);
+        updateZoom(nextZoom);
+        if (nextPan) setClampedPanOffset(nextPan, nextZoom);
         return;
       }
 
@@ -3421,10 +3455,12 @@ export const useWebRtcLiveStreamInteractions = ({
       void interactionRef.current.scroll(nextScroll);
     },
     [
+      anchoredPanOffset,
       convertToVideoCoordinates,
       interaction.isReady,
       isInteractive,
       resolveInteractionPoints,
+      setClampedPanOffset,
       updateZoom,
     ]
   );
@@ -3687,15 +3723,23 @@ export const useWebRtcLiveStreamInteractions = ({
         }
         if (nextMode === 'pinch') {
           if (nextDistance > 0 && activeGesture.initialDistance > 0) {
-            const nextZoom =
-              activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance);
+            const nextZoom = clampViewerZoom(
+              activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance)
+            );
             updateZoom(nextZoom);
+            // Keep the content under the starting finger midpoint under the current midpoint.
             setClampedPanOffset(
-              {
+              anchoredPanOffset(
+                { x: activeGesture.initialCentroidX, y: activeGesture.initialCentroidY },
+                centroid,
+                activeGesture.initialZoom,
+                { x: activeGesture.initialPanX, y: activeGesture.initialPanY },
+                nextZoom
+              ) ?? {
                 x: activeGesture.initialPanX + centroidDeltaX,
                 y: activeGesture.initialPanY + centroidDeltaY,
               },
-              Math.min(3, Math.max(1, nextZoom))
+              nextZoom
             );
           }
         } else if (nextMode === 'pan') {
@@ -3862,6 +3906,7 @@ export const useWebRtcLiveStreamInteractions = ({
       }
     },
     [
+      anchoredPanOffset,
       convertToVideoCoordinates,
       interaction,
       isInteractive,
@@ -3910,12 +3955,25 @@ export const useWebRtcLiveStreamInteractions = ({
       const gestureStart = nativePinchGestureRef.current;
       const scale = Number(gestureEvent.scale);
       if (gestureStart && Number.isFinite(scale) && scale > 0) {
-        const nextZoom = gestureStart.initialZoom * scale;
+        const nextZoom = clampViewerZoom(gestureStart.initialZoom * scale);
         updateZoom(nextZoom);
         const clientX = Number(gestureEvent.clientX);
         const clientY = Number(gestureEvent.clientY);
+        const anchoredPan =
+          gestureStart.initialClientX != null && gestureStart.initialClientY != null
+            ? anchoredPanOffset(
+                { x: gestureStart.initialClientX, y: gestureStart.initialClientY },
+                {
+                  x: Number.isFinite(clientX) ? clientX : gestureStart.initialClientX,
+                  y: Number.isFinite(clientY) ? clientY : gestureStart.initialClientY,
+                },
+                gestureStart.initialZoom,
+                { x: gestureStart.initialPanX, y: gestureStart.initialPanY },
+                nextZoom
+              )
+            : null;
         setClampedPanOffset(
-          {
+          anchoredPan ?? {
             x:
               gestureStart.initialPanX +
               (gestureStart.initialClientX != null && Number.isFinite(clientX)
@@ -3927,7 +3985,7 @@ export const useWebRtcLiveStreamInteractions = ({
                 ? clientY - gestureStart.initialClientY
                 : 0),
           },
-          Math.min(3, Math.max(1, nextZoom))
+          nextZoom
         );
       }
       preventDefaultIfAllowed(event);
@@ -3969,7 +4027,7 @@ export const useWebRtcLiveStreamInteractions = ({
       container.removeEventListener('gesturechange', preventGestureZoomChange, { capture: true });
       container.removeEventListener('gestureend', preventGestureZoomEnd, { capture: true });
     };
-  }, [isInteractive, releaseActiveRemoteMouseButton, setClampedPanOffset, updateZoom]);
+  }, [anchoredPanOffset, isInteractive, releaseActiveRemoteMouseButton, setClampedPanOffset, updateZoom]);
 
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
