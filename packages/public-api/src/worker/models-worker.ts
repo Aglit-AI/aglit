@@ -68,6 +68,9 @@ type ModelsWorkerEnv = ComputerIdentityEnv & {
   MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   ENVIRONMENT?: string;
+  AGLIT_DEPLOYMENT_MODE?: string;
+  /** Self-hosted only: operator team grants from the private server configuration. */
+  MODEL_TEAM_POOL_GRANTS?: string;
 };
 
 type ModelsWorkerVariables = {
@@ -218,6 +221,16 @@ const proxyError = (
 const normalizeModelAccountPoolId = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
+const configuredTeamPoolGrant = (env: ModelsWorkerEnv, teamId: string): ModelTeamPoolRecord | null => {
+  if (env.AGLIT_DEPLOYMENT_MODE !== 'self-hosted' || !env.MODEL_TEAM_POOL_GRANTS) return null;
+  try {
+    const grants = JSON.parse(env.MODEL_TEAM_POOL_GRANTS) as ModelTeamPoolRecord[];
+    return Array.isArray(grants) ? grants.find(grant => grant?.teamId === teamId) ?? null : null;
+  } catch {
+    return null;
+  }
+};
+
 const validTeamPoolRecord = (record: ModelTeamPoolRecord | null | undefined, teamId: string): record is ModelTeamPoolRecord =>
   Boolean(record) && record!.teamId === teamId && record!.enabled !== false &&
   ['demo', 'business'].includes(record!.tier) &&
@@ -251,7 +264,8 @@ const resolveTeamPoolAccess = async (
   if (teams.length !== 1) return undefined;
   const [team] = teams;
   if (team.ownerUserId !== proof.ownerUserId || !team.deviceIds.includes(proof.deviceId)) return undefined;
-  const record = await kv.get<ModelTeamPoolRecord>(`model-team:${team.teamId}`, { type: 'json', cacheTtlBypass: true } as any);
+  const record = await kv.get<ModelTeamPoolRecord>(`model-team:${team.teamId}`, { type: 'json', cacheTtlBypass: true } as any) ??
+    configuredTeamPoolGrant(c.env, team.teamId);
   if (!record) return undefined;
   if (!validTeamPoolRecord(record, team.teamId))
     return proxyError(403, 'team_pool_unavailable', 'The Aglit Account Pool is not enabled for this team.', { fallbackAllowed: false });

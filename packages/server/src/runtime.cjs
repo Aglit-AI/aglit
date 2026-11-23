@@ -21,7 +21,7 @@ async function main(){
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
  if(positionals.length!==1||!['start','check'].includes(command)||!values.config||!values['state-dir'])throw Error('server_arguments_required');
  const source=JSON.parse(fs.readFileSync(path.resolve(values.config),'utf8'));
- if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','push','environment','tailscaleDomain','tailscaleOrigins'].includes(k))||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
+ if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','push','environment','tailscaleDomain','tailscaleOrigins','modelGateway'].includes(k))||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
  source.publicOrigin=process.env.AGLIT_APP_ORIGIN??source.publicOrigin;
  if(source.deviceTransport!==undefined&&!['relay','public','tailscale'].includes(source.deviceTransport))throw Error('invalid_device_ingress');
  const legacyProvider=process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER;
@@ -67,6 +67,21 @@ async function main(){
   if(!license){vars.AGLIT_LOGIN_REPORT_ENDPOINT=reporting.endpoint;vars.AGLIT_LOGIN_REPORT_TOKEN_ENV=reporting.tokenEnv;}
  }
  if(source.clientOrigins!==undefined)vars.AGLIT_ACCOUNT_CLIENT_ORIGINS=JSON.stringify(source.clientOrigins);
+ // Optional Aglit Account Pool gateway: the pool host URL and operator team grants. No credentials.
+ const gateway=source.modelGateway;
+ if(gateway!==undefined){
+  if(!gateway||typeof gateway!=='object'||Array.isArray(gateway)||Object.keys(gateway).some(k=>!['baseUrl','teamGrants'].includes(k))||typeof gateway.baseUrl!=='string')throw Error('invalid_server_config');
+  let u;try{u=new URL(gateway.baseUrl);}catch{throw Error('invalid_server_config');}
+  // Plain HTTP only inside the encrypted tailnet (or loopback when explicitly allowed).
+  const privateHttp=u.protocol==='http:'&&(/\.ts\.net$/.test(u.hostname)||source.allowLoopbackHttp&&['localhost','127.0.0.1','[::1]'].includes(u.hostname));
+  if(u.username||u.password||u.search||u.hash||u.pathname!=='/'||!(u.protocol==='https:'||privateHttp))throw Error('invalid_server_config');
+  vars.MODEL_WORKER_BASE_URL=u.origin;
+  if(gateway.teamGrants!==undefined){
+   const grants=gateway.teamGrants;
+   if(!Array.isArray(grants)||grants.length>64||grants.some(g=>!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['teamId','poolId','tier','enabled','models','dailyTokenLimit'].includes(k))||typeof g.teamId!=='string'||typeof g.poolId!=='string'))throw Error('invalid_server_config');
+   vars.MODEL_TEAM_POOL_GRANTS=JSON.stringify(grants);
+  }
+ }
  const policy=deploymentPolicy(vars);
  if(policy.oidc.some(p=>p.clientSecretEnv&&(!/^AUTH_[A-Z][A-Z0-9_]*$/.test(p.clientSecretEnv)||p.clientSecretEnv in vars||p.clientSecretEnv.startsWith('AGLIT_')||['SESSION_HMAC_SECRET','ENVIRONMENT','DOMAIN_NAME','PUBLIC_API_HTTP_CONFIG'].includes(p.clientSecretEnv))))throw Error('invalid_provider_secret_binding');
  const secrets=values['secrets-file']?parse(readPrivate(path.resolve(values['secrets-file']))):{};
