@@ -3,6 +3,7 @@ import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-pub
 import {resolveProjectChoices, projectPreferencePrincipal, type Choice} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { AglitProjectDrive, projectFolderName } from '../devices/aglit-project-drive.cjs';
 import { container } from 'tsyringe';
@@ -40,13 +41,15 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const assertOwner = async () => {const now = await currentModelOwner(storage); if (now.ownerId !== owner.ownerId || now.sessionId !== owner.sessionId) throw Error('Project account changed');};
   if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) throw Error('Employee unavailable');
   const deviceId = getLocalSessionDeviceId();
+  // Personal projects are untagged or tagged with the owner's personal team (the Worker's personalTeamId).
+  const personalTeam = `personal:${createHash('sha256').update(owner.ownerId).digest('hex')}`;
   if (action === 'get_team_projects' && args.project_id !== undefined) {
     if (principal.ownerId !== owner.ownerId || typeof args.project_id !== 'string' ||
         !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) throw Error('Registered owner project required');
     const sync = folderSync(storage);
     const {record} = await sync.account.admission(args.project_id);
     if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
-        (record.folder.team_id && record.folder.team_id !== teamId)) throw Error('Project is outside the selected employee or team');
+        (record.folder.team_id && record.folder.team_id !== teamId && record.folder.team_id !== personalTeam)) throw Error('Project is outside the selected employee or team');
     const selected = await sync.mounts.open(record);
     await assertOwner();
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
@@ -58,8 +61,12 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const scope = await sync.scope(employeeId,deviceId);
     const settings = await sync.list(scope,teamId || undefined);
     const personal = teamId ? await sync.list(scope) : settings;
-    folders = [...personal.folders,...settings.folders.filter((folder:RuntimeApi.FolderSyncFolderView)=>!personal.folders.some((value:RuntimeApi.FolderSyncFolderView)=>value.id===folder.id))];
-    syncUnavailable = !!settings.account_error || !!personal.account_error;
+    const personalTeamFolders = teamId === personalTeam ? settings : await sync.list(scope,personalTeam);
+    const listed = [...personal.folders,...personalTeamFolders.folders,...settings.folders];
+    // Projects hosted on this computer lead, so review defaults and pickers start with local checkouts.
+    folders = listed.filter((folder,index)=>listed.findIndex(value=>value.id===folder.id)===index)
+      .sort((a,b)=>Number(b.role==='share')-Number(a.role==='share'));
+    syncUnavailable = !!settings.account_error || !!personal.account_error || !!personalTeamFolders.account_error;
   }
   const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({
     id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
@@ -88,7 +95,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       ? candidate.account_group_id === args.project_id && candidate.role === 'share' && candidate.enabled
       : candidate.local_path === args.path));
     const folder = matches.find(candidate => candidate.team_id === (teamId || undefined)) ??
-      (teamId ? matches.find(candidate => !candidate.team_id) : undefined);
+      (teamId ? matches.find(candidate => !candidate.team_id) : undefined) ??
+      (teamId !== personalTeam ? matches.find(candidate => candidate.team_id === personalTeam) : undefined);
     if (!folder?.account_group_id) throw Error('Choose a registered project in this team.');
     await assertOwner();
     if (byProjectId) {
