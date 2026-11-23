@@ -1767,6 +1767,14 @@ this.notifyTaskCreated(
       updateRequest.status === 'completed' ||
       (updateRequest.resolution !== undefined && updateRequest.resolution !== null);
 
+    if (updateRequest.resolution === 'cancelled') {
+      if (existingTask.delegatedExecution?.role === 'manager') {
+        return this.createErrorResult('Cancel this task on the employee device that owns its execution.');
+      }
+      updateRequest.status = 'completed';
+      updateRequest.nextRunAt = null;
+    }
+
     const task = materializeTaskForOutput(await this.taskService.updateTask(existingTask.id, updateRequest));
     if (task.priority && updateRequest.priority !== undefined) {
       const durableRuntime = container.resolve(DurableTaskRuntimeStore);

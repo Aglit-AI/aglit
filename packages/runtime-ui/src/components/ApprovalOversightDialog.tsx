@@ -1,6 +1,6 @@
-import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
+import { buildEmployeeChatPath, isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
 import { useEffect, useRef, useState } from 'react';
-import { Bell, ChevronLeft, ChevronRight, CircleAlert, Settings } from 'lucide-react';
+import { Bell, ChevronLeft, ChevronRight, CircleAlert, ClipboardCheck, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
@@ -19,6 +19,7 @@ import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
   type OversightApproval,
   type OpenTodoChat,
+  type ReviewChat,
   type OversightItem,
   type OversightResult,
   oversightKey,
@@ -32,6 +33,7 @@ export interface ApprovalOversightDialogProps {
   isOpen: boolean;
   onClose: () => void;
   items: readonly OversightItem[];
+  reviewChats?: readonly ReviewChat[];
   todoChats?: readonly OpenTodoChat[];
   teamInvitations?: ReturnType<typeof useTeamInvitations>;
   notice?: string;
@@ -135,9 +137,9 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 }
 
 export function ApprovalOversightDialog({
-  isOpen, onClose, items, todoChats = [], teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
+  isOpen, onClose, items, todoChats = [], reviewChats = [], teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
 }: ApprovalOversightDialogProps) {
-  const [tab, setTab] = useState<'attention' | 'updates' | 'settings'>('attention');
+  const [tab, setTab] = useState<'attention' | 'review' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string>();
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
@@ -223,12 +225,20 @@ export function ApprovalOversightDialog({
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length + invitations.length + todoChats.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'review', label: 'Ready for Review', icon: <ClipboardCheck className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
       <div hidden={tab !== 'settings'}>
         {settingsOpened && <NotificationPreferencesSettings />}
       </div>
+      {tab === 'review' && <div className="space-y-3 py-2">
+        {reviewChats.map(row => <div key={JSON.stringify([row.deviceId, row.employeeId, row.taskId])}>
+          <NotificationChatLink {...row} href={buildEmployeeChatPath(row.employeeId, { deviceId: row.deviceId, sessionId: row.sessionId })} onOpen={close} />
+        </div>)}
+        {notice && <p role="status">{notice}</p>}
+        {!notice && !reviewChats.length && <p className="text-sm text-neutral-600">No tasks are ready for review.</p>}
+      </div>}
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates onOpenChat={close} />}
       </div>

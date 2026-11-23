@@ -54,7 +54,9 @@ const statusLabel = (summary: Summary) =>
     draft: 'Not Started',
     active: 'In Progress',
     paused: 'Paused',
+    ready_for_review: 'Ready for review',
     completed: 'Completed',
+    cancelled: 'Cancelled',
   })[getTaskStatusBucket(summary)];
 
 export function TaskTimelinePanel(props: Props) {

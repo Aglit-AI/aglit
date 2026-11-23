@@ -2,7 +2,8 @@ import { modelProxyAction } from './model-proxy-action';
 import { typedApi } from '../../api/desktop-api';
 import { customChatProviderSettings, type CustomEndpointState } from './custom-endpoint-config';
 
-export async function saveCustomChatEndpoint(state: CustomEndpointState, accountSetupOnly = true) {
+export async function saveCustomChatEndpoint(state: CustomEndpointState, accountSetupOnly = true, assertCurrent?: () => void) {
+  assertCurrent?.();
   if (!state.headers.length) {
     await modelProxyAction({model_action:'save',endpoint_url:state.endpointUrl,model_id:state.selectedModelId,
       ...(state.endpointId ? {endpoint_id:state.endpointId} : {}),...(state.providerName ? {name:state.providerName} : {}),select_model:!accountSetupOnly});
@@ -25,10 +26,13 @@ export async function saveCustomChatEndpoint(state: CustomEndpointState, account
   while (taken(name)) name = baseName + ' (' + suffix++ + ')';
   const settings = customChatProviderSettings({ ...state, endpointId: previous?.id ?? state.endpointId,
     providerName: name, models: [...mergedModels.values()] }, existing);
+  assertCurrent?.();
   await typedApi.put('/system/settings', {
     providerSettings: accountSetupOnly ? { customEndpoints: settings.customEndpoints } : settings,
   });
+  assertCurrent?.();
   const saved = await typedApi.get('/system/user-settings');
+  assertCurrent?.();
   const expected = settings.customEndpoints?.find(endpoint => endpoint.id === settings.chatEndpointId);
   const actual = saved.settings?.providerSettings?.customEndpoints?.find(endpoint => endpoint.id === settings.chatEndpointId);
   if (!expected || !actual || actual.endpointUrl !== expected.endpointUrl ||

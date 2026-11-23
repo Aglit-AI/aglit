@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Provider } from '@aglit-ai/types';
 import { createCustomEndpointState, modelCatalogUrl, readEndpointModels } from './custom-endpoint-config';
 import { saveCustomChatEndpoint } from './save-custom-chat-endpoint';
+import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 
 const endpoints = {
   codex: { name: 'OpenAI', url: 'https://api.openai.com/v1' },
@@ -9,7 +10,7 @@ const endpoints = {
 };
 
 export function AccountApiKeySettings({ disabled = false, appearance = 'dark', provider, model, onSaved, onCancel }: {
-  disabled?: boolean; appearance?: 'light' | 'dark'; provider?: Provider | null; model?: string; onSaved(): void; onCancel?(): void;
+  disabled?: boolean; appearance?: 'light' | 'dark'; provider?: Provider | null; model?: string; onSaved?(): void; onCancel?(): void;
 }) {
   const [apiProvider, setApiProvider] = useState<'codex' | 'grok'>(provider === 'grok' ? 'grok' : 'codex');
   const [apiKey, setApiKey] = useState('');
@@ -19,6 +20,15 @@ export function AccountApiKeySettings({ disabled = false, appearance = 'dark', p
   const endpoint = endpoints[apiProvider];
   const save = async () => {
     if (!endpoint || !apiKey.trim() || saving || disabled) return;
+    const scope = useRemoteScopeStore.getState();
+    const scopeChanged = () => {
+      const current = useRemoteScopeStore.getState();
+      return current.cacheEpoch !== scope.cacheEpoch || current.deviceId !== scope.deviceId;
+    };
+    const scopeMessage = 'The selected computer changed. Reopen setup on the intended computer.';
+    const assertCurrent = () => {
+      if (scopeChanged()) throw new Error(scopeMessage);
+    };
     setSaving(true); setError(null); setSaved(false);
     try {
       const authorization = `Bearer ${apiKey.trim()}`;
@@ -27,9 +37,12 @@ export function AccountApiKeySettings({ disabled = false, appearance = 'dark', p
       const models = readEndpointModels(await response.json(), 'chat');
       await saveCustomChatEndpoint({ ...createCustomEndpointState(), endpointUrl: endpoint.url, providerName: endpoint.name,
         headers: [{ id: 'api-key', name: 'Authorization', value: authorization, isSecret: true }], models,
-        selectedModelId: models.find(value => value.id === model)?.id ?? models[0]?.id ?? '', isConnected: models.length > 0, catalogVerified: true });
-      setApiKey(''); setSaved(true); onSaved();
-    } catch { setError('Couldn’t save this API key. Check it and try again.'); }
+        selectedModelId: models.find(value => value.id === model)?.id ?? models[0]?.id ?? '', isConnected: models.length > 0, catalogVerified: true }, true, assertCurrent);
+      setApiKey(''); setSaved(true); onSaved?.();
+    } catch {
+      if (scopeChanged()) setApiKey('');
+      setError(scopeChanged() ? scopeMessage : 'Couldn’t save this API key. Check it and try again.');
+    }
     finally { setSaving(false); }
   };
   return <div className="space-y-3">

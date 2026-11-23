@@ -185,7 +185,7 @@ export function parseEmployeeTaskDiscoveryRequest(value: unknown): EmployeeTaskD
   if (
     query.status !== undefined &&
     (typeof query.status !== 'string' ||
-      !['draft', 'active', 'paused', 'completed'].includes(query.status))
+      !['draft', 'active', 'paused', 'ready_for_review', 'completed'].includes(query.status))
   )
     throw new Error('Invalid employee discovery status');
   if (
@@ -523,7 +523,7 @@ export function assertEmployeeTaskArguments(
   if (
     action === 'update' &&
     ((args.status !== undefined &&
-      !['draft', 'active', 'paused', 'completed'].includes(String(args.status))) ||
+      !['draft', 'active', 'paused', 'ready_for_review', 'completed'].includes(String(args.status))) ||
       (args.status === undefined &&
         args.priority === undefined &&
         args.complexity === undefined &&

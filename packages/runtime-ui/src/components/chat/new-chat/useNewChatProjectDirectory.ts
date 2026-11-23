@@ -34,46 +34,55 @@ const recentProjects = (selected: string | null, shared: SharedProject[], saved:
     ...saved.filter(path => !authoritative || !managedDrivePath(path) || registered.has(pathKey(path)))])].slice(0, 20);
 };
 
+const readChoice = (scope: string, reviewOnly: boolean) => ({
+  scope,
+  path: reviewOnly ? readValue(scope) : null,
+  id: reviewOnly ? readValue(scope, ':id') ?? undefined : undefined,
+  name: reviewOnly ? readValue(scope, ':name') ?? undefined : undefined,
+});
+
 export function useNewChatProjectDirectory(scope: string, context?: ProjectContext) {
+  const reviewOnly = context?.reviewOnly === true;
   const [selection, setSelection] = useState<{scope: string; path: string | null; projects: string[]; label?: string}>(() =>
-    ({scope, path: readValue(scope, ':id') ? null : readValue(scope), projects: readProjects(scope), label: readValue(scope, ':name') ?? undefined}));
+    ({scope, path: readChoice(scope, reviewOnly).path, projects: readProjects(scope), label: readChoice(scope, reviewOnly).name}));
   const [failure, setFailure] = useState({scope, error: ''});
   const [refresh, setRefresh] = useState(0);
   const revision = useRef(0);
   const writes = useRef(Promise.resolve());
   const catalog = useRef<{scope: string; projects: SharedProject[]}>({scope, projects: []});
-  const rememberedChoice = useRef<{scope: string; path: string | null; id?: string; name?: string}>({scope, path: readValue(scope), id: readValue(scope, ':id') ?? undefined, name: readValue(scope, ':name') ?? undefined});
+  const rememberedChoice = useRef<{scope: string; path: string | null; id?: string; name?: string}>(readChoice(scope, reviewOnly));
   const registrations = useRef(new Map<string, Promise<void>>());
   const pending = useRef<{scope: string; next: string; version: number} | null>(null);
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
-  const reviewOnly = context?.reviewOnly === true;
   const identity = JSON.stringify([scope, employeeId, deviceId, teamId, reviewOnly]);
   const activeIdentity = useRef(identity);
   activeIdentity.current = identity;
-  const path = selection.scope === scope ? selection.path : readValue(scope);
+  const path = selection.scope === scope ? selection.path : readChoice(scope, reviewOnly).path;
   const projects = selection.scope === scope ? selection.projects : readProjects(scope);
 
   const persist = useCallback((next: string | null, recent: string[]) => {
     const selected = catalog.current.scope === scope ? catalog.current.projects.find(project => next && (pathKey(project.path) === pathKey(next) || project.mountedPath === next)) : undefined;
-    const previous = rememberedChoice.current.scope === scope ? rememberedChoice.current : {scope, path: readValue(scope), id: readValue(scope, ':id') ?? undefined, name: readValue(scope, ':name') ?? undefined};
+    const previous = rememberedChoice.current.scope === scope ? rememberedChoice.current : readChoice(scope, reviewOnly);
     const unchanged = next === previous.path;
     const label = selected?.name ?? (unchanged ? previous.name : undefined) ?? (next ? projectName(next) : undefined);
     rememberedChoice.current = {scope, path: next, id: selected?.id ?? (unchanged ? previous.id : undefined), name: label};
     setSelection({scope, path: next, projects: recent, label});
     try {
-      if (next) localStorage.setItem(key(scope), next);
-      else localStorage.removeItem(key(scope));
-      if (selected) {
-        localStorage.setItem(key(scope) + ':id', selected.id);
-        localStorage.setItem(key(scope) + ':name', selected.name);
-      } else if (!unchanged) {
-        localStorage.removeItem(key(scope) + ':id');
-        localStorage.removeItem(key(scope) + ':name');
+      if (reviewOnly) {
+        if (next) localStorage.setItem(key(scope), next);
+        else localStorage.removeItem(key(scope));
+        if (selected) {
+          localStorage.setItem(key(scope) + ':id', selected.id);
+          localStorage.setItem(key(scope) + ':name', selected.name);
+        } else if (!unchanged) {
+          localStorage.removeItem(key(scope) + ':id');
+          localStorage.removeItem(key(scope) + ':name');
+        }
       }
       localStorage.setItem(key(scope) + ':projects', JSON.stringify(recent));
     } catch { /* The current UI choice also works without browser storage. */ }
-  }, [scope]);
+  }, [scope, reviewOnly]);
 
   const openShared = useCallback(async (project: SharedProject, version: number) => {
     if (!employeeId) return;
@@ -108,21 +117,21 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const shared = reviewOnly ? listed?.map(project => ({...project, requires_mount: false})) : listed;
         if (!result.success || !data || typeof data !== 'object' || !shared) return;
         const authoritative = !('sync_unavailable' in data && data.sync_unavailable);
-        const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : {scope, path: readValue(scope), id: readValue(scope, ':id') ?? undefined};
+        const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : readChoice(scope, reviewOnly);
         if (!authoritative) {
           const previous = catalog.current.scope === scope ? catalog.current.projects : [];
           const available = [...shared, ...previous.filter(project => !shared.some(value => value.id === project.id))];
           catalog.current = {scope, projects: available};
           const remembered = available.find(project => project.id === saved.id);
           if (remembered?.requires_mount || saved.id && !remembered) return;
-          const selected = saved.path ?? available.find(project => project.enabled && !project.requires_mount)?.path ?? null;
+          const selected = saved.path ?? (reviewOnly ? available.find(project => project.enabled && !project.requires_mount)?.path : undefined) ?? null;
           persist(selected, recentProjects(selected, available, readProjects(scope), false));
           return;
         }
         catalog.current = {scope, projects: shared};
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (project.id === rememberedId || !rememberedId && !!local && local.includes(project.id)));
-        const selected = remembered?.path ?? (rememberedId ? null : local) ?? shared.find(project => project.enabled)?.path ?? null;
+        const selected = remembered?.path ?? (rememberedId ? null : local) ?? (reviewOnly ? shared.find(project => project.enabled)?.path : undefined) ?? null;
         const project = shared.find(item => item.enabled && item.path === selected);
         if (project?.requires_mount) {
           try { await openShared(project, version); }
@@ -207,6 +216,14 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
   }, [scope, persist, register, identity, openShared]);
-  const label = selection.scope === scope ? selection.label : readValue(scope, ':name') ?? undefined;
-  return [path, select, projects, failure.scope === scope ? failure.error : '', label] as const;
+  const clearDraftProject = useCallback(() => {
+    if (reviewOnly || activeIdentity.current !== identity) return;
+    revision.current++;
+    pending.current = null;
+    rememberedChoice.current = readChoice(scope, false);
+    setSelection(current => ({scope, path: null, projects: current.scope === scope ? current.projects : readProjects(scope)}));
+    setFailure({scope, error: ''});
+  }, [scope, identity, reviewOnly]);
+  const label = selection.scope === scope ? selection.label : readChoice(scope, reviewOnly).name;
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject] as const;
 }

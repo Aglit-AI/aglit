@@ -315,7 +315,7 @@ export class MobileCodexAdapter {
     private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution, toolExecutionId?: string, riskScore?: number) => Promise<{ text: string }>,
     private readonly event: (event: AgentEvent) => void,
     private readonly session?: MobileCodexSession,
-    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider; model?: string; proxyDeviceId?: string; poolId?: string; sharedModels?: MobileSharedCodexModels },
+    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider; model?: string; proxyDeviceId?: string; poolId?: string; sharedModels?: MobileSharedCodexModels; reasoningEffort?: import('@aglit-ai/types').ProviderModelSettings['reasoningEffort']; exactAccount?: boolean; localAccountId?: string },
   ) {}
   private bindSelection() {
     if (!this.selection) return;
@@ -430,7 +430,7 @@ export class MobileCodexAdapter {
         return true;
       } catch (error) {
         const latest = this.selection?.();
-        if (!fallback || fallback.signal?.aborted || !latest || generation !== connection.generation ||
+        if (selected.exactAccount || !fallback || fallback.signal?.aborted || !latest || generation !== connection.generation ||
             latest.namespace !== selected.namespace || latest.sharedModels !== selected.sharedModels ||
             latest.proxyDeviceId !== selected.proxyDeviceId || latest.provider !== selected.provider) throw error;
         // Resolve the current phone account before starting inference. Never replay a turn.
@@ -441,6 +441,11 @@ export class MobileCodexAdapter {
     await connection.open();
     const generation = connection.generation;
     timing?.mark('runtime_ready');
+    if (selected?.localAccountId) {
+      const account = (await this.accounts()).find(candidate => candidate.selected);
+      if (generation !== connection.generation || account?.id !== selected.localAccountId) throw Error('The selected phone account changed. Choose a current account for this chat.');
+      if (connection.provider !== 'codex') connection.verifiedProxy = true;
+    }
     const connected = connection.provider !== 'codex'
       ? connection.verifiedProxy && (await mobileProxyModels()).length > 0
       : (await connection.request('account/read', { refreshToken: false })).account?.type === 'chatgpt';
@@ -819,11 +824,12 @@ export class MobileCodexAdapter {
           'on the outer call. This is the same validated native handler and account authority. ' +
           'These mobile tools are directly available; do not call tool_search or tool_search_tool to discover them.\n'
         : '';
+      const effort = provider === 'codex' ? this.selection?.().reasoningEffort : undefined;
       const startParams = {
         // The embedded store has no paginated turn index. Keep persisted
         // threads resumable through its supported rollout history.
         model, historyMode: 'legacy', sandbox: 'workspace-write', ephemeral: !this.session, approvalPolicy: 'never', environments: [],
-        config: { 'features.default_mode_request_user_input': visible && Boolean(this.session?.requestUserInput) },
+        config: { 'features.default_mode_request_user_input': visible && Boolean(this.session?.requestUserInput), ...(effort ? { model_reasoning_effort: effort } : {}) },
         baseInstructions: (this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt)) + (this.session?.workingDirectory ? `\nThis chat’s project directory in the phone mini computer is ${JSON.stringify(this.session.workingDirectory)}. Relative filesystem and terminal operations start there.\n` : '') + currentManagerContract + (visible && this.session?.projectTool ? '\nProject tools: use aglit.p1_system actions get_team_projects, initialize_project (name or path), rename_project (existing path plus name), and remove_project (stable project_id or existing path; local files retained). The current employee is implicit; all registered projects sync across devices by default. If an old persisted catalogue omits these actions, call mini_computer.local_tool with request_json encoding the session_tool envelope for tool p1_system and these arguments; include the usual outer risk score and tool reason. This calls the same account-authorized project handler.\n' : ''),
         dynamicTools: visible ? [...(this.session?.employeeTool || this.session?.taskTool || titleTool.length || todoTools.length ? [{ type: 'namespace', name: 'aglit', description: 'Chat and tasks saved on this phone', tools: [...titleTool, ...todoTools, ...(this.session?.employeeTool ? [{ type: 'function', name: 'p1_employee', description: this.session.employeeTool.description, inputSchema: toolInputSchema }] : []), ...(this.session?.taskTool ? [{ type: 'function', name: 'p1_task', description: this.session.taskTool.description, inputSchema: toolInputSchema }] : [])] }] : []), { type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
           type: 'function', name: 'local_tool', description: 'Use the on-device files and bounded terminal. Use mini_computer.browser for on-device browser actions.',

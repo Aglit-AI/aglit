@@ -29,9 +29,9 @@ export function NotificationChatLink({ deviceId, employeeId, sessionId, href, ta
   const linkedTaskId = taskId || resolveSessionTaskId(chat.data);
   const { data: task } = usePersistedTaskMetadata({ taskId: linkedTaskId, sessionId, employeeId, deviceId,
     enabled: Boolean(linkedTaskId) && !(ticketId && taskName) });
-  const title = taskName || task?.title;
+  const title = taskName?.trim() || task?.title?.trim();
   const label = title ? [ticketId || task?.ticketLabel, title].filter(Boolean).join(' · ')
-    : chat.data?.title || 'Chat';
+    : chat.data?.title?.trim() || 'Chat';
   return <NotificationChatTitleLink href={href} label={label} onOpen={onOpen} compact={compact} />;
 }
 
@@ -41,7 +41,7 @@ export function NotificationChatTitleLink({ href, label, onOpen, compact }: {
   return <a href={href} data-managed-chat-link
     className={`group inline-flex min-w-0 max-w-full items-start gap-1 ${compact ? 'text-xs font-medium' : 'text-sm font-semibold'} leading-5 text-neutral-900 hover:underline underline-offset-4 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400`}
     onClick={event => { if (navigateEmployeeChatLink(href, event)) onOpen?.(); }}>
-    <span className="min-w-0 break-words">{label}</span>
+    <span className="min-w-0 truncate" title={label}>{label}</span>
     <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400 group-hover:text-neutral-700" aria-hidden="true" />
   </a>;
 }

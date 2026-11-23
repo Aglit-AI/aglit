@@ -823,7 +823,7 @@ export class SystemToolsProvider {
         if (
           context?.sessionId &&
           context.employeeId &&
-          action === 'mark_done' &&
+          (action === 'mark_done' || action === 'reopen') &&
           result.isError !== true
         ) {
           // Reconcile only after proof and the completion card have persisted.

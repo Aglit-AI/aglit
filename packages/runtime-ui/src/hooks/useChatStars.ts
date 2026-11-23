@@ -10,8 +10,10 @@ import { useAuth } from './useAuth';
 import { isRemoteBrowserContext } from '../config/app-execution-context';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 
-type Choice = components['schemas']['PublicApiChatStarChoice'];
-type Ref = Omit<Choice, 'starred'>;
+type Ref = Omit<components['schemas']['PublicApiChatStarChoice'], 'starred'>;
+type Choice = Ref & { starred: boolean; changedAt?: number };
+type DeviceScope = Pick<Ref, 'deviceId' | 'employeeId'>;
+type StarRead = { choices: Choice[]; partial?: boolean };
 export const chatStarIdentity = (ref: Ref): string =>
   JSON.stringify([ref.deviceId, ref.employeeId, ref.sessionId]);
 export const resolveChatStarRef = (
@@ -58,26 +60,82 @@ const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
 // focus and visibility change used to read the list again. Share one read per
 // account and reuse it briefly; local star changes clear it via STARS_CHANGED.
 const SHARED_READ_REUSE_MS = 30_000;
-const sharedReads = new Map<string, { at: number; promise: Promise<{ choices: Choice[] }> }>();
+const sharedReads = new Map<string, { at: number; promise: Promise<StarRead> }>();
+const legacyReads = new Map<string, { at: number; promise: Promise<Choice[]> }>();
 // A failed read keeps the stars already shown and retries on this schedule.
 const STAR_READ_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000];
 
-function readRemoteStarChoices(accountKey: string): Promise<{ choices: Choice[] }> {
-  const cached = sharedReads.get(accountKey);
-  if (cached && Date.now() - cached.at < SHARED_READ_REUSE_MS) return cached.promise;
+function readLegacyStarChoices(viewerEmail: string): Promise<Choice[]> {
+  if (!viewerEmail) return Promise.resolve([]);
+  const now = Date.now();
+  for (const [email, entry] of legacyReads) {
+    if (now - entry.at >= SHARED_READ_REUSE_MS) legacyReads.delete(email);
+  }
+  const cached = legacyReads.get(viewerEmail);
+  if (cached) return cached.promise;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
-  const promise = client
-    .invoke('/users/me/chat-stars', {}, { signal: controller.signal })
-    .then(response => {
-      if (!('choices' in response)) throw new Error('Invalid star list response');
-      return { choices: response.choices };
-    })
+  const promise = client.invoke('/users/me/chat-stars', {}, { signal: controller.signal })
+    .then(response => 'choices' in response && response.viewerEmail === viewerEmail ? response.choices : [])
+    .catch(() => [])
     .finally(() => clearTimeout(timeout));
+  legacyReads.set(viewerEmail, { at: now, promise });
+  return promise;
+}
+
+function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmail: string, chatId?: string): Promise<StarRead> {
+  const cacheKey = JSON.stringify([accountKey, targetKey, chatId]);
+  for (const [key, entry] of sharedReads) {
+    if (Date.now() - entry.at >= SHARED_READ_REUSE_MS) sharedReads.delete(key);
+  }
+  const cached = sharedReads.get(cacheKey);
+  if (cached) return cached.promise;
+  const promise = (async () => {
+    const targets = JSON.parse(targetKey) as DeviceScope[];
+    const legacy = targets.length ? readLegacyStarChoices(viewerEmail) : Promise.resolve([]);
+    const runtime = getRuntimeAPI();
+    const deviceChoices: Choice[] = [];
+    const readable = new Set<string>();
+    let partial = false;
+    const scopeKey = (target: DeviceScope) => JSON.stringify([target.deviceId, target.employeeId]);
+    for (let offset = 0; offset < targets.length; offset += 4) {
+      await Promise.all(targets.slice(offset, offset + 4).map(async target => {
+        let after: string | undefined;
+        try {
+          do {
+            const page = await runtime.listDeviceChatStars({ ...target, after, chatId });
+            deviceChoices.push(...page.choices);
+            if (page.nextCursor === after && after !== undefined) throw new Error('Invalid star cursor');
+            after = page.nextCursor;
+          } while (after);
+          readable.add(scopeKey(target));
+        } catch {
+          partial = true;
+        }
+      }));
+    }
+    if (targets.length && !readable.size && !deviceChoices.length) throw new Error('No chat star device reachable');
+    const permittedTargets = new Set(targets.map(target => JSON.stringify([target.deviceId, target.employeeId])));
+    const legacyChoices = (await legacy)
+      .filter(choice => permittedTargets.has(scopeKey(choice)) && (!chatId || choice.sessionId === chatId));
+    const merged = new Map(deviceChoices.map(choice => [chatStarIdentity(choice), choice]));
+    const missing = legacyChoices.filter(choice => !merged.has(chatStarIdentity(choice)));
+    for (const choice of missing) merged.set(chatStarIdentity(choice), choice);
+    await Promise.all(missing.filter(choice => readable.has(scopeKey(choice))).slice(0, 4).map(async choice => {
+      const { deviceId, employeeId, sessionId, starred } = choice;
+      try {
+        const saved = await runtime.setDeviceChatStar({ deviceId, employeeId, chatId: sessionId, starred, importViewerEmail: viewerEmail });
+        merged.set(chatStarIdentity(saved), saved);
+      } catch {
+        partial = true;
+      }
+    }));
+    return { choices: [...merged.values()], partial };
+  })();
   const entry = { at: Date.now(), promise };
-  sharedReads.set(accountKey, entry);
+  sharedReads.set(cacheKey, entry);
   promise.catch(() => {
-    if (sharedReads.get(accountKey) === entry) sharedReads.delete(accountKey);
+    if (sharedReads.get(cacheKey) === entry) sharedReads.delete(cacheKey);
   });
   return promise;
 }
@@ -85,7 +143,7 @@ function readRemoteStarChoices(accountKey: string): Promise<{ choices: Choice[] 
 export function useChatStars(
   enabled: boolean,
   summaries: P1ChatConversationSummary[],
-  scope: { deviceId?: string | null },
+  scope: { deviceId?: string | null; employeeId?: string | null; sessionId?: string | null },
   hydrateMissing = true
 ) {
   const { user } = useAuth();
@@ -94,6 +152,7 @@ export function useChatStars(
   // isolates client state; the preference API authenticates the actual user.
   // Require the authenticated bootstrap email, never a generic display label.
   const remoteEmail = remoteAccountLabel?.trim().toLowerCase() || '';
+  const viewerEmail = isRemoteBrowserContext() ? remoteEmail : user?.email?.trim().toLowerCase() || '';
   const nativeDeviceId = isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : null;
   const localDeviceId = nativeDeviceId && (!scope.deviceId || scope.deviceId === nativeDeviceId)
     ? nativeDeviceId : null;
@@ -102,6 +161,18 @@ export function useChatStars(
       ? `remote:${remoteEmail}`
       : ''
     : user?.id || '';
+  const targetKey = useMemo(() => {
+    const targets = new Map<string, DeviceScope>();
+    const add = (deviceId: string, employeeId: string) =>
+      targets.set(JSON.stringify([deviceId, employeeId]), { deviceId, employeeId });
+    if (scope.deviceId && scope.employeeId) add(scope.deviceId, scope.employeeId);
+    for (const summary of summaries) {
+      const ref = resolveChatStarRef(summary, scope);
+      if (ref) add(ref.deviceId, ref.employeeId);
+    }
+    return JSON.stringify([...targets.entries()].sort(([left], [right]) => left.localeCompare(right))
+      .map(([, target]) => target));
+  }, [scope.deviceId, scope.employeeId, summaries]);
   const [state, setState] = useState<{ accountKey: string; choices: Choice[]; ready: boolean }>({
     accountKey: '',
     choices: [],
@@ -130,7 +201,7 @@ export function useChatStars(
     try {
       const response = localDeviceId
         ? { choices: readNativeStarChoices(localDeviceId) }
-        : await readRemoteStarChoices(accountKey);
+        : await readRemoteStarChoices(accountKey, targetKey, viewerEmail, scope.sessionId ?? undefined);
       if (!('choices' in response)) throw new Error('Invalid star list response');
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       const next = new Map(response.choices.map(choice => [chatStarIdentity(choice), choice]));
@@ -147,7 +218,7 @@ export function useChatStars(
       setState({ accountKey, choices: [...next.values()], ready: true });
       loadedAccount.current = accountKey;
       retryAttempt.current = 0;
-      setError(null);
+      setError('partial' in response && response.partial ? 'Some chat stars could not be loaded from their devices.' : null);
     } catch {
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       // A network blip or device reconnect must not flash an error on every
@@ -162,7 +233,7 @@ export function useChatStars(
     } finally {
       if (epoch === generation.current && accountRef.current === accountKey) setLoadingAccountKey(null);
     }
-  }, [enabled, accountKey, localDeviceId]);
+  }, [enabled, accountKey, localDeviceId, targetKey, viewerEmail, scope.sessionId]);
   useEffect(() => {
     setState({ accountKey, choices: [], ready: false });
     setHydration(null);
@@ -179,7 +250,9 @@ export function useChatStars(
     const changed = (event: Event) => {
       const detail = (event as CustomEvent<{ accountKey: string; choice: Choice }>).detail;
       if (!detail || detail.accountKey !== accountKey) return;
-      sharedReads.delete(accountKey);
+      for (const key of sharedReads.keys()) {
+        if ((JSON.parse(key) as [string, string])[0] === accountKey) sharedReads.delete(key);
+      }
       acknowledged.current.set(chatStarIdentity(detail.choice), {
         choice: detail.choice,
         at: Date.now(),
@@ -287,7 +360,8 @@ export function useChatStars(
           const next = [...readNativeStarChoices(localDeviceId).filter(choice => chatStarIdentity(choice) !== key), response];
           localStorage.setItem(nativeStarsKey(localDeviceId), JSON.stringify(next));
         } else {
-          const result = await client.invoke('/users/me/chat-stars', { ...ref, starred });
+          const { deviceId, employeeId, sessionId } = ref;
+          const result = await getRuntimeAPI().setDeviceChatStar({ deviceId, employeeId, chatId: sessionId, starred });
           if (!('starred' in result)) throw new Error('Invalid star choice response');
           response = result;
         }

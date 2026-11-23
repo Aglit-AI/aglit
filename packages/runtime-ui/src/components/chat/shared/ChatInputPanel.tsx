@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
   memo,
   useCallback,
   useEffect,
@@ -109,6 +110,7 @@ export interface ChatInputPanelProps {
   todo?: TodoProps;
   quotaNotice?: QuotaNoticeProps;
   provider?: ProviderSelectorProps;
+  modelPicker?: ReactNode;
 }
 export const ChatInputPanel = memo(function ChatInputPanel({
   sessionId,
@@ -138,6 +140,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   todo,
   quotaNotice,
   provider,
+  modelPicker,
 }: ChatInputPanelProps) {
   const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
   const attachmentStorageKey = suppliedAttachmentStorageKey ?? defaultAttachmentStorageKey;
@@ -752,6 +755,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           </div>
           {/* Right buttons */}
           <div className="chat-input-mobile-actions flex items-center gap-1">
+            {modelPicker}
             {todo?.dialogProps && (
               <button
                 type="button"

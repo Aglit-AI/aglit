@@ -1,6 +1,13 @@
 import type { P1ChatConversationSummary, Task } from '@aglit-ai/types';
 
-export type TaskStatusBucket = 'draft' | 'active' | 'paused' | 'completed';
+export const humanReviewCompletion = {
+  status: 'completed', resolution: 'completed', resolutionNote: 'Accepted after human review.',
+} as const;
+
+export type TaskStatusBucket = 'draft' | 'active' | 'paused' | 'ready_for_review' | 'completed' | 'cancelled';
+
+export const isTerminalTaskBucket = (status: TaskStatusBucket): boolean =>
+  status === 'completed' || status === 'cancelled';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -43,23 +50,6 @@ const normalizeText = (value: unknown): string =>
 
 const toCount = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
-
-const hasCompletedTodos = (
-  summary: P1ChatConversationSummary,
-  supplementalContext?: Record<string, unknown> | null
-): boolean => {
-  const task = getTaskRecord(summary);
-  const progress = task?.progress as Record<string, unknown> | undefined;
-  // The paginated board returns canonical current checklist progress, rather
-  // than the legacy session todoSummary. Use that same evidence for Done.
-  if (progress?.basis === 'current_todos' && progress.reason === null) {
-    const total = toCount(progress.total);
-    return total > 0 && toCount(progress.completed) === total;
-  }
-  const todos = getTodoSummary(summary, supplementalContext);
-  const total = toCount(todos?.total);
-  return total > 0 && toCount(todos?.completed) === total;
-};
 
 const hasUnresolvedTodos = (
   summary: P1ChatConversationSummary,
@@ -187,7 +177,9 @@ export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): strin
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status ?? context?.status);
-  if (taskStatus === 'completed' || hasCompletedTodos(summary)) return 'Completed';
+  if (normalizeText(task?.resolution ?? context?.resolution) === 'cancelled') return 'Cancelled';
+  if (taskStatus === 'completed') return 'Completed';
+  if (taskStatus === 'ready_for_review') return 'Ready for review';
   if (isAwaitingUserInput(summary)) return 'Needs input';
   if (summary.hasPendingApproval) return 'Approval needed';
   if (taskStatus === 'paused') return 'Paused';
@@ -410,15 +402,13 @@ export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boo
 };
 
 export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): boolean => {
-  if (hasCompletedTodos(summary)) return true;
   const context = getSummaryContext(summary);
   const status = getSummaryStatus(summary);
   const contextStatus = getTaskRecordStatus(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status);
-  // Apart from completed checklists above, use the saved task lifecycle rather
-  // than stale run or conversation history.
-  if (['completed', 'active', 'paused', 'draft'].includes(taskStatus)) {
+  // The saved task lifecycle takes precedence over run or conversation history.
+  if (['completed', 'ready_for_review', 'active', 'paused', 'draft'].includes(taskStatus)) {
     return taskStatus === 'completed';
   }
   if (hasUnresolvedTodos(summary)) {
@@ -551,8 +541,13 @@ export const getTaskStatusBucket = (
   }
 ): TaskStatusBucket => {
   const isTaskDefinition = isTaskDefinitionSummary(summary);
-  const taskStatus = normalizeText(getTaskRecord(summary)?.status);
-  if (taskStatus === 'completed' || hasCompletedTodos(summary, options?.conversationContext)) {
+  const task = getTaskRecord(summary);
+  const taskStatus = normalizeText(task?.status);
+  if (normalizeText(task?.resolution ?? getSummaryContext(summary)?.resolution) === 'cancelled') {
+    return 'cancelled';
+  }
+  if (taskStatus === 'ready_for_review') return 'ready_for_review';
+  if (taskStatus === 'completed') {
     return 'completed';
   }
   if (isBlockedByIncompleteDependency(summary, options)) {
@@ -604,4 +599,4 @@ export const isUnfinishedTaskSummary = (
     summaries?: P1ChatConversationSummary[];
     issueKeyBySummaryId?: Map<string, string>;
   }
-): boolean => getTaskStatusBucket(summary, options) !== 'completed';
+): boolean => !isTerminalTaskBucket(getTaskStatusBucket(summary, options));

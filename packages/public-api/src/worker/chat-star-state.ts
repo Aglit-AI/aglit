@@ -30,31 +30,19 @@ export class UserChatStarState {
       } while (startAfter);
       return Response.json({ choices: [...choices.values()].map(entry => entry.choice) });
     }
-    if (request.method === 'PUT') {
-      const choice = parseChatStarChoice(await request.json().catch(() => null));
-      if (!choice) return new Response('Invalid choice', { status: 400 });
-      // Single-key writes preserve concurrent choices. No TTL or alarm may erase false.
-      await this.ctx.storage.put('choice:' + chatStarKey(choice), choice);
-      return Response.json(choice);
-    }
     return new Response('Method not allowed', { status: 405 });
   }
 }
 
 async function requestState(
   env: ChatStarStateEnv,
-  userId: string,
-  choice?: PublicApiChatStarChoice
+  userId: string
 ): Promise<Response> {
   const namespace = env.USER_CHAT_STARS;
   if (!namespace) throw new Error('Consistent chat-star storage unavailable');
   const response = await namespace
     .get(namespace.idFromName('chat-stars:v1:' + userId))
     .fetch('https://chat-stars.internal/choices', {
-      method: choice ? 'PUT' : 'GET',
-      ...(choice
-        ? { body: JSON.stringify(choice), headers: { 'content-type': 'application/json' } }
-        : {}),
       signal: AbortSignal.timeout(
         5000
       ) as unknown as import('@cloudflare/workers-types').AbortSignal,
@@ -75,15 +63,4 @@ export async function readChatStarChoices(
     if (!choice) throw new Error('Invalid consistent chat-star choice');
     return choice;
   });
-}
-
-export async function writeChatStarChoice(
-  env: ChatStarStateEnv,
-  userId: string,
-  choice: PublicApiChatStarChoice
-): Promise<PublicApiChatStarChoice> {
-  const saved = parseChatStarChoice(await (await requestState(env, userId, choice)).json());
-  if (!saved || chatStarKey(saved) !== chatStarKey(choice) || saved.starred !== choice.starred)
-    throw new Error('Mismatched consistent chat-star write');
-  return saved;
 }

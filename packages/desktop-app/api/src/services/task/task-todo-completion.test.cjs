@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
 }).outputText;
 const policyExports = {};
 vm.runInNewContext(compiled, { exports: policyExports }, { filename });
-const { taskTodoItems, completedTodoTaskUpdate } = policyExports;
+const { taskTodoItems, taskTodoReviewUpdate } = policyExports;
 const task = (overrides = {}) => ({
   id: 'task', kind: 'task', status: 'active', trigger: [], ...overrides,
 });
@@ -19,19 +19,19 @@ const completed = [{ id: 'one', type: 'todo', status: 'completed' }];
 
 test('completes a finished checklist in every supported historical file format', () => {
   for (const file of [completed, { items: completed }, { todos: completed }]) {
-    const update = completedTodoTaskUpdate(task(), taskTodoItems(file));
-    assert.equal(update.status, 'completed');
-    assert.equal(update.resolution, 'completed');
+    const update = taskTodoReviewUpdate(task(), taskTodoItems(file));
+    assert.equal(update.status, 'ready_for_review');
+    assert.equal(update.resolution, undefined);
     assert.equal(update.nextRunAt, null);
     assert.equal(update.waitingReason, null);
   }
 });
 
-test('does not complete empty, unfinished, or cancelled checklists', () => {
+test('does not submit empty or unfinished checklists for review', () => {
   for (const items of [[], [{ status: 'pending' }], [{ status: 'in_progress' }],
-    [{ status: 'processing' }], [{ status: 'cancelled' }],
+    [{ status: 'processing' }],
     [...completed, { status: 'pending' }]]) {
-    assert.equal(completedTodoTaskUpdate(task(), items), null);
+    assert.equal(taskTodoReviewUpdate(task(), items), null);
   }
 });
 
@@ -44,15 +44,15 @@ test('completed todos are sufficient regardless of other task metadata', () => {
     { progress: { scopeRevision: 'original', percentageComplete: null } },
     { trigger: [{ type: 'time', frequency: 'daily' }] },
     { trigger: [{ type: 'email' }] }, { trigger: [{ type: 'webhook' }] },
-  ]) assert.equal(completedTodoTaskUpdate(task(overrides), completed).status, 'completed');
+  ]) assert.equal(taskTodoReviewUpdate(task(overrides), completed).status, 'ready_for_review');
   for (const status of ['pending', 'in_progress', 'processing']) {
-    assert.equal(completedTodoTaskUpdate(task(), [...completed, { type: 'message', status }]).status, 'completed');
+    assert.equal(taskTodoReviewUpdate(task(), [...completed, { type: 'message', status }]).status, 'ready_for_review');
   }
 });
 
 test('does not complete projects, chats, or repeat completed updates', () => {
   for (const overrides of [{ kind: 'project' }, { kind: 'chat' }, { status: 'completed' }]) {
-    assert.equal(completedTodoTaskUpdate(task(overrides), completed), null);
+    assert.equal(taskTodoReviewUpdate(task(overrides), completed), null);
   }
 });
 
@@ -71,7 +71,7 @@ const methodExports = {};
 vm.runInNewContext(ts.transpileModule(`class CompletionService { ${method.getText(serviceSource)} } exports.CompletionService = CompletionService;`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, {
-  exports: methodExports, fs, path, console, taskTodoItems, completedTodoTaskUpdate,
+  exports: methodExports, fs, path, console, taskTodoItems, taskTodoReviewUpdate,
   getTaskDefinitionEmployeeId: record => record.employeeId,
   getTaskChatSessionId: record => record.chatSessionId,
   resolveSessionPath: storage => storage.sessionPath,
@@ -89,8 +89,8 @@ test('repairs a missed completion from the persisted checklist and is idempotent
   service.getTaskForLifecycle = async () => stored;
   service.attachCanonicalProgress = async records => records;
   service.updateTask = async (id, update) => { writes++; stored = { ...stored, ...update }; return stored; };
-  assert.equal((await service.reconcileTaskTodos(stored, 'session', 'employee')).status, 'completed');
-  assert.equal(stored.status, 'completed');
+  assert.equal((await service.reconcileTaskTodos(stored, 'session', 'employee')).status, 'ready_for_review');
+  assert.equal(stored.status, 'ready_for_review');
   assert.equal(await service.reconcileTaskTodos(stored, 'session', 'employee'), null);
   assert.equal(writes, 1);
 });

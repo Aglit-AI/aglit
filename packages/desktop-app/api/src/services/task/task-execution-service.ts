@@ -4573,7 +4573,8 @@ export class TaskExecutionService {
     runReconciled: boolean;
   }> {
     const callerSessionId = options.callerSessionId?.trim();
-    if (callerSessionId && task.status === 'completed') {
+    const wasCancelled = task.status === 'completed' && task.resolution === 'cancelled';
+    if (callerSessionId && task.status === 'completed' && (!wasCancelled || options.fromProvider)) {
       const taskKeys = this.getTaskIdentityKeys(task);
       const callerTaskKeys = await this.readActiveTaskSessionIdentityKeys(callerSessionId);
       if ([...callerTaskKeys].some(key => taskKeys.has(key))) {
@@ -4626,7 +4627,7 @@ export class TaskExecutionService {
       ].filter((value): value is string => Boolean(value) && value !== 'hidden')
     );
     const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
-    const terminalReason = task.status === 'completed' ? 'completed' : 'cancelled';
+    const terminalReason = task.status === 'completed' && !wasCancelled ? 'completed' : 'cancelled';
     const durableTerminalResults = await Promise.all(
       [...linkedSessionIds].map(sessionId =>
         persistSessionTerminalState(sessionId, terminalReason, { employeeId: configuredEmployeeId })
@@ -4652,21 +4653,31 @@ export class TaskExecutionService {
       cancelledToolExecutions +=
         employeeManagementService?.cancelActiveToolExecutions(
           sessionId,
-          task.status === 'paused' ? 'Task was paused' : 'Task was closed'
+          wasCancelled ? 'Task was cancelled' : task.status === 'paused' ? 'Task was paused' : 'Task was closed'
         ) ?? 0;
       providerTerminated =
         killProcessBySessionId(sessionId, 'SIGTERM', {
-          markUserCancelled: task.status !== 'completed',
+          markUserCancelled: terminalReason === 'cancelled',
         }) || providerTerminated;
       // The stable supervisor can route this update to a newer generation than
       // the provider owner. Use the same durable/session-scoped stop path as
       // the chat stop action; the current process's registry is insufficient.
       const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId, {
-        markSessionCancelled: task.status !== 'completed',
+        markSessionCancelled: terminalReason === 'cancelled',
       });
       const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
       providerTerminated =
         coldStoppedProviders > 0 || coldStoppedResidentTrees > 0 || providerTerminated;
+      if (wasCancelled && configuredEmployeeId) {
+        const summary = await this.sessionTodoService.getSummary(configuredEmployeeId, sessionId);
+        for (const item of summary.unresolvedItems) {
+          if (item.type !== 'message') {
+            await this.sessionTodoService.markCancelled(
+              configuredEmployeeId, sessionId, item.id, 'no_longer_needed', 'Task was cancelled.'
+            );
+          }
+        }
+      }
     }
     appendTaskSchedulerDebugLog('task.terminal_status.sessions_finalized', {
       taskId: task.id,
@@ -7703,7 +7714,7 @@ export class TaskExecutionService {
         task.chatSessionId === reconciledRun.chatSessionId;
       if (
         !recurringReportHandoff &&
-        task.status !== 'completed'
+        task.status !== 'ready_for_review' && task.status !== 'completed'
       ) {
         const durableRun = await this.durableRuntime.get(reconciledRun.id);
         if (!durableRun) {
@@ -7754,7 +7765,7 @@ export class TaskExecutionService {
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
       await this.taskService.updateTask(task.id, {
         nextRunAt: next?.toISOString() ?? null,
-        status: task.status === 'completed' ? 'completed' :
+        status: task.status === 'completed' || task.status === 'ready_for_review' ? task.status :
           recurring || retainsEmailTrigger ? 'active' : task.status,
       });
       return 'completed';

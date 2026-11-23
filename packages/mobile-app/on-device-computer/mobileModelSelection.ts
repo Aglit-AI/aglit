@@ -4,6 +4,14 @@ import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/
 
 export type MobileModelSelection = { provider: MobileOAuthProvider; model: string; useModelProxy: boolean; connectionId: string | null };
 export const isMobileTeamPoolId = (id?: string | null): id is string => /^local:team-pool:[a-f0-9]{32}$/.test(id ?? '');
+export const mobileLocalAccountId = (provider: MobileOAuthProvider, accountId: string) => `local:phone-oauth:${provider}:${encodeURIComponent(accountId)}`;
+export function readMobileLocalAccountId(provider: MobileOAuthProvider, connectionId?: string): string | undefined {
+  const prefix = `local:phone-oauth:${provider}:`;
+  if (!connectionId?.startsWith(prefix)) return undefined;
+  const accountId = decodeURIComponent(connectionId.slice(prefix.length));
+  if (!accountId || accountId.length > 256 || mobileLocalAccountId(provider, accountId) !== connectionId) throw Error('Invalid phone account');
+  return accountId;
+}
 export function readMobileModelSelection(value: unknown): MobileModelSelection {
   validateNativeInput(schema, value);
   const selection = value as MobileModelSelection;

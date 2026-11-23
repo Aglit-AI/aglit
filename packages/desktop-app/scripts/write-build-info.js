@@ -51,6 +51,7 @@ const supervisorRuntimeFiles = [
   'api/src/services/core/sqlite-task-discovery-index.cjs',
   'api/src/services/core/sqlite-storage-revisions.cjs',
   'api/src/services/core/sqlite-session-lifecycle.cjs',
+  'api/src/services/core/sqlite-chat-stars.cjs',
   'api/src/services/core/sqlite-task-capacity-reader.cjs',
   'api/src/services/core/sqlite-email-routing-index.cjs',
   'api/src/services/core/sqlite-storage-diagnostics.cjs',
