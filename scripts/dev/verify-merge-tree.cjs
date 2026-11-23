@@ -4,9 +4,11 @@
 // integration branch's later commits and every agent's uncommitted edits, so a
 // range that worked on Dev may still depend on something the base never gets.
 // This checks out the exact merge commit in a private snapshot (its own index,
-// never the shared checkout; see committed-source-snapshot.cjs), prepares the
-// shared packages, and type-checks every package the range changes plus every
-// package that depends on them. Changed JavaScript files get `node --check`.
+// never the shared checkout; see committed-source-snapshot.cjs) and runs the
+// checks the base's committed `.aglit/repo.yaml` lists (repo-config.cjs). The
+// default is the merge guards plus the package type-checks: every package the
+// range changes and every package that depends on them, and `node --check` on
+// changed JavaScript files.
 // The merge guards (merge-guards.cjs: reverts, release-scanner text, release
 // inputs…) run first; they read only Git objects and take seconds.
 // Agents keep editing and committing meanwhile; nothing is paused.
@@ -45,10 +47,12 @@ function writeJson(file, value) {
 }
 const alive = pid => { if (!Number.isSafeInteger(pid) || pid <= 1) return false; try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
-// Workspace packages the range touches, plus everything that depends on them.
-function plan(snapshot, changed) {
+// Workspace packages the range touches, plus everything that depends on them,
+// and the checks the base's committed config asks for (repo-config.cjs).
+function plan(snapshot, changed, configured) {
   const packages = new Map();
-  for (const name of fs.readdirSync(path.join(snapshot, 'packages'))) {
+  let names = []; try { names = fs.readdirSync(path.join(snapshot, 'packages')); } catch { /* Not a packages/* workspace. */ }
+  for (const name of names) {
     const manifest = readJson(path.join(snapshot, 'packages', name, 'package.json'));
     if (!manifest?.name) continue;
     const dependencies = { ...manifest.dependencies, ...manifest.devDependencies, ...manifest.peerDependencies };
@@ -63,23 +67,35 @@ function plan(snapshot, changed) {
     grew = false;
     for (const [name, value] of packages) if (!affected.has(name) && value.uses.some(used => affected.has(used))) { affected.add(name); grew = true; }
   }
-  // Each step of a package's type-check script runs on its own, so a failing
-  // first step (desktop-app's line-count check) never hides the TypeScript check.
-  const checks = [...affected].sort().filter(name => packages.get(name).scripts['type-check']).flatMap(name => {
-    const { dir, scripts } = packages.get(name);
-    return [scripts['pretype-check'], ...scripts['type-check'].split(/\s*&&\s*/)].filter(Boolean)
-      .map(step => ({ name: `${name}: ${step.trim()}`, cwd: dir, step: step.trim() }));
-  });
-  const scripts = changed.filter(file => /\.(?:c|m)?js$/.test(file) && !/(?:^|\/)(?:node_modules|dist|build|generated|vendor)\//.test(file) &&
-    fs.existsSync(path.join(snapshot, file))).slice(0, 400);
-  if (scripts.length) checks.push({ name: `node --check (${scripts.length} file${scripts.length === 1 ? '' : 's'})`, cwd: '.', scripts });
-  return { affected: [...affected].sort(), checks, shared: { publicApi: affected.has('@aglit-ai/public-api'), web: affected.has('@aglit-ai/web-app') } };
+  const checks = [], packageChecks = configured.some(check => check.builtin === 'package-type-checks');
+  for (const entry of configured) {
+    if (entry.builtin === 'package-type-checks') {
+      // Each step of a package's type-check script runs on its own, so a failing
+      // first step (desktop-app's line-count check) never hides the TypeScript check.
+      checks.push(...[...affected].sort().filter(name => packages.get(name).scripts['type-check']).flatMap(name => {
+        const { dir, scripts } = packages.get(name);
+        return [scripts['pretype-check'], ...scripts['type-check'].split(/\s*&&\s*/)].filter(Boolean)
+          .map(step => ({ name: `${name}: ${step.trim()}`, cwd: dir, step: step.trim(), compare: true }));
+      }));
+      const scripts = changed.filter(file => /\.(?:c|m)?js$/.test(file) && !/(?:^|\/)(?:node_modules|dist|build|generated|vendor)\//.test(file) &&
+        fs.existsSync(path.join(snapshot, file))).slice(0, 400);
+      if (scripts.length) checks.push({ name: `node --check (${scripts.length} file${scripts.length === 1 ? '' : 's'})`, cwd: '.', scripts, compare: true });
+    } else if (entry.run) {
+      const dirs = entry.in === 'changed-packages' ? [...affected].sort().map(name => [name, packages.get(name).dir]) : [[null, '.']];
+      for (const [name, dir] of dirs) checks.push({ name: name ? `${entry.name}: ${name}` : entry.name, cwd: dir, step: entry.run, compare: entry.compareWithBase, timeoutMs: entry.timeoutMs });
+    }
+  }
+  return { affected: [...affected].sort(), checks, guards: configured.some(check => check.builtin === 'merge-guards'),
+    shared: packageChecks && fs.existsSync(path.join(snapshot, 'scripts/dev/shared-stack-prerequisites.cjs'))
+      ? { publicApi: affected.has('@aglit-ai/public-api'), web: affected.has('@aglit-ai/web-app') } : null };
 }
 
-function runCommand(command, args, cwd, env) {
+function runCommand(command, args, cwd, env, timeoutMs = 30 * 60_000) {
   return new Promise(resolve => {
     const started = Date.now(); let output = '';
     const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => { output += `\nTimed out after ${Math.round(timeoutMs / 60_000)} min.`; child.kill('SIGTERM'); }, timeoutMs);
+    child.on('close', () => clearTimeout(timer));
     // Whole output (bounded) so diagnostics can be compared with the base.
     const keep = chunk => { output = (output + chunk).slice(-4 * 1024 ** 2); };
     child.stdout.on('data', keep); child.stderr.on('data', keep);
@@ -96,7 +112,7 @@ async function runCheck(check, snapshot, env) {
   }
   const cwd = path.join(snapshot, check.cwd);
   const bins = [path.join(cwd, 'node_modules/.bin'), path.join(snapshot, 'node_modules/.bin')];
-  return runCommand('/bin/sh', ['-c', check.step], cwd, { ...env, PATH: [...bins, env.PATH].join(path.delimiter) });
+  return runCommand('/bin/sh', ['-c', check.step], cwd, { ...env, PATH: [...bins, env.PATH].join(path.delimiter) }, check.timeoutMs);
 }
 
 // Diagnostics without positions or counts, so the same error in a moved line matches.
@@ -125,11 +141,20 @@ async function runVerification({ source, base, commit }) {
   const { prepareCommittedSource } = require('./committed-source-snapshot.cjs');
   const { snapshot } = prepareCommittedSource({ source, root, commit });
   const changed = git(source, ['diff', '--name-only', '--no-renames', base, commit]).split('\n').filter(Boolean);
-  const work = plan(snapshot, changed), env = toolEnvironment(), node = 'node', checks = [];
+  // Checks come from the base's committed config, never from the range.
+  const { readRepoConfig } = require('./repo-config.cjs');
+  let config;
+  try { config = readRepoConfig(source, base); } catch (error) {
+    const result = { tree, commit, base, ok: false, affected: [], changed: changed.length, started, finished: new Date().toISOString(),
+      checks: [{ name: 'repository settings', ok: false, ms: 0, output: error.message }] };
+    writeJson(resultFile, result);
+    return result;
+  }
+  const work = plan(snapshot, changed, config.checks), env = toolEnvironment(), node = 'node', checks = [];
   // The same guards the pre-push hook runs for command-line pushes to master;
   // the project page pushes without hooks, so they run here.
   let guards = null;
-  try { guards = require('./merge-guards.cjs'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+  if (work.guards) try { guards = require('./merge-guards.cjs'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
   if (guards) {
     status('running', { affected: work.affected, current: 'merge guards' });
     for (const guard of guards.runMergeGuards({ source, base, commit }).guards) {
@@ -139,14 +164,19 @@ async function runVerification({ source, base, commit }) {
     }
   }
   status('running', { affected: work.affected });
-  const shared = await runCommand(node, ['-e', `require('./scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack(${JSON.stringify(work.shared)})`], snapshot, env);
-  checks.push({ name: 'shared package build', ok: shared.ok, ms: shared.ms, ...(shared.ok ? {} : { output: shared.output.slice(-OUTPUT_LIMIT) }) });
+  const prepareShared = () => work.shared
+    ? runCommand(node, ['-e', `require('./scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack(${JSON.stringify(work.shared)})`], snapshot, env)
+    : Promise.resolve({ ok: true, ms: 0, output: '' });
+  const shared = await prepareShared();
+  if (work.shared) checks.push({ name: 'shared package build', ok: shared.ok, ms: shared.ms, ...(shared.ok ? {} : { output: shared.output.slice(-OUTPUT_LIMIT) }) });
   const failed = [];
   if (shared.ok) for (const check of work.checks) {
     status('running', { affected: work.affected, current: check.name });
     const outcome = await runCheck(check, snapshot, env);
     checks.push({ name: check.name, ok: outcome.ok, ms: outcome.ms });
-    if (!outcome.ok) failed.push({ check, entry: checks[checks.length - 1], output: outcome.output });
+    if (outcome.ok) continue;
+    if (check.compare) failed.push({ check, entry: checks[checks.length - 1], output: outcome.output });
+    else checks[checks.length - 1].output = outcome.output.slice(-OUTPUT_LIMIT);
   }
   // The base may already fail some of these checks. Only what the merge adds
   // blocks it: rerun the failing checks on the base and keep new diagnostics.
@@ -157,7 +187,7 @@ async function runVerification({ source, base, commit }) {
     if (missing.length) {
       status('running', { affected: work.affected, current: `comparing ${missing.length} failing check(s) with ${base.slice(0, 10)}` });
       prepareCommittedSource({ source, root, commit: base });
-      const baseShared = await runCommand(node, ['-e', `require('./scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack(${JSON.stringify(work.shared)})`], snapshot, env);
+      const baseShared = await prepareShared();
       for (const item of missing) {
         const outcome = baseShared.ok ? await runCheck(item.check, snapshot, env) : { ok: false, output: '' };
         known[item.check.name] = { ok: outcome.ok, diagnostics: [...diagnostics(outcome.output)] };

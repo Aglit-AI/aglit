@@ -46,6 +46,9 @@ was deleted; the branch and the files simply disagreed.
 | Claim files while you resolve them | `node scripts/dev/path-lease.cjs acquire --owner <chat> --reason <why> -- <paths>`; `release <id>`; `list` |
 | Merge dev-swarm through a commit into master | `node scripts/dev/merge-into-base.cjs --base master --integration dev-swarm --through <commit> [--dry-run] [--no-check]` |
 | Build-check a merge or any commit against its base | `node scripts/dev/verify-merge-tree.cjs --wait --base <commit> --commit <commit>` |
+| Show the configured branches and local tracking tips | `node scripts/dev/repo.cjs status` |
+| Check a published integration range without pushing | `node scripts/dev/repo.cjs check <sha>` |
+| Check and publish a reviewed range to the base | `node scripts/dev/repo.cjs merge <sha>` |
 
 `commit-owned-paths.cjs` compares each path at three points: your base (the
 checkout's `HEAD`), your file on disk, and the remote tip. It takes your version
@@ -95,6 +98,41 @@ tree. The CLI waits for the check (`--no-check` skips it). The project page
 runs it in the background and pushes when it passes, only on a computer whose
 Dev runtime already builds that checkout, because the check runs the
 checkout's own build scripts.
+
+### Repository integration settings
+
+Commit `.aglit/repo.yaml` to configure the branches and checks, for example:
+
+```yaml
+branches:
+  base: master
+  integration: dev-swarm
+checks:
+  - builtin: merge-guards
+  - builtin: package-type-checks
+  - name: smoke
+    run: node scripts/dev/smoke.cjs
+    in: root
+    compare_with_base: true
+    timeout_minutes: 20
+```
+
+With no branch settings, legacy `.aglit/dev-swarm.json` (`baseBranch`,
+`integrationBranch`) still works. The defaults are `master` if tracked on
+`origin` (otherwise the remote default) and `dev-swarm` for integration.
+Omitting `checks` selects both builtins. Custom commands run in the verification
+snapshot, at `root` by default or once per affected package with
+`in: changed-packages`. Baseline comparison is off by default; the timeout
+defaults to 20 minutes. Checks are read from the committed target base, so
+the range being reviewed cannot change the checks used to admit it.
+
+Use `p1_repo` with the registered project `path` for `status`, `sync`, `check`,
+`merge`, or `rebuild_dev`. Pass the reviewed `commit_sha` to `check` or `merge`.
+`check` reports the build check without pushing; `merge` uses the same project
+ownership and build checks as Review. `sync` can create a missing integration
+branch at the base. The local `scripts/dev/repo.cjs` wrapper exposes `status`,
+`check <sha>` and `merge <sha>`; only `merge` can push, through
+`merge-into-base.cjs` after verification.
 
 ### Project page actions
 

@@ -317,6 +317,9 @@ aglit pipelines devices
 aglit pipelines promote PIPELINE_ID --to approval-check --run RUN_ID --source FULL_COMMIT
 aglit pipelines candidates PIPELINE_ID --to production
 aglit pipelines promote PIPELINE_ID --to production --source FULL_COMMIT
+aglit pipelines deploy PIPELINE_ID --to staging --source FULL_COMMIT
+aglit pipelines cancel PIPELINE_ID --to windows/build --source FULL_COMMIT
+aglit pipelines retry PIPELINE_ID --to windows/build --run RUN_ID
 ```
 
 `pipelines init` uses the current Git repository’s `origin` when you omit
@@ -332,6 +335,14 @@ deploys or redeploys one to that stage; for a manual-approval stage this is
 the approval. Add `--rebuild` to rerun the stages before it first. To deploy a
 commit the workflow never reached, add `--bypass --reason TEXT`; the device
 records who did it and why.
+
+Every stage can also be deployed, cancelled or retried by candidate.
+`pipelines deploy` deploys a stage's candidate (the newest one when you
+omit `--source`). `pipelines cancel` stops a stage's running or waiting
+step, and `pipelines retry` reruns its last attempt. Select the run with
+`--source FULL_COMMIT` or `--run RUN_ID`; without either, the active run
+is used. When a stage ID exists in more than one branch, use
+`branch/stage`. Omit `--to` on `cancel` to cancel the whole run.
 
 ### Models
 

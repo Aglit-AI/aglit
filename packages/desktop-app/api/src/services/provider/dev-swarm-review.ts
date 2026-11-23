@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { readDevSwarmLocalChanges } from './dev-swarm-local-changes';
+const { readRepoConfig, RepoConfigError } = require('../../../../../../scripts/dev/repo-config.cjs');
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 
@@ -24,25 +25,15 @@ type FeedbackReviewPin = { pullRequest: number; base: string; head: string };
 
 export class DevSwarmReviewError extends Error {}
 
+// Branches from the committed `.aglit/repo.yaml` (or legacy `.aglit/dev-swarm.json`)
+// at HEAD; see scripts/dev/repo-config.cjs.
 export async function readReviewBranches(projectPath: string) {
-  const git = async (...args: string[]) => (await run('git', ['-C', projectPath, ...args], reviewGitOptions)).stdout;
-  const tree = await git('ls-tree', '--full-tree', 'HEAD', '--', '.aglit/dev-swarm.json');
-  if (!tree.trim()) return { integrationBranch: 'dev-swarm', baseBranch: undefined };
   try {
-    const entry = /^100(?:644|755) blob ([a-f0-9]+)\t\.aglit\/dev-swarm\.json\r?\n$/.exec(tree);
-    if (!entry) throw Error();
-    const config = JSON.parse(await git('cat-file', 'blob', entry[1]));
-    if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error();
-    const { integrationBranch = 'dev-swarm', baseBranch } = config;
-    if (integrationBranch === baseBranch) throw Error();
-    for (const branch of [integrationBranch, baseBranch]) {
-      if (branch === undefined) continue;
-      if (typeof branch !== 'string' || !branch || branch.startsWith('-') || branch.length > 255) throw Error();
-      await git('check-ref-format', `refs/heads/${branch}`);
-    }
-    return { integrationBranch: integrationBranch as string, baseBranch: baseBranch as string | undefined };
-  } catch {
-    throw new DevSwarmReviewError('Invalid committed .aglit/dev-swarm.json. Set distinct Git branch names in integrationBranch and baseBranch.');
+    const config = readRepoConfig(projectPath, 'HEAD') as { base?: string; integration: string };
+    return { integrationBranch: config.integration, baseBranch: config.base };
+  } catch (error) {
+    throw new DevSwarmReviewError(error instanceof RepoConfigError ? `Invalid committed repository settings: ${error.message}`
+      : 'Couldn’t read the repository settings.');
   }
 }
 
@@ -447,13 +438,13 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
   ]);
   const baseBranch = branches.baseBranch ?? (guessed ? 'master' : repo.default_branch);
   if (baseBranch === branches.integrationBranch) {
-    throw new DevSwarmReviewError('The base and integration branches must be different. Check .aglit/dev-swarm.json.');
+    throw new DevSwarmReviewError('The base and integration branches must be different. Check branches in .aglit/repo.yaml.');
   }
   const usedGuess = baseBranch === guessedBase;
   const [baseHead, pulls] = usedGuess && guessedPulls ? [guessed, guessedPulls]
     : await Promise.all([usedGuess ? guessed : readGitHubBranch(root, baseBranch), pullsFor(baseBranch)]);
   const base = baseHead?.sha;
-  if (!base) throw new DevSwarmReviewError(`Could not find the base branch ${baseBranch} on GitHub. Check .aglit/dev-swarm.json.`);
+  if (!base) throw new DevSwarmReviewError(`Could not find the base branch ${baseBranch} on GitHub. Check branches in .aglit/repo.yaml.`);
   if (!pulls.length) return readBranchReview(projectPath, root, repository, baseBranch, branches.integrationBranch, base, commitSha, integrationHead);
   if (pulls.length !== 1) throw Error('More than one open dev swarm pull request.');
   const pr = pulls[0];
