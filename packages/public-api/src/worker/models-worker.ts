@@ -66,6 +66,7 @@ type TeamPoolAccess = {
 
 /** Path on the pool device's remote API; see desktop middleware/team-model-pool-host.ts. */
 const TEAM_POOL_DEVICE_ROUTE = '/remote-access/api/models/team-pool/responses';
+const TEAM_POOL_CATALOG_ROUTE = '/remote-access/api/models/team-pool/catalog';
 const DEVICE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 type ModelsWorkerEnv = ComputerIdentityEnv & {
@@ -303,18 +304,20 @@ const resolveTeamPoolAccess = async (
 const dispatchToPoolDevice = async (
   c: Context<ModelsWorkerContext>,
   team: TeamPoolAccess & { poolDeviceId: string },
-  requestBody: ArrayBuffer | null
+  requestBody: ArrayBuffer | null,
+  operation: 'responses' | 'catalog' = 'responses'
 ): Promise<Response> => {
   const privateKey = c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
   if (!privateKey || !requestBody) {
     return proxyError(503, 'team_pool_unavailable', 'Aglit Account Pool signing is not configured.', { fallbackAllowed: false });
   }
+  const route = operation === 'catalog' ? TEAM_POOL_CATALOG_ROUTE : TEAM_POOL_DEVICE_ROUTE;
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
   const workerId = 'aglit-account-pool';
   const bodySha256 = await sha256Hex(requestBody);
   const signature = await signDispatchWithWorkerIdentity(privateKey, buildCanonicalDispatch({
-    method: 'POST', path: TEAM_POOL_DEVICE_ROUTE, timestamp, nonce, workerId, bodySha256, team,
+    method: 'POST', path: route, timestamp, nonce, workerId, bodySha256, team,
   }));
   const headers = new Headers({
     'content-type': 'application/json',
@@ -322,7 +325,7 @@ const dispatchToPoolDevice = async (
     'x-aglit-worker-id': workerId,
     'x-aglit-request-timestamp': timestamp,
     'x-aglit-request-nonce': nonce,
-    'x-aglit-signed-path': TEAM_POOL_DEVICE_ROUTE,
+    'x-aglit-signed-path': route,
     'x-aglit-body-sha256': bodySha256,
     'x-aglit-signature-version': TEAM_POOL_SIGNATURE_VERSION,
     'x-aglit-signature-algorithm': WORKER_IDENTITY_ALGORITHM,
@@ -340,7 +343,7 @@ const dispatchToPoolDevice = async (
   let upstream: Response;
   try {
     upstream = await fetchDeviceRequest(c.env as never, team.poolDeviceId,
-      new Request(`https://pool-device.invalid${TEAM_POOL_DEVICE_ROUTE}`, { method: 'POST', headers, body: requestBody }));
+      new Request(`https://pool-device.invalid${route}`, { method: 'POST', headers, body: requestBody }));
   } catch {
     return proxyError(503, 'team_pool_device_unreachable', 'The Aglit Account Pool computer is unreachable.', { fallbackAllowed: false });
   }
@@ -572,11 +575,22 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     }
   }
   if (teamPool?.poolDeviceId) {
-    const poolPath = new URL(proxyPath, 'https://model-proxy.invalid').pathname;
-    if (c.req.method !== 'POST' || !['/v1/responses', '/backend-api/codex/responses'].includes(poolPath)) {
+    const poolPath = new URL(proxyPath, 'https://model-proxy.invalid');
+    if (c.req.method === 'GET') {
+      if (poolPath.pathname === '/backend-api/codex/models') {
+        const clientVersion = poolPath.searchParams.get('client_version');
+        if (clientVersion !== null && !/^[A-Za-z0-9.+_-]{1,80}$/.test(clientVersion))
+          return proxyError(400, 'team_pool_request_invalid', 'Invalid native model catalog request.', { fallbackAllowed: false });
+        // Only authenticated grant IDs enter this signed body. Native capability metadata
+        // comes from the opted-in host's actual account, never synthesized at the gateway.
+        const body = new TextEncoder().encode(JSON.stringify({ models: teamPool.models,
+          ...(clientVersion !== null ? { client_version: clientVersion } : {}) })).buffer as ArrayBuffer;
+        return dispatchToPoolDevice(c, teamPool as TeamPoolAccess & { poolDeviceId: string }, body, 'catalog');
+      }
       return c.json({ object: 'list', data: teamPool.models.map(id => ({ id, object: 'model', owned_by: 'aglit' })) },
         200, { 'Cache-Control': 'no-store' });
     }
+    // teamPoolPathAllowed already admitted only the two Responses POST aliases.
     return dispatchToPoolDevice(c, teamPool as TeamPoolAccess & { poolDeviceId: string }, requestBody);
   }
   const bodySha256 = await sha256Hex(requestBody ?? '');

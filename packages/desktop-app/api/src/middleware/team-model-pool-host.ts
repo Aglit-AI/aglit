@@ -19,6 +19,7 @@ import { verifyWorkerIdentitySignature } from '../utils/remote-worker-identity';
  * device, and this computer's owner listing the team in `model-pool-hosting.json`.
  */
 export const TEAM_MODEL_POOL_ROUTE = '/remote-access/api/models/team-pool/responses';
+export const TEAM_MODEL_POOL_CATALOG_ROUTE = '/remote-access/api/models/team-pool/catalog';
 const HANDLED = Symbol('aglit-team-model-pool');
 const MAX_SKEW_MS = 5 * 60 * 1000;
 const WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -78,10 +79,12 @@ const recordUsage = (userDataPath: string, teamId: string, tokens: number) => {
 /** Handles the team pool route completely; returns false for every other request. */
 export async function serveTeamModelPoolDispatch(req: Request, res: Response): Promise<boolean> {
   const url = req.originalUrl || req.url;
-  if (url.split('?')[0] !== TEAM_MODEL_POOL_ROUTE) return false;
+  const route = url.split('?')[0];
+  if (route !== TEAM_MODEL_POOL_ROUTE && route !== TEAM_MODEL_POOL_CATALOG_ROUTE) return false;
+  const catalogRequest = route === TEAM_MODEL_POOL_CATALOG_ROUTE;
   if ((req as unknown as Record<symbol, boolean>)[HANDLED]) return true;
   (req as unknown as Record<symbol, boolean>)[HANDLED] = true;
-  if (req.method !== 'POST' || url !== TEAM_MODEL_POOL_ROUTE) return deny(res, 404, 'team_pool_route_unavailable', 'Unsupported team pool request.');
+  if (req.method !== 'POST' || url !== route) return deny(res, 404, 'team_pool_route_unavailable', 'Unsupported team pool request.');
 
   const storage = container.resolve(FileStorageManager);
   const raw = (req as Request & { rawBody?: Buffer }).rawBody;
@@ -91,11 +94,11 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
   const poolId = header(req, 'x-aglit-model-account-pool-id'), limitHeader = header(req, 'x-aglit-team-daily-token-limit');
   const dailyTokenLimit = limitHeader && /^[1-9][0-9]{0,14}$/.test(limitHeader) ? Number(limitHeader) : NaN;
   const localDevice = getLocalSessionDeviceId();
-  if (!(raw instanceof Buffer) || !raw.length || raw.length > MAX_BODY_BYTES || !timestamp || !nonce ||
+  if (!(raw instanceof Buffer) || !raw.length || raw.length > (catalogRequest ? 8192 : MAX_BODY_BYTES) || !timestamp || !nonce ||
       !/^[0-9a-f-]{36}$/i.test(nonce) || !workerId || !signature || !teamId || !teamDeviceId ||
       !Number.isSafeInteger(dailyTokenLimit) || !localDevice || poolId !== `device:${localDevice}` ||
       header(req, 'x-aglit-signature-version') !== 'team-v1' || header(req, 'x-aglit-signature-algorithm') !== 'RSA-SHA256' ||
-      header(req, 'x-aglit-signed-path') !== TEAM_MODEL_POOL_ROUTE)
+      header(req, 'x-aglit-signed-path') !== route)
     return deny(res, 401, 'team_pool_dispatch_invalid', 'Invalid team pool dispatch.');
   const at = Date.parse(timestamp);
   if (!Number.isFinite(at) || Math.abs(Date.now() - at) > MAX_SKEW_MS)
@@ -105,7 +108,7 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     return deny(res, 401, 'team_pool_dispatch_invalid', 'Team pool dispatch body mismatch.');
   // Same canonical form the account server signs for team-v1 (models-worker.ts).
   const canonical = [
-    'method=POST', `path=${TEAM_MODEL_POOL_ROUTE}`, `timestamp=${timestamp}`, `nonce=${nonce}`,
+    'method=POST', `path=${route}`, `timestamp=${timestamp}`, `nonce=${nonce}`,
     `workerId=${workerId}`, `bodySha256=${bodySha256}`,
     `teamId=${JSON.stringify(teamId)}`, `teamPoolId=${JSON.stringify(poolId)}`,
     `teamDeviceId=${JSON.stringify(teamDeviceId)}`, `teamDailyTokenLimit=${JSON.stringify(dailyTokenLimit)}`,
@@ -118,6 +121,70 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
 
   const hosting = (await readHosting(storage.userDataPath))?.teams.find(team => team.teamId === teamId);
   if (!hosting) return deny(res, 403, 'team_pool_not_hosted', 'This computer does not host the Aglit Account Pool for this team.');
+
+  if (catalogRequest) {
+    const cancellation = new AbortController();
+    const signal = AbortSignal.any([cancellation.signal, AbortSignal.timeout(15_000)]);
+    // These are read-only account/catalog checks. A timeout returns no capability;
+    // it never releases an in-flight inference or retries a provider mutation.
+    const boundedRead = async <T>(read: () => Promise<T>): Promise<T> => {
+      signal.throwIfAborted();
+      let stop: () => void = () => undefined;
+      const aborted = new Promise<never>((_resolve, reject) => {
+        stop = () => reject(new Error('Pool catalog read expired'));
+        signal.addEventListener('abort', stop, { once: true });
+        if (signal.aborted) stop();
+      });
+      try { return await Promise.race([Promise.resolve().then(read), aborted]); }
+      finally { signal.removeEventListener('abort', stop); }
+    };
+    const close = () => { if (!res.writableEnded) cancellation.abort(); };
+    res.once('close', close);
+    try {
+      const body = JSON.parse(raw.toString('utf8'));
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(key => !['models', 'client_version'].includes(key)) ||
+          !Array.isArray(body.models) || !body.models.length || body.models.length > 32 ||
+          body.models.some((id: unknown) => typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id)) ||
+          new Set(body.models).size !== body.models.length ||
+          body.client_version !== undefined && (typeof body.client_version !== 'string' ||
+            !/^[A-Za-z0-9.+_-]{1,80}$/.test(body.client_version)))
+        return deny(res, 400, 'team_pool_request_invalid', 'Invalid team pool catalog request.');
+      const { userModelConnections } = await import('../services/provider/user-model-connections');
+      const { readCodexBackendModelCatalog } = await import('@aglit-ai/runtime-api/provider/codex-model-catalog');
+      const service = await boundedRead(() => userModelConnections(storage));
+      const credential = await boundedRead(() => service.accessCredential(body.models[0], hosting.connectionId, nonce));
+      if (credential.provider !== 'codex' || credential.baseUrl !== 'https://chatgpt.com/backend-api/codex' ||
+          !credential.upstreamAccountId) throw Error('Native pool catalog capability unavailable');
+      const assertCurrent = async () => {
+        signal.throwIfAborted();
+        const currentHosting = (await boundedRead(() => readHosting(storage.userDataPath)))?.teams.find(team => team.teamId === teamId);
+        if (getLocalSessionDeviceId() !== localDevice || currentHosting?.connectionId !== hosting.connectionId)
+          throw Error('Original pool host changed');
+        const current = await boundedRead(() => service.accessCredential(body.models[0], hosting.connectionId, nonce));
+        if (current.ownerId !== credential.ownerId || current.accountId !== credential.accountId ||
+            current.provider !== credential.provider || current.baseUrl !== credential.baseUrl ||
+            current.apiKey !== credential.apiKey || current.upstreamAccountId !== credential.upstreamAccountId)
+          throw Error('Original pool account changed');
+      };
+      const catalog = await readCodexBackendModelCatalog({ accessToken: credential.apiKey,
+        accountId: credential.upstreamAccountId, signal, assertOwner: assertCurrent,
+        ...(body.client_version ? { clientVersion: body.client_version } : {}) });
+      const allowed = new Set(body.models);
+      const models = catalog.models.filter(entry => entry.visibility === 'list' && allowed.has(entry.slug));
+      if (!models.length) throw Error('Native pool catalog capability unavailable');
+      await assertCurrent();
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({ ...catalog, models });
+    } catch {
+      deny(res, 503, 'team_pool_catalog_unavailable', 'The native Aglit Account Pool catalog is unavailable.');
+    } finally {
+      cancellation.abort();
+      res.off('close', close);
+    }
+    return true;
+  }
+
   if (usedTokens(await readUsage(storage.userDataPath), teamId) >= dailyTokenLimit) {
     res.setHeader('Retry-After', '3600');
     return deny(res, 429, 'team_quota_exhausted', 'This team has used its daily Aglit Account Pool allowance.');

@@ -1,4 +1,4 @@
-import { CODEX_CLIENT_VERSION, parseCodexAccountModels } from '@aglit-ai/runtime-api/provider/codex-model-catalog';
+import { readCodexBackendModelCatalog, parseCodexAccountModels } from '@aglit-ai/runtime-api/provider/codex-model-catalog';
 import { accountModelDefault } from '@aglit-ai/host-setup-shared/contracts/account-model-default';
 
 export class CodexAccountCatalogError extends Error {
@@ -18,27 +18,15 @@ export async function readCodexAccountModels(credential: Buffer, signal: AbortSi
   if (auth?.OPENAI_API_KEY || !tokens || typeof tokens.access_token !== 'string' || !tokens.access_token ||
       /[\r\n]/.test(tokens.access_token) || (tokens.account_id != null &&
       (typeof tokens.account_id !== 'string' || /[\r\n]/.test(tokens.account_id)))) throw new Error('ChatGPT account required');
-  // Match the repository's bundled @openai/codex version.
-  const lifetime = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-  const response = await fetch(`https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`, {
-    redirect: 'error', signal: lifetime,
-    headers: { authorization: 'Bearer ' + tokens.access_token,
-      ...(tokens.account_id ? { 'ChatGPT-Account-ID': tokens.account_id } : {}) },
-  }).catch(() => { throw new CodexAccountCatalogError('transport'); });
-  if (!response.ok) { await response.body?.cancel(); if (response.status === 401) throw new CodexAccountAuthorizationError(); throw new CodexAccountCatalogError('http', response.status); }
-  const reader = response.body?.getReader();
-  if (!reader) throw new CodexAccountCatalogError('invalid-response');
-  const chunks: Uint8Array[] = []; let size = 0;
-  let data: any;
+  let data;
   try {
-    for (;;) {
-      const next = await reader.read(); if (next.done) break;
-      size += next.value.byteLength;
-      if (size > 1048576) throw new Error('Connected account model catalog unavailable');
-      chunks.push(next.value);
-    }
-    data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } finally { await reader.cancel().catch(() => undefined); }
+    data = await readCodexBackendModelCatalog({ accessToken: tokens.access_token,
+      accountId: tokens.account_id, signal, assertOwner });
+  } catch (error) {
+    const status = (error as { httpStatus?: number }).httpStatus;
+    if (status === 401) throw new CodexAccountAuthorizationError();
+    throw new CodexAccountCatalogError(status ? 'http' : 'transport', status);
+  }
   const models = parseCodexAccountModels(data, 'backend');
   let unpaid = false;
   try {
