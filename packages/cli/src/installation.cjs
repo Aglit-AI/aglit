@@ -99,7 +99,7 @@ function verifyPublisher(executable, release = {}, {allowLegacyInstalled = false
   } else {
     const unsigned = release.windowsSigningPolicy === 'unsigned-user-accepted';
     const script = unsigned ? '$ErrorActionPreference="Stop";$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE;if($s.Status -ne "NotSigned"){throw "Explicit unsigned Windows release required"}' : '$ErrorActionPreference="Stop";$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE; if($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=Aglit AI(?:,|$)"){throw "Aglit publisher signature required"}';
-    run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { timeout: 120000, env: { ...process.env, AGLIT_VERIFY_EXECUTABLE: executable } });
+    run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { timeout: 120000, env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_VERIFY_EXECUTABLE: executable } });
   }
 }
 function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '..'), runtimeDirectory) {

@@ -10,9 +10,9 @@ const client = createDesktopPublicApiClient();
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : 'Unable to update team access';
 const inputStyle =
-  'block w-full min-w-0 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-100 disabled:opacity-50';
+  'block w-full min-w-0 rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2.5 text-xs text-[var(--aglit-color-text)] placeholder:text-[var(--aglit-color-secondary)] focus:border-[var(--aglit-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--aglit-color-border)] disabled:opacity-50';
 const buttonStyle =
-  'inline-flex items-center justify-center rounded-xl bg-neutral-950 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40';
+  'inline-flex items-center justify-center rounded-xl bg-[var(--aglit-color-primary)] px-4 py-2.5 text-xs font-medium text-[var(--aglit-color-on-primary)] transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40';
 export function TeamAccessSettings({ teamId }: { teamId?: string }) {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [email, setEmail] = useState('');
@@ -79,14 +79,14 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
   };
   if (!teamId)
     return (
-      <p className="text-xs text-neutral-500">This agent has no managed team access policy.</p>
+      <p className="text-xs text-[var(--aglit-color-secondary)]">This agent has no managed team access policy.</p>
     );
-  if (loading) return <p className="text-xs text-neutral-500">Loading team access…</p>;
+  if (loading) return <p className="text-xs text-[var(--aglit-color-secondary)]">Loading team access…</p>;
   return (
-    <div className="space-y-5 rounded-2xl border border-neutral-200 bg-white p-4 text-xs leading-5 text-neutral-800 shadow-sm sm:p-5">
+    <div className="space-y-5 rounded-2xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-4 text-xs leading-5 text-[var(--aglit-color-text)] shadow-sm sm:p-5">
       <div>
-        <h2 className="text-sm font-semibold text-neutral-950">Access</h2>
-        <p className="mt-1 text-neutral-500">
+        <h2 className="text-sm font-semibold text-[var(--aglit-color-text)]">Access</h2>
+        <p className="mt-1 text-[var(--aglit-color-secondary)]">
           Manage the emails allowed to use this team and invite someone new. Member requests need a
           reason and manager approval.
         </p>
@@ -106,7 +106,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
       )}
       {policy && (
         <>
-          <p className="break-words rounded-xl bg-neutral-50 px-3 py-2 text-neutral-600">
+          <p className="break-words rounded-xl bg-[var(--aglit-color-raised)] px-3 py-2 text-[var(--aglit-color-secondary)]">
             {policy.teamName} · Manager: {policy.managerName} &lt;
             {policy.managerEmail}&gt;
           </p>
@@ -129,7 +129,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
             />
             {!policy.canManage && (
               <label className="flex flex-col gap-1.5">
-                <span className="font-medium text-neutral-700">
+                <span className="font-medium text-[var(--aglit-color-text)]">
                   Reason for adding this person (required)
                 </span>
                 <textarea
@@ -152,24 +152,24 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
               {policy.canManage ? (policy.emailDeliveryAvailable ? 'Send invitation email' : 'Invite') : 'Request invitation'}
             </button>
           </form>
-          <p className="text-neutral-500">
+          <p className="text-[var(--aglit-color-secondary)]">
             {policy.canManage
               ? (policy.emailDeliveryAvailable
                 ? 'Invitees receive an email and can accept or reject in Notifications → Needs Attention after signing in.'
                 : 'Invitees can accept or reject in Notifications → Needs Attention after signing in. Email delivery is not configured.')
               : 'Your manager reviews your reason before a welcome invitation is sent or access is granted.'}
           </p>
-          <p className="text-neutral-500">Pending requests and recent decisions appear below.</p>
+          <p className="text-[var(--aglit-color-secondary)]">Pending requests and recent decisions appear below.</p>
           <ul aria-label="Invitation requests" className="space-y-2">
             {(policy.invitationRequests ?? []).map(request => (
               <li
                 key={request.id}
-                className="rounded-xl border border-neutral-200 bg-neutral-50 p-3"
+                className="rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-3"
               >
-                <p className="break-words font-medium text-neutral-900">
+                <p className="break-words font-medium text-[var(--aglit-color-text)]">
                   {request.email} · {request.status}
                 </p>
-                <p className="mt-1 break-words text-neutral-500">
+                <p className="mt-1 break-words text-[var(--aglit-color-secondary)]">
                   Requested by {request.requesterName} ({request.requestedBy})
                 </p>
                 <p className="mt-2 whitespace-pre-wrap break-words">{request.reason}</p>
@@ -185,7 +185,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                     </button>
                     <button
                       type="button"
-                      className="text-red-600 hover:text-red-700 disabled:opacity-40"
+                      className="text-[var(--aglit-color-danger)] hover:text-[var(--aglit-color-danger)] disabled:opacity-40"
                       disabled={busy}
                       onClick={() => void mutate('reject_invite', request.email, request.id)}
                     >
@@ -203,12 +203,12 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                 {policy.members.map(member => (
                   <li
                     key={member.email}
-                    className="rounded-xl border border-neutral-200 bg-neutral-50 p-3"
+                    className="rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0 break-all">
                         {member.email}
-                        <span className="ml-2 text-neutral-500">
+                        <span className="ml-2 text-[var(--aglit-color-secondary)]">
                           {member.role === 'team_admin' ? 'Team admin' : 'Member'} · {member.status}
                         </span>
                       </div>
@@ -217,14 +217,14 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                           type="button"
                           disabled={busy}
                           onClick={() => void mutate('revoke', member.email)}
-                          className="text-red-600 hover:text-red-700 disabled:opacity-40"
+                          className="text-[var(--aglit-color-danger)] hover:text-[var(--aglit-color-danger)] disabled:opacity-40"
                         >
                           Revoke
                         </button>
                       )}
                     </div>
                     {policy.emailDeliveryAvailable && member.delivery && (
-                      <p className="mt-1 text-neutral-500">
+                      <p className="mt-1 text-[var(--aglit-color-secondary)]">
                         Invitation:{' '}
                         {member.delivery === 'not_sent' ? 'Awaiting delivery' : member.delivery}
                       </p>
@@ -237,7 +237,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                       member.status === 'pending' && (
                         <button
                           type="button"
-                          className="mt-2 font-medium text-neutral-900 underline underline-offset-4 disabled:opacity-40"
+                          className="mt-2 font-medium text-[var(--aglit-color-text)] underline underline-offset-4 disabled:opacity-40"
                           disabled={busy}
                           onClick={() => void mutate('retry_invitation', member.email)}
                         >
@@ -250,10 +250,10 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
             </>
           )}
           {policy.canManage && (
-            <p className="text-neutral-500">
+            <p className="text-[var(--aglit-color-secondary)]">
               Manage team membership and retire old email rules in{' '}
               <a href={`${getPublicAppOrigin()}/?settings=teams`} target="_blank" rel="noopener noreferrer"
-                className="font-medium text-neutral-900 underline underline-offset-4">Team management</a>.
+                className="font-medium text-[var(--aglit-color-text)] underline underline-offset-4">Team management</a>.
               New team members require an explicit invitation.
             </p>
           )}

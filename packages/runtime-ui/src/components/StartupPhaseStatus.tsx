@@ -1,21 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { reportStartupTiming } from '../utils/startupTiming';
 
-/** The label follows real startup work; elapsed time never pretends to be percent complete. */
+/** One quiet splash across module loading and account restoration. Phase details stay in diagnostics. */
 export function StartupPhaseStatus({ label }: { label: string; detail?: string }) {
-  const [visible, setVisible] = useState(false);
   useEffect(() => {
     const startedAt = performance.now();
     reportStartupTiming(label);
-    const timer = import.meta.env.DEV ? window.setTimeout(() => setVisible(true), 750) : undefined;
-    return () => {
-      window.clearTimeout(timer);
-      reportStartupTiming(`${label} finished`, startedAt);
-    };
+    return () => reportStartupTiming(`${label} finished`, startedAt);
   }, [label]);
 
-  // Keep fast starts quiet while giving a slow bootstrap a visible state.
-  return import.meta.env.DEV && visible ? (
-    <p role="status" className="px-4 text-center text-sm opacity-75">{label}…</p>
-  ) : null;
+  return <div role="status" aria-label="Loading Aglit" style={{
+    position: 'fixed', inset: 0, display: 'grid', placeItems: 'center',
+    background: 'var(--aglit-color-canvas)', color: 'var(--aglit-color-text)',
+  }}>
+    <img src="/logo-icon.png" alt="" width={72} height={72} />
+  </div>;
 }

@@ -16,7 +16,7 @@ const managementLinks = { apple: 'https://apps.apple.com/account/subscriptions',
 
 type Props = { userId?: string; client: ReturnType<typeof createDesktopPublicApiClient>; nativeStatus?: () => Promise<Status>; openExternal?: (url: string) => Promise<void>; checkoutIntent?: () => number | null; nativeCheckout?: () => Promise<{ url?: string }> };
 const planAction = 'inline-flex min-h-10 w-full items-center justify-center rounded-full px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2';
-const planCard = 'min-w-0 space-y-4 rounded-xl border p-5 text-sm text-neutral-950';
+const planCard = 'min-w-0 space-y-4 rounded-xl border p-5 text-sm text-[var(--aglit-color-text)]';
 
 export function SharedSubscriptionSettings(props: Props) {
   const [linkError, setLinkError] = useState('');
@@ -33,27 +33,27 @@ export function SharedSubscriptionSettings(props: Props) {
   if (!supportsBillingPresentation()) return null;
   return <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
     {releasePolicy.webCheckoutEnabled || releasePolicy.purchasesEnabled ? <PaidSubscriptionSettings {...props} /> : <FreeReleaseSettings openExternal={props.openExternal} />}
-    <section className={planCard + ' border-neutral-200 bg-white'} aria-label="Enterprise">
+    <section className={planCard + ' border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)]'} aria-label="Enterprise">
       <div className="space-y-2">
         <h3 className="text-xl font-semibold tracking-tight">Enterprise</h3>
-        <p className="leading-5 text-neutral-600 sm:min-h-10">Self-host Aglit on your own infrastructure.</p>
+        <p className="leading-5 text-[var(--aglit-color-secondary)] sm:min-h-10">Self-host Aglit on your own infrastructure.</p>
       </div>
-      <a className={planAction + ' border border-neutral-300 hover:bg-neutral-100'} href="mailto:sales@aglit.ai" onClick={followEnterpriseLink}>Contact sales</a>
+      <a className={planAction + ' border border-[var(--aglit-color-border)] hover:bg-[var(--aglit-color-raised)]'} href="mailto:sales@aglit.ai" onClick={followEnterpriseLink}>Contact sales</a>
       <ul className="space-y-2 leading-5">
         <li className="flex items-start gap-2">
-          <Check className="mt-0.5 h-4 w-4 shrink-0 text-sky-800" aria-hidden="true" />
+          <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--aglit-color-link)]" aria-hidden="true" />
           <span>Everything in Pro</span>
         </li>
         <li className="flex items-start gap-2">
-          <Check className="mt-0.5 h-4 w-4 shrink-0 text-sky-800" aria-hidden="true" />
+          <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--aglit-color-link)]" aria-hidden="true" />
           <a className="underline" href="https://www.npmjs.com/package/@aglit-ai/server?activeTab=readme" onClick={followEnterpriseLink} target="_blank" rel="noreferrer">Self-hosting package on npm</a>
         </li>
         <li className="flex items-start gap-2">
-          <Check className="mt-0.5 h-4 w-4 shrink-0 text-sky-800" aria-hidden="true" />
+          <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--aglit-color-link)]" aria-hidden="true" />
           <a className="underline" href="https://github.com/Aglit-AI/aglit-plugin/tree/main/skills" onClick={followEnterpriseLink} target="_blank" rel="noreferrer">Public skills on GitHub</a>
         </li>
       </ul>
-      <p className="text-xs leading-5 text-neutral-600">
+      <p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">
         <a className="underline" href="mailto:sales@aglit.ai" onClick={followEnterpriseLink}>sales@aglit.ai</a>
       </p>
       {linkError ? <p role="alert">{linkError}</p> : null}
@@ -69,7 +69,7 @@ function FreeReleaseSettings({ openExternal }: Pick<Props, 'openExternal'>) {
     event.preventDefault();
     void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => setError('Unable to open this page. Try again.'));
   };
-  return <section className={planCard + ' border-sky-200 bg-sky-50'} aria-label={subscriptionCopy.title}>
+  return <section className={planCard + ' border-[var(--aglit-color-accent-border)] bg-[var(--aglit-color-accent-surface)]'} aria-label={subscriptionCopy.title}>
     <h3 className="text-xl font-semibold tracking-tight">{subscriptionCopy.title}</h3>
     <p>{subscriptionCopy.description}</p>
     <p>{subscriptionCopy.accountTrial}</p>
@@ -207,7 +207,7 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
     const generation = scope.current;
     void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => { if (generation === scope.current) setError('Unable to open this page. Try again.'); });
   };
-  const button = 'inline-flex min-h-10 items-center justify-center rounded-full border border-neutral-300 px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
+  const button = 'inline-flex min-h-10 items-center justify-center rounded-full border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
   const openStripe = async (portal = false) => {
     const generation = scope.current;
     setBusy(true); setError('');
@@ -225,38 +225,38 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
   };
   const storeActions = <div className="space-y-2">
     <p className="font-medium">US$5 per person per month</p>
-    {!releasePolicy.paidAccessEnabled ? <p className="text-xs leading-5 text-neutral-600">Anywhere Access is currently available without a subscription.</p> : null}
-    <button className={planAction + ' bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-50'} disabled={busy} onClick={() => void openStripe()}><Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />{busy ? 'Connecting…' : 'Upgrade'}</button>
+    {!releasePolicy.paidAccessEnabled ? <p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">Anywhere Access is currently available without a subscription.</p> : null}
+    <button className={planAction + ' bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)] hover:opacity-90 disabled:opacity-50'} disabled={busy} onClick={() => void openStripe()}><Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />{busy ? 'Connecting…' : 'Upgrade'}</button>
   </div>;
   const billingPeriod = catalog?.billingPeriod === 'year' ? 'year' : 'month';
   const managementStore = status?.store === 'stripe' ? undefined : status?.store ?? (mac ? 'apple' : native?.windowsStoreBilling ? 'microsoft' : undefined);
-  return <section className={planCard + ' border-sky-200 bg-sky-50'} aria-label={subscriptionCopy.title}>
+  return <section className={planCard + ' border-[var(--aglit-color-accent-border)] bg-[var(--aglit-color-accent-surface)]'} aria-label={subscriptionCopy.title}>
     <div className="space-y-2">
       <h3 className="text-xl font-semibold tracking-tight">{subscriptionCopy.title}</h3>
-      <p className="leading-5 text-neutral-600 sm:min-h-10">Control your computers remotely with Anywhere Access.</p>
+      <p className="leading-5 text-[var(--aglit-color-secondary)] sm:min-h-10">Control your computers remotely with Anywhere Access.</p>
     </div>
     {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.hasSubscription ? <div role="status">
       <p className="font-medium">{status.hasSubscription ? 'Pro Anywhere Access is active' : status.trialActive ? 'Anywhere Access account trial active' : 'Anywhere Access is active'}</p>
-      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-neutral-600">Managed through {storeNames[status.store]}. Anywhere Access is available on your devices with this Aglit account.</p> : null}
-      {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-neutral-600">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
+      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-[var(--aglit-color-secondary)]">Managed through {storeNames[status.store]}. Anywhere Access is available on your devices with this Aglit account.</p> : null}
+      {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-[var(--aglit-color-secondary)]">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
     </div> : bridge && releasePolicy.purchasesEnabled ? <div className="space-y-3">
       {!mac ? <fieldset className="flex flex-wrap gap-4" disabled={busy || checking || catalogBusy}>
         <legend className="mb-2 text-xs font-medium">Billing period</legend>
         <label className="flex items-center gap-2"><input type="radio" name="windows-subscription-plan" checked={plan === 'monthly'} onChange={() => { setCatalog(null); setPlan('monthly'); }} />Monthly</label>
         <label className="flex items-center gap-2"><input type="radio" name="windows-subscription-plan" checked={plan === 'yearly'} onChange={() => { setCatalog(null); setPlan('yearly'); }} />Yearly</label>
       </fieldset> : null}
-      {catalog ? <><p className="text-lg font-medium">{catalog.price} per {billingPeriod}</p><p className="text-xs leading-5 text-neutral-600">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per ' + billingPeriod + '. ' : ''}Renews {billingPeriod === 'year' ? 'annually' : 'monthly'} unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-neutral-600">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
-      <button className={planAction + ' bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-50'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : 'Upgrade'}</button>
+      {catalog ? <><p className="text-lg font-medium">{catalog.price} per {billingPeriod}</p><p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per ' + billingPeriod + '. ' : ''}Renews {billingPeriod === 'year' ? 'annually' : 'monthly'} unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-[var(--aglit-color-secondary)]">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
+      <button className={planAction + ' bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)] hover:opacity-90 disabled:opacity-50'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : 'Upgrade'}</button>
       {!catalog && !catalogBusy ? storeActions : null}
-    </div> : mobilePlans ? <button className={planAction + ' bg-neutral-950 text-white hover:bg-neutral-800'} onClick={() => mobilePlans.postMessage(JSON.stringify({ type: 'aglit:open-subscription-plans' }))}>Upgrade</button> : storeActions}
+    </div> : mobilePlans ? <button className={planAction + ' bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)] hover:opacity-90'} onClick={() => mobilePlans.postMessage(JSON.stringify({ type: 'aglit:open-subscription-plans' }))}>Upgrade</button> : storeActions}
     {error ? <p role="alert" className="text-xs leading-5">{error}</p> : null}
     {userId && (bridge || managementStore || status?.store === 'stripe') ? <div className="flex flex-wrap gap-2">
       {bridge ? <button className={button} disabled={busy || catalogBusy} onClick={() => void transact('restore')}>Restore purchases</button> : null}
       {status?.store === 'stripe' ? <button className={button} disabled={busy} onClick={() => void openStripe(true)}>Manage subscription</button> : null}
       {managementStore ? <a className={button} href={managementLinks[managementStore]} onClick={event => follow(event, managementStore, managementLinks[managementStore])} target="_blank" rel="noreferrer">Manage or cancel subscription</a> : null}
     </div> : null}
-    <ul className="space-y-2 leading-5">{subscriptionCopy.benefits.map(benefit => <li key={benefit} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-sky-800" aria-hidden="true" /><span>{benefit}</span></li>)}</ul>
-    <p className="text-xs leading-5 text-neutral-600">{subscriptionCopy.accountTrial}</p>
-    <details className="space-y-2 border-t border-sky-200 pt-3"><summary className="cursor-pointer text-xs text-neutral-600">Billing details and terms</summary><p className="text-xs leading-5 text-neutral-600">{subscriptionCopy.planScope} {subscriptionCopy.aiCredits}</p><p className="flex flex-wrap gap-4 text-xs text-neutral-600"><a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer" className="underline">Apple Terms</a><a href="https://www.microsoft.com/store/b/terms-of-sale" onClick={event => follow(event, 'microsoftTerms', 'https://www.microsoft.com/store/b/terms-of-sale')} target="_blank" rel="noreferrer" className="underline">Microsoft Terms</a><a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Aglit Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p></details>
+    <ul className="space-y-2 leading-5">{subscriptionCopy.benefits.map(benefit => <li key={benefit} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--aglit-color-link)]" aria-hidden="true" /><span>{benefit}</span></li>)}</ul>
+    <p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">{subscriptionCopy.accountTrial}</p>
+    <details className="space-y-2 border-t border-[var(--aglit-color-accent-border)] pt-3"><summary className="cursor-pointer text-xs text-[var(--aglit-color-secondary)]">Billing details and terms</summary><p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">{subscriptionCopy.planScope} {subscriptionCopy.aiCredits}</p><p className="flex flex-wrap gap-4 text-xs text-[var(--aglit-color-secondary)]"><a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer" className="underline">Apple Terms</a><a href="https://www.microsoft.com/store/b/terms-of-sale" onClick={event => follow(event, 'microsoftTerms', 'https://www.microsoft.com/store/b/terms-of-sale')} target="_blank" rel="noreferrer" className="underline">Microsoft Terms</a><a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Aglit Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p></details>
   </section>;
 }

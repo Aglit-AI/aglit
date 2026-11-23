@@ -41,19 +41,19 @@ export function TeamSecurityChange({ snapshot, required, teamLabel, onClose, onC
   };
   return <RemoteSecurityCodeDialog isOpen entry description={`Team: ${teamLabel}`} onClose={onClose} zIndex={100040}>
     <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={event=>{event.preventDefault();void submit();}}>
-      <p className="text-sm leading-relaxed text-neutral-600">{submitted
+      <p className="text-sm leading-relaxed text-[var(--aglit-color-secondary)]">{submitted
         ? 'The verified device broadcasts this request. Every team device must acknowledge it before the change applies. Offline devices keep it pending.'
         : `Enter one code from any team device to ${required?'enable':'turn off'} device 2FA. That device broadcasts the request to the rest of the team.`}</p>
       {!submitted&&<OneTimeCodeField inputId={inputId} label="Security code" value={code} onChange={value=>setCode(value.replace(/\D/g,'').slice(0,6))}
         onResend={()=>{setBusy(true);setError('');void enrollTeamComputers(proposal,'',progress).then(setProgress).catch(reason=>setError(reason.message)).finally(()=>setBusy(false));}}
         resendLabel="Send new code" resendPendingLabel="Sending…" disabled={busy} resendDisabled={busy} resending={busy}
-        labelClassName="text-neutral-500" resendClassName="text-neutral-600 hover:text-neutral-950" inputClassName="border-neutral-200 bg-neutral-50 text-neutral-950"/>}
-      {submitted&&<p role="status" className="text-xs text-neutral-600">{status.pending?`${status.pending.acknowledged} of ${status.pending.total} devices acknowledged. `:''}{status.requireTwoFactor?'Device 2FA is still on.':'Device 2FA is off.'}</p>}
-      {error&&<p role="alert" className="text-xs text-red-600">{error}</p>}
-      <div className="flex justify-end gap-3 border-t border-neutral-200 pt-4">
-        <button type="button" onClick={onClose} className="rounded-full border border-neutral-200 px-4 py-2 text-xs font-medium text-neutral-700">{submitted?'Close':'Cancel'}</button>
+        labelClassName="text-[var(--aglit-color-secondary)]" resendClassName="text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]" inputClassName="border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] text-[var(--aglit-color-text)]"/>}
+      {submitted&&<p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{status.pending?`${status.pending.acknowledged} of ${status.pending.total} devices acknowledged. `:''}{status.requireTwoFactor?'Device 2FA is still on.':'Device 2FA is off.'}</p>}
+      {error&&<p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
+      <div className="flex justify-end gap-3 border-t border-[var(--aglit-color-border)] pt-4">
+        <button type="button" onClick={onClose} className="rounded-full border border-[var(--aglit-color-border)] px-4 py-2 text-xs font-medium text-[var(--aglit-color-text)]">{submitted?'Close':'Cancel'}</button>
         <button type="button" disabled={busy||(!submitted&&code.length!==6)} onClick={()=>submitted?void check().catch(reason=>setError(reason.message)):void submit()}
-          className="rounded-full bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50">{busy?'Verifying…':submitted?'Check status':'Verify and apply'}</button>
+          className="rounded-full bg-[var(--aglit-color-primary)] px-4 py-2 text-xs font-medium text-[var(--aglit-color-on-primary)] disabled:opacity-50">{busy?'Verifying…':submitted?'Check status':'Verify and apply'}</button>
       </div>
     </form>
   </RemoteSecurityCodeDialog>;
