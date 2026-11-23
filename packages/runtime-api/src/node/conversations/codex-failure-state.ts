@@ -6,9 +6,9 @@ type FailureKind = 'auth' | 'quota';
 const statePath = (sessionPath: string): string => path.join(sessionPath, '.codex-home', '.codex', 'aglit-failure.json');
 const turnFailurePath = (sessionPath: string): string => path.join(sessionPath, '.codex-home', '.codex', 'aglit-turn-failure.json');
 
-// Model-side outages (team-pool 503s, provider route exhaustion, dropped streams) that
+// Model-side outages (team-pool 503s, provider route exhaustion, failed context compaction, dropped streams) that
 // clear by themselves. Auth and quota failures are classified first and never match.
-const TRANSIENT_FAILURE = /\b50[0234]\b|service unavailable|bad gateway|gateway time-?out|internal server error|server_error|overloaded|model connection unavailable|provider invocation failed|stream disconnected|stream (?:closed|ended) before|connection (?:reset|closed|refused|error)|econnreset|etimedout|econnrefused|eai_again|socket hang up|network error|fetch failed|temporarily unavailable|upstream (?:error|connect)/i;
+const TRANSIENT_FAILURE = /\b50[0234]\b|service unavailable|bad gateway|gateway time-?out|internal server error|server_error|overloaded|model connection unavailable|provider invocation failed|provider[_ ]unavailable|provider request unavailable|remote compact task|stream disconnected|stream (?:closed|ended) before|connection (?:reset|closed|refused|error)|econnreset|etimedout|econnrefused|eai_again|socket hang up|network error|fetch failed|temporarily unavailable|upstream (?:error|connect)/i;
 
 export type CodexTurnFailure = { at: number; message: string; transient: boolean };
 
