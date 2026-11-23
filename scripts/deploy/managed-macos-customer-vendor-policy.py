@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import stat
 import subprocess
 import sys
@@ -768,7 +769,7 @@ def prepare_locked_setup_login(core, expected):
     return True
 
 
-def restore_identified_developers(expected, native_baseline=None):
+def restore_identified_developers(expected, native_baseline=None, cli_transport_sha256=None):
     global PHASE, POLICY_LAYOUT
     PHASE = 'ax-context'
     source = Path(__file__).with_name('managed-permissions.py')
@@ -822,7 +823,7 @@ def restore_identified_developers(expected, native_baseline=None):
             global PHASE
             PHASE = value
         try:
-            with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase, native_baseline) as lifecycle:
+            with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase, native_baseline, cli_transport_sha256) as lifecycle:
                 PHASE = 'ax-layout'
                 POLICY_LAYOUT, needs_auth, pane_ready, selected = inspect_standard_policy_controls(core, lambda: all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')), expected)
                 PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout' if pane_ready else 'ax-pane-pending'
@@ -851,6 +852,13 @@ def main():
     native_baseline = expected.pop('nativeBaseline') if baseline_supplied else None
     if baseline_supplied and not isinstance(native_baseline, dict):
         raise RuntimeError('Closed packaged guest baseline required')
+    # CLI-artifact guests name their digest-pinned Host transport Node as the
+    # Accessibility launcher; never together with a packaged baseline.
+    transport_supplied = isinstance(expected, dict) and 'cliTransportSha256' in expected
+    cli_transport_sha256 = expected.pop('cliTransportSha256') if transport_supplied else None
+    if transport_supplied and (baseline_supplied or not isinstance(cli_transport_sha256, str) or
+                               not re.fullmatch(r'[a-f0-9]{64}', cli_transport_sha256)):
+        raise RuntimeError('Closed CLI transport launcher required')
     if (len(request) > 4096 or not isinstance(expected, dict) or
             set(expected) != {'kind', 'installationId', 'hostBinding', 'vmId', 'enrollmentRevision'} or
             any(not isinstance(value, str) or not 0 < len(value) <= 256 for value in expected.values())):
@@ -858,7 +866,7 @@ def main():
     PHASE = 'enrollment'
     before = customer_owner(expected)
     if sys.argv[1:] == ['--root'] and os.getuid() == os.geteuid() == 0:
-        result = restore_identified_developers(expected, native_baseline)
+        result = restore_identified_developers(expected, native_baseline, cli_transport_sha256)
         if customer_owner(expected) != before:
             raise RuntimeError('Customer enrollment changed')
         print(json.dumps(result))

@@ -41,7 +41,8 @@ process.stdin.on('end',()=>{try{
  const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&63))throw Error('Private guest installation required');
  const profile=path.join(root,'profile'),pst=fs.lstatSync(profile);if(!pst.isDirectory()||pst.isSymbolicLink()||pst.uid!==uid||(pst.mode&63)||fs.realpathSync(profile)!==profile)throw Error('Private enrolled guest profile required');
  const request=JSON.parse(input);if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Native guest enrollment required');
- const {nativeBaseline,...expected}=request;
+ const {nativeBaseline,cliTransportSha256,...expected}=request;
+ if(cliTransportSha256!==undefined&&(nativeBaseline!==undefined||typeof cliTransportSha256!=='string'||!/^[a-f0-9]{64}$/.test(cliTransportSha256)))throw Error('Closed CLI transport launcher required');
  ${permissions ? `if(!nativeBaseline)throw Error('Reviewed packaged guest baseline required');` : ''}
  if(nativeBaseline!==undefined){
   if(!nativeBaseline||typeof nativeBaseline!=='object'||Array.isArray(nativeBaseline))throw Error('Closed packaged guest baseline required');
@@ -113,7 +114,7 @@ process.stdin.on('end',()=>{try{
  progress('vendor-policy');installStep='vendor-policy';
  const managedPermissions=path.join(stage,'managed-permissions.py');fs.writeFileSync(managedPermissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});
  const vendorPolicy=path.join(stage,'vendor-policy.py');fs.writeFileSync(vendorPolicy,${JSON.stringify(customerGuestVendorPolicyProgram)},{flag:'wx',mode:384});
- const policy=JSON.parse(run('/usr/bin/python3',[vendorPolicy],JSON.stringify({...expected,...(nativeBaseline===undefined?{}:{nativeBaseline})})));
+ const policy=JSON.parse(run('/usr/bin/python3',[vendorPolicy],JSON.stringify({...expected,...(nativeBaseline===undefined?{}:{nativeBaseline}),...(cliTransportSha256===undefined?{}:{cliTransportSha256})})));
  if(Object.keys(policy).sort().join(',')==='kind,state'&&policy.kind==='aglit-customer-vendor-policy-resume-v1'&&policy.state==='restart-required'){const error=Error('Guest setup login requires restart');error.code='AGLIT_GUEST_LOGIN_RESTART_REQUIRED';throw error;}
  if(policy.kind!=='aglit-customer-vendor-policy-v1'||policy.assessmentsEnabled!==true||policy.identifiedDevelopersEnabled!==true||policy.notarizedDevelopersEnabled!==true)throw Error('Guest vendor policy unavailable');
  progress('chrome');installStep='chrome';
@@ -180,6 +181,7 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
   const options = validateLocalMacGuestOptions(deps.enrollment.options);
   const artifact = deps.enrollment.artifact;
   let nativeBaseline: Record<string, string> | undefined;
+  let cliTransportSha256: string | undefined;
   let launch: string;
   if (artifact.cliBootstrap) {
     // CLI-artifact guests carry no packaged Desktop baseline. Admit only the
@@ -190,6 +192,9 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
     const descriptor = parseCustomerCliBootstrap(artifact.cliBootstrap);
     if (artifact.nativeBaseline || artifact.sha256 !== descriptor.archiveSha256)
       throw new Error('Original CLI artifact required');
+    // The vendor-policy Accessibility step admits this exact pinned Node as
+    // its launcher instead of the development-guest runtime.
+    cliTransportSha256 = macHostTransport.node.sha256;
     const node = '"$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node"';
     launch = 'set -eu; test "$(/usr/bin/shasum -a 256 ' + node + ' | /usr/bin/cut -c1-64)" = ' + shellQuote(macHostTransport.node.sha256) +
       '; exec ' + node + ' -e ' + shellQuote(customerGuestDevelopmentNativeBootstrapLaunchProgram);
@@ -244,7 +249,7 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
       ? 'The official AI app download changed. Update Aglit before continuing setup.'
       : 'Guest native prerequisite installation failed; review the VM vendor installer and retry'),{nativeFailure})); else resolve(output); });
     child.stdin.end(JSON.stringify({kind:'customer-local-guest-owner-v1',installationId:deps.enrollment.owner.installationId,
-      hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision,nativeBaseline}));
+      hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision,nativeBaseline,cliTransportSha256}));
   });
   } catch(error) {
     if(!(error instanceof Error))throw error;

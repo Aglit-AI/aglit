@@ -1947,8 +1947,37 @@ def customer_development_launcher(home=None):
     return node, node_requirement
 
 
+def customer_cli_transport_launcher(home, sha256):
+    """Admit only the CLI guest's digest-pinned Host transport Node."""
+    if not isinstance(sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", sha256):
+        raise RuntimeError("Closed CLI transport launcher required")
+    root = home / "Library/Application Support/Aglit Customer Guest"
+    node = root / "host-transport-v1/node"
+    for directory in (root, node.parent):
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 501 or info.st_mode & 0o022
+                or directory.resolve() != directory):
+            raise RuntimeError("Original CLI transport launcher required")
+    info = node.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 501 or info.st_nlink != 1 or info.st_mode & 0o022
+            or not info.st_mode & 0o100 or node.resolve() != node
+            or hashlib.sha256(node.read_bytes()).hexdigest() != sha256):
+        raise RuntimeError("Original CLI transport launcher required")
+    run(["/usr/bin/codesign", "--verify", "--strict", str(node)])
+    details = run(["/usr/bin/codesign", "-dr", "-", str(node)])
+    designated = next(line.split("designated => ", 1)[1] for line in (details.stdout + details.stderr).splitlines() if "designated => " in line)
+    with tempfile.NamedTemporaryFile() as blob:
+        run(["/usr/bin/csreq", "-r=" + designated, "-b", blob.name])
+        node_requirement = Path(blob.name).read_bytes()
+    stamp = lambda item: (item.st_dev, item.st_ino, item.st_uid, item.st_mode, item.st_nlink,
+                          item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+    if not node_requirement or stamp(node.lstat()) != stamp(info):
+        raise RuntimeError("Original CLI transport launcher changed")
+    return node, node_requirement
+
+
 @contextmanager
-def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: None, native_baseline=None):
+def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: None, native_baseline=None, cli_transport_sha256=None):
     """Temporary, exact-launcher AX permission for the enrolled VM installer.
 
     Uses the same managed TCC grant shape as SYSTEM_GRANT_WRITER. The previous
@@ -1976,7 +2005,10 @@ def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: No
     progress('ax-signature')
     run(['/usr/bin/codesign', '--verify', '--strict', '-R', '=anchor apple', str(executable)])
     progress('ax-responsibility')
+    if native_baseline is not None and cli_transport_sha256 is not None:
+        raise RuntimeError('Closed customer launcher required')
     node, csreq = (customer_packaged_launcher(native_baseline) if native_baseline is not None
+                   else customer_cli_transport_launcher(Path('/Users/admin'), cli_transport_sha256) if cli_transport_sha256 is not None
                    else customer_development_launcher(Path('/Users/admin')))
     customer_bootstrap_launcher_ancestor(node)
     database = '/Library/Application Support/com.apple.TCC/TCC.db'

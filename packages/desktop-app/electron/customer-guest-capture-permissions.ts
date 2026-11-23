@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import type {CustomerMacGuestLocalOwner} from '../api/src/services/user/customer-guest-local-owner';
 
 // sync-runtime-scripts.js verifies this pair before copying the source asset.
-export const customerCapturePermissionSourceSha256 = 'dd5d87e1b0b13ade6c8f71ed893afeffdd08651d82a98286d53653e7e0cad643';
+export const customerCapturePermissionSourceSha256 = '1a988df8b7e55df28993568349b3ef41c852d7ae88791ed1ba82a0cd893d1ac5';
 const nodeKeys = ['dev','ino','uid','gid','mode','nlink','size','mtime_ns','ctime_ns'];
 const stable = (st: fs.BigIntStats) => [st.dev,st.ino,st.uid,st.gid,st.mode,st.nlink,st.size,st.mtimeNs,st.ctimeNs].map(String);
 const same = (a: unknown,b: unknown): boolean => {
