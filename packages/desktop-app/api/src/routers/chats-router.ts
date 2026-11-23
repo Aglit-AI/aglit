@@ -587,6 +587,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           }
           const tasks = await taskService.listTasks({ includeLatestRuns: false });
           const reviewChats: TodoCandidate[] = [];
+          // Durable p1_system waits: listed as "waiting on X" (paused tasks are never stuck).
+          const waitingChats: Array<TodoCandidate & { waitingOn: string; since?: string; deadlineAt?: string }> = [];
           for (const task of tasks) {
             const employeeId = getTaskDefinitionEmployeeId(task);
             const sessionIds = [task.chatSessionId, task.latestRunChatSessionId];
@@ -598,6 +600,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
                   reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId });
                 }
                 continue;
+              }
+              const wait = task.waitingCondition as
+                { type?: unknown; label?: unknown; started_at?: unknown; deadline_at?: unknown } | null | undefined;
+              if (task.status === 'paused' && wait?.type === 'wait_until' &&
+                  sessionId === (task.chatSessionId || task.latestRunChatSessionId) && !waitingChats.some(row => row.taskId === task.id)) {
+                const iso = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? new Date(value).toISOString() : undefined;
+                waitingChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
+                  waitingOn: typeof wait.label === 'string' && wait.label ? wait.label : task.waitingReason || 'a condition',
+                  since: iso(wait.started_at), deadlineAt: iso(wait.deadline_at) });
               }
               if (task.status === 'completed' || task.status === 'paused'
                 || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
@@ -626,7 +637,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               openTodoChats.push({ ...candidate, openTodoCount });
             }));
           }
-          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats, reviewChats });
+          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats, reviewChats, waitingChats });
         } catch {
           writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, todoAttentionIncomplete: true });
         }
