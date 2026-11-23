@@ -38,12 +38,16 @@ export function buildPendingTodoFollowUp(input: {
       ? `Recorded blocker: ${clip(blocker, 500)}`
       : 'No blocker is recorded on this task.',
     'End your next turn with exactly one of these:',
-    '1. Do the next concrete step on one of these todos now, then mark it done or update it with what changed.',
-    '2. If only the user can unblock it, call request_user_input asking for one concrete action or answer that only they can give. ' +
-      'Do not ask them for work you are allowed to do yourself.',
-    '3. If the blocker will clear on its own (another task or action finishing, a device becoming free), ' +
-      'call p1_task action="pause_until" with that condition.',
-    'Do not re-check a blocker that has not changed, and do not restart or replace processes your instructions say to preserve. ' +
+    '1. Do the next concrete step on one of these todos now, then mark it done or update it with what changed. ' +
+      'Unblock yourself first: resolve credentials and sign-ins through the managed-device credential lookup in the standing policies, ' +
+      'and restore Dev or other runtimes yourself through their supported launcher or reload, keeping the original profile and active work.',
+    '2. If the blocker will clear on its own (Dev or a URL becoming healthy, a release or Pipeline commit landing, a time), ' +
+      'call p1_system action="wait" with until and end the turn; the task wakes automatically. ' +
+      'For another task, action or device finishing, p1_task action="pause_until" also works.',
+    '3. Only as a last resort, for a step that truly needs a human (a physical approval, a device only they hold), ' +
+      'call request_user_input once with every such step batched into one concrete ask. ' +
+      'Never ask the user for work you are allowed to do yourself.',
+    'Do not re-check a blocker that has not changed. Never weaken end-to-end encryption, pairing or revocation checks to get unblocked. ' +
       'Keep blocked todos open; cancel one only if it was abandoned or is impossible. Ending with only a description of the blocker counts as stuck.',
   ].join('\n');
 }
