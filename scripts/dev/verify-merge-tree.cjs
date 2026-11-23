@@ -7,9 +7,12 @@
 // never the shared checkout; see committed-source-snapshot.cjs), prepares the
 // shared packages, and type-checks every package the range changes plus every
 // package that depends on them. Changed JavaScript files get `node --check`.
+// The merge guards (merge-guards.cjs: reverts, release-scanner text, release
+// inputs…) run first; they read only Git objects and take seconds.
 // Agents keep editing and committing meanwhile; nothing is paused.
 //
-// Results are kept per Git tree, so a passing tree is not checked twice.
+// Results are kept per Git tree and base (the guards read the range), so a
+// passing merge is not checked twice.
 // One check runs at a time per checkout; a newer request replaces an older one.
 //
 //   node scripts/dev/verify-merge-tree.cjs --base <commit> --commit <commit> [--source <checkout>]
@@ -113,7 +116,7 @@ function toolEnvironment() {
 
 async function runVerification({ source, base, commit }) {
   const root = checkRoot(source), tree = git(source, ['rev-parse', `${commit}^{tree}`]);
-  const resultFile = path.join(root, 'results', `${tree}.json`), started = new Date().toISOString();
+  const resultFile = path.join(root, 'results', `${tree}-${base.slice(0, 12)}.json`), started = new Date().toISOString();
   const status = (state, extra = {}) => writeJson(path.join(root, 'running.json'), { tree, commit, base, pid: process.pid, state, started, ...extra });
   // One snapshot per checkout: never build two trees in it at once.
   const other = readJson(path.join(root, 'running.json'));
@@ -123,6 +126,18 @@ async function runVerification({ source, base, commit }) {
   const { snapshot } = prepareCommittedSource({ source, root, commit });
   const changed = git(source, ['diff', '--name-only', '--no-renames', base, commit]).split('\n').filter(Boolean);
   const work = plan(snapshot, changed), env = toolEnvironment(), node = 'node', checks = [];
+  // The same guards the pre-push hook runs for command-line pushes to master;
+  // the project page pushes without hooks, so they run here.
+  let guards = null;
+  try { guards = require('./merge-guards.cjs'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+  if (guards) {
+    status('running', { affected: work.affected, current: 'merge guards' });
+    for (const guard of guards.runMergeGuards({ source, base, commit }).guards) {
+      checks.push({ name: `merge guard: ${guard.name}`, ok: guard.ok, ms: guard.ms,
+        ...(guard.allowed ? { allowed: true } : {}), ...(guard.error ? { note: `could not run: ${guard.error}` } : {}),
+        ...(guard.ok ? {} : { output: `${guard.findings.join('\n')}\nIf this is intended, add "Merge-Guard-Allow: ${guard.name}" to a commit message in the range.`.slice(-OUTPUT_LIMIT) }) });
+    }
+  }
   status('running', { affected: work.affected });
   const shared = await runCommand(node, ['-e', `require('./scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack(${JSON.stringify(work.shared)})`], snapshot, env);
   checks.push({ name: 'shared package build', ok: shared.ok, ms: shared.ms, ...(shared.ok ? {} : { output: shared.output.slice(-OUTPUT_LIMIT) }) });
@@ -169,7 +184,7 @@ async function runVerification({ source, base, commit }) {
 function verificationStatus({ source, base, commit, start = true, worker = { node: process.execPath, script: __filename } }) {
   if (!objectId(base) || !objectId(commit)) throw Error('Exact base and merge commits are required');
   const root = checkRoot(source), tree = git(source, ['rev-parse', `${commit}^{tree}`]);
-  const result = readJson(path.join(root, 'results', `${tree}.json`));
+  const result = readJson(path.join(root, 'results', `${tree}-${base.slice(0, 12)}.json`));
   if (result?.tree === tree) return { state: result.ok ? 'passed' : 'failed', tree, result };
   const running = readJson(path.join(root, 'running.json'));
   if (running && alive(running.pid)) {
