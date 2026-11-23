@@ -75,6 +75,19 @@ whose Host VM guests are operated by external demo users and App Review.
   verified `team-v1` dispatches, never falls back to `default`, and calls the provider
   with its own accounts. OAuth tokens, API keys and refresh tokens never leave the pool
   host. The device receives only the response stream.
+- **Pool device (preferred).** A grant may name `poolDeviceId` instead of `poolId`:
+  an enrolled computer that already holds the accounts, normally through its team
+  account pool and folder sync. The Worker forwards the signed `team-v1` dispatch to
+  that computer over the existing private device transport
+  (`POST /remote-access/api/models/team-pool/responses`). The pool computer verifies
+  the account server's signature, rejects replays, and requires its own owner's
+  opt-in in `<userData>/model-pool-hosting.json`
+  (`{"version":1,"teams":[{"teamId":"…","connectionId":"local:team-pool:…"}]}`).
+  It then runs the request through that connection. Credentials stay on the pool
+  computer. Its rolling daily usage per team is in
+  `<userData>/model-pool-hosting-usage.json`. Grant with
+  `grant-team-model-pool.mjs --pool-device DEVICE_ID`, or with `modelGateway.teamGrants`
+  on a self-hosted server.
 - **Quota.** The pool host keeps a rolling 24-hour token count per team in
   `MODEL_PROXY_TEAM_USAGE_PATH` (device-owned state) and returns 429
   `team_quota_exhausted` at the signed limit, without switching pools.

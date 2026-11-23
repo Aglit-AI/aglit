@@ -1,0 +1,174 @@
+import type { Request, Response } from 'express';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import * as path from 'node:path';
+import { container } from 'tsyringe';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { RemoteRequestReplayGuard } from '../services/remote/remote-request-replay-guard';
+import { verifyWorkerIdentitySignature } from '../utils/remote-worker-identity';
+
+/**
+ * Aglit Account Pool host. The account server derives the requesting computer's team from
+ * its device key, checks the team's operator grant, and forwards one Worker-signed team-v1
+ * dispatch here. This computer runs it through its own model connection (for example its
+ * synced team account pool). Provider credentials never leave this computer; the requester
+ * receives only the response.
+ *
+ * Two independent opt-ins are required: the operator grant naming this computer as the pool
+ * device, and this computer's owner listing the team in `model-pool-hosting.json`.
+ */
+export const TEAM_MODEL_POOL_ROUTE = '/remote-access/api/models/team-pool/responses';
+const HANDLED = Symbol('aglit-team-model-pool');
+const MAX_SKEW_MS = 5 * 60 * 1000;
+const WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
+type Hosting = { version: 1; teams: { teamId: string; connectionId: string }[] };
+
+const header = (req: Request, name: string): string | undefined => {
+  const value = req.headers[name];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+};
+
+const deny = (res: Response, status: number, code: string, message: string): true => {
+  if (!res.headersSent) res.status(status).json({ error: { type: 'aglit_model_proxy_error', code, message, fallback_allowed: false } });
+  else res.destroy();
+  return true;
+};
+
+async function readHosting(userDataPath: string): Promise<Hosting | null> {
+  try {
+    const value = JSON.parse(await readFile(path.join(userDataPath, 'model-pool-hosting.json'), 'utf8')) as Hosting;
+    if (value?.version !== 1 || !Array.isArray(value.teams) || value.teams.some(team =>
+      typeof team?.teamId !== 'string' || !team.teamId || typeof team.connectionId !== 'string' ||
+      !/^[A-Za-z0-9._:-]{1,200}$/.test(team.connectionId))) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+/** Device-owned rolling 24-hour token usage per team. */
+const usageFile = (userDataPath: string) => path.join(userDataPath, 'model-pool-hosting-usage.json');
+async function readUsage(userDataPath: string): Promise<Record<string, [number, number][]>> {
+  try {
+    const value = JSON.parse(await readFile(usageFile(userDataPath), 'utf8')) as Record<string, [number, number][]>;
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+const usedTokens = (usage: Record<string, [number, number][]>, teamId: string, now = Date.now()) =>
+  (usage[teamId] ?? []).filter(([at]) => at > now - WINDOW_MS).reduce((total, [, tokens]) => total + tokens, 0);
+let usageWrite: Promise<void> = Promise.resolve();
+const recordUsage = (userDataPath: string, teamId: string, tokens: number) => {
+  if (!Number.isFinite(tokens) || tokens <= 0) return usageWrite;
+  usageWrite = usageWrite.then(async () => {
+    const now = Date.now(), usage = await readUsage(userDataPath);
+    for (const id of Object.keys(usage)) usage[id] = usage[id].filter(([at]) => at > now - WINDOW_MS).slice(-20_000);
+    (usage[teamId] ??= []).push([now, Math.round(tokens)]);
+    const file = usageFile(userDataPath), temporary = `${file}.${process.pid}.tmp`;
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(temporary, JSON.stringify(usage), { mode: 0o600 });
+    await rename(temporary, file);
+  }).catch(error => console.warn('[TeamModelPool] Usage could not be saved', error instanceof Error ? error.message : error));
+  return usageWrite;
+};
+
+/** Handles the team pool route completely; returns false for every other request. */
+export async function serveTeamModelPoolDispatch(req: Request, res: Response): Promise<boolean> {
+  const url = req.originalUrl || req.url;
+  if (url.split('?')[0] !== TEAM_MODEL_POOL_ROUTE) return false;
+  if ((req as unknown as Record<symbol, boolean>)[HANDLED]) return true;
+  (req as unknown as Record<symbol, boolean>)[HANDLED] = true;
+  if (req.method !== 'POST' || url !== TEAM_MODEL_POOL_ROUTE) return deny(res, 404, 'team_pool_route_unavailable', 'Unsupported team pool request.');
+
+  const storage = container.resolve(FileStorageManager);
+  const raw = (req as Request & { rawBody?: Buffer }).rawBody;
+  const timestamp = header(req, 'x-aglit-request-timestamp'), nonce = header(req, 'x-aglit-request-nonce');
+  const workerId = header(req, 'x-aglit-worker-id'), signature = header(req, 'x-aglit-request-signature');
+  const teamId = header(req, 'x-aglit-team-id'), teamDeviceId = header(req, 'x-aglit-team-device-id');
+  const poolId = header(req, 'x-aglit-model-account-pool-id'), limitHeader = header(req, 'x-aglit-team-daily-token-limit');
+  const dailyTokenLimit = limitHeader && /^[1-9][0-9]{0,14}$/.test(limitHeader) ? Number(limitHeader) : NaN;
+  const localDevice = getLocalSessionDeviceId();
+  if (!(raw instanceof Buffer) || !raw.length || raw.length > MAX_BODY_BYTES || !timestamp || !nonce ||
+      !/^[0-9a-f-]{36}$/i.test(nonce) || !workerId || !signature || !teamId || !teamDeviceId ||
+      !Number.isSafeInteger(dailyTokenLimit) || !localDevice || poolId !== `device:${localDevice}` ||
+      header(req, 'x-aglit-signature-version') !== 'team-v1' || header(req, 'x-aglit-signature-algorithm') !== 'RSA-SHA256' ||
+      header(req, 'x-aglit-signed-path') !== TEAM_MODEL_POOL_ROUTE)
+    return deny(res, 401, 'team_pool_dispatch_invalid', 'Invalid team pool dispatch.');
+  const at = Date.parse(timestamp);
+  if (!Number.isFinite(at) || Math.abs(Date.now() - at) > MAX_SKEW_MS)
+    return deny(res, 401, 'team_pool_dispatch_invalid', 'Team pool dispatch expired.');
+  const bodySha256 = createHash('sha256').update(raw).digest('hex');
+  if (header(req, 'x-aglit-body-sha256') !== bodySha256)
+    return deny(res, 401, 'team_pool_dispatch_invalid', 'Team pool dispatch body mismatch.');
+  // Same canonical form the account server signs for team-v1 (models-worker.ts).
+  const canonical = [
+    'method=POST', `path=${TEAM_MODEL_POOL_ROUTE}`, `timestamp=${timestamp}`, `nonce=${nonce}`,
+    `workerId=${workerId}`, `bodySha256=${bodySha256}`,
+    `teamId=${JSON.stringify(teamId)}`, `teamPoolId=${JSON.stringify(poolId)}`,
+    `teamDeviceId=${JSON.stringify(teamDeviceId)}`, `teamDailyTokenLimit=${JSON.stringify(dailyTokenLimit)}`,
+  ].join('\n');
+  if (!verifyWorkerIdentitySignature(canonical, signature).ok)
+    return deny(res, 401, 'team_pool_dispatch_invalid', 'Team pool dispatch signature rejected.');
+  const guard = new RemoteRequestReplayGuard(path.join(storage.userDataPath, 'security', 'team-model-pool-nonces'));
+  await guard.cleanup();
+  if (!await guard.claim(workerId, nonce, at + MAX_SKEW_MS)) return deny(res, 409, 'team_pool_dispatch_replayed', 'Replayed dispatch.');
+
+  const hosting = (await readHosting(storage.userDataPath))?.teams.find(team => team.teamId === teamId);
+  if (!hosting) return deny(res, 403, 'team_pool_not_hosted', 'This computer does not host the Aglit Account Pool for this team.');
+  if (usedTokens(await readUsage(storage.userDataPath), teamId) >= dailyTokenLimit) {
+    res.setHeader('Retry-After', '3600');
+    return deny(res, 429, 'team_quota_exhausted', 'This team has used its daily Aglit Account Pool allowance.');
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(raw.toString('utf8'));
+    const { validateNativeModelResponse } = await import('../routers/model-connections-router');
+    const { connection_id: _ignored, team_id: _team, ...request } = body;
+    validateNativeModelResponse(request);
+    body = request;
+  } catch {
+    return deny(res, 400, 'team_pool_request_invalid', 'Invalid model request.');
+  }
+
+  const cancellation = new AbortController();
+  const close = () => { if (!res.writableEnded) cancellation.abort(); };
+  res.once('close', close);
+  let result: Awaited<ReturnType<Awaited<ReturnType<typeof import('../services/provider/user-model-connections').userModelConnections>>['dispatch']>> | undefined;
+  let tail = '';
+  try {
+    const { prepareSelectedUserModelConnection } = await import('../services/provider/model-connection-broker');
+    const { userModelConnections } = await import('../services/provider/user-model-connections');
+    await prepareSelectedUserModelConnection(storage);
+    const service = await userModelConnections(storage);
+    result = await service.dispatch({ ...body, connection_id: hosting.connectionId } as never, cancellation.signal);
+    console.info('[TeamModelPool] Serving team dispatch', { teamId, teamDeviceId, model: body.model, status: result.response.status });
+    res.status(result.response.status);
+    res.setHeader('Content-Type', result.response.headers.get('content-type') ?? 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    if (result.response.headers.get('content-type')?.includes('text/event-stream')) res.flushHeaders();
+    if (!result.response.body) throw Error('Model response missing');
+    for await (const bytes of result.response.body as unknown as AsyncIterable<Uint8Array>) {
+      tail = (tail + Buffer.from(bytes).toString('utf8')).slice(-65536);
+      if (!res.write(bytes)) await new Promise<void>((resolve, reject) => {
+        const done = () => { res.off('drain', drained); res.off('close', closed); };
+        const drained = () => { done(); resolve(); }, closed = () => { done(); reject(Error('Model client closed')); };
+        res.once('drain', drained); res.once('close', closed);
+      });
+    }
+    res.end();
+    const totals = [...tail.matchAll(/"total_tokens"\s*:\s*(\d+)/g)];
+    if (result.response.ok && totals.length) await recordUsage(storage.userDataPath, teamId, Number(totals[totals.length - 1][1]));
+  } catch (error) {
+    console.warn('[TeamModelPool] Team dispatch failed', { teamId, error: error instanceof Error ? error.message : 'unknown' });
+    deny(res, 503, 'team_pool_unavailable', 'The Aglit Account Pool is unavailable.');
+  } finally {
+    cancellation.abort();
+    res.off('close', close);
+    await result?.release().catch(() => undefined);
+  }
+  return true;
+}

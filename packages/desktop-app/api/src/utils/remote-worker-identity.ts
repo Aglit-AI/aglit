@@ -292,6 +292,14 @@ function verifyPayloadWithWorkerKeys(
   return { ok: false, message: failureMessage };
 }
 
+/** Verifies an account-server (Worker) signature over a canonical payload with the trusted keys. */
+export function verifyWorkerIdentitySignature(
+  payload: string,
+  signature: string
+): { ok: true } | { ok: false; message: string } {
+  return verifyPayloadWithWorkerKeys(payload, signature);
+}
+
 export function verifyRemoteWorkerIdentity(
   req: Request,
   claims: RemoteWorkerIdentityClaims

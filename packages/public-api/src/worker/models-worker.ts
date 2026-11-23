@@ -11,6 +11,7 @@ import type { DeviceAuthResult } from './third-party-api/device-signature-auth';
 import { teamsForDevice } from './team-access-catalog';
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 import type { ComputerIdentityEnv } from './computer-identity';
+import { fetchDeviceRequest } from './remote-access/private-device-transport';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
@@ -44,7 +45,9 @@ type ModelUserAccountRecord = ModelAccountSettings & {
  */
 type ModelTeamPoolRecord = {
   teamId: string;
-  poolId: string;
+  /** Exactly one: a model-proxy-service pool id, or the enrolled computer that hosts the pool. */
+  poolId?: string;
+  poolDeviceId?: string;
   tier: 'demo' | 'business';
   enabled?: boolean;
   models: string[];
@@ -56,9 +59,14 @@ type TeamPoolAccess = {
   teamName: string;
   deviceId: string;
   poolId: string;
+  poolDeviceId?: string;
   models: string[];
   dailyTokenLimit: number;
 };
+
+/** Path on the pool device's remote API; see desktop middleware/team-model-pool-host.ts. */
+const TEAM_POOL_DEVICE_ROUTE = '/remote-access/api/models/team-pool/responses';
+const DEVICE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 type ModelsWorkerEnv = ComputerIdentityEnv & {
   MODEL_COMPANY_ALLOWLIST?: KVNamespace;
@@ -234,8 +242,10 @@ const configuredTeamPoolGrant = (env: ModelsWorkerEnv, teamId: string): ModelTea
 const validTeamPoolRecord = (record: ModelTeamPoolRecord | null | undefined, teamId: string): record is ModelTeamPoolRecord =>
   Boolean(record) && record!.teamId === teamId && record!.enabled !== false &&
   ['demo', 'business'].includes(record!.tier) &&
-  typeof record!.poolId === 'string' && TEAM_POOL_ID_PATTERN.test(record!.poolId) &&
-  record!.poolId !== 'default' && !record!.poolId.startsWith('local') &&
+  (record!.poolDeviceId === undefined
+    ? typeof record!.poolId === 'string' && TEAM_POOL_ID_PATTERN.test(record!.poolId) &&
+      record!.poolId !== 'default' && !record!.poolId.startsWith('local') && !record!.poolId.startsWith('device')
+    : record!.poolId === undefined && typeof record!.poolDeviceId === 'string' && DEVICE_ID_PATTERN.test(record!.poolDeviceId)) &&
   Array.isArray(record!.models) && record!.models.length > 0 && record!.models.length <= 32 &&
   record!.models.every(model => typeof model === 'string' && TEAM_POOL_MODEL_PATTERN.test(model)) &&
   Number.isSafeInteger(record!.dailyTokenLimit) && record!.dailyTokenLimit > 0;
@@ -279,8 +289,68 @@ const resolveTeamPoolAccess = async (
     return proxyError(403, 'team_device_unavailable', 'This computer is not a current member of the team.', { fallbackAllowed: false });
   return {
     teamId: team.teamId, teamName: team.teamName, deviceId: proof.deviceId,
-    poolId: record.poolId, models: [...record.models], dailyTokenLimit: record.dailyTokenLimit,
+    poolId: record.poolDeviceId ? `device:${record.poolDeviceId}` : record.poolId!,
+    ...(record.poolDeviceId ? { poolDeviceId: record.poolDeviceId } : {}),
+    models: [...record.models], dailyTokenLimit: record.dailyTokenLimit,
   };
+};
+
+/**
+ * Forward one team inference request to the computer that hosts the team's pool, over the
+ * existing private device transport. The pool device verifies this team-v1 signature,
+ * requires its owner's opt-in for the team, and runs the request with its own connection.
+ */
+const dispatchToPoolDevice = async (
+  c: Context<ModelsWorkerContext>,
+  team: TeamPoolAccess & { poolDeviceId: string },
+  requestBody: ArrayBuffer | null
+): Promise<Response> => {
+  const privateKey = c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
+  if (!privateKey || !requestBody) {
+    return proxyError(503, 'team_pool_unavailable', 'Aglit Account Pool signing is not configured.', { fallbackAllowed: false });
+  }
+  const timestamp = new Date().toISOString();
+  const nonce = crypto.randomUUID();
+  const workerId = 'aglit-account-pool';
+  const bodySha256 = await sha256Hex(requestBody);
+  const signature = await signDispatchWithWorkerIdentity(privateKey, buildCanonicalDispatch({
+    method: 'POST', path: TEAM_POOL_DEVICE_ROUTE, timestamp, nonce, workerId, bodySha256, team,
+  }));
+  const headers = new Headers({
+    'content-type': 'application/json',
+    accept: c.req.header('accept') ?? 'text/event-stream',
+    'x-aglit-worker-id': workerId,
+    'x-aglit-request-timestamp': timestamp,
+    'x-aglit-request-nonce': nonce,
+    'x-aglit-signed-path': TEAM_POOL_DEVICE_ROUTE,
+    'x-aglit-body-sha256': bodySha256,
+    'x-aglit-signature-version': TEAM_POOL_SIGNATURE_VERSION,
+    'x-aglit-signature-algorithm': WORKER_IDENTITY_ALGORITHM,
+    'x-aglit-request-signature': signature,
+    'x-aglit-team-id': team.teamId,
+    'x-aglit-team-device-id': team.deviceId,
+    'x-aglit-model-account-pool-id': team.poolId,
+    'x-aglit-team-daily-token-limit': String(team.dailyTokenLimit),
+  });
+  const dispatchId = crypto.randomUUID();
+  console.log('[ModelsWorker] Dispatching team pool request to pool device', {
+    dispatchId, teamId: team.teamId, teamDeviceId: team.deviceId, poolDeviceId: team.poolDeviceId,
+    requestBodyBytes: requestBody.byteLength,
+  });
+  let upstream: Response;
+  try {
+    upstream = await fetchDeviceRequest(c.env as never, team.poolDeviceId,
+      new Request(`https://pool-device.invalid${TEAM_POOL_DEVICE_ROUTE}`, { method: 'POST', headers, body: requestBody }));
+  } catch {
+    return proxyError(503, 'team_pool_device_unreachable', 'The Aglit Account Pool computer is unreachable.', { fallbackAllowed: false });
+  }
+  const responseHeaders = new Headers();
+  for (const name of ['content-type', 'retry-after', 'cache-control']) {
+    const value = upstream.headers.get(name);
+    if (value) responseHeaders.set(name, value);
+  }
+  responseHeaders.set('x-aglit-dispatch-id', dispatchId);
+  return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: responseHeaders });
 };
 
 /** Team pools serve Responses inference and the model list only: no status, voice or browser relay. */
@@ -499,6 +569,13 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     if (!model || !teamPool.models.includes(model)) {
       return proxyError(403, 'team_pool_model_unavailable', 'This model is not in the team\'s Aglit Account Pool.', { fallbackAllowed: false });
     }
+  }
+  if (teamPool?.poolDeviceId) {
+    if (c.req.method !== 'POST' || new URL(proxyPath, 'https://model-proxy.invalid').pathname !== '/v1/responses') {
+      return c.json({ object: 'list', data: teamPool.models.map(id => ({ id, object: 'model', owned_by: 'aglit' })) },
+        200, { 'Cache-Control': 'no-store' });
+    }
+    return dispatchToPoolDevice(c, teamPool as TeamPoolAccess & { poolDeviceId: string }, requestBody);
   }
   const bodySha256 = await sha256Hex(requestBody ?? '');
   const timestamp = new Date().toISOString();

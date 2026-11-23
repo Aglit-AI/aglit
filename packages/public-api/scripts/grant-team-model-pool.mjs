@@ -3,7 +3,7 @@
 // Writes `model-team:<teamId>` in the Production MODEL_COMPANY_ALLOWLIST KV namespace.
 // The record holds only a pool id, model ids and a daily token limit; never a credential.
 //
-//   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --pool demo \
+//   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --pool-device DEVICE_ID \
 //     --models gpt-6-astra --daily-token-limit 5000000 [--tier demo] [--apply]
 //   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --show
 //   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --disable [--apply]
@@ -54,17 +54,19 @@ if (flag('--disable')) {
   if (!current) throw Error(`${key} does not exist`);
   record = { ...current, enabled: false };
 } else {
-  const poolId = value('--pool')?.trim().toLowerCase();
+  const poolDeviceId = value('--pool-device')?.trim().toLowerCase();
+  const poolId = poolDeviceId ? undefined : value('--pool')?.trim().toLowerCase();
   const models = (value('--models') ?? '').split(',').map(model => model.trim()).filter(Boolean);
   const dailyTokenLimit = Number(value('--daily-token-limit'));
   const tier = value('--tier') ?? 'demo';
-  if (!poolId || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(poolId) || poolId === 'default' || poolId.startsWith('local'))
-    throw Error('--pool must be a named Aglit Account Pool id (not default/local)');
+  if (poolDeviceId ? !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(poolDeviceId)
+      : !poolId || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(poolId) || ['default'].includes(poolId) || /^(local|device)/.test(poolId))
+    throw Error('Pass --pool-device DEVICE_ID (a computer hosting the pool) or --pool POOL_ID (model-proxy-service pool)');
   if (!models.length || models.length > 32 || models.some(model => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model)))
     throw Error('--models must list 1-32 model ids');
   if (!Number.isSafeInteger(dailyTokenLimit) || dailyTokenLimit <= 0) throw Error('--daily-token-limit must be a positive integer');
   if (!['demo', 'business'].includes(tier)) throw Error('--tier must be demo or business');
-  record = { teamId, poolId, tier, enabled: true, models, dailyTokenLimit, updatedAt: new Date().toISOString() };
+  record = { teamId, ...(poolDeviceId ? { poolDeviceId } : { poolId }), tier, enabled: true, models, dailyTokenLimit, updatedAt: new Date().toISOString() };
 }
 
 console.log(JSON.stringify({ key, record, apply: flag('--apply') }, null, 2));

@@ -78,7 +78,7 @@ async function main(){
   vars.MODEL_WORKER_BASE_URL=u.origin;
   if(gateway.teamGrants!==undefined){
    const grants=gateway.teamGrants;
-   if(!Array.isArray(grants)||grants.length>64||grants.some(g=>!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['teamId','poolId','tier','enabled','models','dailyTokenLimit'].includes(k))||typeof g.teamId!=='string'||typeof g.poolId!=='string'))throw Error('invalid_server_config');
+   if(!Array.isArray(grants)||grants.length>64||grants.some(g=>!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['teamId','poolId','poolDeviceId','tier','enabled','models','dailyTokenLimit'].includes(k))||typeof g.teamId!=='string'||(typeof g.poolId==='string')===(typeof g.poolDeviceId==='string')))throw Error('invalid_server_config');
    vars.MODEL_TEAM_POOL_GRANTS=JSON.stringify(grants);
   }
  }
