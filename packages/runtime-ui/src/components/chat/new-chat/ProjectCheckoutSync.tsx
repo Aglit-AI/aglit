@@ -69,7 +69,12 @@ export function ProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStar
     } as Parameters<typeof p1_systemTools.system>[0], reason, {
       employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
     });
-    if (!reply.success) throw Error(reply.error ? String(reply.error).replace(/^.*?Error:\s*/, '').slice(0, 400) : 'The project computer did not answer.');
+    if (!reply.success) {
+      const message = reply.error ? String(reply.error) : '';
+      // Computers on an older build reject the action name in schema validation.
+      if (/Invalid arguments for p1_system action/.test(message)) throw Error('Update Aglit on the project computer to sync and check this checkout from here.');
+      throw Error(message ? message.replace(/^.*?Error:\s*/, '').slice(0, 400) : 'The project computer did not answer.');
+    }
     return reply.data as Record<string, unknown> | undefined;
   };
 

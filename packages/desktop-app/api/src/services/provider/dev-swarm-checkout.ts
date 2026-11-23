@@ -70,8 +70,11 @@ async function devRuntime(projectPath: string) {
   try {
     const status = JSON.parse(await readFile(join(devProfileRoot, 'source-watch-status.json'), 'utf8'));
     if (typeof status?.source !== 'string' || await realpath(status.source) !== await realpath(projectPath)) return undefined;
+    // The watcher restarts itself without rewriting the status file, so the
+    // live owner lock, not status.watcher_pid, says whether one is running.
+    const owner = JSON.parse(await readFile(join(devProfileRoot, 'source-watch.json'), 'utf8').catch(() => 'null'));
     let watching = false;
-    try { process.kill(status.watcher_pid, 0); watching = true; } catch { /* Watcher restarts under its service. */ }
+    try { if (Number.isSafeInteger(owner?.pid) && owner.pid > 1) { process.kill(owner.pid, 0); watching = true; } } catch { /* Watcher restarts under its service. */ }
     return {
       state: ['building', 'serving', 'failed'].includes(status.state) ? status.state : 'unknown',
       serving: status.serving === 'committed' || status.serving === 'working-tree' ? status.serving : undefined,
