@@ -13,6 +13,8 @@ type Namespace = { type: string; name: string; description: string; tools: ToolD
 const PRESENTATION_KEYS = new Set(['x_aglit_ai_action_presentation']);
 const SHARED_PARAMETER_PREFIX = 'x_aglit_ai_';
 const SHARED_PARAMETER_NOTE = 'See the aglit namespace notes.';
+// Codex rejects the whole thread when a dynamic tool namespace description exceeds this.
+const MAX_NAMESPACE_DESCRIPTION = 1024;
 
 const isSchema = (value: unknown): value is Schema =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -62,7 +64,8 @@ function compactNode(value: Json, parentKey?: string): Json {
   return mergeStringBranches(out);
 }
 
-/** Moves identical shared-parameter descriptions into the namespace description. */
+/** Moves identical shared-parameter descriptions into the namespace description, as
+ * far as Codex's namespace description limit allows (largest savings first). */
 export function compactCodexToolCatalogue<T extends Namespace>(namespace: T): T {
   const tools = namespace.tools.map(tool => ({ ...tool, inputSchema: compactNode(tool.inputSchema as Json) }));
   const shared = new Map<string, { description: string; count: number }>();
@@ -77,9 +80,17 @@ export function compactCodexToolCatalogue<T extends Namespace>(namespace: T): T 
       else if (entry.description === property.description) entry.count += 1;
     }
   }
-  const hoisted = [...shared].filter(([, entry]) => entry.count > 1);
-  if (!hoisted.length) return { ...namespace, tools } as T;
-  const hoistedNames = new Map(hoisted.map(([name, entry]) => [name, entry.description]));
+  const candidates = [...shared].filter(([, entry]) => entry.count > 1)
+    .sort(([, a], [, b]) => b.count * b.description.length - a.count * a.description.length);
+  let description = namespace.description;
+  const hoistedNames = new Map<string, string>();
+  for (const [name, entry] of candidates) {
+    const next = `${description}${hoistedNames.size ? '' : '\n\nParameters shared by these tools:'}\n- ${name}: ${entry.description}`;
+    if (next.length > MAX_NAMESPACE_DESCRIPTION) continue;
+    description = next;
+    hoistedNames.set(name, entry.description);
+  }
+  if (!hoistedNames.size) return { ...namespace, tools } as T;
   for (const tool of tools) {
     const properties = isSchema(tool.inputSchema) && isSchema(tool.inputSchema.properties)
       ? tool.inputSchema.properties : undefined;
@@ -89,7 +100,5 @@ export function compactCodexToolCatalogue<T extends Namespace>(namespace: T): T 
         properties[name] = { ...property, description: SHARED_PARAMETER_NOTE };
     }
   }
-  const notes = hoisted.map(([name, entry]) => `- ${name}: ${entry.description}`).join('\n');
-  return { ...namespace, tools,
-    description: `${namespace.description}\n\nParameters shared by these tools:\n${notes}` } as T;
+  return { ...namespace, tools, description } as T;
 }
