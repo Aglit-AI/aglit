@@ -94,7 +94,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     throw new Error('Security codes are required and cannot be disabled');
   if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : key === 'home' ? 4096 : 512) || /[\x00-\x1f\x7f]/.test(value)))
     throw new Error('Invalid model connection control input');
-  if(input.action==='models-setup' && (typeof input.connection_id!=='string'||! /^(?:local|remote):[A-Za-z0-9._:-]{1,180}$/.test(input.connection_id)))throw Error('Choose a model connection');
+  if(input.action==='models-setup' && (typeof input.connection_id!=='string'||! /^(?:(?:local|remote):[A-Za-z0-9._:-]{1,180}|account:[a-f0-9]{64})$/.test(input.connection_id)))throw Error('Choose a model connection');
   if(input.action==='models-import' && (!['codex','grok'].includes(input.provider_id)||typeof input.home!=='string'||!input.home||typeof input.name!=='string'||!input.name.trim()||input.name.length>100))throw Error('Choose a provider home and account name');
   if (input.action === 'models-list' && input.local_only !== undefined && input.local_only !== 'true')
     throw Error('Invalid local model catalog request');
