@@ -212,6 +212,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     if (diagnosticRemaining.current-- > 0) onViewerDiagnostic?.(`chat-document/${stage}`);
   };
   useEffect(() => {
+    markEmployeeOpen('chat-mount');
     diagnostic('mounted');
     return () => diagnostic('unmounted');
   }, []);
@@ -444,6 +445,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       return;
     }
     if (frame.document !== state.document) return;
+    if (['state', 'request', 'openStream', 'setupState'].includes(frame.method)) markEmployeeOpen('chat-first-request');
+    if (frame.method === 'request' && record(frame.payload) && frame.payload.operationId === 'listChats') markEmployeeOpen('chat-list-request');
     // A real runtime request clears a previous screen error.
     if (['state', 'setupState', 'request'].includes(frame.method)) {
       setStartupError(null);
