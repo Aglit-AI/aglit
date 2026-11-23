@@ -12,6 +12,9 @@ const options = {
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'chats-list':['employee','limit','json'],
+  'approvals-list':['chat','json'],
+  'approvals-approve':['chat','choice','reason','json'],
+  'approvals-reject':['chat','reason','json'],
   'chats-get':['employee','last','json'],
   'chats-wait':['employee','timeout','json'],
   'chats-send':['employee','chat','message','file','request-id','model','json'],
@@ -63,6 +66,13 @@ async function readMessage(values, stdinAllowed = false) {
 }
 
 function validate(command, argument, values) {
+  if (command.startsWith('approvals-')) {
+    id(values.chat,'chat');
+    if (command !== 'approvals-list') id(argument,'approval');
+    if (values.choice !== undefined) id(values.choice,'choice');
+    if (values.reason !== undefined && (!values.reason.trim() || values.reason.length > 2000)) throw Error('--reason must contain 1–2000 characters.');
+    if (command === 'approvals-reject' && values.reason === undefined) throw Error('Rejecting needs --reason TEXT; the agent receives it.');
+  }
   if(['pipelines-cancel','pipelines-retry'].includes(command)){
     id(argument,'pipeline');
     if(values.to!==undefined||command==='pipelines-retry')if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
@@ -414,6 +424,16 @@ async function managementCommand(configPath, control, command, argument, values,
       environment:values.to,expected_revision:expectedRevision,request_id:requestId,
       x_aglit_ai_approval_request:'Promote this run to the selected stage?'},85);
     return {request_id:requestId,pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
+  }
+  if (command.startsWith('approvals-')) {
+    // Agents may answer other chats' approvals and questions (Allen, 2026-11-23).
+    // The tool still refuses an agent approving its own chat.
+    if (command === 'approvals-list') return call('p1_approvals',{action:'list',sessionId:values.chat});
+    const action = command.slice('approvals-'.length);
+    process.stderr.write((action === 'approve' ? 'Approve ' : 'Reject ')+argument+' in chat '+values.chat+'\n');
+    return call('p1_approvals',{action,sessionId:values.chat,toolExecutionId:argument,
+      ...(values.reason !== undefined ? {reason:values.reason} : {}),
+      ...(values.choice !== undefined ? {manualActionId:values.choice} : {})},20);
   }
   if (command.startsWith('soul-')) {
     const args = {employee_id:values.employee || employee,section:'prompt'};
