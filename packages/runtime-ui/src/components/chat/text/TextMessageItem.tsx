@@ -316,7 +316,7 @@ const isSameAssistantMessage = (
   return false;
 };
 
-const resolveMessageContentText = (content: unknown, depth = 0): string => {
+export const resolveMessageContentText = (content: unknown, depth = 0): string => {
   if (depth > 4 || content == null) {
     return '';
   }

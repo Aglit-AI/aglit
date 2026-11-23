@@ -1,0 +1,94 @@
+import { useEffect, useRef } from 'react';
+import { Check, ListChecks } from 'lucide-react';
+import type { SessionTodoItem } from '@aglit-ai/types';
+import { useTypedTranslation } from '@/i18n';
+
+/** The chat's to-do checklist button: progress ring, check when done, and a splash when the list completes. */
+export function TodoChecklistButton({ todos, sessionId, dialogOpen, onClick, sizeClass, iconSize }: {
+  todos?: readonly SessionTodoItem[];
+  sessionId: string;
+  /** The splash waits while the checklist dialog is open. */
+  dialogOpen: boolean;
+  onClick: () => void;
+  sizeClass: string;
+  iconSize: number;
+}) {
+  const { t } = useTypedTranslation();
+  const checklistTodos = (todos ?? []).filter(item => !item.type || item.type === 'todo');
+  const resolvedTodos = checklistTodos.filter(
+    item => item.status === 'completed' || item.status === 'cancelled',
+  ).length;
+  const todoProgress = checklistTodos.length ? resolvedTodos / checklistTodos.length : 0;
+  const checklistComplete = todoProgress === 1;
+  const completionSplashRef = useRef<SVGSVGElement>(null);
+  const previousChecklistRef = useRef<{ sessionId: string; incomplete: boolean } | null>(null);
+  const completionSplashPendingRef = useRef(false);
+  const checklistIncomplete = checklistTodos.length > 0 && !checklistComplete;
+  useEffect(() => {
+    const previous = previousChecklistRef.current;
+    previousChecklistRef.current = { sessionId, incomplete: checklistIncomplete };
+    if (previous?.sessionId !== sessionId || !checklistComplete) {
+      completionSplashPendingRef.current = false;
+      return;
+    }
+    if (previous.incomplete) completionSplashPendingRef.current = true;
+    if (dialogOpen || !completionSplashPendingRef.current) return;
+    completionSplashPendingRef.current = false;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const splash = completionSplashRef.current?.animate(
+      [
+        { opacity: 0, transform: 'scale(0.64)' },
+        { opacity: 1, transform: 'scale(0.95)', offset: 0.32 },
+        { opacity: 0, transform: 'scale(1.18)' },
+      ],
+      { duration: 480, easing: 'ease-out' },
+    );
+    return () => splash?.cancel();
+  }, [checklistComplete, checklistIncomplete, dialogOpen, sessionId]);
+
+  return (
+    <button
+      type="button"
+      aria-label={t('chat.viewChecklist')}
+      aria-haspopup="dialog"
+      title={t('chat.viewChecklist')}
+      onClick={onClick}
+      className={`relative inline-flex ${sizeClass} items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
+        checklistComplete
+          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+          : 'bg-white text-slate-900 hover:bg-emerald-50'
+      }`}
+    >
+      {!checklistComplete && (
+        <svg viewBox="0 0 32 32" className="pointer-events-none absolute inset-0 h-full w-full -rotate-90" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="14.5" stroke="currentColor" strokeWidth="2.5" className="text-emerald-100" />
+          {todoProgress > 0 && (
+            <circle
+              cx="16" cy="16" r="14.5" pathLength="1"
+              stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
+              strokeDasharray={`${todoProgress} 1`}
+              className="text-emerald-500 transition-[stroke-dasharray] duration-300 motion-reduce:transition-none"
+            />
+          )}
+        </svg>
+      )}
+      {checklistComplete ? <Check size={iconSize} aria-hidden="true" /> : <ListChecks size={iconSize} aria-hidden="true" />}
+      {checklistComplete && (
+        <svg
+          ref={completionSplashRef}
+          viewBox="0 0 32 32"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible text-emerald-500 opacity-0"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <path d="M16 -2v-4m0 40v4M-2 16h-4m40 0h4M3 3 0 0m29 3 3-3M3 29l-3 3m29-3 3 3" />
+          <path d="M9 -1h.01M33 9h.01M23 33h.01M-1 23h.01" strokeWidth="2.5" />
+        </svg>
+      )}
+    </button>
+  );
+}

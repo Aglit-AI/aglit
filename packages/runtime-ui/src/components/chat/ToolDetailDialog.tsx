@@ -599,7 +599,16 @@ function ToolDetailDialogComponent({
     })?.streamId ?? streamPreview?.streamId;
   }, [afterFrame?.path, beforeFrame?.path, detailExecution, detailSessionStreams, derivedSessionId, effectiveResolveStreamById, rawToolName, streamPreview?.streamId]);
 
-  const auditEvidence = activeTab === 'request' ? beforeFrame : afterFrame;
+  const rawApprovalImage =
+    (typeof pendingApproval?.approvalImage === 'string' && pendingApproval.approvalImage.trim()) ||
+    (typeof pendingApproval?.tool?.arguments?.x_aglit_ai_tool_approval_image === 'string'
+      ? pendingApproval.tool.arguments.x_aglit_ai_tool_approval_image.trim()
+      : '');
+  const approvalFrame = useMemo(() => isApprovalMode && rawApprovalImage && employeeId && derivedSessionId &&
+    isApprovalAssetInScope(rawApprovalImage, employeeId, derivedSessionId)
+    ? { path: rawApprovalImage, timestamp: detailExecution?.timestamp } : null,
+  [isApprovalMode, rawApprovalImage, employeeId, derivedSessionId, detailExecution?.timestamp]);
+  const auditEvidence = activeTab === 'request' ? beforeFrame ?? approvalFrame : afterFrame;
   const auditStream = useMemo<LiveStream | null>(() => {
     if (!allowStreamPreview) return null;
     const existing = detailPreviewStreamId ? detailSessionStreams?.[detailPreviewStreamId] : null;
@@ -738,14 +747,15 @@ function ToolDetailDialogComponent({
       scope={{ employeeId, sessionId: derivedSessionId, deviceId: deviceId ?? undefined }}
     />
   ) : null;
-  const headerActions = resourceAction || auditStream ? (
+  const canInspectAudit = Boolean(auditStream || (isApprovalMode && detailExecution));
+  const headerActions = resourceAction || canInspectAudit ? (
     <span className="ml-auto inline-flex min-w-0 max-w-[60%] shrink-0 items-center justify-end gap-x-1 whitespace-normal">
       {resourceAction}
-      {auditStream ? (
+      {canInspectAudit ? (
         <button
           type="button"
           onClick={() => setAuditOpen(true)}
-          title="View saved evidence for this tool"
+          title="View audit details for this tool"
           aria-label="View audit evidence"
           className={isApprovalMode ? "inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-neutral-200 bg-white px-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500" : approvalContextActionClass}
         >
@@ -819,11 +829,6 @@ function ToolDetailDialogComponent({
       </div>
     </div>
   ) : null;
-  const rawApprovalImage =
-    (typeof pendingApproval?.approvalImage === 'string' && pendingApproval.approvalImage.trim()) ||
-    (typeof pendingApproval?.tool?.arguments?.x_aglit_ai_tool_approval_image === 'string'
-      ? pendingApproval.tool.arguments.x_aglit_ai_tool_approval_image.trim()
-      : '');
   const approvalImageSrc = rawApprovalImage
     ? resolveAssetUrl
       ? resolveAssetUrl(rawApprovalImage)
@@ -911,6 +916,16 @@ function ToolDetailDialogComponent({
             onClose={() => setAuditOpen(false)}
           />
         </OverlayLayerContext.Provider>
+      ) : null}
+      {auditOpen && !auditStream && detailExecution ? (
+        <Dialog isOpen onClose={() => setAuditOpen(false)} title="Tool audit" maxWidth="md" zIndex={overlayZIndex + 1}>
+          <dl className="grid gap-2 text-sm">
+            <div><dt className="font-medium">Tool</dt><dd>{detailExecution.toolName}</dd></div>
+            <div><dt className="font-medium">Execution ID</dt><dd className="break-all">{detailExecution.id}</dd></div>
+            {auditTimestamp !== undefined && <div><dt className="font-medium">Requested</dt><dd>{new Date(auditTimestamp).toLocaleString()}</dd></div>}
+          </dl>
+          <p className="mt-3 text-sm text-neutral-600">No saved visual evidence is available for this request.</p>
+        </Dialog>
       ) : null}
       {hasDetailsPanel && (
         <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-transparent text-foreground">

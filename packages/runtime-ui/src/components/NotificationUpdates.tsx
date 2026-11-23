@@ -47,7 +47,7 @@ async function loadPresentation(row: PushNotificationAuditRecord, signal: AbortS
 }
 
 /** Reads the authenticated user's durable history and resolves private text on its owning device. */
-export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void }) {
+export function NotificationUpdates() {
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [filter, setFilter] = useState<'participants' | 'all'>('all');
   const identity = useTaskQueryIdentity();
@@ -104,7 +104,7 @@ export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void })
       {loading && visible.length === 0 && <p role="status" className="text-sm text-neutral-500">Loading updates…</p>}
       {!loading && !isError && !hasNextPage && visible.length === 0 && <p className="py-8 text-center text-sm text-neutral-500">No updates yet.</p>}
       <VirtualList items={visible} itemKey={row => row.id} estimatedHeight={130}>
-        {row => <NotificationRow row={row} identityKey={identity.key} account={account} onOpenChat={onOpenChat} />}
+        {row => <NotificationRow row={row} identityKey={identity.key} account={account} />}
       </VirtualList>
       {hasNextPage && <div ref={sentinel} className="h-px" aria-hidden="true" />}
       {history.isFetchingNextPage && visible.length > 0 && <p role="status" className="text-sm text-neutral-500">Loading older updates…</p>}
@@ -113,7 +113,7 @@ export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void })
   );
 }
 
-const NotificationRow = memo(function NotificationRow({ row, identityKey, account, onOpenChat }: { row: PushNotificationAuditRecord; identityKey: string; account: string | null; onOpenChat?: () => void }) {
+const NotificationRow = memo(function NotificationRow({ row, identityKey, account }: { row: PushNotificationAuditRecord; identityKey: string; account: string | null }) {
   const presentation = useQuery({
     queryKey: ['notification-presentation', identityKey, account, row.id, row.attention],
     enabled: Boolean(row.attention?.eventId),
@@ -152,7 +152,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
             {href ? (
               <div className="py-3">
                 <div className="mb-1"><NotificationChatLink deviceId={target!.deviceId} employeeId={target!.employeeId}
-                  sessionId={target!.sessionId} taskId={target!.taskId} taskName={target!.taskName} ticketId={target!.ticketId} href={href} onOpen={onOpenChat} /></div>
+                  sessionId={target!.sessionId} taskId={target!.taskId} taskName={target!.taskName} ticketId={target!.ticketId} href={href} /></div>
                 {content}
 
               </div>

@@ -15,7 +15,6 @@ import {
   Suspense,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Check, ListChecks } from 'lucide-react';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
 import { ChatComposerSendIcon } from './ChatComposerSendIcon';
@@ -33,6 +32,7 @@ import { AttachmentPill } from './AttachmentPill';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
 import { ProviderSelectorChips, type ProviderSelectorOption } from './ProviderSelectorChips';
 import type { TodoListDialogProps } from './TodoListDialog';
+import { TodoChecklistButton } from './TodoChecklistButton';
 const TodoListDialog = lazy(() => import('./TodoListDialog').then(module => ({ default: module.TodoListDialog })));
 import {
   buildAttachmentFromFile,
@@ -416,38 +416,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
-  const checklistTodos = (todo?.queuedMessages ?? []).filter(item => !item.type || item.type === 'todo');
-  const resolvedTodos = checklistTodos.filter(
-    item => item.status === 'completed' || item.status === 'cancelled',
-  ).length;
-  const todoProgress = checklistTodos.length ? resolvedTodos / checklistTodos.length : 0;
-  const checklistComplete = todoProgress === 1;
-  const completionSplashRef = useRef<SVGSVGElement>(null);
-  const previousChecklistRef = useRef<{ sessionId: string; incomplete: boolean } | null>(null);
-  const completionSplashPendingRef = useRef(false);
-  const checklistIncomplete = checklistTodos.length > 0 && !checklistComplete;
-  useEffect(() => {
-    const previous = previousChecklistRef.current;
-    previousChecklistRef.current = { sessionId, incomplete: checklistIncomplete };
-    if (previous?.sessionId !== sessionId || !checklistComplete) {
-      completionSplashPendingRef.current = false;
-      return;
-    }
-    if (previous.incomplete) completionSplashPendingRef.current = true;
-    if (queueDialogOpen || !completionSplashPendingRef.current) return;
-    completionSplashPendingRef.current = false;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-
-    const splash = completionSplashRef.current?.animate(
-      [
-        { opacity: 0, transform: 'scale(0.64)' },
-        { opacity: 1, transform: 'scale(0.95)', offset: 0.32 },
-        { opacity: 0, transform: 'scale(1.18)' },
-      ],
-      { duration: 480, easing: 'ease-out' },
-    );
-    return () => splash?.cancel();
-  }, [checklistComplete, checklistIncomplete, queueDialogOpen, sessionId]);
   const actionButtonSizeClass = isInlineLayout
     ? 'h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 overflow-visible'
     : 'h-8 w-8 min-h-8 min-w-8 shrink-0 overflow-visible';
@@ -757,51 +725,17 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           <div className="chat-input-mobile-actions flex items-center gap-1">
             {modelPicker}
             {todo?.dialogProps && (
-              <button
-                type="button"
-                aria-label={t('chat.viewChecklist')}
-                aria-haspopup="dialog"
-                title={t('chat.viewChecklist')}
+              <TodoChecklistButton
+                todos={todo.queuedMessages}
+                sessionId={sessionId}
+                dialogOpen={queueDialogOpen}
+                sizeClass={actionButtonSizeClass}
+                iconSize={actionIconSize + 2}
                 onClick={() => {
                   setQueueDialogOpen(true);
                   void todo.onOpenDialogRequest?.();
                 }}
-                className={`relative inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
-                  checklistComplete
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                    : 'bg-white text-slate-900 hover:bg-emerald-50'
-                }`}
-              >
-                {!checklistComplete && (
-                  <svg viewBox="0 0 32 32" className="pointer-events-none absolute inset-0 h-full w-full -rotate-90" fill="none" aria-hidden="true">
-                    <circle cx="16" cy="16" r="14.5" stroke="currentColor" strokeWidth="2.5" className="text-emerald-100" />
-                    {todoProgress > 0 && (
-                      <circle
-                        cx="16" cy="16" r="14.5" pathLength="1"
-                        stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
-                        strokeDasharray={`${todoProgress} 1`}
-                        className="text-emerald-500 transition-[stroke-dasharray] duration-300 motion-reduce:transition-none"
-                      />
-                    )}
-                  </svg>
-                )}
-                {checklistComplete ? <Check size={actionIconSize + 2} aria-hidden="true" /> : <ListChecks size={actionIconSize + 2} aria-hidden="true" />}
-                {checklistComplete && (
-                  <svg
-                    ref={completionSplashRef}
-                    viewBox="0 0 32 32"
-                    className="pointer-events-none absolute inset-0 h-full w-full overflow-visible text-emerald-500 opacity-0"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M16 -2v-4m0 40v4M-2 16h-4m40 0h4M3 3 0 0m29 3 3-3M3 29l-3 3m29-3 3 3" />
-                    <path d="M9 -1h.01M33 9h.01M23 33h.01M-1 23h.01" strokeWidth="2.5" />
-                  </svg>
-                )}
-              </button>
+              />
             )}
             {(isVoiceActive || shouldShowSpeakAction) && voiceModeButton}
 
