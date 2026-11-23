@@ -9,7 +9,7 @@ import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
-import { codexCompactionResponse, codexCompactionSummaryRequest, isCodexRemoteCompaction, restoreCodexCompactionInput } from './codex-compaction-compat';
+import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRequest, isCodexRemoteCompaction, readCodexCompactionSummary, restoreCodexCompactionInput } from './codex-compaction-compat';
 
 const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
@@ -122,10 +122,32 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       }
       const compact = isCodexRemoteCompaction(req.headers['x-codex-turn-metadata']);
       const input = restoreCodexCompactionInput(body.input);
-      const request = compact ? codexCompactionSummaryRequest(body.model, input, connectionId ?? body.connection_id)
-        : {...body,input,...(connectionId ? {connection_id:connectionId} : {})};
-      result=await service.dispatch(request,caller.signal);
-      const response = compact ? await codexCompactionResponse(result.response) : result.response;
+      let response: Response;
+      if (compact) {
+        // Retry once with a short transcript; if the model still returns no summary,
+        // hand Codex a handoff built from the transcript so the task continues in a
+        // fresh context instead of failing every turn on the same history.
+        const summarize = async (trimmed: boolean) => {
+          await result?.response.body?.cancel().catch(() => undefined);
+          await result?.release(); result = undefined;
+          result = await service.dispatch(codexCompactionSummaryRequest(body.model, input, connectionId ?? body.connection_id, trimmed) as Parameters<typeof service.dispatch>[0], caller.signal);
+          return readCodexCompactionSummary(result.response);
+        };
+        const transient = (status?: number) => status === 408 || status === 409 || status === 429 || (status ?? 0) >= 500;
+        let summary = await summarize(false);
+        if ('reason' in summary && !transient(summary.upstream?.status)) {
+          console.warn(`[ModelConnectionBroker] Context summary failed (${summary.reason}); retrying with a shorter transcript`);
+          summary = await summarize(true);
+          if ('reason' in summary && !transient(summary.upstream?.status)) {
+            console.warn(`[ModelConnectionBroker] Context summary failed again (${summary.reason}); starting a fresh context from a handoff`);
+            summary = { id: 'resp_aglit_' + randomBytes(12).toString('hex'), summary: codexCompactionHandoff(input) };
+          }
+        }
+        response = 'reason' in summary ? summary.upstream! : codexCompactionEvents(summary);
+      } else {
+        result=await service.dispatch({...body,input,...(connectionId ? {connection_id:connectionId} : {})},caller.signal);
+        response = result.response;
+      }
       res.writeHead(response.status,{'content-type':response.headers.get('content-type')??'application/json'});
       if(!response.body)throw Error('Model response missing');
       for await(const bytes of response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{

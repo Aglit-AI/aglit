@@ -46,7 +46,8 @@ Verify identity and original host before acting — see
 
 | Device | Role | Address / account |
 | --- | --- | --- |
-| Agle | Allen's interactive Mac: coordination, canonical source (`/Users/allen/Projects/monorepo`), shared QA iPhone | local; guest VM user `admin` |
+| Agle | Allen's interactive Mac (`Agle-2.local`): coordination, canonical source (`/Users/allen/Projects/monorepo`), shared QA iPhone | `allen@TAILNET_IP` (`agle.tailnet.ts.net`; host key changed 2026-11-18 — verify before re-trusting); guest VM user `admin` |
+| Allen's MacBook Air | Allen's laptop (`Allens-Air`); has its own checkout that merges from Agle. **Not Agle.** | local |
 | Brian | iOS/TestFlight builds & signing; Android emulator QA on request | — |
 | Mike | Mac + Android/Google Play builds, Mac Store, model proxy | `allen@aglit.ai` |
 | Miki | Mac installer canary (device `9ebc83c5d85d7b0e`) | `miki.tailnet.ts.net` |
@@ -70,7 +71,7 @@ State per app profile: **Staging** `<userData>/pipelines` (Mac
 `~/Library/Application Support/Aglit AI (Staging)/pipelines`, Windows
 `%APPDATA%\Aglit AI (Staging)\pipelines`); production Computer Use
 `~/.aglit-ai/pipelines/device` (empty is normal there). Work dirs: `~/.aglit-ai/pipelines/<package>`.
-Fleet snapshot (read-only, run on Agle): `bash scripts/pipelines/collect-fleet-pipeline-state.sh`. Start with
+Fleet snapshot (read-only, run on any Mac of Allen's with tailnet SSH): `bash scripts/pipelines/collect-fleet-pipeline-state.sh`. Start with
 [repository polling](docs/agent-guidance/repository-pipeline-polling.md),
 [package Pipelines](docs/agent-guidance/package-pipelines.md) and
 [pipeline-app README](packages/pipeline-app/README.md).

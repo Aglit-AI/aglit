@@ -45,6 +45,31 @@ type LoadRecentConversationsResult = {
 const recentDeviceRequests = new RemoteRequestGate();
 
 type RecentChatTarget = { deviceId: string };
+
+// One unreachable computer must not hold the whole Recent Chats list. Once any
+// computer answers, slower ones get a short grace period and are then shown as
+// unavailable. A computer that just failed is retried with a short timeout for
+// a minute instead of the full native-history bound.
+const RECENT_TARGET_TIMEOUT_MS = 45_000;
+const RECENT_TARGET_UNREACHABLE_TIMEOUT_MS = 3_000;
+const RECENT_TARGET_STRAGGLER_GRACE_MS = 15_000;
+const RECENT_TARGET_UNREACHABLE_MS = 60_000;
+const recentTargetUnreachableUntil = new Map<string, number>();
+function anyAbortSignal(signals: AbortSignal[]): AbortSignal {
+  const any = (AbortSignal as typeof AbortSignal & { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof any === 'function') return any.call(AbortSignal, signals);
+  const controller = new AbortController();
+  for (const signal of signals) {
+    if (signal.aborted) { controller.abort(signal.reason); break; }
+    signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+  }
+  return controller.signal;
+}
+function recentTargetTimeoutError(): Error {
+  const error = new Error('Computer did not answer in time');
+  error.name = 'TimeoutError';
+  return error;
+}
 type RecentHistoryBoundary = { activity: string; id: string };
 function isBeforeRecentBoundary(row: RemoteSummaryLike, boundary: RecentHistoryBoundary): boolean {
   const activity = row.lastActivity === undefined ? NaN : new Date(row.lastActivity).getTime();
@@ -465,6 +490,8 @@ const loadRecentConversationSummaries = async (
         nextOffset: 0,
         lastScanTime: new Date(),
       };
+    const stragglers = new AbortController();
+    let stragglerTimer: ReturnType<typeof setTimeout> | undefined;
     const readTarget = async (target: RecentChatTarget) => {
       const request = {
         deviceId: target.deviceId,
@@ -475,7 +502,11 @@ const loadRecentConversationSummaries = async (
         ...(showHiddenChats ? { includeHidden: true } : {}),
       };
       // Native history may open several original homes; bound the whole employee read.
-      const signal = AbortSignal.timeout(45000);
+      const knownUnreachable = (recentTargetUnreachableUntil.get(target.deviceId) ?? 0) > Date.now();
+      const signal = anyAbortSignal([
+        AbortSignal.timeout(knownUnreachable ? RECENT_TARGET_UNREACHABLE_TIMEOUT_MS : RECENT_TARGET_TIMEOUT_MS),
+        stragglers.signal,
+      ]);
       // The inventory only selects a target. Each read still proves possession of
       // that device's verified channel and decodes its authenticated response.
       const path = new URL(
@@ -593,12 +624,30 @@ const loadRecentConversationSummaries = async (
           const index = nextTarget++;
           try {
             results[index] = { status: 'fulfilled', value: await readTarget(targets[index]) };
+            recentTargetUnreachableUntil.delete(targets[index].deviceId);
+            stragglerTimer ??= setTimeout(
+              () => stragglers.abort(recentTargetTimeoutError()), RECENT_TARGET_STRAGGLER_GRACE_MS
+            );
           } catch (reason) {
-            results[index] = { status: 'rejected', reason };
+            const timedOut = stragglers.signal.aborted ||
+              (reason as { name?: string } | undefined)?.name === 'TimeoutError' ||
+              (reason as { name?: string } | undefined)?.name === 'AbortError';
+            results[index] = {
+              status: 'rejected',
+              reason: timedOut && (reason as { name?: string } | undefined)?.name !== 'TimeoutError'
+                ? recentTargetTimeoutError() : reason,
+            };
+            // A computer cut off only by the grace period may just be slow; do not
+            // shorten its next read.
+            const status = (reason as { status?: number } | undefined)?.status;
+            if (!stragglers.signal.aborted &&
+                (timedOut || (Number.isInteger(status) && (status! >= 500 || status === 408)))) {
+              recentTargetUnreachableUntil.set(targets[index].deviceId, Date.now() + RECENT_TARGET_UNREACHABLE_MS);
+            }
           }
         }
       })
-    );
+    ).finally(() => clearTimeout(stragglerTimer));
     const pages = results.flatMap(result => (result.status === 'fulfilled' ? [result.value] : []));
     // Only retain display rows for transient failures from targets still in the
     // authorized inventory. A denied/removed target must disappear immediately.

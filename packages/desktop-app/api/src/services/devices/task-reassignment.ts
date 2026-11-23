@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { container } from 'tsyringe';
-import { exportCodexHistory } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
+import { checkCodexHistoryTransfer, exportCodexHistory } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
@@ -138,7 +138,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
         candidate.chatSessionId === sourceSessionId))
       throw Error('Another unfinished task shares this chat; preserve its owner before reassigning');
     await assertNoPendingApprovals(sourceSessionId, context.employeeId);
-    if (!(await prepareNativeSessionHistory(storage, context.employeeId, sourceSessionId)).binding)
+    const native = await prepareNativeSessionHistory(storage, context.employeeId, sourceSessionId);
+    if (!native.binding)
       throw Error('This task needs persisted Codex history before it can be reassigned without losing its conversation.');
     const sourcePath = resolveSessionPath(storage, { employeeId: context.employeeId, sessionId: sourceSessionId });
     const project = await readReassignmentProject(storage, context.employeeId, sourcePath);
@@ -158,6 +159,7 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     if (modelSettings && ready.model_settings_supported !== true)
       throw Error('The destination does not support reassignment with model and effort overrides.');
     await assertSource(storage, value);
+    await checkCodexHistoryTransfer(native.scope, native.binding);
     // Persist the fence before pausing, so another direct chat or scheduler launch
     // cannot race the transfer. A restart recovers this same durable intent.
     await saveState(storage, value);

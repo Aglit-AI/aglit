@@ -10,6 +10,7 @@ import {
   AppWindow,
   Camera,
   ArrowLeft,
+  ChevronLeft,
   Clipboard,
   ClipboardPaste,
   Copy,
@@ -154,6 +155,10 @@ export function WebRtcLiveStreamHeaderControls({
   const { t } = useTypedTranslation();
   const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
   const [showPasswordPanel, setShowPasswordPanel] = useState(false);
+  const [modeToast, setModeToast] = useState<string | null>(null);
+  const [controlListFade, setControlListFade] = useState({ start: false, end: false });
+  const controlListRef = useRef<HTMLDivElement | null>(null);
+  const previousPointerModeRef = useRef(pointerMode);
   const [passwordStatus, setPasswordStatus] = useState('');
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputId = useId();
@@ -370,6 +375,39 @@ export function WebRtcLiveStreamHeaderControls({
     }
   }, [isTouchLayout, pointerMode, setPointerMode]);
 
+  // Confirm left/right click switches with a short toast on touch layouts,
+  // where the only other feedback is the button's pressed tint.
+  useEffect(() => {
+    if (previousPointerModeRef.current === pointerMode) return;
+    previousPointerModeRef.current = pointerMode;
+    if (!isTouchLayout) return;
+    setModeToast(pointerMode === 'touch' ? 'Left click' : 'Right click');
+    const timer = window.setTimeout(() => setModeToast(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [isTouchLayout, pointerMode]);
+
+  // Fade the dock's scrolling edge so overflowing actions read as scrollable.
+  useEffect(() => {
+    const list = controlListRef.current;
+    if (!list || !isTouchLayout) return;
+    const sync = () => {
+      const horizontal = list.scrollWidth - list.clientWidth > 1;
+      const offset = horizontal ? list.scrollLeft : list.scrollTop;
+      const max = horizontal ? list.scrollWidth - list.clientWidth : list.scrollHeight - list.clientHeight;
+      const next = { start: max > 1 && offset > 1, end: max > 1 && offset < max - 1 };
+      setControlListFade(current => current.start === next.start && current.end === next.end ? current : next);
+    };
+    sync();
+    list.addEventListener('scroll', sync, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+    observer?.observe(list);
+    if (list.firstElementChild) observer?.observe(list.firstElementChild);
+    return () => {
+      list.removeEventListener('scroll', sync);
+      observer?.disconnect();
+    };
+  }, [isTouchLayout, useHorizontalDockLayout]);
+
   if (!showDesktopActionControls && !onToggleFullscreen) {
     return undefined;
   }
@@ -407,8 +445,13 @@ export function WebRtcLiveStreamHeaderControls({
     }
   };
 
-  const actionButtonClass = (isActive = false) =>
-    [
+  const actionButtonClass = (isActive = false) => isTouchLayout
+    ? [
+      'group flex h-11 w-11 [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-xl text-white transition-colors duration-100',
+      'focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80',
+      isActive ? 'bg-white/25' : 'bg-transparent active:bg-white/15',
+    ].join(' ')
+    : [
       `group flex h-11 w-11 [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-full border transition`,
       'focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-black',
       isActive
@@ -416,7 +459,7 @@ export function WebRtcLiveStreamHeaderControls({
         : 'border-white/45 bg-black text-white hover:border-white hover:bg-white hover:text-black',
     ].join(' ');
   const interactiveActionButtonClass = (isActive = false) =>
-    `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:border-white/20 disabled:bg-black disabled:text-white disabled:opacity-45`;
+    `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 ${isTouchLayout ? '' : 'disabled:border-white/20 disabled:bg-black disabled:text-white'}`;
   const lastPointerActivationRef = useRef(0);
   const rootDockClass =
     panelPlacement === 'dock-left'
@@ -470,7 +513,14 @@ export function WebRtcLiveStreamHeaderControls({
   );
 
   const actionItems: React.ReactNode[] = [];
+  const touchGroupStarts = new Set(['passwords', 'terminal']);
   const pushAction = (key: string, node: React.ReactNode) => {
+    if (isTouchLayout && actionItems.length > 0 && touchGroupStarts.has(key)) {
+      actionItems.push(
+        <div key={`${key}-group`} aria-hidden="true"
+          className={useHorizontalDockLayout ? 'mx-0.5 h-6 w-px shrink-0 bg-white/25' : 'my-0.5 h-px w-6 shrink-0 bg-white/25'} />
+      );
+    }
     actionItems.push(
       <div
         key={key}
@@ -484,7 +534,8 @@ export function WebRtcLiveStreamHeaderControls({
   };
 
   const showNativeBack = isFullscreenLike && isMobileNativeRuntimeView();
-  if (onToggleFullscreen) {
+  const floatNativeBack = showNativeBack && isTouchLayout && !isPhysicalLandscapeViewport;
+  if (onToggleFullscreen && !floatNativeBack) {
     pushAction(
       'fullscreen',
       <button
@@ -833,7 +884,13 @@ export function WebRtcLiveStreamHeaderControls({
       onWheelCapture={stopControlEvent}
     >
       <div
+        ref={controlListRef}
         data-testid="webrtc-live-stream-header-control-list"
+        style={isTouchLayout && (controlListFade.start || controlListFade.end) ? (() => {
+          const direction = useHorizontalDockLayout ? '90deg' : '180deg';
+          const mask = `linear-gradient(${direction}, ${controlListFade.start ? 'transparent 0, #000 28px' : '#000 0'}, ${controlListFade.end ? '#000 calc(100% - 28px), transparent 100%' : '#000 100%'})`;
+          return { WebkitMaskImage: mask, maskImage: mask };
+        })() : undefined}
         className={`flex min-w-0 items-center py-0.5 scrollbar-none ${
           useHorizontalDockLayout
             ? 'h-full w-full max-w-[calc(100vw-1rem)] flex-row overflow-x-auto px-1'
@@ -844,6 +901,36 @@ export function WebRtcLiveStreamHeaderControls({
           {actionItems}
         </div>
       </div>
+      {floatNativeBack && onToggleFullscreen && createPortal(
+        <button
+          type="button"
+          data-dock-action="true"
+          {...buildActionButtonHandlers(onToggleFullscreen)}
+          className="aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1 rounded-full pl-2 pr-3.5 text-[13px] font-semibold text-white"
+          style={{
+            top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)',
+            left: 'max(0.75rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))',
+          }}
+          title="Back"
+          aria-label="Back"
+        >
+          <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+          Back
+        </button>,
+        document.body
+      )}
+      {modeToast && createPortal(
+        <div role="status" aria-live="polite"
+          className="aglit-material-pill pointer-events-none fixed z-[82] inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-white"
+          style={{
+            top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)',
+            right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))',
+          }}>
+          <Mouse className="h-4 w-4" aria-hidden="true" />
+          {modeToast}
+        </div>,
+        document.body
+      )}
       {showPasswordPanel && onFillPassword && isInteractive && createPortal(
         <form role="dialog" aria-label="Passwords" style={{ bottom: 'calc(1rem + var(--aglit-mobile-keyboard-inset, 0px))' }} className="fixed left-4 right-4 z-[100] mx-auto max-w-md rounded-xl border border-white/30 bg-zinc-950 p-4 text-white shadow-xl"
           onPointerDown={event => event.stopPropagation()}

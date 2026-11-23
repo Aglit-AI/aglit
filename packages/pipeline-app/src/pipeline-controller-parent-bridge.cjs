@@ -3,6 +3,21 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const {isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
+// Windows rename over an open file fails transiently (EPERM/EACCES/EBUSY) while
+// antivirus, indexers or our own readers hold a handle. Retry briefly, then remove
+// the temporary file so failed writes do not accumulate.
+function replaceFileSync(temporary,file){
+ for(let attempt=0;;attempt++){
+  try{fs.renameSync(temporary,file);return;}
+  catch(error){
+   if(process.platform==='win32'&&['EPERM','EACCES','EBUSY'].includes(error.code)&&attempt<20){
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25*(attempt+1));continue;
+   }
+   try{fs.unlinkSync(temporary);}catch{}
+   throw error;
+  }
+ }
+}
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function clone(value){return JSON.parse(JSON.stringify(value));}
@@ -25,7 +40,7 @@ function createControllerParentBridge(options){
   const bytes=Buffer.from(JSON.stringify(proof));
   if(process.platform==='win32')windows.writePrivateBytes(temporary,bytes);
   else fs.writeFileSync(temporary,bytes,{flag:'wx',mode:0o600});
-  fs.renameSync(temporary,file);
+  replaceFileSync(temporary,file);
   const records=fs.readdirSync(proofRoot).filter(name=>/^[a-f0-9]{64}\.json$/.test(name));
   for(const name of records.slice(0,Math.max(0,records.length-32)))if(name!==path.basename(file))fs.unlinkSync(path.join(proofRoot,name));
  }

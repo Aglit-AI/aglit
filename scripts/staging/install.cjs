@@ -9,6 +9,10 @@ const {readSharedEngine}=require('./open-orange.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
 const ingressDrainFile=path.join(state,'ingress-maintenance');
+// The ingress runs from a content-addressed copy of the self-contained server
+// CLI, not from a release slot, so a release that does not change it leaves
+// the TLS listener and every open device and browser connection in place.
+const ingressRuntime=path.join(state,'ingress');
 const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function run(args){return execFileSync('/bin/launchctl',args,{stdio:'pipe',timeout:15000});}
 
@@ -67,7 +71,18 @@ function ingressRelease({domain, cli, configFile, lock, install, environment}) {
  }
  const wasLoaded=agentIsLoaded(domain, ingressLabel);
  if (wasLoaded && !previous) throw Error('Loaded Staging ingress service has no original configuration');
- const ingressArgs=[cli,'ingress','--config',configFile,'--drain-file',ingressDrainFile];
+ fs.mkdirSync(ingressRuntime,{recursive:true,mode:0o700});
+ if(fs.realpathSync(ingressRuntime)!==ingressRuntime||(fs.statSync(ingressRuntime).mode&0o077))
+  throw Error('Original owner-only Staging ingress runtime directory required');
+ const stableCli=path.join(ingressRuntime,'cli-'+digest(cli)+'.cjs');
+ if(!fs.existsSync(stableCli)){
+  const temporary=stableCli+'.'+process.pid+'.next';
+  fs.copyFileSync(cli,temporary,fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(temporary,0o500);
+  fs.renameSync(temporary,stableCli);
+ }
+ if(digest(stableCli)!==digest(cli))throw Error('Staging ingress runtime copy differs from the candidate');
+ const ingressArgs=[stableCli,'ingress','--config',configFile,'--drain-file',ingressDrainFile];
  execFileSync(process.execPath, [...ingressArgs,'--check'],
   {cwd:install, env:environment, stdio:'inherit', timeout:15000});
 
@@ -85,12 +100,23 @@ function ingressRelease({domain, cli, configFile, lock, install, environment}) {
 <key>StandardErrorPath</key><string>${xml(path.join(state,'ingress-error.log'))}</string>
 </dict></plist>`;
  let changed=false;
+ // Same program, arguments and configuration: keep the running listener.
+ const unchanged=wasLoaded&&previous!==null&&previous.toString('utf8')===contents;
  return {
   async activate() {
+   if (unchanged) return;
    changed=true;
    if (wasLoaded) await unloadAgent(domain,ingressLabel);
    atomicAgentPlist(plist,contents);
    run(['bootstrap',domain,plist]);
+   // Keep the new copy and the one the previous configuration names for rollback.
+   const keep=new Set([path.basename(stableCli)]);
+   for (const match of (previous?.toString('utf8')??'').matchAll(/cli-[0-9a-f]{64}\.cjs/g)) keep.add(match[0]);
+   for (const name of fs.readdirSync(ingressRuntime)) {
+    if (/^cli-[0-9a-f]{64}\.cjs$/.test(name) && !keep.has(name)) {
+     try {fs.unlinkSync(path.join(ingressRuntime,name));} catch {/* An unused copy is harmless. */}
+    }
+   }
   },
   async rollback() {
    if (!changed) return;

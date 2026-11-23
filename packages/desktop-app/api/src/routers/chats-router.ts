@@ -89,6 +89,33 @@ import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-respon
 import { projectCompactChatHistory } from '../services/chat/compact-chat-history';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
+
+// A client retries chat creation with the same clientRequestId when a relay or
+// API restart hides the first answer. Replay that answer to the same principal
+// and agent instead of creating a second chat.
+type InitSessionOutcome = { status: number; body: any };
+const INIT_SESSION_REPLAY_TTL_MS = 10 * 60_000;
+const INIT_SESSION_REPLAY_LIMIT = 1000;
+const initSessionReplays = new Map<string, { expiresAt: number; outcome: Promise<InitSessionOutcome> }>();
+function initSessionReplayKey(clientRequestId: unknown, principal: string, employeeId: string): string | null {
+  if (typeof clientRequestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientRequestId)) {
+    return null;
+  }
+  return JSON.stringify([principal, employeeId, clientRequestId.toLowerCase()]);
+}
+function rememberInitSession(key: string, outcome: Promise<InitSessionOutcome>): void {
+  const now = Date.now();
+  for (const [existing, entry] of initSessionReplays) {
+    if (entry.expiresAt <= now || initSessionReplays.size >= INIT_SESSION_REPLAY_LIMIT) initSessionReplays.delete(existing);
+    else break;
+  }
+  initSessionReplays.set(key, { expiresAt: now + INIT_SESSION_REPLAY_TTL_MS, outcome });
+  // Only a created chat is replayed; a failed attempt may be retried for real.
+  void outcome.then(
+    result => { if (result.status < 200 || result.status >= 300) initSessionReplays.delete(key); },
+    () => initSessionReplays.delete(key)
+  );
+}
 import {
   getAgentSessionPath,
   readSessionEmployeeIdFromPath,
@@ -1605,7 +1632,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     } = req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
     const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
-    const result = await initializeAgentSession(
+    const replayKey = initSessionReplayKey(
+      req.body?.clientRequestId, authenticatedRemoteAuth?.userEmail ?? '', normalizedEmployeeId
+    );
+    const replay = replayKey ? initSessionReplays.get(replayKey) : undefined;
+    if (replay && replay.expiresAt > Date.now()) {
+      const previous = await replay.outcome.catch(() => null);
+      if (previous && previous.status >= 200 && previous.status < 300) {
+        return res.status(previous.status).json(previous.body);
+      }
+    }
+    const pending = initializeAgentSession(
       {
         employeeId: normalizedEmployeeId,
         provider,
@@ -1627,6 +1664,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         taskService,
       }
     );
+    if (replayKey) rememberInitSession(replayKey, pending);
+    const result = await pending;
 
     if (
       result.status >= 200 &&

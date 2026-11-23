@@ -40,6 +40,23 @@ function createOutputTrack(
   let track: (MediaStreamTrack & { requestFrame?: () => void }) | null = null;
   let lastPublishedAt = -Infinity;
   let lastRequestedAt = -Infinity;
+  // Paced frames are held, never dropped: the capture source sends nothing on a
+  // static screen, so a dropped frame could be the one showing a click or the
+  // final position of a dragged window.
+  let heldFrame: VideoFrame | null = null;
+  let heldTimer: ReturnType<typeof setTimeout> | null = null;
+  const releaseHeld = () => {
+    if (heldTimer != null) clearTimeout(heldTimer);
+    heldTimer = null;
+    heldFrame?.close();
+    heldFrame = null;
+  };
+  const publish = (frame: VideoFrame) => {
+    context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+    ensureStream();
+    track?.requestFrame?.();
+    lastPublishedAt = lastRequestedAt = performance.now();
+  };
   let idleRepeat: ReturnType<typeof setInterval> | null = null;
   const ensureStream = () => {
     if (stream) return stream;
@@ -70,17 +87,30 @@ function createOutputTrack(
       return ensureStream();
     },
     push: async frame => {
-      // requestFrame bypasses captureStream's frame-rate limit. Bound canvas
-      // copies and WebRTC encoding too, especially in the sandbox's small VM.
-      const now = performance.now();
-      if (now - lastPublishedAt < 1000 / fps - 1) return;
-      context.drawImage(frame, 0, 0, canvas.width, canvas.height);
-      ensureStream();
-      track?.requestFrame?.();
-      lastPublishedAt = now;
-      lastRequestedAt = now;
+      // requestFrame bypasses captureStream's frame-rate limit, so pace canvas
+      // copies and WebRTC encoding to fps, publishing the newest frame per slot.
+      const waitMs = lastPublishedAt + 1000 / fps - 1 - performance.now();
+      if (waitMs <= 0) {
+        releaseHeld();
+        publish(frame);
+        return;
+      }
+      heldFrame?.close();
+      heldFrame = frame.clone();
+      heldTimer ??= setTimeout(() => {
+        heldTimer = null;
+        const next = heldFrame;
+        heldFrame = null;
+        if (!next) return;
+        try {
+          publish(next);
+        } finally {
+          next.close();
+        }
+      }, waitMs);
     },
     stop: () => {
+      releaseHeld();
       if (idleRepeat) clearInterval(idleRepeat);
       idleRepeat = null;
       track?.stop();

@@ -660,6 +660,28 @@ const extractTaskRunEmployeeId = (run: unknown): string | undefined => {
   return undefined;
 };
 
+
+// Agents waiting on another task tend to call get in a tight loop (2,170 reads
+// in 70 minutes on one device), and each read competes with every Console
+// request on the main thread. Pace repeated reads of the same task from the
+// same agent chat to one per interval. Console and CLI reads carry no chat
+// context and are never delayed.
+const AGENT_TASK_POLL_INTERVAL_MS = 15_000;
+const AGENT_TASK_POLL_LIMIT = 2_000;
+const agentTaskPollAt = new Map<string, number>();
+async function paceAgentTaskPoll(sessionId: unknown, taskId: unknown): Promise<void> {
+  if (typeof sessionId !== 'string' || !sessionId || typeof taskId !== 'string' || !taskId) return;
+  const key = sessionId + '\n' + taskId.trim();
+  const now = Date.now();
+  const previous = agentTaskPollAt.get(key);
+  const wait = previous === undefined ? 0 : Math.max(0, previous + AGENT_TASK_POLL_INTERVAL_MS - now);
+  agentTaskPollAt.delete(key);
+  agentTaskPollAt.set(key, now + wait);
+  while (agentTaskPollAt.size > AGENT_TASK_POLL_LIMIT) {
+    agentTaskPollAt.delete(agentTaskPollAt.keys().next().value as string);
+  }
+  if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+}
 export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
@@ -887,6 +909,7 @@ export class TaskTool extends BaseTool {
         case 'set_notification_preferences':
           return await this.notificationPreferences(scopedArgs, context);
         case 'get':
+          await paceAgentTaskPoll(scopedArgs._contextSessionId, scopedArgs.taskId);
           return await this.getTask(scopedArgs);
         case 'send_intro_email':
           return await this.sendIntroEmail(scopedArgs);

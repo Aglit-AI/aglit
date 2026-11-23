@@ -322,6 +322,26 @@ async function start() {
       await delay(1000);
     }
   };
+  // The worker checks its routes against generated (gitignored) types at startup.
+  // Regenerate them from the current schema first, so a stale generated file left
+  // by an earlier edit never makes every replacement exit before listening. The
+  // generator writes only when its output changes.
+  const syncGeneratedTypes = () => {
+    const result = require('node:child_process').spawnSync(process.execPath,
+      [path.join(root, 'scripts/sync/sync-public-api-types.js')], {cwd: path.join(root, 'packages/types'),
+        encoding: 'utf8', timeout: 60_000});
+    if (result.status !== 0) logHealth('error', 'generated_types_sync_failed',
+      {errorMessage: String(result.stderr || result.error?.message || '').slice(-200)}, current);
+    // The Worker bundle imports the package's dist output, so rebuild it when stale.
+    const generated = path.join(root, 'packages/types/src/generated/public-api-types.ts');
+    const built = path.join(root, 'packages/types/dist/generated/public-api-types.js');
+    const mtime = file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
+    if (mtime(built) >= mtime(generated)) return;
+    const compile = require('node:child_process').spawnSync(path.join(root, 'node_modules/.bin/tsc'),
+      ['-p', 'tsconfig.json'], {cwd: path.join(root, 'packages/types'), encoding: 'utf8', timeout: 120_000});
+    if (compile.status !== 0) logHealth('error', 'generated_types_build_failed',
+      {errorMessage: String(compile.stdout || compile.error?.message || '').slice(-200)}, current);
+  };
   // One replacement at a time; edits during a replacement coalesce into one more.
   const requestReplace = reason => {
     pending = reason;
@@ -337,6 +357,7 @@ async function start() {
       logHealth('log', 'replacement_started', {reason}, previous);
       let next;
       try {
+        syncGeneratedTypes();
         next = await spawnBackend();
         await waitHealthy(next);
       } catch (error) {
@@ -478,6 +499,7 @@ async function start() {
   initialHealthTimer = setTimeout(inspectHealth, 1000);
   initialHealthTimer.unref();
   watcher = require('chokidar').watch([path.join(packageRoot, 'src'), path.join(root, 'packages/types/src'),
+    path.join(root, 'packages/types/schema/public-api.openapi.yaml'),
     path.join(packageRoot, 'wrangler.toml'), path.join(packageRoot, 'wrangler.public-api.dev.toml')], {ignoreInitial: true});
   let changeTimer;
   watcher.on('all', () => {

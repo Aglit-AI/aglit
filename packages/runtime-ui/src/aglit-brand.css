@@ -156,52 +156,133 @@
   --aglit-material-bar: rgb(var(--aglit-color-surface-gradient-start-rgb) / 0.72);
 }
 
-/* Segmented tabs: the default navigation inside dialogs (DialogTabs).
-   One horizontal track at every width; it scrolls sideways when tabs overflow. */
-.aglit-segmented {
+/* Dialog tabs: one row of plain text tabs, underline on the selected tab. */
+.aglit-dialog-tabs {
   display: flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--aglit-radius-md);
-  background: var(--aglit-sunken);
-  box-shadow: inset 0 0 0 1px var(--aglit-line-soft);
+  gap: var(--aglit-space-5);
+  border-bottom: 1px solid var(--aglit-line);
   overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
-.aglit-segmented::-webkit-scrollbar { display: none; }
-.aglit-segmented-item {
-  display: inline-flex;
-  flex: 1 0 auto;
-  min-height: calc(var(--aglit-touch-target) - 6px);
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 var(--aglit-space-3);
-  border-radius: calc(var(--aglit-radius-md) - 3px);
+.aglit-dialog-tabs::-webkit-scrollbar { display: none; }
+.aglit-dialog-tab {
+  position: relative;
+  flex: none;
+  padding: 10px 0;
   color: var(--aglit-muted);
   font: 600 var(--aglit-text-ui) var(--aglit-font-ui);
   white-space: nowrap;
-  scroll-snap-align: start;
+  transition: color var(--aglit-motion-fast) var(--aglit-ease);
+}
+.aglit-dialog-tab:hover,
+.aglit-dialog-tab[aria-selected='true'] { color: var(--aglit-ink-1); }
+.aglit-dialog-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.aglit-dialog-tab:focus-visible {
+  outline: 2px solid var(--aglit-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Floating translucent material for docks and pills over the remote desktop. */
+.aglit-material-dock,
+.aglit-material-pill {
+  background: var(--aglit-material-overlay);
+  -webkit-backdrop-filter: var(--aglit-material-filter);
+  backdrop-filter: var(--aglit-material-filter);
+  box-shadow: inset 0 0 0 0.5px var(--aglit-material-edge), 0 12px 30px rgb(0 0 0 / 0.35);
+}
+.aglit-material-dock {
+  transition: opacity var(--aglit-motion-slow) var(--aglit-ease);
+  scrollbar-width: none;
+}
+.aglit-material-dock::-webkit-scrollbar { display: none; }
+.aglit-material-dock[data-idle='true'] { opacity: 0.45; }
+.aglit-material-pill:active { background: rgb(24 24 27 / 0.78); }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .aglit-material-dock,
+  .aglit-material-pill { background: rgb(24 24 27 / 0.94); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .aglit-material-dock,
+  .aglit-material-pill { background: rgb(24 24 27 / 0.96); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aglit-material-dock { transition: none; }
+}
+
+/* Phone footer control pad (EmployeePageHeader below 640px): Recent chats,
+   New chat, Notifications and More, one tap each, in the thumb zone. It is the
+   last item in the page column, so the content above shrinks instead of
+   sliding underneath it. */
+.aglit-control-pad {
+  order: 100;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: var(--aglit-space-1);
+  height: 56px;
+  margin: var(--aglit-space-1) var(--aglit-space-1) 0;
+  padding: 0 var(--aglit-space-2);
+  border-radius: 20px;
+  background: var(--aglit-material-bar);
+  -webkit-backdrop-filter: var(--aglit-material-filter);
+  backdrop-filter: var(--aglit-material-filter);
+  box-shadow: var(--aglit-elev-1), var(--aglit-elev-2);
+}
+.aglit-control-pad[data-hidden='true'] { display: none; }
+html .aglit-control-pad .aglit-control-pad-button,
+html .aglit-control-pad .aglit-remote-header-icon-button {
+  position: relative;
+  display: inline-flex;
+  width: 52px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--aglit-ink-2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color var(--aglit-motion-fast) var(--aglit-ease),
-    color var(--aglit-motion-fast) var(--aglit-ease),
-    box-shadow var(--aglit-motion-fast) var(--aglit-ease);
+    transform var(--aglit-motion-fast) var(--aglit-ease);
 }
-.aglit-segmented-item svg { width: 16px; height: 16px; flex: none; }
-.aglit-segmented-item:hover { color: var(--aglit-ink-1); }
-.aglit-segmented-item[aria-selected='true'] {
-  background: var(--aglit-raised);
+html .aglit-control-pad .aglit-remote-header-icon-button svg { width: 20px; height: 20px; }
+html .aglit-control-pad .aglit-control-pad-button.is-active,
+html .aglit-control-pad .aglit-remote-header-icon-button[aria-expanded='true'] {
+  background: var(--aglit-sunken);
   color: var(--aglit-ink-1);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--aglit-line-soft);
 }
-.aglit-segmented-item:focus-visible {
+html .aglit-control-pad .aglit-control-pad-button:active,
+html .aglit-control-pad .aglit-remote-header-icon-button:active { transform: scale(0.94); }
+html .aglit-control-pad .aglit-control-pad-primary {
+  width: 56px;
+  border-radius: 22px;
+  background: var(--aglit-ink-1);
+  color: var(--aglit-canvas);
+}
+html .aglit-control-pad .aglit-control-pad-primary[aria-current='page'] {
+  box-shadow: 0 0 0 3px var(--aglit-accent-soft);
+}
+html .aglit-control-pad :is(.aglit-control-pad-button, .aglit-remote-header-icon-button):focus-visible {
   outline: 2px solid var(--aglit-accent);
   outline-offset: 2px;
 }
-.aglit-segmented[data-compact='true'] .aglit-segmented-item { padding: 0 var(--aglit-space-2); }
-
+html .aglit-control-pad .aglit-notification-count-badge { top: 4px; right: 8px; }
 @media (prefers-reduced-motion: reduce) {
-  .aglit-segmented-item { transition: none; }
+  html .aglit-control-pad :is(.aglit-control-pad-button, .aglit-remote-header-icon-button) { transition: none; }
 }
