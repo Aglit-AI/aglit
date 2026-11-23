@@ -36,6 +36,9 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
 - **Never move a checked-out branch without its files** (`update-ref`, `reset --soft`). Publish with
   `scripts/dev/commit-owned-paths.cjs`; advance shared checkouts with `scripts/dev/advance-shared-checkout.cjs`
   ([policy](docs/agent-guidance/shared-checkout-concurrency.md)).
+- **Every commit carries a review guide.** After the subject's blank line add
+  `Guide: stable-key | Feature or fix`, a short overview and `* path` lines with indented summaries;
+  the project Review tab is built from it. `node scripts/dev/commit-guide.cjs --template -- <paths>` prints one.
 - **Credentials stay where they are.** Lookup instructions are in standing policies
   ("Managed-device credential lookup"); secrets live in Apple Passwords / Keychain. Never record secret values.
 - Ask the user only for a real decision, approval or human-only action; otherwise do the
