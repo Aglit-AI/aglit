@@ -70,12 +70,15 @@ async function main(){
  // Optional Aglit Account Pool gateway: the pool host URL and operator team grants. No credentials.
  const gateway=source.modelGateway;
  if(gateway!==undefined){
-  if(!gateway||typeof gateway!=='object'||Array.isArray(gateway)||Object.keys(gateway).some(k=>!['baseUrl','teamGrants'].includes(k))||typeof gateway.baseUrl!=='string')throw Error('invalid_server_config');
-  let u;try{u=new URL(gateway.baseUrl);}catch{throw Error('invalid_server_config');}
-  // Plain HTTP only inside the encrypted tailnet (or loopback when explicitly allowed).
-  const privateHttp=u.protocol==='http:'&&(/\.ts\.net$/.test(u.hostname)||source.allowLoopbackHttp&&['localhost','127.0.0.1','[::1]'].includes(u.hostname));
-  if(u.username||u.password||u.search||u.hash||u.pathname!=='/'||!(u.protocol==='https:'||privateHttp))throw Error('invalid_server_config');
-  vars.MODEL_WORKER_BASE_URL=u.origin;
+  if(!gateway||typeof gateway!=='object'||Array.isArray(gateway)||Object.keys(gateway).some(k=>!['baseUrl','teamGrants'].includes(k))||gateway.baseUrl!==undefined&&typeof gateway.baseUrl!=='string')throw Error('invalid_server_config');
+  // baseUrl (a model-proxy-service host) is needed only for poolId grants; poolDeviceId grants use device transport.
+  if(gateway.baseUrl!==undefined){
+   let u;try{u=new URL(gateway.baseUrl);}catch{throw Error('invalid_server_config');}
+   // Plain HTTP only inside the encrypted tailnet (or loopback when explicitly allowed).
+   const privateHttp=u.protocol==='http:'&&(/\.ts\.net$/.test(u.hostname)||source.allowLoopbackHttp&&['localhost','127.0.0.1','[::1]'].includes(u.hostname));
+   if(u.username||u.password||u.search||u.hash||u.pathname!=='/'||!(u.protocol==='https:'||privateHttp))throw Error('invalid_server_config');
+   vars.MODEL_WORKER_BASE_URL=u.origin;
+  }
   if(gateway.teamGrants!==undefined){
    const grants=gateway.teamGrants;
    if(!Array.isArray(grants)||grants.length>64||grants.some(g=>!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['teamId','poolId','poolDeviceId','tier','enabled','models','dailyTokenLimit'].includes(k))||typeof g.teamId!=='string'||(typeof g.poolId==='string')===(typeof g.poolDeviceId==='string')))throw Error('invalid_server_config');
