@@ -18,10 +18,13 @@ const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-management-types-
     if (diagnostics.length) throw new Error(ts.formatDiagnosticsWithColorAndContext(diagnostics, {
       getCanonicalFileName: name => name, getCurrentDirectory: () => root, getNewLine: () => '\n',
     }));
-    const result = program.emit();
-    if (result.emitSkipped) throw new Error('Management declarations were not emitted.');
-    const output = path.join(root, 'dist/management');
     const names = ['teams/index', 'teams/browser', 'teams/styles', 'pipelines/index', 'pipelines/browser', 'pipelines/styles', 'pipelines/contracts'];
+    // emitSkipped is also set when the program contains a JSON module (shared
+    // appearance palette), which has no declaration output. Check the files.
+    const result = program.emit();
+    const missing = names.filter(name => !fs.existsSync(path.join(temporary, 'runtime-ui/src/management', name + '.d.ts')));
+    if (result.diagnostics.length || missing.length) throw new Error('Management declarations were not emitted' + (missing.length ? ': ' + missing.join(', ') : '.'));
+    const output = path.join(root, 'dist/management');
     await esbuild.build({
       entryPoints: names.map(name => path.join(root, 'src/management', name + '.ts')),
       outdir: output, outbase: path.join(root, 'src/management'), bundle: true,
