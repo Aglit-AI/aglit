@@ -22,7 +22,7 @@ const immutableAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|wo
 // Every enrolled computer and every open Console tab holds one channel upgrade
 // for as long as it is connected. 16 was exhausted by ordinary use, refusing
 // every new device channel with 503.
-const limits = {finite: 48, assets: 16, events: 128, health: 4, upgrades: 256};
+const limits = {finite: 48, assets: 64, events: 128, health: 4, upgrades: 256};
 const eventsPerSession = 32;
 const maxBufferedResponseBytes = 512 * 1024;
 const maxBufferedIngressBytes = 8 * 1024 * 1024;
@@ -104,7 +104,9 @@ function createAdmission(metrics) {
   const active = {finite: 0, assets: 0, events: 0, health: 0, upgrades: 0};
   const eventsBySession = new WeakMap();
   const queues = {
-    assets: {waiting: new Set(), maxWaiting: 32, timeoutMs: 10_000},
+    // A cold Console load requests ~70 code-split chunks at once; any rejected
+    // chunk breaks the page, so queue a full load instead of refusing it.
+    assets: {waiting: new Set(), maxWaiting: 512, timeoutMs: 15_000},
     finite: {waiting: new Set(), maxWaiting: 8, timeoutMs: 2_000},
   };
   function admit(kind, session) {
