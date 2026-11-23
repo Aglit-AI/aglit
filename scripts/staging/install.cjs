@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const https=require('node:https');
 const {manifestAt,privateJson,ORIGIN,digest,
- stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode}=require('./runtime.cjs');
+ stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode,descendants}=require('./runtime.cjs');
 const {readSharedEngine}=require('./open-orange.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
@@ -26,12 +26,12 @@ function agentIsLoaded(domain, label) {
  }
 }
 
-async function unloadAgent(domain,label) {
+async function unloadAgent(domain,label,{timeoutMs=12000,closed=()=>true}={}) {
  run(['bootout',domain+'/'+label]);
  // bootout can return while launchd is still waiting for the old process.
  // The label remains reserved until launchd removes the original job.
- const deadline=Date.now()+12000;
- while (agentIsLoaded(domain,label)) {
+ const deadline=Date.now()+timeoutMs;
+ while (agentIsLoaded(domain,label)||!closed()) {
   if (Date.now() >= deadline) throw Error('Staging service removal not confirmed: '+label);
   await new Promise(resolve=>setTimeout(resolve,200));
  }
@@ -52,6 +52,139 @@ function atomicAgentPlist(file, contents) {
  } finally {
   if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
  }
+}
+
+
+function apiAgentPlist(arguments_) {
+ return '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>'+
+  '<key>Label</key><string>ai.aglit.staging.api</string><key>ProgramArguments</key><array>'+
+  arguments_.map(value=>'<string>'+xml(value)+'</string>').join('')+
+  '</array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>ExitTimeOut</key><integer>15</integer>'+
+  '<key>StandardOutPath</key><string>'+xml(path.join(state,'api.log'))+'</string>'+
+  '<key>StandardErrorPath</key><string>'+xml(path.join(state,'api-error.log'))+'</string></dict></plist>';
+}
+function apiProcessTable() {
+ const text=execFileSync('/bin/ps',['-ww','-axo','pid=,ppid=,uid=,lstart=,comm='],
+  {encoding:'utf8',timeout:5000,maxBuffer:4*1024*1024,env:{...process.env,LC_ALL:'C'}});
+ return text.split('\n').filter(line=>line.trim()).map(line=>{
+  const match=/^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/.exec(line);
+  if(!match)throw Error('Original API process occurrence could not be qualified');
+  return {pid:Number(match[1]),ppid:Number(match[2]),uid:Number(match[3]),
+   birth:match[4].replace(/\s+/g,' '),executable:match[5].trim()};
+ });
+}
+function loadedApiRegistration(domain,label,plist,current) {
+ const text=run(['print',domain+'/'+label]).toString('utf8');
+ const field=name=>{const matches=[...text.matchAll(new RegExp('^\\t'+name+' = (.+)$','gm'))];
+  if(matches.length!==1)throw Error('Original loaded API registration is ambiguous');return matches[0][1].trim();};
+ const section=/^\targuments = \{\r?\n([\s\S]*?)^\t\}/m.exec(text);
+ const args=section?.[1].split(/\r?\n/).map(value=>value.trim()).filter(Boolean);
+ if(field('path')!==plist||field('type')!=='LaunchAgent'||field('exit timeout')!=='15'||
+  !args||args.length!==3||args[0]!==field('program')||!path.isAbsolute(args[0])||
+  args[1]!==path.join(current,'runtime.cjs')||args[2]!==current)
+  throw Error('Original loaded API role or arguments differ');
+ const executable=fs.lstatSync(args[0]);
+ if(!executable.isFile()||executable.isSymbolicLink()||executable.nlink!==1||
+  executable.uid!==process.getuid()||(executable.mode&0o022)||fs.realpathSync(args[0])!==args[0])
+  throw Error('Original loaded API executable custody differs');
+ const pids=[...text.matchAll(/^\tpid = ([1-9]\d*)$/gm)];
+ if(pids.length>1)throw Error('Original API process identity is ambiguous');
+ const processes=[];
+ if(pids.length){
+  const pid=Number(pids[0][1]),rows=apiProcessTable(),root=rows.find(row=>row.pid===pid);
+  if(!root||root.uid!==process.getuid()||root.executable!==args[0])
+   throw Error('Original loaded API process identity differs');
+  const command=execFileSync('/bin/ps',['-ww','-p',String(pid),'-o','command='],
+   {encoding:'utf8',timeout:5000}).trim();
+  if(command!==args.join(' '))throw Error('Original API process arguments differ from its registration');
+  const tree=descendants(rows,pid);
+  if(tree.size>256)throw Error('Original API process tree exceeds its qualified bound');
+  for(const row of rows)if(tree.has(row.pid)){
+   if(row.uid!==process.getuid())throw Error('Original API child owner differs');
+   processes.push(row);
+  }
+ }
+ return {arguments:args,processes};
+}
+function apiOccurrencesClosed(original) {
+ const rows=apiProcessTable();
+ return !original.some(prior=>rows.some(row=>row.pid===prior.pid&&row.uid===prior.uid&&
+  row.birth===prior.birth&&row.executable===prior.executable));
+}
+function apiPortsClosed() {
+ for(const port of [58987,58988]){
+  try{
+   const value=execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],
+    {encoding:'utf8',timeout:5000}).trim();
+   if(value)return false;
+  }catch(error){if(error.status!==1)throw error;}
+ }
+ return true;
+}
+function apiRelease({domain,label,plist,current,lock}) {
+ let disk=null;
+ try{
+  const s=fs.lstatSync(plist);
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||
+   (s.mode&0o077)||fs.realpathSync(plist)!==plist)throw Error('Original private API service required');
+  const data=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],
+   {encoding:'utf8',timeout:5000}));
+  const expected=['Label','ProgramArguments','RunAtLoad','KeepAlive','ThrottleInterval','ExitTimeOut','StandardOutPath','StandardErrorPath'];
+  if(Object.keys(data).sort().join(',')!==expected.sort().join(',')||data.Label!==label||
+   !Array.isArray(data.ProgramArguments)||data.ProgramArguments.length!==3||
+   !path.isAbsolute(data.ProgramArguments[0])||data.ProgramArguments[1]!==path.join(current,'runtime.cjs')||
+   data.ProgramArguments[2]!==current||data.RunAtLoad!==true||data.KeepAlive!==true||
+   data.ThrottleInterval!==10||data.ExitTimeOut!==15||data.StandardOutPath!==path.join(state,'api.log')||
+   data.StandardErrorPath!==path.join(state,'api-error.log'))throw Error('Original API service configuration differs');
+  disk=fs.readFileSync(plist);
+ }catch(error){if(error.code!=='ENOENT')throw error;}
+ const wasLoaded=agentIsLoaded(domain,label);
+ if(wasLoaded&&!disk)throw Error('Loaded API service has no original private registration');
+ const original=wasLoaded?loadedApiRegistration(domain,label,plist,current):null;
+ // A previous failed installer may have rewritten disk while launchd still uses
+ // the old Node executable. Roll back the actual loaded registration, not that file.
+ const previous=original?Buffer.from(apiAgentPlist(original.arguments)):disk;
+ if(disk)fs.writeFileSync(path.join(lock,'api.previous.disk.plist'),disk,{mode:0o600,flag:'wx'});
+ if(previous)fs.writeFileSync(path.join(lock,'api.previous.plist'),previous,{mode:0o600,flag:'wx'});
+ if(original)fs.writeFileSync(path.join(lock,'api.previous.registration.json'),JSON.stringify(original),
+  {mode:0o600,flag:'wx'});
+ const nextArgs=[process.execPath,path.join(current,'runtime.cjs'),current];
+ let shutdownRequested=false,originalClosed=false;
+ async function stop(expected,retained=[]){
+  let occurrences=[...retained];
+  if(agentIsLoaded(domain,label)){
+   const loaded=loadedApiRegistration(domain,label,plist,current);
+   if(JSON.stringify(loaded.arguments)!==JSON.stringify(expected))throw Error('Loaded API registration changed before removal');
+   occurrences.push(...loaded.processes);
+   await unloadAgent(domain,label,{timeoutMs:25000,closed:()=>apiOccurrencesClosed(occurrences)&&apiPortsClosed()});
+  }else{
+   const deadline=Date.now()+25000;
+   while(!apiOccurrencesClosed(occurrences)||!apiPortsClosed()){
+    if(Date.now()>=deadline)throw Error('Original API child closure not confirmed');
+    await new Promise(resolve=>setTimeout(resolve,200));
+   }
+  }
+ }
+ return {wasLoaded,
+  async activate(changeSlot){
+   shutdownRequested=wasLoaded;
+   await stop(original?.arguments??nextArgs,original?.processes??[]);
+   originalClosed=true;
+   changeSlot();
+   atomicAgentPlist(plist,apiAgentPlist(nextArgs));
+   // kickstart reuses launchd's old ProgramArguments, even after its plist changes.
+   run(['bootstrap',domain,plist]);
+  },
+  async rollback(restoreSlot){
+   if(shutdownRequested&&!originalClosed)throw Error('Original API removal remains unconfirmed');
+   if(!originalClosed)return;
+   await stop(nextArgs);
+   restoreSlot();
+   if(previous)atomicAgentPlist(plist,previous);
+   else if(fs.existsSync(plist))fs.unlinkSync(plist);
+   if(wasLoaded)run(['bootstrap',domain,plist]);
+  },
+ };
 }
 
 function ingressRelease({domain, cli, configFile, lock, install, environment}) {
@@ -284,11 +417,10 @@ async function install(){
  if(gateway&&gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
  const ingress=apiOnly?null:ingressRelease({domain,cli,configFile:gatewayFile,lock,install:installRoot,environment});
  const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
- switchSlot(current,previous,next);
+ const api=apiRelease({domain,label,plist,current,lock});
+ let slotChanged=false;
  try {
-  atomicAgentPlist(plist,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(path.join(current,'runtime.cjs'))}</string><string>${xml(current)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>ExitTimeOut</key><integer>15</integer><key>StandardOutPath</key><string>${xml(path.join(state,'api.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(state,'api-error.log'))}</string></dict></plist>`);
-  if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
-  else run(['bootstrap',domain,plist]);
+  await api.activate(()=>{switchSlot(current,previous,next);slotChanged=true;});
   const ready=await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,async()=>{
    if(ingress){
     await ingress.activate();
@@ -300,16 +432,25 @@ async function install(){
  } catch (error) {
   const failures=[];
   try {
-   if (previous) {
-    switchSlot(current,next,previous);
-    if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
-    else run(['bootstrap',domain,plist]);
-   } else {
-    if (agentIsLoaded(domain,label)) run(['bootout',domain+'/'+label]);
-    if (fs.realpathSync(current)===next) fs.unlinkSync(current);
+   await api.rollback(()=>{
+    if(!slotChanged)return;
+    if(previous)switchSlot(current,next,previous);
+    else if(fs.realpathSync(current)===next)fs.unlinkSync(current);
+    slotChanged=false;
+   });
+   if(previous&&api.wasLoaded){
+    const prior=manifestAt(previous);
+    if(!await completeWhenReady(host.port,prior.sourceSha,digest(path.join(previous,'manifest.json')),async()=>{},serverRuntime))
+     throw Error('Original API readiness was not restored');
    }
   } catch {failures.push('renderer/API');}
   try {await ingress?.rollback();} catch {failures.push('TLS ingress');}
+  if(previous&&api.wasLoaded&&ingress&&!failures.length){
+   try{
+    const prior=manifestAt(previous);
+    await waitForIngress(gateway.tlsPort,prior.sourceSha,digest(path.join(previous,'manifest.json')),serverRuntime);
+   }catch{failures.push('prior TLS ingress readiness');}
+  }
   if (failures.length)
    throw Error(error.message+'; could not restore '+failures.join(' and ')+'; preserved the candidate lease for inspection');
   throw Error(error.message+'; preserved the candidate lease for inspection'+(previous?' and restored the prior release':''));
