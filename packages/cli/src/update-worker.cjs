@@ -12,17 +12,25 @@ async function main() {
   if (!unlock) return;
   let replacement = null;
   try {
-    let nextCheck = 0;
+    let nextCheck = 0, unreachableSince = null;
     for (;;) {
-      if (fs.existsSync(path.join(installation.root, 'uninstalling.json')) || fs.existsSync(path.join(installation.root, 'updater-stop.json')) || !updates.state().automatic || !updates.live(expectedPid)) return;
+      if (fs.existsSync(path.join(installation.root, 'uninstalling.json')) || fs.existsSync(path.join(installation.root, 'updater-stop.json')) || !updates.state().automatic) return;
+      const originalLives = updates.live(expectedPid);
       let runtime;
       try { runtime = await control(config, 'status'); }
       catch {
-        // Retry a transient socket failure only while the original process lives.
+        // Retry a transient socket failure while the original process lives. Once it has exited,
+        // wait a bounded time for a relaunched runtime before ending automatic updates.
+        if (!originalLives) { unreachableSince ??= Date.now(); if (Date.now() - unreachableSince > 600000) return; }
         await delay(5000);
         continue;
       }
-      if (!runtime?.running || runtime.pid !== expectedPid) return;
+      unreachableSince = null;
+      if (!runtime?.running) return;
+      // A relaunch outside the CLI (crash recovery, a manual or scheduled start) replaces the
+      // runtime without telling this worker. This installation's authenticated control socket
+      // names the new runtime, so hand automatic updates to it instead of ending them.
+      if (runtime.pid !== expectedPid) { if (Number.isSafeInteger(runtime.pid) && runtime.pid > 0 && updates.live(runtime.pid)) replacement = runtime.pid; return; }
       updates.rememberStatus(runtime);
       if (Date.now() >= nextCheck) {
         nextCheck = Date.now() + checkInterval;
