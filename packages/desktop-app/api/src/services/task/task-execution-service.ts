@@ -4370,7 +4370,8 @@ export class TaskExecutionService {
     ) {
       throw new Error(
         "resource_available must match this run's declared exclusive resource. " +
-          'For credentials, broken tools, or external readiness, update the task to paused and resume explicitly after recovery.'
+          'For external readiness (Dev or a URL healthy, a release landing), use p1_system action="wait" with until. ' +
+          'Resolve credentials and broken tools yourself first.'
       );
     }
     const resourceKey = input.resourceKey ?? run.resourceKey ?? undefined;
@@ -5607,6 +5608,14 @@ export class TaskExecutionService {
               | undefined
           )?.workflowContext;
           satisfied = workflowContext?.nodes?.[condition.action_id]?.status === 'succeeded';
+        } else if (type === 'wait_until') {
+          // Durable p1_system wait: met, or its deadline passed (which escalates once).
+          const durableWait = await import('./durable-wait');
+          if (durableWait.isDurableWaitCondition(condition)) {
+            const result = await durableWait.evaluateDurableWait(condition, run.id);
+            satisfied = result.met;
+            if (satisfied) await durableWait.recordDurableWaitWake(condition, result);
+          }
         }
         if (!satisfied) continue;
         const task = await this.taskService.getTaskForExecution(run.taskId);
