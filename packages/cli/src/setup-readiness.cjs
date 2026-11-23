@@ -43,11 +43,12 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
         throw Error('The setup account or device changed. Existing access was preserved; rerun aglit init.');
       if (current.enabled === true && current.connected === true && current.deviceId) {
         if (interactive && current.requireTwoFactor !== false)
-          ui.info('When a new viewer needs verification, approve it on this computer to get the six-digit security code.');
+          await require('./access-codes.cjs').showAccessCodes(control, ui);
         return current;
       }
       await delay(1500);
     }
+    if (interactive && latest.enabled === true) await require('./access-codes.cjs').showAccessCodes(control, ui);
     return {...latest, requiresLocalApproval: latest.enabled !== true, setup: {complete: false, scope: 'anywhere-access',
       nextAction: latest.enabled !== true ? 'approve-anywhere-access-in-local-settings' : 'finish-anywhere-access-setup'}};
   });
