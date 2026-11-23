@@ -21,6 +21,7 @@ import { TerminalStreamView } from './LazyTerminalStreamView';
 import { isTerminalTranscriptPath } from './terminalAssetPath';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
+import { rememberTerminalSnapshot } from './terminalSnapshotCache';
 import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
@@ -522,6 +523,13 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     liveChunk: liveTerminalChunk,
     liveChunkRevision: liveTerminalChunkRevision,
   });
+  const terminalSnapshotSessionId = sharedTerminalPreviewEvent?.sessionId ?? preferredSessionId;
+  const terminalSnapshotStreamId = sharedTerminalPreviewEvent?.streamId ?? streamId;
+  const terminalSnapshotContent = terminalPreviewState.primaryContent;
+  useEffect(() => {
+    // Opening this terminal shows the same text immediately instead of a blank pane.
+    rememberTerminalSnapshot(terminalSnapshotSessionId, terminalSnapshotStreamId, terminalSnapshotContent);
+  }, [terminalSnapshotSessionId, terminalSnapshotStreamId, terminalSnapshotContent]);
   const hasTerminalContent =
     Boolean(displayTerminalFramePath) ||
     Boolean(sharedTerminalPreviewEvent) ||

@@ -3,6 +3,7 @@ import { type ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'rea
 import { type LiveStream, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import {
   isDesktopStream,
@@ -24,6 +25,163 @@ const TerminalMirroringDialog = lazy(() =>
 const FilePreviewDialog = lazy(() =>
   import('../dialog/FilePreviewDialog').then(module => ({ default: module.FilePreviewDialog }))
 );
+
+// Resource links resolve their stream before opening: an authorized-participant
+// read for cross-chat links and the owning session's saved live-stream state. Both
+// are device round trips, so links near the screen resolve ahead of the tap and
+// every link of one chat shares a single read per scope. Only successful reads are
+// kept, briefly, in memory and per account; the device still verifies every request,
+// and opening still activates the exact saved target before showing it.
+const RESOURCE_READ_TTL_MS = 30_000;
+const resourceReads = new Map<string, { expiresAt: number; request: Promise<unknown> }>();
+
+function sharedResourceRead<T>(key: unknown[], read: () => Promise<T>): Promise<T> {
+  const cacheKey = JSON.stringify([getRemoteUserEmail()?.trim().toLowerCase() ?? '', ...key]);
+  const cached = resourceReads.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.request as Promise<T>;
+  const request = read();
+  resourceReads.set(cacheKey, { expiresAt: Date.now() + RESOURCE_READ_TTL_MS, request });
+  void request.catch(() => {
+    if (resourceReads.get(cacheKey)?.request === request) resourceReads.delete(cacheKey);
+  });
+  if (resourceReads.size > 128) {
+    const now = Date.now();
+    for (const [entryKey, entry] of resourceReads) {
+      if (entry.expiresAt <= now) resourceReads.delete(entryKey);
+    }
+  }
+  return request;
+}
+
+function forgetResourceRead(key: unknown[]): void {
+  resourceReads.delete(JSON.stringify([getRemoteUserEmail()?.trim().toLowerCase() ?? '', ...key]));
+}
+
+type ResourceResolution =
+  | { ok: true; targetScope: SessionResourceScope; stream: LiveStream; restored: boolean }
+  | { ok: false; message: string };
+
+async function resolveSessionResource(
+  href: string,
+  scope: SessionResourceScope | undefined
+): Promise<ResourceResolution> {
+  const reference = parseSessionResourceUri(href);
+  if (!scope || !reference) {
+    return { ok: false, message: 'This resource is not available in this conversation.' };
+  }
+  let targetScope = scope;
+  if (
+    reference.employeeId !== scope.employeeId ||
+    reference.sessionId !== scope.sessionId ||
+    (reference.deviceId !== undefined && reference.deviceId !== scope.deviceId)
+  ) {
+    if (!scope.deviceId) {
+      return { ok: false, message: 'This resource is not available without the chat device scope.' };
+    }
+    const chatDeviceId = scope.deviceId;
+    const inventoryKey = ['participants', chatDeviceId, scope.employeeId, scope.sessionId];
+    try {
+      const inventory = await sharedResourceRead(inventoryKey, () =>
+        getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES, {
+          input: {
+            sessionId: scope.sessionId,
+            employeeId: scope.employeeId,
+            deviceId: chatDeviceId,
+          },
+          transport: 'http',
+        })
+      );
+      const participant = inventory.participants?.find(
+        candidate =>
+          candidate.employeeId === reference.employeeId &&
+          candidate.sessionId === reference.sessionId &&
+          (!reference.deviceId || candidate.deviceId === reference.deviceId)
+      );
+      if (!participant) {
+        // A participant can join after the cached read; ask the device again next time.
+        forgetResourceRead(inventoryKey);
+        throw new Error('Resource is outside this chat’s authorized participants');
+      }
+      targetScope = {
+        ...scope,
+        employeeId: participant.employeeId,
+        sessionId: participant.sessionId,
+        deviceId: participant.deviceId,
+      };
+    } catch {
+      return { ok: false, message: 'This resource is not available to this chat.' };
+    }
+  }
+  // A cross-device resource must be loaded through the target device proxy, even
+  // if an identically named session/stream exists in the local cache.
+  const cachedStream =
+    targetScope.deviceId !== scope.deviceId
+      ? undefined
+      : useLiveStreamStore.getState().streams[targetScope.sessionId]?.[reference.streamId];
+  let stream: LiveStream | undefined = cachedStream;
+  let restored = false;
+  if (!stream) {
+    const stateKey = ['live-state', targetScope.deviceId ?? '', targetScope.employeeId, targetScope.sessionId];
+    try {
+      const snapshots = await sharedResourceRead(stateKey, () =>
+        getRuntimeAPI().getLiveStreamState(
+          targetScope.sessionId,
+          targetScope.employeeId,
+          targetScope.deviceId
+        )
+      );
+      const snapshot = snapshots?.[reference.streamId];
+      if (
+        snapshot &&
+        snapshot.streamId === reference.streamId &&
+        (!snapshot.employeeId || snapshot.employeeId === targetScope.employeeId) &&
+        (!snapshot.sessionId || snapshot.sessionId === targetScope.sessionId)
+      ) {
+        stream =
+          snapshotToLiveStreamEvent(snapshot, targetScope.sessionId, targetScope.employeeId) ??
+          undefined;
+        restored = Boolean(stream);
+      } else {
+        // The agent may have opened this resource after the cached read.
+        forgetResourceRead(stateKey);
+      }
+    } catch {
+      return { ok: false, message: 'Could not load this resource. Try the link again.' };
+    }
+  }
+  if (
+    !stream ||
+    stream.employeeId !== targetScope.employeeId ||
+    (stream.sessionId && stream.sessionId !== targetScope.sessionId)
+  ) {
+    return {
+      ok: false,
+      message:
+        'This live resource is no longer available. Ask the agent to reopen it in this conversation.',
+    };
+  }
+  return { ok: true, targetScope, stream, restored };
+}
+
+let viewerChunksRequested = false;
+function preloadResourceViewers(): void {
+  if (viewerChunksRequested) return;
+  viewerChunksRequested = true;
+  void Promise.all([
+    import('../dialog/TerminalMirroringDialog'),
+    import('../dialog/FilePreviewDialog'),
+    import('./LazyTerminalStreamView'),
+  ]).catch(() => {
+    viewerChunksRequested = false;
+  });
+}
+
+/** Resolve a resource link before it is tapped; failures are simply retried on tap. */
+function prefetchSessionResource(href: string, scope: SessionResourceScope | undefined): void {
+  if (!scope || typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+  preloadResourceViewers();
+  void resolveSessionResource(href, scope).catch(() => undefined);
+}
 
 export interface SessionResourceScope {
   employeeId: string;
@@ -53,6 +211,25 @@ export function SessionResourceLink({
     autoOpened.current = true;
     linkRef.current.click();
   }, [openOnMount]);
+  const prefetchScopeKey = scope
+    ? JSON.stringify([scope.deviceId ?? '', scope.employeeId, scope.sessionId])
+    : '';
+  useEffect(() => {
+    const element = linkRef.current;
+    if (!element || !scope || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        prefetchSessionResource(href, scope);
+      },
+      { rootMargin: '600px 0px' }
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+    // scope is identified by prefetchScopeKey; a new object with the same scope is the same link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [href, prefetchScopeKey]);
   const busy = useRef(false);
   const [status, setStatus] = useState('');
   const [terminalTarget, setTerminalTarget] = useState<{
@@ -62,103 +239,25 @@ export function SessionResourceLink({
   const [fileTarget, setFileTarget] = useState<{ scope: SessionResourceScope; stream: LiveStream } | null>(null);
   const activate = async () => {
     if (busy.current) return;
-    const reference = parseSessionResourceUri(href);
-    if (!scope || !reference) {
-      setStatus('This resource is not available in this conversation.');
+    busy.current = true;
+    // A prefetched link resolves at once; only a real wait shows progress.
+    const statusTimer = setTimeout(() => setStatus('Opening resource…'), 150);
+    const resolution = await resolveSessionResource(href, scope).finally(() =>
+      clearTimeout(statusTimer)
+    );
+    if (!resolution.ok) {
+      busy.current = false;
+      setStatus(resolution.message);
       return;
     }
-    busy.current = true;
-    setStatus('Opening resource…');
-    let targetScope = scope;
-    if (
-      reference.employeeId !== scope.employeeId ||
-      reference.sessionId !== scope.sessionId ||
-      (reference.deviceId !== undefined && reference.deviceId !== scope.deviceId)
-    ) {
-      if (!scope.deviceId) {
-        busy.current = false;
-        setStatus('This resource is not available without the chat device scope.');
-        return;
-      }
-      try {
-        const inventory = await getRuntimeAPI().requestEndpoint(
-          RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
-          {
-            input: {
-              sessionId: scope.sessionId,
-              employeeId: scope.employeeId,
-              deviceId: scope.deviceId,
-            },
-            transport: 'http',
-          }
-        );
-        const participant = inventory.participants?.find(
-          candidate =>
-            candidate.employeeId === reference.employeeId &&
-            candidate.sessionId === reference.sessionId &&
-            (!reference.deviceId || candidate.deviceId === reference.deviceId)
-        );
-        if (!participant)
-          throw new Error('Resource is outside this chat’s authorized participants');
-        targetScope = {
-          ...scope,
-          employeeId: participant.employeeId,
-          sessionId: participant.sessionId,
-          deviceId: participant.deviceId,
-        };
-      } catch {
-        busy.current = false;
-        setStatus('This resource is not available to this chat.');
-        return;
-      }
+    const { targetScope, stream } = resolution;
+    if (resolution.restored) {
+      useLiveStreamStore
+        .getState()
+        .hydrateStreams(targetScope.sessionId, [stream], targetScope.employeeId);
     }
-    // A cross-device resource must be loaded through the target device proxy, even
-    // if an identically named session/stream exists in the local cache.
-    let stream =
-      targetScope.deviceId !== scope.deviceId
-        ? undefined
-        : useLiveStreamStore.getState().streams[targetScope.sessionId]?.[reference.streamId];
-    if (!stream) {
-      try {
-        const snapshots = await getRuntimeAPI().getLiveStreamState(
-          targetScope.sessionId,
-          targetScope.employeeId,
-          targetScope.deviceId
-        );
-        const snapshot = snapshots?.[reference.streamId];
-        if (
-          snapshot &&
-          snapshot.streamId === reference.streamId &&
-          (!snapshot.employeeId || snapshot.employeeId === targetScope.employeeId) &&
-          (!snapshot.sessionId || snapshot.sessionId === targetScope.sessionId)
-        ) {
-          const restored = snapshotToLiveStreamEvent(
-            snapshot,
-            targetScope.sessionId,
-            targetScope.employeeId
-          );
-          if (restored) {
-            useLiveStreamStore
-              .getState()
-              .hydrateStreams(targetScope.sessionId, [restored], targetScope.employeeId);
-            stream = restored;
-          }
-        }
-      } catch {
-        busy.current = false;
-        setStatus('Could not load this resource. Try the link again.');
-        return;
-      }
-    }
-    if (
-      !stream ||
-      stream.employeeId !== targetScope.employeeId ||
-      (stream.sessionId && stream.sessionId !== targetScope.sessionId)
-    ) {
+    if (!scope) {
       busy.current = false;
-      setStatus(
-        'This live resource is no longer available. Ask the agent to reopen it in this conversation.'
-      );
       return;
     }
     if (isFileStream(stream)) {
@@ -206,6 +305,9 @@ export function SessionResourceLink({
         ref={linkRef}
         href={href}
         className={className ?? 'text-sky-600 underline underline-offset-2 rounded-sm focus-visible:ring-2 focus-visible:ring-sky-500'}
+        onPointerEnter={() => prefetchSessionResource(href, scope)}
+        onTouchStart={() => prefetchSessionResource(href, scope)}
+        onFocus={() => prefetchSessionResource(href, scope)}
         onClick={event => {
           event.preventDefault();
           event.stopPropagation();
