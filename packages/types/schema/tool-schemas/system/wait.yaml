@@ -85,7 +85,7 @@ $defs:
             description: 'url_ok: text the response body must contain, e.g. a revision.'
           package:
             type: string
-            description: 'release_landed: package name (e.g. @aglit-ai/desktop-app) or Pipeline name.'
+            description: 'release_landed: package directory name (e.g. desktop-app) or Pipeline name.'
           commit:
             type: string
             description: 'release_landed: commit (7-40 hex) that must be contained in the succeeded run.'
