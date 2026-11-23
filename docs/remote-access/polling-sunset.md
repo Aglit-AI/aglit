@@ -1,6 +1,6 @@
 # Sunsetting polling: push and replay (design)
 
-Status: design, November 23, 2026. Step 1 (local task waits) is implemented.
+Status: design, November 23, 2026. Steps 1, 2 (guidance only) and 4 are implemented; not yet verified on Staging.
 
 ## Rule
 
@@ -69,8 +69,10 @@ Every replayable feed follows one shape:
 2. Agent guidance plus the removal of `paceAgentTaskPoll` once `p1_task get` loops are gone from
    Agle's perf log.
 3. Cross-device run events and durable-wait wakeups.
-4. The attention projection and the task delta stream, removing the notification snapshot scan and
-   the 60 s reconcile.
+4. The attention projection, removing the notification snapshot scan and the 60 s reconcile.
+   **Done** (177e64a2b2, e24f802fd7): `TodoAttentionProjection` recomputes only after a task, todo,
+   session or approval change, and `todoAttention=true&follow=true` pushes the scoped inventory. The
+   task delta stream (`{seq, taskId, kind}`) is still to do.
 5. Roster, folder and provider revisions pushed over the enrollment broadcast. Needs Allen's
    security decision before implementation, and the failing broadcast fixed first.
 
