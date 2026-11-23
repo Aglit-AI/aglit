@@ -7,7 +7,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { readTeamDeviceCredential } from './team-device-credentials';
-import { refreshTeamDeployCredentials, restrictToCurrentUser } from './team-deploy-credentials';
+import { restrictToCurrentUser } from './team-deploy-credentials';
 
 // A team is one machine: the GitHub key one teammate shares (website github,
 // username git) is the key every teammate's Pipeline git uses. It stays on the
@@ -52,9 +52,6 @@ export function startTeamGitAccess(storage: FileStorageManager) {
   const refresh = async () => {
     await refreshTeamGitKey(storage, AbortSignal.timeout(30000))
       .catch(error => console.warn('[Pipelines] Team GitHub key unavailable:', reason(error)));
-    await pipelineContext(AbortSignal.timeout(120000))
-      .then(context => refreshTeamDeployCredentials(storage, context))
-      .catch(error => console.warn('[Pipelines] Team deploy credentials unavailable:', reason(error)));
   };
   void refresh();
   timer = setInterval(refresh, 10 * 60 * 1000);

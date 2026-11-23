@@ -302,9 +302,12 @@ async function releaseLanded(condition: DurableWaitCondition, now: number): Prom
   try { state = JSON.parse(await fs.promises.readFile(path.join(root, 'state.json'), 'utf8')); }
   catch { return; }
   const commit = until.commit!.toLowerCase();
-  let newest: { run: ReleaseRun; repositoryId: unknown; pendingSourceCommit: unknown; admittedAt: number } | undefined;
+  type Candidate = { run: ReleaseRun; admittedAt: number };
+  let newest: Candidate | undefined, active: Candidate | undefined;
+  const queuedSources: Array<{ repositoryId: unknown; source: unknown }> = [];
   for (const [pipelineId, pipeline] of Object.entries(state?.pipelines ?? {}) as [string, any][]) {
     if (pipeline?.packageName !== until.package && pipeline?.name !== until.package) continue;
+    queuedSources.push({ repositoryId: pipeline.repositoryId, source: pipeline.pendingSourceCommit });
     const runIds = new Set([
       ...(Array.isArray(pipeline.runIds) ? pipeline.runIds.slice(-MAX_RELEASE_RUNS) : []),
       pipeline.activeRunId,
@@ -323,7 +326,12 @@ async function releaseLanded(condition: DurableWaitCondition, now: number): Prom
       if (pipeline.configurationError) continue;
       const admittedAt = eventTime(run.createdAt) || eventTime(run.startedAt);
       if (!newest || admittedAt > newest.admittedAt) {
-        newest = { run, repositoryId: pipeline.repositoryId, pendingSourceCommit: pipeline.pendingSourceCommit, admittedAt };
+        newest = { run, admittedAt };
+      }
+      // An admitted retry on another matching Pipeline still owns this wait.
+      if (runId === pipeline.activeRunId && !unsuccessfulStatuses.has(run.status) &&
+          run.status !== 'superseded' && (!active || admittedAt > active.admittedAt)) {
+        active = { run, admittedAt };
       }
     }
     if (!hasRunRecords && pipeline.status === 'succeeded' &&
@@ -332,16 +340,22 @@ async function releaseLanded(condition: DurableWaitCondition, now: number): Prom
     }
   }
   if (!newest) return;
-  const { run } = newest;
+  const { run } = active ?? newest;
   if (run.status === 'superseded') return;
   const commands = run.commands ?? [];
   const runLabel = `Pipeline run ${run.id.slice(0, 8)}`;
   if (unsuccessfulStatuses.has(run.status)) {
-    if (await containsCommit(root, newest.repositoryId, commit, newest.pendingSourceCommit)) return;
-    const failedIds = commands.filter(command => unsuccessfulStatuses.has(command.status ?? ''))
-      .map(command => command.key ?? command.id).filter(Boolean);
-    return { met: true, outcome: 'failed', detail: `${runLabel} ${run.status}. ` +
-      (failedIds.length ? `Affected command IDs: ${failedIds.join(', ')}.` : 'No failed command ID was recorded.') };
+    let queuedRetry = false;
+    for (const pending of queuedSources) {
+      if (await containsCommit(root, pending.repositoryId, commit, pending.source)) { queuedRetry = true; break; }
+    }
+    if (!queuedRetry) {
+      const failedIds = commands.filter(command => unsuccessfulStatuses.has(command.status ?? ''))
+        .map(command => command.key ?? command.id).filter(Boolean);
+      return { met: true, outcome: 'failed', detail: `${runLabel} ${run.status}. ` +
+        (failedIds.length ? `Affected command IDs: ${failedIds.join(', ')}.` : 'No failed command ID was recorded.') };
+    }
+    // A queued retry suppresses terminal failure, not the bounded stall notification.
   }
   const stallMinutes = until.stall_minutes ?? DEFAULT_STALL_MINUTES;
   let latest = Math.max(condition.started_at, eventTime(run.startedAt), eventTime(run.createdAt));
