@@ -1596,6 +1596,10 @@ function resumeTaskSession(
   return resumePausedSession(sessionId, query);
 }
 
+/** Hold a task after a failed scheduled launch: 10 s, doubling to 5 minutes. */
+const TASK_LAUNCH_ERROR_BACKOFF_MIN_MS = 10_000;
+const TASK_LAUNCH_ERROR_BACKOFF_MAX_MS = 5 * 60_000;
+
 @singleton()
 export class TaskExecutionService {
   private readonly intervalMs: number;
@@ -1612,6 +1616,10 @@ export class TaskExecutionService {
   private readonly runningTaskCounts = new Map<string, number>();
   private readonly runningTaskKeyCounts = new Map<string, number>();
   private readonly runningTaskStartedAt = new Map<string, number>();
+  // A failed launch releases its active-run slot, which requests another scheduler pass while
+  // the task is still due. Without a per-task hold that retries the same failing launch every
+  // ~150 ms and saturates the main thread for every other request on this device.
+  private readonly launchErrorBackoff = new Map<string, { until: number; delayMs: number }>();
   private readonly cancelRequested = new Set<string>();
   private readonly cancellationWaiters = new Map<string, Set<() => void>>();
   private readonly inFlightEmailMessageIds = new Set<string>();
@@ -5904,6 +5912,11 @@ export class TaskExecutionService {
         dueCandidates[dueCandidates.length - 1].reason = 'dependency_blocked';
         continue;
       }
+      const launchBackoff = this.launchErrorBackoff.get(task.id);
+      if (launchBackoff && launchBackoff.until > Date.now()) {
+        dueCandidates[dueCandidates.length - 1].reason = 'launch_error_backoff';
+        continue;
+      }
 
       // The tick-wide task list is intentionally cached, but a manual run may finish and mark the
       // task terminal while this scheduler pass is still waiting on other candidates. Re-read the
@@ -6022,12 +6035,22 @@ export class TaskExecutionService {
             nextRunAt: null,
           });
         }
+        const retryInMs = invalidDefinition
+          ? null
+          : Math.min(
+              TASK_LAUNCH_ERROR_BACKOFF_MAX_MS,
+              (this.launchErrorBackoff.get(task.id)?.delayMs ?? TASK_LAUNCH_ERROR_BACKOFF_MIN_MS / 2) * 2
+            );
+        if (retryInMs !== null) {
+          this.launchErrorBackoff.set(task.id, { until: Date.now() + retryInMs, delayMs: retryInMs });
+        }
         appendTaskSchedulerDebugLog('task.launch.error', {
           taskId: task.id,
           ticketId: task.ticketId,
           name: task.name,
           paused: invalidDefinition,
           agentUnavailable,
+          retryInMs,
           error: error instanceof Error ? error.message : String(error),
         });
         this.decrementActiveRun(task.id);
@@ -6044,6 +6067,7 @@ export class TaskExecutionService {
         scheduledStartsReservedThisTick = Math.max(0, scheduledStartsReservedThisTick - 1);
         continue;
       }
+      this.launchErrorBackoff.delete(task.id);
       appendTaskSchedulerDebugLog('task.launch.started', {
         taskId: task.id,
         ticketId: task.ticketId,
