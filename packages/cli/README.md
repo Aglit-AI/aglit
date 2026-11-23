@@ -315,6 +315,8 @@ aglit pipelines init --repo https://github.com/example/project.git --branch main
 aglit pipelines list
 aglit pipelines devices
 aglit pipelines promote PIPELINE_ID --to approval-check --run RUN_ID --source FULL_COMMIT
+aglit pipelines candidates PIPELINE_ID --to production
+aglit pipelines promote PIPELINE_ID --to production --source FULL_COMMIT
 ```
 
 `pipelines init` uses the current Git repository’s `origin` when you omit
@@ -322,6 +324,14 @@ aglit pipelines promote PIPELINE_ID --to approval-check --run RUN_ID --source FU
 Promote a specific run using its stage ID or `branch/stage` path. If the
 outcome is uncertain, retry with the same printed request ID via
 `--request-id UUID`. An authenticated CLI command confirms that promotion and preserves the saved progression gates. The device records the receipt on the run.
+
+A stage waiting for approval never blocks newer commits: they keep building and
+become new candidates. Each stage keeps a list of candidates (commit ID and
+message). `pipelines candidates` lists them, and `pipelines promote --source`
+deploys or redeploys one to that stage; for a manual-approval stage this is
+the approval. Add `--rebuild` to rerun the stages before it first. To deploy a
+commit the workflow never reached, add `--bypass --reason TEXT`; the device
+records who did it and why.
 
 ### Models
 

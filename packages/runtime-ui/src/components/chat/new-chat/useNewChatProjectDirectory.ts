@@ -58,6 +58,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const catalog = useRef<{scope: string; projects: SharedProject[]}>({scope, projects: []});
   const rememberedChoice = useRef<{scope: string; path: string | null; id?: string; name?: string}>(readChoice(scope, reviewOnly));
   const registrations = useRef(new Map<string, Promise<void>>());
+  // Background restores that the runtime refused (for example a project outside this
+  // employee or team). Focus, visibility and phone-sync refreshes must not retry them in
+  // a loop; picking the project again still tries.
+  const refusedRestores = useRef(new Map<string, string>());
   const pending = useRef<{scope: string; next: string; version: number} | null>(null);
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
@@ -141,11 +145,20 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const selected = remembered?.path ?? (rememberedId ? null : local) ?? defaultProject(shared, readProjects(scope))?.path ?? null;
         const project = shared.find(item => item.enabled && item.path === selected);
         if (project?.requires_mount) {
+          const restoreKey = JSON.stringify([identity, project.id]);
+          const refused = refusedRestores.current.get(restoreKey);
+          if (refused !== undefined) {
+            setSelection({scope, path:null, projects:shared.map(item => item.path), label:project.name});
+            setFailure({scope, error:refused});
+            return;
+          }
           try { await openShared(project, version); }
           catch (error) {
+            const message = error instanceof Error ? error.message : 'The shared project is unavailable.';
+            refusedRestores.current.set(restoreKey, message);
             if (current && version === revision.current && activeIdentity.current === identity) {
               setSelection({scope, path:null, projects:shared.map(item => item.path), label:project.name});
-              setFailure({scope, error:error instanceof Error ? error.message : 'The shared project is unavailable.'});
+              setFailure({scope, error:message});
             }
           }
         } else persist(selected, recentProjects(selected, shared, readProjects(scope), true));
@@ -213,6 +226,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     if (project && project.requires_mount) {
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
       setFailure({scope, error:''});
+      refusedRestores.current.delete(JSON.stringify([identity, project.id]));
       void openShared(project, version).catch(error => {
         if (activeIdentity.current === identity && revision.current === version)
           setFailure({scope, error:error instanceof Error ? error.message : 'The shared project is unavailable.'});

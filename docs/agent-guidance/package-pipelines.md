@@ -63,18 +63,43 @@ stages:
 The controller keeps a reusable local checkout and coalesces pending source
 revisions. The build command decides what it can reuse on its runner.
 
-Queue rule: pushing never cancels. Each pipeline has one active run and one
-"next" slot. Once a run is created it finishes its automatic stages through
-Staging (including Staging publish workflows), even while its first step waits
-for admission or its runner is unavailable. Newer pushes only overwrite the next
-slot, so it always holds the latest commit and commits in between are never
-built. When the active run settles, the next slot's commit starts. A run that
-failed, or that is idle at a closed production approval or paused stage, yields
-to the next slot without blocking it; an approved or started production stage
-keeps its candidate. In a multi-branch run (for example Host or Mobile), a branch
-that never started because its runner is unavailable yields once the other
-branches finish; a run with no started work waits for its runner. An explicit
-**Run** request from the Console keeps its existing replacement rules. Use a
+Queue rule: pushing never cancels, and a gate never blocks newer commits. A
+pipeline keeps several **open runs** (`openRunIds` in `state.json`, newest first;
+`activeRunId` is the newest). A new commit is admitted at once unless 4 runs
+already have automatic work in flight; then it waits in `pendingSourceCommit`
+(only the latest commit is kept). A run whose remaining steps all wait at a
+closed gate (manual approval or paused stage) holds no source lane and does not
+count toward that limit, so newer commits keep running earlier stages and the
+same stage. Steps share a lane (one source directory: the controller checkout or
+a target's package directory) one attempt at a time; a run's later local step
+restores its own commit first.
+
+Latest wins per stage: once a newer commit reaches a stage (it is running or done
+there, or waits there with its predecessors done), an older run's unstarted copy
+of that stage closes as `Superseded by newer candidate` or `Newer candidate
+available`. Started work always finishes and an approved stage is kept.
+
+**Stage candidates.** A commit becomes a candidate for a stage when every stage
+before it succeeded (`progressed`) or when a person bypasses the workflow
+(`bypass`). The controller keeps the last 20 per stage in
+`stageCandidates[stage]` (commit id, commit message, origin, deployments) and
+the stage's current commit in `stageDeployed[stage]`. Each stage card in the
+Console lists its candidates with **Deploy** / **Redeploy**; the CLI lists them
+with `aglit pipelines candidates PIPELINE_ID [--to STAGE]` and deploys with
+`aglit pipelines promote PIPELINE_ID --to STAGE --source COMMIT`. Deploying a
+closed candidate starts a small run of that stage and its successors from the
+candidate's frozen definition (`run.deployment`); `--rebuild` also reruns the
+stages before it, for when a newer build replaced the artifact (deploy steps
+check source-bound build receipts and fail rather than ship the wrong build).
+
+Approval rules do not change: deploying to a manual-approval stage **is** that
+stage's one-time approval for that commit, with the same request binding and
+receipt as `promote`. A paused stage must be resumed first. **Bypass**
+(`--bypass --reason TEXT`, or *Deploy another commit…* in the Console) deploys a
+commit the workflow never progressed: it needs a reason, the commit must be on
+the tracked branch and define the stage, a Pipeline workflow task can never
+bypass, and every deploy/bypass is recorded in the run file and the bounded
+`candidateAudit` log in `state.json`. Use a
 source-bound artifact handoff when separate devices build and deploy a release.
 The schema is `packages/types/schema/pipeline-config.schema.json`. The installed
 Desktop generation supplies the controller through its signed updater.

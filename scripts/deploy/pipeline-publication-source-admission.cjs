@@ -55,7 +55,7 @@ function observe(binding){
   const state=registered?.state??record(path.join(stateRoot,'state.json'));
   need(state.version===1&&state.pipelines&&state.repositories);
   const entries=Object.entries(state.pipelines);need(entries.length<=4096);
-  const selected=entries.filter(([,value])=>value.activeRunId===runId);need(selected.length===1);
+  const selected=entries.filter(([,value])=>(Array.isArray(value.openRunIds)?value.openRunIds:value.activeRunId?[value.activeRunId]:[]).includes(runId));need(selected.length===1);
   const [pipelineId,pipeline]=selected[0];
   need(/^pipeline-[a-f0-9]{32}$/.test(pipelineId)&&pipeline.id===pipelineId);
   const repository=state.repositories[pipeline.repositoryId];

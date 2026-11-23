@@ -664,19 +664,25 @@ const extractTaskRunEmployeeId = (run: unknown): string | undefined => {
 // Agents waiting on another task tend to call get in a tight loop (2,170 reads
 // in 70 minutes on one device), and each read competes with every Console
 // request on the main thread. Pace repeated reads of the same task from the
-// same agent chat to one per interval. Console and CLI reads carry no chat
-// context and are never delayed.
+// same agent chat to one per interval. Console, desktop UI and CLI reads are
+// never delayed: they ask not to be recorded (persistExecution: false), and a
+// Console chat header passes its chat session, so the session alone cannot
+// tell them apart from an agent. Paced callers waiting at the same time share
+// one slot; stacking them made the fourth concurrent read wait 45 s.
 const AGENT_TASK_POLL_INTERVAL_MS = 15_000;
 const AGENT_TASK_POLL_LIMIT = 2_000;
 const agentTaskPollAt = new Map<string, number>();
-async function paceAgentTaskPoll(sessionId: unknown, taskId: unknown): Promise<void> {
+async function paceAgentTaskPoll(sessionId: unknown, taskId: unknown, context?: ToolExecutionContext): Promise<void> {
+  if (context?.persistExecution === false) return;
   if (typeof sessionId !== 'string' || !sessionId || typeof taskId !== 'string' || !taskId) return;
   const key = sessionId + '\n' + taskId.trim();
   const now = Date.now();
   const previous = agentTaskPollAt.get(key);
-  const wait = previous === undefined ? 0 : Math.max(0, previous + AGENT_TASK_POLL_INTERVAL_MS - now);
+  const due = previous === undefined ? now
+    : previous > now ? previous : Math.max(now, previous + AGENT_TASK_POLL_INTERVAL_MS);
+  const wait = due - now;
   agentTaskPollAt.delete(key);
-  agentTaskPollAt.set(key, now + wait);
+  agentTaskPollAt.set(key, due);
   while (agentTaskPollAt.size > AGENT_TASK_POLL_LIMIT) {
     agentTaskPollAt.delete(agentTaskPollAt.keys().next().value as string);
   }
@@ -909,7 +915,7 @@ export class TaskTool extends BaseTool {
         case 'set_notification_preferences':
           return await this.notificationPreferences(scopedArgs, context);
         case 'get':
-          await paceAgentTaskPoll(scopedArgs._contextSessionId, scopedArgs.taskId);
+          await paceAgentTaskPoll(scopedArgs._contextSessionId, scopedArgs.taskId, context);
           return await this.getTask(scopedArgs);
         case 'send_intro_email':
           return await this.sendIntroEmail(scopedArgs);

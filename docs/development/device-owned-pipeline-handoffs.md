@@ -6,6 +6,8 @@ Each step or workflow consumes work from its predecessor’s device. The device 
 
 A Git trigger or an authorized manual trigger pins the source revision, the Pipeline configuration hash, and the runner requirements for each node. The trigger enqueues only root nodes. The device that admits a node checks the package, source, configuration, node identity, and worker eligibility against the approved definition. It resolves the command from the pinned package scripts, never from the incoming message. The same rules apply to agent workflows and command steps.
 
+A pipeline may have several open runs at once. A run that waits only at a gate holds no lane, so newer commits keep running earlier stages and the same stage; each stage keeps a bounded list of commit candidates that a person can deploy or redeploy. See [package Pipelines](../agent-guidance/package-pipelines.md) for the admission and candidate rules.
+
 ## Queue ownership and claims
 
 The device that completes a step owns the offers for its direct successors. Eligible devices pull from that queue. An offer does not bind to a particular worker until an authorized worker claims it. Claiming retains the offer and records the worker and attempt durably. A disconnected worker retains its claim until its execution reaches a verified terminal state.

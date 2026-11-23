@@ -300,7 +300,8 @@ async function aggregate(options?: RefreshOptions) {
               controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, canCancelRun: result.permissions?.cancelRun === true,
                 canCancelStep: result.permissions?.cancelStep === true, sourceCommit: pipeline.sourceCommit,
                 gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
-                ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
+                ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(Array.isArray(pipeline.openRunIds) ? {openRunIds:pipeline.openRunIds} : {}),
+                ...(pipeline.stageCandidates ? {stageCandidates:pipeline.stageCandidates} : {}), ...(pipeline.stageDeployed ? {stageDeployed:pipeline.stageDeployed} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
                 ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
               target: null, gates: [], recoveries: [], builds: [] });
           }
@@ -403,7 +404,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     const access = await pipeline<Json>(owner.device, 'list');
     assertScope(owner.device.deviceId, requestEpoch);
     const current = access.pipelines?.find((item: Json) => item.id === owner.pipeline.id);
-    if (access.permissions?.manage !== true || current?.activeRunId !== parameters.runId)
+    if (access.permissions?.manage !== true || !(Array.isArray(current?.openRunIds) ? current.openRunIds : [current?.activeRunId]).includes(parameters.runId))
       throw Error('Pipeline ownership or active run changed. Refresh before cancelling.');
     const run = await pipeline<Json>(owner.device, 'get_run', { pipelineId: owner.pipeline.id, runId: parameters.runId });
     assertScope(owner.device.deviceId, requestEpoch);
@@ -430,6 +431,13 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     const owner = owners.get(parameters.pipelineId);
     if (!owner || !body || typeof body !== 'object' || Array.isArray(body)) throw Error('Pipeline candidate is unavailable.');
     const value = await pipeline<Json>(owner.device, 'promote', { ...body, pipeline_id: owner.pipeline.id });
+    assertScope(owner.device.deviceId, requestEpoch);
+    return { handled: true, value };
+  }
+  if (name === 'deviceDeploy') {
+    const owner = owners.get(parameters.pipelineId);
+    if (!owner || !body || typeof body !== 'object' || Array.isArray(body)) throw Error('Pipeline candidate is unavailable.');
+    const value = await pipeline<Json>(owner.device, 'deploy', { ...body, pipelineId: owner.pipeline.id });
     assertScope(owner.device.deviceId, requestEpoch);
     return { handled: true, value };
   }
@@ -664,9 +672,12 @@ function setupRegistration() {
       const listed = await pipeline<Json>(device, 'list');
       if (revision !== suggestionRevision || listed.permissions?.manage !== true) return;
       const wanted = identity(source.repositoryUrl);
-      if ((listed.repositories || []).some((value: Json) => typeof value.repositoryUrl === 'string' && identity(value.repositoryUrl) === wanted)) return;
+      const matches = (listed.repositories || []).filter((value: Json) => typeof value.repositoryUrl === 'string' && identity(value.repositoryUrl) === wanted);
+      // A registration that discovered no pipelines (for example, a config error) still needs attention.
+      if (matches.some((value: Json) => Array.isArray(value.pipelineIds) && value.pipelineIds.length > 0)) return;
       suggestion = source;
-      bannerText.textContent = source.name + ' has no Pipelines set up on ' + (device.name || 'this device') + '. Find its .aglit/pipelines.yaml files to enable them.';
+      bannerText.textContent = source.name + (matches.length ? ' is connected on ' : ' has no Pipelines set up on ') + (device.name || 'this device') +
+        (matches.length ? ' but has no Pipelines yet.' : '.') + ' Find its .aglit/pipelines.yaml files to enable them.';
       banner.style.display = 'flex';
     } catch { /* The list and New Pipeline stay available. */ }
   };

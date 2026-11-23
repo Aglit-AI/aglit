@@ -135,8 +135,10 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
   })();
   const entry = { at: Date.now(), promise };
   sharedReads.set(cacheKey, entry);
-  promise.catch(() => {
-    if (sharedReads.get(cacheKey) === entry) sharedReads.delete(cacheKey);
+  // A device that timed out or was briefly unreachable must not pin the
+  // partial result for the whole reuse window; the hook retries it.
+  promise.then(read => read.partial, () => true).then(drop => {
+    if (drop && sharedReads.get(cacheKey) === entry) sharedReads.delete(cacheKey);
   });
   return promise;
 }
@@ -218,8 +220,19 @@ export function useChatStars(
       }
       setState({ accountKey, choices: [...next.values()], ready: true });
       loadedAccount.current = accountKey;
-      retryAttempt.current = 0;
-      setError('partial' in response && response.partial ? 'Some chat stars could not be loaded from their devices.' : null);
+      const partial = 'partial' in response && response.partial === true;
+      setError(partial ? 'Some chat stars could not be loaded from their devices.' : null);
+      if (!partial) {
+        retryAttempt.current = 0;
+      } else {
+        // One slow or reconnecting device is usually back within seconds.
+        const delay = STAR_READ_RETRY_DELAYS_MS[retryAttempt.current++];
+        if (delay !== undefined) {
+          retryTimer.current = window.setTimeout(() => {
+            if (epoch === generation.current && accountRef.current === accountKey) void refresh();
+          }, delay);
+        }
+      }
     } catch {
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       // A network blip or device reconnect must not flash an error on every

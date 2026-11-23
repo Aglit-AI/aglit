@@ -31,6 +31,27 @@ import type { EmployeeManagementService } from '../services/agent/employee-manag
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_EXACT_PATTERN_RE = EMAIL_CANDIDATE_RE;
 const EMAIL_DOMAIN_WILDCARD_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+/** Closed codes for enrollment refusals; exception text never reaches the log. */
+const ENROLLMENT_DENIAL_CAUSES: Record<string, string> = {
+  'Enrollment scope denied': 'scope',
+  'Enrollment destination mismatch': 'destination_mismatch',
+  'Enrollment roster unavailable': 'roster_unavailable',
+  'Team enrollment identity unavailable': 'own_identity_not_in_roster',
+  'Enrollment team changed': 'team_changed',
+  'Enrollment issuer is not locally trusted': 'issuer_not_in_roster',
+  'Enrollment grant expired': 'grant_expired',
+  'Enrollment grant does not include this computer': 'computer_not_in_grant',
+  'Device enrollment verification failed': 'grant_invalid',
+  'Enrollment destination changed': 'computer_key_changed',
+  'Invalid enrollment signing key': 'signing_key_invalid',
+  'Enrollment possession proof failed': 'possession_proof_failed',
+  'Invalid enrollment request': 'request_invalid',
+  'Native enrollment account changed': 'account_changed',
+  'Enrollment client keys changed': 'client_keys_changed',
+  'Enrollment account denied': 'account_denied',
+  'Enrollment session unavailable': 'session_unavailable',
+};
+
 export const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
 export const PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM = 'sessionId';
@@ -947,7 +968,9 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
           resolvedEmployeeId: await resolveDeviceAuthEmployeeId(req) })) });
     } catch {
       // Closed stage identifiers only: no accounts, tokens, keys or exception text.
-      console.warn('[RemoteAccessAuth] session_resume_denied:' + stage, {
+      // Logged as an error: the device log keeps only errors, and every denial
+      // sends the browser back to verification.
+      console.error('[RemoteAccessAuth] session_resume_denied:' + stage, {
         at: Date.now(), status: 401,
       });
       res.status(401).json({ authenticated: false, reason: 'session_resume_denied_' + stage });
@@ -1030,9 +1053,12 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       // deny this request without invalidating an otherwise enrolled browser.
       const revoked = error instanceof RemoteClientEnrollmentRevokedError;
       const unavailable = unavailableOnError && !revoked;
-      console.warn('[RemoteAccessAuth] enrollment_restore_' +
+      // Logged as an error: the device log keeps only errors, and a denial sends
+      // the browser back to verification. The cause is a closed code, never text.
+      console.error('[RemoteAccessAuth] enrollment_restore_' +
         (unavailable ? 'unavailable:' : 'denied:') + (revoked ? 'revoked' : stage), {
           at: Date.now(), status: unavailable ? 503 : 401, requiresTwoFactor: !unavailable,
+          cause: error instanceof Error ? ENROLLMENT_DENIAL_CAUSES[error.message] ?? 'other' : 'other',
           expired: typeof body.enrollment?.certificate?.expiresAt === 'number' &&
             body.enrollment.certificate.expiresAt <= Date.now(),
           explicitTeam: Boolean(body.teamEnrollment),

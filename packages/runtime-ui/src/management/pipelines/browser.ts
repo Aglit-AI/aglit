@@ -10,7 +10,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   proof = { readPipelineProof, proofImageReference, proofDeviceId }, stageComponents = pipelineStageComponents) {
   const { readPipelineProof: readProof, proofImageReference: imageReference, proofDeviceId: validDeviceId } = proof;
   type PipelineView = components['schemas']['PipelineView'];
-  type View = PipelineView & { management?: PipelineView['management'] & { canCancelStep?: boolean } };
+  // A commit becomes a stage candidate when its predecessors succeeded, or when a person bypassed the workflow.
+  type Candidate = { sourceCommit: string; subject: string; runId: string; origin: 'progressed' | 'bypass'; recordedAt: string;
+    requestedBy?: string; reason?: string; deployments?: Array<{ runId: string; status: string; startedAt?: string; completedAt?: string; requestedBy?: string }> };
+  type View = PipelineView & { management?: PipelineView['management'] & { canCancelStep?: boolean; openRunIds?: string[];
+    stageCandidates?: Record<string, Candidate[]>; stageDeployed?: Record<string, { sourceCommit: string; runId: string; completedAt: string }> } };
   type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
   type Remote = {
     api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>,options?:RefreshOptions):Promise<{handled:boolean;value?:unknown}>;
@@ -408,6 +412,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (workflow) card.classList.add('workflow-child');
     const body = element('div', undefined, 'stage-body');
     append(body, renderTargetMetadata(view, step.id));
+    if (!workflow && view.management) append(body, renderCandidates(view, step));
     if (view.management?.canManage && view.run && !view.run.historicalOnly && !view.run.cancelRequestedAt && !step.cancellationRequested && attempt && !attempt.historicalOnly &&
         attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
       const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
@@ -448,7 +453,61 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (attempt) append(body, renderLogs(attempt, view.runnerId));
     return collapsible(card, body, view.definition.id + '/' + step.id);
   }
-  const openStages = new Set<string>();
+  const openStages = new Set<string>(), openCandidates = new Set<string>();
+  function deployCandidate(view: Queue, step: Step, sourceCommit: string, options: { bypass?: string; rebuild?: boolean } = {}) {
+    return changeDevicePipeline(view, 'deviceDeploy', { stage: step.id, sourceCommit, expectedRevision: view.management!.revision,
+      requestId: crypto.randomUUID(), ...(options.bypass ? { bypass: true, reason: options.bypass } : {}), ...(options.rebuild ? { rebuild: true } : {}) });
+  }
+  /** Each stage lists its candidates (commit id + message) to deploy or redeploy. Manual-approval
+   * stages keep their rule: deploying to one is that stage's one-time approval for that commit. */
+  function renderCandidates(view: Queue, step: Step) {
+    const management = view.management!, list = management.stageCandidates?.[step.id] ?? [], deployed = management.stageDeployed?.[step.id];
+    const key = view.definition.id + '/' + step.id, box = element('details', undefined, 'stage-candidates');
+    box.open = openCandidates.has(key);
+    box.ontoggle = () => { if (box.open) openCandidates.add(key); else openCandidates.delete(key); };
+    append(box, element('summary', 'Candidates' + (list.length ? ' (' + list.length + ')' : '')));
+    const disabled = !management.canManage || !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
+    const approval = step.manualApproval === true, name = stepName(step);
+    const confirm = async (verb: string, candidate: Candidate, rebuild = false) => {
+      const detail = element('p', (approval ? 'This approves ' + name + ' for ' : 'This runs ' + name + ' for ') + short(candidate.sourceCommit) +
+        (candidate.subject ? ' (' + candidate.subject + ')' : '') + (rebuild ? ', rebuilding the stages before it first.' : '.'));
+      if (await confirmDialog(verb + ' to ' + name + '?', detail, verb)) await deployCandidate(view, step, candidate.sourceCommit, { rebuild });
+    };
+    for (const candidate of list) {
+      const last = candidate.deployments?.[0], current = deployed?.sourceCommit === candidate.sourceCommit;
+      const row = element('div', undefined, 'candidate-row'), label = element('div', undefined, 'candidate-label');
+      const title = element('div'); append(title, element('code', short(candidate.sourceCommit)), element('span', ' ' + (candidate.subject || 'No commit message')));
+      const facts = [current ? 'Deployed here' : '', candidate.origin === 'bypass' ? 'Bypass' + (candidate.reason ? ': ' + candidate.reason : '') : 'Progressed',
+        last ? 'Last deploy ' + last.status : 'Not deployed yet', date(candidate.recordedAt)].filter(Boolean).join(' · ');
+      append(label, title, element('small', facts, 'muted'));
+      const verb = current || candidate.deployments?.length ? 'Redeploy' : 'Deploy';
+      const actions = element('div', undefined, 'candidate-actions');
+      const deploy = actionButton(verb, () => confirm(verb, candidate));
+      deploy.disabled = disabled; deploy.setAttribute('aria-label', verb + ' ' + short(candidate.sourceCommit) + ' to ' + name); append(actions, deploy);
+      if (last && ['failed', 'interrupted'].includes(last.status)) {
+        const rebuild = actionButton('Rebuild and deploy', () => confirm('Rebuild and deploy', candidate, true));
+        rebuild.disabled = disabled; append(actions, rebuild);
+      }
+      append(row, label, actions); append(box, row);
+    }
+    if (!list.length) append(box, element('small', 'No candidates yet. A commit becomes a candidate once the stages before it succeed.', 'muted'));
+    if (management.canManage) {
+      const bypass = actionButton('Deploy another commit…', async () => {
+        const detail = element('div'), commit = element('input'), reason = element('textarea');
+        commit.placeholder = 'Full commit id (40 characters)'; commit.maxLength = 40; commit.spellcheck = false;
+        reason.placeholder = 'Why the workflow is bypassed'; reason.maxLength = 500; reason.rows = 3;
+        const field = (text: string, input: HTMLElement) => { const item = element('label', text, 'candidate-field'); append(item, input); return item; };
+        append(detail, element('p', 'Bypass the workflow for a commit that has not progressed to ' + name + '. Your account and reason are recorded on the device.' +
+          (approval ? ' This also approves the stage for that commit.' : '')), field('Commit', commit), field('Reason', reason));
+        if (!await confirmDialog('Bypass the workflow?', detail, 'Deploy')) return;
+        const sha = commit.value.trim().toLowerCase(), why = reason.value.trim();
+        if (!/^[a-f0-9]{40}$/.test(sha) || !why) { message.textContent = 'Enter the full 40-character commit id and a reason.'; return; }
+        await deployCandidate(view, step, sha, { bypass: why });
+      });
+      bypass.disabled = disabled; append(box, bypass);
+    }
+    return box;
+  }
   /** The card shows name, status and one summary line; its details open on click. */
   function collapsible(card: HTMLElement, body: HTMLElement, key: string) {
     card.classList.add('stage-card'); card.tabIndex = 0;
@@ -837,6 +896,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (pending || !active || needsSignIn) return;
     const controller = new AbortController(); reads.add(controller);
     pending = true;
+    // The first read waits on every device; never let a slow load look like "no pipelines".
+    const loading = !readAvailable && !pipelines.length && !message.textContent;
+    if (loading) message.textContent = 'Loading pipelines…';
     try {
       const value = await api('pipelines', undefined, '', {}, {
         signal: controller.signal,
@@ -846,6 +908,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       applyReadModel(value);
     } catch {
       // Keep the last device report. Its timestamp still governs control availability.
+      if (loading && message.textContent === 'Loading pipelines…') message.textContent = 'Pipelines are unavailable right now. Refresh to retry.';
       if (active && !controller.signal.aborted) render();
     } finally {
       reads.delete(controller); pending = false;

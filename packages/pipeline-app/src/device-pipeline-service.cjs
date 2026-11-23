@@ -20,8 +20,10 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {createPipelineControls,isIdleApprovalRun,isIdleUnavailableRun,isIdleUnstartedBranchRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const {isRunPromoted,promotionPrerequisitesComplete}=require('./pipeline-promotion.cjs');
+const openRuns=require('./pipeline-open-runs.cjs');
+const {openRunIds,syncActiveRun,isOpenRun,openRun,closeRun}=openRuns;
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
@@ -288,7 +290,7 @@ function createDevicePipelineService(options = {}) {
     return output;
   }
   function safePublicPipeline(value) {
-    const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,controlReceipts,legacyAdoption,legacyCompanionAdoption,...result}=value;
+    const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,controlReceipts,legacyAdoption,legacyCompanionAdoption,candidateAudit,admissionWaitReason,...result}=value;
     const repository=repo(value.repositoryId);
     const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch,targetMetadata:pipelineTargetMetadata({config:value.config,repositoryUrl:repository.repositoryUrl,packagePath:value.packagePath,sourceCommit:value.sourceCommit})};
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
@@ -428,7 +430,7 @@ function createDevicePipelineService(options = {}) {
   async function previousCompletedRun(value){
     for(const id of value.runIds.slice(0,32)){
       let run;try{run=getRunRecord(value.id,id);}catch{continue;}
-      if(run.imported||run.status!=='succeeded'||run.repositoryId!==value.repositoryId||!run.buildDirectory||!run.cacheDirectory||run.id===value.activeRunId)continue;
+      if(run.imported||run.status!=='succeeded'||run.repositoryId!==value.repositoryId||!run.buildDirectory||!run.cacheDirectory||isOpenRun(value,run.id))continue;
       try{await git(repo(value.repositoryId),['merge-base','--is-ancestor',run.sourceCommit,value.sourceCommit]);return run;}catch{/* Optional donor admission never changes source selection. */}
     }
     return null;
@@ -448,13 +450,14 @@ function createDevicePipelineService(options = {}) {
         // The catalog keeps a target's frozen source while any native/agent
         // admission is unsettled, including a paused continuation of that run.
         await assertTargetReusable();
-        for(const value of Object.values(state.pipelines)){
-          if(!value.activeRunId)continue;
-          const run=getRunRecord(value.id,value.activeRunId);
+        for(const value of Object.values(state.pipelines))for(const openId of openRunIds(value)){
+          const run=getRunRecord(value.id,openId);
           const admittedSource=run.cacheReuse?.source?.layout==='reusable-v1'?run.buildDirectory:undefined;
           const owns=run.buildDirectory===directory||run.nodes.some(node=>node.branch&&reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource)===directory);
           if(!owns)continue;
-          if(run.sourceCommit!==sourceCommit||digest(JSON.stringify([...run.sourcePaths].sort()))!==digest(JSON.stringify([...sourcePaths].sort())))throw Error('Original active Pipeline run retains its source');
+          // Open runs share lanes: another commit may take this directory once
+          // no unclosed step of an open run is inside it. A run's later local
+          // step restores its own commit first (see launch).
           for(const command of run.commands){
             const node=run.nodes.find(item=>item.key===command.key),selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource):run.buildDirectory;
             if(selected===directory&&command.attempts.some(attempt=>['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))throw Error('Original Pipeline command retains its source');
@@ -466,24 +469,33 @@ function createDevicePipelineService(options = {}) {
   async function admit(value) {
     if(state.controllerDrain)return;
     if(closed)return;
-    // Source refresh coalesces new commits in one pending slot. Only the
-    // current run can release its active slot through normal settlement.
-    if (value.removedSourceCommit || !value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
-    if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore){value.status='waiting';value.waitReason='Preserved original package queue backoff';return;}
-    if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
+    delete value.admissionWaitReason;
+    // Several runs may be open. A run waiting only at a gate holds no lane and
+    // does not count toward the limit, so newer commits always reach earlier
+    // stages and the same stage as new candidates.
+    if (value.removedSourceCommit || !value.pendingSourceCommit || value.status==='configuration-error') return;
+    const wait=reason=>{value.admissionWaitReason=reason;if(!value.activeRunId){value.status='waiting';value.waitReason=reason;}save();};
+    const open=openRunIds(value).map(id=>{try{return getRunRecord(value.id,id);}catch{return null;}}).filter(Boolean);
+    const parked=run=>openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive});
+    if(open.some(run=>run.sourceCommit===value.sourceCommit&&run.configRevision===value.configRevision&&!run.deployment&&!parked(run)))
+      return wait('This commit is already running; a repeated request starts after it');
+    const busy=open.filter(run=>!parked(run)).length;
+    if(busy>=openRuns.OPEN_RUN_LIMIT)return wait('Waiting for one of '+busy+' runs in flight to finish');
+    if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore)return wait('Preserved original package queue backoff');
+    if(value.preparationHold)return wait(value.preparationHold);
     const owner=repo(value.repositoryId);
-    if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
-    if(!value.nodes.some(node=>!node.needs.length&&(node.manualApproval===true||(value.gates[node.key]??node.enabledByDefault)!==false))){
-      value.status='waiting';value.waitReason='All initial Pipeline stages are paused';save();return;
-    }
+    if(owner.admissionHold)return wait(owner.admissionHold);
+    if(!value.nodes.some(node=>!node.needs.length&&(node.manualApproval===true||(value.gates[node.key]??node.enabledByDefault)!==false)))
+      return wait('All initial Pipeline stages are paused');
     if (options.admissionPolicy) {
       const policy=await options.admissionPolicy(safePublicPipeline(value),value.pendingSourceCommit);
-      if (!policy?.allowed) { value.status='waiting';value.waitReason=policy?.reason || 'Existing pipeline ownership must finish';return; }
+      if (!policy?.allowed) return wait(policy?.reason || 'Existing pipeline ownership must finish');
     }
     const record=repo(value.repositoryId), id=crypto.randomUUID();
     const cacheDirectory=cacheRoot(value);
     const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
     privateMkdir(path.dirname(buildDirectory));
+    if(laneHeld(buildDirectory))return wait('Waiting for an earlier run\'s local step to release the build source');
     const previous=await previousCompletedRun(value);
     let sourceReuse;
     try{sourceReuse=await prepareBuildSource(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8));}
@@ -491,19 +503,7 @@ function createDevicePipelineService(options = {}) {
     delete value.lastError;delete value.waitReason;
     const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
     if(actual!==value.sourceCommit) throw Error('Retained Pipeline source revision mismatch');
-    const byPackage=new Map();
-    const scriptDefinitions={};
-    for (const node of value.nodes.filter(node=>node.command)) {
-      if (node.shellCommand) { scriptDefinitions[scriptKey(node)]=node.shellCommand; continue; }
-      const directory=node.packageSource||value.packagePath;
-      if (!byPackage.has(directory)) {
-        const file=directory==='.'?'package.json':directory+'/package.json';
-        byPackage.set(directory,JSON.parse(await source(record,file,value.sourceCommit)).scripts||{});
-      }
-      const script=byPackage.get(directory)[node.command];
-      if (typeof script !== 'string') throw Error('Missing admitted package script: ' + scriptKey(node));
-      scriptDefinitions[scriptKey(node)]=script;
-    }
+    const scriptDefinitions=await admittedScripts(record,value.nodes,value.packagePath,value.sourceCommit);
     // An approval belongs to one candidate; never inherit a previous release grant.
     for(const node of value.nodes)if(node.manualApproval===true)value.gates[node.key]=false;
     if(value.nodes.some(node=>node.manualApproval===true))value.gateRevision=(value.gateRevision??0)+1;
@@ -511,7 +511,133 @@ function createDevicePipelineService(options = {}) {
       config:clone(value.config),nodes:clone(value.nodes),sourcePaths:clone(value.sourcePaths),packagePath:value.packagePath,packageName:value.packageName,cacheDirectory,buildDirectory,
       scriptDefinitions,previousRunId:previous?.id,cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:now(),startedAt:now(),commands:value.nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
     saveRun(run);
-    value.runIds=[id,...value.runIds].slice(0,MAX_HISTORY);value.activeRunId=id;delete value.pendingSourceCommit;delete value.waitReason;value.status='running';save();
+    value.runIds=[id,...value.runIds].slice(0,MAX_HISTORY);openRun(value,id);delete value.pendingSourceCommit;delete value.waitReason;delete value.admissionWaitReason;value.status='running';save();
+  }
+  async function admittedScripts(record,nodes,packagePath,sourceCommit){
+    const byPackage=new Map(),scriptDefinitions={};
+    for (const node of nodes.filter(node=>node.command)) {
+      if (node.shellCommand) { scriptDefinitions[scriptKey(node)]=node.shellCommand; continue; }
+      const directory=node.packageSource||packagePath;
+      if (!byPackage.has(directory)) {
+        const file=directory==='.'?'package.json':directory+'/package.json';
+        byPackage.set(directory,JSON.parse(await source(record,file,sourceCommit)).scripts||{});
+      }
+      const script=byPackage.get(directory)[node.command];
+      if (typeof script !== 'string') throw Error('Missing admitted package script: ' + scriptKey(node));
+      scriptDefinitions[scriptKey(node)]=script;
+    }
+    return scriptDefinitions;
+  }
+  // A lane is one source directory. It is held while any open run has an
+  // unclosed local attempt there; remote targets serialize their own lanes.
+  function laneHeld(directory,exceptRunId){
+    const reusable=require('./pipeline-build-source.cjs');
+    for(const value of Object.values(state.pipelines))for(const runId of openRunIds(value)){
+      if(runId===exceptRunId)continue;
+      let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
+      const admittedSource=run.cacheReuse?.source?.layout==='reusable-v1'?run.buildDirectory:undefined;
+      for(const command of run.commands){
+        const node=run.nodes.find(item=>item.key===command.key);
+        const selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource):run.buildDirectory;
+        if(selected===directory&&command.attempts.some(attempt=>attempt.kind!=='remote'&&['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))return true;
+      }
+    }
+    return false;
+  }
+  // Deploy or redeploy one stage's candidate. Manual-approval stages: this call
+  // IS the one-time approval (same binding and receipt as promoteRun). Bypass
+  // deploys a commit the workflow never progressed to the stage; it needs a
+  // person (the tool layer refuses agents), a reason, and leaves an audit entry.
+  async function deployCandidate(id,input){
+    const keys=['stage','sourceCommit','requestId','requestedBy','expectedRevision','bypass','reason','rebuild'];
+    if(!input||typeof input!=='object'||Object.keys(input).some(key=>!keys.includes(key))||typeof input.stage!=='string'||!input.stage||input.stage.length>200||
+      !commitId(input.sourceCommit)||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(input.requestId||'')||
+      typeof input.requestedBy!=='string'||!input.requestedBy||input.requestedBy.length>320||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0||
+      input.bypass!==undefined&&typeof input.bypass!=='boolean'||input.rebuild!==undefined&&typeof input.rebuild!=='boolean'||
+      input.reason!==undefined&&(typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500)||input.bypass===true&&input.reason===undefined)
+      throw Error('Invalid pipeline deploy request');
+    const conflict=message=>Object.assign(Error(message),{code:'PIPELINE_CONFLICT'});
+    if(state.controllerDrain)throw conflict('Pipeline controller is updating; retry after it finishes');
+    const value=pipeline(id);
+    if(value.status==='configuration-error'||value.removedSourceCommit)throw conflict('Fix the pipeline configuration before deploying');
+    const binding={stage:input.stage,sourceCommit:input.sourceCommit,expectedRevision:input.expectedRevision,bypass:input.bypass===true,rebuild:input.rebuild===true};
+    const retained=(value.candidateAudit||[]).find(item=>item.requestId===input.requestId);
+    if(retained){if(JSON.stringify(retained.binding)!==JSON.stringify(binding))throw conflict('Deploy request identifier already has a different binding');return safePublicPipeline(value);}
+    const revision=value.gateRevision??0;
+    if(revision!==input.expectedRevision||revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline progression changed; refresh before deploying');
+    const candidate=value.stageCandidates?.[input.stage]?.find(item=>item.sourceCommit===input.sourceCommit);
+    if(!candidate&&input.bypass!==true)throw conflict('This commit is not a candidate for '+input.stage+'. Bypass the workflow explicitly, with a reason, to deploy it.');
+    const origin=candidate?'candidate':'bypass';
+    const audit=(runId,action)=>{value.candidateAudit=[{requestId:input.requestId,binding,action,runId,origin,requestedBy:input.requestedBy,
+      ...(input.reason?{reason:input.reason.trim()}:{}),at:now()},...(value.candidateAudit||[])].slice(0,openRuns.CANDIDATE_AUDIT_LIMIT);};
+    // The candidate's own open run still waits at this stage: approve it there.
+    if(!input.rebuild)for(const runId of openRunIds(value)){
+      const run=getRunRecord(id,runId);if(run.sourceCommit!==input.sourceCommit||run.deployment)continue;
+      const command=run.commands.find(item=>item.id===input.stage),node=run.nodes.find(item=>item.key===input.stage);
+      if(command?.status!=='pending'||command.attempts.length||command.cancelRequestedAt||!node)continue;
+      if(node.manualApproval!==true){
+        if((value.gates[node.key]??node.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
+        throw conflict('This candidate is already queued for '+input.stage);
+      }
+      const promoted=await controls.promoteRun(id,{runId,sourceCommit:input.sourceCommit,environment:input.stage,expectedRevision:input.expectedRevision,requestId:input.requestId,requestedBy:input.requestedBy});
+      audit(runId,'approved');save();return promoted;
+    }
+    const busy=openRunIds(value).map(runId=>getRunRecord(id,runId)).filter(run=>!openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive})).length;
+    if(busy>=openRuns.OPEN_RUN_LIMIT)throw conflict('Too many runs in flight; retry when one finishes');
+    // Frozen definition: the candidate's run, else another run of this commit,
+    // else (bypass only) the commit's own pipeline file on the tracked branch.
+    const record=repo(value.repositoryId);
+    let basis;
+    for(const runId of [...new Set([candidate?.runId,...(value.runIds||[]).slice(0,200)].filter(Boolean))]){
+      try{const run=getRunRecord(id,runId);if(run.sourceCommit===input.sourceCommit&&!run.imported&&!run.historicalOnly&&run.nodes?.some(node=>node.key===input.stage)&&run.scriptDefinitions){basis=run;break;}}catch{}
+    }
+    const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
+    try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}catch{throw conflict('Commit is not on the tracked branch '+record.branch);}
+    let definition;
+    if(basis)definition={config:basis.config,nodes:basis.nodes,sourcePaths:basis.sourcePaths,packagePath:basis.packagePath,packageName:basis.packageName,configRevision:basis.configRevision,scriptDefinitions:basis.scriptDefinitions};
+    else{
+      const found=(await discover(record,input.sourceCommit,true)).find(item=>item.id===value.id);
+      if(!found||!found.nodes.some(node=>node.key===input.stage))throw conflict('Stage '+input.stage+' is not defined at that commit');
+      definition={config:found.config,nodes:found.nodes,sourcePaths:found.sourcePaths,packagePath:found.packagePath,packageName:found.packageName,configRevision:found.configRevision,
+        scriptDefinitions:await admittedScripts(record,found.nodes,found.packagePath,input.sourceCommit)};
+    }
+    const target=definition.nodes.find(node=>node.key===input.stage);
+    if(!target||target.workflow)throw conflict('Deploy target must be a stage');
+    if(target.manualApproval!==true&&(value.gates[target.key]??target.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
+    // The stage and its successors run; with rebuild, its predecessors too.
+    const included=new Set([target.key]);let grew=true;
+    while(grew){grew=false;for(const node of definition.nodes)if(!included.has(node.key)&&node.needs.some(key=>included.has(key))){included.add(node.key);grew=true;}}
+    if(input.rebuild){const walk=key=>{for(const need of definition.nodes.find(node=>node.key===key)?.needs||[])if(!included.has(need)){included.add(need);walk(need);}};walk(target.key);}
+    const nodes=clone(definition.nodes.filter(node=>included.has(node.key))).map(node=>({...node,needs:node.needs.filter(key=>included.has(key))}));
+    const runId=crypto.randomUUID(),cacheDirectory=cacheRoot(value),buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
+    privateMkdir(path.dirname(buildDirectory));
+    if(laneHeld(buildDirectory))throw conflict('Another run\'s local step holds the build source; retry when it finishes');
+    const sourceReuse=await prepareBuildSource(record,buildDirectory,input.sourceCommit,definition.sourcePaths,value.id+'-source-'+definition.configRevision.slice(0,8));
+    const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
+    if(actual!==input.sourceCommit)throw Error('Retained Pipeline source revision mismatch');
+    const approvedAt=now();
+    const run={id:runId,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,
+      config:clone(definition.config),nodes,sourcePaths:clone(definition.sourcePaths),packagePath:definition.packagePath,packageName:definition.packageName,cacheDirectory,buildDirectory,
+      scriptDefinitions:clone(definition.scriptDefinitions),cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:approvedAt,startedAt:approvedAt,
+      deployment:{stage:target.key,origin,...(basis?{basisRunId:basis.id}:{}),requestId:input.requestId,requestedBy:input.requestedBy,
+        ...(input.reason?{reason:input.reason.trim()}:{}),rebuild:input.rebuild===true,requestedAt:approvedAt},
+      commands:nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
+    if(target.manualApproval===true){
+      run.promotions={[target.key]:{runId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,approvedAt}};
+      run.promotionReceipts=[{requestId:input.requestId,binding:{runId,sourceCommit:input.sourceCommit,environment:target.key,expectedRevision:input.expectedRevision},commandIds:[target.key],approvedAt}];
+    }
+    saveRun(run);
+    value.gateRevision=revision+1;
+    value.runIds=[runId,...value.runIds].slice(0,MAX_HISTORY);openRun(value,runId,{deployment:true});
+    if(!candidate){
+      value.stageCandidates??={};const list=value.stageCandidates[target.key]??=[];
+      list.unshift({sourceCommit:input.sourceCommit,subject:await commitSubject(value,input.sourceCommit),runId,origin:'bypass',recordedAt:approvedAt,
+        requestedBy:input.requestedBy,reason:input.reason.trim(),deployments:[]});
+      if(list.length>openRuns.CANDIDATES_PER_STAGE)list.length=openRuns.CANDIDATES_PER_STAGE;
+    }
+    audit(runId,input.rebuild?'rebuild':'deploy');
+    value.status='running';save();
+    return safePublicPipeline(value);
   }
   const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
   // A rolled-back attempt leaves no record; drop its folder too unless evidence was written into it.
@@ -565,7 +691,7 @@ function createDevicePipelineService(options = {}) {
         binding.targetKeyFingerprint !== peer.sourceKeyFingerprint || binding.sourceKeyFingerprint !== peer.targetKeyFingerprint ||
         binding.ownerId !== peer.ownerId || binding.actorEmail !== peer.actorEmail) return false;
     // Retransmitted hints for an already settled attempt cause no new observation.
-    if (attempt.closureConfirmed === true || value.activeRunId !== run.id || command.attempts.at(-1) !== attempt) return true;
+    if (attempt.closureConfirmed === true || !isOpenRun(value, run.id) || command.attempts.at(-1) !== attempt) return true;
     if (!attempt.remoteReceiptReady) {
       attempt.remoteReceiptReady = event.receiptId;
       delete attempt.observationError;
@@ -757,6 +883,18 @@ function createDevicePipelineService(options = {}) {
         target.assertBinding(external().getNativeBinding(run.pipelineId,node.platform,node.key));
       }catch{command.waitReason='Set up and authorize a CLI acceptance device for this Pipeline node';command.admissionNotStarted=true;saveRun(run);return;}
     }
+    // Another open run may have moved this lane to its commit. Restore this
+    // run's own source before a local step; never while another run's local
+    // step is still unclosed in the same directory.
+    if(!remote&&run.cacheReuse?.source?.layout==='reusable-v1'&&!run.imported&&!run.historicalOnly){
+      let head='';try{head=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();}catch{/* Prepared below. */}
+      if(head!==run.sourceCommit){
+        if(laneHeld(buildDirectory,run.id)){command.waitReason='Waiting for another run to release this build source';command.capacityRetryAt=Date.now()+30000;saveRun(run);return;}
+        try{await prepareBuildSource(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
+          node.branch?run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8):run.pipelineId+'-source-'+run.configRevision.slice(0,8));}
+        catch{command.waitReason='Waiting for another run to release this build source';command.capacityRetryAt=Date.now()+30000;saveRun(run);return;}
+      }
+    }
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const adapter=remote?options.executionAdapter:node.agent?options.agentAdapter:null;
     if(attempt.kind==='command')attempt.runnerDeviceId=options.getLocalDeviceId?.();
@@ -871,9 +1009,25 @@ function createDevicePipelineService(options = {}) {
       attempt.error='Agent workflow timed out after '+attempt.timeoutMinutes+' minutes without reporting an outcome';
     }
   }
+  // Every open run advances on its own. A run waiting at a later gate never
+  // blocks a newer commit from running earlier stages or the same stage.
   async function advance(value) {
-    if(!value.activeRunId)return;
-    const run=getRunRecord(value.id,value.activeRunId),beforeReconcile=JSON.stringify(run);
+    for(const runId of [...openRunIds(value)].reverse()){
+      if(!isOpenRun(value,runId))continue;
+      const run=getRunRecord(value.id,runId);
+      await advanceRun(value,run);
+      try{await recordCandidates(value,getRunRecord(value.id,runId));}catch{/* Candidate index is derived; run files keep the evidence. */}
+    }
+    syncActiveRun(value);
+    if(value.status!=='configuration-error'){
+      const newest=value.activeRunId?getRunRecord(value.id,value.activeRunId):null;
+      if(newest){value.status=newest.status;const reason=newest.waitReason||value.admissionWaitReason;if(reason)value.waitReason=reason;else delete value.waitReason;}
+      else if(value.admissionWaitReason){value.status='waiting';value.waitReason=value.admissionWaitReason;}
+    }
+    save();
+  }
+  async function advanceRun(value,run) {
+    const beforeReconcile=JSON.stringify(run);
     await reconcile(run);
     settleTimedOutAgents(run);
     await observeRetainedRepairs(run);
@@ -885,7 +1039,7 @@ function createDevicePipelineService(options = {}) {
     const uncertain = command => command.attempts.some(attempt=>attempt.closureConfirmed!==true);
     const unsettled = command => command.status==='running' || uncertain(command) ||
       isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages,command.resourceRepair);
-    delete run.waitReason;delete value.waitReason;delete value.lastError;
+    delete run.waitReason;delete value.lastError;
     if (value.removedSourceCommit) {
       // Source removal fences new steps, retries and successors. Observe the
       // original owners to closure without cancelling or replaying their work.
@@ -900,14 +1054,13 @@ function createDevicePipelineService(options = {}) {
       run.retiredBySourceCommit=value.removedSourceCommit;
       if (stillOwned) {
         run.status='waiting'; run.waitReason='Definition removed; waiting for admitted work to close';
-        value.waitReason=run.waitReason;
       } else {
         if (!run.completedAt) {
           run.status=run.commands.every(command=>command.status==='succeeded')?'succeeded':
             run.commands.some(command=>command.status==='failed')?'failed':'superseded';
           run.completedAt=now();
         }
-        value.lastRunId=run.id; delete value.activeRunId;
+        closeRun(value,run);
       }
       saveRun(run);save();return;
     }
@@ -921,73 +1074,40 @@ function createDevicePipelineService(options = {}) {
       } else {
         run.status = 'cancelled';
         run.completedAt = now();
-        delete value.activeRunId;
-        value.lastRunId = run.id;
-      }
-      if (value.status !== 'configuration-error') {
-        value.status = run.status;
-        if (run.waitReason) value.waitReason = run.waitReason;
+        closeRun(value,run);
       }
       saveRun(run);
       save();
       return;
     }
-    // A failed sibling must not discard an admitted branch's automatic delivery.
-    // Continue only work already admitted or ready behind this candidate's own
-    // completed/running work; existing paused, approval and unavailable gates win.
-    const commandsByKey=new Map(run.commands.map(command=>[command.id,command]));
-    const hasAdmission=command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true ||
-      attempt.execution || attempt.task || Number.isInteger(attempt.supervisorPid)&&attempt.supervisorPid>0);
-    const canFinish=command=>command && (command.status==='succeeded' ||
-      command.status==='running'&&hasAdmission(command));
-    const automaticWorkRemaining=()=>run.nodes.some(node=>{
-      const command=commandsByKey.get(node.key);
-      if(!command || command.cancelRequestedAt ||
-        (value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key))return false;
-      if(command.status==='running')return hasAdmission(command);
-      // A closed, successful native pending result owns its next observation.
-      // Its delay controls when it can resume, not whether newer source replaces it.
-      const previous=command.attempts.at(-1);
-      if(command.status==='pending'&&previous?.status==='pending'&&previous.closureConfirmed===true&&previous.exitCode===0)return true;
-      const unavailable=command.waitReason && !['Awaiting manual approval','Stage paused'].includes(command.waitReason);
-      const retainedRetry=command.retainedRetryAttemptId && command.retainedRetryAttemptId===command.attempts.at(-1)?.id;
-      return command.status==='pending' && !unavailable && !(command.capacityRetryAt>Date.now()) &&
-        command.admissionNotStarted!==true && (node.needs.length>0 || retainedRetry) &&
-        node.needs.every(key=>canFinish(commandsByKey.get(key)));
-    });
-    const newerSource=value.pendingSourceCommit && value.pendingSourceCommit!==run.sourceCommit;
-    const replaceFailed=newerSource && shouldReplaceFailedRun(run);
-    // Pushing never cancels: once created, a run finishes its automatic stages
-    // (through Staging) even before its first step is admitted or while its
-    // runner is unavailable. Newer pushes only replace the single coalesced next
-    // source; when this run settles, the latest queued commit runs and commits in
-    // between are skipped. Yield only after failure, at a closed production
-    // approval, or for never-started unavailable branches of an otherwise
-    // progressed run, preserving every production hold and native owner.
-    const canSupersede=replaceFailed || isIdleApprovalRun(run,value.gates) || isIdleUnstartedBranchRun(run,value.gates,value.nodes);
-    // Let closed successes settle before allowing the next source to replace the run.
-    const completedSuccessfully=run.commands.every(command=>command.status==='succeeded'&&!unsettled(command)&&!command.retryAt);
-    if(newerSource && canSupersede && !completedSuccessfully && !automaticWorkRemaining() && !run.imported && !run.historicalOnly &&
-      ![...run.nodes,...value.nodes].some(node=>!replaceFailed && node.manualApproval===true &&
-        (isRunPromoted(run,node.key) || (value.gates[node.key]??node.enabledByDefault)!==false ||
-         run.commands.find(command=>command.id===node.key)?.attempts.length ||
-         run.commands.find(command=>command.id===node.key)?.status==='succeeded'))){
-      for(const command of run.commands){
-        delete command.retryAt;
-        if(command.status==='pending' && command.attempts.every(attempt=>attempt.closureConfirmed===true)){
-          command.status='skipped';command.reason='Superseded by latest queued source';
-          delete command.capacityRetryAt;delete command.waitReason;
-        }
-      }
-      const stillOwned=run.commands.some(unsettled);
-      run.supersededBy=value.pendingSourceCommit;
-      run.status=stillOwned?'waiting':run.commands.some(command=>command.status==='failed')?'failed':'interrupted';
-      if(stillOwned)run.waitReason='Newer source queued; waiting for admitted work to close';
-      else {run.completedAt=now();delete value.activeRunId;value.lastRunId=run.id;}
-      if(value.status!=='configuration-error'){value.status=run.status;if(run.waitReason)value.waitReason=run.waitReason;}
-      saveRun(run);save();return;
+    // Latest wins per stage. Once a newer commit has reached a stage (it is
+    // running, finished, or waiting there with its predecessors done), an older
+    // run's unstarted copy of that stage closes. Started work always finishes,
+    // an approved (promoted) stage is kept, and the older commit stays in the
+    // stage's candidate list for an explicit deploy.
+    const position=openRunIds(value).indexOf(run.id);
+    const newer=openRunIds(value).slice(0,Math.max(0,position)).map(id=>{try{return getRunRecord(value.id,id);}catch{return null;}})
+      .filter(item=>item&&!item.deployment);
+    for(const node of run.nodes){
+      if(run.deployment?.stage===node.key)continue;
+      const command=run.commands.find(item=>item.id===node.key);
+      if(command?.status!=='pending'||command.attempts.length||command.cancelRequestedAt||isRunPromoted(run,node.key)||
+        command.retainedRetryAttemptId||isRepairActive(command.repair))continue;
+      const reached=newer.find(other=>{
+        const theirs=other.commands.find(item=>item.id===node.key),plan=other.nodes.find(item=>item.key===node.key);
+        if(!theirs||!plan||theirs.cancelRequestedAt)return false;
+        if(['running','succeeded'].includes(theirs.status)||theirs.attempts.length)return true;
+        return theirs.status==='pending'&&plan.needs.every(key=>other.commands.find(item=>item.id===key)?.status==='succeeded');
+      });
+      if(!reached)continue;
+      const gated=(value.gates[node.key]??node.enabledByDefault)===false;
+      command.status='skipped';
+      command.reason=(gated?'Newer candidate available: ':'Superseded by newer candidate ')+reached.sourceCommit.slice(0,12);
+      delete command.capacityRetryAt;delete command.waitReason;delete command.retryAt;
     }
-    run.status='running';if(value.status!=='configuration-error')value.status='running';
+    const newerSource=newer.length>0 || Boolean(value.pendingSourceCommit && value.pendingSourceCommit!==run.sourceCommit);
+    const replaceFailed=newerSource && shouldReplaceFailedRun(run);
+    run.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
       // Retry a failed revision only when no corrective source is queued.
       // Other branches and already admitted children still finish normally.
@@ -1017,25 +1137,81 @@ function createDevicePipelineService(options = {}) {
       run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded'
         :run.commands.some(item=>item.status==='interrupted')?'interrupted'
         :run.commands.some(item=>item.status==='failed')?'failed'
-        :run.commands.some(item=>item.cancelRequestedAt)?'cancelled':'failed';
+        :run.commands.some(item=>item.cancelRequestedAt)?'cancelled':'superseded';
       run.completedAt=now();
-      delete value.activeRunId;value.status=value.status==='configuration-error'?'configuration-error':run.status;value.lastRunId=run.id;
-    }
-    if(run.commands.some(uncertain)&&!run.commands.some(item=>item.status==='running')){
+      closeRun(value,run);
+    }else if(run.commands.some(uncertain)&&!run.commands.some(item=>item.status==='running')){
       run.status='waiting';run.waitReason='Waiting for execution result';
-      if(value.status!=='configuration-error'){value.status='waiting';value.waitReason=run.waitReason;}
+    }else if(openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive})){
+      run.status='waiting';run.waitReason='Waiting at a gate; newer commits keep building';
     }
     saveRun(run);save();
-    // One active run and one coalesced next source. Settle only after advancing
-    // ready work, through the same control used by an explicit run request.
-    if(value.activeRunId===run.id && newerSource && !automaticWorkRemaining() && !run.commands.some(unsettled) &&
-      (replaceFailed || isIdleUnstartedBranchRun(run,value.gates,value.nodes)))
-      await controls.requestRun(value.id,{sourceCommit:value.pendingSourceCommit,expectedRunId:run.id});
+  }
+  // Candidate index per stage: commit id + subject, how it got there, and its
+  // deployments. Derived from run files, bounded, and kept on this device.
+  const subjects=new Map();
+  async function commitSubject(value,commit){
+    if(subjects.has(commit))return subjects.get(commit);
+    for(const list of Object.values(value.stageCandidates||{})){const known=list.find(item=>item.sourceCommit===commit&&item.subject);if(known){subjects.set(commit,known.subject);return known.subject;}}
+    let subject='';
+    try{subject=(await git(repo(value.repositoryId),['log','-1','--format=%s',commit])).trim().slice(0,200);}catch{/* Commit text is display only. */}
+    subjects.set(commit,subject);if(subjects.size>512)subjects.delete(subjects.keys().next().value);
+    return subject;
+  }
+  async function recordCandidates(value,run){
+    if(run.imported||run.historicalOnly||!Array.isArray(run.nodes))return;
+    value.stageCandidates??={};value.stageDeployed??={};
+    const commands=new Map(run.commands.map(command=>[command.id,command]));
+    const closedSuccess=key=>{const command=commands.get(key);return command?.status==='succeeded'&&command.attempts.every(attempt=>attempt.closureConfirmed===true);};
+    let changed=false;
+    for(const node of run.nodes){
+      if(node.workflow)continue;
+      const command=commands.get(node.key);if(!command)continue;
+      const list=value.stageCandidates[node.key]??=[];
+      let entry=list.find(item=>item.sourceCommit===run.sourceCommit);
+      if(!entry&&node.needs.every(closedSuccess)){
+        entry={sourceCommit:run.sourceCommit,subject:await commitSubject(value,run.sourceCommit),runId:run.id,
+          origin:run.deployment?.origin==='bypass'&&run.deployment.stage===node.key?'bypass':'progressed',recordedAt:now(),deployments:[]};
+        list.unshift(entry);changed=true;
+        list.sort((a,b)=>Date.parse(b.recordedAt)-Date.parse(a.recordedAt));
+        if(list.length>openRuns.CANDIDATES_PER_STAGE)list.length=openRuns.CANDIDATES_PER_STAGE;
+      }
+      if(entry&&command.attempts.length){
+        const first=command.attempts[0],last=command.attempts.at(-1);
+        const deployment={runId:run.id,status:command.status,startedAt:first.startedAt,
+          ...(last.completedAt&&command.status!=='running'?{completedAt:last.completedAt}:{}),
+          ...(run.promotions?.[node.key]?.requestedBy||run.deployment?.requestedBy?{requestedBy:run.promotions?.[node.key]?.requestedBy||run.deployment.requestedBy}:{})};
+        entry.deployments??=[];
+        const index=entry.deployments.findIndex(item=>item.runId===run.id);
+        if(index<0||JSON.stringify(entry.deployments[index])!==JSON.stringify(deployment)){
+          if(index<0)entry.deployments.unshift(deployment);else entry.deployments[index]=deployment;
+          if(entry.deployments.length>openRuns.DEPLOYMENTS_PER_CANDIDATE)entry.deployments.length=openRuns.DEPLOYMENTS_PER_CANDIDATE;
+          changed=true;
+        }
+      }
+      if(closedSuccess(node.key)){
+        const completedAt=command.attempts.at(-1)?.completedAt||now(),current=value.stageDeployed[node.key];
+        if(!current||current.runId!==run.id&&Date.parse(completedAt)>Date.parse(current.completedAt||0)){
+          value.stageDeployed[node.key]={sourceCommit:run.sourceCommit,runId:run.id,completedAt};changed=true;
+        }
+      }
+    }
+    if(changed)save();
+  }
+  // First start after upgrade: index the newest runs once.
+  async function backfillCandidates(value){
+    if(value.stageCandidates)return;
+    value.stageCandidates={};value.stageDeployed={};
+    for(const runId of [...(value.runIds||[]).slice(0,50)].reverse()){
+      let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
+      try{await recordCandidates(value,run);}catch{/* Unreadable history is skipped. */}
+    }
+    save();
   }
   function nativeSupervisorCustody(){
     const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs'),owners=[];
     for(const value of Object.values(state.pipelines)){
-      for(const runId of new Set([...(value.retainedRunIds||[]),...(value.activeRunId?[value.activeRunId]:[])])){
+      for(const runId of new Set([...(value.retainedRunIds||[]),...openRunIds(value)])){
       const run=getRunRecord(value.id,runId);
       for(const command of run.commands){const attempt=command.attempts.at(-1);if(!attempt||attempt.kind!=='command'||!['running','interrupted'].includes(attempt.status))continue;
         const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),launch=read(launchPath,null),receipt=read(path.join(directory,'receipt.json'),null),identity=receipt?.supervisorIdentity;
@@ -1069,9 +1245,10 @@ function createDevicePipelineService(options = {}) {
   // is replayed. Deploys and other nodes are never touched here.
   const closureInspections=new Map();
   async function recoverInterruptedBuilds(value){
-    if(!value.activeRunId||typeof inspectBuildClosure!=='function')return;
-    const run=getRunRecord(value.id,value.activeRunId);
-    if(run.imported||run.historicalOnly)return;
+    if(typeof inspectBuildClosure!=='function')return;
+    for(const openId of openRunIds(value)){
+    const run=getRunRecord(value.id,openId);
+    if(run.imported||run.historicalOnly)continue;
     for(const command of run.commands){
       const node=run.nodes.find(item=>item.key===command.id),attempt=command.attempts.at(-1);
       if(node?.command!=='build'||node.agent||command.status!=='interrupted'||attempt?.kind!=='command'||attempt.closureConfirmed===true)continue;
@@ -1083,6 +1260,7 @@ function createDevicePipelineService(options = {}) {
         await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input:{pipelineId:value.id,runId:run.id,commandId:command.id,attemptId:attempt.id},attemptDirectory,read,atomic,inspect:inspectBuildClosure,now});
         saveRun(run);save();closureInspections.delete(key);
       }catch{/* Unproven closure stays visible as interrupted; retried later. */}
+    }
     }
   }
   async function tick() {
@@ -1102,7 +1280,7 @@ function createDevicePipelineService(options = {}) {
       for(const value of Object.values(state.pipelines)){
         if(closed)break;
         try{await recoverInterruptedBuilds(value);}catch{}
-        try{await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
+        try{await backfillCandidates(value);await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
       });
@@ -1112,7 +1290,7 @@ function createDevicePipelineService(options = {}) {
   function controllerOwnerReferences(retainedOwners){
     const owners=[];for(const value of Object.values(state.pipelines)){
       if(value.preparationHold)owners.push({pipelineId:value.id,attemptId:value.id+'-source',sourceCommit:value.sourceCommit,configRevision:value.configRevision,kind:'source',reference:{heldUnknown:true,reason:value.preparationHold}});
-      for(const runId of new Set([...(value.retainedRunIds||[]),...(value.activeRunId?[value.activeRunId]:[])])){
+      for(const runId of new Set([...(value.retainedRunIds||[]),...openRunIds(value)])){
       const run=getRunRecord(value.id,runId);
       for(const command of run.commands)if(isRepairActive(command.repair))owners.push({pipelineId:value.id,runId:run.id,attemptId:command.repair.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,kind:'agent',reference:command.repair.task?{task:clone(command.repair.task)}:{heldUnknown:true,admissionKey:command.repair.id}});
       for(const command of run.commands)for(const attempt of command.attempts){
@@ -1153,7 +1331,7 @@ function createDevicePipelineService(options = {}) {
       if(state.controllerDrain?.drainId!==drainId||ticking||mutationsPending||digest(JSON.stringify(state))!==stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Controller state changed during owner transfer');
       controllerTransfer={drainId,stateSha256,ownersSha256,proofSha256:proof.proofSha256,owners};
     }catch(error){controllerTransfer=undefined;transferError='Original owner references require verified parent custody before controller handoff';}}
-    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>value.activeRunId||value.pendingSourceCommit).length};
+    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length};
   }
   function beginControllerDrain(){if(!state.controllerDrain){controllerTransfer=undefined;state.controllerDrain={drainId:crypto.randomUUID(),requestedAt:now()};save();}return clone(state.controllerDrain);}
   function cancelControllerDrain(drainId){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drainId||''))throw Error('Exact original drain identifier required');if(state.controllerDrain?.drainId!==drainId||state.controllerDrain.closedAt||read(path.join(stateRoot,'controller-handoffs',drainId+'.json'),null))throw Error('Only an unclosed original controller drain can be cancelled');delete state.controllerDrain;controllerTransfer=undefined;save();return {stateSha256:digest(JSON.stringify(state))};}
@@ -1280,7 +1458,7 @@ function createDevicePipelineService(options = {}) {
           !Number.isSafeInteger(expected.expectedRevision)||expected.expectedRevision<0||typeof expected.expectedHold!=='string'||!expected.expectedHold||expected.expectedHold.length>1000)throw Error('Invalid admission hold release');
       return changeAdmissionHold(id,null,expected);
     }),
-    seedHistory:input=>exclusive(()=>{const value=pipeline(input.pipelineId);if(value.activeRunId)throw Error('Cannot seed history while a generalized run is active');if(!Array.isArray(input.runs)||input.runs.length>1000)throw Error('Invalid imported history');
+    seedHistory:input=>exclusive(()=>{const value=pipeline(input.pipelineId);if(openRunIds(value).length)throw Error('Cannot seed history while a generalized run is active');if(!Array.isArray(input.runs)||input.runs.length>1000)throw Error('Invalid imported history');
       for(const run of input.runs){if(!safeId(run.id)||run.pipelineId!==value.id||!commitId(run.sourceCommit)||!terminal.has(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>!['succeeded','failed','interrupted','skipped'].includes(command.status)))throw Error('Imported history requires terminal authoritative outcomes');saveRun({...clone(run),imported:true});}
       value.runIds=[...new Set([...input.runs.map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
       if(input.completedSourceCommit){if(!commitId(input.completedSourceCommit))throw Error('Invalid adopted completed source');value.completedSourceCommit=input.completedSourceCommit;if(value.pendingSourceCommit===input.completedSourceCommit)delete value.pendingSourceCommit;}
@@ -1315,13 +1493,14 @@ function createDevicePipelineService(options = {}) {
     // Local maintenance has no HTTP/agent route and requires a trusted native inspector.
     recoverInterruptedBuild:input=>exclusive(async()=>{
       if(!input||Object.keys(input).sort().join(',')!=='attemptId,commandId,pipelineId,runId'||Object.values(input).some(value=>typeof value!=='string'))throw Error('Exact interrupted build binding required');
-      const value=pipeline(input.pipelineId);if(value.activeRunId!==input.runId)throw Error('Original active build changed');
+      const value=pipeline(input.pipelineId);if(!isOpenRun(value,input.runId))throw Error('Original active build changed');
       const run=getRunRecord(value.id,input.runId);
       const result=await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect:inspectBuildClosure,now});
       saveRun(run);save();return publicRun(result);
     }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
     promoteRun:(id,input)=>exclusive(()=>controls.promoteRun(id,input)),
+    deployCandidate:(id,input)=>exclusive(()=>deployCandidate(id,input)),
     cancelRun:(id,runId)=>exclusive(()=>controls.cancelRun(id,runId)),
     cancelCommand:(id,runId,commandId,expectedAttemptId)=>exclusive(()=>controls.cancelCommand(id,runId,commandId,expectedAttemptId)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),

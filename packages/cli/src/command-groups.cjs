@@ -36,8 +36,9 @@ function commandGroups(positionals) {
   }
   if (group === 'pipelines') {
     if(action==='promote'&&argument&&positionals.length===3)return ['pipelines-promote',argument];
+    if(action==='candidates'&&argument&&positionals.length===3)return ['pipelines-candidates',argument];
     if (positionals.length === 2 && ['list','init','devices'].includes(action)) return [action === 'devices' ? 'pipelines' : 'pipelines-'+action];
-    throw Error('Use aglit pipelines list, pipelines init, pipelines devices, or pipelines promote PIPELINE_ID --to STAGE.');
+    throw Error('Use aglit pipelines list, pipelines init, pipelines devices, pipelines candidates PIPELINE_ID [--to STAGE], or pipelines promote PIPELINE_ID --to STAGE [--source COMMIT] [--bypass --reason TEXT] [--rebuild].');
   }
   if (group === 'models' && action === 'accounts' && positionals.length === 2) return ['models-accounts'];
   return positionals;
