@@ -21,6 +21,9 @@ function relink(sourceModules,snapshotModules,source,snapshot){
  fs.rmSync(snapshotModules,{recursive:true,force:true});
  fs.mkdirSync(snapshotModules,{recursive:true});
  for(const name of fs.readdirSync(sourceModules)){
+  // pnpm keeps per-install task state here and refuses a symlinked copy; the
+  // snapshot gets its own.
+  if(name.startsWith('.pnpm-task-run-state'))continue;
   const from=path.join(sourceModules,name),to=path.join(snapshotModules,name),stat=fs.lstatSync(from);
   if(name.startsWith('@')&&stat.isDirectory()){relink(from,to,source,snapshot);continue;}
   let target=from;
