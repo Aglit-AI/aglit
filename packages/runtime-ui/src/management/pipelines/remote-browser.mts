@@ -662,19 +662,26 @@ function setupRegistration() {
   const identity = (url: string) => url.trim().toLowerCase().replace(/^[a-z+]+:\/\//, '').replace(/^[^@/]+@/, '')
     .replace(/:(?!\d)/, '/').replace(/\.git\/?$/, '').replace(/\/+$/, '');
   let suggestion: PipelineSource | null = null, suggestionRevision = 0;
+  // Dev's web server sets this (scripts/dev/start-private-dev-web.cjs).
+  const suggestionsHidden = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_AGLIT_HIDE_PIPELINE_SUGGESTIONS === '1';
   const suggest = async () => {
     const revision = ++suggestionRevision; banner.style.display = 'none';
     const source = (window as unknown as { __aglitProjectPipelineSource?: PipelineSource | null }).__aglitProjectPipelineSource;
-    if (!banner.isConnected || !source?.deviceId || !source.repositoryUrl) return;
+    if (suggestionsHidden || !banner.isConnected || !source?.deviceId || !source.repositoryUrl) return;
     try {
-      const device = (await discover()).devices.find(value => value.deviceId === source.deviceId);
+      const devices = (await discover()).devices;
+      const device = devices.find(value => value.deviceId === source.deviceId);
       if (!device) return;
-      const listed = await pipeline<Json>(device, 'list');
-      if (revision !== suggestionRevision || listed.permissions?.manage !== true) return;
       const wanted = identity(source.repositoryUrl);
-      const matches = (listed.repositories || []).filter((value: Json) => typeof value.repositoryUrl === 'string' && identity(value.repositoryUrl) === wanted);
-      // A registration that discovered no pipelines (for example, a config error) still needs attention.
-      if (matches.some((value: Json) => Array.isArray(value.pipelineIds) && value.pipelineIds.length > 0)) return;
+      const matching = (listed: Json | null) => ((listed?.repositories || []) as Json[])
+        .filter(value => typeof value.repositoryUrl === 'string' && identity(value.repositoryUrl) === wanted);
+      const running = (listed: Json | null) => matching(listed).some(value => Array.isArray(value.pipelineIds) && value.pipelineIds.length > 0);
+      // Every computer that registers a repository polls and builds it, so a
+      // second orchestrator would duplicate every run. Check all of them.
+      const lists = await Promise.all(devices.map(value => pipeline<Json>(value, 'list').catch(() => null)));
+      const listed = lists[devices.indexOf(device)];
+      if (revision !== suggestionRevision || listed?.permissions?.manage !== true || lists.some(running)) return;
+      const matches = matching(listed);
       suggestion = source;
       bannerText.textContent = source.name + (matches.length ? ' is connected on ' : ' has no Pipelines set up on ') + (device.name || 'this device') +
         (matches.length ? ' but has no Pipelines yet.' : '.') + ' Find its .aglit/pipelines.yaml files to enable them.';

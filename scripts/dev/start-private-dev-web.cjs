@@ -89,6 +89,9 @@ async function start({ports = {app: 58888, website: 58889, desktop: 58884}, requ
     REMOTE_ACCESS_SERVER_PORT: '58818', AGLIT_DEV_WITH_PUBLIC_API: '1',
     AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:58818',
     AGLIT_DEV_USE_PACKAGED_USER_DATA: '0',
+    // Dev computers test the app; enabling a project's Pipelines here would build
+    // what Staging already builds. Other environments show the suggestion.
+    VITE_AGLIT_HIDE_PIPELINE_SUGGESTIONS: '1',
   });
   const {createServer, loadConfigFromFile, mergeConfig} = await import('vite');
   const servers = [];
