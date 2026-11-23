@@ -28,6 +28,8 @@ function policy(value = platform === 'win' ? 'unsigned-user-accepted' : 'signed'
   return value;
 }
 const assets = (directory, version) => receiptCustody.assets(directory, version, 'desktop-app', platform);
+const PENDING_EXIT = 76;
+const PENDING_MESSAGE = 'Desktop runtime uploads were accepted by npm. Waiting for public archive verification.';
 function writeStagingResult(value, pending = false) {
   const file = process.env.AGLIT_PIPELINE_RESULT_FILE;
   if (file === undefined) return false;
@@ -62,7 +64,28 @@ async function runStaging(verifyOnly) {
   const paired = authority.hasPipelineContext() &&
     authority.supervisedStaging({root,packageName:'desktop-app',platform,source}).pairedDesktop === true;
   const environments = paired ? [defaultEnvironment, stagingEnvironment] : [stagingEnvironment];
-  for (const env of environments) {
+  if (paired && !verifyOnly) {
+    // Stage both identities for the paired CLI concurrently. Registry writes stay
+    // serial through the publisher's host lock; one identity's public readback
+    // (7-10 min of npm propagation) overlaps the other identity's uploads.
+    // Children report availability-pending by exit code so only this process
+    // writes the bound Pipeline result. The staging channel never moves a production tag.
+    if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
+    const {spawn} = require('node:child_process');
+    const exits = await Promise.all(environments.map(env => new Promise(resolve => {
+      const child = spawn(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'),
+        env: {...env, AGLIT_NPM_RUNTIME_SERIAL_WRITES: '1', AGLIT_DESKTOP_STAGING_PENDING_EXIT: '1'}, stdio: 'inherit', windowsHide: true});
+      child.on('error', error => resolve({error}));
+      child.on('close', (code, signal) => resolve({code, signal}));
+    })));
+    if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
+    const failed = exits.find(exit => exit.error || exit.signal || ![0, PENDING_EXIT].includes(exit.code));
+    if (failed) throw failed.error || Error('Native staging publication failed (' + (failed.signal || 'exit ' + failed.code) + ')');
+    if (exits.some(exit => exit.code === PENDING_EXIT)) {
+      if (writeStagingResult({sourceCommit: source, message: PENDING_MESSAGE}, true)) return;
+      throw Error('NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING');
+    }
+  } else for (const env of environments) {
     if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
     // Stage both identities for the paired CLI. The staging channel never moves a production tag.
     execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
@@ -256,9 +279,11 @@ async function main() {
   } catch (error) {
     if (channel !== 'staging' || error?.message !== 'NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING') throw error;
     receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
+    // A concurrent paired child leaves the bound result to its parent (runStaging).
+    if (process.env.AGLIT_DESKTOP_STAGING_PENDING_EXIT === '1' && process.env.AGLIT_PIPELINE_RESULT_FILE !== undefined) { process.exitCode = PENDING_EXIT; return; }
     if (writeStagingResult({
       sourceCommit: source,
-      message: 'Desktop runtime uploads were accepted by npm. Waiting for public archive verification.',
+      message: PENDING_MESSAGE,
     }, true)) return;
     throw error;
   }

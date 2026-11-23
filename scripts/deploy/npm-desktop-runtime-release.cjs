@@ -654,9 +654,44 @@ async function publishPackage(item, context, token, native, deferReadback = fals
     return published;
   } finally { fs.writeFileSync(config, 'registry=https://registry.npmjs.org/\n', {mode: 0o600}); }
 }
+// Paired Staging publishes its two Desktop identities from concurrent
+// processes (packages/desktop-app/scripts/package-commands.cjs). Their registry
+// writes still run one at a time on this host: a process holds this lock from
+// its first upload through its qualification upload, and only the public
+// readback of one identity overlaps the other identity's uploads.
+let heldRegistryWrites = null;
+async function acquireRegistryWrites() {
+  if (process.env.AGLIT_NPM_RUNTIME_SERIAL_WRITES !== '1' || heldRegistryWrites) return;
+  const directory = path.join(os.homedir(), '.aglit-ai/pipelines/staging');
+  fs.mkdirSync(directory, {recursive: true, mode: 0o700});
+  const file = path.join(directory, 'npm-runtime-registry-writes.lock'), started = Date.now();
+  for (;;) {
+    try {
+      const fd = fs.openSync(file, 'wx', 0o600);
+      try { fs.writeSync(fd, JSON.stringify({pid: process.pid, startedAt: new Date().toISOString()})); } finally { fs.closeSync(fd); }
+      heldRegistryWrites = file;
+      console.log(JSON.stringify({phase: 'npm-runtime-registry-writes-acquired', waitedMs: Date.now() - started}));
+      return;
+    } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    let owner = null;
+    try { owner = JSON.parse(fs.readFileSync(file, 'utf8')).pid; } catch {}
+    let alive = Number.isInteger(owner) && owner > 0;
+    if (alive) { try { process.kill(owner, 0); } catch (error) { alive = error.code === 'EPERM'; } }
+    // Only a lock whose writer process is gone is stale; a live writer is waited for.
+    if (!alive && Date.now() - fs.statSync(file).mtimeMs > 5000) { try { fs.unlinkSync(file); } catch {} continue; }
+    need(Date.now() - started < 90 * 60000, 'NPM_RUNTIME_REGISTRY_WRITES_BUSY');
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+}
+function releaseRegistryWrites() {
+  const file = heldRegistryWrites; heldRegistryWrites = null;
+  if (!file) return;
+  try { if (JSON.parse(fs.readFileSync(file, 'utf8')).pid === process.pid) fs.unlinkSync(file); } catch {}
+}
 async function publish(channel) {
   if (channel !== 'staging') contract.runtimeTag(platform(), channel, selectedEnvironment());
-  return withOriginal(channel, {}, context => publishOriginal(context, channel));
+  try { return await withOriginal(channel, {}, context => publishOriginal(context, channel)); }
+  finally { releaseRegistryWrites(); }
 }
 function runtimeQualification(plan, packages) {
   return contract.qualification({
@@ -690,6 +725,7 @@ async function publishOriginal(context, channel) {
   }
   const prepared = await prepare(context), plan = prepared.plan;
   const token = await publisherToken();
+  await acquireRegistryWrites();
   const published = [];
   // The registry writes must stay serial, including across native hosts.
   // An exact upload acknowledgement allows the next write while public
@@ -733,6 +769,7 @@ async function publishOriginal(context, channel) {
     qpackage = savePackage(qdir, 'qualification', packageManifest(qualification.runtimeVersion + '.qualification', plan.runtime.platform, description, content.path, {aglitRuntimeQualification: qualification}), content);
   }
   const qualificationPackage = await publishPackage(qpackage, context, token, context.built.platform, context.staging);
+  releaseRegistryWrites();
   if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest));
   context.assert(); files.unchanged(prepared.file, prepared.original);
   const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, qualification.runtimeVersion), channel} : await promote(context, channel, qualification.runtimeVersion);
