@@ -1,9 +1,10 @@
 'use strict';
 // A pipeline keeps several open runs (newest first). A run waiting only at a
 // gate holds no source lane and never blocks newer commits from running earlier
-// stages, or the same stage, and becoming new candidates. `activeRunId` stays
+// steps, or the same step, and becoming new candidates. There is no
+// pipeline-wide run limit: each step's lane takes one commit at a time. `activeRunId` stays
 // as a compatibility alias for the newest open run.
-const OPEN_RUN_LIMIT = 4, CANDIDATES_PER_STAGE = 20, DEPLOYMENTS_PER_CANDIDATE = 10, CANDIDATE_AUDIT_LIMIT = 200;
+const CANDIDATES_PER_STAGE = 20, DEPLOYMENTS_PER_CANDIDATE = 10, CANDIDATE_AUDIT_LIMIT = 200;
 function openRunIds(value) {
   if (!Array.isArray(value.openRunIds)) value.openRunIds = value.activeRunId ? [value.activeRunId] : [];
   return value.openRunIds;
@@ -36,8 +37,7 @@ function closeRun(value, run) {
   syncActiveRun(value);
 }
 /** True when every pending step waits behind a closed gate (manual approval or
- * paused) and nothing is running, retrying or unclosed. Such a run holds no lane
- * and does not count toward the open-run limit. */
+ * paused) and nothing is running, retrying or unclosed. Such a run holds no lane. */
 function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
   if (run.cancelRequestedAt || run.imported || run.historicalOnly) return false;
   if (run.commands.some(command => command.status === 'running' || command.retryAt ||
@@ -57,5 +57,5 @@ function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
   const pending = run.commands.filter(command => command.status === 'pending');
   return pending.length > 0 && pending.every(command => held.has(command.id));
 }
-module.exports = {OPEN_RUN_LIMIT, CANDIDATES_PER_STAGE, DEPLOYMENTS_PER_CANDIDATE, CANDIDATE_AUDIT_LIMIT,
+module.exports = {CANDIDATES_PER_STAGE, DEPLOYMENTS_PER_CANDIDATE, CANDIDATE_AUDIT_LIMIT,
   openRunIds, syncActiveRun, isOpenRun, openRun, closeRun, isParkedRun};

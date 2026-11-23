@@ -470,17 +470,15 @@ function createDevicePipelineService(options = {}) {
     if(state.controllerDrain)return;
     if(closed)return;
     delete value.admissionWaitReason;
-    // Several runs may be open. A run waiting only at a gate holds no lane and
-    // does not count toward the limit, so newer commits always reach earlier
-    // stages and the same stage as new candidates.
+    // Several runs may be open; there is no pipeline-wide run limit. Each step
+    // takes one commit at a time (its lane), the newest waiting commit goes next,
+    // and a run waiting only at a gate holds no lane.
     if (value.removedSourceCommit || !value.pendingSourceCommit || value.status==='configuration-error') return;
     const wait=reason=>{value.admissionWaitReason=reason;if(!value.activeRunId){value.status='waiting';value.waitReason=reason;}save();};
     const open=openRunIds(value).map(id=>{try{return getRunRecord(value.id,id);}catch{return null;}}).filter(Boolean);
     const parked=run=>openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive});
     if(open.some(run=>run.sourceCommit===value.sourceCommit&&run.configRevision===value.configRevision&&!run.deployment&&!parked(run)))
       return wait('This commit is already running; a repeated request starts after it');
-    const busy=open.filter(run=>!parked(run)).length;
-    if(busy>=openRuns.OPEN_RUN_LIMIT)return wait('Waiting for one of '+busy+' runs in flight to finish');
     if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore)return wait('Preserved original package queue backoff');
     if(value.preparationHold)return wait(value.preparationHold);
     const owner=repo(value.repositoryId);
@@ -582,8 +580,6 @@ function createDevicePipelineService(options = {}) {
       const promoted=await controls.promoteRun(id,{runId,sourceCommit:input.sourceCommit,environment:input.stage,expectedRevision:input.expectedRevision,requestId:input.requestId,requestedBy:input.requestedBy});
       audit(runId,'approved');save();return promoted;
     }
-    const busy=openRunIds(value).map(runId=>getRunRecord(id,runId)).filter(run=>!openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive})).length;
-    if(busy>=openRuns.OPEN_RUN_LIMIT)throw conflict('Too many runs in flight; retry when one finishes');
     // Frozen definition: the candidate's run, else another run of this commit,
     // else (bypass only) the commit's own pipeline file on the tracked branch.
     const record=repo(value.repositoryId);

@@ -65,12 +65,10 @@ revisions. The build command decides what it can reuse on its runner.
 
 Queue rule: pushing never cancels, and a gate never blocks newer commits. A
 pipeline keeps several **open runs** (`openRunIds` in `state.json`, newest first;
-`activeRunId` is the newest). A new commit is admitted at once unless 4 runs
-already have automatic work in flight; then it waits in `pendingSourceCommit`
-(only the latest commit is kept). A run whose remaining steps all wait at a
-closed gate (manual approval or paused stage) holds no source lane and does not
-count toward that limit, so newer commits keep running earlier stages and the
-same stage. Steps share a lane (one source directory: the controller checkout or
+`activeRunId` is the newest). A new commit is admitted at once; there is no
+pipeline-wide run limit. A run whose remaining steps all wait at a closed gate
+(manual approval or paused stage) holds no source lane, so newer commits keep
+running earlier steps and the same step. Steps share a lane (one source directory: the controller checkout or
 a target's package directory) one attempt at a time; a run's later local step
 restores its own commit first.
 
