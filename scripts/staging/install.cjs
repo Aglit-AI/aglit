@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const https=require('node:https');
 const {manifestAt,privateJson,ORIGIN,digest,
- stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION}=require('./runtime.cjs');
+ stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode}=require('./runtime.cjs');
 const {readSharedEngine}=require('./open-orange.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
@@ -209,6 +209,7 @@ async function install(){
  } catch(error) { if(error.code!=='ENOENT')throw error; }
  const sharedEngine=readSharedEngine(state);
  const serverRuntime=stagingServerRuntime(state);
+ if(serverRuntime==='open-orange')requireOpenOrangeNode();
 
  const artifact=manifestAt(__dirname);
  const args=process.argv.slice(2);
