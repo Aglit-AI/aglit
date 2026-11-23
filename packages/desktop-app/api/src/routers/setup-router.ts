@@ -570,7 +570,9 @@ function ensureBootstrapScript(): string {
 }
 
 async function startSetupTerminalSession(params: {
-  request: Request;
+  /** Local SDK setup requests; owner tool calls pass `operator: 'owner-tool'` instead. */
+  request?: Request;
+  operator?: 'owner-tool';
   terminalService?: TerminalService;
   command?: string;
   workingDirectory?: string;
@@ -580,7 +582,8 @@ async function startSetupTerminalSession(params: {
   shellArgs?: string[];
 }): Promise<{ sessionId: string; windowId: string; streamId: string }> {
   const { command, workingDirectory, environment, prefaceLines, shellBinary, shellArgs } = params;
-  if (!isAuthenticatedLocalSdkRequest(params.request)) throw new Error('Authenticated setup operator required');
+  const localSdkOperator = Boolean(params.request && isAuthenticatedLocalSdkRequest(params.request));
+  if (!localSdkOperator && params.operator !== 'owner-tool') throw new Error('Authenticated setup operator required');
   let activeTerminalService = params.terminalService;
   if (!activeTerminalService) {
     try {
@@ -621,7 +624,7 @@ async function startSetupTerminalSession(params: {
   }
   const sessionId = initialized.body.sessionId;
   const context = { id: 'setup-terminal', employeeId, sessionId, persistExecution: true,
-    source: 'setup_ui', metadata: { userInitiated: true, localSdkOperator: true } };
+    source: 'setup_ui', metadata: { userInitiated: true, ...(localSdkOperator ? { localSdkOperator: true } : {}) } };
   const admission = await activeTerminalService.admitRegistryTerminal(context);
   const windowId = activeTerminalService.generateTerminalId();
   await activeTerminalService.getOrCreateSession(sessionId, {
@@ -644,6 +647,257 @@ async function startSetupTerminalSession(params: {
     } catch {}
   }
   return { sessionId, windowId, streamId };
+}
+
+export class ProviderLoginInputError extends Error {}
+
+const PROVIDER_LOGIN_SEQUENCE_START_MS = 4000;
+const PROVIDER_LOGIN_SEQUENCE_STEP_MS = 900;
+// Mirrors shared/auth/provider-auth-sequences.json (login and relogin match for these CLIs).
+const OWNER_TOOL_LOGIN_SEQUENCES: Record<'claude' | 'qwen', string[]> = {
+  claude: ['', '', '', '', '/login', ''],
+  qwen: ['', '', '', '/auth', ''],
+};
+
+/**
+ * Starts a provider CLI sign-in on this device. The provider's own OAuth page opens in
+ * this device's browser and the person completes it there. Local setup UI drives the CLI
+ * prompts itself; owner tool calls (including from remote devices) have no terminal
+ * stream, so the device sends the same fixed prompt sequence.
+ */
+export async function launchProviderLoginTerminal(options: {
+  providerId: string;
+  requestedMode: 'login' | 'relogin' | null;
+  request?: Request;
+  operator?: 'owner-tool';
+  terminalService?: TerminalService;
+  testCliPath?: string;
+  sendAuthSequence?: boolean;
+}): Promise<{ sessionId: string; windowId: string; streamId: string; command: string; provider: string }> {
+  const { providerId, requestedMode } = options;
+  let activeTerminalService = options.terminalService;
+  if (!activeTerminalService) {
+    try {
+      activeTerminalService = container.resolve<TerminalService>('TerminalService');
+    } catch {
+      activeTerminalService = container.resolve(TerminalService);
+    }
+  }
+  if (!activeTerminalService) throw new Error('Terminal service not available');
+  const nodeExecutable = PathManager.getNodeExecutablePath();
+  const nodeBinaryDir = path.dirname(nodeExecutable);
+  const wrapWithNode = (cliPath: string): string[] => [nodeExecutable, cliPath];
+
+  let commandTokens: string[];
+  const extraPathDir: string | null = null;
+  let directShellBinary: string | null = null;
+  let directShellArgs: string[] = [];
+
+  const testCliPathRaw =
+    options.testCliPath?.trim() ?? '';
+  const allowTestCliPath = process.env.NODE_ENV !== 'production';
+
+  if (allowTestCliPath && testCliPathRaw.length > 0) {
+    const resolvedTestPath = path.resolve(testCliPathRaw);
+    if (!fs.existsSync(resolvedTestPath)) {
+      throw new ProviderLoginInputError(`Test CLI path not found: ${resolvedTestPath}`);
+    }
+    commandTokens = wrapWithNode(resolvedTestPath);
+    directShellBinary = nodeExecutable;
+    directShellArgs = [resolvedTestPath];
+  } else if (providerId === 'anthropic' || providerId === 'claude') {
+    const cliPath = PathManager.getClaudeCliPath();
+    commandTokens = wrapWithNode(cliPath);
+    directShellBinary = nodeExecutable;
+    directShellArgs = [cliPath];
+  } else if (providerId === 'openai' || providerId === 'codex') {
+    const cliPath = PathManager.getCodexCliPath();
+    if (!fs.existsSync(cliPath)) {
+      throw new Error(`Codex CLI executable not found: ${cliPath}`);
+    }
+    commandTokens = wrapWithNode(cliPath);
+    directShellBinary = nodeExecutable;
+    directShellArgs = [cliPath];
+  } else if (providerId === 'qwen') {
+    const cliPath = PathManager.getQwenCliPath();
+    commandTokens = wrapWithNode(cliPath);
+    directShellBinary = nodeExecutable;
+    directShellArgs = [cliPath];
+  } else if (providerId === 'grok' || providerId === 'xai') {
+    const cliPath = PathManager.getGrokCliPath();
+    commandTokens = [cliPath];
+    directShellBinary = cliPath;
+    directShellArgs = [];
+  } else if (
+    providerId === 'copilot' ||
+    providerId === 'github' ||
+    providerId === 'githubcopilot'
+  ) {
+    const cliPath = PathManager.getCopilotCliPath();
+    const copilotConfigDir = PathManager.getCopilotConfigDir();
+    commandTokens = wrapWithNode(cliPath);
+    commandTokens.push('--config-dir', copilotConfigDir);
+    directShellBinary = nodeExecutable;
+    directShellArgs = [cliPath, '--config-dir', copilotConfigDir];
+  } else {
+    throw new ProviderLoginInputError(`Provider '${providerId}' is not supported by the setup helper`);
+  }
+
+  const pathEntries = [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')];
+  if (extraPathDir) {
+    pathEntries.unshift(extraPathDir);
+  }
+  const envPath = buildPathEnv(pathEntries, process.env.PATH ?? process.env.Path);
+
+  const nodePathEntries = new Set<string>();
+  const addNodePath = (candidate?: string | null) => {
+    if (!candidate) {
+      return;
+    }
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (fs.existsSync(trimmed)) {
+      nodePathEntries.add(trimmed);
+    }
+  };
+
+  try {
+    const appInstallPath = PathManager.getAppInstallationPath();
+    addNodePath(path.join(appInstallPath, 'node_modules'));
+  } catch (error) {
+    console.warn(
+      '[WARN] [Setup] Failed to resolve app installation path for NODE_PATH:',
+      error
+    );
+  }
+
+  addNodePath(path.join(process.cwd(), 'node_modules'));
+  if (process.env.NODE_PATH) {
+    process.env.NODE_PATH.split(path.delimiter)
+      .filter(Boolean)
+      .forEach(entry => addNodePath(entry));
+  }
+
+  const environmentVars: Record<string, string> = {
+    PATH: envPath,
+    Path: envPath,
+  };
+  // Force the `open` npm package to use the system browser on macOS.
+  // Without this, OAuth flows may spawn new Electron windows instead.
+  // On Windows, do NOT set BROWSER â€” an empty BROWSER env var breaks the
+  // `open` package and prevents the OAuth browser from launching.
+  if (process.platform === 'darwin') {
+    const macOpenBinary = '/usr/bin/open';
+    environmentVars.BROWSER = fs.existsSync(macOpenBinary) ? macOpenBinary : 'open';
+  }
+  if (nodePathEntries.size > 0) {
+    environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);
+  }
+  // On Windows, ensure HOME is set for CLIs that expect it. Node.js doesn't
+  // always set HOME on Windows, so fall back to USERPROFILE.
+  if (process.platform === 'win32') {
+    if (!process.env.HOME && process.env.USERPROFILE) {
+      environmentVars.HOME = process.env.USERPROFILE;
+    }
+  }
+  applyProviderAuthEnvironment(providerId, environmentVars);
+
+  if (providerId === 'openai' || providerId === 'codex') {
+    ensureCodexIpv6Proxy();
+  }
+
+  const isClaudeProvider = providerId === 'anthropic' || providerId === 'claude';
+  const isCodexProvider = providerId === 'openai' || providerId === 'codex';
+  const isCopilotProvider =
+    providerId === 'copilot' || providerId === 'github' || providerId === 'githubcopilot';
+  const isGrokProvider = providerId === 'grok' || providerId === 'xai';
+  const shouldStartCliDirectly =
+    !!directShellBinary &&
+    (isClaudeProvider ||
+      providerId === 'qwen' ||
+      isGrokProvider ||
+      ((isCodexProvider || isCopilotProvider) && requestedMode === 'login'));
+  const directLaunchArgs =
+    shouldStartCliDirectly &&
+    (isCodexProvider || isCopilotProvider || isGrokProvider) &&
+    requestedMode === 'login'
+      ? [...directShellArgs, 'login']
+      : shouldStartCliDirectly && isGrokProvider && requestedMode === 'relogin'
+        ? [...directShellArgs, 'login']
+        : directShellArgs;
+
+  const { sessionId, windowId, streamId } = await startSetupTerminalSession({
+    request: options.request,
+    operator: options.operator,
+    terminalService: activeTerminalService,
+    workingDirectory: os.homedir(),
+    environment: environmentVars,
+    shellBinary: shouldStartCliDirectly ? directShellBinary || undefined : undefined,
+    shellArgs: shouldStartCliDirectly ? directLaunchArgs : undefined,
+  });
+  const detectedShellFlavor = detectShellFlavor(
+    shouldStartCliDirectly
+      ? directShellBinary || undefined
+      : activeTerminalService.getSession(windowId)?.shell
+  );
+  // For direct launches on Windows we do not execute through a shell, but we still
+  // return `command` to clients/logging. Format that representation as PowerShell-safe.
+  const launchShellFlavor =
+    process.platform === 'win32' && shouldStartCliDirectly ? 'powershell' : detectedShellFlavor;
+  const launchCommand = buildProviderLoginLaunchCommand({
+    commandTokens,
+    shellFlavor: launchShellFlavor,
+    providerId,
+    requestedMode,
+  });
+  attachSetupAuthDebugLogger({
+    terminalService: activeTerminalService,
+    windowId,
+    streamId,
+    providerId,
+    mode: requestedMode,
+  });
+  registerSetupAuthDebugInputWindow({
+    windowId,
+    providerId,
+    mode: requestedMode,
+  });
+  console.info('[Setup] Provider login terminal started', {
+    providerId,
+    requestedMode,
+    sessionId,
+    windowId,
+    streamId,
+    directLaunch: shouldStartCliDirectly,
+    directLaunchArgs: shouldStartCliDirectly ? directLaunchArgs : [],
+  });
+
+  // Write the command to the terminal after a brief delay
+  setTimeout(async () => {
+    try {
+      const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+      if (!shouldStartCliDirectly) {
+        await activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
+      }
+    } catch (writeError) {
+      console.warn('[Setup] Failed to send provider login command to terminal:', writeError);
+    }
+  }, 500);
+
+  if (options.sendAuthSequence) {
+    const sequenceProvider = isClaudeProvider ? 'claude' : providerId === 'qwen' ? 'qwen' : null;
+    const sequence: string[] = sequenceProvider ? OWNER_TOOL_LOGIN_SEQUENCES[sequenceProvider] : [];
+    const sequenceLineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+    sequence.forEach((command, index) => {
+      setTimeout(() => {
+        void activeTerminalService!.writeToTerminal(windowId, `${command}${sequenceLineBreak}`).catch(() => {});
+      }, PROVIDER_LOGIN_SEQUENCE_START_MS + index * PROVIDER_LOGIN_SEQUENCE_STEP_MS);
+    });
+  }
+
+  return { sessionId, windowId, streamId, command: launchCommand, provider: providerId };
 }
 
 export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
@@ -1253,226 +1507,22 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         requestedMode,
       });
 
-      const nodeExecutable = PathManager.getNodeExecutablePath();
-      const nodeBinaryDir = path.dirname(nodeExecutable);
-      const wrapWithNode = (cliPath: string): string[] => [nodeExecutable, cliPath];
-
-      let commandTokens: string[];
-      const extraPathDir: string | null = null;
-      let directShellBinary: string | null = null;
-      let directShellArgs: string[] = [];
-
-      const testCliPathRaw =
-        typeof req.body?.testCliPath === 'string' ? req.body.testCliPath.trim() : '';
-      const allowTestCliPath = process.env.NODE_ENV !== 'production';
-
-      if (allowTestCliPath && testCliPathRaw.length > 0) {
-        const resolvedTestPath = path.resolve(testCliPathRaw);
-        if (!fs.existsSync(resolvedTestPath)) {
-          res.status(400).json({
-            success: false,
-            error: `Test CLI path not found: ${resolvedTestPath}`,
-          });
-          return;
-        }
-        commandTokens = wrapWithNode(resolvedTestPath);
-        directShellBinary = nodeExecutable;
-        directShellArgs = [resolvedTestPath];
-      } else if (providerId === 'anthropic' || providerId === 'claude') {
-        const cliPath = PathManager.getClaudeCliPath();
-        commandTokens = wrapWithNode(cliPath);
-        directShellBinary = nodeExecutable;
-        directShellArgs = [cliPath];
-      } else if (providerId === 'openai' || providerId === 'codex') {
-        const cliPath = PathManager.getCodexCliPath();
-        if (!fs.existsSync(cliPath)) {
-          throw new Error(`Codex CLI executable not found: ${cliPath}`);
-        }
-        commandTokens = wrapWithNode(cliPath);
-        directShellBinary = nodeExecutable;
-        directShellArgs = [cliPath];
-      } else if (providerId === 'qwen') {
-        const cliPath = PathManager.getQwenCliPath();
-        commandTokens = wrapWithNode(cliPath);
-        directShellBinary = nodeExecutable;
-        directShellArgs = [cliPath];
-      } else if (providerId === 'grok' || providerId === 'xai') {
-        const cliPath = PathManager.getGrokCliPath();
-        commandTokens = [cliPath];
-        directShellBinary = cliPath;
-        directShellArgs = [];
-      } else if (
-        providerId === 'copilot' ||
-        providerId === 'github' ||
-        providerId === 'githubcopilot'
-      ) {
-        const cliPath = PathManager.getCopilotCliPath();
-        const copilotConfigDir = PathManager.getCopilotConfigDir();
-        commandTokens = wrapWithNode(cliPath);
-        commandTokens.push('--config-dir', copilotConfigDir);
-        directShellBinary = nodeExecutable;
-        directShellArgs = [cliPath, '--config-dir', copilotConfigDir];
-      } else {
-        res.status(400).json({
-          success: false,
-          error: `Provider '${providerId}' is not supported by the setup helper`,
-        });
-        return;
-      }
-
-      const pathEntries = [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')];
-      if (extraPathDir) {
-        pathEntries.unshift(extraPathDir);
-      }
-      const envPath = buildPathEnv(pathEntries, process.env.PATH ?? process.env.Path);
-
-      const nodePathEntries = new Set<string>();
-      const addNodePath = (candidate?: string | null) => {
-        if (!candidate) {
-          return;
-        }
-        const trimmed = candidate.trim();
-        if (!trimmed) {
-          return;
-        }
-        if (fs.existsSync(trimmed)) {
-          nodePathEntries.add(trimmed);
-        }
-      };
-
-      try {
-        const appInstallPath = PathManager.getAppInstallationPath();
-        addNodePath(path.join(appInstallPath, 'node_modules'));
-      } catch (error) {
-        console.warn(
-          '[WARN] [Setup] Failed to resolve app installation path for NODE_PATH:',
-          error
-        );
-      }
-
-      addNodePath(path.join(process.cwd(), 'node_modules'));
-      if (process.env.NODE_PATH) {
-        process.env.NODE_PATH.split(path.delimiter)
-          .filter(Boolean)
-          .forEach(entry => addNodePath(entry));
-      }
-
-      const environmentVars: Record<string, string> = {
-        PATH: envPath,
-        Path: envPath,
-      };
-      // Force the `open` npm package to use the system browser on macOS.
-      // Without this, OAuth flows may spawn new Electron windows instead.
-      // On Windows, do NOT set BROWSER â€” an empty BROWSER env var breaks the
-      // `open` package and prevents the OAuth browser from launching.
-      if (process.platform === 'darwin') {
-        const macOpenBinary = '/usr/bin/open';
-        environmentVars.BROWSER = fs.existsSync(macOpenBinary) ? macOpenBinary : 'open';
-      }
-      if (nodePathEntries.size > 0) {
-        environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);
-      }
-      // On Windows, ensure HOME is set for CLIs that expect it. Node.js doesn't
-      // always set HOME on Windows, so fall back to USERPROFILE.
-      if (process.platform === 'win32') {
-        if (!process.env.HOME && process.env.USERPROFILE) {
-          environmentVars.HOME = process.env.USERPROFILE;
-        }
-      }
-      applyProviderAuthEnvironment(providerId, environmentVars);
-
-      if (providerId === 'openai' || providerId === 'codex') {
-        ensureCodexIpv6Proxy();
-      }
-
-      const isClaudeProvider = providerId === 'anthropic' || providerId === 'claude';
-      const isCodexProvider = providerId === 'openai' || providerId === 'codex';
-      const isCopilotProvider =
-        providerId === 'copilot' || providerId === 'github' || providerId === 'githubcopilot';
-      const isGrokProvider = providerId === 'grok' || providerId === 'xai';
-      const shouldStartCliDirectly =
-        !!directShellBinary &&
-        (isClaudeProvider ||
-          providerId === 'qwen' ||
-          isGrokProvider ||
-          ((isCodexProvider || isCopilotProvider) && requestedMode === 'login'));
-      const directLaunchArgs =
-        shouldStartCliDirectly &&
-        (isCodexProvider || isCopilotProvider || isGrokProvider) &&
-        requestedMode === 'login'
-          ? [...directShellArgs, 'login']
-          : shouldStartCliDirectly && isGrokProvider && requestedMode === 'relogin'
-            ? [...directShellArgs, 'login']
-            : directShellArgs;
-
-      const { sessionId, windowId, streamId } = await startSetupTerminalSession({
+      const launched = await launchProviderLoginTerminal({
+        providerId,
+        requestedMode,
         request: req,
         terminalService: activeTerminalService,
-        workingDirectory: os.homedir(),
-        environment: environmentVars,
-        shellBinary: shouldStartCliDirectly ? directShellBinary || undefined : undefined,
-        shellArgs: shouldStartCliDirectly ? directLaunchArgs : undefined,
+        testCliPath: typeof req.body?.testCliPath === 'string' ? req.body.testCliPath : undefined,
       });
-      const detectedShellFlavor = detectShellFlavor(
-        shouldStartCliDirectly
-          ? directShellBinary || undefined
-          : activeTerminalService.getSession(windowId)?.shell
-      );
-      // For direct launches on Windows we do not execute through a shell, but we still
-      // return `command` to clients/logging. Format that representation as PowerShell-safe.
-      const launchShellFlavor =
-        process.platform === 'win32' && shouldStartCliDirectly ? 'powershell' : detectedShellFlavor;
-      const launchCommand = buildProviderLoginLaunchCommand({
-        commandTokens,
-        shellFlavor: launchShellFlavor,
-        providerId,
-        requestedMode,
-      });
-      attachSetupAuthDebugLogger({
-        terminalService: activeTerminalService,
-        windowId,
-        streamId,
-        providerId,
-        mode: requestedMode,
-      });
-      registerSetupAuthDebugInputWindow({
-        windowId,
-        providerId,
-        mode: requestedMode,
-      });
-      console.info('[Setup] Provider login terminal started', {
-        providerId,
-        requestedMode,
-        sessionId,
-        windowId,
-        streamId,
-        directLaunch: shouldStartCliDirectly,
-        directLaunchArgs: shouldStartCliDirectly ? directLaunchArgs : [],
-      });
-
-      // Write the command to the terminal after a brief delay
-      setTimeout(async () => {
-        try {
-          const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
-          if (!shouldStartCliDirectly) {
-            await activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
-          }
-        } catch (writeError) {
-          console.warn('[Setup] Failed to send provider login command to terminal:', writeError);
-        }
-      }, 500);
-
       res.json({
         success: true,
-        data: {
-          sessionId,
-          windowId,
-          streamId,
-          command: launchCommand,
-          provider: providerId,
-        },
+        data: launched,
       });
     } catch (error) {
+      if (error instanceof ProviderLoginInputError) {
+        res.status(400).json({ success: false, error: error.message });
+        return;
+      }
       console.error('[ERROR] [Setup] Failed to start provider login terminal:', error);
       res.status(500).json({
         success: false,
