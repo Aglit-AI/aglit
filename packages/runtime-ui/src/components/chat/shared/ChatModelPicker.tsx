@@ -184,7 +184,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
           <Search size={14} aria-hidden="true" />
           <input type="search" aria-label="Search models" placeholder="Search models" value={query}
             onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
-            className="w-full min-w-0 bg-transparent text-xs text-neutral-950 outline-none placeholder:text-neutral-500 focus-visible:ring-1 focus-visible:ring-ring dark:text-neutral-50 dark:placeholder:text-neutral-400" />
+            className="w-full min-w-0 bg-transparent text-xs text-current outline-none placeholder:text-current/70 focus-visible:ring-1 focus-visible:ring-ring" />
         </label> : null}
         <div className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
           {key && !accounts && !search ? <div className={`${rowClass} ${secondaryText}`}>
@@ -209,7 +209,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
       </div>
       {accounts && accounts.length > 1 ? <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs">
         <span className={secondaryText}>Account</span>
-        <select className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm" value={selectedAccount?.key ?? ''}
+        <select className="min-w-0 flex-1 rounded-md border border-current/20 bg-transparent px-2 py-1 text-sm text-current" value={selectedAccount?.key ?? ''}
           disabled={disabled || saving} onChange={event => selectModel(event.target.value)}>
           {!selectedAccount ? <option value="" disabled>Choose an account</option> : null}
           {accounts.map(option => <option key={option.key} value={option.key}>{option.pool && poolCount === 1 ? 'Account Pool' : option.accountName}</option>)}
