@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { container } from 'tsyringe';
 import { exportCodexHistory } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
@@ -18,7 +18,7 @@ import { currentModelOwner } from '../provider/user-model-connections';
 import { prepareNativeSessionHistory } from '../provider/codex-session-history';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
-import { privateEmployeeRoster } from './private-employee-tools';
+import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment } from './task-reassignment-state';
 
@@ -283,9 +283,57 @@ export async function recoverTaskReassignments(storage: FileStorageManager): Pro
     const taskId = file.slice(0, -5);
     if (inFlight.has(storage.userDataPath + ':' + taskId)) continue;
     const value = readTaskReassignment(storage.userDataPath, taskId);
-    if (value && value.status !== 'completed' && (value.retryAt ?? 0) <= Date.now()) {
+    if (!value) continue;
+    if (value.status !== 'completed') {
+      if ((value.retryAt ?? 0) > Date.now()) continue;
       await advanceTaskReassignment(storage, value).catch(() => undefined);
       return; // Bound recovery to one transfer per scheduler pass.
     }
+    if (value.sourceSettledAt || (value.settleCheckAt ?? 0) > Date.now()) continue;
+    await writeTaskReassignment(storage.userDataPath, { ...value, settleCheckAt: Date.now() + SETTLE_CHECK_INTERVAL_MS });
+    await settleReassignedSourceTask(storage, value).catch(() => undefined);
+    return;
   }
+}
+
+const SETTLE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const RESOLUTIONS = new Set(['completed', 'cancelled', 'duplicate', 'wont_do', 'not_reproducible', 'merged', 'other']);
+type ForwardedTask = { status?: unknown; resolution?: unknown; resolutionNote?: unknown };
+const destinationEmployee = (value: TaskReassignment): PrivateEmployee => ({
+  employeeId: value.destination.employeeId, deviceId: value.destination.deviceId,
+  fingerprint: value.fingerprint, name: value.destinationName ?? 'Receiving employee', local: false,
+});
+const destinationLabel = (value: TaskReassignment) => value.destinationName ?? 'the receiving employee';
+
+/** Close the fenced source record. It never runs again; the receiver owns its outcome. */
+async function resolveSourceRecord(storage: FileStorageManager, value: TaskReassignment,
+  resolution: unknown, note: string) {
+  const tasks = container.resolve(TaskService);
+  const source = await tasks.getTaskForLifecycle(value.taskId);
+  if (source && source.status !== 'completed') {
+    await tasks.updateTask(value.taskId, { status: 'completed', nextRunAt: null,
+      resolution: typeof resolution === 'string' && RESOLUTIONS.has(resolution) ? resolution : 'completed',
+      resolutionNote: note.slice(0, 2000) } as Parameters<TaskService['updateTask']>[1]);
+  }
+  const current = readTaskReassignment(storage.userDataPath, value.taskId);
+  if (current?.status === 'completed' || current?.status === 'committed')
+    await writeTaskReassignment(storage.userDataPath, { ...current, sourceSettledAt: Date.now() });
+}
+
+/** Mirror the receiving task's terminal state onto the original record. */
+export async function settleReassignedSourceTask(storage: FileStorageManager, value: TaskReassignment): Promise<boolean> {
+  const source = await container.resolve(TaskService).getTaskForLifecycle(value.taskId);
+  if (!source || source.status === 'completed') {
+    await resolveSourceRecord(storage, value, undefined, '');
+    return true;
+  }
+  const result = await executePrivateEmployeeTool(storage, destinationEmployee(value), 'p1_task', {
+    action: 'get', task_id: value.taskId,
+    x_aglit_ai_tool_reason: 'Mirror a reassigned task outcome onto its original record',
+  }, { id: randomUUID(), abortSignal: AbortSignal.timeout(30000) });
+  const task = (result.isError ? undefined : result._meta?.result?.task) as ForwardedTask | undefined;
+  if (task?.status !== 'completed') return false;
+  await resolveSourceRecord(storage, value, task.resolution, typeof task.resolutionNote === 'string' &&
+    task.resolutionNote.trim() ? task.resolutionNote : 'Resolved by ' + destinationLabel(value) + ' after reassignment.');
+  return true;
 }
