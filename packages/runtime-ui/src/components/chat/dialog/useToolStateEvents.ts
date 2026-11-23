@@ -275,9 +275,11 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           isTodoTool &&
           (toolActionNormalized === 'add' ||
             toolActionNormalized === 'mark_done' ||
-            toolActionNormalized === 'complete');
+            toolActionNormalized === 'complete' ||
+            toolActionNormalized === 'reopen');
         if (normalizedEventType === 'tool_complete' && isTodoMutationAction) {
-          void refreshQueuedMessages(trackedSessionId, { force: true });
+          // The todos just changed: bypass the short refresh cache and any pre-change fetch.
+          void refreshQueuedMessages(trackedSessionId, { afterMutation: true });
         }
         if (isRequestClarification || isRespondToUser || isReplyToUser) {
           dismissLiveToolPreviewForTerminalSystemAction(
