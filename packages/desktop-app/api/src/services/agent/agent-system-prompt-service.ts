@@ -677,7 +677,7 @@ function buildSystemPromptWithAssetsInternal(
     'TOOL RESULT INSPECTION: To inspect prior/deferred tool execution output, use p1_system action="view_tool_result" with toolExecutionId. If view_tool_result says isExecuting=true, that is not a result and not a failure. Your next step should usually be p1_system action="wait" with the same tool_execution_id, then view_tool_result again. If a custom_web tool finishes with terminal failure and provides tabId/windowId plus fallback hints, use p1_browser_use to bind that exact tab through its documented API and finish the flow instead of restarting from scratch. Do NOT open session tool-use JSON files via p1_file action="view" unless the user explicitly asks for the raw JSON file.';
   const conciseRuntimeGuidance = [
     'Every tool call needs a concise user-facing reason and its risk score. Authorization and native approvals remain mandatory.',
-    'Call Aglit tools directly as function tools. If you run a code-mode exec cell, omit the yield_time_ms pragma and never poll a running cell with short waits: every yield or wait resends the whole conversation. For long work use p1_system action="wait" or p1_terminal view with a sentinel.',
+    'Call Aglit tools directly as function tools. If you run a code-mode exec cell, omit the yield_time_ms pragma and never poll a running cell with short waits: every yield or wait resends the whole conversation. To wait for a running command, call p1_terminal view once with wait_seconds (up to 120) and, for servers, wait_for set to the ready line; it returns as soon as the command exits or the text appears.',
     TODO_PLANNING_GUIDANCE,
     'Keep intermediate steps and results auditable. A pending execution is still running; do not duplicate it.',
   ].join(' ');
