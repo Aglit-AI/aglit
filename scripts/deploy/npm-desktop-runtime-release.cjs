@@ -180,7 +180,7 @@ function stagingSelection(source) {
     // Existing sealed selections retain the ref recorded before the branch rename.
     (value.sourceRef === undefined || ['refs/heads/dev-swarm','refs/heads/master','refs/heads/dev'].includes(value.sourceRef)) &&
     (value.sourceRef !== 'refs/heads/master' || value.masterAtSelection === source) &&
-    typeof value.canonicalAuthoringRoot === 'string' && path.posix.isAbsolute(value.canonicalAuthoringRoot) &&
+    typeof value.canonicalAuthoringRoot === 'string' && path.isAbsolute(value.canonicalAuthoringRoot) &&
     typeof value.owner === 'string' && /^[a-f0-9-]{36}$/.test(value.owner) &&
     (process.env.AGLIT_CLI_STAGING_OWNER === undefined || value.owner === process.env.AGLIT_CLI_STAGING_OWNER) &&
     Number.isFinite(value.createdAtUnix) && value.createdAtUnix * 1000 <= Date.now() &&
