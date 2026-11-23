@@ -62,7 +62,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     // Reuse trusted authored markup/styles; startup scripts are replaced by owned module lifecycles.
     for (const style of documentModel.querySelectorAll('style')) root.append(style.cloneNode(true));
     const compact = document.createElement('style');
-    compact.textContent = ':host{display:block;--ink:var(--aglit-color-text);--muted:var(--aglit-color-secondary);--line:var(--aglit-color-border);--accent:var(--aglit-color-primary);--surface:var(--aglit-color-surface);--bg:var(--aglit-color-canvas);--soft:var(--aglit-color-raised);color-scheme:inherit;font-family:inherit;font-size:12px;line-height:1.5;color:var(--ink)}main{max-width:none;margin:0;padding:0}header{gap:12px;flex-wrap:wrap}h1{font-size:16px}#team-console{display:none}';
+    compact.textContent = ':host{display:block;--ink:var(--aglit-color-text);--muted:var(--aglit-color-secondary);--line:var(--aglit-color-border);--accent:var(--aglit-color-primary);--surface:var(--aglit-color-surface);--bg:var(--aglit-color-canvas);--soft:var(--aglit-color-raised);color-scheme:inherit;font-family:inherit;font-size:12px;line-height:1.5;color:var(--ink)}main{max-width:none;margin:0;padding:0;color:var(--aglit-color-text)}header{gap:12px;flex-wrap:wrap}h1{font-size:16px}#team-console{display:none}';
     root.append(compact, documentModel.querySelector('main')!.cloneNode(true));
     const components = () => managementComponents(root);
     if (view === 'pipelines') {
