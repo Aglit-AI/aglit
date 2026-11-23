@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
+import appearancePalette from '../../types/src/appearance-palette.json';
+import { app, BrowserWindow, clipboard, ipcMain, nativeTheme } from 'electron';
 import type { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 import type { RemoteSessionSummary } from '@aglit-ai/types';
 
@@ -111,7 +112,8 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
       let created: BrowserWindow;
       try {
         created = new BrowserWindow({ width: 480, height: 520, frame: false, resizable: false, minimizable: false, maximizable: false,
-          title: `${app.getName()} — Approve remote device`, show: false, autoHideMenuBar: true, backgroundColor: '#ffffff',
+          title: `${app.getName()} — Approve remote device`, show: false, autoHideMenuBar: true,
+          backgroundColor: nativeTheme.shouldUseDarkColors ? appearancePalette.dark.canvas : appearancePalette.light.canvas,
           webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true } });
       } finally {
         opening.delete(identity);
@@ -124,6 +126,14 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
       const [x, y] = created.getPosition();
       const offset = (windows.size - 1) % 8 * 28;
       created.setPosition(x + offset, y + offset);
+      // The generated first-paint bootstrap and theme store publish the selected
+      // canvas here, including explicit Light/Dark overrides of the device mode.
+      created.webContents.on('did-change-theme-color', (_event, color) => {
+        if (created.isDestroyed() || created.webContents.getURL() !== documentUrl) return;
+        const canvas = color?.toLowerCase();
+        if (canvas === appearancePalette.light.canvas || canvas === appearancePalette.dark.canvas)
+          created.setBackgroundColor(canvas);
+      });
       created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       created.webContents.on('will-navigate', (event, url) => { if (url !== documentUrl) event.preventDefault(); });
       created.on('close', () => {
