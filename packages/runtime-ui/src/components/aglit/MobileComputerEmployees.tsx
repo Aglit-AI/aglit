@@ -68,9 +68,9 @@ export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {
     finally { setSigningIn(false); }
   }
   if (!bridge?.signIn) return null;
-  return <footer className="border-t border-neutral-200 px-2 pb-1.5 pt-2">
-    <button type="button" disabled={signingIn} onClick={() => void signIn()} className="min-h-12 w-full rounded-xl bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-50">Login to view other employees</button>
-    {signInError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{signInError}</p>}
+  return <footer className="border-t border-[var(--aglit-line-soft)] px-2 pb-1.5 pt-2">
+    <button type="button" disabled={signingIn} onClick={() => void signIn()} className="min-h-12 w-full rounded-xl bg-[var(--aglit-color-primary)] px-4 text-sm font-semibold text-[var(--aglit-color-on-primary)] disabled:opacity-50">Login to view other employees</button>
+    {signInError && <p role="alert" className="px-3 py-2 text-xs text-[var(--aglit-color-danger)]">{signInError}</p>}
   </footer>;
 }
 
