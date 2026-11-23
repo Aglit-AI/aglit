@@ -9,6 +9,11 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
 
 export type NotificationDevice = { deviceId: string; employeeId?: string | null };
+/** A task paused by a durable wait. Informational: it never adds to the action count. */
+export type WaitingChat = {
+  deviceId: string; sessionId: string; employeeId: string; taskId: string; taskName: string;
+  ticketId?: string; waitingOn: string; since?: string; deadlineAt?: string;
+};
 
 /** Use the authorized action inventory for the badge and the Notifications dialog. */
 export function useNotificationActionCount(devices: readonly NotificationDevice[] | string) {
@@ -54,6 +59,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       const items = new Map<string, OversightItem>();
       const openTodoChats = new Map<string, OpenTodoChat>();
       const reviewChats: ReviewChat[] = [];
+      const waitingChats: WaitingChat[] = [];
       let incomplete = false;
       await Promise.all(deviceScopes.map(async ({ deviceId }) => {
         let discovered: Array<{ sessionId: string; employeeId?: string }> = targets.filter(target => target.deviceId === deviceId);
@@ -68,7 +74,12 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           // Read one authorized snapshot and release the stream. Provider liveness
           // must not decide whether a pending approval or clarification is counted.
           const sessions = await readActiveChatSnapshot(response, async event => {
-            const frame = event as { reviewChats?: Array<Omit<ReviewChat, 'deviceId'>>; openTodoChats?: Array<Omit<OpenTodoChat, 'deviceId'>>; todoAttentionIncomplete?: boolean };
+            const frame = event as { reviewChats?: Array<Omit<ReviewChat, 'deviceId'>>; openTodoChats?: Array<Omit<OpenTodoChat, 'deviceId'>>;
+              waitingChats?: Array<Omit<WaitingChat, 'deviceId'>>; todoAttentionIncomplete?: boolean };
+            for (const row of Array.isArray(frame.waitingChats) ? frame.waitingChats : []) {
+              if (row?.sessionId && row.employeeId && row.taskId && typeof row.waitingOn === 'string')
+                waitingChats.push({ ...row, deviceId });
+            }
             for (const row of frame.reviewChats ?? []) {
               if (row.sessionId && row.employeeId && row.taskId) reviewChats.push({ ...row, deviceId });
             }
@@ -114,7 +125,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       const chatsWithInput = new Set([...items.values()].filter(row => row.kind !== 'approval')
         .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
       const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
-      return { count: items.size + todoChats.length, items: [...items.values()], todoChats, reviewChats, incomplete };
+      return { count: items.size + todoChats.length, items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete };
     },
   });
   const refresh = query.refetch;
@@ -136,6 +147,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     count: query.data?.count,
     items: query.data?.items ?? [],
     reviewChats: query.data?.reviewChats ?? [],
+    waitingChats: query.data?.waitingChats ?? [],
     todoChats: query.data?.todoChats ?? [],
     incomplete: query.data?.incomplete === true || query.isError,
     loading: query.isFetching,
