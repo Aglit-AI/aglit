@@ -7,13 +7,14 @@ import { detectMobileEmbed } from '@/utils/mobileEmbed';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
 
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { FolderOpen, ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
+import { FolderOpen, ListTodo, MessageCircle, MoreHorizontal, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
+import { ResponsiveOverlayMenuItem } from '../ResponsiveOverlay';
 import { useEmployeeConnectionWarnings } from '@/hooks/useEmployeeConnectionWarnings';
 import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
@@ -40,6 +41,52 @@ type EmployeePageHeaderProps = {
   todoCount?: number;
   chatMode: 'new' | 'existing';
 };
+
+const CONTROL_PAD_QUERY = '(max-width: 639px)';
+
+function subscribeControlPadQuery(onChange: () => void) {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => undefined;
+  const query = window.matchMedia(CONTROL_PAD_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
+/** Phone widths move the primary actions into a footer control pad. */
+function useControlPadLayout() {
+  return useSyncExternalStore(
+    subscribeControlPadQuery,
+    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(CONTROL_PAD_QUERY).matches),
+    () => false,
+  );
+}
+
+/** True while a text field has focus, when a phone's keyboard is normally open. */
+function useTextEntryFocused(enabled: boolean) {
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!enabled) {
+      setFocused(false);
+      return;
+    }
+    const isTextEntry = (target: EventTarget | null) =>
+      target instanceof HTMLElement && target.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), [contenteditable="true"]');
+    const onFocusIn = (event: FocusEvent) => setFocused(isTextEntry(event.target));
+    const onFocusOut = (event: FocusEvent) => {
+      if (!isTextEntry(event.relatedTarget)) setFocused(false);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    setFocused(isTextEntry(document.activeElement));
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+    };
+  }, [enabled]);
+  return focused;
+}
+
+const isModifiedClick = (event: React.MouseEvent) =>
+  event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
 export function EmployeePageHeader({
   selector,
@@ -69,7 +116,11 @@ export function EmployeePageHeader({
   const { user } = useAuth();
   const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
     && !isElectronDesktopContext() && !detectMobileEmbed();
+  const controlPad = useControlPadLayout();
+  const hideControlPad = useTextEntryFocused(controlPad);
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = useRef<HTMLButtonElement | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
       onToggleChats?.();
@@ -77,6 +128,151 @@ export function EmployeePageHeader({
   }, [chatsOpen, onToggleChats]);
 
   useEscapeToClose(Boolean(chatsOpen && chatsPanel), closeChatsMenu, 1050);
+  useEffect(() => setMoreOpen(false), [controlPad]);
+
+  const showProjects = Boolean(account || user);
+  const openProjects = () => {
+    if (window.location.pathname === '/projects') return;
+    const scope = window.history.state?.aglitRemoteRouteScope;
+    window.history.pushState({
+      aglitRemoteRouteScope: {
+        deviceId: recentChatDeviceId,
+        employeeId: scope?.deviceId === recentChatDeviceId ? scope.employeeId : null,
+        sessionId: null,
+      },
+    }, '', '/projects');
+    window.dispatchEvent(new Event('aglit:remote-url-changed'));
+  };
+  const navigateTo = (href: string) => {
+    window.location.assign(href);
+  };
+  const moreItems: { id: string; label: string; icon: React.ReactNode; run: () => void }[] = [];
+  if (onNewTask || newTaskHref) {
+    moreItems.push({
+      id: 'new-task', label: 'New task', icon: <SquarePen className="h-4 w-4" aria-hidden="true" />,
+      run: () => onNewTask ? onNewTask() : navigateTo(newTaskHref!),
+    });
+  }
+  if (onToggleTasks || tasksHref) {
+    moreItems.push({
+      id: 'tasks', label: 'Tasks', icon: <ListTodo className="h-4 w-4" aria-hidden="true" />,
+      run: () => onToggleTasks ? onToggleTasks() : navigateTo(tasksHref!),
+    });
+  }
+  if (showProjects) {
+    moreItems.push({
+      id: 'projects', label: 'Projects', icon: <FolderOpen className="h-4 w-4" aria-hidden="true" />,
+      run: () => recentChatDeviceId ? openProjects() : navigateTo('/projects'),
+    });
+  }
+
+  const recentChats = showChatToggle && onToggleChats ? (
+    <div className="relative">
+      <button
+        ref={chatsMenuRef}
+        type="button"
+        onClick={onToggleChats}
+        className={controlPad
+          ? `aglit-control-pad-button ${chatsOpen ? 'is-active' : ''}`
+          : `aglit-remote-header-icon-button relative ${chatsOpen ? 'is-active' : ''}`}
+        aria-label="Recent chats"
+        aria-expanded={chatsOpen}
+        aria-haspopup="dialog"
+        title="Recent chats"
+      >
+        <MessageCircle className={controlPad ? 'h-5 w-5' : 'h-4 w-4'} />
+      </button>
+      <AnchoredMenu
+        isOpen={Boolean(chatsOpen && chatsPanel)}
+        onClose={closeChatsMenu}
+        anchorRef={chatsMenuRef}
+        side={controlPad ? 'top' : 'bottom'}
+        align={controlPad ? 'start' : 'end'}
+        widthClassName="w-[min(440px,calc(100vw-1.5rem))]"
+        bodyClassName="aglit-header-chat-panel flex h-[min(680px,calc(100dvh-7rem))] min-h-[420px] flex-col p-0"
+        hideHeader={false}
+        title="Recent chats"
+        description="Search and continue your conversations"
+        zIndex={100140}
+      >
+        {chatsPanel ? (
+          <div
+            className="flex min-h-0 flex-1 flex-col"
+            role="dialog"
+            aria-label="Recent chats"
+          >
+            {chatsPanel}
+          </div>
+        ) : null}
+      </AnchoredMenu>
+    </div>
+  ) : null;
+
+  const newChat = onNewChat || newChatHref ? (
+    <a
+      href={newChatHref ?? '#'}
+      onClick={event => {
+        if (!onNewChat || isModifiedClick(event)) return;
+        event.preventDefault();
+        onNewChat();
+      }}
+      className={controlPad
+        ? 'aglit-control-pad-button aglit-control-pad-primary no-underline'
+        : 'aglit-remote-new-chat-link inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-neutral-950 px-3 text-[13px] font-semibold text-white no-underline shadow-sm transition hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20'}
+      aria-label="New chat"
+      aria-current={chatMode === 'new' && !tasksOpen ? 'page' : undefined}
+      title="New chat"
+    >
+      <Plus className={controlPad ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />
+      {controlPad ? null : <span className="aglit-remote-new-chat-label">New Chat</span>}
+    </a>
+  ) : null;
+
+  const notifications = (
+    <ApprovalOversightLauncher devices={previewDevices.length
+      ? previewDevices
+      : recentChatDeviceId ? [{ deviceId: recentChatDeviceId }] : []} />
+  );
+
+  const more = moreItems.length ? (
+    <div className="relative">
+      <button
+        ref={moreMenuRef}
+        type="button"
+        onClick={() => setMoreOpen(open => !open)}
+        className={controlPad
+          ? `aglit-control-pad-button ${moreOpen || tasksOpen ? 'is-active' : ''}`
+          : `aglit-remote-header-icon-button relative ${moreOpen || tasksOpen ? 'is-active' : ''}`}
+        aria-label="More"
+        aria-expanded={moreOpen}
+        aria-haspopup="menu"
+        title="More"
+      >
+        <MoreHorizontal className={controlPad ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />
+      </button>
+      <AnchoredMenu
+        isOpen={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        anchorRef={moreMenuRef}
+        side={controlPad ? 'top' : 'bottom'}
+        align="end"
+        widthClassName="w-[220px]"
+        bodyClassName="p-1"
+        mobilePresentation="popover"
+        zIndex={100140}
+      >
+        <div role="menu" aria-label="More">
+          {moreItems.map(item => (
+            <ResponsiveOverlayMenuItem key={item.id} icon={item.icon} label={item.label}
+              onClick={() => {
+                setMoreOpen(false);
+                item.run();
+              }} />
+          ))}
+        </div>
+      </AnchoredMenu>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -92,7 +288,7 @@ export function EmployeePageHeader({
           href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
           onClick={event => {
             const handler = onBrandClick;
-            if (!handler || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            if (!handler || isModifiedClick(event)) {
               return;
             }
             event.preventDefault();
@@ -119,144 +315,12 @@ export function EmployeePageHeader({
           </div>
         ) : null}
         <div className="aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          {onNewChat || newChatHref ? (
-            <a
-              href={newChatHref ?? '#'}
-              onClick={event => {
-                if (
-                  !onNewChat ||
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                ) {
-                  return;
-                }
-                event.preventDefault();
-                onNewChat();
-              }}
-              className="aglit-remote-new-chat-link inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-neutral-950 px-3 text-[13px] font-semibold text-white no-underline shadow-sm transition hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-              aria-label="New chat"
-              aria-current={chatMode === 'new' && !tasksOpen ? 'page' : undefined}
-              title="New chat"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span className="aglit-remote-new-chat-label">New Chat</span>
-            </a>
-          ) : null}
-          {onNewTask || newTaskHref ? (
-            <a
-              href={newTaskHref ?? '#'}
-              onClick={event => {
-                if (
-                  !onNewTask ||
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                ) {
-                  return;
-                }
-                event.preventDefault();
-                onNewTask();
-              }}
-              className="aglit-remote-header-icon-button inline-flex no-underline"
-              aria-label="New task"
-              title="New task"
-            >
-              <SquarePen className="h-4 w-4" />
-            </a>
-          ) : null}
-          {showChatToggle && onToggleChats ? (
-            <div className="relative">
-              <button
-                ref={chatsMenuRef}
-                type="button"
-                onClick={onToggleChats}
-                className={`aglit-remote-header-icon-button relative ${chatsOpen ? 'is-active' : ''}`}
-                aria-label="Recent chats"
-                aria-expanded={chatsOpen}
-                aria-haspopup="dialog"
-                title="Recent chats"
-              >
-                <MessageCircle className="h-4 w-4" />
-              </button>
-              <AnchoredMenu
-                isOpen={Boolean(chatsOpen && chatsPanel)}
-                onClose={closeChatsMenu}
-                anchorRef={chatsMenuRef}
-                side="bottom"
-                align="end"
-                widthClassName="w-[min(440px,calc(100vw-1.5rem))]"
-                bodyClassName="aglit-header-chat-panel flex h-[min(680px,calc(100dvh-7rem))] min-h-[420px] flex-col p-0"
-                hideHeader={false}
-                title="Recent chats"
-                description="Search and continue your conversations"
-                zIndex={100140}
-              >
-                {chatsPanel ? (
-                  <div
-                    className="flex min-h-0 flex-1 flex-col"
-                    role="dialog"
-                    aria-label="Recent chats"
-                  >
-                    {chatsPanel}
-                  </div>
-                ) : null}
-              </AnchoredMenu>
-            </div>
-          ) : null}
-          {onToggleTasks || tasksHref ? (
-            <a
-              href={tasksHref ?? '#'}
-              onClick={event => {
-                if (
-                  !onToggleTasks ||
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                ) {
-                  return;
-                }
-                event.preventDefault();
-                onToggleTasks();
-              }}
-              className={`aglit-remote-header-icon-button relative ${tasksOpen ? 'is-active' : ''}`}
-              aria-label="Tasks"
-              aria-pressed={tasksOpen}
-              title="Tasks"
-            >
-              <ListTodo className="h-4 w-4" />
-            </a>
-          ) : null}
-          {account || user ? (
-            <a
-              href="/projects"
-              onClick={event => {
-                if (!recentChatDeviceId || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                if (window.location.pathname === '/projects') return;
-                const scope = window.history.state?.aglitRemoteRouteScope;
-                window.history.pushState({
-                  aglitRemoteRouteScope: {
-                    deviceId: recentChatDeviceId,
-                    employeeId: scope?.deviceId === recentChatDeviceId ? scope.employeeId : null,
-                    sessionId: null,
-                  },
-                }, '', '/projects');
-                window.dispatchEvent(new Event('aglit:remote-url-changed'));
-              }}
-              className="aglit-remote-header-icon-button inline-flex no-underline"
-              aria-label="Projects"
-              title="Projects"
-            >
-              <FolderOpen className="h-4 w-4" aria-hidden="true" />
-            </a>
-          ) : null}
-          <ApprovalOversightLauncher devices={previewDevices.length
-            ? previewDevices
-            : recentChatDeviceId ? [{ deviceId: recentChatDeviceId }] : []} />
+          {controlPad ? null : <>
+            {recentChats}
+            {newChat}
+            {notifications}
+            {more}
+          </>}
           <button
             type="button"
             onClick={() => {
@@ -276,7 +340,18 @@ export function EmployeePageHeader({
           </button>
         </div>
       </header>
-
+      {controlPad ? (
+        <nav
+          aria-label="Primary"
+          className="aglit-control-pad"
+          data-hidden={hideControlPad ? 'true' : undefined}
+        >
+          {recentChats}
+          {newChat}
+          {notifications}
+          {more}
+        </nav>
+      ) : null}
     </>
   );
 }
