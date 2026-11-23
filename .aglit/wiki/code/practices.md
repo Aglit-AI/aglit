@@ -29,7 +29,7 @@ Shared WebView UI has to work with touch, a trackpad, and a mouse. A horizontal 
 
 ## This wiki
 
-Pages live in `.aglit/wiki` at the project root. The format and the Wiki tab are described in [Projects](../product/projects.md). When a change makes a page wrong, update the page in the same change. A new feature explanation goes here, not in a fresh essay under `docs/`. Leave pages that are still accurate. Do not regenerate this tree from `openwiki/`. [Where the notes live](where-notes-live.md) says what stayed in `docs/` and why.
+Pages live in `.aglit/wiki` at the project root. The format and the Wiki tab are described in [Projects](../product/projects.md). When a change makes a page wrong, update the page in the same change. A new feature explanation goes here, not in a fresh essay under `docs/`. Leave pages that are still accurate. A note that describes a retired design is deleted. Do not leave the old design next to the page, and do not paste it into the wiki. Do not regenerate this tree from `openwiki/`. [Where the notes live](where-notes-live.md) says what stayed in `docs/` and why.
 
 Ask a person only for a real decision, an approval, or something only they can do.
 

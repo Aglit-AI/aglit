@@ -21,3 +21,5 @@ tags: [<english-tags>]
 Do not add `generated`, `verified`, `sources`, or timestamps. The body is Markdown. The Wiki tab renders it with the product markdown renderer: GitHub tables, footnotes, emoji, math, highlighted code, mermaid fences, and callouts written as `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, and `> [!CAUTION]`. Link other pages with relative `.md` paths. Put diagrams in mermaid fences. The tab does not serve image files from the wiki folder. Do not put hostnames, device IDs, or credential locations in a page.
 
 When a change alters behavior a page describes, update that page in the same change. Add a page when a feature or practice is missing. Leave pages that are still accurate.
+
+A note under `docs/` that describes a retired design should be deleted. Keep a short working note when the current behavior still needs a procedure, and point it at the wiki page. Do not paste a retired design into the wiki, and do not leave it in `docs/` beside the page.
