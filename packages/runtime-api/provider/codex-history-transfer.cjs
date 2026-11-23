@@ -12,9 +12,16 @@ function regular(file, root) {
       !path.resolve(file).startsWith(root + path.sep) || fs.realpathSync(file) !== file)
     throw Error('Admitted native history path required');
   const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > MAX_HISTORY_BYTES)
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)
     throw Error('Bounded regular native history required');
+  if (stat.size > MAX_HISTORY_BYTES) throw Error('Native history exceeds the 64 MiB reassignment limit');
   return stat;
+}
+async function checkCodexHistoryTransfer(scope, binding) {
+  await scope.assertCurrent();
+  validateCodexHistoryBinding(binding, scope);
+  if (!binding.rolloutPath) throw Error('Persisted native rollout required');
+  return regular(binding.rolloutPath, scope.originalCodexHome);
 }
 function parseHeader(bytes) {
   const end = bytes.indexOf(10);
@@ -27,10 +34,7 @@ function parseHeader(bytes) {
 /** Call only after the source execution has released its writer. The runtime,
  * not a tool argument or saved pointer, supplies this original-owner capability. */
 async function exportCodexHistory(scope, binding) {
-  await scope.assertCurrent();
-  validateCodexHistoryBinding(binding, scope);
-  if (!binding.rolloutPath) throw Error('Persisted native rollout required');
-  const before = regular(binding.rolloutPath, scope.originalCodexHome);
+  const before = await checkCodexHistoryTransfer(scope, binding);
   const fd = fs.openSync(binding.rolloutPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   let bytes;
   try {
@@ -99,4 +103,4 @@ async function importCodexHistory(scope, snapshot, threadId) {
     accountNamespace: scope.accountNamespace, originalCodexHome: scope.originalCodexHome,
     threadId, rolloutPath: target };
 }
-module.exports = { exportCodexHistory, importCodexHistory, MAX_HISTORY_BYTES };
+module.exports = { checkCodexHistoryTransfer, exportCodexHistory, importCodexHistory, MAX_HISTORY_BYTES };
