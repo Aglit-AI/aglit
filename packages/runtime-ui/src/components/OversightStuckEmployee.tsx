@@ -8,13 +8,41 @@ import type { OpenTodoChat } from './approvalOversightModel';
 
 const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
 
+async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: OpenTodoChat, signal: AbortSignal) {
+  const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+  const messageLimit = 40;
+  let messageOffset = 0;
+  let messageCursor: string | undefined;
+  while (true) {
+    const result = await client.getChat(sessionId, employeeId, {
+      compactHistory: true, includeToolExecutions: false, messageLimit, messageOffset, messageCursor,
+    }, deviceId, { signal, silentReconnect: true, revalidateAuthorization: true });
+    const conversation = result.conversation;
+    if (result.success === false || conversation?.id !== sessionId || conversation.employeeId !== employeeId ||
+      (conversation.sessionContext?.deviceId && conversation.sessionContext.deviceId !== deviceId)) {
+      throw new Error('Could not load the employee reply.');
+    }
+    for (let index = conversation.messages.length - 1; index >= 0; index -= 1) {
+      const message = conversation.messages[index];
+      if (message.role !== 'assistant' || message.hidden ||
+        (message.messageType !== 'message' && (message.messageType || message.finalized !== true))) continue;
+      const reply = message.content.trim();
+      if (reply) return reply;
+    }
+    const context = conversation.sessionContext;
+    const nextOffset = context?.nextMessageOffset ?? messageOffset + conversation.messages.length;
+    if (!context?.hasOlderMessages || nextOffset <= messageOffset) return null;
+    messageOffset = nextOffset;
+    messageCursor = context.nextMessageCursor ?? undefined;
+  }
+}
+
 export function OversightStuckEmployee({ row, onResolved }: {
   row: OpenTodoChat;
   onResolved: () => void;
 }) {
   const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState<'send' | 'terminate' | 'reassign' | null>(null);
-  const [confirmTerminate, setConfirmTerminate] = useState(false);
+  const [busy, setBusy] = useState<'send' | 'cancel' | 'reassign' | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [destination, setDestination] = useState('');
   const [model, setModel] = useState('');
@@ -28,6 +56,12 @@ export function OversightStuckEmployee({ row, onResolved }: {
   const reassignPanel = useId();
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
+  const latestReply = useQuery({
+    queryKey: ['stuck-employee-reply', deviceId, employeeId, sessionId],
+    queryFn: ({ signal }) => readLatestEmployeeReply(row, signal),
+    gcTime: 0,
+    retry: false,
+  });
   const directory = useQuery({
     // The destinations depend on the computer and the stuck employee, not on the
     // chat, so every stuck chat of that employee shares one read.
@@ -76,14 +110,13 @@ export function OversightStuckEmployee({ row, onResolved }: {
     });
   };
 
-  const terminate = () => runAction('terminate', async () => {
-    if (!taskId) return;
+  const cancelTask = () => runAction('cancel', async () => {
+    if (!taskId || transferPending) return;
     const result = await executeTool({ toolName: 'p1_task', args: {
       action: 'cancel', taskId, complete_session_id: sessionId,
-    }, ...scope, x_aglit_ai_tool_reason: 'Terminate the original task', x_aglit_ai_risk_score: 80,
+    }, ...scope, x_aglit_ai_tool_reason: 'Cancel the original task', x_aglit_ai_risk_score: 80,
       x_aglit_ai_approval_request: 'Complete this task and cancel its remaining to-dos?' });
-    if (!result.success || result.data?.taskId !== taskId) throw new Error(result.error || 'Task termination could not be confirmed.');
-    setConfirmTerminate(false);
+    if (!result.success || result.data?.taskId !== taskId) throw new Error(result.error || 'Task cancellation could not be confirmed.');
     setNotice('Task completed; remaining to-dos cancelled.');
     onResolved();
   });
@@ -112,6 +145,10 @@ export function OversightStuckEmployee({ row, onResolved }: {
       {!row.ticketId && taskId && <span className="break-all font-medium">{taskId}</span>}
       <span>{row.openTodoCount} open {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}</span>
     </div>
+    {!latestReply.isError && latestReply.data && <div className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+      <p className="mb-1 text-xs font-medium text-neutral-600">Latest employee reply</p>
+      <p className="line-clamp-5 whitespace-pre-wrap break-words text-sm text-neutral-950">{latestReply.data}</p>
+    </div>}
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>
       <label className="block">
         <span className="sr-only">Your clarification</span>
@@ -124,20 +161,16 @@ export function OversightStuckEmployee({ row, onResolved }: {
           placeholder="Write a clarification…"
           className="block w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-950 focus:border-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-400" />
       </label>
-      <div className="flex items-center gap-2">
-        <button type="submit" disabled={Boolean(busy || transferPending || !draft.trim())} className={`min-w-0 flex-1 ${primaryApprovalActionClass}`}>
+      <div className={`grid gap-2 ${taskId ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        <button type="submit" disabled={Boolean(busy || transferPending || !draft.trim())} className={`min-w-0 ${primaryApprovalActionClass}`}>
           {busy === 'send' ? 'Sending…' : 'Send clarification'}
         </button>
-        {taskId && <button type="button" disabled={Boolean(busy || transferPending)} onClick={() => setConfirmTerminate(value => !value)}
-          aria-expanded={confirmTerminate} className={`${secondaryApprovalActionClass} shrink-0 bg-white`}>Terminate</button>}
+        {taskId && <button type="button" disabled={Boolean(busy || transferPending)} onClick={() => void cancelTask()}
+          className={`min-w-0 ${secondaryApprovalActionClass}`}>
+          {busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'}
+        </button>}
       </div>
     </form>
-    {confirmTerminate && <div className="space-y-2 rounded-md border border-neutral-200 bg-white p-2">
-      <p className="text-xs text-neutral-700">Complete this task and cancel its remaining to-dos?</p>
-      <button type="button" disabled={Boolean(busy || transferPending)} onClick={() => void terminate()} className={secondaryApprovalActionClass}>
-        {busy === 'terminate' ? 'Terminating…' : 'Confirm termination'}
-      </button>
-    </div>}
     {taskId && <button type="button" aria-expanded={expanded} aria-controls={reassignPanel}
       disabled={Boolean(busy)} onClick={() => setExpanded(value => !value)}
       className="inline-flex items-center gap-1 text-xs font-medium text-neutral-950 underline underline-offset-4">
@@ -166,7 +199,7 @@ export function OversightStuckEmployee({ row, onResolved }: {
           </select>
         </label>
       </div>
-      <button type="submit" disabled={Boolean(busy || !destination || confirmTerminate)} className={primaryApprovalActionClass}>
+      <button type="submit" disabled={Boolean(busy || !destination)} className={primaryApprovalActionClass}>
         {busy === 'reassign' ? 'Checking transfer…' : transferPending ? 'Check status' : 'Reassign task'}
       </button>
     </form>}
