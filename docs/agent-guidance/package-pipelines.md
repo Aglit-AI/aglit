@@ -315,8 +315,14 @@ submit the listing with their existing store releases. The
 draft verification, receipts and continuation for locked placements.
 
 An optional `watch` list narrows subsequent automatic source admission to literal
-package-relative files/directories. Initial discovery admits the current source;
-the watch list filters later changes.
+package-relative files/directories. An entry with a leading `/` names a
+repository-root path instead (for example `/packages/shared-ui`, `/pnpm-lock.yaml`,
+`/scripts/deploy`), so a package can watch the workspace packages and root inputs
+its build reads. Without `watch`, every commit to the branch admits a new candidate.
+Initial discovery admits the current source; the watch list filters later changes.
+Older controllers reject `/` entries as invalid configuration, so add them to a
+`pipelines.yaml` only after every device that discovers the repository runs a
+Staging app that includes root watch support.
 Inputs remain available in the frozen source; `watch` changes trigger selection,
 not source custody or access. Native publishers always retain mandatory publisher
 input freshness, and `selfUpdate: false`/existing operator gates still take priority.

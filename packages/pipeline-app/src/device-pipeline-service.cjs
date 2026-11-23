@@ -304,7 +304,7 @@ function createDevicePipelineService(options = {}) {
     if (!current.config.watch) return true;
     const changed=(await git(record,['diff','--name-only','-z',previous.sourceCommit,current.sourceCommit])).split('\0').filter(Boolean);
     return current.config.watch.some(input=>{
-      const prefix=path.posix.join(current.packagePath,input);
+      const prefix=input.startsWith('/')?input.slice(1):path.posix.join(current.packagePath,input);
       return changed.some(file=>file===prefix||file.startsWith(prefix+'/'));
     });
   }
