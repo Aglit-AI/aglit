@@ -1552,6 +1552,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           ? nativeDesktopPreviewKey : null}
         deviceSelector={deviceSelector}
         collaborationOverlay={<StreamCollaborationOverlay state={collaboration.state} send={collaboration.send} drawing={collaboration.drawing}
+          onStopDrawing={() => collaboration.setDrawing(false)}
           surface={interactiveContainerRef} video={webRtcVideoRef} />}
         variant={variant}
         showControls={showControls || selectedPeripheral}
