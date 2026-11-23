@@ -73,6 +73,9 @@ async function originUrl(projectPath: string) {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'ssh:') return undefined;
+    // A query or fragment may carry credentials or alter the repository identity.
+    // Omit ambiguous origins instead of forwarding them to project discovery.
+    if (parsed.search || parsed.hash) return undefined;
     if (parsed.protocol === 'https:') { parsed.username = ''; parsed.password = ''; }
     else parsed.password = '';
     return parsed.href;

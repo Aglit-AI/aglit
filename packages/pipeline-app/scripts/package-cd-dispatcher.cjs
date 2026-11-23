@@ -74,7 +74,9 @@ function nativeProcessIdentity(pid = process.pid) {
       const value = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8', timeout: 3000, maxBuffer: 1024, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       if (/^[A-Za-z]{3} [A-Za-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/.test(value)) birth = value;
     } else if (process.platform === 'win32') {
-      const command = '$p=Get-CimInstance Win32_Process -Filter "ProcessId = ' + pid + '";if($p){$p.CreationDate.ToUniversalTime().ToString("o")}';
+      // CIM records microsecond precision; retain its exact witness format without
+      // the cold WMI query, which can exhaust this bounded process lookup.
+      const command = '$d=[Diagnostics.Process]::GetProcessById(' + pid + ').StartTime.ToUniversalTime();$d.AddTicks(-($d.Ticks % 10)).ToString("o",[Globalization.CultureInfo]::InvariantCulture)';
       const value = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 3000, maxBuffer: 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z$/.test(value)) birth = value;
     }

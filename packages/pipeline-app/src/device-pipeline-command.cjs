@@ -26,6 +26,9 @@ async function supervise(file) {
   atomic(plan.receiptPath, receipt);
   let commandAdmissionStarted=false;
   try {
+    // Publication acceptance requires a real supervisor occurrence before any child runs.
+    if (plan.cliAcceptanceControlPath !== undefined && !receipt.supervisorIdentity.birth)
+      throw Error('Original native CLI supervisor occurrence unavailable');
     const context = resolveCommandContext(plan.commandContext, plan.nativeEnvironment);
     const inherited = {...context.environment};
     delete inherited.ELECTRON_RUN_AS_NODE;
