@@ -665,7 +665,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       }
       case 'models-prefer': {
         if(input.connection_id?.startsWith('local:copilot:'))await restoreComputerUseCopilot(storage);
-        const service = await modelService(), view = await service.snapshot();
+        const service = await modelService(), view = await service.snapshot(undefined,
+          input.connection_id ? { connectionId: input.connection_id } : undefined);
         const request = { connection_id: input.connection_id || null, expected_revision: view.revision };
         validateModelOperation('setModelConnectionPreference', request); const result = await service.prefer(request.connection_id, request.expected_revision); await prepareUserModelConnectionBroker(storage); return result;
       }
