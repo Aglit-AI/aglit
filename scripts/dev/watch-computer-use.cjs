@@ -79,11 +79,21 @@ function startWatcher(){
 const {readDevelopmentInputs}=require(path.join(source,'scripts/dev/development-source-inputs.cjs'));
 let pending=true,running=false,closing=false,timer,launcher;
 let lastVerifiedWindowMode=null;
-// Normal Dev follows source changes unless this profile explicitly disables native reloads.
-// An explicit --reload-native still admits one update; --once bounds its lifetime.
-const followNativeChanges = !values.once && process.env.AGLIT_DEV_RELOAD_NATIVE !== '0';
+// Local Dev always follows source changes: each change builds a candidate
+// generation beside the running app and replaces it through the guarded
+// native update path. --once bounds a single explicit update.
+const followNativeChanges = !values.once;
 let nativeReloadRequested = values['reload-native'] || followNativeChanges;
 let servingInputs=null,buildingInputs=null,adoptedHashes=null;
+// When another agent's uncommitted work breaks the working-tree build, the
+// long-running watcher builds the branch's committed tree instead
+// (committed-source-snapshot.cjs). Its graph is tracked under checkout paths so
+// later working-tree edits still trigger a normal rebuild.
+const committedSource=path.join(root,'committed-source');
+const toCheckoutPath=file=>file.startsWith(committedSource+path.sep)?path.join(source,path.relative(committedSource,file)):file;
+const toCheckoutInputs=inputs=>inputs&&new Set([...inputs].map(toCheckoutPath));
+const toCheckoutHashes=hashes=>Object.fromEntries(Object.entries(hashes).map(([file,hash])=>[toCheckoutPath(file),hash]));
+function committedSourceOf(directory){try{return JSON.parse(fs.readFileSync(path.join(directory,'committed-source.json'),'utf8')).commit;}catch{return null;}}
 const pendingFiles=new Set();
 const ownedGenerations=[];
 function reclaim(directory){
@@ -98,7 +108,7 @@ function reclaim(directory){
 }
 try {
  const entry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
- servingInputs=readDevelopmentInputs(path.resolve(path.dirname(entry),'../../source-inputs.json'));
+ servingInputs=toCheckoutInputs(readDevelopmentInputs(path.resolve(path.dirname(entry),'../../source-inputs.json')));
 } catch { /* Older generations acquire their graph on the next successful compilation. */ }
 // A profile has one watcher owner. A recovery lock serializes stale-owner
 // cleanup; an existing/live PID is always preserved, including PID reuse.
@@ -145,7 +155,7 @@ function isExtraControlNoisePath(file){
  return /^\.sync-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(name)||
   /\.(?:test|spec|fixture)\.[cm]?[jt]sx?$/i.test(name);
 }
-function inputHashes(inputs){
+function inputHashes(inputs,base=source){
  const files=new Set(inputs),directInputKeys=new Set([...files].map(controlInputKey));
  const scan=directory=>{for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
   if(['node_modules','dist','.git'].includes(entry.name))continue;
@@ -154,8 +164,8 @@ function inputHashes(inputs){
  }};
  // Compiler scripts and schemas are control inputs, although esbuild does not
  // list its own configuration in the application import graph.
- for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/desktop-app/api/src','packages/pipeline-app/src','packages/pipeline-app/scripts','packages/types/schema'])scan(path.join(source,relative));
- files.add(__filename);files.add(path.join(source,'scripts/dev/computer-use-generation-slots.cjs'));files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));files.add(path.join(source,'scripts/dev/native-source-module-loader.cjs'));files.add(path.join(source,'scripts/dev/shared-stack-prerequisites.cjs'));
+ for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/desktop-app/api/src','packages/pipeline-app/src','packages/pipeline-app/scripts','packages/types/schema'])scan(path.join(base,relative));
+ files.add(__filename);files.add(path.join(base,'scripts/dev/computer-use-generation-slots.cjs'));files.add(path.join(base,'scripts/dev/run-computer-use.cjs'));files.add(path.join(base,'scripts/dev/native-source-module-loader.cjs'));files.add(path.join(base,'scripts/dev/shared-stack-prerequisites.cjs'));
  return Object.fromEntries([...files].sort().map(file=>[file,fileHash(file)]));
 }
 function currentSourceMatches(state){
@@ -191,7 +201,7 @@ function affectsGeneration(file){
  return isBuildControl(file);
 }
 
-function command(args,buildEnv){return new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd:source,env:buildEnv,stdio:'inherit',windowsHide:true});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Source compilation failed ('+code+')')));});}
+function command(args,buildEnv,cwd=source){return new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd,env:buildEnv,stdio:'inherit',windowsHide:true});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Object.assign(Error('Source compilation failed ('+code+')'),{code:'AGLIT_SOURCE_COMPILE_FAILED'})));});}
 // Each native process has its own authenticated socket; the shared descriptor can
 // point at a newer process that failed to acquire the API listener.
 async function nativeControl(endpoint,action){
@@ -297,16 +307,38 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   log('Compiling current checkout; running app remains available');
   const inputFile=path.join(directory,'source-inputs.json');
   const buildEnv={...env,AGLIT_DEV_SOURCE_API:'1',AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
-  await command(['-e',"require('./scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack({publicApi:false,web:false})"],buildEnv);
-  // These generators finished before native compilation reads its inputs.
-  changedDuringBuild.clear();
-  for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await command([path.join(source,'packages/desktop-app/scripts',script)],buildEnv);
+  const compile=async base=>{
+   await command(['-e',"require('./scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack({publicApi:false,web:false})"],buildEnv,base);
+   // These generators finished before native compilation reads its inputs.
+   changedDuringBuild.clear();
+   for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await command([path.join(base,'packages/desktop-app/scripts',script)],buildEnv,base);
+  };
+  let buildBase=source,fallbackCommit=null;
+  try{await compile(source);}
+  catch(error){
+   if(values.once||closing||error.code!=='AGLIT_SOURCE_COMPILE_FAILED')throw error;
+   // One agent's broken uncommitted work must not hold every committed change
+   // back from Dev. The working-tree build is retried on the next change.
+   const {prepareCommittedSource}=require('./committed-source-snapshot.cjs');
+   const snapshot=prepareCommittedSource({source,root});
+   const selectedEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
+   if(committedSourceOf(path.resolve(path.dirname(selectedEntry),'../..'))===snapshot.commit)
+    throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' already serving'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT'});
+   log('Working-tree build failed; compiling committed source '+snapshot.commit.slice(0,10)+' instead');
+   fs.rmSync(inputFile,{force:true});
+   buildBase=snapshot.snapshot;fallbackCommit=snapshot.commit;
+   await compile(buildBase);
+   fs.writeFileSync(path.join(directory,'committed-source.json'),JSON.stringify({commit:fallbackCommit}),{mode:0o600});
+  }
+  if(!fallbackCommit)fs.rmSync(path.join(directory,'committed-source.json'),{force:true});
   buildingInputs=readDevelopmentInputs(inputFile);
-  const compiledHashes=inputHashes(buildingInputs);
+  const compiledHashes=inputHashes(buildingInputs,buildBase);
   fs.writeFileSync(path.join(directory,'source-input-hashes.json'),JSON.stringify(compiledHashes));
   const assertCandidateCurrent=()=>{
-   const actual=inputHashes(buildingInputs);
-   if([...changedDuringBuild].some(affectsGeneration) ||
+   const actual=inputHashes(buildingInputs,buildBase);
+   // Working-tree edits during a committed-source build do not change that
+   // candidate; they are queued for a working-tree rebuild afterwards.
+   if((!fallbackCommit&&[...changedDuringBuild].some(affectsGeneration)) ||
      Object.keys(actual).length!==Object.keys(compiledHashes).length ||
      Object.keys(compiledHashes).some(file=>actual[file]!==compiledHashes[file]))
    {
@@ -373,10 +405,11 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    log('Restored headed window after native reload');
   }
   nativeReloadRequested=followNativeChanges;pending=false;
-  log(followNativeChanges ? 'Native update complete; guarded source watching continues' : 'Native update complete; running app preserved');
+  log((fallbackCommit ? 'Serving committed source '+fallbackCommit.slice(0,10)+' until the working tree builds; ' : '')+
+   (followNativeChanges ? 'Native update complete; guarded source watching continues' : 'Native update complete; running app preserved'));
   retryDelay=1000;
-  servingInputs=buildingInputs;
-  adoptedHashes=JSON.parse(fs.readFileSync(path.join(directory,'source-input-hashes.json'),'utf8'));
+  servingInputs=toCheckoutInputs(buildingInputs);
+  adoptedHashes=toCheckoutHashes(JSON.parse(fs.readFileSync(path.join(directory,'source-input-hashes.json'),'utf8')));
   // Only this watcher's retired payloads are reclaimed, after exact native PID
   // and listener readiness. Keep one preceding successful candidate for review.
   while(ownedGenerations.length>2){
@@ -384,7 +417,8 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    catch(error){log('Retired generation cleanup deferred; running app preserved: '+error.message);break;}
   }
  }catch(e){log(e.message);
-  if(e.code==='AGLIT_NATIVE_UPDATE_DEFERRED'){nativeReloadRequested=false;pending=false;}
+  // Nothing new to serve: stay armed for the next source change, no retry loop.
+  if(e.code==='AGLIT_NATIVE_UPDATE_DEFERRED'||e.code==='AGLIT_COMMITTED_SOURCE_CURRENT'){nativeReloadRequested=followNativeChanges;pending=false;}
   else if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
   // A compiler failure before preparation cannot have selected this payload.
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;

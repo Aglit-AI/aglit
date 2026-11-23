@@ -80,12 +80,24 @@ native update controls for normal shutdown and verifies the replacement listener
 and original process identity. It preserves the profile, enrollment and accounts.
 Renderer changes continue through Vite without rebuilding the native generation.
 
-The managed private Dev launcher leaves native generation replacement off by
-default. Registered routers and service methods own their affected-module HMR;
-unrelated chat processes and pending approvals do not delay those replacements.
-`AGLIT_DEV_RELOAD_NATIVE=1` or an explicit `--reload-native` invocation selects the
-existing guarded native update path for bootstrap/native changes. It is not an
-instruction to enable automatic replacement for installed production apps.
+Local Dev always replaces the native generation automatically (blue-green):
+the managed private Dev launcher and `dev-computer-use.cjs` both watch with the
+guarded native update path, and the former `AGLIT_DEV_RELOAD_NATIVE` variable is
+ignored. Registered routers and service methods still adopt first through their
+affected-module HMR; unrelated chat processes and pending approvals do not delay
+those replacements. This is not an instruction to enable automatic replacement for
+installed production apps.
+
+When the working-tree build fails, typically because of another agent's
+unfinished change, the long-running watcher builds the checked-out branch's
+committed tree instead and serves it, so committed work still reaches Dev. The
+snapshot lives in the profile root at `committed-source/`
+(`scripts/dev/committed-source-snapshot.cjs`). It is a separate minimal repository
+on a detached HEAD that borrows objects from the checkout, has its own index, and
+reuses installed dependencies through symlinks. It never touches the shared
+checkout's files, index or refs. The next relevant edit retries the working tree;
+a failure with an unchanged commit keeps the serving generation without a
+retry loop. `--once` updates never fall back.
 
 A long-running `--reload-native` watcher remains armed after each successful
 replacement. Compiled runtime-api Node inputs are mapped to their authored

@@ -46,12 +46,14 @@ installed native shell adopted the changes or completed a two-factor flow.
 
 ## Computer Use development launcher
 
-`dev-computer-use.cjs` now starts its native watcher in report-only mode. Ordinary
-source edits do not compile or replace Electron. `AGLIT_DEV_RELOAD_NATIVE=1` is an
-explicit opt-in for a native replacement session; it retains the watcher's busy
-work and shutdown checks. Renderer Vite HMR is independent. The bundled API still
-requires a reviewed explicit native replacement for code outside its supported
-hot boundaries; report-only mode does not imply backend source adoption.
+`dev-computer-use.cjs` and the private Dev runtime start their native watcher
+with automatic blue-green replacement, and there is no switch to turn it off.
+Each relevant source edit compiles a candidate generation beside the running app,
+then replaces it through the guarded native update path, which keeps the busy-work
+and shutdown checks. If the working tree does not build (for example another
+agent's unfinished file), the watcher builds the branch's committed tree instead;
+see [backend hot reload](backend-hot-reload.md). Renderer Vite HMR is independent.
+The former `AGLIT_DEV_RELOAD_NATIVE` variable is ignored.
 
 During the November 6 investigation, Agle's old launcher had started the PM
 profile watcher with unconditional `--reload-native`. Its verified watcher was
@@ -61,12 +63,11 @@ terminated. Host load and WebRTC signaling/capture remain separate diagnostics.
 
 ## Bounded native updates and idle signaling
 
-Both the private-runtime and Computer Use launchers default to report-only
-watching. An explicit `--reload-native` request now admits one coherent native
-update, then returns to report-only mode. Edits racing that compilation can retry
-until the requested coherent generation succeeds; later edits cannot keep
-replacing Electron for the lifetime of the watcher. Existing busy-work checks
-remain in force. Already-running old watcher code needs a graceful stop to adopt
+From November 6 to November 23 both launchers defaulted to report-only
+watching. They now follow source changes automatically (Allen's decision,
+2026-11-23). `--once` still bounds an explicit update to one coherent native
+generation. Edits racing a compilation retry until a coherent generation
+succeeds. Existing busy-work checks remain in force. Already-running old watcher code needs a graceful stop to adopt
 this behavior; stopping its watcher does not directly signal the native app.
 
 Connected Electron stream hosts back off empty signaling polls from 80 ms to

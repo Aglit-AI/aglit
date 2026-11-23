@@ -14,6 +14,9 @@ if(!stat.isFile()||stat.uid!==process.getuid()||stat.mode&0o077||stat.nlink!==1)
  throw Error('Private Dev runtime environment file required');
 const environment=JSON.parse(fs.readFileSync(environmentFile,'utf8'));
 environment.AGLIT_SKIP_LOCAL_WINDOW='1';
+// Native replacement is always on for local Dev; an old profile value no longer
+// turns it off.
+delete environment.AGLIT_DEV_RELOAD_NATIVE;delete process.env.AGLIT_DEV_RELOAD_NATIVE;
 const { privateDevOrigins } = require('./private-dev-origins.cjs');
 const { loadPrivateDevAccountConfig } = require('./private-dev-account-config.cjs');
 const originEnvironment = { ...environment, ...process.env };
@@ -84,10 +87,11 @@ if(process.env.AGLIT_DEV_LAUNCH_PREPARED_ONCE === '1') {
  })().catch(error=>{console.error(error.message);process.exitCode=1;});
 } else {
 process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--root',profileRoot];
-// Registered handlers adopt HMR first. Remaining source changes use the shared
+// Registered handlers adopt HMR first. Remaining source changes build a
+// candidate beside the running app and replace it through the shared
 // checkpoint/restart/resume path, just like installed Computer Use updates.
 const reloadOnce = process.env.AGLIT_DEV_RELOAD_NATIVE_ONCE === '1';
-if(reloadOnce || process.env.AGLIT_DEV_RELOAD_NATIVE === '1') process.argv.push('--reload-native');
+process.argv.push('--reload-native');
 if(reloadOnce) process.argv.push('--once');
 if(!reloadOnce) watchRuntimeHealth();
 require('./watch-computer-use.cjs');
