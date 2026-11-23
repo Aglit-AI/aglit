@@ -540,7 +540,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
 
   const baseUrl = c.env.MODEL_WORKER_BASE_URL?.trim().replace(/\/+$/, '');
   const workerIdentityPrivateKey = c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
-  if (!baseUrl) {
+  // Pool-device grants reach the hosting computer over the device transport, not MODEL_WORKER_BASE_URL.
+  if (!baseUrl && !teamPool?.poolDeviceId) {
     return proxyError(503, 'model_worker_unavailable', 'Aglit model worker is not configured.');
   }
 
@@ -672,6 +673,9 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     headers.set('CF-Access-Client-Secret', c.env.MODEL_WORKER_CF_ACCESS_CLIENT_SECRET);
   }
 
+  if (!baseUrl) {
+    return proxyError(503, 'model_worker_unavailable', 'Aglit model worker is not configured.');
+  }
   const upstreamUrl = `${baseUrl}${proxyPath}`;
   const sanitizedBaseUrl = (() => {
     try {
