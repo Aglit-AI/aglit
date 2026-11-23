@@ -33,7 +33,9 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
     if (!interactive) return pending;
   }
   return ui.step('Verify Anywhere Access connection', async () => {
-    const deadline = Date.now() + (interactive ? 5 * 60000 : 30000);
+    // An existing registration can use local models while its route recovers.
+    // First-time enabling retains the full local approval window.
+    const deadline = Date.now() + (state.enabled === true ? 15000 : interactive ? 5 * 60000 : 30000);
     let latest = state;
     while (Date.now() < deadline) {
       const current = latest = await control('status');
