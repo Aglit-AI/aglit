@@ -2,15 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { readTeamDeviceCredential } from './team-device-credentials';
+import { refreshTeamDeployCredentials, restrictToCurrentUser } from './team-deploy-credentials';
 
-const run = promisify(execFile);
 // A team is one machine: the GitHub key one teammate shares (website github,
 // username git) is the key every teammate's Pipeline git uses. It stays on the
 // sharing device and is read over the enrolled private channel, then kept here
@@ -23,17 +21,14 @@ export function teamGitKeyFile(home = os.homedir()) {
 
 const privateKey = /^-----BEGIN (?:OPENSSH|RSA|EC) PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END (?:OPENSSH|RSA|EC) PRIVATE KEY-----\r?\n?$/;
 
-async function restrictToCurrentUser(file: string) {
-  if (process.platform !== 'win32') return;
-  // OpenSSH on Windows refuses keys other accounts can read.
-  const user = `${process.env.USERDOMAIN ? process.env.USERDOMAIN + '\\' : ''}${os.userInfo().username}`;
-  await run('icacls.exe', [file, '/inheritance:r', '/grant:r', `${user}:F`], { windowsHide: true, timeout: 15000 });
+/** Returns whether the team key is in place. Never logs or returns key material. */
+async function pipelineContext(signal: AbortSignal) {
+  const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
+  return { employeeId: employee.id, sessionId: 'pipeline-repository-access', abortSignal: signal } as ToolExecutionContext;
 }
 
-/** Returns whether the team key is in place. Never logs or returns key material. */
-export async function refreshTeamGitKey(storage: FileStorageManager, signal?: AbortSignal): Promise<boolean> {
-  const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
-  const context = { employeeId: employee.id, sessionId: 'pipeline-repository-access', abortSignal: signal } as ToolExecutionContext;
+export async function refreshTeamGitKey(storage: FileStorageManager, signal: AbortSignal): Promise<boolean> {
+  const context = await pipelineContext(signal);
   const shared = await readTeamDeviceCredential(storage, context, teamGitService, teamGitUsername);
   if (!shared) return false;
   const key = shared.password.replace(/\r\n/g, '\n').replace(/\n?$/, '\n');
@@ -53,8 +48,14 @@ export async function refreshTeamGitKey(storage: FileStorageManager, signal?: Ab
 let timer: NodeJS.Timeout | undefined;
 export function startTeamGitAccess(storage: FileStorageManager) {
   if (timer) return;
-  const refresh = () => refreshTeamGitKey(storage, AbortSignal.timeout(30000))
-    .catch(error => console.warn('[Pipelines] Team GitHub key unavailable:', error instanceof Error ? error.message : 'unknown'));
+  const reason = (error: unknown) => error instanceof Error ? error.message : 'unknown';
+  const refresh = async () => {
+    await refreshTeamGitKey(storage, AbortSignal.timeout(30000))
+      .catch(error => console.warn('[Pipelines] Team GitHub key unavailable:', reason(error)));
+    await pipelineContext(AbortSignal.timeout(120000))
+      .then(context => refreshTeamDeployCredentials(storage, context))
+      .catch(error => console.warn('[Pipelines] Team deploy credentials unavailable:', reason(error)));
+  };
   void refresh();
   timer = setInterval(refresh, 10 * 60 * 1000);
   timer.unref();
