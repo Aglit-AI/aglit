@@ -10,6 +10,8 @@ const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src
 files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
 files.push('src/management.cjs', 'src/setup-team.cjs', 'src/setup-repair.cjs');
+// init and setup readiness show Anywhere Access codes through this module.
+files.push('src/access-codes.cjs');
 // ssh.cjs mounts projects through this module, which runs the expect login helper.
 const smbProjectFiles = ['src/smb-project-mount.cjs', 'src/smb-project-login.exp'];
 files.push(...smbProjectFiles);
@@ -23,7 +25,7 @@ const vendorFile = 'src/npm-vendors.json';
 files.push(...installers, 'LICENSE');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs','src/setup-repair.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...installers,'LICENSE']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...installers,'LICENSE']);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;
