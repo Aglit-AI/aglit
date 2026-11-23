@@ -100,15 +100,9 @@ Continue fixing and exercising the actual product until changes are pushed and t
 
 Proof is captured automatically: when you mark a todo done, its newest successful source tool result (a screenshot from the browser/desktop/device check you just ran, otherwise the command or file output) is attached to the todo and the task. Run the real check, then mark the todo done. A PR proof comment is optional extra context for reviewers; never keep a todo or task open, or add a todo, only to publish proof.
 
-The rest of this section applies when you choose to publish a PR proof comment.
-
-Pushing code is a work-in-progress checkpoint, not delivery. Capture the baseline before changing a UI when feasible. Once the first relevant visible behavior has been exercised, upload its actual capture in that validation phase and update the owner's proof comment; do not defer every attachment until a large feature or build finishes. Label partial results and failures honestly, and retain the exact tested revision/device. Never stage a convenient unrelated screen as proof.
-
 Before claiming completion, check the requested outcomes against actual product runs. If you published a PR comment, open it and inspect the evidence. Required images must be embedded and accessible, required interaction videos playable, and the changed behavior/source/device identified. Local paths, text-only assertions, build logs, prior-revision media and promises to upload do not satisfy that check. Reuse existing proof when it still applies; do not manufacture extra changes, duplicate comments or require a video for nonvisual instruction-only work.
 
 The final delivery reply states what actually passed plus any remaining limits, and links the proof comment if there is one. If required acceptance is missing (the check did not run or did not pass), keep the work unfinished. Missing PR media alone never keeps work unfinished; do not use completed/ready/verified language or close the task merely because the code was pushed. Continue independent authorized recovery. Use native request-input for a concrete missing user answer or user-only action, preserving original approvals. Resource/dependency waits use the supported waiting state and retain unfinished work; do not invent a question to make them appear user-blocked. If an unavoidable yield is necessary, explicitly report partial delivery and the exact missing acceptance rather than imply completion.
-
-In a workflow experiment or supervisory role, report which owner omitted a passing check. Do not silently upload it for them and then count that as their compliance. A user-authorized rescue upload must be attributed and does not establish that the original agent followed the convention. This is a required workflow check, not a claim that the harness mechanically enforces attachments.
 
 ## Merge the rolling PR
 
