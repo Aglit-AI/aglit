@@ -29,6 +29,14 @@ function readMacStoreRelease(sourceRoot,{baseOnly=false}={}){
  const original=files.read(file);
  if(!original?.bytes.equals(bytes))throw Error('Mac App Store operator release configuration changed');
  const value=parseRelease(JSON.parse(bytes));
+ if(!fs.existsSync(value.appStoreConnect.keyPath)){
+  const stored=require('../../../scripts/deploy/app-store-connect-credential.cjs').storedAppStoreCredential('6754395814');
+  if(stored&&stored.keyId===value.appStoreConnect.keyId&&stored.issuerId===value.appStoreConnect.issuerId){
+   const pem=Buffer.from(stored.privateKey);
+   try{require('../../../scripts/dev/deployer-file-secrets.cjs').materializePrivateFile(value.appStoreConnect.keyPath,pem);}
+   finally{pem.fill(0);}
+  }
+ }
  const base={pin:{path:file,sha256:original.sha256},original,value};
  return baseOnly?base:require('./mac-store-release-allocation.cjs').readSaved(sourceRoot,base)??base;
 }
