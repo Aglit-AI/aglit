@@ -55,12 +55,6 @@ function retriesUsed(sessionPath: string): number {
   return latest !== null && state?.lastRetrySequence === latest ? state.attempts : 0;
 }
 
-export function cancelFailedTurnRetry(sessionId: string): void {
-  const timer = retryTimers.get(sessionId);
-  if (timer) clearTimeout(timer);
-  retryTimers.delete(sessionId);
-}
-
 type RecoveryOptions = {
   employeeId: string;
   sessionId: string;

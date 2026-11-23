@@ -190,7 +190,7 @@ export class WaitTool extends BaseTool {
 
     if (hasExplicitSeconds && requestedSeconds > MAX_WAIT_SECONDS) {
       return this.createErrorResult(
-        `System wait can only pause for up to ${MAX_WAIT_SECONDS} seconds per call. Requested ${requestedSeconds} seconds. Run the wait tool again if you need more time.`,
+        `System wait can only pause for up to ${MAX_WAIT_SECONDS} seconds per call. For longer waits pass until (and deadline_hours) instead; the task wakes automatically.`,
         {
           windowId: 'system',
           requestedSeconds,

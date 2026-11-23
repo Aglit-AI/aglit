@@ -8,8 +8,6 @@ import {
 import type { PendingUserMessageService } from './pending-user-message-service';
 import type { FollowUpDispatcher } from './follow-up-dispatcher';
 
-/** Leading line of every pending-todo hint; the body names the open todos and blocker. */
-export const PENDING_TODO_FOLLOW_UP = 'Hint: Your turn ended with open todos.';
 const MAX_LISTED_TODOS = 8;
 
 export type PendingTodo = { id: string; content: string; status: string };
