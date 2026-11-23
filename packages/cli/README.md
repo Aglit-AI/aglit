@@ -437,9 +437,14 @@ with the same filters for the next page.
 
 ```sh
 aglit chats list --employee EMPLOYEE_ID --limit 20
+aglit chats send --employee EMPLOYEE_ID --model MODEL_ID --message "Summarize this week’s activity."
 aglit chats send --employee EMPLOYEE_ID --message "Summarize this week’s activity."
 aglit chats send --employee EMPLOYEE_ID --chat CHAT_ID --file follow-up.md
 ```
+
+`chats list` includes the saved chat model when known. For a new chat, `--model`
+selects a model from the target employee's active connection. Use `aglit models list`
+on the target to see available models. Follow-ups use the existing chat's model.
 
 Omit `--chat` to create a chat and send its first message. Use an exact chat
 ID to send a follow-up. Chat sends return a queued acknowledgement. Keep the
