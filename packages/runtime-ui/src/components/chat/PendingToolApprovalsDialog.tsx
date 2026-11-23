@@ -17,6 +17,7 @@ import {
 } from '../../utils/pendingApprovalGroups';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { detectMobileEmbed } from '../../utils/mobileEmbed';
+import { navigateWithinApp } from '../../utils/appNavigation';
 import { Dialog } from '../Dialog';
 import { resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { appendSessionAssetDeviceScope } from '../shared/secureMediaRouting';
@@ -141,9 +142,11 @@ export function PendingToolApprovalsDialog({
         type="button"
         onClick={() => {
           close();
-          if (!onReplyInChat(selected)) window.location.assign(buildEmployeeChatPath(selected.employeeId, {
+          if (onReplyInChat(selected)) return;
+          const chatPath = buildEmployeeChatPath(selected.employeeId, {
             sessionId: selected.sessionId, deviceId: selected.deviceId,
-          }));
+          });
+          if (!navigateWithinApp(chatPath)) window.location.assign(chatPath);
         }}
         className="mt-2 inline-flex min-h-10 items-center text-xs font-medium underline underline-offset-2"
       >

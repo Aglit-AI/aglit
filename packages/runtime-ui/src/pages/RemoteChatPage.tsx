@@ -2398,9 +2398,8 @@ function ResolvedRemoteChatPage({
     if (window.parent !== window) {
       window.parent.postMessage({ type: 'chatDeleted' }, '*');
     }
-    const appBaseUrl =
-      getPublicAppOrigin();
-    if (!navigateWithinApp(appBaseUrl)) window.location.assign(appBaseUrl);
+    // Route home by path: the public app origin can differ from this page's origin.
+    if (!navigateWithinApp('/')) window.location.assign(getPublicAppOrigin());
   }, [trackRemoteEvent]);
 
   // Persist default voice mode when user toggles mode in remote chat

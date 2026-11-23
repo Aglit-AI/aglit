@@ -43,9 +43,10 @@ export function openRegisteredDeviceStream(
   url.searchParams.set('deviceId', deviceId);
   url.searchParams.set('desktopFullscreen', '1');
   const path = `${url.pathname}${url.search}`;
-  // Same-origin pages open the device's stream on the new-chat page in place; a full
-  // reload drops every open chat, stream and the device channel.
-  if (url.origin === window.location.origin && navigateWithinApp(path)) return true;
+  // Open the device's stream on the new-chat page in place; a full reload drops every
+  // open chat, stream and the device channel. The public app origin often differs from
+  // the page's (Console subdomain, phone WebView), so route by path, not by origin.
+  if (navigateWithinApp(path)) return true;
   if (!openExternalUrl(url.href)) {
     window.location.assign(path);
   }
