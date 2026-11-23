@@ -102,6 +102,7 @@ $defs:
           integration_ahead_of_base: {type: integer}
           local_changes: {type: integer}
           fetch_error: {type: string}
+          origin_url: {type: string, description: 'Credential-free origin URL, used to suggest registering the project''s package Pipelines.'}
           resolve_tooling: {type: boolean}
           preview:
             type: object

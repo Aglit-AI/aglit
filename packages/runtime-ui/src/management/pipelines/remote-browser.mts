@@ -550,7 +550,8 @@ function setupRegistration() {
     selectionRevision++; permission = null; inspect.disabled = true; invalidate();
     if (dialog.open && !busy) status.textContent = 'Employee access changed. Select an available device to retry.';
   });
-  button.onclick = async () => {
+  type PipelineSource = { deviceId: string; repositoryUrl: string; branch: string; name: string };
+  const open = async (prefill?: PipelineSource) => {
     if (busy) return;
     dialog.showModal(); invalidate(); inspect.disabled = true; permission = null;
     const revision = ++dialogRevision; selectionRevision++;
@@ -560,9 +561,13 @@ function setupRegistration() {
       if (!dialog.open || revision !== dialogRevision) return;
       for (const device of result.devices) { const option = document.createElement('option'); option.value = device.deviceId; option.textContent = device.name + (device.platform ? ' · ' + device.platform : ''); employee.append(option); }
       if (!result.devices.length) { status.textContent = 'No employee devices are available to your account.'; return; }
+      if (prefill) { employee.value = prefill.deviceId; repository.value = prefill.repositoryUrl; branch.value = prefill.branch; }
       await check();
+      // A project suggestion goes straight to discovery; Initialize stays an explicit click.
+      if (prefill && permission && dialog.open && revision === dialogRevision) await inspectRepository();
     } catch (error) { if (dialog.open && revision === dialogRevision) status.textContent = error instanceof Error ? error.message : 'Unable to load devices.'; }
   };
+  button.onclick = () => void open();
   const inspectRepository = async () => {
     if (busy || inspect.disabled || !permission || permission.epoch !== epoch || !repository.reportValidity()) return;
     const device = catalog?.devices.find(value => value.deviceId === employee.value);
@@ -636,6 +641,39 @@ function setupRegistration() {
       }
     }
   };
+  // The project page publishes its checkout's origin. When the device has no
+  // repository for it, offer the same discovery and explicit Initialize step
+  // instead of making the owner type the repository into New Pipeline.
+  const banner = document.createElement('div'); banner.setAttribute('role', 'status');
+  banner.style.cssText = 'display:none;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 16px;margin:0 0 16px;border:1px solid rgba(127,127,127,.35);border-radius:12px';
+  const bannerText = document.createElement('p'); bannerText.style.margin = '0';
+  const bannerButton = document.createElement('button'); bannerButton.type = 'button'; bannerButton.textContent = 'Find pipeline files';
+  banner.append(bannerText, bannerButton);
+  root.querySelector('#pipeline-list')?.before(banner);
+  // github.com/owner/repo for SSH, scp-style and https origins.
+  const identity = (url: string) => url.trim().toLowerCase().replace(/^[a-z+]+:\/\//, '').replace(/^[^@/]+@/, '')
+    .replace(/:(?!\d)/, '/').replace(/\.git\/?$/, '').replace(/\/+$/, '');
+  let suggestion: PipelineSource | null = null, suggestionRevision = 0;
+  const suggest = async () => {
+    const revision = ++suggestionRevision; banner.style.display = 'none';
+    const source = (window as unknown as { __aglitProjectPipelineSource?: PipelineSource | null }).__aglitProjectPipelineSource;
+    if (!banner.isConnected || !source?.deviceId || !source.repositoryUrl) return;
+    try {
+      const device = (await discover()).devices.find(value => value.deviceId === source.deviceId);
+      if (!device) return;
+      const listed = await pipeline<Json>(device, 'list');
+      if (revision !== suggestionRevision || listed.permissions?.manage !== true) return;
+      const wanted = identity(source.repositoryUrl);
+      if ((listed.repositories || []).some((value: Json) => typeof value.repositoryUrl === 'string' && identity(value.repositoryUrl) === wanted)) return;
+      suggestion = source;
+      bannerText.textContent = source.name + ' has no Pipelines set up on ' + (device.name || 'this device') + '. Find its .aglit/pipelines.yaml files to enable them.';
+      banner.style.display = 'flex';
+    } catch { /* The list and New Pipeline stay available. */ }
+  };
+  bannerButton.onclick = () => { if (suggestion) void open(suggestion); };
+  window.addEventListener('aglit:project-pipeline-source', () => void suggest());
+  window.addEventListener('aglit:pipelines-changed', () => void suggest());
+  void suggest();
 }
 const remote = { api, pageRoutes,
   chatUrl: (employeeId: string, sessionId: string, deviceId: string) =>

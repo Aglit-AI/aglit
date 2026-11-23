@@ -66,6 +66,19 @@ function conflictsOf(result: { conflicts: Conflict[] }) {
   return result.conflicts.map(({ path, reason, kind }) => ({ path, reason, kind }));
 }
 
+// Credentials embedded in an https origin never leave this computer.
+async function originUrl(projectPath: string) {
+  const url = await git(projectPath, 'remote', 'get-url', 'origin').catch(() => '');
+  if (/^[\w.-]+@[\w.-]+:[\w./-]+$/.test(url)) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'ssh:') return undefined;
+    if (parsed.protocol === 'https:') { parsed.username = ''; parsed.password = ''; }
+    else parsed.password = '';
+    return parsed.href;
+  } catch { return undefined; }
+}
+
 async function devRuntime(projectPath: string) {
   try {
     const status = JSON.parse(await readFile(join(devProfileRoot, 'source-watch-status.json'), 'utf8'));
@@ -124,6 +137,7 @@ export async function inspectDevSwarmCheckout(projectPath: string) {
     leases: (shared.listLeases(gitDir) as { id: string; paths: string[]; owner: string; reason: string; expires_at: string }[])
       .map(({ id, paths, owner, reason, expires_at }) => ({ id, paths: paths.slice(0, 200), owner, reason, expires_at })),
     resolve_tooling: existsSync(join(projectPath, 'scripts/dev/path-lease.cjs')),
+    origin_url: await originUrl(projectPath),
     dev_runtime: await devRuntime(projectPath),
     fetch_error,
   };
