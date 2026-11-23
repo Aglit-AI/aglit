@@ -265,7 +265,7 @@ async function retire(beforePrepare){
  log('Replacement launch decision: live originals='+survivingOriginals.length+'; '+(survivingOriginals.length?'awaiting verified source readiness':'starting owned candidate'));
  return survivingOriginals.length > 0;
 }
-let retryDelay=1000;
+let retryDelay=1000,failedCommittedSource=null;
 async function rebuild(){if(running||closing)return;running=true;pending=false;
  let directory,prepared=false;
  try{
@@ -326,8 +326,15 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
     throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' already serving'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT'});
    log('Working-tree build failed; compiling committed source '+snapshot.commit.slice(0,10)+' instead');
    fs.rmSync(inputFile,{force:true});
+   if(snapshot.commit===failedCommittedSource)
+    throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' also fails to build; waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT'});
    buildBase=snapshot.snapshot;fallbackCommit=snapshot.commit;
-   await compile(buildBase);
+   try{await compile(buildBase);}
+   catch(error){
+    if(error.code!=='AGLIT_SOURCE_COMPILE_FAILED')throw error;
+    failedCommittedSource=snapshot.commit;
+    throw Object.assign(Error('Committed source '+snapshot.commit.slice(0,10)+' also fails to build; running app preserved until a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT'});
+   }
    fs.writeFileSync(path.join(directory,'committed-source.json'),JSON.stringify({commit:fallbackCommit}),{mode:0o600});
   }
   if(!fallbackCommit)fs.rmSync(path.join(directory,'committed-source.json'),{force:true});
