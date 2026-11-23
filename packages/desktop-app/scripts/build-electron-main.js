@@ -147,6 +147,12 @@ function stageMainRuntimeResources(outputDir) {
     fs.mkdirSync(path.dirname(target), {recursive:true});
     fs.copyFileSync(source, target);
   }
+  // Pipeline custody reads every Windows process identity through this helper;
+  // a Windows controller without it cannot prove supervisor identity.
+  if (process.platform === 'win32') {
+    const { buildWindowsProcessHelper, HELPER } = require('./build-windows-process-helper.js');
+    fs.copyFileSync(buildWindowsProcessHelper(), path.join(outputDir, 'pipeline-resources', HELPER));
+  }
 }
 
 // A source-only manifest binds the same compiler inputs on host and guest. The
@@ -184,6 +190,7 @@ function stagePipelineControllerManifest(outputDir) {
     'pipeline-controller-worker.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
     'pipeline-resources/pipeline-host-capacity-sdk.cjs',
+    ...(process.platform === 'win32' ? ['pipeline-resources/WindowsProcessHelper.exe'] : []),
   ]});
   fs.writeFileSync(path.join(outputDir,'pipeline-controller-manifest.json'),JSON.stringify(manifest),{mode:0o600});
 }

@@ -315,6 +315,23 @@ stages:
                   # provider: codex
                   # model: gpt-6-luna
                   # reasoningEffort: low
+          workflows:
+            - id: update-demo-mac
+              name: Update Miki demo device to latest
+              task:
+                timeoutMinutes: 60
+                employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+                message: |
+                  Update only the existing production Demo Host on original miki.tailnet.ts.net.
+                  Read AGENTS.md, docs/agent-guidance/host-store-distribution.md and the current device reservations before taking native input.
+                  Resolve this run's exact Host source, version/build and App Store Connect delivery receipt from its original native command result.
+                  Use the existing signed-in App Store or existing TestFlight update flow to install that exact latest released candidate.
+                  If review, certification, publication, update availability, device access or input ownership is pending, report that concrete blocker; do not install an older version or claim success.
+                  This workflow installs an already released app only. Never submit, approve or publish a release, change a gate, sideload a build, switch accounts/channels, reset permissions or force-close a busy Host.
+                  Preserve the original physical host, production Demo team, enrolled guest VM, accounts, keys, chats, pending approvals and running work. Do not recreate, stop or reset the VM.
+                  After the supported update settles, open the actual native Host and read back its installed version/build and original guest/device identity.
+                  Verify that the same existing Demo computer is reachable through its normal Console surface. Do not move the Demo team to Staging or use a Staging/source app as production proof.
+                  Return the expected and installed version/build, candidate source, verified device/guest identity, update outcome and original native screenshot/tool evidence. An upload, downloaded installer or task acknowledgement alone is not success.
           employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
       windows:
         - id: build
@@ -771,4 +788,21 @@ stages:
           #         task-completed flag. Missing, failed or blocked acceptance must
           #         leave the Publish now hold intact. Do not retest another version
           #         or substitute a prior run's success to release this submission.
+          workflows:
+            - id: update-demo-windows
+              name: Update Joe demo device to latest
+              task:
+                timeoutMinutes: 60
+                employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
+                message: |
+                  Update only the existing production Demo Host on original joe.tailnet.ts.net.
+                  Read AGENTS.md, docs/agent-guidance/host-store-distribution.md and the current device reservations before taking native input.
+                  Resolve this run's exact Host source, version/build and Partner Center submission/release receipt from its original native command result.
+                  Use the existing signed-in Microsoft Store update flow to install that exact latest released candidate.
+                  If review, certification, publication, update availability, device access or input ownership is pending, report that concrete blocker; do not install an older version or claim success.
+                  This workflow installs an already released app only. Never submit, approve or publish a release, change a gate, sideload a build, switch accounts/channels, reset permissions or force-close a busy Host.
+                  Preserve the original physical host, production Demo team, enrolled guest VM, accounts, keys, chats, pending approvals and running work. Do not recreate, stop or reset the VM.
+                  After the supported update settles, open the actual native Host and read back its installed version/build and original guest/device identity.
+                  Verify that the same existing Demo computer is reachable through its normal Console surface. Do not move the Demo team to Staging or use a Staging/source app as production proof.
+                  Return the expected and installed version/build, candidate source, verified device/guest identity, update outcome and original native screenshot/tool evidence. An upload, downloaded installer or task acknowledgement alone is not success.
           employeeId: c539133b-97b3-4443-be69-dbdb77093857

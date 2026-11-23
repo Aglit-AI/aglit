@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
+const windowsProcess = require('../src/windows-process-native.cjs');
 
 /** This is an observation, never a process stop. Unknown native ownership keeps
  * the original failed occurrence held. The caller owns the existing queue lock. */
@@ -11,12 +12,11 @@ function nativeActivityObservation(directory) {
     if (root !== path.resolve(directory) || !fs.lstatSync(root).isDirectory()) return 'reconciliation-unavailable';
     if (process.platform === 'win32') {
       // Command lines alone cannot recover legacy detached-child custody.
-      const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress';
-      const rows = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {encoding:'utf8',timeout:5000,maxBuffer:8*1024*1024,windowsHide:true}));
-      if (!Array.isArray(rows) || rows.length > 32768) return 'reconciliation-unavailable';
-      const parents = new Map(rows.map(row => [row.ProcessId, row.ParentProcessId])), own = new Set([process.pid]);
+      const rows = windowsProcess.processList();
+      if (rows.length > 32768) return 'reconciliation-unavailable';
+      const parents = new Map(rows.map(row => [row.pid, row.parent])), own = new Set([process.pid]);
       for (let pid = process.pid, i = 0; i < 64 && parents.has(pid); i++) { pid = parents.get(pid); if (pid < 1 || own.has(pid)) break; own.add(pid); }
-      return rows.some(row => !own.has(row.ProcessId) && typeof row.CommandLine === 'string' && row.CommandLine.toLowerCase().includes(root.toLowerCase())) ? 'native-work-active' : null;
+      return rows.some(row => !own.has(row.pid) && typeof row.commandLine === 'string' && row.commandLine.toLowerCase().includes(root.toLowerCase())) ? 'native-work-active' : null;
     }
     if (process.platform !== 'darwin') return 'reconciliation-unavailable';
     const rows = execFileSync('/bin/ps', ['-axo','pid=,ppid=,command='], {encoding:'utf8',timeout:5000,maxBuffer:8*1024*1024}).split('\n').filter(Boolean).map(line => line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/));
