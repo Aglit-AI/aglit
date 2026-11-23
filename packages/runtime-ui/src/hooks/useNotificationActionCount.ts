@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
+import type { ActiveSession } from './internal/sseSubscriptionManager';
 import { oversightKey, type OpenTodoChat, type ReviewChat, type OversightItem } from '../components/approvalOversightModel';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
@@ -15,8 +16,56 @@ export type WaitingChat = {
   ticketId?: string; waitingOn: string; since?: string; deadlineAt?: string;
 };
 
-/** Use the authorized action inventory for the badge and the Notifications dialog. */
-export function useNotificationActionCount(devices: readonly NotificationDevice[] | string) {
+const needsAttention = (session: ActiveSession) =>
+  Boolean(session.hasPendingApproval || session.awaitingUserMessage || session.pausedAction?.status === 'pending');
+const todoKey = (row: Pick<OpenTodoChat, 'deviceId' | 'employeeId' | 'sessionId'>) =>
+  JSON.stringify(['todo', row.deviceId, row.employeeId, row.sessionId]);
+// A pending-state change re-reads the inventory soon; other chat lifecycle
+// changes only reconcile, because each read scans every task on every computer.
+const PENDING_REFRESH_MS = 500;
+const LIFECYCLE_REFRESH_MS = 5_000;
+// Stuck to-do chats have no live signal of their own while Notifications is open.
+const OPEN_RECONCILE_MS = 60_000;
+
+/** Follow a computer's active-chat stream and report each full sessions frame. */
+async function followActiveSessions(
+  response: Response, signal: AbortSignal, onSessions: (sessions: ActiveSession[]) => void,
+): Promise<void> {
+  if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/event-stream'))
+    throw new Error(`Active chat stream unavailable (${response.status})`);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const stop = () => { void reader.cancel().catch(() => undefined); };
+  signal.addEventListener('abort', stop, { once: true });
+  let buffer = '';
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > 2 * 1024 * 1024) throw new Error('Active chat frame too large');
+      let match: RegExpExecArray | null;
+      while ((match = /\r?\n\r?\n/.exec(buffer))) {
+        const frame = buffer.slice(0, match.index);
+        buffer = buffer.slice(match.index + match[0].length);
+        const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).trimStart()).join('\n');
+        if (!data) continue;
+        let event: { type?: string; sessions?: unknown };
+        try { event = JSON.parse(data); } catch { continue; }
+        if (event?.type === 'sessions' && Array.isArray(event.sessions)) onSessions(event.sessions as ActiveSession[]);
+      }
+    }
+  } finally {
+    signal.removeEventListener('abort', stop);
+    stop();
+  }
+}
+
+/** Use the authorized action inventory for the badge and the Notifications dialog.
+ * While `live`, each computer's active-chat stream stays open: a request someone
+ * else answers leaves the list at once, and the inventory is re-read. */
+export function useNotificationActionCount(devices: readonly NotificationDevice[] | string, { live = false }: { live?: boolean } = {}) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const inventory: readonly NotificationDevice[] = typeof devices === 'string' ? [{ deviceId: devices }] : devices;
   const deviceOwners = new Map<string, string | null>();
@@ -130,25 +179,98 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   });
   const refresh = query.refetch;
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!enabled || refreshTimer.current !== null) return;
-    // Coalesce bursts of pending-state changes into one reconciliation.
+  const refreshDue = useRef(0);
+  const scheduleRefresh = useCallback((delayMs: number, restart = false) => {
+    const due = Date.now() + delayMs;
+    if (refreshTimer.current !== null) {
+      if (refreshDue.current <= due) return;
+      clearTimeout(refreshTimer.current);
+    }
+    refreshDue.current = due;
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null;
-      void refresh({ cancelRefetch: false });
-    }, 500);
-  }, [enabled, scope, targetsKey, lifecycleKey, refresh]);
+      // A live change restarts an older read, which may predate it. Lifecycle
+      // reconciliation joins one, so a busy computer cannot starve its scan.
+      void refresh({ cancelRefetch: restart });
+    }, delayMs);
+  }, [refresh]);
+  const lastTargetsKey = useRef(targetsKey);
+  useEffect(() => {
+    if (!enabled) return;
+    // Coalesce bursts of pending-state changes into one reconciliation.
+    const pendingChanged = lastTargetsKey.current !== targetsKey;
+    lastTargetsKey.current = targetsKey;
+    scheduleRefresh(pendingChanged ? PENDING_REFRESH_MS : LIFECYCLE_REFRESH_MS);
+  }, [enabled, scope, targetsKey, lifecycleKey, scheduleRefresh]);
   useEffect(() => () => {
     if (refreshTimer.current !== null) clearTimeout(refreshTimer.current);
     refreshTimer.current = null;
   }, [scope]);
+
+  // Rows a live frame shows are no longer pending. A newer inventory replaces them.
+  const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => setCleared(new Set()), [query.dataUpdatedAt, scope]);
+  const dataRef = useRef(query.data);
+  dataRef.current = query.data;
+  useEffect(() => {
+    if (!live || !enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const reconcile = setInterval(() => scheduleRefresh(0), OPEN_RECONCILE_MS);
+    for (const { deviceId } of deviceScopes) void (async () => {
+      for (let failures = 0; !signal.aborted;) {
+        let lastPending: string | undefined;
+        try {
+          const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
+          const response = await requestScopedRemoteRaw({ deviceId }, url.pathname + url.search, {
+            method: 'GET', signal, headers: { Accept: 'text/event-stream' },
+          });
+          await followActiveSessions(response, signal, sessions => {
+            failures = 0;
+            const pending = new Set(sessions.filter(needsAttention).map(session => session.sessionId));
+            const resumed = new Set(sessions.filter(session =>
+              session.status !== 'stopped' && session.status !== 'ended').map(session => session.sessionId));
+            const data = dataRef.current;
+            const gone = [
+              ...(data?.items ?? []).filter(row => row.deviceId === deviceId && !pending.has(row.sessionId)).map(oversightKey),
+              // The device lists a stuck chat only while it is stopped; a running one is being handled.
+              ...(data?.todoChats ?? []).filter(row => row.deviceId === deviceId && resumed.has(row.sessionId)).map(todoKey),
+            ];
+            if (gone.length) setCleared(previous => gone.every(key => previous.has(key))
+              ? previous : new Set([...previous, ...gone]));
+            const pendingKey = JSON.stringify(sessions.filter(needsAttention)
+              .map(session => [session.sessionId, session.pausedAction?.id ?? null]).sort());
+            if (lastPending !== undefined && pendingKey !== lastPending) scheduleRefresh(PENDING_REFRESH_MS, true);
+            lastPending = pendingKey;
+          });
+        } catch {
+          failures++;
+        }
+        if (signal.aborted) return;
+        // Reconnect promptly after a normal close; back off while a computer is unreachable.
+        const delayMs = failures ? Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)) : 1_000;
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, delayMs);
+          signal.addEventListener('abort', () => { clearTimeout(timer); resolve(undefined); }, { once: true });
+        });
+      }
+    })();
+    return () => {
+      controller.abort();
+      clearInterval(reconcile);
+    };
+    // deviceScopes is derived from scope.
+  }, [live, enabled, scope, scheduleRefresh]);
+
+  const items = (query.data?.items ?? []).filter(row => !cleared.has(oversightKey(row)));
+  const todoChats = (query.data?.todoChats ?? []).filter(row => !cleared.has(todoKey(row)));
   return {
     // A failed chat read must not hide requests verified in the other chats.
-    count: query.data?.count,
-    items: query.data?.items ?? [],
+    count: query.data ? items.length + todoChats.length : undefined,
+    items,
     reviewChats: query.data?.reviewChats ?? [],
     waitingChats: query.data?.waitingChats ?? [],
-    todoChats: query.data?.todoChats ?? [],
+    todoChats,
     incomplete: query.data?.incomplete === true || query.isError,
     loading: query.isFetching,
     hasDevices: deviceIds.length > 0,

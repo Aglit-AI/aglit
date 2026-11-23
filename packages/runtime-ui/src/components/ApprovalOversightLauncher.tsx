@@ -13,11 +13,12 @@ export function ApprovalOversightLauncher({
 }: {
   devices: readonly NotificationDevice[];
 }) {
+  const [open, setOpen] = useState(false);
+  // While the dialog is open, follow each computer live so requests others answer disappear.
   const { count, items, todoChats, reviewChats, loading, incomplete, hasDevices, refresh, scope } =
-    useNotificationActionCount(devices);
+    useNotificationActionCount(devices, { live: open });
   const teamInvitations = useTeamInvitations();
   const actionCount = (count ?? 0) + teamInvitations.invitations.length;
-  const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [scope]);
   return (
     <>
