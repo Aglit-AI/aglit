@@ -266,7 +266,11 @@ async function backend() {
     process.send({type: 'recycle'});
   }});
   const [app, website, desktop] = servers.map(server => server.port);
-  process.on('message', message => {if (message?.type === 'shutdown') process.kill(process.pid, 'SIGTERM');});
+  // Let dev plugins broadcast their drain frame (aglit:dev-backend-draining) to
+  // HMR clients before Vite closes its sockets; the supervisor already flipped.
+  process.on('message', message => {
+    if (message?.type === 'shutdown') setTimeout(() => process.kill(process.pid, 'SIGTERM'), 300);
+  });
   process.once('disconnect', () => process.kill(process.pid, 'SIGTERM'));
   process.send({type: 'ready', ports: {app, website, desktop}});
 }
