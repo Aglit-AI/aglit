@@ -56,6 +56,9 @@ export function deploymentPolicy(env: DeploymentEnv) {
     const values = env as Record<string, unknown>;
     const configured = (...keys: string[]) => keys.some(key => typeof values[key] === 'string' && (values[key] as string).trim());
     builtinIds = builtinIds.filter(id =>
+      // Legacy Dev aliases (app.aglit.app) keep their original settings, which
+      // have no Google registration; only dev.aglit.ai receives the Dev clients.
+      (id !== 'google' || (configured('GOOGLE_LOGIN_CLIENT_ID') && configured('GOOGLE_LOGIN_CLIENT_SECRET'))) &&
       (id !== 'microsoft' || configured('MICROSOFT_LOGIN_CLIENT_ID', 'MICROSOFT_CLIENT_ID', 'AZURE_CLIENT_ID')) &&
       (id !== 'x' || configured('X_CLIENT_ID') || (configured('X_CONSUMER_KEY') && configured('X_CONSUMER_SECRET'))));
   }
