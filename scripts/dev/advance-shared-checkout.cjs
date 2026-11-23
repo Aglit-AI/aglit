@@ -5,28 +5,45 @@
 //
 //   node scripts/dev/advance-shared-checkout.cjs <commit>            # target must contain HEAD
 //   node scripts/dev/advance-shared-checkout.cjs --merge origin/master  # merge it in, then advance
-//   add --dry-run to print the plan only
+//   --dry-run                      print the plan only
+//   --resolve <path>=<file>        committed content for a path that conflicts in the merge
+//                                  (<file> "-" deletes it); never include others' uncommitted edits
+//   --resolve-local <path>=<file>  final on-disk content for a path whose local edits conflict
+//                                  with the incoming change; keep that owner's edits in it
+//   --lease <id>                   act as the holder of a path lease (scripts/dev/path-lease.cjs)
 //
 // For every file the move changes:
 //   on disk == old commit      -> replaced with the new content (it was nobody's edit)
 //   on disk == new commit      -> left alone
 //   on disk has local edits    -> three-way merged in place (old = base, disk = ours, new = theirs);
 //                                 the edits stay uncommitted on top of the new content
-//   merge conflict, or a local file where the move adds/deletes one -> nothing is written,
-//                                 the branch does not move, and the paths are listed for their owners
+//   merge conflict, a local file where the move adds/deletes one, or a path leased
+//   by someone else            -> nothing is written, the branch does not move, and
+//                                 the paths are listed for their owners
 // The branch moves last, with a compare-and-swap on its old value.
+// The desktop app uses advanceSharedCheckout() for the project page's Sync.
 // Policy: docs/agent-guidance/shared-checkout-concurrency.md
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { ZERO, createGit, repoRoot, changedEntries, diskState, mergeBlobs, writeIndexInfo, acquireLock } =
-  require('./git-shared-checkout.cjs');
+const { ZERO, createGit, repoRoot, changedEntries, diskState, mergeBlobs, writeIndexInfo, acquireLock,
+  leaseConflicts, describeLease } = require('./git-shared-checkout.cjs');
 
 function parseArgs(argv) {
-  const opts = { dryRun: false, merge: null, target: null };
+  const opts = { dryRun: false, merge: null, target: null, leaseId: null, resolutions: {}, localResolutions: {} };
+  const pair = (value, into) => {
+    const split = String(value).indexOf('=');
+    if (split < 1) throw Error(`Expected <path>=<file>, got ${value}`);
+    const file = value.slice(split + 1);
+    into[value.slice(0, split)] = file === '-' ? null : path.resolve(file);
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--dry-run') opts.dryRun = true;
     else if (arg === '--merge') opts.merge = argv[++i];
+    else if (arg === '--lease') opts.leaseId = argv[++i];
+    else if (arg === '--resolve') pair(argv[++i], opts.resolutions);
+    else if (arg === '--resolve-local') pair(argv[++i], opts.localResolutions);
     else if (!arg.startsWith('-') && !opts.target) opts.target = arg;
     else throw Error(`Unknown argument: ${arg}`);
   }
@@ -34,41 +51,68 @@ function parseArgs(argv) {
   return opts;
 }
 
-function mergeCommit(git, head, ref, branch) {
-  const other = git.text(['rev-parse', '--verify', `${ref}^{commit}`]);
-  if (git.run(['merge-base', '--is-ancestor', other, head], { allowFail: true }).status === 0) return head;
-  if (git.run(['merge-base', '--is-ancestor', head, other], { allowFail: true }).status === 0) return other;
-  const result = git.run(['merge-tree', '--write-tree', '--name-only', '--no-messages', head, other], { allowFail: true });
-  const lines = String(result.stdout).trim().split('\n');
-  if (result.status !== 0) {
-    throw Error(`${ref} does not merge cleanly into ${branch}; conflicting paths:\n  ${lines.slice(1).join('\n  ')}`);
-  }
-  const message = `Merge ${ref} into ${branch.replace(/^refs\/heads\//, '')}`;
-  return git.text(['commit-tree', lines[0], '-p', head, '-p', other, '-m', message]);
+function entryMode(git, commit, file) {
+  const line = git.text(['ls-tree', commit, '--', file]);
+  return line ? line.split(/\s+/)[0] : null;
 }
 
-function main() {
-  const opts = parseArgs(process.argv.slice(2));
-  const root = repoRoot();
-  const git = createGit(root);
+/** Merge `ref` into `head` without touching the checkout. Returns {target, conflicts}. */
+function mergeCommit(git, head, ref, branch, resolutions = {}) {
+  const other = git.text(['rev-parse', '--verify', `${ref}^{commit}`]);
+  if (git.run(['merge-base', '--is-ancestor', other, head], { allowFail: true }).status === 0) return { target: head, conflicts: [] };
+  if (git.run(['merge-base', '--is-ancestor', head, other], { allowFail: true }).status === 0) return { target: other, conflicts: [] };
+  const result = git.run(['merge-tree', '--write-tree', '--name-only', '--no-messages', head, other], { allowFail: true });
+  const lines = String(result.stdout).trim().split('\n');
+  let tree = lines[0];
+  if (result.status !== 0) {
+    if (result.status !== 1 || !/^[a-f0-9]{40}$/.test(tree)) throw Error(`git merge-tree failed: ${String(result.stderr).trim()}`);
+    const conflicted = [...new Set(lines.slice(1).filter(Boolean))];
+    const unresolved = conflicted.filter(file => !Object.hasOwn(resolutions, file));
+    if (unresolved.length) return { target: null, conflicts: unresolved.map(file => ({ path: file, reason: `${ref} and ${branch.replace(/^refs\/heads\//, '')} both changed it`, kind: 'merge' })) };
+    const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-resolve-'));
+    try {
+      const scratch = createGit(git.cwd, { GIT_INDEX_FILE: path.join(indexDir, 'index') }, { hooks: false });
+      scratch.run(['read-tree', tree]);
+      for (const file of conflicted) {
+        const source = resolutions[file];
+        if (source === null) { scratch.run(['update-index', '--force-remove', '--', file]); continue; }
+        const blob = git.text(['hash-object', '-w', '--path', file, source]);
+        const mode = entryMode(git, head, file) ?? entryMode(git, other, file) ?? '100644';
+        writeIndexInfo(scratch, [`${mode} ${blob}\t${file}`]);
+      }
+      tree = scratch.text(['write-tree']);
+    } finally { fs.rmSync(indexDir, { recursive: true, force: true }); }
+  }
+  const message = `Merge ${ref} into ${branch.replace(/^refs\/heads\//, '')}`;
+  return { target: git.text(['commit-tree', tree, '-p', head, '-p', other, '-m', message]), conflicts: [] };
+}
+
+/** Plan (and unless dryRun, apply) an advance. Never throws for conflicts: they are returned. */
+function advanceSharedCheckout({ root, merge = null, target: targetRef = null, dryRun = false, resolutions = {},
+  localResolutions = {}, leaseId = null, hooks = true, label } = {}) {
+  const git = createGit(root, {}, { hooks });
   const gitDir = path.resolve(root, git.text(['rev-parse', '--git-dir']));
   const branch = git.text(['symbolic-ref', '-q', 'HEAD']);
-  const release = opts.dryRun ? () => {} : acquireLock(gitDir, 'aglit-advance.lock');
+  const release = dryRun ? () => {} : acquireLock(gitDir, 'aglit-advance.lock');
   try {
     const head = git.text(['rev-parse', 'HEAD']);
-    const target = opts.merge
-      ? mergeCommit(git, head, opts.merge, branch)
-      : git.text(['rev-parse', '--verify', `${opts.target}^{commit}`]);
-    if (target === head) { console.log(`${branch} is already at ${head.slice(0, 10)}`); return; }
-    if (git.run(['merge-base', '--is-ancestor', head, target], { allowFail: true }).status !== 0) {
-      throw Error(`${target.slice(0, 10)} does not contain HEAD ${head.slice(0, 10)}; moving there would drop commits. Use --merge.`);
+    const result = { branch, head, target: head, plan: [], conflicts: [], advanced: false };
+    if (merge) {
+      const merged = mergeCommit(git, head, merge, branch, resolutions);
+      if (merged.conflicts.length) return { ...result, target: null, conflicts: merged.conflicts };
+      result.target = merged.target;
+    } else {
+      result.target = git.text(['rev-parse', '--verify', `${targetRef}^{commit}`]);
+      if (result.target !== head && git.run(['merge-base', '--is-ancestor', head, result.target], { allowFail: true }).status !== 0) {
+        throw Error(`${result.target.slice(0, 10)} does not contain HEAD ${head.slice(0, 10)}; moving there would drop commits. Use --merge.`);
+      }
     }
+    if (result.target === head) return result;
 
-    const plan = [];
-    const conflicts = [];
-    for (const entry of changedEntries(git, head, target)) {
+    const { plan, conflicts } = result;
+    for (const entry of changedEntries(git, head, result.target)) {
       if (entry.oldMode === '160000' || entry.newMode === '160000') {
-        conflicts.push(`${entry.path} (submodule change; update it by hand)`);
+        conflicts.push({ path: entry.path, reason: 'submodule change; update it by hand', kind: 'local' });
         continue;
       }
       const disk = diskState(git, root, entry.path);
@@ -76,34 +120,29 @@ function main() {
       const atNew = entry.status === 'D' ? disk === null : disk?.blob === entry.newBlob && disk.mode === entry.newMode;
       if (atNew) { plan.push({ ...entry, action: 'index', disk }); continue; }
       if (atOld) { plan.push({ ...entry, action: entry.status === 'D' ? 'delete' : 'write', disk }); continue; }
-      if (entry.status !== 'M' || !disk || disk.mode === '120000' || entry.newMode === '120000') {
-        conflicts.push(`${entry.path} (local ${disk ? 'file' : 'deletion'} vs incoming ${entry.status === 'D' ? 'deletion' : entry.status === 'A' ? 'addition' : 'change'})`);
+      if (Object.hasOwn(localResolutions, entry.path) && localResolutions[entry.path] !== null && entry.newMode !== '120000') {
+        plan.push({ ...entry, action: 'merge', disk, content: fs.readFileSync(localResolutions[entry.path]) });
         continue;
       }
-      const merged = mergeBlobs(git, {
-        base: entry.oldBlob, oursFile: path.join(root, entry.path), theirs: entry.newBlob, label: entry.path,
-      });
-      if (!merged.clean) { conflicts.push(`${entry.path} (local edits conflict with the incoming change)`); continue; }
+      if (entry.status !== 'M' || !disk || disk.mode === '120000' || entry.newMode === '120000') {
+        conflicts.push({ path: entry.path, kind: 'local', reason: `local ${disk ? 'file' : 'deletion'} vs incoming ${entry.status === 'D' ? 'deletion' : entry.status === 'A' ? 'addition' : 'change'}` });
+        continue;
+      }
+      const merged = mergeBlobs(git, { base: entry.oldBlob, oursFile: path.join(root, entry.path), theirs: entry.newBlob, label: entry.path });
+      if (!merged.clean) { conflicts.push({ path: entry.path, kind: 'local', reason: 'local edits conflict with the incoming change' }); continue; }
       plan.push({ ...entry, action: 'merge', disk, content: merged.content });
     }
-
-    const counts = plan.reduce((acc, item) => ({ ...acc, [item.action]: (acc[item.action] ?? 0) + 1 }), {});
-    console.log(`${branch}: ${head.slice(0, 10)} -> ${target.slice(0, 10)} ${JSON.stringify(counts)}`);
-    for (const item of plan.filter(p => p.action === 'merge')) console.log(`  merged local edits: ${item.path}`);
-    if (conflicts.length) {
-      console.error(`Not advancing; ${conflicts.length} path(s) need their owner first:\n  ${conflicts.join('\n  ')}`);
-      process.exitCode = 2;
-      return;
+    const writes = plan.filter(item => item.action !== 'index').map(item => item.path);
+    for (const lease of leaseConflicts(gitDir, [...writes, ...conflicts.map(item => item.path)], leaseId)) {
+      conflicts.push({ path: lease.paths.join(', '), kind: 'lease', reason: describeLease(lease) });
     }
-    if (opts.dryRun) return;
+    if (conflicts.length || dryRun) return result;
 
     // Nothing written yet. Re-check every path right before writing so an edit
     // that landed while we planned is never overwritten.
     for (const item of plan) {
       const now = diskState(git, root, item.path);
-      if ((now?.blob ?? null) !== (item.disk?.blob ?? null)) {
-        throw Error(`${item.path} changed while planning; nothing was written. Run again.`);
-      }
+      if ((now?.blob ?? null) !== (item.disk?.blob ?? null)) throw Error(`${item.path} changed while planning; nothing was written. Run again.`);
     }
     const indexLines = [];
     for (const item of plan) {
@@ -127,14 +166,34 @@ function main() {
     }
     writeIndexInfo(git, indexLines);
     git.run(['update-index', '-q', '--refresh'], { allowFail: true });
-    git.run(['update-ref', '-m', `advance-shared-checkout: ${opts.merge ?? opts.target}`, branch, target, head]);
-    console.log(`Advanced ${branch} to ${target.slice(0, 10)}.`);
+    git.run(['update-ref', '-m', `advance-shared-checkout: ${label ?? merge ?? targetRef}`, branch, result.target, head]);
+    result.advanced = true;
+    return result;
   } finally {
     release();
   }
 }
 
-try { main(); } catch (error) {
-  console.error(`advance-shared-checkout: ${error.message}`);
-  process.exit(1);
+module.exports = { advanceSharedCheckout, mergeCommit };
+
+if (require.main === module) {
+  try {
+    const opts = parseArgs(process.argv.slice(2));
+    const result = advanceSharedCheckout({ ...opts, root: repoRoot() });
+    if (result.conflicts.length) {
+      console.error(`Not advancing ${result.branch}; ${result.conflicts.length} path(s) need their owner first:\n  ${result.conflicts.map(item => `${item.path} (${item.reason})`).join('\n  ')}`);
+      if (result.conflicts.some(item => item.kind === 'merge')) console.error('Resolve them with --resolve <path>=<file> (committed content), under a path lease.');
+      process.exitCode = 2;
+    } else if (result.target === result.head) {
+      console.log(`${result.branch} is already at ${result.head.slice(0, 10)}`);
+    } else {
+      const counts = result.plan.reduce((acc, item) => ({ ...acc, [item.action]: (acc[item.action] ?? 0) + 1 }), {});
+      console.log(`${result.branch}: ${result.head.slice(0, 10)} -> ${result.target.slice(0, 10)} ${JSON.stringify(counts)}`);
+      for (const item of result.plan.filter(p => p.action === 'merge')) console.log(`  merged local edits: ${item.path}`);
+      if (result.advanced) console.log(`Advanced ${result.branch} to ${result.target.slice(0, 10)}.`);
+    }
+  } catch (error) {
+    console.error(`advance-shared-checkout: ${error.message}`);
+    process.exit(1);
+  }
 }

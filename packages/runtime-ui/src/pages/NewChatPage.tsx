@@ -4104,22 +4104,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setDraftModel({ scope: draftModelScope });
   }
   const draftModelSelection = draftModel.scope === draftModelScope ? draftModel.selection : undefined;
-  const startLocalCommitChat = async (path: string) => {
+  // Starts a chat on the project's computer for a project page action
+  // (Commit Local Changes, Resolve sync conflicts).
+  const startProjectChat = async (path: string, message: string) => {
     if (!isProjectsPage || !projectEmployeeId || path !== selectedProjectDirectory ||
       (isRemoteScopedRoute && (!remoteScopeAuthReady || !projectDeviceId || projectDeviceId !== remoteScopeDeviceId))) {
-      throw new Error('The project checkout is no longer available on this computer. Reopen Local review and try again.');
+      throw new Error('The project checkout is no longer available on this computer. Reopen the project and try again.');
     }
     const scope = useRemoteScopeStore.getState().cacheEpoch;
-    const message = [
-      'Commit the uncommitted changes in this project as separate, focused commits and push the integration branch.',
-      'Read the repository instructions and resolve the configured base and integration branches from .aglit/dev-swarm.json (or the repository defaults). Verify the current checkout and branch before editing. If the tree is clean, the branch differs, or ownership of changes is unclear, stop and explain rather than switching branches or staging unrelated work.',
-      'Use a Conventional Commit subject for every commit. After a blank line, add `Guide: stable-key | Feature or fix`, an overview, and `* path/to/file` with an indented summary for every changed repository-relative path. Use the new path for a rename. Reuse the key for the same feature and use a different key for unrelated changes.',
-      'Validate the exact staged paths and commit messages. Preserve concurrent work, never force-push or rewrite published history, and stop on a non-fast-forward push. If the branch already had unpublished commits before this request, keep the new commits local and report that pushing would also publish earlier work. Report the commit hashes and Guide coverage.',
-    ].join('\n\n');
     const sessionId = await createSession({ reviewProject: { path, employeeId: projectEmployeeId } });
     const launchEmployeeId = getCreatedSessionEmployeeId(sessionId, projectEmployeeId);
     if (launchEmployeeId !== projectEmployeeId || useRemoteScopeStore.getState().cacheEpoch !== scope) {
-      throw new Error('The chat target changed. No commit request was sent.');
+      throw new Error('The chat target changed. No request was sent.');
     }
     const dispatch = queuePendingRemoteNewChatLaunch({
       sessionId,
@@ -4130,6 +4126,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
     });
     openLaunchedTextChat(sessionId, launchEmployeeId, message);
     await dispatch;
+  };
+  const startLocalCommitChat = async (path: string) => {
+    const message = [
+      'Commit the uncommitted changes in this project as separate, focused commits and push the integration branch.',
+      'Read the repository instructions and resolve the configured base and integration branches from .aglit/dev-swarm.json (or the repository defaults). Verify the current checkout and branch before editing. If the tree is clean, the branch differs, or ownership of changes is unclear, stop and explain rather than switching branches or staging unrelated work.',
+      'Use a Conventional Commit subject for every commit. After a blank line, add `Guide: stable-key | Feature or fix`, an overview, and `* path/to/file` with an indented summary for every changed repository-relative path. Use the new path for a rename. Reuse the key for the same feature and use a different key for unrelated changes.',
+      'Validate the exact staged paths and commit messages. Preserve concurrent work, never force-push or rewrite published history, and stop on a non-fast-forward push. If the branch already had unpublished commits before this request, keep the new commits local and report that pushing would also publish earlier work. Report the commit hashes and Guide coverage.',
+    ].join('\n\n');
+    await startProjectChat(path, message);
   };
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
@@ -5060,6 +5065,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               preferenceError={projectPreferenceError}
               onSelect={selectProjectDirectory}
               onCommitLocalChanges={startLocalCommitChat}
+              onStartProjectChat={startProjectChat}
               onClose={handleOpenNewChatPage}
             />
           ) : (

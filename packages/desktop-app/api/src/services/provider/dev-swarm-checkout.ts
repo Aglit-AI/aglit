@@ -1,0 +1,201 @@
+// Project page checkout actions: sync the integration branch with its base,
+// show stale files, path leases and the Dev runtime build, and merge a reviewed
+// range of the integration branch into the base. Callers have already resolved
+// an owner-only, registered, local project path (project-preferences.ts).
+//
+// Git runs without repository hooks: project files are synced between team
+// members and must never run code on this computer. Network steps (fetch, push)
+// are asynchronous; the bundled shared-checkout helpers do the short local work.
+// Policy: docs/agent-guidance/shared-checkout-concurrency.md
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile, realpath } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { DevSwarmReviewError, readReviewBranches } from './dev-swarm-review';
+
+const shared = require('../../../../../../scripts/dev/git-shared-checkout.cjs');
+const { advanceSharedCheckout } = require('../../../../../../scripts/dev/advance-shared-checkout.cjs');
+const { mergeIntoBase } = require('../../../../../../scripts/dev/merge-into-base.cjs');
+
+const run = promisify(execFile);
+const noHooks = ['-c', `core.hooksPath=${join(tmpdir(), 'aglit-no-git-hooks')}`];
+const networkOptions = { timeout: 90_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
+  env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } };
+const devProfileRoot = join(homedir(), '.aglit-ai/pipeline/pdev/Aglit Computer Use');
+
+type Conflict = { path: string; reason: string; kind: 'merge' | 'local' | 'lease' };
+
+async function git(projectPath: string, ...args: string[]) {
+  return (await run('git', [...noHooks, '-C', projectPath, ...args], networkOptions)).stdout.trim();
+}
+
+async function branches(projectPath: string) {
+  const configured = await readReviewBranches(projectPath);
+  const branch = (await git(projectPath, 'symbolic-ref', '-q', '--short', 'HEAD').catch(() => '')) || null;
+  let baseBranch = configured.baseBranch;
+  if (!baseBranch) {
+    const remote = await git(projectPath, 'ls-remote', '--symref', 'origin', 'HEAD', 'refs/heads/master').catch(() => '');
+    baseBranch = /\trefs\/heads\/master$/m.test(remote) ? 'master' : /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(remote)?.[1];
+  }
+  if (!baseBranch || baseBranch === configured.integrationBranch) {
+    throw new DevSwarmReviewError('Set distinct baseBranch and integrationBranch in .aglit/dev-swarm.json.');
+  }
+  return { branch, baseBranch, integrationBranch: configured.integrationBranch };
+}
+
+async function fetchBranches(projectPath: string, names: string[]) {
+  try {
+    await git(projectPath, 'fetch', '-q', 'origin', ...names.map(name => `+refs/heads/${name}:refs/remotes/origin/${name}`));
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message.split('\n').filter(Boolean).pop()?.slice(0, 300) : 'fetch failed';
+  }
+}
+
+async function tip(projectPath: string, ref: string) {
+  return git(projectPath, 'rev-parse', '-q', '--verify', `${ref}^{commit}`).catch(() => null);
+}
+
+async function count(projectPath: string, range: string) {
+  return Number(await git(projectPath, 'rev-list', '--count', range).catch(() => '0')) || 0;
+}
+
+function conflictsOf(result: { conflicts: Conflict[] }) {
+  return result.conflicts.map(({ path, reason, kind }) => ({ path, reason, kind }));
+}
+
+async function devRuntime(projectPath: string) {
+  try {
+    const status = JSON.parse(await readFile(join(devProfileRoot, 'source-watch-status.json'), 'utf8'));
+    if (typeof status?.source !== 'string' || await realpath(status.source) !== await realpath(projectPath)) return undefined;
+    let watching = false;
+    try { process.kill(status.watcher_pid, 0); watching = true; } catch { /* Watcher restarts under its service. */ }
+    return {
+      state: ['building', 'serving', 'failed'].includes(status.state) ? status.state : 'unknown',
+      serving: status.serving === 'committed' || status.serving === 'working-tree' ? status.serving : undefined,
+      commit: typeof status.commit === 'string' && /^[a-f0-9]{40}$/.test(status.commit) ? status.commit : undefined,
+      app_pid: Number.isSafeInteger(status.app_pid) ? status.app_pid : undefined,
+      message: typeof status.message === 'string' ? status.message.slice(0, 500) : undefined,
+      detail: typeof status.detail === 'string' ? status.detail.slice(0, 4000) : undefined,
+      at: typeof status.at === 'string' ? status.at : undefined,
+      watching,
+    };
+  } catch { return undefined; }
+}
+
+export async function inspectDevSwarmCheckout(projectPath: string) {
+  const names = await branches(projectPath);
+  const fetch_error = await fetchBranches(projectPath, [names.baseBranch, names.integrationBranch]);
+  const head = await tip(projectPath, 'HEAD');
+  const baseTip = await tip(projectPath, `refs/remotes/origin/${names.baseBranch}`);
+  const integrationTip = await tip(projectPath, `refs/remotes/origin/${names.integrationBranch}`);
+  if (!head) throw new DevSwarmReviewError('This checkout has no commits yet.');
+  const gitDir = resolve(projectPath, await git(projectPath, 'rev-parse', '--git-dir'));
+  let preview: { updates: number; merged_local: number; conflicts: ReturnType<typeof conflictsOf> } | undefined;
+  if (baseTip && names.branch === names.integrationBranch) {
+    const result = advanceSharedCheckout({ root: projectPath, merge: `origin/${names.baseBranch}`, dryRun: true, hooks: false });
+    preview = {
+      updates: result.plan.filter((item: { action: string }) => item.action !== 'index').length,
+      merged_local: result.plan.filter((item: { action: string }) => item.action === 'merge').length,
+      conflicts: conflictsOf(result),
+    };
+  }
+  const gitHelper = shared.createGit(projectPath, {}, { hooks: false });
+  const dirty = (await git(projectPath, 'status', '--porcelain', '-uall').catch(() => '')).split('\n').filter(Boolean).length;
+  return {
+    branch: names.branch ?? undefined,
+    head,
+    base_branch: names.baseBranch,
+    integration_branch: names.integrationBranch,
+    base_tip: baseTip ?? undefined,
+    integration_tip: integrationTip ?? undefined,
+    behind_base: baseTip ? await count(projectPath, `HEAD..${baseTip}`) : 0,
+    behind_integration: integrationTip ? await count(projectPath, `HEAD..${integrationTip}`) : 0,
+    unpublished: integrationTip ? await count(projectPath, `${integrationTip}..HEAD`) : 0,
+    integration_ahead_of_base: baseTip && integrationTip ? await count(projectPath, `${baseTip}..${integrationTip}`) : 0,
+    local_changes: dirty,
+    preview,
+    stale: (shared.staleFiles(gitHelper, projectPath) as { path: string; commit: string }[]).slice(0, 200),
+    leases: (shared.listLeases(gitDir) as { id: string; paths: string[]; owner: string; reason: string; expires_at: string }[])
+      .map(({ id, paths, owner, reason, expires_at }) => ({ id, paths: paths.slice(0, 200), owner, reason, expires_at })),
+    resolve_tooling: existsSync(join(projectPath, 'scripts/dev/path-lease.cjs')),
+    dev_runtime: await devRuntime(projectPath),
+    fetch_error,
+  };
+}
+
+/** Merge the remote integration branch, then the base, into the checkout; push the integration branch. */
+export async function syncDevSwarmCheckout(projectPath: string, expectedBaseTip?: string) {
+  const names = await branches(projectPath);
+  if (names.branch !== names.integrationBranch) {
+    throw new DevSwarmReviewError(`This checkout is on ${names.branch ?? 'a detached HEAD'}, not ${names.integrationBranch}.`);
+  }
+  const fetchError = await fetchBranches(projectPath, [names.baseBranch, names.integrationBranch]);
+  if (fetchError) throw new DevSwarmReviewError(`Couldn’t fetch from origin: ${fetchError}`);
+  const baseTip = await tip(projectPath, `refs/remotes/origin/${names.baseBranch}`);
+  if (expectedBaseTip && baseTip !== expectedBaseTip) {
+    throw new DevSwarmReviewError(`${names.baseBranch} moved since the preview. Review the new preview and sync again.`);
+  }
+  const before = await tip(projectPath, 'HEAD');
+  for (const ref of [`origin/${names.integrationBranch}`, `origin/${names.baseBranch}`]) {
+    if (!await tip(projectPath, `refs/remotes/${ref}`)) continue;
+    const result = advanceSharedCheckout({ root: projectPath, merge: ref, hooks: false, label: `project page sync with ${ref}` });
+    if (result.conflicts.length) {
+      return { synced: false, pushed: false, head: await tip(projectPath, 'HEAD') ?? undefined, conflicts: conflictsOf(result), merging: ref };
+    }
+  }
+  const head = await tip(projectPath, 'HEAD');
+  let pushed = false, push_error: string | undefined;
+  if (head && head !== await tip(projectPath, `refs/remotes/origin/${names.integrationBranch}`)) {
+    try {
+      await git(projectPath, 'push', '-q', 'origin', `${head}:refs/heads/${names.integrationBranch}`);
+      pushed = true;
+    } catch (error) {
+      push_error = (error instanceof Error ? error.message.split('\n').filter(Boolean).pop() : 'push refused')?.slice(0, 300);
+    }
+  }
+  return { synced: true, pushed, push_error, head: head ?? undefined, previous_head: before ?? undefined, conflicts: [] };
+}
+
+/** Merge the integration branch through `through` into the base on origin, without touching the checkout. */
+export async function mergeDevSwarmRange(projectPath: string, through: string) {
+  const names = await branches(projectPath);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const fetchError = await fetchBranches(projectPath, [names.baseBranch, names.integrationBranch]);
+    if (fetchError) throw new DevSwarmReviewError(`Couldn’t fetch from origin: ${fetchError}`);
+    let result;
+    try {
+      result = mergeIntoBase({ root: projectPath, base: names.baseBranch, integration: names.integrationBranch, through,
+        hooks: false, fetch: false, push: false, attempts: 1 });
+    } catch (error) {
+      throw new DevSwarmReviewError(error instanceof Error ? error.message : 'Couldn’t prepare the merge.');
+    }
+    const summary = { base: names.baseBranch, integration: names.integrationBranch, through: result.through,
+      commit: result.commit, commits: result.commits, fast_forward: result.fast_forward, conflicts: result.conflicts as string[] };
+    if (result.conflicts.length || !result.commits) return { ...summary, pushed: false };
+    try {
+      await git(projectPath, 'push', '-q', 'origin', `${result.commit}:refs/heads/${names.baseBranch}`);
+      await git(projectPath, 'update-ref', `refs/remotes/origin/${names.baseBranch}`, result.commit).catch(() => undefined);
+      return { ...summary, pushed: true };
+    } catch (error) {
+      if (attempt === 3) throw new DevSwarmReviewError(`Push to ${names.baseBranch} was refused: ${(error instanceof Error ? error.message : '').split('\n').filter(Boolean).pop() ?? ''}`);
+    }
+  }
+  throw new DevSwarmReviewError('The merge was not published.');
+}
+
+/** Ask this computer's Dev source watcher to retry the working tree (and its committed fallback). */
+export async function rebuildDevRuntime(projectPath: string) {
+  const owner = JSON.parse(await readFile(join(devProfileRoot, 'source-watch.json'), 'utf8').catch(() => 'null'));
+  if (!owner || typeof owner.source !== 'string' || !Number.isSafeInteger(owner.pid) || owner.pid <= 1 ||
+      await realpath(owner.source).catch(() => '') !== await realpath(projectPath)) {
+    throw new DevSwarmReviewError('No Dev runtime on this computer builds this checkout.');
+  }
+  if (process.platform === 'win32') throw new DevSwarmReviewError('Rebuild from the project page is available on macOS Dev hosts.');
+  const command = (await run('ps', ['-o', 'command=', '-p', String(owner.pid)], { timeout: 5_000 }).catch(() => ({ stdout: '' }))).stdout;
+  if (!/watch-computer-use\.cjs/.test(command)) throw new DevSwarmReviewError('The Dev source watcher is restarting. Try again in a moment.');
+  process.kill(owner.pid, 'SIGUSR2');
+  return { requested: true };
+}

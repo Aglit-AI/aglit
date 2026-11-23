@@ -510,6 +510,10 @@ export class SystemToolsProvider {
           case 'review_dev_swarm':
           case 'record_dev_swarm_publication':
           case 'prepare_dev_swarm_feedback':
+          case 'inspect_dev_swarm_checkout':
+          case 'sync_dev_swarm_checkout':
+          case 'merge_dev_swarm_range':
+          case 'rebuild_dev_runtime':
           case 'rebind_project':
           case 'get_team_projects':
           case 'initialize_project':

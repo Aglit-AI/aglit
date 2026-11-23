@@ -9,9 +9,13 @@ const path = require('node:path');
 const GIT = fs.existsSync('/usr/bin/git') ? '/usr/bin/git' : 'git';
 const ZERO = '0000000000000000000000000000000000000000';
 
-function createGit(cwd, extraEnv = {}) {
+// `hooks: false` runs Git without repository hooks. The desktop app uses it so a
+// synced project's files can never run code on the owner's computer.
+function createGit(cwd, extraEnv = {}, { hooks = true } = {}) {
   const env = { ...process.env, ...extraEnv };
-  const run = (args, { input, raw = false, allowFail = false } = {}) => {
+  const prefix = hooks ? [] : ['-c', `core.hooksPath=${path.join(os.tmpdir(), 'aglit-no-git-hooks')}`];
+  const run = (rawArgs, { input, raw = false, allowFail = false } = {}) => {
+    const args = [...prefix, ...rawArgs];
     const result = spawnSync(GIT, args, {
       cwd, env, input, maxBuffer: 1 << 30, encoding: raw ? 'buffer' : 'utf8',
     });
@@ -111,4 +115,100 @@ function acquireLock(gitDir, name) {
   throw Error(`Could not take ${name}`);
 }
 
-module.exports = { GIT, ZERO, createGit, repoRoot, changedEntries, diskState, mergeBlobs, writeIndexInfo, acquireLock };
+// Path leases: a short claim on specific files while a sync resolves them.
+// Git cannot stop an editor from writing a file; the shared tooling
+// (commit-owned-paths.cjs, advance-shared-checkout.cjs) refuses leased paths
+// and names the holder, so a sync never has to pause the whole checkout.
+const LEASES = 'aglit-path-leases';
+
+function listLeases(gitDir, now = Date.now()) {
+  const dir = path.join(gitDir, LEASES);
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const leases = [];
+  for (const name of names) {
+    if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
+    try {
+      const lease = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+      if (Date.parse(lease.expires_at) > now && Array.isArray(lease.paths)) leases.push(lease);
+      else fs.rmSync(path.join(dir, name), { force: true });
+    } catch { /* A partly written lease is ignored until it is complete. */ }
+  }
+  return leases;
+}
+
+function leaseConflicts(gitDir, paths, ownLeaseId) {
+  const wanted = new Set(paths);
+  return listLeases(gitDir).filter(lease => lease.id !== ownLeaseId && lease.paths.some(file => wanted.has(file)));
+}
+
+function describeLease(lease, paths) {
+  const held = paths ? lease.paths.filter(file => paths.includes(file)) : lease.paths;
+  return `Dev sync in progress: ${held.join(', ')} leased by ${lease.owner} (${lease.reason}) until ${lease.expires_at}; retry after it is released`;
+}
+
+function acquireLease(gitDir, { paths, owner, reason, ttlMs = 15 * 60_000 }) {
+  if (!paths.length) throw Error('List the paths to lease');
+  const release = acquireLock(gitDir, 'aglit-lease.lock');
+  try {
+    const held = leaseConflicts(gitDir, paths);
+    if (held.length) throw Error(describeLease(held[0], paths));
+    const now = Date.now();
+    const lease = { id: require('node:crypto').randomUUID(), paths: [...new Set(paths)], owner: String(owner).slice(0, 200),
+      reason: String(reason).slice(0, 200), created_at: new Date(now).toISOString(), expires_at: new Date(now + ttlMs).toISOString() };
+    fs.mkdirSync(path.join(gitDir, LEASES), { recursive: true });
+    const file = path.join(gitDir, LEASES, `${lease.id}.json`);
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(lease));
+    fs.renameSync(`${file}.tmp`, file);
+    return lease;
+  } finally { release(); }
+}
+
+function releaseLease(gitDir, id) {
+  if (!/^[0-9a-f-]{36}$/.test(String(id))) throw Error('Lease ID required');
+  fs.rmSync(path.join(gitDir, LEASES, `${id}.json`), { force: true });
+}
+
+/**
+ * Files on disk that are byte-identical to the version before one of the last
+ * `depth` first-parent commits that changed them: the checkout silently undoes
+ * that commit (a branch moved without its files, or a stale copy was synced).
+ */
+function staleFiles(git, root, { depth = 40, limit = 2000 } = {}) {
+  const dirty = git.run(['diff', '--name-only', '-z', '--no-renames', 'HEAD'], { raw: true })
+    .toString('utf8').split('\0').filter(Boolean).slice(0, limit);
+  if (!dirty.length) return [];
+  const wanted = new Set(dirty);
+  const previous = new Map();
+  // One log call: each first-parent commit's raw changes against its first parent.
+  const log = git.run(['log', '--first-parent', '-n', String(depth), '--diff-merges=first-parent', '--raw', '-z',
+    '--no-renames', '--no-abbrev', '--format=%x01%H', 'HEAD'], { raw: true }).toString('utf8');
+  let commit = '';
+  const parts = log.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    let meta = parts[i];
+    const marker = meta.lastIndexOf('\x01');
+    if (marker >= 0) { commit = meta.slice(marker + 1, marker + 41); meta = meta.slice(marker + 41).replace(/^\n+/, ''); }
+    if (!meta.startsWith(':')) continue;
+    const file = parts[++i];
+    const [, , oldBlob, , status] = meta.slice(1).split(' ');
+    if (!wanted.has(file) || previous.has(file)) continue;
+    previous.set(file, { commit, blob: status?.[0] === 'A' ? null : oldBlob });
+  }
+  const candidates = dirty.filter(file => previous.has(file));
+  const present = candidates.filter(file => { try { return fs.lstatSync(path.join(root, file)).isFile(); } catch { return false; } });
+  const hashes = present.length ? git.text(['hash-object', '--stdin-paths'], { input: present.map(file => path.join(root, file)).join('\n') }).split('\n') : [];
+  const disk = new Map(present.map((file, index) => [file, hashes[index]]));
+  const stale = [];
+  for (const file of candidates) {
+    const before = previous.get(file);
+    const blob = disk.has(file) ? disk.get(file) : (fs.existsSync(path.join(root, file)) ? 'other' : null);
+    if (blob === before.blob) stale.push({ path: file, commit: before.commit });
+  }
+  return stale;
+}
+
+module.exports = {
+  GIT, ZERO, createGit, repoRoot, changedEntries, diskState, mergeBlobs, writeIndexInfo, acquireLock,
+  listLeases, leaseConflicts, describeLease, acquireLease, releaseLease, staleFiles,
+};

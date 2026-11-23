@@ -4,7 +4,7 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
@@ -38,6 +38,12 @@ $defs:
           properties: {action: {const: record_dev_swarm_publication}}
         then: {required: [path, commit_sha, pull_request]}
       - if:
+          properties: {action: {enum: [inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}}
+        then: {required: [path]}
+      - if:
+          properties: {action: {const: merge_dev_swarm_range}}
+        then: {required: [commit_sha]}
+      - if:
           properties: {action: {const: prepare_dev_swarm_feedback}}
         then: {required: [commit_sha, pull_request, base_sha, file_path, head_line]}
       - if:
@@ -54,7 +60,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}
@@ -78,6 +84,85 @@ $defs:
             enabled: {type: boolean}
             requires_mount: {type: boolean}
       sync_unavailable: {type: boolean}
+      checkout_status:
+        type: object
+        description: Project checkout sync state for the project page.
+        required: [head, base_branch, integration_branch, behind_base, behind_integration, unpublished, integration_ahead_of_base, local_changes, stale, leases, resolve_tooling]
+        properties:
+          branch: {type: string}
+          head: {type: string}
+          base_branch: {type: string}
+          integration_branch: {type: string}
+          base_tip: {type: string}
+          integration_tip: {type: string}
+          behind_base: {type: integer}
+          behind_integration: {type: integer}
+          unpublished: {type: integer}
+          integration_ahead_of_base: {type: integer}
+          local_changes: {type: integer}
+          fetch_error: {type: string}
+          resolve_tooling: {type: boolean}
+          preview:
+            type: object
+            required: [updates, merged_local, conflicts]
+            properties:
+              updates: {type: integer}
+              merged_local: {type: integer}
+              conflicts: {$ref: '#/$defs/P1SystemCheckoutConflicts'}
+          stale:
+            type: array
+            items: {type: object, required: [path, commit], properties: {path: {type: string}, commit: {type: string}}}
+          leases:
+            type: array
+            items:
+              type: object
+              required: [id, paths, owner, reason, expires_at]
+              properties:
+                id: {type: string}
+                paths: {type: array, items: {type: string}}
+                owner: {type: string}
+                reason: {type: string}
+                expires_at: {type: string}
+          dev_runtime:
+            type: object
+            required: [state, watching]
+            properties:
+              state: {type: string, enum: [building, serving, failed, unknown]}
+              serving: {type: string, enum: [working-tree, committed]}
+              commit: {type: string}
+              app_pid: {type: integer}
+              message: {type: string}
+              detail: {type: string}
+              at: {type: string}
+              watching: {type: boolean}
+      checkout_sync:
+        type: object
+        required: [synced, pushed, conflicts]
+        properties:
+          synced: {type: boolean}
+          pushed: {type: boolean}
+          push_error: {type: string}
+          head: {type: string}
+          previous_head: {type: string}
+          merging: {type: string}
+          conflicts: {$ref: '#/$defs/P1SystemCheckoutConflicts'}
+      range_merge:
+        type: object
+        required: [base, integration, through, commit, commits, fast_forward, conflicts, pushed]
+        properties:
+          base: {type: string}
+          integration: {type: string}
+          through: {type: string}
+          commit: {type: string}
+          commits: {type: integer}
+          fast_forward: {type: boolean}
+          pushed: {type: boolean}
+          conflicts: {type: array, items: {type: string}}
+      dev_rebuild:
+        type: object
+        required: [requested]
+        properties:
+          requested: {type: boolean}
       review_source:
         type: object
         additionalProperties: false
@@ -167,3 +252,12 @@ $defs:
                     additions: {type: integer}
                     deletions: {type: integer}
                     patch: {type: string}
+  P1SystemCheckoutConflicts:
+    type: array
+    items:
+      type: object
+      required: [path, reason, kind]
+      properties:
+        path: {type: string}
+        reason: {type: string}
+        kind: {type: string, enum: [merge, local, lease]}

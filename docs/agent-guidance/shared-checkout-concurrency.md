@@ -42,6 +42,9 @@ was deleted; the branch and the files simply disagreed.
 | Bring the checkout up to a newer commit | `node scripts/dev/advance-shared-checkout.cjs <commit>` |
 | Merge another branch into the checked-out one | `node scripts/dev/advance-shared-checkout.cjs --merge origin/master` |
 | Preview either | add `--dry-run` |
+| Resolve conflicts you prepared | add `--resolve <path>=<file>` (committed content, `-` deletes) and `--resolve-local <path>=<file>` (content to keep on disk) |
+| Claim files while you resolve them | `node scripts/dev/path-lease.cjs acquire --owner <chat> --reason <why> -- <paths>`; `release <id>`; `list` |
+| Merge dev-swarm through a commit into master | `node scripts/dev/merge-into-base.cjs --base master --integration dev-swarm --through <commit> [--dry-run]` |
 
 `commit-owned-paths.cjs` compares each path at three points: your base (the
 checkout's `HEAD`), your file on disk, and the remote tip. It takes your version
@@ -54,6 +57,48 @@ three-way merge), writes nothing if any path conflicts, re-checks each file just
 before writing, updates the index, and moves the branch last with a
 compare-and-swap on its old value. `--merge` builds the merge commit with
 `git merge-tree` first and refuses on conflicts.
+
+## Syncing without pausing everyone
+
+A sync never pauses the whole checkout. Paths that merge cleanly go through the
+compare-and-swap above while agents keep editing; a file changed after the
+preview is left for the next sync. Only conflicting files need a person or an
+agent, and those are claimed with a **path lease** in
+`<git-dir>/aglit-path-leases/`. While a lease is held, `commit-owned-paths.cjs`
+and `advance-shared-checkout.cjs` refuse those paths for everyone but the
+holder with "Dev sync in progress: … leased by …"; every other path is
+unaffected. Leases expire on their own (15 minutes by default). The holder
+passes `--lease <id>` to both tools.
+
+To resolve: lease the conflicting paths, write the resolved committed content
+(without anyone's uncommitted work) and, for locally edited files, the content
+to keep on disk to scratch files outside the checkout, run
+`advance-shared-checkout.cjs --merge origin/<base> --lease <id> --resolve … --resolve-local …`
+with `--dry-run` first, push non-forced, then release the lease.
+
+`merge-into-base.cjs` merges a reviewed range (dev-swarm through a chosen
+commit) into the base on the remote. It builds the merge in a temporary index,
+never touches the checkout, never rewrites a published commit, and pushes
+non-forced, rebuilding if the base moved.
+
+### Project page actions
+
+The project page's Review view runs the same tools on the project computer
+(owner only, Git hooks disabled so synced files cannot run code there):
+
+- **Checkout** line: branch, how far it is behind the base and origin, local
+  changes, and a **Sync from <base>** preview. Sync merges
+  `origin/<integration>` then `origin/<base>` and pushes the integration branch.
+  It refuses if the base moved since the preview.
+- **Resolve with agent** starts a chat on the project computer with the lease
+  and resolve steps above and the list of conflicting paths.
+- **Files that undo a recent commit**: files on disk byte-identical to the
+  version before one of the last 40 first-parent commits that changed them.
+- **Dev runtime**: whether Dev serves the working tree or the committed
+  fallback (and which commit), the last build error with its file, and
+  **Rebuild Dev** (signals the source watcher).
+- **Merge into <base>** beside the review endpoint merges the integration
+  branch through the selected commit with `merge-into-base.cjs`.
 
 ## The review guide
 

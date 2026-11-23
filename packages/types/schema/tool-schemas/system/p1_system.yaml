@@ -4,6 +4,10 @@ p1_system:
     review_dev_swarm: "Review dev swarm changes"
     record_dev_swarm_publication: "Record dev swarm publication"
     prepare_dev_swarm_feedback: "Prepare dev swarm feedback"
+    inspect_dev_swarm_checkout: "Inspect project checkout sync"
+    sync_dev_swarm_checkout: "Sync project checkout"
+    merge_dev_swarm_range: "Merge reviewed changes into base branch"
+    rebuild_dev_runtime: "Rebuild Dev runtime"
     rebind_project: "Adopt local project source"
     get_account_server: "View account server"
     inspect_account_server: "Inspect account server"
@@ -32,6 +36,7 @@ p1_system:
     - inspect_account_server
     - review_dev_swarm
     - prepare_dev_swarm_feedback
+    - inspect_dev_swarm_checkout
     - get_team_projects
     - get_agent_settings
     - get_device_metadata
@@ -109,6 +114,10 @@ p1_system:
         review_dev_swarm: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         record_dev_swarm_publication: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         prepare_dev_swarm_feedback: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        inspect_dev_swarm_checkout: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        sync_dev_swarm_checkout: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        merge_dev_swarm_range: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        rebuild_dev_runtime: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_team_projects: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         initialize_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         rename_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput

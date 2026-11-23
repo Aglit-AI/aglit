@@ -6,6 +6,7 @@
 //   node scripts/dev/commit-owned-paths.cjs --branch dev-swarm -F message.txt -- path/a.ts path/b.ts
 //   options: --remote origin  --base <commit> (default HEAD)  -m <message>  --dry-run
 //            --no-guide (merges/reconciliation only; see commit-guide.cjs)
+//            --lease <id> (commit paths you hold a path lease on; others are refused)
 //
 // The message must carry a review guide (`Guide: key | Title`, overview,
 // `* path` summaries) for the project Review tab; scripts/dev/commit-guide.cjs.
@@ -22,11 +23,11 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ZERO, createGit, repoRoot, diskState, mergeBlobs, writeIndexInfo } = require('./git-shared-checkout.cjs');
+const { ZERO, createGit, repoRoot, diskState, mergeBlobs, writeIndexInfo, leaseConflicts, describeLease } = require('./git-shared-checkout.cjs');
 const { checkGuide, template } = require('./commit-guide.cjs');
 
 function parseArgs(argv) {
-  const opts = { remote: 'origin', branch: null, base: 'HEAD', message: null, dryRun: false, guide: true, paths: [] };
+  const opts = { remote: 'origin', branch: null, base: 'HEAD', message: null, dryRun: false, guide: true, leaseId: null, paths: [] };
   let i = 0;
   for (; i < argv.length; i++) {
     const arg = argv[i];
@@ -38,6 +39,7 @@ function parseArgs(argv) {
     else if (arg === '-F') opts.message = fs.readFileSync(argv[++i], 'utf8');
     else if (arg === '--dry-run') opts.dryRun = true;
     else if (arg === '--no-guide') opts.guide = false;
+    else if (arg === '--lease') opts.leaseId = argv[++i];
     else throw Error(`Unknown argument: ${arg}`);
   }
   opts.paths = argv.slice(i);
@@ -102,6 +104,9 @@ function main() {
   const root = repoRoot();
   const git = createGit(root);
   const base = git.text(['rev-parse', '--verify', `${opts.base}^{commit}`]);
+  const gitDir = path.resolve(root, git.text(['rev-parse', '--git-dir']));
+  const leased = leaseConflicts(gitDir, opts.paths, opts.leaseId);
+  if (leased.length) throw Error(leased.map(lease => describeLease(lease, opts.paths)).join('\n'));
   const remoteRef = `refs/remotes/${opts.remote}/${opts.branch}`;
   const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-owned-commit-'));
   const scratch = createGit(root, { GIT_INDEX_FILE: path.join(indexDir, 'index') });

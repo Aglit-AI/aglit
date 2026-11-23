@@ -24,7 +24,7 @@ type FeedbackReviewPin = { pullRequest: number; base: string; head: string };
 
 export class DevSwarmReviewError extends Error {}
 
-async function readReviewBranches(projectPath: string) {
+export async function readReviewBranches(projectPath: string) {
   const git = async (...args: string[]) => (await run('git', ['-C', projectPath, ...args], reviewGitOptions)).stdout;
   const tree = await git('ls-tree', '--full-tree', 'HEAD', '--', '.aglit/dev-swarm.json');
   if (!tree.trim()) return { integrationBranch: 'dev-swarm', baseBranch: undefined };

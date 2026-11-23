@@ -1,5 +1,6 @@
 import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
+import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, syncDevSwarmCheckout } from './dev-swarm-checkout';
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { stat, lstat, realpath, mkdir, readFile } from 'node:fs/promises';
@@ -32,7 +33,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const publicationAction = action === 'record_dev_swarm_publication';
   const feedbackAction = action === 'prepare_dev_swarm_feedback';
   const reviewAction = action === 'review_dev_swarm';
-  const isReviewAction = reviewAction || publicationAction || feedbackAction;
+  // Project page checkout actions: path-based, on this computer's checkout only.
+  const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','rebuild_dev_runtime'].includes(action);
+  const isReviewAction = reviewAction || publicationAction || feedbackAction || checkoutAction;
   const byProjectId = (reviewAction || feedbackAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   if (!isReviewAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
@@ -41,6 +44,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
     args.commit_sha !== undefined && (!isReviewAction || !sha(args.commit_sha) && !(reviewAction && !byProjectId && args.commit_sha === 'local')) ||
+    (action === 'merge_dev_swarm_range' ? !sha(args.commit_sha) : ['inspect_dev_swarm_checkout','rebuild_dev_runtime'].includes(action) && args.commit_sha !== undefined) ||
+    checkoutAction && (typeof args.path !== 'string' || !args.path) ||
     (publicationAction || feedbackAction ? !sha(args.commit_sha) || !Number.isSafeInteger(args.pull_request) || args.pull_request < 1 : args.pull_request !== undefined) ||
     (feedbackAction ? !sha(args.base_sha) || typeof args.file_path !== 'string' || !args.file_path || args.file_path.length > 4096 || /[\u0000\r\n]/.test(args.file_path) || !Number.isSafeInteger(args.head_line) || args.head_line < 1 :
       args.base_sha !== undefined || args.file_path !== undefined || args.head_line !== undefined) ||
@@ -139,6 +144,31 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       await assertOwner();
     }
     const scope = { ownerId: owner.ownerId, deviceId, projectId: folder.account_group_id };
+    if (checkoutAction) {
+      const projectPath = folder.local_path;
+      try {
+        if (action === 'inspect_dev_swarm_checkout') {
+          const checkout_status = await inspectDevSwarmCheckout(projectPath);
+          await assertOwner();
+          return { action, success: true, projects: [], checkout_status };
+        }
+        if (action === 'sync_dev_swarm_checkout') {
+          await assertOwner();
+          const checkout_sync = await syncDevSwarmCheckout(projectPath, args.commit_sha);
+          return { action, success: true, projects: [], checkout_sync };
+        }
+        if (action === 'merge_dev_swarm_range') {
+          await assertOwner();
+          const range_merge = await mergeDevSwarmRange(projectPath, args.commit_sha);
+          return { action, success: true, projects: [], range_merge };
+        }
+        await assertOwner();
+        return { action, success: true, projects: [], dev_rebuild: await rebuildDevRuntime(projectPath) };
+      } catch (error) {
+        if (error instanceof DevSwarmReviewError) throw error;
+        throw Error(error instanceof Error && error.message.length < 400 ? error.message : 'The project checkout action failed. Try again.');
+      }
+    }
     if (publicationAction) {
       if (context?.source !== 'mcp_stdio' || context.isRemoteSession || context.persistExecution === false ||
         context.employeeId !== employeeId || !context.sessionId) throw Error('Record publication from the chat that submitted the PR.');

@@ -63,6 +63,8 @@ function appendWatchLog(line){
  if(s.size+event.length>watchLogLimit){const header=watchLogHeader+'[source-watch] Earlier events discarded at private log size limit\n';fs.ftruncateSync(watchLogFd,0);fs.writeSync(watchLogFd,header,0);offset=Buffer.byteLength(header);}
  fs.writeSync(watchLogFd,event,0,event.length,offset);
 }
+// Read by the project page (Dev build status). One small private file per profile.
+const writeStatus=fields=>{try{const file=path.join(root,'source-watch-status.json');fs.writeFileSync(file+'.tmp',JSON.stringify({...fields,source,watcher_pid:process.pid,at:new Date().toISOString()}),{mode:0o600});fs.renameSync(file+'.tmp',file);}catch{/* Status is best effort; the event log remains. */}};
 const log=value=>{
  const line='[source-watch] '+new Date().toISOString()+' '+value;
  console.log(line);
@@ -201,7 +203,15 @@ function affectsGeneration(file){
  return isBuildControl(file);
 }
 
-function command(args,buildEnv,cwd=source){return new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd,env:buildEnv,stdio:'inherit',windowsHide:true});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Object.assign(Error('Source compilation failed ('+code+')'),{code:'AGLIT_SOURCE_COMPILE_FAILED'})));});}
+// Build output is forwarded unchanged; its tail is kept so the project page
+// can show why a build failed (compileErrorDetail).
+function command(args,buildEnv,cwd=source){return new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd,env:buildEnv,stdio:['ignore','pipe','pipe'],windowsHide:true});let tail='';
+ for(const [from,to] of [[child.stdout,process.stdout],[child.stderr,process.stderr]])from.on('data',chunk=>{to.write(chunk);tail=(tail+chunk).slice(-32768);});
+ child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Object.assign(Error('Source compilation failed ('+code+')'),{code:'AGLIT_SOURCE_COMPILE_FAILED',detail:compileErrorDetail(tail)})));});}
+function compileErrorDetail(output){
+ const lines=String(output).replace(/\x1b\[[0-9;]*m/g,'').split('\n').map(line=>line.trimEnd()).filter(line=>/error TS\d+|\[ERROR\]|\berror:|Error: |ERR_[A-Z_]+|Cannot find module/i.test(line));
+ return [...new Set(lines)].slice(0,12).join('\n').slice(0,4000)||undefined;
+}
 // Each native process has its own authenticated socket; the shared descriptor can
 // point at a newer process that failed to acquire the API listener.
 async function nativeControl(endpoint,action){
@@ -305,6 +315,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    : path.join(root,'watched-generations',randomUUID());
   if(!ownedGenerations.includes(directory))ownedGenerations.push(directory);
   log('Compiling current checkout; running app remains available');
+  writeStatus({state:'building'});
   const inputFile=path.join(directory,'source-inputs.json');
   const buildEnv={...env,AGLIT_DEV_SOURCE_API:'1',AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
   const compile=async base=>{
@@ -313,27 +324,28 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    changedDuringBuild.clear();
    for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await command([path.join(base,'packages/desktop-app/scripts',script)],buildEnv,base);
   };
-  let buildBase=source,fallbackCommit=null;
+  let buildBase=source,fallbackCommit=null,workingTreeDetail,servingPid;
   try{await compile(source);}
   catch(error){
    if(values.once||closing||error.code!=='AGLIT_SOURCE_COMPILE_FAILED')throw error;
+   workingTreeDetail=error.detail;
    // One agent's broken uncommitted work must not hold every committed change
    // back from Dev. The working-tree build is retried on the next change.
    const {prepareCommittedSource}=require('./committed-source-snapshot.cjs');
    const snapshot=prepareCommittedSource({source,root});
    const selectedEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(committedSourceOf(path.resolve(path.dirname(selectedEntry),'../..'))===snapshot.commit)
-    throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' already serving'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT'});
+    throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' already serving'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit:snapshot.commit,serving:true});
    log('Working-tree build failed; compiling committed source '+snapshot.commit.slice(0,10)+' instead');
    fs.rmSync(inputFile,{force:true});
    if(snapshot.commit===failedCommittedSource)
-    throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' also fails to build; waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT'});
+    throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' also fails to build; waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit:snapshot.commit});
    buildBase=snapshot.snapshot;fallbackCommit=snapshot.commit;
    try{await compile(buildBase);}
    catch(error){
     if(error.code!=='AGLIT_SOURCE_COMPILE_FAILED')throw error;
     failedCommittedSource=snapshot.commit;
-    throw Object.assign(Error('Committed source '+snapshot.commit.slice(0,10)+' also fails to build; running app preserved until a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT'});
+    throw Object.assign(Error('Committed source '+snapshot.commit.slice(0,10)+' also fails to build; running app preserved until a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail??workingTreeDetail,commit:snapshot.commit});
    }
    fs.writeFileSync(path.join(directory,'committed-source.json'),JSON.stringify({commit:fallbackCommit}),{mode:0o600});
   }
@@ -404,7 +416,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
     if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
     windowRestoredDuringStartup=true;log('Restored headed window during native startup');
    }
-   const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
+   const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;servingPid=state.pid;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
   if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
    const restored=await control(config,'window',{mode:'headed'});
@@ -412,6 +424,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    log('Restored headed window after native reload');
   }
   nativeReloadRequested=followNativeChanges;pending=false;
+  writeStatus({state:'serving',serving:fallbackCommit?'committed':'working-tree',commit:fallbackCommit??undefined,app_pid:servingPid,...(fallbackCommit?{detail:workingTreeDetail}:{})});
   log((fallbackCommit ? 'Serving committed source '+fallbackCommit.slice(0,10)+' until the working tree builds; ' : '')+
    (followNativeChanges ? 'Native update complete; guarded source watching continues' : 'Native update complete; running app preserved'));
   retryDelay=1000;
@@ -424,6 +437,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    catch(error){log('Retired generation cleanup deferred; running app preserved: '+error.message);break;}
   }
  }catch(e){log(e.message);
+  if(e.code!=='AGLIT_NATIVE_UPDATE_DEFERRED')writeStatus({state:e.serving?'serving':'failed',serving:e.serving?'committed':undefined,commit:e.commit,message:e.message,detail:e.detail});
   // Nothing new to serve: stay armed for the next source change, no retry loop.
   if(e.code==='AGLIT_NATIVE_UPDATE_DEFERRED'||e.code==='AGLIT_COMMITTED_SOURCE_CURRENT'){nativeReloadRequested=followNativeChanges;pending=false;}
   else if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
@@ -440,6 +454,8 @@ watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))re
 watcher.on('error',e=>log('Watch error: '+e.message));
 async function stopObserving(){closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');}
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
+// The project page's "Rebuild Dev" asks for a fresh attempt of both trees.
+if(!values.once)process.on('SIGUSR2',()=>{if(closing)return;failedCommittedSource=null;nativeReloadRequested=true;pending=true;log('Rebuild requested');clearTimeout(timer);if(running)return;timer=setTimeout(rebuild,250);});
 log('Watching canonical source '+source);
 watcher.once('ready',()=>{
 if(nativeReloadRequested){void (async()=>{const state=await current(true);if(state&&currentSourceMatches(state)){pending=false;nativeReloadRequested=followNativeChanges;adoptedHashes=inputHashes(servingInputs);log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
