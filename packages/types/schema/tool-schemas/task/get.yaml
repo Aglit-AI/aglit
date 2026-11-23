@@ -9,7 +9,7 @@ $defs:
       action:
         type: string
         const: get
-        description: Read an authorized task and return chatLink for its original conversation when a complete binding exists. Never creates a chat or grants access.
+        description: Read an authorized task and return chatLink for its original conversation when a complete binding exists. Never creates a chat or grants access. To wait for a child task to finish, call p1_system action=wait with task_id instead of calling get again.
         x_aglit_ai_action_presentation:
           get:
             actionLabel: View Task
