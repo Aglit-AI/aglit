@@ -343,7 +343,7 @@ body,
 
 .settings-section-shell [class*='bg-slate-800'],
 .settings-section-shell [class*='bg-slate-700'] {
-  background-color: var(--aglit-color-on-code) !important;
+  background-color: var(--aglit-color-surface) !important;
 }
 
 .settings-section-shell [class*='border-slate-800'],
