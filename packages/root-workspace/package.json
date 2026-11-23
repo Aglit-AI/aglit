@@ -48,6 +48,7 @@
     "private-sites.cjs",
     "skills/private-sites/SKILL.md",
     "skills/custom-model-endpoints/SKILL.md",
+    "skills/project-wiki/SKILL.md",
     "scripts",
     "storybook-avatar.cjs",
     "skills/storybook-avatar/SKILL.md",

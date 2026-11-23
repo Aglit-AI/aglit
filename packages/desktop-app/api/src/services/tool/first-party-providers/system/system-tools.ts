@@ -508,6 +508,7 @@ export class SystemToolsProvider {
             }catch(error){return this.createErrorResult(error instanceof Error?error.message:'Account server unavailable',{action:args.action});}
           }
           case 'review_dev_swarm':
+          case 'read_project_wiki':
           case 'record_dev_swarm_publication':
           case 'prepare_dev_swarm_feedback':
           case 'inspect_dev_swarm_checkout':
