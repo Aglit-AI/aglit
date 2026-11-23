@@ -35,12 +35,24 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
   return ui.step('Verify Anywhere Access connection', async () => {
     // An existing registration can use local models while its route recovers.
     // First-time enabling retains the full local approval window.
-    const deadline = Date.now() + (state.enabled === true ? 15000 : interactive ? 5 * 60000 : 30000);
-    let latest = state;
-    while (Date.now() < deadline) {
-      const current = latest = await control('status');
+    let deadline = Date.now() + (state.enabled === true ? 15000 : interactive ? 5 * 60000 : 30000);
+    const readStatus = async () => {
+      const current = await control('status');
       if (current.email !== ownerEmail || deviceId && current.deviceId !== deviceId)
         throw Error('The setup account or device changed. Existing access was preserved; rerun aglit init.');
+      return current;
+    };
+    let latest = state;
+    let enrollmentChecked = false;
+    while (Date.now() < deadline) {
+      const current = latest = await readStatus();
+      if (interactive && !enrollmentChecked && current.enabled === true && current.deviceId && current.teamRegistrationVersion === 1) {
+        const started = Date.now();
+        await require('./setup-team.cjs').verifySetupTeamEnrollment(control, ui, current, readStatus);
+        enrollmentChecked = true;
+        deadline += Date.now() - started;
+        continue;
+      }
       if (current.enabled === true && current.connected === true && current.deviceId) {
         if (interactive && current.requireTwoFactor !== false)
           await require('./access-codes.cjs').showAccessCodes(control, ui);
