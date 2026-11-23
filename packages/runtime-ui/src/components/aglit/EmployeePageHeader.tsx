@@ -113,20 +113,28 @@ export function EmployeePageHeader({
   };
 
   const showProjects = Boolean(account || user);
-  const openProjects = () => {
-    if (window.location.pathname === '/projects') return;
+  // Menu choices change the URL in place and let the app router follow, so
+  // picking Tasks or Projects never reloads the page.
+  const navigateTo = (href: string) => {
+    const target = new URL(href, window.location.href);
+    if (target.origin !== window.location.origin) {
+      window.location.assign(target.href);
+      return;
+    }
+    const path = `${target.pathname}${target.search}${target.hash}`;
+    if (path === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
     const scope = window.history.state?.aglitRemoteRouteScope;
+    const deviceId = recentChatDeviceId ?? scope?.deviceId ?? null;
     window.history.pushState({
       aglitRemoteRouteScope: {
-        deviceId: recentChatDeviceId,
-        employeeId: scope?.deviceId === recentChatDeviceId ? scope.employeeId : null,
+        deviceId,
+        employeeId: scope?.deviceId === deviceId ? scope?.employeeId ?? null : null,
         sessionId: null,
       },
-    }, '', '/projects');
+    }, '', path);
+    // Remote Console follows the URL event; the local app follows popstate.
     window.dispatchEvent(new Event('aglit:remote-url-changed'));
-  };
-  const navigateTo = (href: string) => {
-    window.location.assign(href);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
   };
   const moreItems: { id: string; label: string; icon: React.ReactNode; run: () => void; active?: boolean }[] = [];
   if (phone) {
@@ -150,7 +158,7 @@ export function EmployeePageHeader({
   if (showProjects) {
     moreItems.push({
       id: 'projects', label: 'Projects', icon: <FolderOpen className="h-4 w-4" aria-hidden="true" />,
-      run: () => recentChatDeviceId ? openProjects() : navigateTo('/projects'),
+      run: () => navigateTo('/projects'),
     });
   }
 
