@@ -447,18 +447,15 @@ export function WebRtcLiveStreamHeaderControls({
   // One material button for every layout (the Console mock's viewer toolbar):
   // borderless on the translucent dock, a tinted active state, and a hover
   // tint for mouse users. Touch keeps its 44px target; pointer layouts use 40px.
+  // Horizontal docks label every action under its icon; a side rail keeps icons only.
+  const showActionLabels = useHorizontalDockLayout;
   const actionButtonClass = (isActive = false) => [
-    `group flex ${isTouchLayout ? 'h-11 w-11' : 'h-10 w-10'} [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-xl text-white transition-colors duration-100`,
+    `group flex ${isTouchLayout ? 'h-11' : 'h-10'} ${showActionLabels ? `${isTouchLayout ? 'min-w-11' : 'min-w-10'} w-auto px-1.5` : isTouchLayout ? 'w-11' : 'w-10'} [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-xl text-white transition-colors duration-100`,
     'focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80',
     isActive
       ? 'bg-white/25'
       : isTouchLayout ? 'bg-transparent active:bg-white/15' : 'bg-transparent hover:bg-white/10 active:bg-white/15',
   ].join(' ');
-  // Annotate and Clear read better as words; a side rail keeps icons for width.
-  const textActions = useHorizontalDockLayout;
-  const textActionButtonClass = (isActive = false) =>
-    actionButtonClass(isActive).replace(isTouchLayout ? 'h-11 w-11' : 'h-10 w-10',
-      `${isTouchLayout ? 'h-11' : 'h-10'} w-auto px-3 text-[13px] font-semibold whitespace-nowrap`);
   const interactiveActionButtonClass = (isActive = false) =>
     `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent`;
   const lastPointerActivationRef = useRef(0);
@@ -504,19 +501,35 @@ export function WebRtcLiveStreamHeaderControls({
     };
   };
 
+  // Short visible names for the dock; the full name stays in each button's aria-label.
+  const visibleActionLabels: Record<string, string> = { 'Native keyboard': 'Keyboard', Microphone: 'Mic', Collapse: 'Exit', Expand: 'Full screen' };
   const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
-    <span className="flex items-center justify-center leading-none">
-      <span className="sr-only">{label}</span>
+    <span className={`flex items-center justify-center leading-none ${showActionLabels ? 'flex-col gap-0.5' : ''}`}>
+      {showActionLabels ? null : <span className="sr-only">{label}</span>}
       <span className="flex h-5 w-5 shrink-0 items-center justify-center transition-transform group-hover:scale-105">
         {icon}
       </span>
+      {showActionLabels ? (
+        <span aria-hidden="true" className="whitespace-nowrap text-[10px] font-medium leading-[11px] opacity-90">
+          {visibleActionLabels[label] ?? label}
+        </span>
+      ) : null}
     </span>
   );
 
   const actionItems: React.ReactNode[] = [];
-  const touchGroupStarts = new Set(['passwords', 'terminal']);
-  const pushAction = (key: string, node: React.ReactNode, wide = false) => {
-    if (actionItems.length > 0 && touchGroupStarts.has(key)) {
+  // Hairlines split the dock into input (view, pointer, keyboard, passwords, device
+  // buttons), audio, and tools. Annotation adds its own divider.
+  const actionGroupOf = (key: string) =>
+    key === 'speaker' || key === 'microphone' ? 'audio'
+      : ['terminal', 'app-picker', 'audit', 'chat'].includes(key) ? 'tools'
+        : key === 'annotate' ? 'annotate' : 'input';
+  let lastActionGroup: string | null = null;
+  const pushAction = (key: string, node: React.ReactNode) => {
+    const group = actionGroupOf(key);
+    const startsGroup = lastActionGroup !== null && group !== lastActionGroup && group !== 'annotate';
+    lastActionGroup = group;
+    if (actionItems.length > 0 && startsGroup) {
       actionItems.push(
         <div key={`${key}-group`} aria-hidden="true"
           className={useHorizontalDockLayout ? 'mx-0.5 h-6 w-px shrink-0 bg-white/25' : 'my-0.5 h-px w-6 shrink-0 bg-white/25'} />
@@ -525,7 +538,7 @@ export function WebRtcLiveStreamHeaderControls({
     actionItems.push(
       <div
         key={key}
-        className={`flex ${isTouchLayout ? 'h-11' : 'h-10'} ${wide ? 'w-auto' : isTouchLayout ? 'w-11' : 'w-10'} shrink-0 items-center justify-center leading-none ${
+        className={`flex ${isTouchLayout ? 'h-11' : 'h-10'} ${showActionLabels ? 'w-auto' : isTouchLayout ? 'w-11' : 'w-10'} shrink-0 items-center justify-center leading-none ${
           rotateDockItems ? 'rotate-90' : ''
         }`}
       >
@@ -664,6 +677,21 @@ export function WebRtcLiveStreamHeaderControls({
       );
     }
   }
+  if (showDesktopActionControls && textInputSupported && onFillPassword && !isPreview) {
+    pushAction('passwords', <button type="button" disabled={!isInteractive}
+      {...buildActionButtonHandlers(() => {
+        setShowTypePanel(false);
+        setPasswordStatus('');
+        if (passwordInputRef.current) passwordInputRef.current.value = '';
+        passwordAuthRef.current = readDesktopCredentialAuthFingerprint();
+        flushSync(() => setShowPasswordPanel(value => !value));
+        passwordInputRef.current?.focus({ preventScroll: true });
+      })}
+      className={interactiveActionButtonClass(showPasswordPanel)} title="Passwords" aria-label="Passwords"
+      aria-expanded={showPasswordPanel}>
+      {renderActionContent('Passwords', <LockKeyhole className="h-4 w-4" aria-hidden="true" />)}
+    </button>);
+  }
   for (const button of deviceHardwareButtons ?? []) {
     const icon =
       button.icon === 'home' ? (
@@ -700,21 +728,6 @@ export function WebRtcLiveStreamHeaderControls({
         {renderActionContent(button.label, icon)}
       </button>
     );
-  }
-  if (showDesktopActionControls && textInputSupported && onFillPassword && !isPreview) {
-    pushAction('passwords', <button type="button" disabled={!isInteractive}
-      {...buildActionButtonHandlers(() => {
-        setShowTypePanel(false);
-        setPasswordStatus('');
-        if (passwordInputRef.current) passwordInputRef.current.value = '';
-        passwordAuthRef.current = readDesktopCredentialAuthFingerprint();
-        flushSync(() => setShowPasswordPanel(value => !value));
-        passwordInputRef.current?.focus({ preventScroll: true });
-      })}
-      className={interactiveActionButtonClass(showPasswordPanel)} title="Passwords" aria-label="Passwords"
-      aria-expanded={showPasswordPanel}>
-      {renderActionContent('Passwords', <LockKeyhole className="h-4 w-4" aria-hidden="true" />)}
-    </button>);
   }
 
   if (showDesktopActionControls && onToggleSpeaker && !isTouchLayout) {
@@ -842,7 +855,10 @@ export function WebRtcLiveStreamHeaderControls({
     );
   }
 
-  if (onToggleAnnotation || onClearAnnotations) {
+  // Phones in portrait float Annotate at the top, across from Back, where the
+  // stream leaves empty space; wider layouts keep it as its own dock section.
+  const floatAnnotate = floatNativeBack && Boolean(onToggleAnnotation);
+  if (!floatAnnotate && (onToggleAnnotation || onClearAnnotations)) {
     if (actionItems.length > 0) {
       actionItems.push(
         <div key="annotation-divider" role="separator" aria-label="Annotation actions"
@@ -853,10 +869,10 @@ export function WebRtcLiveStreamHeaderControls({
     if (onToggleAnnotation) {
       pushAction('annotate', <button type="button"
         {...buildActionButtonHandlers(onToggleAnnotation)}
-        className={textActions ? textActionButtonClass(annotationEnabled) : actionButtonClass(annotationEnabled)}
+        className={actionButtonClass(annotationEnabled)}
         title="Annotate" aria-label="Annotate" aria-pressed={annotationEnabled}>
-        {textActions ? 'Annotate' : renderActionContent('Annotate', <Pencil className="h-4 w-4" aria-hidden="true" />)}
-      </button>, textActions);
+        {renderActionContent('Annotate', <Pencil className="h-4 w-4" aria-hidden="true" />)}
+      </button>);
     }
     // Clear lives in the annotation banner on the stream while drawing is on.
   }
@@ -916,12 +932,33 @@ export function WebRtcLiveStreamHeaderControls({
         </button>,
         document.body
       )}
+      {floatAnnotate && createPortal(
+        <button
+          type="button"
+          data-dock-action="true"
+          {...buildActionButtonHandlers(onToggleAnnotation!)}
+          className={`aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1.5 rounded-full pl-3 pr-3.5 text-[13px] font-semibold ${annotationEnabled ? 'bg-white text-zinc-950' : 'text-white'}`}
+          style={{
+            top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)',
+            right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))',
+          }}
+          title="Annotate"
+          aria-label="Annotate"
+          aria-pressed={annotationEnabled}
+        >
+          <Pencil className="h-4 w-4" aria-hidden="true" />
+          Annotate
+        </button>,
+        document.body
+      )}
       {modeToast && createPortal(
         <div role="status" aria-live="polite"
           className="aglit-material-pill pointer-events-none fixed z-[82] inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-white"
           style={{
             top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)',
-            right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))',
+            ...(floatAnnotate
+              ? { left: '50%', transform: 'translateX(-50%)' }
+              : { right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))' }),
           }}>
           <Mouse className="h-4 w-4" aria-hidden="true" />
           {modeToast}

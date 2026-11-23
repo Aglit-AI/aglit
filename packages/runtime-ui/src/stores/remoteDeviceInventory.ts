@@ -8,6 +8,7 @@ import {
 } from '../config/api-auth-storage';
 import {
   createRemoteDeviceInventoryStore,
+  DEVICE_INVENTORY_MAX_AGE_MS,
   DeviceInventorySupersededError,
   type DeviceInventoryLoader,
 } from './remoteDeviceInventoryStore';
@@ -31,11 +32,25 @@ const getInventoryScope = (): string => {
   }
   return String(authEpoch);
 };
+// Revision from the account stream's devices_ready/devices_changed notices. Until one
+// arrives (older Public API, stream not connected) reads keep the short max age.
+let deviceListRevision: number | undefined;
 export const remoteDeviceInventoryStore = createRemoteDeviceInventoryStore({
   getScopeKey: getInventoryScope,
+  maxAgeMs: () => (deviceListRevision === undefined ? DEVICE_INVENTORY_MAX_AGE_MS : Infinity),
 });
 export const invalidateRemoteDeviceInventory = () =>
   remoteDeviceInventoryStore.getState().invalidate();
+/** A connect replays the current revision; any change since the last one re-reads once. */
+export const noteDeviceInventoryRevision = (revision: number) => {
+  if (revision === deviceListRevision) return;
+  deviceListRevision = revision;
+  invalidateRemoteDeviceInventory();
+};
+const forgetDeviceInventoryRevision = () => {
+  deviceListRevision = undefined;
+  invalidateRemoteDeviceInventory();
+};
 export const peekRemoteDeviceInventory = () =>
   remoteDeviceInventoryStore.getState().peek();
 
@@ -73,18 +88,18 @@ if (typeof window !== 'undefined') {
       event.key === null ||
       /^(aglit\.publicChat\.|aglit\.remoteUser\.)/.test(event.key)
     ) {
-      invalidateRemoteDeviceInventory();
+      forgetDeviceInventoryRevision();
     }
   };
   window.addEventListener(
     PUBLIC_CHAT_AUTH_CHANGED_EVENT,
-    invalidateRemoteDeviceInventory
+    forgetDeviceInventoryRevision
   );
   window.addEventListener('storage', onStorage);
   import.meta.hot?.dispose(() => {
     window.removeEventListener(
       PUBLIC_CHAT_AUTH_CHANGED_EVENT,
-      invalidateRemoteDeviceInventory
+      forgetDeviceInventoryRevision
     );
     window.removeEventListener('storage', onStorage);
     invalidateRemoteDeviceInventory();

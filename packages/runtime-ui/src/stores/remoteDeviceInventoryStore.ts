@@ -26,9 +26,12 @@ type DeviceInventoryState = {
 export const createRemoteDeviceInventoryStore = ({
   getScopeKey,
   now = Date.now,
+  maxAgeMs = () => DEVICE_INVENTORY_MAX_AGE_MS,
 }: {
   getScopeKey: () => string;
   now?: () => number;
+  /** Infinity once change notices arrive; the list is then re-read only on a notice or force. */
+  maxAgeMs?: () => number;
 }) => {
   let revision = 0;
   let pending: Promise<PublicApiDeviceListResponse> | null = null;
@@ -65,7 +68,7 @@ export const createRemoteDeviceInventoryStore = ({
           !options.force &&
           state.response &&
           state.fetchedAt !== null &&
-          now() - state.fetchedAt < DEVICE_INVENTORY_MAX_AGE_MS
+          now() - state.fetchedAt < maxAgeMs()
         ) {
           return Promise.resolve(state.response);
         }

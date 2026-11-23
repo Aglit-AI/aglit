@@ -17,6 +17,9 @@ const isLiveAttention = (record: PushNotificationAuditRecord) =>
 const encoder = new TextEncoder();
 const invitationFrame = 'event: invitations_changed\ndata: {}\n\n';
 const invitationReadyFrame = 'event: invitations_ready\ndata: {}\n\n';
+/** Device-list revision: no device data, only a cue to re-read the authorized list. */
+const devicesFrame = (event: 'devices_ready' | 'devices_changed', revision: number) =>
+  `event: ${event}\ndata: ${JSON.stringify({ revision })}\n\n`;
 const notificationFrame = (record: PushNotificationAuditRecord) =>
   `id: ${record.id}\nevent: notification\ndata: ${JSON.stringify(record)}\n\n`;
 
@@ -90,6 +93,7 @@ export class UserNotificationEventState {
   private listeners = new Set<(frame: string) => void>();
   private liveAttentionIds = new Set<string>();
   private historyLoaded = false;
+  private devicesRevisionValue?: number;
   private readonly notificationHistory: NotificationHistoryIndex;
 
   constructor(
@@ -137,6 +141,17 @@ export class UserNotificationEventState {
       this.broadcastFrame(invitationFrame);
       return new Response(null, { status: 204 });
     }
+    if (url.pathname === '/devices-changed' && request.method === 'POST') {
+      // Readers on every computer and Console tab re-read the list once per revision.
+      const revision = await this.ctx.blockConcurrencyWhile(async () => {
+        const next = (await this.devicesRevision()) + 1;
+        await this.ctx.storage.put('devicesRevision', next);
+        this.devicesRevisionValue = next;
+        return next;
+      });
+      this.broadcastFrame(devicesFrame('devices_changed', revision));
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === '/attention' && request.method === 'POST') {
       const record = (await request.json().catch(() => null)) as PushNotificationAuditRecord | null;
       if (!record || !isLiveAttention(record) || !record.attention || !Number.isFinite(Date.parse(record.createdAt))) {
@@ -173,6 +188,7 @@ export class UserNotificationEventState {
       const server = pair[1] as unknown as WorkerWebSocket;
       this.ctx.acceptWebSocket(server);
       server.send(invitationReadyFrame);
+      server.send(devicesFrame('devices_ready', await this.devicesRevision()));
       const events = this.recent();
       const after = url.searchParams.get('after');
       const index = after ? events.findIndex(event => event.id === after) : -1;
@@ -181,6 +197,7 @@ export class UserNotificationEventState {
     }
 
     // Compatibility with an overlapping Worker generation that still requests SSE.
+    const devicesReady = devicesFrame('devices_ready', await this.devicesRevision());
     let cleanup = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start: controller => {
@@ -221,7 +238,7 @@ export class UserNotificationEventState {
         const expiry = setTimeout(close, CONNECTION_MS);
         cleanup = close;
         request.signal.addEventListener('abort', close, { once: true });
-        controller.enqueue(encoder.encode(': connected\n\n' + invitationReadyFrame));
+        controller.enqueue(encoder.encode(': connected\n\n' + invitationReadyFrame + devicesReady));
         const events = this.recent();
         const after = url.searchParams.get('after');
         const index = after ? events.findIndex(event => event.id === after) : -1;
@@ -238,6 +255,11 @@ export class UserNotificationEventState {
         'X-Accel-Buffering': 'no',
       },
     });
+  }
+
+  private async devicesRevision(): Promise<number> {
+    this.devicesRevisionValue ??= (await this.ctx.storage.get<number>('devicesRevision')) ?? 0;
+    return this.devicesRevisionValue;
   }
 
   webSocketClose(socket: WorkerWebSocket, code: number): void {

@@ -2,6 +2,7 @@ import { EmployeeSelectorTriggerContent, employeeSelectorTriggerClassName } from
 import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
 import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { useEmployeeDeviceInventory } from './useEmployeeDeviceInventory';
+import { invalidateRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { EmployeeDeviceList } from './EmployeeDeviceList';
 import { resolveEmployeeSettingsTarget } from './employee-settings-target';
@@ -428,6 +429,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               return;
             }
             setIsOpen(true);
+            // Opening the selector is the one explicit re-read; other changes are pushed.
+            invalidateRemoteDeviceInventory();
             refreshSelectorOptionsInBackground();
           }}
           className={employeeSelectorTriggerClassName}

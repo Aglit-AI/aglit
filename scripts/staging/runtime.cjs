@@ -306,6 +306,23 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  }
  const sendAsset=createAssetResponder(directory,artifact,mime);
  const sendRetained=createRetainedAssetResponder(state,slot,mime);
+ // Per-minute request accounting by route shape (identifiers removed, no query or
+ // body), so Staging load can be attributed to its callers' routes. Long-lived
+ // streams are counted when they close.
+ const requestStats=new Map();
+ function countRequest(method,pathname,status,ms){
+  const route=method+' '+String(pathname).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,':id')
+   .replace(/rdw-[A-Za-z0-9-]+/g,':rdw').replace(/[0-9a-f]{16,}/gi,':hex').replace(/[0-9]{3,}/g,':n').slice(0,120);
+  let entry=requestStats.get(route);
+  if(!entry){if(requestStats.size>=500)return;entry={count:0,ms:0,max:0,errors:0};requestStats.set(route,entry);}
+  entry.count++;entry.ms+=ms;entry.max=Math.max(entry.max,ms);if(status>=400)entry.errors++;
+ }
+ function logRequestStats(){
+  if(!requestStats.size)return;
+  const rows=[...requestStats].sort((a,b)=>b[1].count-a[1].count),total=rows.reduce((sum,[,v])=>sum+v.count,0);
+  log('Staging requests/min '+total+': '+rows.slice(0,20).map(([route,v])=>route+' x'+v.count+' avg'+Math.round(v.ms/v.count)+'ms max'+v.max+'ms'+(v.errors?' err'+v.errors:'')).join(' | '));
+  requestStats.clear();
+ }
  server=http.createServer(async(req,res)=>{
   try{
    const pathname=requestPath(req);
@@ -322,8 +339,8 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    if(file){await sendAsset(req,res,file);return;}
    if(sendRetained&&await sendRetained(req,res,pathname))return;
    if(recycling||stopping){res.writeHead(503,{'cache-control':'no-store','retry-after':'5'});res.end('Staging server restarting');return;}
-   inflight++;let counted=true;
-   res.once('close',()=>{if(counted){counted=false;inflight--;}});
+   inflight++;let counted=true;const began=Date.now();
+   res.once('close',()=>{if(counted){counted=false;inflight--;countRequest(req.method,pathname,res.statusCode,Date.now()-began);}});
    proxyStagingRequest(req,res,proxyHeaders(req));
   }catch{res.writeHead(400,{'cache-control':'no-store'});res.end('Invalid staging request');}
  });
@@ -350,7 +367,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  });
  try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(58987,'127.0.0.1',resolve);});}catch(error){stop();throw error;}
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{shutdown(signal).catch(error=>{warn('Staging drain failed: '+error.message);process.exit(1);});});
- timers.push(setInterval(sampleMemory,MEMORY_SAMPLE_MS),setInterval(()=>refreshCensus(true),HOST_CENSUS_MS));
+ timers.push(setInterval(logRequestStats,60000),setInterval(sampleMemory,MEMORY_SAMPLE_MS),setInterval(()=>refreshCensus(true),HOST_CENSUS_MS));
  for(const t of timers)t.unref();
  log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
  refreshCensus(true);

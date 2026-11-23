@@ -4,7 +4,8 @@ import type { PushNotificationAuditRecord } from '@aglit-ai/types';
 export async function readNotificationEvents(
   response: Response,
   onEvent: (record: PushNotificationAuditRecord) => void,
-  onInvitations?: () => void
+  onInvitations?: () => void,
+  onDevices?: (revision: number) => void
 ): Promise<void> {
   if (
     !response.ok ||
@@ -30,6 +31,14 @@ export async function readNotificationEvents(
         const lines = frame.split(/\r?\n/);
         if (lines.includes('event: invitations_ready') || lines.includes('event: invitations_changed')) {
           onInvitations?.();
+          continue;
+        }
+        if (lines.includes('event: devices_ready') || lines.includes('event: devices_changed')) {
+          try {
+            const revision = JSON.parse(lines.filter(line => line.startsWith('data:'))
+              .map(line => line.slice(5)).join('\n'))?.revision;
+            if (Number.isSafeInteger(revision)) onDevices?.(revision);
+          } catch { /* Malformed notice: keep the cached device list. */ }
           continue;
         }
         if (!lines.includes('event: notification')) continue;
