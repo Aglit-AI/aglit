@@ -192,3 +192,31 @@
   outline-offset: 2px;
   border-radius: 4px;
 }
+
+/* Floating translucent material for docks and pills over the remote desktop. */
+.aglit-material-dock,
+.aglit-material-pill {
+  background: var(--aglit-material-overlay);
+  -webkit-backdrop-filter: var(--aglit-material-filter);
+  backdrop-filter: var(--aglit-material-filter);
+  box-shadow: inset 0 0 0 0.5px var(--aglit-material-edge), 0 12px 30px rgb(0 0 0 / 0.35);
+}
+.aglit-material-dock {
+  transition: opacity var(--aglit-motion-slow) var(--aglit-ease);
+  scrollbar-width: none;
+}
+.aglit-material-dock::-webkit-scrollbar { display: none; }
+.aglit-material-dock[data-idle='true'] { opacity: 0.45; }
+.aglit-material-pill:active { background: rgb(24 24 27 / 0.78); }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .aglit-material-dock,
+  .aglit-material-pill { background: rgb(24 24 27 / 0.94); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .aglit-material-dock,
+  .aglit-material-pill { background: rgb(24 24 27 / 0.96); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aglit-material-dock { transition: none; }
+}
