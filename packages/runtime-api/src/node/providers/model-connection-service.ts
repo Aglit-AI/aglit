@@ -248,11 +248,14 @@ export class ModelConnectionService {
     const chosen = routing?.connectionId || state.preferred_connection_id;
     const codexModel = routing?.configuredCodexModel && routing.provider === 'codex' ? model : undefined;
     const requestedRemote = routing && chosen?.startsWith('remote:') ? chosen : undefined;
-    const original = !routing && this.deps.originalEndpoint
+    const original = !options?.localOnly && !routing && this.deps.originalEndpoint
       ? await this.deps.originalEndpoint().then(endpoint => this.deps.catalogFolder.read(endpoint)).catch(() => undefined)
       : undefined;
-    let localViews = original?.accounts;
-    if (localViews) {
+    let localViews: ModelConnection[];
+    if (options?.localOnly) {
+      localViews = (await this.readLocalAccounts(undefined, codexModel)).map(connection => this.accountView(connection));
+    } else if (original?.accounts) {
+      localViews = original.accounts;
       const pool = await this.deps.teamPool?.();
       if (pool) localViews = [...localViews, this.accountView(pool)];
     } else {
