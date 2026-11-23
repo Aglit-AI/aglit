@@ -2122,17 +2122,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const composerAttachmentKey = useAttachmentStorageKey(composerAttachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
   const requestedProjectEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
-  const isCodePage = /^\/(projects|code)\/*$/.test(window.location.pathname);
+  const isProjectsPage = /^\/projects\/*$/.test(window.location.pathname);
   // Project arguments must use the same admitted device owner as their transport,
   // not the template that can be present while New Chat is bootstrapping.
   const projectEmployeeId = isRemoteScopedRoute && !remoteScopeAuthReady ? null
-    : isCodePage || requestedProjectEmployeeId === ROOT_EMPLOYEE_ID
+    : isProjectsPage || requestedProjectEmployeeId === ROOT_EMPLOYEE_ID
       ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
       : requestedProjectEmployeeId;
-  const projectDeviceId = isCodePage ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
+  const projectDeviceId = isProjectsPage ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedEmployee.id]);
-  const projectScopeKey = isCodePage ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isCodePage});
+  const projectScopeKey = isProjectsPage ? `code:${newChatProjectScope}` : newChatProjectScope;
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsPage});
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const createdSessionDirectoriesRef = React.useRef<Record<string, string | null>>({});
   const draftProjectDirectoryRef = React.useRef<string | null>(null);
@@ -2768,7 +2768,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       onSelectRemoteHeaderDevice(deviceId);
       return;
     }
-    if (isCodePage) {
+    if (isProjectsPage) {
       if (deviceId === effectiveRemoteDeviceId && projectEmployeeId) return;
       window.history.pushState({ aglitRemoteRouteScope: { deviceId, employeeId: null, sessionId: null } }, '', '/projects');
       window.dispatchEvent(new Event('aglit:remote-url-changed'));
@@ -2792,10 +2792,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     })}
   />;
   React.useEffect(() => {
-    if (isCodePage && !effectiveRemoteDeviceId && headerSelectorSelectedDeviceId) {
+    if (isProjectsPage && !effectiveRemoteDeviceId && headerSelectorSelectedDeviceId) {
       onSelectRemoteHeaderDevice?.(headerSelectorSelectedDeviceId);
     }
-  }, [isCodePage, effectiveRemoteDeviceId, headerSelectorSelectedDeviceId, onSelectRemoteHeaderDevice]);
+  }, [isProjectsPage, effectiveRemoteDeviceId, headerSelectorSelectedDeviceId, onSelectRemoteHeaderDevice]);
   const newChatHref = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return '#';
@@ -4105,7 +4105,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }
   const draftModelSelection = draftModel.scope === draftModelScope ? draftModel.selection : undefined;
   const startLocalCommitChat = async (path: string) => {
-    if (!isCodePage || !projectEmployeeId || path !== selectedProjectDirectory ||
+    if (!isProjectsPage || !projectEmployeeId || path !== selectedProjectDirectory ||
       (isRemoteScopedRoute && (!remoteScopeAuthReady || !projectDeviceId || projectDeviceId !== remoteScopeDeviceId))) {
       throw new Error('The project checkout is no longer available on this computer. Reopen Local review and try again.');
     }
@@ -5007,12 +5007,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
         className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col ${
-          fullscreenLiveStreamId && !isCodePage
+          fullscreenLiveStreamId && !isProjectsPage
             ? 'p-0'
             : 'aglit-new-chat-main-shell-padded px-1 pt-1 sm:px-3.5 sm:pt-2'
         } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
       >
-        {isCodePage || (!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId) ? (
+        {isProjectsPage || (!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId) ? (
           <EmployeePageHeader
             selector={null}
             recentChatDeviceId={runtimeDeviceId}
@@ -5047,7 +5047,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             (vmDisplayVisible && isRemoteLaunchedDesktopView) || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-1.5 sm:pt-2'
           }`}
         >
-          {isCodePage ? (
+          {isProjectsPage ? (
             <ProjectSyncDialog
               standalone
               employeeSelector={projectEmployeeSelector}

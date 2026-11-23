@@ -1,3 +1,4 @@
+import './config/legacy-code-route';
 import { isStandaloneServer } from './config/standaloneServer';
 import { remoteSecurityBridge } from './utils/remoteSecurityBridge';
 import { installMobileDevRefresh } from './config/mobile-dev-refresh';

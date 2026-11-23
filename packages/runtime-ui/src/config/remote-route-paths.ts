@@ -15,8 +15,8 @@ declare const __AGLIT_SUBDOMAIN_PROXY_PORT__: string | undefined;
 export const REMOTE_DEVICE_PATH_PREFIX = GENERATED_REMOTE_ROUTE_PATTERNS.deviceHome;
 
 const matchRemoteBrowserRoute = (pathname: string, search?: string) =>
-  /^\/(projects|code)\/*$/.test(pathname)
-    ? matchGeneratedBrowserRoute(pathname) ?? matchGeneratedBrowserRoute('/code')
+  /^\/projects\/*$/.test(pathname)
+    ? matchGeneratedBrowserRoute('/projects')
     : matchGeneratedBrowserRoute(pathname, search);
 
 const currentSearchForPath = (pathname: string): string =>
