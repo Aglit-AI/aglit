@@ -101,6 +101,10 @@ async function main(action){
   const b=readOperatorFile(f,{bound:roots.bound});if(!b)continue;
   for(const line of b.toString('utf8').split('\n')){const m=line.match(/^([^=:#]+)=(.*)$/);if(m&&allowed.has(m[1].trim())&&!process.env[m[1].trim()])process.env[m[1].trim()]=m[2].trim().replace(/^['"]|['"]$/g,'');}
  }
+ if(![...allowed].some(name=>process.env[name])){
+  const stored=require('../../../scripts/deploy/app-store-connect-credential.cjs').storedAppStoreCredential(appId,{native:true});
+  if(stored)Object.assign(process.env,{ASC_KEY_ID:stored.keyId,ASC_ISSUER_ID:stored.issuerId,ASC_KEY_PATH:stored.keyPath});
+ }
  const keyId=process.env.APP_STORE_CONNECT_KEY_ID||process.env.ASC_KEY_ID,raw=process.env.APP_STORE_CONNECT_KEY_PATH||process.env.APP_STORE_CONNECT_PRIVATE_KEY_PATH||process.env.ASC_KEY_PATH;
  if(!keyId||!raw)throw Error('Original ASC key configuration required');
  const key=path.resolve(roots.operatorPackageRoot,raw);if(path.basename(key)!=='AuthKey_'+keyId+'.p8')throw Error('Original ASC key path required');readOperatorFile(key,{bound:roots.bound,optional:false});

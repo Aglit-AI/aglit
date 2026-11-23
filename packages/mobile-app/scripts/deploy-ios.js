@@ -1947,6 +1947,16 @@ function readAscPrivateKey(keyPathRaw) {
   return readOperatorFile(keyPath,{bound:operatorRoots.bound,optional:false}).toString('utf8').trim();
 }
 
+function storedAscCredential(native = false) {
+  const env = process.env;
+  if (env.APP_STORE_CONNECT_KEY_ID || env.ASC_KEY_ID || env.APP_STORE_CONNECT_API_KEY_ID ||
+      env.APP_STORE_CONNECT_ISSUER_ID || env.ASC_ISSUER_ID || env.APP_STORE_CONNECT_API_ISSUER_ID ||
+      env.APP_STORE_CONNECT_KEY_PATH || env.ASC_KEY_PATH || env.APP_STORE_CONNECT_API_KEY_PATH ||
+      env.APP_STORE_CONNECT_PRIVATE_KEY_PATH || env.APP_STORE_CONNECT_PRIVATE_KEY || env.ASC_PRIVATE_KEY) return null;
+  return require('../../../scripts/deploy/app-store-connect-credential.cjs')
+    .storedAppStoreCredential(env.ASC_APP_ID || env.APP_STORE_CONNECT_APP_ID, {native});
+}
+
 function buildXcodeAuthenticationArgs() {
   const shouldUseAscAuthForXcodebuild =
     process.env.AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH === '1' ||
@@ -1980,6 +1990,8 @@ function buildXcodeAuthenticationArgs() {
     .replace(/^"+|"+$/g, '');
 
   if (!keyId || !issuerId || !keyPathRaw) {
+    const stored = storedAscCredential(true);
+    if (stored) return `-authenticationKeyPath ${quoteShellArg(stored.keyPath)} -authenticationKeyID "${stored.keyId}" -authenticationKeyIssuerID "${stored.issuerId}"`;
     return '';
   }
 
@@ -2004,6 +2016,9 @@ function resolveAppStoreConnectApiConfig() {
     process.env.APP_STORE_CONNECT_PRIVATE_KEY_PATH ||
     process.env.ASC_KEY_PATH;
   const appId = process.env.ASC_APP_ID || process.env.APP_STORE_CONNECT_APP_ID;
+
+  const stored = storedAscCredential();
+  if (stored && appId) return {appId, ...stored};
 
   if (
     !issuerId ||
@@ -2039,6 +2054,8 @@ function resolveAppStoreConnectUploadConfig() {
     process.env.ASC_KEY_PATH;
 
   if (!issuerId || !keyId || !keyPathRaw) {
+    const stored = storedAscCredential(true);
+    if (stored) return {issuerId: stored.issuerId, keyId: stored.keyId, privateKeyDir: path.dirname(stored.keyPath)};
     return null;
   }
 

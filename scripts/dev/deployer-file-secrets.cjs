@@ -6,7 +6,7 @@ const valid=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(v)
 function fail(code){throw Object.assign(Error('Private deploy secrets file unavailable or invalid; credential contents withheld.'),{code});}
 function acl(file,create=false){
  if(process.platform!=='win32')return;
- const script=`$ErrorActionPreference='Stop'; $p=$env:AGLIT_SECRET_ACL_PATH; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; if($env:AGLIT_SECRET_ACL_CREATE -eq '1'){$a=(Get-Item -LiteralPath $p).GetAccessControl([Security.AccessControl.AccessControlSections]'Access,Owner'); $a.SetAccessRuleProtection($true,$false); foreach($r in @($a.Access)){$a.RemoveAccessRuleSpecific($r)}; $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow')); (Get-Item -LiteralPath $p).SetAccessControl($a)}; $a=(Get-Item -LiteralPath $p).GetAccessControl([Security.AccessControl.AccessControlSections]'Access,Owner'); if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 2}; foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid.Value){exit 3}}`;
+ const script=`$ErrorActionPreference='Stop'; $p=$env:AGLIT_SECRET_ACL_PATH; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; if($env:AGLIT_SECRET_ACL_CREATE -eq '1'){$a=(Get-Item -LiteralPath $p).GetAccessControl([Security.AccessControl.AccessControlSections]'Access,Owner'); $owner=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;if($owner -ne $sid.Value -and $owner -ne 'S-1-5-32-544'){exit 2};$a.SetOwner($sid);$a.SetAccessRuleProtection($true,$false); foreach($r in @($a.Access)){$a.RemoveAccessRuleSpecific($r)}; $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow')); (Get-Item -LiteralPath $p).SetAccessControl($a)}; $a=(Get-Item -LiteralPath $p).GetAccessControl([Security.AccessControl.AccessControlSections]'Access,Owner'); if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 2}; foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid.Value){exit 3}}`;
  const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{env:{...process.env,PSModulePath:path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/Modules'),AGLIT_SECRET_ACL_PATH:file,AGLIT_SECRET_ACL_CREATE:create?'1':'0'},windowsHide:true,stdio:'ignore',timeout:15000});
  if(result.error||result.status!==0)fail('DEPLOYER_FILE_PERMISSIONS');
 }
@@ -15,8 +15,13 @@ function checked(file,directory=false){
  if(process.platform!=='win32'&&(s.uid!==process.getuid()||(s.mode&0o077)!==0))fail('DEPLOYER_FILE_PERMISSIONS');
  acl(file);return s;
 }
+// A runner can have a Staging Drive binding alongside its normal deploy store.
+const storeContext = new (require('node:async_hooks').AsyncLocalStorage)();
+function withStoreDirectory(directory, run) {
+ return storeContext.run(directory, run);
+}
 function storeDirectory() {
- return process.env.AGLIT_DEPLOY_SECRETS_DIR || path.join(os.homedir(), '.aglit-ai', 'deploy', 'secrets');
+ return storeContext.getStore() || process.env.AGLIT_DEPLOY_SECRETS_DIR || path.join(os.homedir(), '.aglit-ai', 'deploy', 'secrets');
 }
 function assertOutsideSyncedDrive(directory) {
  const roots = ['', '-dev', '-staging'].flatMap(suffix => [
@@ -149,4 +154,4 @@ function materializePrivateFile(file, contents) {
  }
 }
 
-module.exports={operation, storeDirectory, assertOutsideSyncedDrive, withProjectLock, withPrivateFile, materializePrivateFile};
+module.exports={operation, assertPrivateDestination, storeDirectory, withStoreDirectory, assertOutsideSyncedDrive, withProjectLock, withPrivateFile, materializePrivateFile};
