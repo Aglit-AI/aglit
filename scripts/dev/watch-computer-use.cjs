@@ -191,7 +191,17 @@ function isBuildControl(file){
  return ['scripts/dev/watch-computer-use.cjs','scripts/dev/run-computer-use.cjs','scripts/dev/native-source-module-loader.cjs','scripts/dev/shared-stack-prerequisites.cjs'].includes(relative) || relative.startsWith('packages/desktop-app/scripts/') || relative.startsWith('packages/desktop-app/shared/') ||
   relative.startsWith('packages/desktop-app/api/src/') || relative.startsWith('packages/pipeline-app/src/') || relative.startsWith('packages/pipeline-app/scripts/') || relative.startsWith('packages/types/schema/');
 }
+// True while the last working-tree compile failed (Dev serves the committed
+// fallback or nothing new). Any watched edit may be the fix, including shared
+// package prerequisites outside the native graph, so each one retries it.
+let workingTreeFailed=false;
+// Shared packages compiled by prepareSharedStack() before the native build.
+// They only matter here while the working tree fails; otherwise renderer edits
+// stay on Vite Fast Refresh without a native rebuild or a log line.
+const prerequisiteRoots=['packages/shared-ui/src','packages/runtime-ui/src/management','packages/runtime-ui/scripts','scripts/sync','packages/host-app/schema'];
+const isPrerequisiteOnly=file=>{const relative=path.relative(source,file).split(path.sep).join('/');return prerequisiteRoots.some(root=>relative===root||relative.startsWith(root+'/'));};
 function affectsGeneration(file){
+ if(workingTreeFailed)return true;
  if(!servingInputs&&!buildingInputs)return true;
  const normalized=path.normalize(file);
  if(servingInputs?.has(normalized)||buildingInputs?.has(normalized))return true;
@@ -377,7 +387,9 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
  try{
   const queued=new Set(pendingFiles);pendingFiles.clear();
   // Compare only a confirmed serving generation, never a prepared candidate.
-  if(queued.size && [...queued].every(unchanged)){
+  // While the working tree fails, matching the serving (committed) bytes is
+  // no reason to skip: a revert to the committed content can be the fix.
+  if(queued.size && !workingTreeFailed && [...queued].every(unchanged)){
    log('Source bytes unchanged; keeping running app');return;
   }
   if(queued.size){
@@ -423,10 +435,10 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await command([path.join(base,'packages/desktop-app/scripts',script)],buildEnv,base);
   };
   let buildBase=source,fallbackCommit=null,workingTreeDetail,servingPid;
-  try{await compile(source);}
+  try{await compile(source);workingTreeFailed=false;}
   catch(error){
    if(values.once||closing||error.code!=='AGLIT_SOURCE_COMPILE_FAILED')throw error;
-   workingTreeDetail=error.detail;
+   workingTreeFailed=true;workingTreeDetail=error.detail;
    // One agent's broken uncommitted work must not hold every committed change
    // back from Dev. The working-tree build is retried on the next change.
    const {prepareCommittedSource}=require('./committed-source-snapshot.cjs');
@@ -523,9 +535,9 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
  }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,retryDelay);}
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
-const roots=['packages/pipeline-app/src','scripts/dev','packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
+const roots=[...prerequisiteRoots,'packages/pipeline-app/src','scripts/dev','packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
 const watcher=require('chokidar').watch(roots.map(p=>path.join(source,p)),{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
-watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){log('Unused source; keeping running app: '+path.relative(source,file));return;}if(unchanged(file))return;if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pendingFiles.add(file);pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
+watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){if(isPrerequisiteOnly(file))return;log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!workingTreeFailed&&unchanged(file))return;if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pendingFiles.add(file);pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
 watcher.on('error',e=>log('Watch error: '+e.message));
 async function stopObserving(){closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');}
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
