@@ -33,7 +33,7 @@ function prepare(){
   need(record.inspection?.kind==='aglit-native-windows-store-byte-inspection-v1'&&record.inspection.storeSigned===false&&record.inspection.installed===false,'Original native Store byte inspection required');
   need(record.upload&&typeof record.file==='string'&&typeof record.upload.file==='string','Original AppXUpload container required');
   const directory=path.dirname(record.file);
-  need(path.dirname(directory)===release&&new RegExp('^customer-'+uuid+'$').test(path.basename(directory))&&path.dirname(record.upload.file)===directory,'Original Store output directory required');
+  need(path.dirname(directory)===release&&new RegExp('^customer-(?:'+uuid+'|[a-f0-9]{12})$').test(path.basename(directory))&&path.dirname(record.upload.file)===directory,'Original Store output directory required');
   need(path.basename(record.file)===expected.artifactName.replace('${version}',built.version)&&record.upload.file===record.file.replace(/\.appx$/,'.appxupload'),'Exact Store upload filename required');
   const proofs=custody.admitWindowsArtifactFiles([record.file,record.upload.file]);
   need(proofs[0].bytes===record.bytes&&proofs[0].sha256===record.sha256&&proofs[1].bytes===record.upload.bytes&&proofs[1].sha256===record.upload.sha256,'Retained Store package bytes changed');
