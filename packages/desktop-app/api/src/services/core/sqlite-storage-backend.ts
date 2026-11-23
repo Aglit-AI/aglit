@@ -172,8 +172,14 @@ const resolveStorageWorkerPath = (): string => {
   throw new Error(`SQLite storage worker is missing from ${candidates.length} packaged locations`);
 };
 
+// A crashed worker is replaced instead of failing the backend forever. In-flight
+// requests still fail, and a worker that keeps crashing stays failed.
+const WORKER_RESTART_WINDOW_MS = 10 * 60_000;
+const WORKER_RESTART_LIMIT = 5;
+
 export class SqliteStorageBackend {
-  private readonly worker: Worker;
+  private worker!: Worker;
+  private readonly workerRestarts: number[] = [];
   // Keep tiny indexed lookups available while the bulk reader hydrates catalogues.
   // Both lanes are read-only; all durable mutations still use the single writer.
   private readonly readers = new Map<'point' | 'bulk', {
@@ -193,7 +199,7 @@ export class SqliteStorageBackend {
   private nextRequestId = 1;
   private readyResolve!: () => void;
   private readyReject!: (error: Error) => void;
-  private readonly ready: Promise<void>;
+  private ready!: Promise<void>;
   private failure: Error | null = null;
   private closed = false;
   private readonly changeListeners = new Map<string, Set<() => void>>();
@@ -238,6 +244,10 @@ export class SqliteStorageBackend {
     private readonly userDataRoot: string,
     private readonly databasePath = path.join(userDataRoot, 'storage-v2.sqlite')
   ) {
+    this.startWriter();
+  }
+
+  private startWriter(): void {
     this.ready = new Promise<void>((resolve, reject) => {
       this.readyResolve = resolve;
       this.readyReject = reject;
@@ -246,20 +256,25 @@ export class SqliteStorageBackend {
     // Keep it observable to callers without creating a process-level unhandled rejection.
     void this.ready.catch(() => undefined);
     const betterSqlitePath = resolveBetterSqlitePath();
-    this.worker = new Worker(resolveStorageWorkerPath(), {
+    const worker = new Worker(resolveStorageWorkerPath(), {
       workerData: {
-        databasePath,
+        databasePath: this.databasePath,
         // Electron's main process adds packaged module lookup paths that plain
         // worker_threads do not inherit. Resolve the native entry point here.
         betterSqlitePath,
         betterSqliteNativePath: resolveBetterSqliteNativePath(betterSqlitePath),
       },
     });
-    this.worker.unref();
-    this.worker.on('message', (response: WorkerResponse) => this.handleResponse(response));
-    this.worker.on('error', error => this.fail(error));
-    this.worker.on('exit', code => {
-      if (code !== 0) this.fail(new Error(`SQLite storage worker exited with code ${code}`));
+    this.worker = worker;
+    worker.unref();
+    worker.on('message', (response: WorkerResponse) => {
+      if (this.worker === worker) this.handleResponse(response);
+    });
+    worker.on('error', error => {
+      if (this.worker === worker) this.fail(error);
+    });
+    worker.on('exit', code => {
+      if (code !== 0 && this.worker === worker) this.fail(new Error(`SQLite storage worker exited with code ${code}`));
     });
   }
 
@@ -289,9 +304,12 @@ export class SqliteStorageBackend {
       state = { worker: reader, ready, reject: rejectReady };
       this.readers.set(lane, state);
       reader.unref();
-      reader.on('error', error => this.fail(error));
+      reader.on('error', error => {
+        if (this.readers.get(lane)?.worker === reader) this.fail(error);
+      });
       reader.on('exit', code => {
-        if (!this.closed) this.fail(new Error(`SQLite ${lane} read worker exited with code ${code}`));
+        if (!this.closed && this.readers.get(lane)?.worker === reader)
+          this.fail(new Error(`SQLite ${lane} read worker exited with code ${code}`));
       });
     }
     await state.ready;
@@ -554,12 +572,60 @@ export class SqliteStorageBackend {
   }
 
   private fail(error: Error): void {
-    if (this.failure) return;
+    if (this.failure || this.closed) return;
     this.failure = error;
     this.readyReject(error);
     for (const reader of this.readers.values()) reader.reject(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.reads.clear();
+    this.restartAfterFailure(error);
+  }
+
+  // Durable state lives in SQLite, so a fresh writer and fresh readers resume
+  // from the database. Only the requests that were in flight are lost.
+  private restartAfterFailure(error: Error): void {
+    const now = Date.now();
+    while (this.workerRestarts.length && now - this.workerRestarts[0] > WORKER_RESTART_WINDOW_MS) {
+      this.workerRestarts.shift();
+    }
+    if (this.workerRestarts.length >= WORKER_RESTART_LIMIT) {
+      console.error(
+        `[SqliteStorageBackend] Storage worker failed ${WORKER_RESTART_LIMIT} times in ` +
+          `${WORKER_RESTART_WINDOW_MS / 60_000} minutes; staying failed until restart:`,
+        error.message
+      );
+      return;
+    }
+    this.workerRestarts.push(now);
+    console.error('[SqliteStorageBackend] Storage worker failed; starting a replacement:', error.message);
+    const stale = [this.worker, ...[...this.readers.values()].map(reader => reader.worker)];
+    this.readers.clear();
+    for (const worker of stale) {
+      worker.removeAllListeners();
+      void worker.terminate().catch(() => undefined);
+    }
+    try {
+      this.startWriter();
+    } catch (startError) {
+      console.error('[SqliteStorageBackend] Replacement storage worker could not start:', startError);
+      return;
+    }
+    this.failure = null;
+    // Watches were registered in the failed worker. Register them again, and wake
+    // subscribers once because changes during the outage were not delivered.
+    this.changeWatches.clear();
+    for (const [namespace, listeners] of this.changeListeners) {
+      const watch = this.request('watch', namespace, { enabled: true });
+      void watch.catch(() => undefined);
+      this.changeWatches.set(namespace, watch);
+      for (const listener of listeners) {
+        try {
+          listener();
+        } catch (listenerError) {
+          console.warn('[SqliteStorageBackend] Change subscriber failed:', listenerError);
+        }
+      }
+    }
   }
 }

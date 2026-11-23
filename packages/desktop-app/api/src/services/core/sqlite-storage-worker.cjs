@@ -2090,10 +2090,24 @@ function execute(message) {
 database.exec('PRAGMA busy_timeout = 25');
 const diagnose = require('./sqlite-storage-diagnostics.cjs')();
 const enqueue = createStorageRequestQueue(diagnose(execute));
+// A result that cannot be structured-cloned (for example an uncalled transaction
+// wrapper) must fail only its own request. Throwing here would crash the worker
+// and fail every other in-flight storage request with this request's error.
+const postResult = (message, result) => {
+  try {
+    parentPort.postMessage({ id: message.id, result });
+  } catch (error) {
+    parentPort.postMessage({
+      id: message.id,
+      error: `${message.operation || 'unknown'}${message.action ? `:${message.action}` : ''} failed: ` +
+        `result could not be returned (${error instanceof Error ? error.name : 'Error'})`,
+    });
+  }
+};
 parentPort.on('message', message => {
   enqueue(message)
     .then(
-      result => parentPort.postMessage({ id: message.id, result }),
+      result => postResult(message, result),
       error =>
         parentPort.postMessage({
           id: message.id,

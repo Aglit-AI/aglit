@@ -46,8 +46,19 @@ The handoff envelope carries a full session (session ID, CSRF token and a device
 
 The remaining risk is an agent accepting a request someone else created. The fingerprint check and an owner-only, same-account binding on the request close that gap. This needs a security review before it ships.
 
+## Round 3: 2026-11-22 (the 502s, Chrome signature, extension)
+
+| Failure | Root cause (reproduced on Agle) | Fix |
+| --- | --- | --- |
+| Dev returns 502 for agent, chat and settings reads. 2,000+ `502 {"error":"encrypted_channel_required"}` (38 bytes) in the TLS gateway's error log between 18:55 and 19:58. | Dev API and web were healthy. The original Dev app (port 58818) answered `GET /remote-access/api/agents/:id` with a plaintext 500, which the API rewrites as that 502. The 500s came from its SQLite storage. One storage operation returned an uncalled transaction wrapper: the `chat.stars.set` branch, fixed on master in 293436a1bd, but the app had loaded the older module at 13:16. `postMessage` threw `DataCloneError` and the worker crashed. `SqliteStorageBackend.fail()` then rejected every later request with that same error, permanently. Native admission reads settings from that storage, so the in-place native reload was refused too. Runtime `/remote-access/api/health` kept returning 200 throughout. | The worker returns an error for an unpostable result instead of crashing. The backend replaces a crashed worker (at most 5 times in 10 minutes), fails only the in-flight requests, and re-registers change watches. `scripts/dev/reload-private-dev-runtime.sh` is the one-command adopt/recover path; `--restart` covers a wedged runtime that refuses the reload. Agle recovered at 19:58 with `--restart`. |
+| Browser control "fails Chrome signature verification". | `codesign --verify --strict` rejects `/Applications/Google Chrome.app` because of Finder metadata ("resource fork, Finder information, or similar detritus not allowed"). | Already fixed on master (127264e76d, 2a38a9ee18): `--strict=symlinks` plus the Google anchor and team. On Agle today it passes in 0.1–0.2 s, also at load average 150. Older Staging runtimes still running an old native host need the current Staging build. |
+| "Chrome extension disconnected". | Not reproducible today. Both bridges were connected: Dev through its native host PID 60558, and Staging through PID 60557, which runs from the older 5.0.21531 runtime. If software retention removes that runtime, Staging's bridge drops until Chrome restarts the host. | Open: the Staging bridge should be re-registered from the current runtime when its host's runtime is retired. |
+| Timeouts | Load average 112–225 on 10 cores. 17 Staging Codex processes plus long-running agent `grep`s over the Staging profile. SSH to Agle timed out during banner exchange. | None here. Host hygiene stays option 6. |
+
 ## Recommendation
 
 Ship 1 now, since it removes the outage class with no security surface. Then do 2, and 3 alongside it. Do not do 4 on Agle. Restart private-web through the supervisor
 (`kill -USR2 $(pgrep -f 'start-private-dev-web.cjs$')`) and the dev API the same way
 (`kill -USR2 $(pgrep -f 'start-private-dev-api.cjs$')`), not with `launchctl kickstart -k`, which drops every surface.
+Adopt native/API source into the original Dev app, or recover it, with
+`scripts/dev/reload-private-dev-runtime.sh` (add `--restart` if the in-place reload is refused).
