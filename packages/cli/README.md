@@ -255,6 +255,10 @@ and `.aglit-config` across participants.
 }
 ```
 
+To keep a synced folder out of project pickers (for example a deploy
+credentials bundle), add `"project": { "kind": "credentials" }` to its
+`.aglit-config`. The folder stays registered and synced.
+
 ### Pipelines
 
 Commit a `.aglit/pipelines.yaml` file at the repository root, or at each
