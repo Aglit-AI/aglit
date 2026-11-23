@@ -1,3 +1,5 @@
+import { useDevicePalette, receiveDeviceAppearanceMessage } from '../styles/devicePalette';
+import { buildMobileAppearanceBootstrap, buildMobileAppearanceSync } from '../styles/mobileAppearanceBootstrap';
 import { recordNativeComputerBridge } from './nativeComputerDiagnostics';
 import { markEmployeeOpen } from './mobileStartupTiming';
 import { NATIVE_RUNTIME_UI_HOST_URL } from '../config/mobileRuntimeConfig';
@@ -85,7 +87,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       surfaceStyle.textContent=${JSON.stringify(MOBILE_WEB_SURFACE_CSS + `
         html.aglit-native-mini-computer:not(.aglit-stream-fullscreen-active),
         html.aglit-native-mini-computer:not(.aglit-stream-fullscreen-active) body,
-        html.aglit-native-mini-computer .aglit-new-chat-surface:not(.is-remote-launched-desktop) { background: #fff !important; }
+        html.aglit-native-mini-computer .aglit-new-chat-surface:not(.is-remote-launched-desktop) { background: var(--aglit-color-canvas) !important; }
         html.aglit-native-mini-computer .aglit-new-chat-surface::before,
         html.aglit-native-mini-computer .aglit-new-chat-grain { display: none !important; }
       `)};
@@ -166,6 +168,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
 export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, readVerifiedAsset, active = true, agentSettingsRequest = 0, onOpenComputer, onGetMemorySharing, onPrepareMemorySharing, onProjectSyncRequested, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+  const palette = useDevicePalette();
   const openLegalDocument = useMobileLegalDocuments();
   const [startupError, setStartupError] = useState<string | null>(null);
 
@@ -216,7 +219,10 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     diagnostic('mounted');
     return () => diagnostic('unmounted');
   }, []);
-  const syncAppState = (state = AppState.currentState) => ref.current?.injectJavaScript(buildMobileWebViewAppStateScript(state, 'native-runtime'));
+  const syncAppState = (state = AppState.currentState) => {
+    ref.current?.injectJavaScript(buildMobileWebViewAppStateScript(state, 'native-runtime'));
+    if (state === 'active') appearanceSyncRef.current();
+  };
   useEffect(() => {
     const subscription = AppState.addEventListener('change', syncAppState);
     return () => subscription.remove();
@@ -359,6 +365,16 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     if (state.timer) clearTimeout(state.timer); state.timer = null; state.document = null;
   }
   const runtimeLifetime = useRef<{ epoch: number; runtime: PrivateNativeRuntimeBridge | null }>({ epoch: 0, runtime: null });
+  function syncAppearance() {
+    if (!activeRef.current || AppState.currentState !== 'active' || !authority.current.authorized ||
+        authority.current.runtime !== nativeRuntime || runtimeLifetime.current.runtime !== nativeRuntime ||
+        !host.current.live || !host.current.document) return;
+    ref.current?.injectJavaScript(buildMobileAppearanceSync(origin));
+  }
+  const appearanceSyncRef = useRef<() => void>(() => {});
+  appearanceSyncRef.current = syncAppearance;
+  useEffect(syncAppearance, [active, authorized, nativeRuntime, origin]);
+
   useEffect(() => {
     const lifetime = runtimeLifetime.current;
     const epoch = ++lifetime.epoch;
@@ -395,6 +411,12 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     catch { return; }
     let value: unknown;
     try { value = JSON.parse(event.nativeEvent.data); } catch { return; }
+    if (record(value) && value.type === 'aglit:appearance') {
+      if (activeRef.current && AppState.currentState === 'active' && state.document) {
+        receiveDeviceAppearanceMessage(event.nativeEvent.data);
+      }
+      return;
+    }
     if (record(value) && value.type === 'webViewRuntimeError' && typeof value.message === 'string') {
       setStartupError('The Aglit screen encountered an error. Try loading it again.');
       console.error('[mini-computer] Shared UI render failed', {
@@ -445,6 +467,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       return;
     }
     if (frame.document !== state.document) return;
+
     if (['state', 'request', 'openStream', 'setupState'].includes(frame.method)) markEmployeeOpen('chat-first-request');
     if (frame.method === 'request' && record(frame.payload) && frame.payload.operationId === 'listChats') markEmployeeOpen('chat-list-request');
     // A real runtime request clears a previous screen error.
@@ -606,9 +629,9 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     requestAgentSettings();
   }, [agentSettingsRequest, active, authorized, nativeRuntime]);
 
-  const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn), Boolean(onPrepareMemorySharing)) +
+  const documentBootstrap = buildMobileAppearanceBootstrap(origin, palette.dark) + bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn), Boolean(onPrepareMemorySharing)) +
     computerBootstrap;
-  return <View style={{ flex: 1 }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
+  return <View style={{ flex: 1, backgroundColor: palette.canvas }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={[styles.webview, { backgroundColor: palette.canvas }]} containerStyle={{ backgroundColor: palette.canvas }} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
     onLoadEnd={() => { diagnostic('load-end'); markEmployeeOpen('chat-load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); applyPendingRoute(); }}
@@ -682,7 +705,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}
   />
-    {active && startupError && <View style={{ ...StyleSheet.absoluteFillObject, justifyContent: 'center', backgroundColor: '#f3f4f7' }}>
+    {active && startupError && <View style={{ ...StyleSheet.absoluteFillObject, justifyContent: 'center', backgroundColor: palette.canvas }}>
       <MobileStartupStatus stage="Opening Aglit" error={startupError} onRetry={() => {
         setStartupError(null);
         retainedDocumentReady.current = false; reset(); ref.current?.reload();
@@ -690,4 +713,4 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     </View>}
   </View>;
 }
-const styles = StyleSheet.create({ webview: { flex: 1, backgroundColor: '#fff' } });
+const styles = StyleSheet.create({ webview: { flex: 1 } });

@@ -16,7 +16,7 @@ export function AssignedDeviceIcon({ src, className = 'h-5 w-5' }: { src?: strin
 export function CurrentDevicePill({ device, notice }: { device: CurrentDeviceSummary; notice?: string | null }) {
   return <div className="min-w-0">
     <button type="button" disabled aria-label="Assigned device" title={notice || device.displayName}
-      className="flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-left text-xs text-neutral-900">
+      className="aglit-device-pill flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-left text-xs text-neutral-900">
       {normalizeDesktopPlatform(device.platform) !== 'other'
         ? <DesktopPlatformIcon platform={normalizeDesktopPlatform(device.platform)} className="h-3.5 w-3.5 shrink-0 text-neutral-700" />
         : <AssignedDeviceIcon src={device.icon} className="h-3.5 w-3.5" />}

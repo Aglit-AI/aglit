@@ -115,3 +115,23 @@ html .aglit-new-chat-composer-surface .aglit-new-chat-composer { background: tra
     background: var(--aglit-color-surface);
   }
 }
+
+:root .stream-preview-label {
+  background: rgb(var(--aglit-color-media-surface-rgb) / 0.94);
+  border-color: var(--aglit-color-media-border);
+  color: var(--aglit-color-media-text);
+  --aglit-tool-glyph-color: var(--aglit-color-media-text);
+}
+:root .stream-preview-label svg { color: inherit; }
+:root .stream-preview-title { color: var(--aglit-color-text); }
+:root .stream-preview-subtitle { color: var(--aglit-color-secondary); }
+:root .stream-preview-card[aria-pressed='true'] .stream-preview-frame {
+  border-color: var(--aglit-color-focus);
+  box-shadow: 0 0 0 1px rgb(var(--aglit-color-focus-rgb) / 0.4);
+}
+.aglit-device-pill {
+  background: var(--aglit-color-raised);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+.aglit-media-cursor-fill { background-color: var(--aglit-color-media-text); }

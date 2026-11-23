@@ -228,14 +228,14 @@ const createLoginStyles = (palette: ReturnType<typeof useDevicePalette>) => ({
   legalSeparator: [
     styles.legalSeparator,
     {
-      color: '#a3a3a3',
+      color: palette.secondary,
       fontFamily: INTERFACE_MONO,
     },
   ],
   footerCopyright: [
     styles.footerCopyright,
     {
-      color: '#a3a3a3',
+      color: palette.secondary,
       fontFamily: INTERFACE_MONO,
       fontSize: 10,
       letterSpacing: 0.5,
@@ -273,9 +273,9 @@ const createLoginStyles = (palette: ReturnType<typeof useDevicePalette>) => ({
     styles.shieldIconContainer,
     {
       borderRadius: 0,
-      backgroundColor: '#111111',
+      backgroundColor: palette.action,
       borderWidth: 1,
-      borderColor: '#111111',
+      borderColor: palette.action,
     },
   ],
   twoFactorLabelBlue: [
@@ -330,8 +330,8 @@ const createLoginStyles = (palette: ReturnType<typeof useDevicePalette>) => ({
     {
       borderWidth: 1,
       borderRadius: 0,
-      borderColor: '#111111',
-      backgroundColor: '#111111',
+      borderColor: palette.action,
+      backgroundColor: palette.action,
       shadowOpacity: 0.12,
       elevation: 3,
     },
@@ -339,7 +339,7 @@ const createLoginStyles = (palette: ReturnType<typeof useDevicePalette>) => ({
   twoFactorGradientButtonText: [
     styles.twoFactorGradientButtonText,
     {
-      color: '#ffffff',
+      color: palette.onAction,
       fontWeight: '700',
       fontFamily: INTERFACE_MONO,
       fontSize: 11,
@@ -347,6 +347,11 @@ const createLoginStyles = (palette: ReturnType<typeof useDevicePalette>) => ({
       textTransform: 'uppercase',
     },
   ],
+  menuCloseButton: [styles.menuCloseButton, { borderColor: palette.border, backgroundColor: palette.raised }],
+  twoFactorResendLink: [styles.twoFactorResendLink, { color: palette.link }],
+  twoFactorErrorText: [styles.twoFactorErrorText, { color: palette.danger }],
+  twoFactorErrorContainer: [styles.twoFactorErrorContainer, { backgroundColor: palette.raised, borderColor: palette.border }],
+  emailDemoRequestSuccessText: [styles.emailDemoRequestSuccessText, { color: palette.success }],
 });
 
 function NewChatLoginWordmark() {

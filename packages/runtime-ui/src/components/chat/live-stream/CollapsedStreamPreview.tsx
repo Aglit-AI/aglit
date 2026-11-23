@@ -51,7 +51,6 @@ import {
   loadTerminalContent,
 } from './terminalLiveStreamUtils';
 import { useNativeDesktopPreviewFrame } from './nativeDesktopPreviewFrame';
-import { rememberTerminalSnapshot } from './terminalSnapshotCache';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -386,8 +385,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       ? stablePreviewFramePath
       : displayFrameSrc === previewFrameSrc ? latestFramePath : displayFrameSrc;
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
-  const snapshotSessionId = previewEntry?.sessionId ?? sessionId;
-  const snapshotStreamId = previewEntry?.streamId ?? streamId;
   useEffect(() => {
     if (!displayTerminalFramePath) {
       setTerminalContent(null);
@@ -401,8 +398,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       }
       const nextContent = capTerminalPreviewContent(content);
       if (hasVisibleTerminalText(nextContent)) {
-        // Opening this terminal shows the saved frame at once instead of a blank pane.
-        rememberTerminalSnapshot(snapshotSessionId, snapshotStreamId, content);
         setTerminalContent(nextContent);
       } else {
         setTerminalContent(null);
@@ -411,7 +406,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     return () => {
       cancelled = true;
     };
-  }, [displayTerminalFramePath, remoteScopeAuthReady, snapshotSessionId, snapshotStreamId]);
+  }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
   const desktopDeviceId = displayEntry?.registeredDeviceId ?? deviceId;
@@ -895,9 +890,9 @@ function SessionFileActivityCollapsedPreview({
     };
   }, []);
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100 text-slate-900">
-      <div className="flex items-center gap-1 border-b border-slate-300 px-1.5 py-1 text-[9px] font-medium leading-4 text-slate-500">
-        <Files className="h-3 w-3 text-slate-500" />
+    <div className="flex h-full w-full flex-col overflow-hidden tool-preview-raised tool-preview-text">
+      <div className="flex items-center gap-1 border-b tool-preview-border px-1.5 py-1 text-[9px] font-medium leading-4 tool-preview-secondary">
+        <Files className="h-3 w-3 tool-preview-secondary" />
         <span>
           {items.length} file{items.length === 1 ? '' : 's'} modified
         </span>
@@ -912,7 +907,7 @@ function SessionFileActivityCollapsedPreview({
             key={item.stream.streamId}
             type="button"
             onClick={onSelectFile}
-            className="flex w-full min-w-0 items-center gap-1 border-b border-slate-300 bg-white/80 px-1 py-0.5 text-left hover:bg-white"
+            className="flex w-full min-w-0 items-center gap-1 border-b tool-preview-border tool-preview-surface px-1 py-0.5 text-left tool-preview-hover-raised"
             title={item.filePath}
           >
             <span
@@ -920,7 +915,7 @@ function SessionFileActivityCollapsedPreview({
                 item.operation
               )}`}
             />
-            <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left font-mono text-[8px] leading-3 text-slate-700">
+            <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left font-mono text-[8px] leading-3 tool-preview-text">
               {formatCollapsedFileName(item.displayPath)}
             </span>
           </button>

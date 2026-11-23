@@ -1,3 +1,4 @@
+import {useDevicePalette} from '../../styles/devicePalette';
 import {Fragment, useEffect, useState, type ReactNode} from 'react';
 import {useLoginProviders} from '../../../host-setup-shared/src/account-server/useLoginProviders';
 import {API_BASE_URL} from '../../config/mobileRuntimeConfig';
@@ -62,6 +63,7 @@ export function MobileUnauthenticatedHero({
   logoBadge,
   showSocialButtons = true,
 }: MobileUnauthenticatedHeroProps) {
+  const palette = useDevicePalette();
   const origin = new URL(API_BASE_URL).origin;
   const options = useLoginProviders(origin);
   const [companyPending, setCompanyPending] = useState(false);
@@ -130,7 +132,7 @@ export function MobileUnauthenticatedHero({
             {options.error ? <TouchableOpacity accessibilityRole="button" onPress={options.reload}><Text>{options.error} Retry</Text></TouchableOpacity> : null}
             {companyError ? <Text accessibilityRole="alert" style={styles.errorText}>{companyError}</Text> : null}
             {options.providers.map(provider => <Fragment key={provider.id}>
-            {provider.protocol === 'oidc' ? <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Continue with ${provider.displayName}`} disabled={isSigningIn || companyPending} onPress={() => void signInWithCompany(provider.id)} style={styles.googleButton}><View style={[styles.googleButtonContent, {gap: 8}]}>{provider.id === 'tailscale' ? <Svg width={20} height={20} viewBox="0 0 24 24">{[5, 12, 19].flatMap((cy, row) => [5, 12, 19].map((cx, column) => <Circle key={`${row}-${column}`} cx={cx} cy={cy} r={2.6} fill="#111111" opacity={row === 1 || column === 1 ? 1 : 0.35}/>))}</Svg> : null}<Text style={styles.googleButtonLabel}>{companyPending ? 'Complete sign-in in your browser…' : `Continue with ${provider.displayName}`}</Text></View></TouchableOpacity> : null}
+            {provider.protocol === 'oidc' ? <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Continue with ${provider.displayName}`} disabled={isSigningIn || companyPending} onPress={() => void signInWithCompany(provider.id)} style={styles.googleButton}><View style={[styles.googleButtonContent, {gap: 8}]}>{provider.id === 'tailscale' ? <Svg width={20} height={20} viewBox="0 0 24 24">{[5, 12, 19].flatMap((cy, row) => [5, 12, 19].map((cx, column) => <Circle key={`${row}-${column}`} cx={cx} cy={cy} r={2.6} fill={palette.text} opacity={row === 1 || column === 1 ? 1 : 0.35}/>))}</Svg> : null}<Text style={styles.googleButtonLabel}>{companyPending ? 'Complete sign-in in your browser…' : `Continue with ${provider.displayName}`}</Text></View></TouchableOpacity> : null}
             {provider.protocol === 'native' && provider.id === 'email' ? (
             <TouchableOpacity
               style={styles.emailButton}

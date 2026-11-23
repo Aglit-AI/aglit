@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { APP_SURFACE_BACKGROUND } from '../../styles/mobileAppStyles';
+import { useDevicePalette } from '../../styles/devicePalette';
 import type { createMobilePublicApiClient } from '../../lib/publicApiClient';
 
 type Invitation = PublicApiSchema.components['schemas']['PublicApiTeamInvitation'];
@@ -17,6 +17,8 @@ type Props = {
 
 /** User-global API only: invitees need no employee/device session to join. */
 export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onDecline, onContinue }: Props) {
+  const palette = useDevicePalette();
+  const styles = useMemo(() => createStyles(palette), [palette]);
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [busy, setBusy] = useState(true);
   const [rejected, setRejected] = useState(false);
@@ -94,15 +96,15 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onDe
     </SafeAreaView>
   );
 }
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: APP_SURFACE_BACKGROUND },
+const createStyles = (palette: ReturnType<typeof useDevicePalette>) => StyleSheet.create({
+  page: { flex: 1, backgroundColor: palette.canvas },
   content: { flexGrow: 1, justifyContent: 'center', padding: 28, gap: 20 },
-  brand: { fontSize: 20, fontWeight: '700', color: '#171717' },
-  title: { fontSize: 28, fontWeight: '600', color: '#171717' },
-  description: { fontSize: 16, lineHeight: 24, color: '#525252' },
-  secondary: { fontSize: 14, color: '#737373' },
-  button: { backgroundColor: '#171717', padding: 16, borderRadius: 12 },
-  buttonText: { color: '#ffffff', textAlign: 'center', fontSize: 16 },
-  error: { color: '#b91c1c', fontSize: 14 },
-  link: { textDecorationLine: 'underline', color: '#171717' },
+  brand: { fontSize: 20, fontWeight: '700', color: palette.text },
+  title: { fontSize: 28, fontWeight: '600', color: palette.text },
+  description: { fontSize: 16, lineHeight: 24, color: palette.secondary },
+  secondary: { fontSize: 14, color: palette.secondary },
+  button: { backgroundColor: palette.action, padding: 16, borderRadius: 12 },
+  buttonText: { color: palette.onAction, textAlign: 'center', fontSize: 16 },
+  error: { color: palette.danger, fontSize: 14 },
+  link: { textDecorationLine: 'underline', color: palette.text },
 });

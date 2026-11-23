@@ -1,3 +1,4 @@
+import { useDevicePalette } from '../../styles/devicePalette';
 import { useEffect } from 'react';
 import { holdPrivateMetroRefresh } from '../../voice/privateMetroRefresh';
 import {
@@ -82,6 +83,7 @@ export function MobileEmailAuthDialog({
   onVerifyEmailCode,
   onRequestDemoAccess,
 }: MobileEmailAuthDialogProps): React.JSX.Element {
+  const palette = useDevicePalette();
   useEffect(() => visible ? holdPrivateMetroRefresh() : undefined, [visible]);
   const title = isEmailIneligible
     ? 'Request access'
@@ -106,7 +108,7 @@ export function MobileEmailAuthDialog({
             <View style={[styles.anywhereAccessHeader, styles.anywhereAccessHeaderBlue]}>
               <View style={styles.anywhereAccessHeaderContent}>
                 <View style={styles.shieldIconContainer}>
-                  <Mail size={20} color="#ffffff" strokeWidth={2} />
+                  <Mail size={20} color={palette.onAction} strokeWidth={2} />
                 </View>
                 <View style={styles.anywhereAccessHeaderText}>
                   <Text style={[styles.anywhereAccessTitle, styles.anywhereAccessTitleBlue]}>
@@ -118,7 +120,7 @@ export function MobileEmailAuthDialog({
                 </View>
               </View>
               <TouchableOpacity style={styles.menuCloseButton} onPress={onClose}>
-                <X size={20} color="#111111" strokeWidth={2.2} />
+                <X size={20} color={palette.text} strokeWidth={2.2} />
               </TouchableOpacity>
             </View>
 
@@ -135,7 +137,7 @@ export function MobileEmailAuthDialog({
                   value={emailAddress}
                   onChangeText={onEmailAddressChange}
                   placeholder={emailPlaceholder}
-                  placeholderTextColor="#737373"
+                  placeholderTextColor={palette.secondary}
                   keyboardType="email-address"
                   textContentType="emailAddress"
                   autoCapitalize="none"
@@ -190,7 +192,7 @@ export function MobileEmailAuthDialog({
                       value={verificationCode}
                       onChangeText={onVerificationCodeChange}
                       placeholder={verificationCodePlaceholder}
-                      placeholderTextColor="#737373"
+                      placeholderTextColor={palette.secondary}
                       keyboardType="number-pad"
                       textContentType="oneTimeCode"
                       autoCapitalize="none"
@@ -262,14 +264,14 @@ export function MobileEmailAuthDialog({
                 testID="mobile-email-auth-submit-button"
               >
                 <LinearGradient
-                  colors={['#171717', '#000000']}
+                  colors={[palette.action, palette.text]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={styles.twoFactorGradientInner}
                 >
                   {isSigningIn ? (
                     <>
-                      <ActivityIndicator size="small" color="#ffffff" />
+                      <ActivityIndicator size="small" color={palette.onAction} />
                       <Text style={styles.twoFactorGradientButtonText}>
                         {isEmailIneligible
                           ? 'Submitting...'
@@ -281,7 +283,7 @@ export function MobileEmailAuthDialog({
                   ) : (
                     <>
                       {isEmailIneligible ? (
-                        <SparklesIcon size={14} color="#ffffff" strokeWidth={2.2} />
+                        <SparklesIcon size={14} color={palette.onAction} strokeWidth={2.2} />
                       ) : null}
                       <Text style={styles.twoFactorGradientButtonText}>
                         {isEmailIneligible
