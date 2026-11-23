@@ -33,6 +33,11 @@ const NATIVE_READ_REPLACED_ACTIONS: Readonly<Record<string, ReadonlySet<string>>
 const NATIVE_READ_NOTE = 'Read text files with the native shell (one direct rg, cat, head, tail, sed -n, wc, ls, nl or du command; ' +
   'no pipes, redirects or chaining; set workdir instead of cd) and images with view_image. ' +
   'Use p1_file view for PDFs and other documents, and Aglit tools for every write or other command.';
+// Rarely used tools (near-zero calls across recent Staging sessions). Codex keeps them
+// callable and in ALL_TOOLS but leaves their declarations out of every request.
+const DEFERRED_TOOL_IDS: ReadonlySet<string> = new Set([
+  'p1_avatar', 'p1_camera', 'p1_pdf', 'p1_vm', 'p1_remote', 'p1_memory', 'p1_passwords',
+]);
 
 export async function createCodexRuntimeTools(employeeId: string, sessionId: string, taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>,
   options: Readonly<{ nativeRead?: boolean }> = {}) {
@@ -54,11 +59,18 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
   const visible = new Set<string>(agent.toolIds);
   const tools = (await container.resolve(ToolsProviderService).getAllProviderTools())
     .filter(tool => visible.has(tool.id) && tool.inputSchema);
+  // Deferred tools need p1_system to look up their arguments.
+  const deferred = visible.has('p1_system')
+    ? tools.filter(tool => DEFERRED_TOOL_IDS.has(tool.id)).map(tool => tool.id)
+    : [];
+  const deferredNote = deferred.length
+    ? ` Also callable but not declared: ${deferred.join(', ')}; get arguments first with p1_system action="view_action_input_schema" tool_name and tool_action.`
+    : '';
   // Codex persists dynamic catalogues on thread creation; existing threads retain
   // their original catalogue and history. Fresh threads receive this projection.
   // Codex resends this catalogue on every request; send the model a compacted copy.
   const definitions = [compactCodexToolCatalogue({ type: 'namespace', name: 'aglit',
-    description: options.nativeRead ? `Tools on this computer. ${NATIVE_READ_NOTE}` : 'Tools on this computer',
+    description: (options.nativeRead ? `Tools on this computer. ${NATIVE_READ_NOTE}` : 'Tools on this computer.') + deferredNote,
     tools: tools.flatMap(tool => {
       const exactSchemas = getToolSchema(tool.id)?.actionInputSchemas;
       const replaced = options.nativeRead ? NATIVE_READ_REPLACED_ACTIONS[tool.id] : undefined;
@@ -68,6 +80,7 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
       if (exactSchemas && !actions?.length) return [];
       return [{ type: 'function', name: tool.id,
         description: tool.description || tool.shortDescription || tool.id,
+        ...(deferred.includes(tool.id) ? { deferLoading: true } : {}),
         // Codex's native serializer can erase composite root schemas before the
         // gateway sees them. Adapt the shared projection before registration;
         // the owning executor still validates the exact selected action.
