@@ -81,11 +81,10 @@ function browserRoute(request, hostname, url) {
   if (hostname === consoleHost && ['/', '/index.html'].includes(pathname)) {
     return {path: '/remote-access/' + url.search};
   }
-  if (hostname !== stagingHost) return null;
-  const route = pathname.startsWith('/remote-access/') ? pathname.slice('/remote-access'.length) : pathname;
-  if (['/remote-access', '/remote-access/', '/login'].includes(pathname) || matchRemoteBrowserRoute(route) || accountPage.test(route)) {
-    url.hostname = consoleHost;
-    return {redirect: url.href};
+  // Only explicit Console hosts select Console browser pages.
+  if (hostname === consoleHost && !pathname.startsWith('/remote-access') &&
+      (pathname === '/login' || matchRemoteBrowserRoute(pathname) || accountPage.test(pathname))) {
+    return {path: '/remote-access' + pathname + url.search};
   }
   return null;
 }
@@ -212,7 +211,7 @@ function startIngress(config) {
     const browser = browserRoute(request, hostname, url);
     const alias = hostname === consoleHost;
     return {authority, hostname, alias, upstream: alias ? authority.replace(/^console\./, '') : authority,
-      path: browser?.path || request.url, redirect: browser?.redirect, pathname: url.pathname};
+      path: browser?.path || request.url, pathname: url.pathname};
   }
   const server = http2.createSecureServer({
     cert: stagingTls.cert, key: stagingTls.key, minVersion: 'TLSv1.2', allowHTTP1: true,
@@ -221,10 +220,6 @@ function startIngress(config) {
   }, (request, response) => {
     const route = routeRequest(request);
     if (!route) { response.writeHead(421).end(); return; }
-    if (route.redirect) {
-      response.writeHead(307, {location: route.redirect, 'cache-control': 'no-store'}).end();
-      return;
-    }
     const close = () => {
       if (response.stream) response.stream.close(http2.constants.NGHTTP2_CANCEL);
       else response.destroy();

@@ -55,12 +55,23 @@ function resolveStaticFile(artifact,pathname,req,origin='http://localhost'){
  const relative=pathname.startsWith('/remote-access/')?pathname.slice('/remote-access/'.length):pathname.slice(1);
  const file='assets/'+relative;
  const params=new URL(req.url,origin).searchParams;
- const nativeClient=params.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
+ const nativeClient=req.headers['x-aglit-mobile-client']==='1'||params.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
  if(pathname==='/oauth/callback'){
   const state=params.get('state');
   if(state?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='))return null;
  }
  if(['/','/index.html','/oauth/callback','/auth/apple/callback'].includes(pathname)&&!nativeClient&&artifact.files['website/index.html'])return 'website/index.html';
+ // Website browser navigation belongs to its SPA, including unknown routes.
+ // Explicit Console navigation is prefixed by the ingress.
+ const destination=req.headers['sec-fetch-dest'],accept=String(req.headers.accept||'');
+ const accountPage=/^\/(?:chats|tasks|pipelines|settings|agents|setup)(?:\/[^.]*)?\/?$/;
+ const websiteNavigation=!nativeClient&&!req.headers.upgrade&&!pathname.startsWith('/remote-access')&&
+  (!destination||['document','iframe'].includes(destination))&&
+  (!accept||/text\/html|application\/xhtml\+xml|\*\/\*/i.test(accept))&&
+  (['document','iframe'].includes(destination)||/text\/html|application\/xhtml\+xml/i.test(accept)||
+   matchRemoteBrowserRoute(pathname)||accountPage.test(pathname)||pathname==='/login');
+ if(websiteNavigation&&artifact.files['website/index.html'])return 'website/index.html';
+ if(pathname.startsWith('/remote-access/')&&(matchRemoteBrowserRoute('/'+relative)||accountPage.test('/'+relative)||relative==='login'))return 'assets/index.html';
  // Public website SPA routes must resolve before the authenticated API proxy.
  if((pathname==='/docs'||pathname==='/docs/')&&artifact.files['website/index.html'])return 'website/index.html';
  const websiteFile='website/'+pathname.slice(1);

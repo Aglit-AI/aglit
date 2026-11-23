@@ -59,14 +59,6 @@ function browserConsoleRoute(request, host) {
   if (hostname.startsWith('console.') && ['/', '/index.html'].includes(pathname)) {
     return {upstreamPath: '/remote-access/' + url.search};
   }
-  if (!['dev.aglit.ai', 'staging.aglit.ai'].includes(hostname)) return null;
-
-  const path = pathname.startsWith('/remote-access/') ? pathname.slice('/remote-access'.length) : pathname;
-  if (['/remote-access', '/remote-access/', '/login'].includes(pathname) ||
-      matchRemoteBrowserRoute(path) || accountConsolePage.test(path)) {
-    url.hostname = 'console.' + hostname;
-    return {redirect: url.href};
-  }
   return null;
 }
 
@@ -84,6 +76,15 @@ function routesToDevWebsite(request, url) {
     return !state.startsWith('aglit-native.') && !state.includes('::desktop-oauth::') &&
       (state.length > 0 || !/(?:^|;\s*)aglit_native_google=/.test(request.headers.cookie || ''));
   }
+  const destination = request.headers['sec-fetch-dest'];
+  const accept = request.headers.accept || '';
+  const nativeClient = request.headers['x-aglit-mobile-client'] === '1' ||
+    searchParams.get('client') === 'mobile' || /Aglit-Mobile/i.test(String(request.headers['user-agent'] || ''));
+  if (!nativeClient && !request.headers.upgrade && !pathname.startsWith('/remote-access') &&
+      (!destination || ['document', 'iframe'].includes(destination)) &&
+      (!accept || /text\/html|application\/xhtml\+xml|\*\/\*/i.test(accept)) &&
+      (['document', 'iframe'].includes(destination) || /text\/html|application\/xhtml\+xml/i.test(accept) ||
+       matchRemoteBrowserRoute(pathname) || accountConsolePage.test(pathname) || pathname === '/login')) return true;
   return (
     (pathname === '/' || pathname === '/index.html') && !searchParams.has('settings') ||
     /^\/(?:download|security|privacy|terms|docs|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname) ||
@@ -238,10 +239,6 @@ function start(filename) {
     const browserRoute = browserConsoleRoute(request, requestedHost);
     const destination = target(request, browserRoute?.upstreamPath);
     if (!destination) {response.writeHead(421).end(); return;}
-    if (browserRoute?.redirect) {
-      response.writeHead(307, {location: browserRoute.redirect, 'cache-control': 'no-store'}).end();
-      return;
-    }
     // Staging serves every route from its activated, source-bound artifact.
     // Dev pages and the Console both use the source checkout's public branding.
     const devBrandingAsset = ['dev.aglit.ai', 'console.dev.aglit.ai'].includes(requestedHost) &&
