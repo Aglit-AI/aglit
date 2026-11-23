@@ -19,6 +19,12 @@ export function matchPrivateEmployeeDevices(value: unknown, owner: PrivateEmploy
   return {...entry,name:owner.name};
 }
 
+const READ_CONCURRENCY = 6;
+const READ_TIMEOUT_MS = 8_000;
+const UNAVAILABLE_READ_TIMEOUT_MS = 2_000;
+const UNAVAILABLE_MEMORY_MS = 60_000;
+const unavailableUntil = new Map<string, number>();
+
 /** One authenticated employee request reads the roster's saved peripheral assignments.
  * Peer reads reuse the enrolled, signed private channel. No browser pairing,
  * cloud registry mirror, USB discovery or native device control is added.
@@ -33,26 +39,33 @@ export async function listEmployeeDevices(context?: ToolExecutionContext, employ
   if (employeeId && owners.length !== 1) throw Error('Employee is not in the authenticated roster.');
   const employees: InventoryEntry[] = [];
   const unavailable = [...roster.unavailable];
-  for (let index=0; index<owners.length; index+=4) {
-    await Promise.all(owners.slice(index,index+4).map(async owner => {
-      try {
-        let value: unknown;
-        if (owner.local) value = await employeeDeviceSettings({action:'list_devices'},context);
-        else {
-          const timeout = AbortSignal.timeout(12000);
-          const abortSignal = context.abortSignal ? AbortSignal.any([context.abortSignal,timeout]) : timeout;
-          const result = await executePrivateEmployeeTool(storage,owner,'p1_employee',
-            {action:'list_devices',employee_id:owner.employeeId},{...context,abortSignal});
-          if (result.isError) throw Error('Private employee device inventory unavailable');
-          value = result._meta?.result ?? result.structuredContent;
-        }
-        employees.push(matchPrivateEmployeeDevices(value,owner));
-      } catch (error) {
-        context.abortSignal?.throwIfAborted();
-        unavailable.push({device_id:owner.deviceId,employee_id:owner.employeeId,employee_name:null,
-          availability:'unavailable',advisory:'Saved device inventory is unavailable'});
+  // A rolling pool, not batches: one unreachable computer must not hold the
+  // next batch. A computer that just failed gets a short bound for a minute.
+  let next = 0;
+  const readOwner = async (owner: PrivateEmployee) => {
+    try {
+      let value: unknown;
+      if (owner.local) value = await employeeDeviceSettings({action:'list_devices'},context);
+      else {
+        const recentlyUnavailable = (unavailableUntil.get(owner.deviceId) ?? 0) > Date.now();
+        const timeout = AbortSignal.timeout(recentlyUnavailable ? UNAVAILABLE_READ_TIMEOUT_MS : READ_TIMEOUT_MS);
+        const abortSignal = context.abortSignal ? AbortSignal.any([context.abortSignal,timeout]) : timeout;
+        const result = await executePrivateEmployeeTool(storage,owner,'p1_employee',
+          {action:'list_devices',employee_id:owner.employeeId},{...context,abortSignal});
+        if (result.isError) throw Error('Private employee device inventory unavailable');
+        value = result._meta?.result ?? result.structuredContent;
       }
-    }));
-  }
+      employees.push(matchPrivateEmployeeDevices(value,owner));
+      unavailableUntil.delete(owner.deviceId);
+    } catch (error) {
+      context.abortSignal?.throwIfAborted();
+      if (!owner.local) unavailableUntil.set(owner.deviceId, Date.now() + UNAVAILABLE_MEMORY_MS);
+      unavailable.push({device_id:owner.deviceId,employee_id:owner.employeeId,employee_name:null,
+        availability:'unavailable',advisory:'Saved device inventory is unavailable'});
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(READ_CONCURRENCY,owners.length)}, async () => {
+    while (next < owners.length) await readOwner(owners[next++]);
+  }));
   return {success:true,action:'list_devices',employees,partial:unavailable.length>0,unavailable_devices:unavailable};
 }
