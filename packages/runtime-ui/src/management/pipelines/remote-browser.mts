@@ -664,9 +664,12 @@ function setupRegistration() {
       const listed = await pipeline<Json>(device, 'list');
       if (revision !== suggestionRevision || listed.permissions?.manage !== true) return;
       const wanted = identity(source.repositoryUrl);
-      if ((listed.repositories || []).some((value: Json) => typeof value.repositoryUrl === 'string' && identity(value.repositoryUrl) === wanted)) return;
+      const matches = (listed.repositories || []).filter((value: Json) => typeof value.repositoryUrl === 'string' && identity(value.repositoryUrl) === wanted);
+      // A registration that discovered no pipelines (for example, a config error) still needs attention.
+      if (matches.some((value: Json) => Array.isArray(value.pipelineIds) && value.pipelineIds.length > 0)) return;
       suggestion = source;
-      bannerText.textContent = source.name + ' has no Pipelines set up on ' + (device.name || 'this device') + '. Find its .aglit/pipelines.yaml files to enable them.';
+      bannerText.textContent = source.name + (matches.length ? ' is connected on ' : ' has no Pipelines set up on ') + (device.name || 'this device') +
+        (matches.length ? ' but has no Pipelines yet.' : '.') + ' Find its .aglit/pipelines.yaml files to enable them.';
       banner.style.display = 'flex';
     } catch { /* The list and New Pipeline stay available. */ }
   };
