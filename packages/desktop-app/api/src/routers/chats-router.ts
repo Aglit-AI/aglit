@@ -572,13 +572,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             sessionId: string; employeeId: string; taskId?: string; taskName?: string; ticketId?: string;
           };
           const candidates = new Map<string, TodoCandidate>();
-          const terminal = new Set(initialSessions.filter(session =>
-            session.status === 'stopped').map(session => session.sessionId));
+          const excludedSessions = new Set(initialSessions.filter(session =>
+            session.pausedByUser || session.prewarm || (session.status !== 'stopped' && session.status !== 'ended'))
+            .map(session => session.sessionId));
           const pendingManualInput = new Set(initialSessions.filter(session =>
             session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending')
             .map(session => session.sessionId));
           for (const session of initialSessions) {
-            if (!session.sessionId || !session.employeeId || session.prewarm || session.status === 'ended') continue;
+            if (!session.sessionId || !session.employeeId || excludedSessions.has(session.sessionId)) continue;
             candidates.set(session.sessionId, {
               sessionId: session.sessionId, employeeId: session.employeeId, taskId: session.taskId,
               taskName: session.title,
@@ -592,15 +593,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             for (const sessionId of sessionIds) {
               if (typeof sessionId !== 'string' || !sessionId || !employeeId || !canDeliverSession(sessionId, employeeId)) continue;
               if (task.status === 'ready_for_review') {
-                terminal.add(sessionId);
+                excludedSessions.add(sessionId);
                 if (sessionId === (task.chatSessionId || task.latestRunChatSessionId) && !reviewChats.some(row => row.taskId === task.id)) {
                   reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId });
                 }
                 continue;
               }
-              if (task.status === 'completed'
+              if (task.status === 'completed' || task.status === 'paused'
                 || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
-                terminal.add(sessionId);
+                excludedSessions.add(sessionId);
                 continue;
               }
               candidates.set(sessionId, {
@@ -610,7 +611,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           }
           const openTodoChats: Array<TodoCandidate & { openTodoCount: number }> = [];
           const eligible = [...candidates.values()].filter(({ sessionId }) =>
-            !terminal.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
+            !excludedSessions.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
           for (let offset = 0; offset < eligible.length && !res.destroyed; offset += 16) {
             await Promise.all(eligible.slice(offset, offset + 16).map(async candidate => {
               const { sessionId, employeeId } = candidate;
