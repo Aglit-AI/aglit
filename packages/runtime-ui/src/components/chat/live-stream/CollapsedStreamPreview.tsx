@@ -51,6 +51,7 @@ import {
   loadTerminalContent,
 } from './terminalLiveStreamUtils';
 import { useNativeDesktopPreviewFrame } from './nativeDesktopPreviewFrame';
+import { rememberTerminalSnapshot } from './terminalSnapshotCache';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -385,6 +386,8 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       ? stablePreviewFramePath
       : displayFrameSrc === previewFrameSrc ? latestFramePath : displayFrameSrc;
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
+  const snapshotSessionId = previewEntry?.sessionId ?? sessionId;
+  const snapshotStreamId = previewEntry?.streamId ?? streamId;
   useEffect(() => {
     if (!displayTerminalFramePath) {
       setTerminalContent(null);
@@ -398,6 +401,8 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       }
       const nextContent = capTerminalPreviewContent(content);
       if (hasVisibleTerminalText(nextContent)) {
+        // Opening this terminal shows the saved frame at once instead of a blank pane.
+        rememberTerminalSnapshot(snapshotSessionId, snapshotStreamId, content);
         setTerminalContent(nextContent);
       } else {
         setTerminalContent(null);
@@ -406,7 +411,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     return () => {
       cancelled = true;
     };
-  }, [displayTerminalFramePath, remoteScopeAuthReady]);
+  }, [displayTerminalFramePath, remoteScopeAuthReady, snapshotSessionId, snapshotStreamId]);
 
   const displayEntry = liveEntry ?? previewEntry;
   const desktopDeviceId = displayEntry?.registeredDeviceId ?? deviceId;
