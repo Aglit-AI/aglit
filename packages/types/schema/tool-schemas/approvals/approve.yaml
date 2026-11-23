@@ -18,6 +18,17 @@ $defs:
       manualActionId:
         type: string
         description: Optional manual action choice ID for user-input approvals.
+      answer:
+        type: string
+        description: The answer when the request is a single question (kind question in list).
+      answers:
+        type: object
+        description: Answers keyed by question ID when the request asks several questions.
+        additionalProperties:
+          oneOf:
+            - type: string
+            - type: array
+              items: {type: string}
       sessionId:
         type: string
         description: Session ID where the tool is.

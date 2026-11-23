@@ -1,5 +1,5 @@
 import * as path from 'path';
-import type { CallToolResult } from '@aglit-ai/types';
+import type { CallToolResult, NativeUserInputAnswers } from '@aglit-ai/types';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import type {
@@ -26,6 +26,10 @@ interface ApproveInput {
   reason?: string;
   sessionId?: string;
   manualActionId?: string;
+  /** The answer when the request is a single question. */
+  answer?: string;
+  /** Answers keyed by question ID when the request asks several questions. */
+  answers?: Record<string, string | string[]>;
 }
 
 interface RejectInput {
@@ -112,7 +116,9 @@ export class ApprovalsTool extends BaseTool {
           args.toolExecutionId,
           args.reason,
           args.manualActionId,
-          context
+          context,
+          args.answer,
+          args.answers
         );
       case 'reject':
         return this.rejectTool(sessionId, args.toolExecutionId, args.reason, context);
@@ -281,12 +287,24 @@ export class ApprovalsTool extends BaseTool {
         requestedAt: entry.requestedAt,
         employeeId: entry.employeeId,
         sessionId: this.normalizeTargetSessionId(entry.sessionId) ?? effectiveSessionId,
+        kind: entry.userInputRequest ? 'question' : 'approval',
+        ...(entry.userInputRequest
+          ? {
+              questions: entry.userInputRequest.questions.map(question => ({
+                id: question.id,
+                header: question.header,
+                question: question.question,
+                ...(question.options?.length ? { options: question.options.map(option => option.label) } : {}),
+                ...(question.isSecret ? { isSecret: true } : {}),
+              })),
+            }
+          : {}),
       }));
 
       const message =
         pendingApprovals.length === 0
           ? 'No pending tool approvals for this session.'
-          : `Found ${pendingApprovals.length} pending approval(s):\n${summaries.map((s, i) => `${i + 1}. ${s.displayName} (ID: ${s.id})`).join('\n')}`;
+          : `Found ${pendingApprovals.length} pending approval(s):\n${summaries.map((s, i) => `${i + 1}. ${s.displayName} (ID: ${s.id})${s.questions ? ` asks: ${s.questions.map(q => `[${q.id}] ${q.question}`).join(' ')}` : ''}`).join('\n')}`;
 
       return this.createSuccessResult(
         {
@@ -314,7 +332,9 @@ export class ApprovalsTool extends BaseTool {
     toolExecutionId: string | undefined,
     reason: string | undefined,
     manualActionId: string | undefined,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    answer?: unknown,
+    answers?: unknown
   ): Promise<CallToolResult> {
     try {
       const { sessionId: effectiveSessionId, pendingApprovals: initialPendingApprovals } =
@@ -386,6 +406,17 @@ export class ApprovalsTool extends BaseTool {
         return this.createSelfApprovalError('approve');
       }
 
+      let userInputAnswers: NativeUserInputAnswers | undefined;
+      if (targetApproval.userInputRequest) {
+        const built = this.buildUserInputAnswers(targetApproval, answer, answers);
+        if ('error' in built) return this.createErrorResult(built.error, { windowId: 'system' });
+        userInputAnswers = built.answers;
+      } else if (answer !== undefined || answers !== undefined) {
+        return this.createErrorResult('This request is not a question. Approve it without an answer.', {
+          windowId: 'system',
+        });
+      }
+
       const authResult = await requireBiometricToolApproval({
         cacheKey: targetSessionId,
         reason: `Approve ${targetApproval.presentation.displayName || targetApproval.toolName}`,
@@ -405,7 +436,10 @@ export class ApprovalsTool extends BaseTool {
       const result = await this.employeeManagementService.approvePendingTool(
         targetApproval.employeeId,
         targetApproval.id,
-        manualActionId
+        manualActionId,
+        undefined,
+        undefined,
+        userInputAnswers
       );
 
       this.logExecution('approve', {
@@ -510,6 +544,15 @@ export class ApprovalsTool extends BaseTool {
         this.normalizeTargetSessionId(targetApproval.sessionId) ??
         this.normalizeTargetSessionId(sessionId) ??
         'hidden';
+
+      // A rejection ends a native question's turn without delivering the reason.
+      if (targetApproval.userInputRequest) {
+        return this.createErrorResult(
+          'This is a question: rejecting it ends the turn and the agent never sees the reason. ' +
+            'Approve it with answer (or answers keyed by question ID) instead.',
+          { windowId: 'system' }
+        );
+      }
 
       // No Touch ID required for rejections - only approves need authentication
 
@@ -695,6 +738,52 @@ export class ApprovalsTool extends BaseTool {
         windowId: 'system',
       });
     }
+  }
+
+  /**
+   * Build native answers for a question request. A question is answered, never
+   * approved blank: an empty approval or a rejection reason never reaches the agent.
+   */
+  private buildUserInputAnswers(
+    entry: PendingApprovalEntry,
+    answer: unknown,
+    answers: unknown
+  ): { answers: NativeUserInputAnswers } | { error: string } {
+    const questions = entry.userInputRequest?.questions ?? [];
+    if (questions.some(question => question.isSecret === true)) {
+      return { error: 'This question asks for a secret. Answer it in the original chat.' };
+    }
+    const result: NativeUserInputAnswers = {};
+    const clean = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+    if (answers !== undefined) {
+      if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
+        return { error: 'answers must map each question ID to its answer.' };
+      }
+      for (const [id, value] of Object.entries(answers as Record<string, unknown>)) {
+        if (!questions.some(question => question.id === id)) {
+          return { error: `Unknown question ID "${id}".` };
+        }
+        const list = (Array.isArray(value) ? value : [value]).map(clean);
+        if (!list.length || list.some(item => !item || item.length > 4000)) {
+          return { error: `The answer to "${id}" must contain 1-4000 characters.` };
+        }
+        result[id] = { answers: list };
+      }
+    } else if (clean(answer)) {
+      if (questions.length !== 1) {
+        return { error: `This request has ${questions.length} questions. Pass answers keyed by question ID.` };
+      }
+      if (clean(answer).length > 4000) return { error: 'The answer must contain 1-4000 characters.' };
+      result[questions[0]!.id] = { answers: [clean(answer)] };
+    }
+    const missing = questions.filter(question => !result[question.id]).map(question => question.id);
+    if (missing.length) {
+      return {
+        error: `This is a question, so approve it with an answer (missing: ${missing.join(', ')}). ` +
+          'Pass answer for a single question, or answers keyed by question ID.',
+      };
+    }
+    return { answers: result };
   }
 
   private async rehydratePendingApproval(
