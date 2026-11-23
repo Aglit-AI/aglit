@@ -29,7 +29,7 @@ function rewriteWorkspaceDynamicImports(source,filename){
  for(const [start,end,text]of edits.sort((a,b)=>b[0]-a[0]))source=source.slice(0,start)+text+source.slice(end);
  return source;
 }
-function profileSourceStartup(sourceRoot,windowName='startup'){
+function profileSourceStartup(sourceRoot,windowName='startup',labelRoot=sourceRoot){
  if(process.type!=='browser'||!['startup','scan'].includes(windowName))return null;
  let session,deadline,closed=false,resolveCompleted;
  const completed=new Promise(resolve=>{resolveCompleted=resolve;});
@@ -44,7 +44,7 @@ function profileSourceStartup(sourceRoot,windowName='startup'){
      const frame=nodes.get(result.profile.samples[i]);if(!frame)continue;
      let url=frame.url||'',label='(native)';
      if(url.startsWith('file://')){try{url=require('node:url').fileURLToPath(url);}catch{url='';}}
-     const relative=url?path.relative(sourceRoot,url):'';
+     const relative=url?path.relative(labelRoot,url):'';
      if(url.startsWith('node:'))label=url;
      else if(relative&&!relative.startsWith('..')&&!path.isAbsolute(relative))label=relative.split(path.sep).join('/');
      else if(url.includes('node_modules'))label=url.replace(/\\/g,'/').split('/node_modules/').pop();
@@ -87,7 +87,7 @@ function profileSourceStartup(sourceRoot,windowName='startup'){
   return {stop,completed};
  }catch{disconnect();return null;}
 }
-function requestSourceScanProfile(sourceRoot,startupProfile){
+function requestSourceScanProfile(sourceRoot,startupProfile,labelRoot=sourceRoot){
  const once=Symbol.for('aglit.native-source-scan-profile.v1');
  if(process[once]||process.env.AGLIT_AUTO_PROFILE==='1'||process.type!=='browser'||process.env.NODE_ENV!=='development'||process.env.AGLIT_DEV_SOURCE_ROOT!==sourceRoot)return;
  const admitted=()=>{
@@ -97,7 +97,7 @@ function requestSourceScanProfile(sourceRoot,startupProfile){
  Object.defineProperty(process,once,{value:true});
  // The existing startup inspector must disconnect before the one extra window.
  void Promise.resolve(startupProfile?.completed).then(()=>{
-  if(process.env.AGLIT_AUTO_PROFILE!=='1'&&admitted())profileSourceStartup(sourceRoot,'scan');
+  if(process.env.AGLIT_AUTO_PROFILE!=='1'&&admitted())profileSourceStartup(sourceRoot,'scan',labelRoot);
  }).catch(()=>{});
 }
 function installWorkspacePackageResolution(sourceRoot,nativeResolve){
@@ -141,12 +141,19 @@ function installWorkspacePackageResolution(sourceRoot,nativeResolve){
  };
  return metrics;
 }
-function installNativeSourceModuleLoader(sourceRoot,{nativeResolve}={}){
+// sourceRoot is the profile's canonical checkout (its receipt identity).
+// moduleRoot is the tree this generation was compiled from: the checkout, or
+// the profile's committed-source snapshot when Dev fell back to committed
+// source. Its modules need the same compiler options as the checkout's.
+function installNativeSourceModuleLoader(sourceRoot,{nativeResolve,moduleRoot=sourceRoot}={}){
  if(!path.isAbsolute(sourceRoot)||fs.realpathSync(sourceRoot)!==sourceRoot)
   throw Error('Canonical native source root required');
+ if(!path.isAbsolute(moduleRoot)||fs.realpathSync(moduleRoot)!==moduleRoot)
+  throw Error('Canonical native module root required');
+ const roots=[...new Set([moduleRoot,sourceRoot])];
  const installedAt=clock(),metrics={modules:0,readMs:0,rewriteMs:0,transformMs:0,evaluateMs:0};
- const startupProfile=profileSourceStartup(sourceRoot);
- const packageResolution=installWorkspacePackageResolution(sourceRoot,nativeResolve);
+ const startupProfile=profileSourceStartup(sourceRoot,'startup',moduleRoot);
+ const packageResolution=installWorkspacePackageResolution(moduleRoot,nativeResolve);
  const loads=[],slowModules=[];
  let report;
  const snapshot=()=>({...Object.fromEntries(Object.entries({...metrics,packageLookupShortcuts:packageResolution?.shortcuts||0,compilerDependencyMs,elapsedMs:clock()-installedAt}).map(([key,value])=>[key,Math.round(value)])),
@@ -156,11 +163,12 @@ function installNativeSourceModuleLoader(sourceRoot,{nativeResolve}={}){
   report=setTimeout(()=>{report=undefined;startupProfile?.stop();console.info('[NativeSourceLoader]',JSON.stringify(snapshot()));},250);
   report.unref();
  };
- Object.defineProperty(process,Symbol.for('aglit.native-source-loader-performance.v1'),{value:Object.freeze({snapshot,profileScan:()=>requestSourceScanProfile(sourceRoot,startupProfile)}),configurable:true});
+ Object.defineProperty(process,Symbol.for('aglit.native-source-loader-performance.v1'),{value:Object.freeze({snapshot,profileScan:()=>requestSourceScanProfile(sourceRoot,startupProfile,moduleRoot)}),configurable:true});
  for(const extension of ['.ts','.tsx']){
   const previous=require.extensions[extension];
   require.extensions[extension]=(module,filename)=>{
-   const relative=path.relative(sourceRoot,filename);
+   const inside=root=>{const value=path.relative(root,filename);return value.startsWith('..')||path.isAbsolute(value)?null:value;};
+   const relative=roots.map(inside).find(value=>value!==null)??'..';
    if(relative.startsWith('..')||path.isAbsolute(relative)||relative.split(path.sep).includes('node_modules')){
     if(!previous)throw Error('Source module outside the registered workspace');
     return previous(module,filename);

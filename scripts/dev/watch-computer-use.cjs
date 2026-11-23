@@ -276,6 +276,102 @@ async function retire(beforePrepare){
  return survivingOriginals.length > 0;
 }
 let retryDelay=1000,failedCommittedSource=null;
+const candidateReadinessMs=90000;
+const launchEnvFor=directory=>({...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'});
+const launchArgsFor=entry=>[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])];
+const selectedSourceEntry=()=>JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
+function launchOwned(args,launchEnv){
+ // A bounded update must not leave its native app attached to a harness's
+ // console/pipes: ending that console can otherwise terminate the app too.
+ const output=values.once?fs.openSync(path.join(root,'source-native.log'),'a',0o600):undefined;
+ try{launcher=nativeSelection.withNativeSelection(root,()=>{nativeSelection.assertReceipt(root,receipt);return spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:values.once?['ignore',output,output]:'inherit',detached:values.once,windowsHide:true});});}
+ finally{if(output!==undefined)fs.closeSync(output);}
+ const ownedLauncher=launcher;
+ launcher.on('exit',()=>{
+  // Only this observer's exact child may request recovery. During a normal
+  // generation replacement the in-progress rebuild already owns admission.
+  if(closing||values.once||running||launcher!==ownedLauncher)return;
+  pending=true;nativeReloadRequested=true;clearTimeout(timer);
+  log('Owned native launcher exited; checking original source before recovery');
+  timer=setTimeout(rebuild,1000);
+ });
+ launcher.on('error',e=>log('Launch failed: '+e.message));
+ if(values.once)launcher.unref();
+}
+// Returns the serving PID once the exact native owner of entry answers, or null.
+async function awaitServing(entry,directory,requestedWindowMode){
+ const deadline=Date.now()+candidateReadinessMs;let windowRestoredDuringStartup=false;
+ while(Date.now()<deadline&&!closing){const {state,metadata}=await inspectCurrent(true);if(state){const owners=listenerPids(undefined,metadata);if(state.sourceEntry!==entry||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
+  // Show the already-requested window as soon as its exact native owner can
+  // answer. Waiting for renderer readiness first throttles its hidden load.
+  if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
+   const restored=await control(config,'window',{mode:'headed'});
+   if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
+   windowRestoredDuringStartup=true;log('Restored headed window during native startup');
+  }
+  const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}
+  log('Running watched generation PID '+state.pid+' from '+directory);
+  if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
+   const restored=await control(config,'window',{mode:'headed'});
+   if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
+   log('Restored headed window after native reload');
+  }
+  return state.pid;}await wait(1000);}
+ return null;
+}
+// An owned candidate launch stays recorded until it serves. A candidate that
+// never becomes ready (for example its source threw during load) must not stay
+// selected: it holds a generation slot and leaves a native process whose
+// control never answers, so every later admission refuses. The record lets this
+// watcher, or a restarted one, stop exactly that launch and restore the
+// generation it replaced.
+const candidateFile=path.join(root,'source-candidate-launch.json');
+function readCandidateLaunch(){
+ try{const value=JSON.parse(fs.readFileSync(candidateFile,'utf8'));
+  return value?.kind==='aglit-source-candidate-launch-v1'&&value.source===source&&typeof value.entry==='string'&&Number.isSafeInteger(value.launchedAt)?value:null;
+ }catch{return null;}
+}
+function writeCandidateLaunch(record){fs.writeFileSync(candidateFile+'.tmp',JSON.stringify({kind:'aglit-source-candidate-launch-v1',source,...record}),{mode:0o600});fs.renameSync(candidateFile+'.tmp',candidateFile);}
+function clearCandidateLaunch(){fs.rmSync(candidateFile,{force:true});}
+function processStartedAt(pid){
+ let elapsed;try{elapsed=execFileSync('/bin/ps',['-p',String(pid),'-o','etime='],{encoding:'utf8',timeout:5000}).trim();}catch(error){if(error.status===1)return null;throw error;}
+ const match=/^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(elapsed);if(!match)throw Error('Source process start time unavailable; existing process preserved');
+ const [,days,hours,minutes,seconds]=match.map(value=>Number(value||0));
+ return Date.now()-(((days*24+hours)*60+minutes)*60+seconds)*1000;
+}
+async function recoverNeverReadyCandidate(){
+ if(windows)return false;
+ const record=readCandidateLaunch();if(!record)return false;
+ if(selectedSourceEntry()!==record.entry){clearCandidateLaunch();return false;}
+ if(Date.now()<record.launchedAt+candidateReadinessMs)return false;
+ // A candidate whose own control answers is serving, however slowly.
+ try{const state=await control(config,'update-status');if(state?.supported===true&&state.sourceEntry===record.entry&&originalPids().includes(state.pid)){clearCandidateLaunch();return false;}}catch{}
+ const pids=originalPids();
+ for(const pid of pids){const started=processStartedAt(pid);if(started!==null&&started<record.launchedAt-5000)throw Error('Source process predates the recorded candidate launch; existing process preserved');}
+ for(const port of receipt.ports)if(listenerPids(port).some(pid=>!pids.includes(pid)))throw Error('Unknown source listener owner; existing processes preserved');
+ const restore=typeof record.previousEntry==='string'&&record.previousEntry!==record.entry&&fs.existsSync(record.previousEntry)?record.previousEntry:null;
+ log('Candidate '+path.relative(root,record.entry)+' never became ready; stopping it'+(restore?' and restoring '+path.relative(root,restore):''));
+ const stop=async(signal,ms)=>{for(const pid of pids.filter(alive))try{process.kill(pid,signal);}catch(error){if(error.code!=='ESRCH')throw error;}
+  const until=Date.now()+ms;while(pids.some(alive)&&Date.now()<until)await wait(250);};
+ await stop('SIGTERM',20000);
+ if(pids.some(alive))await stop('SIGKILL',10000);
+ if(pids.some(alive))throw Error('Never-ready candidate did not exit; selection preserved');
+ if(record.commit)failedCommittedSource=record.commit;
+ if(restore){
+  const directory=path.resolve(path.dirname(restore),'../..');
+  await command([...launchArgsFor(restore),'--prepare-only'],launchEnvFor(directory));
+  clearCandidateLaunch();
+  log('Restored selection to previous generation; relaunching it');
+  launchOwned(launchArgsFor(restore),launchEnvFor(directory));
+  const pid=await awaitServing(restore,directory,lastVerifiedWindowMode);
+  if(!pid)throw Error('Restored generation readiness pending; inspect source startup logs');
+  servingInputs=null;adoptedHashes=null;
+  try{servingInputs=toCheckoutInputs(readDevelopmentInputs(path.join(directory,'source-inputs.json')));}catch{}
+  const commit=committedSourceOf(directory);
+  writeStatus({state:'serving',serving:commit?'committed':'working-tree',commit:commit??undefined,app_pid:pid,message:'Candidate never became ready; previous generation restored'});
+ }else clearCandidateLaunch();
+ return true;
+}
 async function rebuild(){if(running||closing)return;running=true;pending=false;
  let directory,prepared=false;
  try{
@@ -291,6 +387,8 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
     log('Native API handlers adopted source; preserving chats, approvals and connections');return;
    }
   }
+  if(await recoverNeverReadyCandidate())
+   throw Object.assign(Error('Never-ready candidate stopped; waiting for a source change'),{code:'AGLIT_CANDIDATE_NEVER_READY'});
   const servingGeneration=await replacementAdmission();
   // A failed preparation can leave an unused candidate selected while the
   // original app still serves. Restore selection through this watcher's normal
@@ -370,8 +468,8 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   const previousEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
   const runtime=path.join(directory,'runtime'),nodeName=windows?'node.exe':'node';fs.mkdirSync(runtime,{recursive:true});fs.copyFileSync(path.resolve(path.dirname(previousEntry),'../../runtime/'+nodeName),path.join(runtime,nodeName),fs.constants.COPYFILE_FICLONE);
   if(closing)return;
-  const launchEnv={...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'};
-  const args=[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',path.join(directory,'desktop-app/electron/main.js'),'--executable',receipt.executable,'--port',String(receipt.ports[0])];
+  const candidateEntry=path.join(directory,'desktop-app/electron/main.js');
+  const launchEnv=launchEnvFor(directory),args=launchArgsFor(candidateEntry);
   const originalNative=await replacementAdmission();
   const originalWindow=originalNative?await control(config,'status'):null;
   if(originalWindow&&(originalWindow.pid!==originalNative.pid||!['headed','headless'].includes(originalWindow.mode)))throw Error('Original native window state changed');
@@ -390,39 +488,16 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   if(!relaunched)await replacementAdmission();
   if(closing)return;
   if(!relaunched){
-   // A bounded update must not leave its native app attached to a harness's
-   // console/pipes: ending that console can otherwise terminate the app too.
-   const output=values.once?fs.openSync(path.join(root,'source-native.log'),'a',0o600):undefined;
-   try{launcher=nativeSelection.withNativeSelection(root,()=>{nativeSelection.assertReceipt(root,receipt);return spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:values.once?['ignore',output,output]:'inherit',detached:values.once,windowsHide:true});});}
-   finally{if(output!==undefined)fs.closeSync(output);}
-   const ownedLauncher=launcher;
-   launcher.on('exit',()=>{
-    // Only this observer's exact child may request recovery. During a normal
-    // generation replacement the in-progress rebuild already owns admission.
-    if(closing||values.once||running||launcher!==ownedLauncher)return;
-    pending=true;nativeReloadRequested=true;clearTimeout(timer);
-    log('Owned native launcher exited; checking original source before recovery');
-    timer=setTimeout(rebuild,1000);
-   });
-   launcher.on('error',e=>log('Launch failed: '+e.message));
-   if(values.once)launcher.unref();
+   writeCandidateLaunch({entry:candidateEntry,previousEntry,launchedAt:Date.now(),commit:fallbackCommit});
+   launchOwned(args,launchEnv);
   }
-  const deadline=Date.now()+90000;let ready=false,windowRestoredDuringStartup=false;
-  while(Date.now()<deadline&&!closing){const {state,metadata}=await inspectCurrent(true);if(state){const owners=listenerPids(undefined,metadata);if(state.sourceEntry!==path.join(directory,'desktop-app/electron/main.js')||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
-   // Show the already-requested window as soon as its exact native owner can
-   // answer. Waiting for renderer readiness first throttles its hidden load.
-   if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
-    const restored=await control(config,'window',{mode:'headed'});
-    if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
-    windowRestoredDuringStartup=true;log('Restored headed window during native startup');
-   }
-   const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;servingPid=state.pid;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
-  if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
-  if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
-   const restored=await control(config,'window',{mode:'headed'});
-   if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
-   log('Restored headed window after native reload');
+  servingPid=await awaitServing(candidateEntry,directory,requestedWindowMode);
+  if(!servingPid){
+   if(!closing&&await recoverNeverReadyCandidate())
+    throw Object.assign(Error((fallbackCommit?'Committed source '+fallbackCommit.slice(0,10):'Working-tree candidate')+' never became ready; previous generation restored until a source change'),{code:'AGLIT_CANDIDATE_NEVER_READY',detail:workingTreeDetail});
+   throw Error('Replacement readiness pending; inspect source startup logs');
   }
+  clearCandidateLaunch();
   nativeReloadRequested=followNativeChanges;pending=false;
   writeStatus({state:'serving',serving:fallbackCommit?'committed':'working-tree',commit:fallbackCommit??undefined,app_pid:servingPid,...(fallbackCommit?{detail:workingTreeDetail}:{})});
   log((fallbackCommit ? 'Serving committed source '+fallbackCommit.slice(0,10)+' until the working tree builds; ' : '')+
@@ -437,9 +512,9 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    catch(error){log('Retired generation cleanup deferred; running app preserved: '+error.message);break;}
   }
  }catch(e){log(e.message);
-  if(e.code!=='AGLIT_NATIVE_UPDATE_DEFERRED')writeStatus({state:e.serving?'serving':'failed',serving:e.serving?'committed':undefined,commit:e.commit,message:e.message,detail:e.detail});
+  if(e.code!=='AGLIT_NATIVE_UPDATE_DEFERRED'&&e.code!=='AGLIT_CANDIDATE_NEVER_READY')writeStatus({state:e.serving?'serving':'failed',serving:e.serving?'committed':undefined,commit:e.commit,message:e.message,detail:e.detail});
   // Nothing new to serve: stay armed for the next source change, no retry loop.
-  if(e.code==='AGLIT_NATIVE_UPDATE_DEFERRED'||e.code==='AGLIT_COMMITTED_SOURCE_CURRENT'){nativeReloadRequested=followNativeChanges;pending=false;}
+  if(['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_COMMITTED_SOURCE_CURRENT','AGLIT_CANDIDATE_NEVER_READY'].includes(e.code)){nativeReloadRequested=followNativeChanges;pending=false;}
   else if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
   // A compiler failure before preparation cannot have selected this payload.
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;

@@ -7,7 +7,11 @@ const need=(v,m)=>{if(!v)throw Error(m);};
 function directory(p){const s=fs.lstatSync(p);need(s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(p)===p&&s.uid===process.getuid(),'Owned real generation directory required');return s;}
 function json(p){const s=fs.lstatSync(p);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.uid===process.getuid()&&s.size<=1048576,'Private bounded generation control required');return JSON.parse(fs.readFileSync(p,'utf8'));}
 function owner(root,source){directory(root);const v=json(path.join(root,'source-watch.json'));need(v.pid===process.pid&&v.source===source,'Original profile watcher must own generation allocation');}
-function slots(root){return [0,1].map(i=>{const h=crypto.createHash('sha256').update(root+'\0aglit-watched-slot-v1\0'+i).digest('hex');return path.join(root,'watched-generations',h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32));});}
+// Three fixed slots: the serving app, the Pipeline controller (which keeps
+// running from the generation that installed it until its own verified
+// handoff, so it can pin an older slot than the serving app), and the next
+// candidate. With two, a pinned controller left no slot for any new build.
+function slots(root){return [0,1,2].map(i=>{const h=crypto.createHash('sha256').update(root+'\0aglit-watched-slot-v1\0'+i).digest('hex');return path.join(root,'watched-generations',h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32));});}
 function controllerSelected(root,payload){
  need(typeof root==='string'&&path.isAbsolute(root)&&path.normalize(root)===root&&path.dirname(payload)===path.join(root,'watched-generations')&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(payload)),'Original source generation scope required');
  const parent=path.join(root,'profile','pipelines'),file=path.join(parent,'controller-selection.json');
@@ -61,12 +65,13 @@ function allocate(root,source,serving){
  need(process.platform==='darwin','Native Mac generation slots required');owner(root,source);
  need(serving&&Object.keys(serving).sort().join(',')==='pid,sourceEntry'&&((serving.pid===null&&serving.sourceEntry===null)||(Number.isSafeInteger(serving.pid)&&serving.pid>1&&typeof serving.sourceEntry==='string'&&path.isAbsolute(serving.sourceEntry))),'Fresh original serving-source observation required');
  const base=path.join(root,'watched-generations');fs.mkdirSync(base,{recursive:true,mode:0o700});directory(base);
+ const reasons=[];
  for(const p of slots(root)){
-  if(serving.sourceEntry&&(serving.sourceEntry===p||serving.sourceEntry.startsWith(p+path.sep)))continue;
-  if(fs.existsSync(p)){try{retire(root,p,source);}catch{continue;}}
+  if(serving.sourceEntry&&(serving.sourceEntry===p||serving.sourceEntry.startsWith(p+path.sep))){reasons.push(path.basename(p).slice(0,8)+': serving');continue;}
+  if(fs.existsSync(p)){try{retire(root,p,source);}catch(error){reasons.push(path.basename(p).slice(0,8)+': '+error.message);continue;}}
   owner(root,source);fs.mkdirSync(p,{mode:0o700});const s=directory(p);
   fs.writeFileSync(path.join(p,'.generation-slot.json'),JSON.stringify({kind:'aglit-computer-use-generation-slot-v1',root,directory:p,source,uid:process.getuid(),pid:process.pid,inode:s.ino,birth:s.birthtimeMs})+'\n',{flag:'wx',mode:0o600});return p;
  }
- throw Error('Both reusable source-generation slots are selected, active or uncertain; no additional copy allocated');
+ throw Error('Every reusable source-generation slot is selected, active or uncertain; no additional copy allocated ('+reasons.join('; ')+')');
 }
 module.exports={allocate,retire,slots,selected,controllerSelected,nativeClosed};

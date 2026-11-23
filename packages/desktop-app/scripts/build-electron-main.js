@@ -74,7 +74,9 @@ const sourceStartupBanner = !isProd
        const sourceRoot = process.env.AGLIT_DEV_SOURCE_ROOT;
        if (!sourcePath.isAbsolute(sourceRoot) || sourceFs.realpathSync(sourceRoot) !== sourceRoot)
          throw new Error('Canonical development source root required');
-       const dependencies = sourcePath.join(sourceRoot, 'node_modules');
+       // A committed-source fallback generation resolves the snapshot's own
+       // dependency links, so bundled externals share its workspace modules.
+       const dependencies = sourcePath.join(${require('./source-api-esbuild-plugin.cjs').sourceModuleRootExpression('sourceRoot')}, 'node_modules');
        // Parent-directory installs otherwise win before NODE_PATH (for example
        // an unrelated ~/node_modules/ws), changing behavior across build hosts.
        module.paths = [dependencies, ...module.paths.filter(entry => entry !== dependencies)];

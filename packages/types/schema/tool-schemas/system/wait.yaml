@@ -33,7 +33,7 @@ $defs:
           PENDING_EXECUTION/isExecuting=true.
       task_id:
         type: string
-        description: 'Child task to await. For a delegated employee run, also pass employee_id and run_id.'
+        description: 'Child task to await. Wakes on the task''s next status change, so use this instead of repeating p1_task get. For a delegated employee run, also pass employee_id and run_id.'
       employee_id:
         type: string
         description: 'Employee owning task_id when the task runs on another device.'

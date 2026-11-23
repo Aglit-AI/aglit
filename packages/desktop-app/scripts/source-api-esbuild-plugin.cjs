@@ -34,6 +34,23 @@ function sourceApiPlugin(packageDir) {
     },
   };
 }
+// The tree this generation was compiled from. It is the canonical checkout,
+// except when the Dev watcher fell back to the profile's committed-source
+// snapshot (scripts/dev/committed-source-snapshot.cjs). That generation's
+// external API modules live in the snapshot, so its loader, tsconfig and
+// dependencies must come from the snapshot too; otherwise tsx compiles them
+// without the API tsconfig (no decorators). Any other build root keeps the
+// canonical source, exactly as before.
+function sourceModuleRootExpression(sourceRootExpression) {
+  const buildRoot = path.resolve(__dirname, '../../..');
+  return `((sourceRoot) => {
+    const path = require('node:path'), fs = require('node:fs'), built = ${JSON.stringify(buildRoot)};
+    const profile = process.env.AGLIT_DEV_COMPUTER_USE_ROOT;
+    if (built === sourceRoot || !profile || !path.isAbsolute(profile) ||
+        built !== path.join(profile, 'committed-source') || fs.realpathSync(built) !== built) return sourceRoot;
+    return built;
+  })(${sourceRootExpression})`;
+}
 function sourceApiBanner() {
   return `if (process.type === 'browser') {
     const path = require('node:path'), fs = require('node:fs');
@@ -42,14 +59,15 @@ function sourceApiBanner() {
       throw Error('Native source API requires its original canonical source');
     if (!require(path.join(root, 'packages/desktop-app/shared/computer-use-development.cjs')).readComputerUseDevelopment())
       throw Error('Verified native source profile required');
+    const moduleRoot = ${sourceModuleRootExpression('root')};
     process.env.AGLIT_DEV_SOURCE_API = '1';
-    process.env.TSX_TSCONFIG_PATH = path.join(root, 'packages/desktop-app/api/tsconfig.json');
+    process.env.TSX_TSCONFIG_PATH = path.join(moduleRoot, 'packages/desktop-app/api/tsconfig.json');
     const nativeSourceResolve = require('node:module')._resolveFilename;
-    require('node:module').createRequire(path.join(root, 'package.json'))('tsx/cjs/api').register();
-    require('node:module').createRequire(path.join(root, 'package.json'))('tsx/esm/api').register({
+    require('node:module').createRequire(path.join(moduleRoot, 'package.json'))('tsx/cjs/api').register();
+    require('node:module').createRequire(path.join(moduleRoot, 'package.json'))('tsx/esm/api').register({
       tsconfig: process.env.TSX_TSCONFIG_PATH
     });
-    require(path.join(root, 'scripts/dev/native-source-module-loader.cjs')).installNativeSourceModuleLoader(root, { nativeResolve: nativeSourceResolve });
+    require(path.join(moduleRoot, 'scripts/dev/native-source-module-loader.cjs')).installNativeSourceModuleLoader(root, { nativeResolve: nativeSourceResolve, moduleRoot });
     for (const extension of ['.py', '.ps1', '.sh']) require.extensions[extension] = (module, file) => {
       module.exports = fs.readFileSync(file, 'utf8');
     };
@@ -88,4 +106,4 @@ async function recordSourceApiInputs(esbuild, result, packageDir, external) {
   const graph = await esbuild.build(options);
   require('../../../scripts/dev/development-source-inputs.cjs').recordDevelopmentInputs(graph, options);
 }
-module.exports = {sourceApiPlugin, sourceApiBanner, recordSourceApiInputs};
+module.exports = {sourceApiPlugin, sourceApiBanner, sourceModuleRootExpression, recordSourceApiInputs};
