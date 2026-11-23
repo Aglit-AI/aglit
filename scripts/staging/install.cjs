@@ -267,7 +267,7 @@ async function install(){
  if(classification.qualificationOnly!==true)throw Error('Nonpublished staging qualification package required');
  const cli=path.join(installed,'dist/cli.cjs');
  const artifactSha256=digest(path.join(next,'manifest.json'));
- const installation={version:1,sourceSha:artifact.sourceSha,artifactSha256,packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,qualificationOnly:true};
+ const installation={version:1,apiOnly,sourceSha:artifact.sourceSha,artifactSha256,packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,qualificationOnly:true};
  function verifyStorageAndSeal(runtime, engine) {
   if(runtime!==stagingServerRuntime(state) || (engine?.sha256??null)!==(readSharedEngine(state)?.sha256??null))
    throw Error('Staging storage changed before candidate verification');

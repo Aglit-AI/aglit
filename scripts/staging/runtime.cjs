@@ -300,7 +300,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   try{
    const pathname=requestPath(req);
    if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
-    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,serverRuntime,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
+    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,nodeVersion:process.versions.node,apiOnly:receipt.apiOnly,nativeEnvironmentDefault:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER===undefined&&process.env.AGLIT_TAILSCALE_DOMAIN===undefined,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,serverRuntime,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
    }
    if(pathname==='/__aglit_staging_host'&&['GET','HEAD'].includes(req.method)){
     const host=refreshCensus(false)||{status:'unknown',reasons:['census-unavailable']};

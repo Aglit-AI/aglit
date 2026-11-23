@@ -79,7 +79,7 @@ async function prepare({reuseOnly=false}={}){
   verifyWebsiteEnvironment(fs.readFileSync(path.join(artifact,'website/web-environment.js'),'utf8'),ORIGIN);
   for(const name of ['http-front.cjs','console-routes.generated.cjs'])fs.copyFileSync(path.join(server,'src',name),path.join(artifact,name));
   for(const name of [
-   'runtime.cjs','install.cjs','transfer-custody.cjs','open-orange-package-lock.json',
+   'runtime.cjs','output-equivalence.cjs','install.cjs','transfer-custody.cjs','open-orange-package-lock.json',
    'cutover-journal.cjs',
   ])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
   fs.copyFileSync(path.join(root,'packages/cli/src/server-open-orange.cjs'),path.join(artifact,'open-orange.cjs'));
