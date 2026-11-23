@@ -1,7 +1,31 @@
 version: 1
 name: Chrome extension
-description: Upload the admitted extension, submit for Chrome review, and publish automatically when Google approves.
+description: Install the admitted extension on every Staging agent, then upload it, submit for Chrome review, and publish automatically when Google approves.
 stages:
+  # Each agent installs this commit into its managed Staging extension, reloads
+  # Chrome and confirms the live build. Production starts only after all pass.
+  - id: staging
+    name: Staging (update every agent)
+    command: pnpm run staging:update
+    retry: automatic
+    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+    workflows:
+      - id: staging-mike
+        name: Mike
+        command: pnpm run staging:update
+        employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+      - id: staging-miki
+        name: Miki
+        command: pnpm run staging:update
+        employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+      - id: staging-milly
+        name: Milly
+        command: pnpm run staging:update
+        employeeId: eb0cef1c-74bd-4360-a6cc-7921c3af0f5c
+      - id: staging-brian
+        name: Brian
+        command: pnpm run staging:update
+        employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
   # This is the unattended submission stage; the former preparation-only
   # stage's saved pause must not carry over to the authorized CD workflow.
   - id: submit-and-publish

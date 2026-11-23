@@ -1,0 +1,90 @@
+'use strict';
+// Staging lane for one agent: build this commit's Staging extension (Staging
+// native host names, commit-count version), install it into the device's managed
+// unpacked copy, reload it in Chrome and confirm the live extension runs it.
+// The Chrome extension Pipeline runs this on every agent before Production.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const net = require('node:net');
+const { execFileSync } = require('node:child_process');
+
+const repoRoot = path.resolve(__dirname, '../../..');
+const userData = process.env.AGLIT_STAGING_USER_DATA ||
+  path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)');
+
+function frame(message) {
+  const data = Buffer.from(JSON.stringify(message)), header = Buffer.alloc(4);
+  header.writeUInt32LE(data.length);
+  return Buffer.concat([header, data]);
+}
+
+// Ask the live extension, through its native bridge, which build it is running.
+async function liveExtension(bridge) {
+  const connection = await bridge.resolveConnection(userData);
+  const session = `staging-update-${process.pid}`;
+  const messages = [
+    { jsonrpc: '2.0', id: 'auth', method: 'aglit.authenticate', params: { token: connection.token } },
+    { jsonrpc: '2.0', id: 'info', method: 'getInfo', params: { session_id: session, turn_id: session } },
+  ];
+  const replies = await new Promise((resolve, reject) => {
+    const socket = net.connect(connection.socketPath), received = [];
+    let buffer = Buffer.alloc(0);
+    const timer = setTimeout(() => { socket.destroy(); reject(Error('Browser bridge did not answer')); }, 5000);
+    socket.on('connect', () => messages.forEach(message => socket.write(frame(message))));
+    socket.on('data', chunk => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32LE(0)) {
+        const size = buffer.readUInt32LE(0);
+        received.push(JSON.parse(buffer.subarray(4, 4 + size)));
+        buffer = buffer.subarray(4 + size);
+      }
+      if (received.length === messages.length) { clearTimeout(timer); socket.end(); resolve(received); }
+    });
+    socket.on('error', error => { clearTimeout(timer); reject(error); });
+  });
+  const info = replies.find(reply => reply.id === 'info');
+  if (!info?.result) throw Error(info?.error?.message || 'Browser bridge returned no extension info');
+  return info.result;
+}
+
+async function main() {
+  if (process.platform !== 'darwin') throw Error('Staging extension updates currently run on macOS agents');
+  if (!fs.existsSync(path.join(userData, 'deploy/chrome-extension-managed/metadata.json')))
+    throw Error('This agent has no managed Staging extension yet. Run `aglit-staging browser setup` on it once, then retry.');
+  const revision = process.env.AGLIT_PIPELINE_SOURCE_COMMIT || 'HEAD';
+
+  const work = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'aglit-staging-extension-'));
+  try {
+    // The same builder the Staging Desktop package uses for its bundled extension.
+    const built = path.join(work, 'extension');
+    const version = require(path.join(repoRoot, 'scripts/deploy/managed-chrome-extension-version.cjs'))
+      .stageManagedExtension({ repoRoot, destination: built, revision, environment: 'staging' });
+    const bridge = require(path.join(built, 'open-browser-use-native-host.cjs'));
+    const prepared = require(path.join(built, 'managed-unpacked.cjs')).prepare(built, userData, true);
+    if (prepared.version !== version) throw Error(`Prepared ${prepared.version}, expected ${version}`);
+    console.log(`Installed Staging extension ${version} for ${prepared.extensionId} at ${prepared.path}`);
+
+    // The extension's private update page reloads it when the files on disk changed.
+    const page = `chrome-extension://${prepared.extensionId}/managed-update.html?id=${prepared.extensionId}&version=${encodeURIComponent(version)}`;
+    execFileSync('/usr/bin/open', ['-a', bridge.resolveMacChromeBundle(), page], { timeout: 10000 });
+
+    let last = 'not connected';
+    for (const deadline = Date.now() + 90000; Date.now() < deadline;) {
+      try {
+        const live = await liveExtension(bridge);
+        if (live.metadata?.extensionId !== prepared.extensionId)
+          throw Error(`Chrome is connected to extension ${live.metadata?.extensionId}, not the managed ${prepared.extensionId}`);
+        if (live.version === version) { console.log(`Chrome is running Staging extension ${version}`); return; }
+        last = `Chrome is running ${live.version}`;
+      } catch (error) { last = error.message; }
+      await new Promise(resolve => setTimeout(resolve, 3000));
+    }
+    throw Error(`Chrome did not load Staging extension ${version} (${last}). If this agent loaded the extension from ` +
+      `another folder, load ${prepared.path} in chrome://extensions once.`);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+main().catch(error => { console.error(error.message); process.exit(1); });
