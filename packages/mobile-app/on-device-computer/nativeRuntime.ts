@@ -430,7 +430,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
             const settingsControl=name==='p1_system'&&['get_account_server','inspect_account_server','set_account_server','sign_in_account_server','get_device_metadata','get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
-            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project','initialize_project','rename_project','remove_project'].includes(String(values.action));
+            const projectPreferences = name === 'p1_system' && ['get_team_projects','initialize_project','rename_project','remove_project'].includes(String(values.action));
             const projectRead = name === 'p1_file' && values.action === 'browse';
             const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
             const employeeDirectory = name === 'p1_employee' && values.action === 'list';
@@ -476,7 +476,6 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 if (!schema || !options.computer) throw Error('Native projects unavailable');
                 options.validate(schema as Schema, values);
                 if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
-                if (values.action === 'select_project' && (typeof values.path !== 'string' || !values.path)) throw Error('Project directory required');
                 let folders = await options.computer.projectDirectories(values.team_id as string | undefined);
                 if(values.action==='remove_project'){
                   const sync=options.employeeTool?.projectSync;
@@ -555,11 +554,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                     }
                   } finally { invalidationListeners.delete(cancel); }
                 } else {
-                  const projects = folders.filter(folder => folder.enabled).map(folder => folder.path);
-                  const selected = values.action === 'select_project'
-                    ? (await browseNativeProjectDirectory(options.computer, values.path as string)).path
-                    : projects[0] ?? null;
-                  data = {action:values.action,success:true,projects:[...new Set([...(selected?[selected]:[]),...projects])],selected,team_projects:folders};
+                  data = {action:values.action,success:true,projects:folders.filter(folder => folder.enabled).map(folder => folder.path),team_projects:folders};
                 }
               } else if (projectSchemaRead) {
                 if (!options.computer || values.tool_name !== 'p1_file' || values.tool_action !== undefined && values.tool_action !== 'browse' ||

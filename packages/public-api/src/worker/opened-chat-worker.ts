@@ -1,4 +1,3 @@
-import { createProjectPreferenceWorker } from './project-preference-worker';
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { WorkerEnvironment } from './user-management-worker';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -52,7 +51,6 @@ export function parseOpenedChats(value: unknown): Chat[] | null {
 export function createOpenedChatWorker(requireAuth: MiddlewareHandler) {
   const app = new Hono<WorkerEnvironment>();
   app.use('*', requireAuth);
-  app.route('/', createProjectPreferenceWorker(requireAuth));
   app.get('/me/opened-chats', async c => {
     const user = c.get('authenticatedUser');
     if (!user?.id) return c.json({ error: 'Unauthorized' }, 401);

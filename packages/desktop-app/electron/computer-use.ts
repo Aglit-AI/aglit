@@ -498,7 +498,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
         if (!installed) throw Error('Original installed employee is unavailable');
         const { projectPreferences } = await import('../api/src/services/provider/project-preferences');
-        return projectPreferences(storage,{action:input.action === 'projects-register' ? 'initialize_project' : input.action === 'projects-rename' ? 'rename_project' : input.action === 'projects-remove' ? 'remove_project' : 'get_project_preferences',
+        return projectPreferences(storage,{action:input.action === 'projects-register' ? 'initialize_project' : input.action === 'projects-rename' ? 'rename_project' : input.action === 'projects-remove' ? 'remove_project' : 'get_team_projects',
           employee_id:installed.id,...(input.teamId?{team_id:input.teamId}:{}),...(input.path?{path:input.path}:{}),...(input.name?{name:input.name}:{})});
       }
       case 'pipelines-list':
