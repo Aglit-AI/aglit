@@ -572,7 +572,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     }
   }
   if (teamPool?.poolDeviceId) {
-    if (c.req.method !== 'POST' || new URL(proxyPath, 'https://model-proxy.invalid').pathname !== '/v1/responses') {
+    const poolPath = new URL(proxyPath, 'https://model-proxy.invalid').pathname;
+    if (c.req.method !== 'POST' || !['/v1/responses', '/backend-api/codex/responses'].includes(poolPath)) {
       return c.json({ object: 'list', data: teamPool.models.map(id => ({ id, object: 'model', owned_by: 'aglit' })) },
         200, { 'Cache-Control': 'no-store' });
     }
