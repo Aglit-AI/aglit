@@ -8,7 +8,7 @@ import { resolveNativeModelConnection, prepareNativeCodexResumeEnvironment } fro
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
-import { hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
+import { clearCodexTurnFailure, hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
 import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import type { EventEmitter } from 'events';
 
@@ -142,6 +142,7 @@ import {
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp, readPendingTodoFollowUpState } from './pending-todo-follow-up';
+import { recoverFailedTurn } from './failed-turn-recovery';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
   sessionIds?: readonly string[];
@@ -5447,6 +5448,7 @@ configEnv.OPENAI_MODEL = requestedModel;
               },
               mailbox: container.resolve(PendingUserMessageService),
               onTurnCompleted: async () => {
+                clearCodexTurnFailure(sessionPath);
                 const { getFollowUpDispatcher } = await import('./follow-up-dispatch-runtime');
                 await queuePendingTodoFollowUp({ employeeId, sessionId, sessionPath,
                   mailbox: container.resolve(PendingUserMessageService),
@@ -5491,6 +5493,46 @@ configEnv.OPENAI_MODEL = requestedModel;
     endSpawnInvocation();
 
     let nativeTurnCompleted = false;
+    // After the failed owner is released: retry transient model failures with backoff,
+    // otherwise send the rate-limited pending-todo hint. Never for sub-invocations.
+    const recoverAfterFailedTurn = () => {
+      if (request.isSubInvocation === true ||
+          !container.resolve(PendingUserMessageService).usesNativeUserInput(sessionId)) return;
+      try {
+        recoverFailedTurn({ employeeId, sessionId, sessionPath,
+          mailbox: container.resolve(PendingUserMessageService),
+          dispatcher: async () => (await import('./follow-up-dispatch-runtime')).getFollowUpDispatcher(),
+          readBlocker: () => readSessionTaskAttentionReason(sessionId),
+          emit: event => emitEventToSession(sessionId, event),
+          canContinue: async () => {
+            const { PausedToolService } = await import('../../runtime/desktop-approvals');
+            const config = readSessionConfig(sessionPath);
+            const terminalReason = readSessionTerminalReason(sessionId, employeeId, sessionPath);
+            const run = typeof config?.taskRunId === 'string'
+              ? await container.resolve(DurableTaskRuntimeStore).get(config.taskRunId) : null;
+            const task = await import('../task/task-service')
+              .then(({ TaskService }) => container.resolve(TaskService).resolveTaskBySessionId(sessionId))
+              .catch(() => null);
+            return canQueuePendingTodoFollowUp({
+              userStopped: wasSessionUserCancelled(sessionId) ||
+                terminalReason === 'stopped' || terminalReason === 'cancelled' ||
+                task?.status === 'completed',
+              // A new owner (user follow-up, recovery) already has the next turn.
+              released: hasProviderInvocationOwnerForSession(sessionId) ||
+                isSessionProviderExplicitlyReleased(sessionId),
+              paused: config?.pausedByUser === true || run?.state === 'paused' || task?.status === 'paused',
+              awaitingInput: wasSessionClarificationRequested(sessionId),
+              pendingApproval: container.resolve(PausedToolService)
+                .listPendingApprovalSessionIds().includes(sessionId),
+              pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
+              subInvocation: false,
+            });
+          },
+        });
+      } catch (error) {
+        console.warn(`[ChatOrchestratorService] Failed-turn recovery skipped for ${sessionId}:`, error);
+      }
+    };
     const handleProviderCompletion = async (code: number | null, signal: NodeJS.Signals | null, turnCompletion = false) => {
       // Sub-invocations (e.g., image analysis using a different provider) should NOT
       // emit session_stop or affect session lifecycle. They share the same sessionId
@@ -5653,6 +5695,7 @@ configEnv.OPENAI_MODEL = requestedModel;
       });
       if (!hasSafeHandoff) clearFinalizationState(sessionId);
       doUnregister();
+      if (!success && !userCancelled) recoverAfterFailedTurn();
     };
 
     handle.onTurnCompleted?.(() => {
@@ -5673,6 +5716,8 @@ configEnv.OPENAI_MODEL = requestedModel;
         for (const [streamId, entry] of activeProviderInvocations.entries()) {
           if (entry.pid === handle.pid && entry.sessionId === sessionId) unregisterProviderInvocation(streamId);
         }
+        // A resident owner's later turn can fail after an earlier one completed.
+        if (!wasSessionUserCancelled(sessionId)) recoverAfterFailedTurn();
       } else void handleProviderCompletion(code, signal);
     });
 
