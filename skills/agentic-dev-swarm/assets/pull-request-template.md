@@ -20,7 +20,7 @@ Keep the overview short with optional links to individual proof comments. Each o
 
 Keep table rows on single Markdown lines. Put prose, videos and lists outside cells; escape literal pipes. Do not manufacture a missing baseline or replay an uncertain mutation. Preserve private information and authentication/approval handoffs.
 
-Before delivery, open this published comment and verify attachments load/play and demonstrate the named behavior/source/device. Link this exact proof comment in the final response. Upload useful partial captures during validation, not only at the end. Builds/health/text claims are not E2E. Use native request-input for a concrete user-only blocker; retain resource waits as resource waits. No new proof/status documents, automatic merge or production deployment.
+This comment is optional: todo proof is attached to the task automatically. If you post it, open it and verify attachments load/play and demonstrate the named behavior/source/device, and link it in the final response. Upload useful partial captures during validation, not only at the end. Builds/health/text claims are not E2E. Use native request-input for a concrete user-only blocker; retain resource waits as resource waits. No new proof/status documents, automatic merge or production deployment.
 
 For Aglit's project review, include one metadata line per exact commit when the comment publishes completed todo proof. Use the original evidence from the completed todo, with its actual todo title and GitHub attachment URL. Include the real chat URL when available. Replace the placeholders and omit this line if there is no shareable todo proof.
 

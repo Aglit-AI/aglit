@@ -3,7 +3,7 @@ name: aglit-pr-delivery
 description: Review and integrate an Aglit task PR with focused evidence and existing repository protections.
 ---
 
-Default to one self-contained proof comment per coherent change, with actual media and results. Keep it concise, link the real owning task/chat ID, and use a small Before/After image table with recordings and results outside the cells. The overview may stay short and link to those comments; no shared table or duplicate media is required. Re-read current guidance on resumption. A push is only a checkpoint: upload useful partial captures during validation, then inspect the published attachments and link the exact proof comment before claiming delivery. Missing required media or actual acceptance stays unfinished; local paths and text claims are not proof.
+Proof is captured automatically: when you mark a todo done, its newest successful source tool result (a screenshot from the browser/desktop/device check you just ran, otherwise the command or file output) is attached to the todo and the task. Run the real check, then mark the todo done. A PR proof comment is optional extra context for reviewers; never keep a todo or task open, or add a todo, only to publish proof. When you do add a PR proof comment, keep it concise, link the real owning task/chat ID, and use a small Before/After image table.
 
 # Aglit PR delivery
 

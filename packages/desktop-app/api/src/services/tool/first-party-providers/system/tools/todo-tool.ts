@@ -392,14 +392,10 @@ export class TodoTool extends BaseTool {
       );
     }
 
-    if (!hasCancellation && !hasMediaProof && !manualCompletion) {
-      return this.createErrorResult(
-        `Completion requires a notification image. ${TODO_COMPLETION_GUIDANCE}`,
-        {
-          windowId: 'system',
-        }
-      );
-    }
+    // Proof is optional. When none is supplied, the most recent successful source
+    // tool result since this todo was created is attached automatically (see
+    // resolveAutomaticProof). Completion is never blocked on publishing proof.
+    const automaticProof = !hasCancellation && !hasMediaProof && !manualCompletion;
 
     if (hasCancellation && (!trimmedCancellationReason || trimmedCancellationReason.length === 0)) {
       return this.createErrorResult('cancelledReason is required when cancelledType is provided', {
@@ -538,7 +534,17 @@ export class TodoTool extends BaseTool {
               proofMimeType,
               proofThumbnailAssetUri
             )
-          : { proof: null, error: undefined };
+          : automaticProof
+            ? await this.resolveAutomaticProof(
+                employeeId,
+                sessionId,
+                todoId,
+                existingTodo.content,
+                new Date(existingTodo.createdAt).getTime(),
+                completionExecutionId,
+                completionStartedAt
+              )
+            : { proof: null, error: undefined };
 
       if (hasMediaProof && !proof.proof) {
         return this.createErrorResult(
@@ -552,7 +558,7 @@ export class TodoTool extends BaseTool {
         proof.proof?.framePath ||
         (proof.proof?.mimeType?.startsWith('image/') ? proof.proof?.assetUri : undefined);
 
-      if (!proofImagePath) {
+      if (!proofImagePath && !automaticProof) {
         return this.createErrorResult(
           'Completion requires a notification image. Attach an inspected image/file or reference a successful source proof.toolExecutionId so its actual result preview can be rendered.',
           { windowId: 'system' }
@@ -673,8 +679,10 @@ export class TodoTool extends BaseTool {
             ? `Marked todo as completed: "${updatedItem.content}"`
             : `Todo remains ${persistedStatus}: "${updatedItem.content}"`,
           persistedProof
-            ? `Proof: ${persistedProof.description || proofSummary}\nAsset: ${persistedProof.assetUri}`
-            : undefined,
+            ? `Proof${automaticProof ? ' (attached automatically)' : ''}: ${persistedProof.description || proofSummary}\nAsset: ${persistedProof.assetUri}`
+            : automaticProof
+              ? 'No proof attached: no successful source tool ran after this todo was created. Completed with the summary only.'
+              : undefined,
         ]
           .filter(Boolean)
           .join('\n')
@@ -1136,6 +1144,92 @@ export class TodoTool extends BaseTool {
         error: `Failed to inspect explicit proof media: ${error instanceof Error ? error.message : String(error)}`,
       };
     }
+  }
+
+  /**
+   * Pick proof for a completion that supplied none: the newest successful source
+   * tool execution in this session after the todo was created. Captures from
+   * browser/desktop/device tools win over other tools, so a passing UI check is
+   * attached as its screenshot. Any failure here only means "no proof"; it never
+   * blocks the completion.
+   */
+  private async resolveAutomaticProof(
+    employeeId: string,
+    sessionId: string,
+    todoId: string,
+    todoContent: string,
+    todoCreatedAt: number,
+    completionExecutionId: string | undefined,
+    completionStartedAt: number
+  ): Promise<ProofResolutionResult> {
+    if (typeof this.chatHistoryService.getConversationById !== 'function') return { proof: null };
+    const captureTools = new Set([
+      'p1_browser', 'p1_browser_use', 'p1_desktop', 'p1_computer_use', 'p1_iphone',
+      'p1_livestream', 'view_image',
+    ]);
+    type Candidate = { id: string; capture: boolean; timestamp: number };
+    const candidates: Candidate[] = [];
+    try {
+      let offset = 0;
+      // Newest pages first; stop once a page is entirely older than the todo.
+      for (let pageCount = 0; pageCount < 3; pageCount++) {
+        const page = await this.chatHistoryService.getConversationById(sessionId, employeeId, {
+          includeMessages: false,
+          includeToolExecutions: true,
+          includeFullToolData: false,
+          toolExecutionLimit: 40,
+          toolExecutionOffset: offset,
+        });
+        if (!page || page.employeeId !== employeeId) break;
+        let newerThanTodo = false;
+        for (const execution of page.toolExecutions ?? []) {
+          const timestamp = new Date(execution.timestamp).getTime();
+          if (!Number.isFinite(timestamp) || timestamp <= todoCreatedAt) continue;
+          newerThanTodo = true;
+          const action = asRecord(execution.arguments)?.action;
+          if (
+            execution.id === completionExecutionId ||
+            timestamp > completionStartedAt ||
+            execution.isError ||
+            execution.approvalStatus === 'rejected' ||
+            (execution.toolExecutionContext?.status &&
+              execution.toolExecutionContext.status !== 'completed') ||
+            execution.metadata?.isExecuting === true ||
+            asRecord(execution.arguments)?.sensitive_text === true ||
+            execution.toolName === 'p1_todo' ||
+            execution.toolName === 'p1_task' ||
+            execution.toolName === 'p1_system'
+          ) continue;
+          candidates.push({
+            id: execution.id,
+            capture: captureTools.has(execution.toolName) ||
+              (execution.toolName === 'p1_terminal' && action === 'snapshot'),
+            timestamp,
+          });
+        }
+        const next = page.sessionContext?.nextToolExecutionOffset;
+        if (!newerThanTodo || !page.sessionContext?.hasOlderToolExecutions ||
+            typeof next !== 'number' || next <= offset) break;
+        offset = next;
+      }
+    } catch (error) {
+      console.warn('[TodoTool] Automatic proof lookup failed; completing without proof:', error);
+      return { proof: null };
+    }
+    candidates.sort((left, right) =>
+      Number(right.capture) - Number(left.capture) || right.timestamp - left.timestamp);
+    for (const candidate of candidates.slice(0, 4)) {
+      try {
+        const resolved = await this.resolveExecutionProof(
+          employeeId, sessionId, todoId, candidate.id, todoContent, todoCreatedAt,
+          undefined, undefined, completionStartedAt
+        );
+        if (resolved.proof) return resolved;
+      } catch (error) {
+        console.warn('[TodoTool] Automatic proof candidate failed:', error);
+      }
+    }
+    return { proof: null };
   }
 
   private async resolveExecutionProof(

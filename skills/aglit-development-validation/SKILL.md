@@ -3,7 +3,7 @@ name: aglit-development-validation
 description: Build and validate changes in aglit-ai using focused checks, lean VM workflows, and existing authenticated product surfaces.
 ---
 
-Default to one self-contained proof comment per coherent change, with actual media and results. Keep it concise, link the real owning task/chat ID, and use a small Before/After image table with recordings and results outside the cells. The overview may stay short and link to those comments; no shared table or duplicate media is required. Re-read current guidance on resumption. A push is only a checkpoint: upload useful partial captures during validation, then inspect the published attachments and link the exact proof comment before claiming delivery. Missing required media or actual acceptance stays unfinished; local paths and text claims are not proof.
+Proof is captured automatically: when you mark a todo done, its newest successful source tool result (a screenshot from the browser/desktop/device check you just ran, otherwise the command or file output) is attached to the todo and the task. Run the real check, then mark the todo done. A PR proof comment is optional extra context for reviewers; never keep a todo or task open, or add a todo, only to publish proof. Actual acceptance still matters: if the check itself could not run or failed, keep that todo open. Write verification as its own todo ("Verify X in Dev"), not bundled with the fix.
 
 For local/multi-device setup, HMR and visual review, first use [Agentic Dev Swarm Setup](../agentic-dev-swarm/SKILL.md) and its bundled PR template. Evidence belongs in the current open dev-swarm-to-master PR (discover it on GitHub before posting), not report documents.
 
@@ -37,7 +37,7 @@ Authorized local Dev work includes the focused Dev builds, compilation and guard
 
 ## Recover the existing local Dev runtime
 
-Treat a blocked Dev route as a recovery task, not a reason to stop after unit checks. Follow [development environment identity](../../docs/agent-guidance/development-environment.md) and distinguish the public Worker, renderer, original desktop listener and authenticated account/device flow. Healthy public /health does not establish that settings or chat work.
+Treat a blocked Dev route as a recovery task, not a reason to stop after unit checks. On Agle, `scripts/dev/reload-private-dev-runtime.sh` adopts current source into the original Dev app through its own admission; if that is refused because the runtime is wedged (for example storage or settings reads fail), run it again with `--restart`. Both log to `~/.aglit-ai/development/private-dev-runtime-reload.log`. Use them yourself; do not ask Allen to restart Dev. Follow [development environment identity](../../docs/agent-guidance/development-environment.md) and distinguish the public Worker, renderer, original desktop listener and authenticated account/device flow. Healthy public /health does not establish that settings or chat work.
 
 Discover the live profile and original listener PID. Inspect that profile's private source-watch.json, the recorded owner PID/command and a bounded tail of source-watch-events.log. The watcher may be embedded in start-private-dev-runtime.cjs under launchd; absence of a watch-computer-use-named process does not prove it is missing. Read the original supervisor's loaded log paths instead of assuming the on-disk plist matches them.
 
