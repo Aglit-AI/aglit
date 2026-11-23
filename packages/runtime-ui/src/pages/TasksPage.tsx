@@ -2504,32 +2504,43 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const taskIssuePrefix = 'TASK';
   const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskEmployeeId);
   const shouldLoadTasks = active && remoteScopedAgentReady && employeeDirectory.tasksReady;
-  const taskEmployeeScopes = React.useMemo(
-    () =>
-      isRemoteScopedPage
-        ? [
-            {
-              deviceId: employeeDirectory.sourceScope.deviceId,
-              employeeId: employeeDirectory.sourceScope.employeeId,
-              agentName: employeeDirectory.sourceEmployee?.name || taskEmployeeName,
-            },
-            ...employeeDirectory.employees.map(employee => ({
-              deviceId: employee.deviceId,
-              employeeId: employee.employeeId,
-              agentName: employee.name,
-            })),
-          ]
-        : undefined,
-    [
-      employeeDirectory.employees,
-      employeeDirectory.sourceScope.deviceId,
-      employeeDirectory.sourceScope.employeeId,
-      employeeDirectory.sourceEmployee?.name,
-      taskEmployeeName,
-      isRemoteScopedPage,
-      employeeScopeId,
-    ]
-  );
+  // Tasks come from every computer this account can open, not only the employee picked on
+  // the new-chat page or the teammates its directory reports. Each scope loads on its own
+  // per-device e2e connection, so one computer failing never blocks the others.
+  const taskEmployeeScopes = React.useMemo(() => {
+    if (!isRemoteScopedPage) return undefined;
+    const scopes = [
+      {
+        deviceId: employeeDirectory.sourceScope.deviceId,
+        employeeId: employeeDirectory.sourceScope.employeeId,
+        agentName: employeeDirectory.sourceEmployee?.name || taskEmployeeName,
+      },
+      ...employeeDirectory.employees.map(employee => ({
+        deviceId: employee.deviceId,
+        employeeId: employee.employeeId,
+        agentName: employee.name,
+      })),
+      ...remoteHeaderDevices.flatMap(device =>
+        device.enabled !== false && device.deviceId && device.employeeId
+          ? [{ deviceId: device.deviceId, employeeId: device.employeeId, agentName: device.deviceName }]
+          : []),
+    ];
+    // A computer's employee appears once, named by its first (directory) entry.
+    const unique = new Map<string, (typeof scopes)[number]>();
+    for (const scope of scopes) {
+      const key = `${scope.deviceId}:${scope.employeeId}`;
+      if (scope.deviceId && !unique.has(key)) unique.set(key, scope);
+    }
+    return [...unique.values()];
+  }, [
+    employeeDirectory.employees,
+    employeeDirectory.sourceScope.deviceId,
+    employeeDirectory.sourceScope.employeeId,
+    employeeDirectory.sourceEmployee?.name,
+    remoteHeaderDevices,
+    taskEmployeeName,
+    isRemoteScopedPage,
+  ]);
   const connectionWarnings = useEmployeeConnectionWarnings(headerSelectorDevices);
   const selectedComputerUnavailable = Boolean(taskDeviceId && connectionWarnings.has(taskDeviceId));
   const teamByTaskDevice = React.useMemo(() => {

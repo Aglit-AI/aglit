@@ -12,6 +12,15 @@ publication immediately after Google approval on November 7, 2026. This
 supersedes the earlier staged-publication policy for new extension submissions.
 Google review remains required; never use `skipReview: true`.
 
+## Shared runner setup
+
+The release client reads the deploy secret `aglit-chrome-webstore-service-account`.
+Follow the [encrypted deploy bundle procedure](../development/deploy-secrets.md)
+to import the existing service-account JSON on the publisher and bind the bundle
+on each authorized release runner. On Miki, run
+`node scripts/deploy/chrome-webstore-release.cjs --status` to verify Store access.
+The shared loader also discovers `~/aglit-ai/Staging Deploy Credentials/aglit-chrome-webstore-service-account.json`. The existing private runner file remains supported when the named secret is absent.
+
 ## One-time runner credential setup
 
 Use the existing service-account key from Apple Passwords, Aglit Labs:

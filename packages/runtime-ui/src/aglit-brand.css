@@ -35,3 +35,173 @@
   --aglit-glass-end: var(--aglit-color-surface-gradient-end-rgb);
   --aglit-workspace-background: var(--aglit-color-canvas);
 }
+
+/* Shared control aliases use the canonical appearance palette. */
+/* Shared Console design tokens (web + mobile; one web view).
+   Values follow the shared token proposal agreed by the web and mobile design passes.
+   New UI reads these; older components keep their classes until restyled. */
+:root {
+  --aglit-canvas: var(--aglit-color-canvas);
+  --aglit-surface-1: var(--aglit-color-surface);
+  --aglit-raised: var(--aglit-color-raised);
+  --aglit-sunken: var(--aglit-color-code);
+  --aglit-line: var(--aglit-color-border);
+  --aglit-line-soft: color-mix(in srgb, var(--aglit-color-border) 60%, transparent);
+  --aglit-ink-1: var(--aglit-color-text);
+  --aglit-ink-2: var(--aglit-color-secondary);
+  --aglit-muted: var(--aglit-color-secondary);
+  --aglit-accent: var(--aglit-color-accent);
+  --aglit-accent-soft: var(--aglit-color-accent-surface);
+  --aglit-success: var(--aglit-color-success);
+  --aglit-success-soft: var(--aglit-color-success-surface);
+  --aglit-warning: var(--aglit-color-warning);
+  --aglit-warning-soft: color-mix(in srgb, var(--aglit-color-warning) 10%, var(--aglit-color-surface));
+  --aglit-danger: var(--aglit-color-danger);
+  --aglit-danger-soft: color-mix(in srgb, var(--aglit-color-danger) 10%, var(--aglit-color-surface));
+
+  --aglit-font-ui: 'Manrope', system-ui, -apple-system, sans-serif;
+  --aglit-font-display: 'Sora', 'Manrope', system-ui, sans-serif;
+  --aglit-text-caption: 11px/16px; /* floor: nothing smaller */
+  --aglit-text-meta: 12px/16px;
+  --aglit-text-ui: 13px/18px;
+  --aglit-text-body: 14px/20px;
+  --aglit-text-lead: 16px/24px;
+  --aglit-text-title: 20px/28px;
+  --aglit-text-display: 28px/34px;
+
+  --aglit-space-1: 4px;
+  --aglit-space-2: 8px;
+  --aglit-space-3: 12px;
+  --aglit-space-4: 16px;
+  --aglit-space-5: 20px;
+  --aglit-space-6: 24px;
+  --aglit-space-8: 32px;
+  --aglit-space-12: 48px;
+
+  --aglit-radius-xs: 6px;
+  --aglit-radius-sm: 8px;
+  --aglit-radius-md: 12px;
+  --aglit-radius-lg: 16px;
+  --aglit-radius-xl: 24px;
+
+  --aglit-elev-1: 0 0 0 1px var(--aglit-line), 0 1px 2px rgb(0 0 0 / 0.04);
+  --aglit-elev-2: 0 8px 24px -8px rgb(0 0 0 / 0.12);
+  --aglit-elev-3: 0 24px 64px -16px rgb(0 0 0 / 0.24);
+
+  --aglit-motion-fast: 120ms;
+  --aglit-motion-base: 180ms;
+  --aglit-motion-slow: 260ms;
+  --aglit-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Touch: controls keep a 44px hit area on coarse pointers. */
+  --aglit-touch-target: 36px;
+  --aglit-icon-size: 16px;
+  /* Translucent bar/overlay material for docks and floating controls. */
+  --aglit-material-bar: rgb(var(--aglit-color-surface-gradient-start-rgb) / 0.72);
+  --aglit-material-overlay: rgb(var(--aglit-color-media-surface-rgb) / 0.92);
+  --aglit-material-filter: blur(18px) saturate(1.6);
+  --aglit-material-edge: var(--aglit-color-border);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --aglit-touch-target: 44px;
+    --aglit-icon-size: 20px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --aglit-canvas: var(--aglit-color-canvas);
+    --aglit-surface-1: var(--aglit-color-surface);
+    --aglit-raised: var(--aglit-color-raised);
+    --aglit-sunken: var(--aglit-color-code);
+    --aglit-line: var(--aglit-color-border);
+    --aglit-line-soft: color-mix(in srgb, var(--aglit-color-border) 60%, transparent);
+    --aglit-ink-1: var(--aglit-color-text);
+    --aglit-ink-2: var(--aglit-color-secondary);
+    --aglit-muted: var(--aglit-color-secondary);
+    --aglit-accent: var(--aglit-color-accent);
+    --aglit-accent-soft: var(--aglit-color-accent-surface);
+    --aglit-success: var(--aglit-color-success);
+    --aglit-success-soft: var(--aglit-color-success-surface);
+    --aglit-warning: var(--aglit-color-warning);
+    --aglit-warning-soft: color-mix(in srgb, var(--aglit-color-warning) 10%, var(--aglit-color-surface));
+    --aglit-danger: var(--aglit-color-danger);
+    --aglit-danger-soft: color-mix(in srgb, var(--aglit-color-danger) 10%, var(--aglit-color-surface));
+    --aglit-elev-1: 0 0 0 1px var(--aglit-line);
+    --aglit-material-bar: rgb(var(--aglit-color-surface-gradient-start-rgb) / 0.72);
+  }
+}
+
+:root.dark {
+  --aglit-canvas: var(--aglit-color-canvas);
+  --aglit-surface-1: var(--aglit-color-surface);
+  --aglit-raised: var(--aglit-color-raised);
+  --aglit-sunken: var(--aglit-color-code);
+  --aglit-line: var(--aglit-color-border);
+  --aglit-line-soft: color-mix(in srgb, var(--aglit-color-border) 60%, transparent);
+  --aglit-ink-1: var(--aglit-color-text);
+  --aglit-ink-2: var(--aglit-color-secondary);
+  --aglit-muted: var(--aglit-color-secondary);
+  --aglit-accent: var(--aglit-color-accent);
+  --aglit-accent-soft: var(--aglit-color-accent-surface);
+  --aglit-success: var(--aglit-color-success);
+  --aglit-success-soft: var(--aglit-color-success-surface);
+  --aglit-warning: var(--aglit-color-warning);
+  --aglit-warning-soft: color-mix(in srgb, var(--aglit-color-warning) 10%, var(--aglit-color-surface));
+  --aglit-danger: var(--aglit-color-danger);
+  --aglit-danger-soft: color-mix(in srgb, var(--aglit-color-danger) 10%, var(--aglit-color-surface));
+  --aglit-elev-1: 0 0 0 1px var(--aglit-line);
+  --aglit-material-bar: rgb(var(--aglit-color-surface-gradient-start-rgb) / 0.72);
+}
+
+/* Segmented tabs: the default navigation inside dialogs (DialogTabs).
+   One horizontal track at every width; it scrolls sideways when tabs overflow. */
+.aglit-segmented {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--aglit-radius-md);
+  background: var(--aglit-sunken);
+  box-shadow: inset 0 0 0 1px var(--aglit-line-soft);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.aglit-segmented::-webkit-scrollbar { display: none; }
+.aglit-segmented-item {
+  display: inline-flex;
+  flex: 1 0 auto;
+  min-height: calc(var(--aglit-touch-target) - 6px);
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 var(--aglit-space-3);
+  border-radius: calc(var(--aglit-radius-md) - 3px);
+  color: var(--aglit-muted);
+  font: 600 var(--aglit-text-ui) var(--aglit-font-ui);
+  white-space: nowrap;
+  scroll-snap-align: start;
+  transition: background-color var(--aglit-motion-fast) var(--aglit-ease),
+    color var(--aglit-motion-fast) var(--aglit-ease),
+    box-shadow var(--aglit-motion-fast) var(--aglit-ease);
+}
+.aglit-segmented-item svg { width: 16px; height: 16px; flex: none; }
+.aglit-segmented-item:hover { color: var(--aglit-ink-1); }
+.aglit-segmented-item[aria-selected='true'] {
+  background: var(--aglit-raised);
+  color: var(--aglit-ink-1);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--aglit-line-soft);
+}
+.aglit-segmented-item:focus-visible {
+  outline: 2px solid var(--aglit-accent);
+  outline-offset: 2px;
+}
+.aglit-segmented[data-compact='true'] .aglit-segmented-item { padding: 0 var(--aglit-space-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .aglit-segmented-item { transition: none; }
+}

@@ -26,6 +26,37 @@ This changes credential access, not native signing requirements or the manual
 production approval gate. Native signing identities remain in their existing
 platform signing services.
 
+## Credentials in Aglit Drive
+
+For the default deploy project, commands first use explicit operator overrides
+where supported, then the normal bound bundle, the private deploy store, and the runner’s Staging Drive binding, in that order. When the named
+credential is absent, the shared loader checks the local Aglit Drive folder
+`~/aglit-ai/Staging Deploy Credentials/`. A custom `AGLIT_DEPLOY_SECRETS_DIR`
+keeps lookups within that configured store and its bindings.
+
+| Credential | Filename in Staging Deploy Credentials |
+| --- | --- |
+| Chrome Web Store | `aglit-chrome-webstore-service-account.json` |
+| npm | `npm-publish-token.txt` |
+| Production Cloudflare | `cloudflare-api-token-aglit-managed-device-orchestrator-prod.txt` |
+| Google Play | `aglit-google-play-service-account-key-<development or production>.json` |
+| Apple signing | Existing `aglit-ios-distribution-signing-<team>`, `aglit-desktop-developer-id-signing-<team>`, or `aglit-mac-store-installer-signing-<team>` name plus `.json` |
+| App Store Connect | `aglit-app-store-connect-api-key-<staging or production>.json` |
+| Android signing | `aglit-android-release-signing-<development, staging, or production>.json` |
+| Apple notarization | `aglit-desktop-notarization.json` or `aglit-apple-notary-<profile>.json` |
+
+For a Staging bundle alongside another deploy store, enroll and bind using
+`AGLIT_DEPLOY_SECRETS_DIR="$HOME/.aglit-ai/deploy/staging-drive-reader"` on the runner.
+Normal deploy commands discover this binding automatically.
+
+Other named deploy credentials use the same exact secret name with a single
+`.json`, `.txt`, or `.bin` suffix. For a non-default deploy project, put its files
+in the subdirectory named for that project.
+
+JSON files contain the existing provider or signing record. Token files contain
+the token bytes without a trailing newline. The loader reads these files in
+place. Imports still write to the private store.
+
 ## Move a deploy to another device
 
 Sync a dedicated Aglit Drive project containing versioned encrypted

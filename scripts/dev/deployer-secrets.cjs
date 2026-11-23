@@ -1,13 +1,75 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
 const DEFAULT_PROJECT = 'peak-tide-473203-f4';
 const SERVICE = 'ai.aglit.deployer-secrets.v1';
 const valid = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value);
+// Names come from the calling deploy command. Resolve only its exact credential.
+function driveCredential(project, name, action) {
+  const root = path.join(os.homedir(), 'aglit-ai', 'Staging Deploy Credentials');
+  const directory = project === DEFAULT_PROJECT ? root : path.join(root, project);
+  const matches = ['.json', '.txt', '.bin'].map(ext => path.join(directory, name + ext)).filter(file => {
+    try {
+      fs.lstatSync(file);
+      return true;
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+  });
+  if (!matches.length) return null;
+  if (matches.length !== 1) throw Error('Multiple Drive files match the requested deploy credential.');
+  const [file] = matches;
+  let fd;
+  try {
+    if (fs.realpathSync(file) !== file) throw Error('Drive credential must use its canonical path.');
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size === 0 || stat.size > 1024 * 1024) throw Error('Invalid Drive credential file.');
+    const bytes = Buffer.alloc(stat.size);
+    try {
+      let offset = 0;
+      while (offset < bytes.length) {
+        const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+        if (!count) throw Error('Drive credential changed during read.');
+        offset += count;
+      }
+      const after = fs.fstatSync(fd);
+      if (after.size !== stat.size || after.ctimeMs !== stat.ctimeMs) throw Error('Drive credential changed during read.');
+      const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+      return {version: 1, generation: sha256, parts: 1, bytes: bytes.length, sha256, updatedAt: stat.mtime.toISOString(),
+        ...(action === 'read' ? {payloadBase64: bytes.toString('base64')} : {})};
+    } finally {
+      bytes.fill(0);
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
 function operation(action, name, {project = DEFAULT_PROJECT, value} = {}) {
   if (!valid(project) || !valid(name) || !['read', 'write', 'describe'].includes(action) || action === 'write' && (!Buffer.isBuffer(value) || value.length > 1024 * 1024)) throw Error('Invalid deployer credential request');
   const shared = require('./deployer-secret-bundle.cjs').operation(action, name, project);
-  return shared ?? require('./deployer-file-secrets.cjs').operation(action, name, {project, value});
+  if (shared) return shared;
+  const local = require('./deployer-file-secrets.cjs');
+  try {
+    return local.operation(action, name, {project, value});
+  } catch (error) {
+    if (error.code === 'DEPLOYER_SECRET_NOT_FOUND' && action !== 'write' &&
+        !process.env.AGLIT_DEPLOY_SECRETS_DIR) {
+      const directory = path.join(os.homedir(), '.aglit-ai', 'deploy', 'staging-drive-reader');
+      const bound = local.withStoreDirectory(directory, () =>
+        require('./deployer-secret-bundle.cjs').operation(action, name, project));
+      if (bound) return bound;
+      const synced = driveCredential(project, name, action);
+      if (synced) return synced;
+    }
+    throw error;
+  }
 }
 const readSecret = (name, options) => Buffer.from(operation('read', name, options).payloadBase64, 'base64');
 const readSecretText = (name, options) => readSecret(name, options).toString('utf8');
