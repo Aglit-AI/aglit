@@ -459,22 +459,23 @@ async function readPublishedReview(projectPath: string, commitSha?: string) {
   const pr = pulls[0];
   const prPath = `${root}/pulls/${pr.number}`;
   const url = `https://github.com/${repository}/pull/${pr.number}`;
-  // The comparison, comments and the PR's current state are independent reads.
-  const [comparison, comments, latest] = await Promise.all([
+  // Fetch independent comparison and comment reads together.
+  const [comparison, comments] = await Promise.all([
     readSwarmComparison(root, base, pr.head.sha),
     github<Comment[]>(`${root}/issues/${pr.number}/comments?per_page=${pageSize}&sort=created&direction=desc`),
-    github<Pull & { state: string }>(prPath),
   ]);
   const commits = comparison.commits;
   if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the dev swarm comparison.');
   const selectedHead = commitSha ?? pr.head.sha;
   const partial = selectedHead !== pr.head.sha || base !== pr.base.sha;
   const range = await readRangeFiles(projectPath, root, base, selectedHead, selectedHead === pr.head.sha ? comparison : undefined, partial ? undefined : `${prPath}/files`);
-  if (latest.state !== 'open' || latest.head.sha !== pr.head.sha || latest.base.sha !== pr.base.sha)
-    throw Error('The dev swarm PR changed. Refresh the review.');
   const { files } = range;
   const evidence = readEvidence(comments, url);
   const guide = await readGuide(projectPath, root, base, selectedHead, commits.slice(0, commits.findIndex(commit => commit.sha === selectedHead) + 1), files);
+  // Revalidate after all paginated files and guide reads, immediately before returning.
+  const latest = await github<Pull & { state: string }>(prPath);
+  if (latest.state !== 'open' || latest.head.sha !== pr.head.sha || latest.base.sha !== pr.base.sha)
+    throw Error('The dev swarm PR changed. Refresh the review.');
   return {
     number: pr.number,
     repository: repository.toLowerCase(),
