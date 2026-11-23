@@ -1841,7 +1841,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           ...(publicChatSessionId
             ? {
                 headers: {
-                  'x-aglit-public-chat-session': publicChatSessionId,
+                  // Conversation context must not replace the public account authentication session.
+                  'x-aglit-conversation-session-id': publicChatSessionId,
                 },
               }
             : {}),

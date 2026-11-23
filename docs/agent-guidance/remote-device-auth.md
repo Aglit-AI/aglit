@@ -6,6 +6,8 @@ The switch lives in desktop Agent settings. The canonical update operation accep
 
 Enabling reuses/enrolls the installation’s persistent identity before publishing. Viewer bootstrap requires valid signing and ECDH keys; the destination signs the bootstrap transcript, and protected traffic retains signature, replay, encryption and ownership checks. Disabling persists the disabled flag, revokes active sessions and pending challenges, and tears down the user tunnel. Disabled runtimes reject fresh remote bootstrap and protected viewer requests.
 
+Public account authentication and conversation context use separate headers. `x-aglit-public-chat-session` carries the existing account session credential; `x-aglit-conversation-session-id` identifies the requested conversation for the already authorized native bootstrap. The conversation header is a context hint and does not authenticate an account or grant access. Keep the account header intact when opening a saved chat: remote requests intentionally omit ambient cookies, so replacing it with a conversation ID makes otherwise valid account sessions fail at the public authentication boundary. Forward the context header under the existing signed worker transport and include it in the shared CORS header contract. Verify a real saved-chat open and follow-up through the hosted browser after deployment; direct native chat success does not establish the web authentication path.
+
 ```mermaid
 flowchart LR
   Desktop[Original desktop Agent settings] --> Native[Owned native frame or enrolled Host SDK]

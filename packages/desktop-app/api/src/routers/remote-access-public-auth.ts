@@ -1465,11 +1465,14 @@ const getTrustedOAuthEmail = (req: RemoteAccessRequest): string | null => {
   return null;
 };
 
+// This is conversation context, never the public account session credential.
+const REMOTE_CONVERSATION_SESSION_HEADER = 'x-aglit-conversation-session-id';
+
 const resolveScopedOwnerSessionPayload = async (
   req: RemoteAccessRequest
 ): Promise<{ sessionId: string; ownerToken: string } | null> => {
   const explicitSessionId = sanitizeHeaderValue(
-    req.headers?.[PUBLIC_API_REMOTE_AUTH_SESSION_HEADER]
+    req.headers?.[REMOTE_CONVERSATION_SESSION_HEADER]
   );
   if (!explicitSessionId) {
     return null;

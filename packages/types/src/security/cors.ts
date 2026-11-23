@@ -12,6 +12,8 @@ export const REMOTE_ACCESS_CORS_ALLOWED_HEADERS = [
   'X-Aglit-Authorization',
   'X-Aglit-Auth-Mode',
   'X-Aglit-Public-Chat-Session',
+  // Conversation context is separate from the account session credential.
+  'X-Aglit-Conversation-Session-Id',
   'X-Aglit-Remote-Session',
   'X-Aglit-Session-Owner',
   'X-Aglit-Encrypted',
