@@ -201,6 +201,14 @@ export class SqliteStorageBackend {
   private readyReject!: (error: Error) => void;
   private ready!: Promise<void>;
   private failure: Error | null = null;
+  // Set once the backend stops replacing crashed workers. Health reports it so
+  // the Dev watcher (or an agent) can restart the app instead of waiting on it.
+  private gaveUp = false;
+
+  /** True when storage failed and will not recover without restarting the app. */
+  get permanentlyFailed(): boolean {
+    return this.gaveUp && !this.closed;
+  }
   private closed = false;
   private readonly changeListeners = new Map<string, Set<() => void>>();
   private readonly changeWatches = new Map<string, Promise<unknown>>();
@@ -595,6 +603,7 @@ export class SqliteStorageBackend {
           `${WORKER_RESTART_WINDOW_MS / 60_000} minutes; staying failed until restart:`,
         error.message
       );
+      this.gaveUp = true;
       return;
     }
     this.workerRestarts.push(now);
@@ -609,6 +618,7 @@ export class SqliteStorageBackend {
       this.startWriter();
     } catch (startError) {
       console.error('[SqliteStorageBackend] Replacement storage worker could not start:', startError);
+      this.gaveUp = true;
       return;
     }
     this.failure = null;
