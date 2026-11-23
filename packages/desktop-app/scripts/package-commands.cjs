@@ -266,4 +266,6 @@ async function main() {
   console.log('Desktop runtime published to npm.');
   } finally { acceptance?.close(); }
 }
-main().catch(error => { console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; });
+// Exit 75 forwards the heavy lease's terminal waiting frame unchanged (see
+// scripts/deploy/package-build-dependencies.cjs) so the Pipeline waits for disk.
+main().catch(error => { if (error?.exitCode === 75) { process.exitCode = 75; return; } console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; });

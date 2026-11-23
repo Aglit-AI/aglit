@@ -155,4 +155,6 @@ async function main(action){
  catch(error){console.error('Prepared-input retirement deferred: '+error.message);}
 }
 module.exports={validateContext,validateReceipt,assertStagingAppIdentity,prepareStagingDependencies,stagingIosToolchainEnvironment,main};
-if(require.main===module)main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=e.exitCode||1;});
+// Exit 75 forwards the heavy lease's terminal waiting frame; adding a message after it
+// would invalidate that frame and turn a disk wait into a failed build.
+if(require.main===module)main(process.argv[2]).catch(e=>{if(e.exitCode!==75)console.error(e.message);process.exitCode=e.exitCode||1;});

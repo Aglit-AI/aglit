@@ -85,7 +85,11 @@ async function supervise(file) {
         });
       finish('succeeded',{exitCode:outcome.exitCode});
     } catch(error) {
-      let status=error.capacityReason&&error.packageCommandStarted===false?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
+      // A validated terminal heavy-lease waiting frame (exit 1/75, nothing after it)
+      // proves the package refused disk admission before any heavy work: wait and
+      // re-admit instead of recording a failure that consumes automatic retries.
+      const capacityRefusal=error.capacityFrame===true&&error.packageCommandClosed===true&&error.nativeClosureUnconfirmed!==true;
+      let status=error.capacityReason&&(error.packageCommandStarted===false||capacityRefusal)?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
       if (androidCustody && error.capacityReason === 'guest-reserve' &&
           error.packageCommandStarted === true && error.packageCommandClosed === true) {
         let disposition = 'unconfirmed';
