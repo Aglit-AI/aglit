@@ -53,6 +53,8 @@ When preparation reports a missing signed OS-authentication helper, inspect the 
 
 If an orphaned legacy observer has `followsNative: true` and its exact command includes `--reload-native`, repeated source edits can keep replacing the app while the normal LaunchAgent repeatedly reports “Existing source watcher preserved.” Verify the recorded PID and current command first. During authorized Dev recovery, gracefully stop that observer through its normal SIGTERM handler, which preserves the running app; let any admitted update finish and the original LaunchAgent reclaim observation. Confirm the replacement owner has `followsNative: false`. Do not kill the native app, remove a live ownership file, or launch a competing watcher.
 
+Private Dev web (ports 58884, 58888, 58889) is a blue-green supervisor in front of a replaceable Vite backend. To get a fresh web graph without dropping any surface, send `kill -USR2 $(pgrep -f 'start-private-dev-web.cjs$')`: a replacement backend warms the surfaces already in use, then traffic flips. Do not `launchctl kickstart -k` the private-web job for this; that takes all three surfaces down. See [Dev verification reliability](../../docs/development/dev-verification-reliability.md).
+
 Verify the serving PID and accepted source hashes after adoption, then repeat the failing action through dev.aglit.ai with its original account and device. Keep source adoption, public health, real provider response and UI acceptance distinct. Update the local skill from verified recovery findings rather than adding a generic blocked checklist.
 
 ## Load only the relevant boundary
