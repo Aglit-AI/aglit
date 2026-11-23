@@ -89,7 +89,7 @@ process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--
 const reloadOnce = process.env.AGLIT_DEV_RELOAD_NATIVE_ONCE === '1';
 if(reloadOnce || process.env.AGLIT_DEV_RELOAD_NATIVE === '1') process.argv.push('--reload-native');
 if(reloadOnce) process.argv.push('--once');
-if(!reloadOnce && process.env.AGLIT_DEV_RUNTIME_AUTORESTART !== '0') watchRuntimeHealth();
+if(!reloadOnce) watchRuntimeHealth();
 require('./watch-computer-use.cjs');
 }
 

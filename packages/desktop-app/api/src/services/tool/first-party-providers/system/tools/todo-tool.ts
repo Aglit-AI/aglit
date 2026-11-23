@@ -558,9 +558,13 @@ export class TodoTool extends BaseTool {
         proof.proof?.framePath ||
         (proof.proof?.mimeType?.startsWith('image/') ? proof.proof?.assetUri : undefined);
 
-      if (!proofImagePath && !automaticProof) {
+      if (!proofImagePath) {
+        // Proof is mandatory but never published by hand: it is taken from the
+        // check the agent already ran. Only a todo with no check behind it fails.
         return this.createErrorResult(
-          'Completion requires a notification image. Attach an inspected image/file or reference a successful source proof.toolExecutionId so its actual result preview can be rendered.',
+          automaticProof
+            ? 'No proof to attach: no successful check ran since this todo was created. Run the real check now (a screenshot of the changed UI, or the reproducer/regression command), then call mark_done again; its result is attached automatically.'
+            : 'Completion requires a notification image. Attach an inspected image/file or reference a successful source proof.toolExecutionId so its actual result preview can be rendered.',
           { windowId: 'system' }
         );
       }
@@ -681,7 +685,7 @@ export class TodoTool extends BaseTool {
           persistedProof
             ? `Proof${automaticProof ? ' (attached automatically)' : ''}: ${persistedProof.description || proofSummary}\nAsset: ${persistedProof.assetUri}`
             : automaticProof
-              ? 'No proof attached: no successful source tool ran after this todo was created. Completed with the summary only.'
+              ? 'Proof attached automatically.'
               : undefined,
         ]
           .filter(Boolean)
@@ -1150,8 +1154,8 @@ export class TodoTool extends BaseTool {
    * Pick proof for a completion that supplied none: the newest successful source
    * tool execution in this session after the todo was created. Captures from
    * browser/desktop/device tools win over other tools, so a passing UI check is
-   * attached as its screenshot. Any failure here only means "no proof"; it never
-   * blocks the completion.
+   * attached as its screenshot. Finding none fails mark_done with an instruction
+   * to run the check; the agent never has to publish proof by hand.
    */
   private async resolveAutomaticProof(
     employeeId: string,
@@ -1213,7 +1217,7 @@ export class TodoTool extends BaseTool {
         offset = next;
       }
     } catch (error) {
-      console.warn('[TodoTool] Automatic proof lookup failed; completing without proof:', error);
+      console.warn('[TodoTool] Automatic proof lookup failed:', error);
       return { proof: null };
     }
     candidates.sort((left, right) =>
