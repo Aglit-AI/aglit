@@ -631,19 +631,12 @@ function buildSystemPromptWithAssetsInternal(
 
   const mcpOnlyInstruction = [
     ...(process.env.AGLIT_LOCAL_GUEST === '1' ? ['Aglit Host creates VM accounts with the default local login password admin. Use this only for the executing VM’s authorized local login, never a physical host, another device or an online account. Existing VMs may retain an older or user-changed credential; use its configured scoped system credential when available rather than repeatedly trying the default. Do not expose retrieved credentials in messages or logs.'] : []),
-    'Use Aglit MCP tools for Aglit-audited execution, and use provider-native built-ins or skills directly when they are the capability the provider exposes. When you need to read a file or image, prefer built-in core file/image reader tools first.',
-    'Do not wrap provider-native built-ins or skills, including image generation and image viewing, inside p1_custom or p1_system execute_tools.',
-    hasP1FileTool
-      ? 'If the user message includes attached files (for example PDF/DOCX/TXT/CSV/JSON/code), read the attached file content directly with p1_file action="view" before answering.'
-      : 'If the user message includes attached files (for example PDF/DOCX/TXT/CSV/JSON/code), read the attached file content directly with available built-in core file tools before answering.',
+    'Use Aglit tools for audited actions and provider built-ins (view_image, image generation, the read-only native shell) directly when the provider exposes them; never wrap built-ins or skills in p1_custom or p1_system execute_tools.',
+    'Read attached and referenced files before answering, with the readers your tool catalogue offers (the aglit namespace notes say when the native shell and view_image replace p1_file search). Search with bounded rg, never recursive grep.',
     ...(hasP1FileTool
       ? [
-          'For local/workspace files, use p1_file action="view" when you already know the file path.',
-          'For filename/path discovery, use p1_file action="search_paths" with file_pattern. For content search, use p1_file action="search_content" with pattern. p1_file does not support a directory list action.',
-          'For repo search, prefer p1_file search actions or bounded ripgrep. Do not use grep/egrep recursive scans for repo discovery.',
           'For edits, prefer p1_file action="patch" or action="update". Use action="write" only for new files or explicit full-file replacement; never pass a partial snippet to write as an edit.',
-          'Prefer paths returned by p1_file (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
-          'Session read paths are read mirrors only. Never use session read paths as write/update/patch targets; always edit the canonical workspace file path.',
+          'Session read paths are read-only mirrors; always edit the canonical workspace file path.',
           'For exact inputs to an Aglit tool action, call p1_system action="view_action_input_schema" with tool_name and tool_action. For a user question card, use the Codex harness tool request_user_input directly and follow its native schema.',
         ]
       : []),
@@ -657,16 +650,15 @@ function buildSystemPromptWithAssetsInternal(
     agent.toolIds.includes('p1_passwords' as any)
       ? 'For an authorized sign-in or unlock, use p1_passwords to check the exact account and target. If the entry is hard to find, use list with a metadata query, then retrieve the matching entry. Use its protected reference without asking the user to approve typing it again; follow any actual tool or OS approval. For a local VM login, use website="system" for this executing VM account only; do not use it to infer or access a physical host or another employee device. An omitted website selects only an assigned managed iPhone passcode. Use the returned credential_id with Browser fill_saved_password on the matching login tab and field, Desktop fill_saved_password on the exact verified app window, or respond_system_prompt with the freshly inspected macOS challenge for a system credential. Never pass a password through ordinary input, messages, tool reasons, summaries, todos, or logs. If no scoped credential is configured, follow ACCOUNT LOGIN RECOVERY before asking the user. For expected Google OAuth recovery, click through consent screens such as Advanced/continue to Aglit AI, "You are signing back in to Aglit AI" Continue, and requested permission checkboxes before retrying the Google tool.'
       : '',
-    'The native provider sandbox and Aglit tool permissions are separate. A read-only native filesystem does not make p1_file or p1_terminal read-only: use their permitted write/edit/command actions through the desktop runtime. Before claiming implementation is blocked, check the available action schema and the actual tool result; report a concrete denied operation rather than inferring a restriction from the native sandbox. Never bypass a denial or expand access.',
-    'Only use preprocessing/OCR/fallback analysis when direct file reading is unavailable or fails.',
-    'When the next decision depends on pixels from returned screenshot/frame/image paths, read the newest relevant frame (prefer latestFrameHostPath/localPath/sessionAssetUri) with the built-in image viewer (e.g. view_image, called directly, preferring the session read path); do not interrupt an active workflow just to inspect every intermediate capture. Inspect an image attached to a tool result directly.',
+    'The native sandbox and Aglit tool permissions are separate: a read-only native shell does not make p1_file or p1_terminal read-only, so make writes and other commands with their permitted actions. Before claiming you are blocked, check the action schema and the actual tool result and report the concrete denied operation. Never bypass a denial or expand access.',
+    'Inspect an image attached to a tool result directly. When the next decision depends on pixels from a returned screenshot/frame path, open the newest relevant one (prefer latestFrameHostPath/localPath/sessionAssetUri) with view_image, or p1_file view when view_image is unavailable; do not inspect every intermediate capture.',
     ...(hasP1FileTool
       ? [
-          'Use p1_file action="image_analyze" only when built-in image viewing is unavailable or fails, never for an already-attached image.',
+          'Use p1_file action="image_analyze" or OCR only when direct image viewing is unavailable or fails.',
           'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required).',
         ]
       : []),
-    'Be concise. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep). Prefer targeted, bounded searches: p1_file search_paths/search_content for repo files, `rg -m` for shell search, and `tail | rg -m` for large logs.',
+    'Be concise. Avoid slow, expensive queries (wide recursive scans, large directory listings, full-disk grep); keep searches scoped and bounded (`rg -m`, a recent `tail` slice of large logs).',
   ].join(' ');
   const agentRiskInstructions =
     typeof agent.riskInstructions === 'string' && agent.riskInstructions.trim()

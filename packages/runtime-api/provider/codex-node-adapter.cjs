@@ -260,7 +260,7 @@ const resolveCodexOpenAiCompatibleBaseUrl = (modelConnectionBaseUrl) => {
 exports.resolveCodexOpenAiCompatibleBaseUrl = resolveCodexOpenAiCompatibleBaseUrl;
 /** File-backed Codex adapter. All Aglit platform capabilities are supplied at initialization. */
 function createCodexSystemAdapter(bindings) {
-    const { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment, createCodexNativeGuard, codexNativeGuardManifest, CODEX_MCP_ONLY_GUARD, PathManager, prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession, resolveCustomerGuestNativePluginAssets, ensureNativeBrowserExtension, refreshCodexAgentSkills, resolveProviderPlanInfo, normalizeCodexCompatibleModel, buildCodexNativeSearchGuardSource, CODEX_NATIVE_SEARCH_HOOK_FILENAME, resolveCodexNativeSearchBinary, flushNativeControl, recordDelegatedRepairProviderEvent, recordDelegatedRepairQuotaFailure, observeCodexLifecycleHook, writeCodexLifecycleHook } = bindings;
+    const { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment, createCodexNativeGuard, codexNativeGuardManifest, CODEX_MCP_ONLY_GUARD, PathManager, prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession, resolveCustomerGuestNativePluginAssets, ensureNativeBrowserExtension, refreshCodexAgentSkills, resolveProviderPlanInfo, normalizeCodexCompatibleModel, buildCodexNativeReadGuardSource, CODEX_NATIVE_READ_HOOK_FILENAME, resolveCodexNativeReadBinaries, flushNativeControl, recordDelegatedRepairProviderEvent, recordDelegatedRepairQuotaFailure, observeCodexLifecycleHook, writeCodexLifecycleHook } = bindings;
     class CodexSystemAdapter {
         constructor() {
             this.nativeBrowserConfigs = new Map();
@@ -312,9 +312,8 @@ function createCodexSystemAdapter(bindings) {
             const normalizedPrompt = prompt;
             let disableAllTools = false;
             let enableNativeEditTools = false;
-            let enableNativeSearchTools = false;
+            let enableNativeReadTools = false;
             const allowNativeEditTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0';
-            const allowNativeSearchTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0';
             let bypassApprovals = true;
             const sessionArgumentPrefixes = ['--session', '--session-id'];
             const sessionArgMatches = providerArgs.filter(arg => sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`)));
@@ -391,12 +390,10 @@ function createCodexSystemAdapter(bindings) {
                     }
                     continue;
                 }
-                if (current === '--aglit-enable-native-search-tools') {
-                    enableNativeSearchTools = allowNativeSearchTools;
+                if (current === '--aglit-enable-native-read-tools') {
+                    // The orchestrator admitted read-only native tools; keep Codex's sandbox on.
+                    enableNativeReadTools = true;
                     bypassApprovals = false;
-                    if (!allowNativeSearchTools) {
-                        console.warn('[CodexAdapter] Ignoring native search tools flag because AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS=0.');
-                    }
                     continue;
                 }
                 if (current === bypassFlag) {
@@ -468,17 +465,17 @@ function createCodexSystemAdapter(bindings) {
             const nativeIoEnabled = options?.codexNativeIoEnabled === true && !disableAllTools;
             if (nativeIoEnabled)
                 bypassApprovals = true; // Already authorized by the orchestrator.
-            const enableProviderNativeSearch = (enableNativeSearchTools || nativeIoEnabled) && !disableAllTools;
-            sanitizedProviderArgs.push('-c', `features.shell_tool=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            const enableProviderNativeShell = (enableNativeReadTools || nativeIoEnabled) && !disableAllTools;
+            sanitizedProviderArgs.push('-c', `features.shell_tool=${enableProviderNativeShell ? 'true' : 'false'}`);
             // MCP-backed tool calling remains available through unified_exec; turning this off is only
             // appropriate for strict no-tool invocations.
             sanitizedProviderArgs.push('-c', disableAllTools ? 'features.unified_exec=false' : 'features.unified_exec=true');
             // Keep legacy disable flags alongside canonical keys because the bundled Codex runtime still
             // appears to consult some older built-in tool gates during startup/resource discovery.
-            sanitizedProviderArgs.push('-c', `experimental_use_exec_command_tool=${enableProviderNativeSearch ? 'true' : 'false'}`);
-            sanitizedProviderArgs.push('-c', `tools.command=${enableProviderNativeSearch ? 'true' : 'false'}`);
-            sanitizedProviderArgs.push('-c', `tools.exec=${enableProviderNativeSearch ? 'true' : 'false'}`);
-            sanitizedProviderArgs.push('-c', `tools.bash=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `experimental_use_exec_command_tool=${enableProviderNativeShell ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `tools.command=${enableProviderNativeShell ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `tools.exec=${enableProviderNativeShell ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `tools.bash=${enableProviderNativeShell ? 'true' : 'false'}`);
             sanitizedProviderArgs.push('-c', 'web_search="disabled"');
             // Append the trusted decision after caller/profile overrides.
             sanitizedProviderArgs.push('-c', `features.computer_use=${options?.codexComputerUseEnabled === true && !disableAllTools ? 'true' : 'false'}`);
@@ -495,16 +492,16 @@ function createCodexSystemAdapter(bindings) {
             const enableProviderApplyPatch = (enableNativeEditTools || nativeIoEnabled) && !disableAllTools;
             sanitizedProviderArgs.push('-c', `features.apply_patch_freeform=${enableProviderApplyPatch ? 'true' : 'false'}`);
             sanitizedProviderArgs.push('-c', `include_apply_patch_tool=${enableProviderApplyPatch ? 'true' : 'false'}`);
-            if (disableAllTools || !nativeIoEnabled) {
+            if (!enableProviderNativeShell) {
                 sanitizedProviderArgs.push('-c', 'features.view_image_tool=false');
                 sanitizedProviderArgs.push('-c', 'tools.view_image=false');
             }
-            sanitizedProviderArgs.push('-c', `tools_view_image=${nativeIoEnabled ? 'true' : 'false'}`);
-            sanitizedProviderArgs.push('-c', `exec_command.enabled=${enableProviderNativeSearch ? 'true' : 'false'}`);
-            sanitizedProviderArgs.push('-c', `shell.enabled=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `tools_view_image=${enableProviderNativeShell ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `exec_command.enabled=${enableProviderNativeShell ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `shell.enabled=${enableProviderNativeShell ? 'true' : 'false'}`);
             sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
             sanitizedProviderArgs.push('-c', 'allow_login_shell=false');
-            if (enableProviderNativeSearch) {
+            if (enableProviderNativeShell) {
                 sanitizedProviderArgs.push('-c', 'approval_policy="never"');
                 sanitizedProviderArgs.push('-c', 'sandbox_workspace_write.network_access=false');
                 sanitizedProviderArgs.push('-c', 'features.hooks=true');
@@ -524,13 +521,13 @@ function createCodexSystemAdapter(bindings) {
             if (bypassApprovals) {
                 sanitizedProviderArgs.push(bypassFlag);
             }
-            if (!enableProviderNativeSearch) {
+            if (!enableProviderNativeShell) {
                 const bypassIndex = sanitizedProviderArgs.indexOf(bypassFlag);
                 if (bypassIndex >= 0)
                     sanitizedProviderArgs.splice(bypassIndex, 1);
                 sanitizedProviderArgs.push('-c', 'features.hooks=true', '--dangerously-bypass-hook-trust', '-c', 'sandbox_mode="read-only"');
             }
-            const sandboxBehavior = enableProviderNativeSearch && bypassApprovals ? 'bypass' : 'sandbox';
+            const sandboxBehavior = enableProviderNativeShell && bypassApprovals ? 'bypass' : 'sandbox';
             const isInteractive = typeof normalizedPrompt === 'undefined';
             const codexResumeSessionId = typeof options?.codexResumeSessionId === 'string' &&
                 options.codexResumeSessionId.trim().length > 0
@@ -693,15 +690,15 @@ http_headers = { ${attributionHeaderConfig} }
             const computerUseEnabled = params.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
             const codexHomeDir = env.CODEX_HOME_DIR?.trim();
             const nativeIoEnabled = env.AGLIT_CODEX_NATIVE_IO_ENABLED === '1';
-            const nativeSearchRequested = env.AGLIT_CODEX_NATIVE_SEARCH_ENABLED === '1';
-            const nativeSearchHookPath = codexHomeDir
-                ? path.join(codexHomeDir, 'hooks', CODEX_NATIVE_SEARCH_HOOK_FILENAME)
+            const nativeReadRequested = env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1';
+            const nativeReadHookPath = codexHomeDir
+                ? path.join(codexHomeDir, 'hooks', CODEX_NATIVE_READ_HOOK_FILENAME)
                 : null;
-            if (nativeSearchRequested && (!nativeSearchHookPath || !fs.existsSync(nativeSearchHookPath))) {
-                throw new Error('Native Codex search requested without its deny-by-default guard hook.');
+            if (nativeReadRequested && (!nativeReadHookPath || !fs.existsSync(nativeReadHookPath))) {
+                throw new Error('Native Codex read tools requested without their deny-by-default guard hook.');
             }
-            const nativeSearchEnabled = nativeIoEnabled || (nativeSearchRequested && Boolean(nativeSearchHookPath));
-            const projectTrustLevel = nativeSearchEnabled ? 'untrusted' : 'trusted';
+            const nativeShellEnabled = nativeIoEnabled || nativeReadRequested;
+            const projectTrustLevel = nativeShellEnabled ? 'untrusted' : 'trusted';
             const bundledMarketplaceSource = codexHomeDir
                 ? path.join(codexHomeDir, '.tmp', 'bundled-marketplaces', 'openai-bundled')
                 : path.join(PathManager.getCodexConfigDir(), '.tmp', 'bundled-marketplaces', 'openai-bundled');
@@ -750,10 +747,10 @@ env = { AGLIT_CODEX_NATIVE_LIFECYCLE = "1", AGLIT_SDK_TRANSPORT = "ipc" }
             return `${modelProviderConfigLine}${nativeVoiceConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 model_auto_compact_token_limit = ${CODEX_AUTO_COMPACT_TOKEN_LIMIT}
-${serviceTierConfigLine}${runtimeApprovalConfig}${nativeSearchEnabled ? 'allow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
+${serviceTierConfigLine}${runtimeApprovalConfig}${nativeShellEnabled ? 'allow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeShellEnabled ? 'true' : 'false'}
 include_apply_patch_tool = ${nativeIoEnabled ? 'true' : 'false'}
 web_search = "disabled"
-tools_view_image = ${nativeIoEnabled ? 'true' : 'false'}
+tools_view_image = ${nativeShellEnabled ? 'true' : 'false'}
 developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
@@ -768,23 +765,23 @@ image_generation = true
 memories = false
 multi_agent = false
 plugins = ${computerUseEnabled ? 'true' : 'false'}
-shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
+shell_tool = ${nativeShellEnabled ? 'true' : 'false'}
 unified_exec = true
 view_image_tool = true
 
 
 [tools]
-command = ${nativeSearchEnabled ? 'true' : 'false'}
-exec = ${nativeSearchEnabled ? 'true' : 'false'}
-bash = ${nativeSearchEnabled ? 'true' : 'false'}
+command = ${nativeShellEnabled ? 'true' : 'false'}
+exec = ${nativeShellEnabled ? 'true' : 'false'}
+bash = ${nativeShellEnabled ? 'true' : 'false'}
 web_search = false
 view_image = true
 
 [exec_command]
-enabled = ${nativeSearchEnabled ? 'true' : 'false'}
+enabled = ${nativeShellEnabled ? 'true' : 'false'}
 
 [shell]
-enabled = ${nativeSearchEnabled ? 'true' : 'false'}
+enabled = ${nativeShellEnabled ? 'true' : 'false'}
 
 [shell_environment_policy]
 inherit = "none"
@@ -1133,30 +1130,15 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                             affinityId: `nb1_${Date.now()}_${crypto.randomUUID()}` });
                         this.nativeBrowserConfigs.set(_sessionPath, { sessionId, ...prepared });
                     }
-                    const rgPath = resolveCodexNativeSearchBinary();
-                    const configuredSearchWorkspace = context?.env?.AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH?.trim();
-                    let canonicalSearchWorkspace = null;
-                    if (configuredSearchWorkspace) {
-                        try {
-                            canonicalSearchWorkspace = fs.realpathSync(configuredSearchWorkspace);
-                            if (!fs.statSync(canonicalSearchWorkspace).isDirectory()) {
-                                canonicalSearchWorkspace = null;
-                            }
-                        }
-                        catch {
-                            canonicalSearchWorkspace = null;
-                        }
+                    // Written whenever the host supports it, so admitting read-only native
+                    // tools later in this process never finds the guard missing.
+                    const nativeReadHookPath = path.join(sessionCodexDir, 'hooks', CODEX_NATIVE_READ_HOOK_FILENAME);
+                    const nativeReadBinaries = resolveCodexNativeReadBinaries();
+                    if (nativeReadBinaries) {
+                        ensureFileWithContent(nativeReadHookPath, buildCodexNativeReadGuardSource(nativeReadBinaries));
                     }
-                    const nativeSearchHookPath = path.join(sessionCodexDir, 'hooks', CODEX_NATIVE_SEARCH_HOOK_FILENAME);
-                    if (rgPath && canonicalSearchWorkspace) {
-                        ensureFileWithContent(nativeSearchHookPath, buildCodexNativeSearchGuardSource({
-                            rgPath,
-                            workspacePath: canonicalSearchWorkspace,
-                            memoryPath: path.join(sessionCodexDir, 'memories'),
-                        }));
-                    }
-                    else if (fs.existsSync(nativeSearchHookPath)) {
-                        fs.rmSync(nativeSearchHookPath, { force: true });
+                    else if (fs.existsSync(nativeReadHookPath)) {
+                        fs.rmSync(nativeReadHookPath, { force: true });
                     }
                     await fs.promises.writeFile(preparationMarker, `${Date.now()}\n`, 'utf8');
                 }

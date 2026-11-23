@@ -846,8 +846,10 @@ export class CodexNativeConversation {
       {
         eventName: 'preToolUse',
         command: guard.command,
-        matcher: guard.matcher, timeoutSec: 5,
+        matcher: '.*', timeoutSec: 5,
       },
+      ...(guard.readCommand ? [{ eventName: 'preToolUse', command: guard.readCommand,
+        matcher: '^(Bash|exec_command)$', timeoutSec: 5 }] : []),
       { eventName: 'preToolUse', command: guard.lifecycleCommand, matcher: '.*', timeoutSec: 2147483 },
       { eventName: 'postToolUse', command: guard.lifecycleCommand, matcher: '.*', timeoutSec: 5 },
     ];
@@ -1798,6 +1800,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   const guardPolicy = Buffer.from(JSON.stringify({
     tools: JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES),
     nativeIoEnabled: nativeCommand.env.AGLIT_CODEX_NATIVE_IO_ENABLED === '1',
+    nativeReadEnabled: nativeCommand.env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1',
     home: nativeCommand.env.CODEX_HOME,
   })).toString('base64url');
   options = { ...options, guard: { ...options.guard,

@@ -137,10 +137,10 @@ const parseDiffRows = (diffText: string): DiffRow[] => {
 };
 
 const typeClasses: Record<DiffVisualType, string> = {
-  context: 'bg-card/70 text-foreground border-border/60',
-  removed: 'bg-rose-100/95 text-slate-950 border-rose-300/80',
-  added: 'bg-emerald-100/95 text-slate-950 border-emerald-300/80',
-  separator: 'bg-muted/70 text-foreground/70 border-border/70 font-semibold',
+  context: 'bg-[var(--aglit-color-code)] text-[var(--aglit-color-on-code)] border-[var(--aglit-color-border)]',
+  removed: 'bg-[var(--aglit-danger-soft)] text-[var(--aglit-color-on-code)] border-[var(--aglit-color-border)]',
+  added: 'bg-[var(--aglit-color-success-surface)] text-[var(--aglit-color-on-code)] border-[var(--aglit-color-border)]',
+  separator: 'bg-[var(--aglit-color-raised)] text-[var(--aglit-color-secondary)] border-[var(--aglit-color-border)] font-semibold',
 };
 
 const DiffCell = ({
@@ -168,7 +168,7 @@ const DiffCell = ({
         <span aria-label={numbers.oldLine === undefined ? undefined : `Base line ${numbers.oldLine}`} className="select-none text-right opacity-60">{numbers.oldLine}</span>
         {type === 'added' && headLine !== undefined && onSelectAddedLine ? (
           <button type="button" aria-label={`Comment on added line ${headLine}`} title={`Comment on added line ${headLine}`} onClick={() => onSelectAddedLine(headLine)}
-            className="flex min-h-8 items-center justify-center gap-0.5 rounded-sm hover:bg-black/10 focus-visible:outline">
+            className="flex min-h-8 items-center justify-center gap-0.5 rounded-sm hover:bg-[var(--aglit-color-raised)] focus-visible:outline">
             <MessageSquarePlus size={13} className="shrink-0" aria-hidden="true" />{headLine}
           </button>
         ) : (
@@ -189,15 +189,15 @@ function SplitDiffPreviewComponent({ diffText, className, wrap = false, lineNumb
 
   if (rows.length === 0) {
     return (
-      <div className={`rounded border border-border/70 bg-card/60 px-2 py-1.5 ${className ?? ''}`}>
-        <p className="text-[10px] leading-[14px] text-muted-foreground">{t('liveStream.splitDiff.noChanges')}</p>
+      <div className={`rounded border border-[var(--aglit-color-border)] bg-[var(--aglit-color-code)] px-2 py-1.5 ${className ?? ''}`}>
+        <p className="text-[10px] leading-[14px] text-[var(--aglit-color-secondary)]">{t('liveStream.splitDiff.noChanges')}</p>
       </div>
     );
   }
 
   return (
     <div
-      className={`${wrap ? 'min-w-0' : 'h-36 min-h-0 min-w-0 max-w-full overflow-auto'} rounded-xl border border-border/70 bg-card/40 ${className ?? ''}`}
+      className={`${wrap ? 'min-w-0' : 'h-36 min-h-0 min-w-0 max-w-full overflow-auto'} rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-code)] ${className ?? ''}`}
     >
       <div className={`flex flex-col gap-px ${wrap ? 'min-w-0' : 'w-max min-w-full'}`}>
         {rows.map(row => (

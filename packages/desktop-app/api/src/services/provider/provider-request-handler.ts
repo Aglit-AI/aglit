@@ -815,10 +815,6 @@ export const resolveWorkspaceRootForTest = resolveAglitWorkspaceRoot;
 const resolveCodingWorkspace = (): string =>
   resolveAglitWorkspaceRoot() ?? resolveProviderWorkingDirectory();
 
-export const resolveNativeSearchWorkspacePathForTest = (
-  sessionWorkingDirectory: string | undefined
-): string | null => sessionWorkingDirectory ?? null;
-
 const normalizeRequestImageAttachment = (
   value: unknown
 ): { path: string; mimeType: string } | undefined => {
@@ -4558,16 +4554,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           });
           const defaultWorkingDirectory = resolveProviderWorkingDirectory();
           const codingWorkingDirectory = resolveCodingWorkspace();
-          const nativeSearchWorkspacePath =
-            resolveNativeSearchWorkspacePathForTest(
-              sessionConfigWorkingDirectory ??
-                (sessionAutoApproveTools === true
-                  ? codingWorkingDirectory
-                  : defaultWorkingDirectory)
-            ) ?? undefined;
-          const invocationWorkingDirectory = sessionConfigWorkingDirectory
-            ? sessionConfigWorkingDirectory
-            : nativeSearchWorkspacePath;
+          const invocationWorkingDirectory = sessionConfigWorkingDirectory ||
+            (sessionAutoApproveTools === true ? codingWorkingDirectory : defaultWorkingDirectory);
           sessionOrchestratorService
             .startInvocation({
               provider: effectiveProviderForAgent,
@@ -4586,7 +4574,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               model: effectiveModelForAgent ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
-              nativeSearchWorkspacePath,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,

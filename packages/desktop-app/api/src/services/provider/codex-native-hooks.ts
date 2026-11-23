@@ -2,13 +2,14 @@ import fs from 'fs';
 import { CODEX_LIFECYCLE_HOOK_FILENAME, codexLifecycleDirectory } from './codex-native-lifecycle-hooks';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
-import { CODEX_NATIVE_SEARCH_HOOK_FILENAME } from './adapters/codex-native-search';
+import { CODEX_NATIVE_READ_HOOK_FILENAME } from './adapters/codex-native-read';
 import { createCodexPendingMcpGuard, type CodexPendingMcpGuard } from './codex-pending-mcp-guard';
 
 export interface CodexNativeGuard {
   manifestPath: string;
   command: string;
-  matcher: string;
+  /** Read-only native mode: validates each native shell command. */
+  readCommand?: string;
   stopGuard?: CodexPendingMcpGuard;
   lifecycleCommand: string;
   lifecycleDirectory: string;
@@ -20,20 +21,17 @@ export function createCodexNativeGuard(
 ): CodexNativeGuard {
   const home = env.CODEX_HOME;
   if (!home) throw new Error('Codex command guard requires a session-scoped home');
-  const search = env.AGLIT_CODEX_NATIVE_SEARCH_ENABLED === '1' && env.AGLIT_CODEX_NATIVE_IO_ENABLED !== '1';
-  const script = search
-    ? path.join(env.CODEX_HOME_DIR || home, 'hooks', CODEX_NATIVE_SEARCH_HOOK_FILENAME)
-    : path.join(home, 'mcp-only-guard.cjs');
-  if (!fs.existsSync(script)) throw new Error('Codex command guard script is missing');
+  const read = env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1' && env.AGLIT_CODEX_NATIVE_IO_ENABLED !== '1';
+  const script = path.join(home, 'mcp-only-guard.cjs');
+  const readScript = path.join(env.CODEX_HOME_DIR || home, 'hooks', CODEX_NATIVE_READ_HOOK_FILENAME);
+  if (!fs.existsSync(script) || (read && !fs.existsSync(readScript)))
+    throw new Error('Codex command guard script is missing');
+  const node = (file: string) =>
+    '"' + PathManager.getShortPath(nodeExecutable) + '" "' + PathManager.getShortPath(file) + '"';
   return {
     manifestPath: path.join(home, 'hooks.json'),
-    command:
-      '"' +
-      PathManager.getShortPath(nodeExecutable) +
-      '" "' +
-      PathManager.getShortPath(script) +
-      '"',
-    matcher: search ? '^Bash$' : '.*',
+    command: node(script),
+    ...(read ? { readCommand: node(readScript) } : {}),
     stopGuard: createCodexPendingMcpGuard(home, nodeExecutable),
     lifecycleDirectory: codexLifecycleDirectory(env),
     lifecycleCommand: '"' + PathManager.getShortPath(nodeExecutable) + '" "' +
@@ -48,9 +46,13 @@ export function codexNativeGuardManifest(guard: CodexNativeGuard): string {
         hooks: {
           PreToolUse: [
             {
-              matcher: guard.matcher,
+              matcher: '.*',
               hooks: [{ type: 'command', command: guard.command, timeout: 5 }],
             },
+            ...(guard.readCommand ? [{
+              matcher: '^(Bash|exec_command)$',
+              hooks: [{ type: 'command', command: guard.readCommand, timeout: 5 }],
+            }] : []),
             {
               matcher: '.*',
               hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 2147483 }],

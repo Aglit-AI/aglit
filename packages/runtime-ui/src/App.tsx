@@ -302,7 +302,7 @@ function RemoteScopedApp() {
     </React.Suspense>
   ) : (
     <>
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc] text-neutral-900">
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[var(--aglit-color-canvas)] text-[var(--aglit-color-text)]">
         {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
           <RemoteMobileAppDownloadHint
             bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
@@ -1895,7 +1895,7 @@ function AppShell({
 
       {!remoteScoped && initialSetupChecked && modelSetupEmployeeId && (
         <Dialog isOpen onClose={() => setModelSetupEmployeeId(null)} title="Models" showHeaderIcon={false}
-          maxWidth="lg" zIndex={100016} className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950">
+          maxWidth="lg" zIndex={100016} className="bg-white text-[var(--aglit-color-text)]" contentClassName="bg-white text-[var(--aglit-color-text)]">
           <div className="p-5"><React.Suspense fallback={<p role="status">Loading model settings…</p>}>
             <AgentModelsSettings employeeId={modelSetupEmployeeId} />
           </React.Suspense></div>

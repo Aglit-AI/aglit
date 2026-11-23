@@ -261,15 +261,24 @@ sequenceDiagram
     Preview-->>Adapter: persisted file frame / preview
 ```
 
-## Guarded native repository search
+## Read-only native tools
 
-Sessions with authorized `p1_file` search access expose Codex's native command tool through a
-deny-by-default `PreToolUse` boundary. The boundary accepts only one direct `rg` invocation, rejects
-shell composition and non-allowlisted flags (including `--pre`), requires concrete search roots to
-resolve inside the authorized workspace, and rewrites approved calls to the trusted absolute
-`rg` binary. Codex stays in its read-only or workspace-write sandbox with network disabled; native
-search never enables the approvals-and-sandbox bypass. Set
-`AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS=0` as an emergency kill switch.
+Auto-approved Codex sessions whose `p1_file` access is unrestricted (no per-action or path
+context) on a POSIX host get Codex's own `view_image` and shell tools in read-only mode. The
+orchestrator passes `--aglit-enable-native-read-tools` and `AGLIT_CODEX_NATIVE_READ_ENABLED=1`;
+the adapter writes `hooks/native-read-guard.cjs`, a deny-by-default `PreToolUse` hook matched to
+`Bash`/`exec_command`. It admits one direct `rg`, `cat`, `head`, `tail`, `sed -n <range>p`, `wc`,
+`ls` or `nl` command, rejects shell composition, `$` expansion and non-allowlisted flags (including
+`rg --pre` and `tail -f`), strips sandbox-escalation fields, and rewrites the call to the trusted
+absolute binary. Codex keeps its read-only or workspace-write sandbox with network disabled; read
+mode never enables the approvals-and-sandbox bypass. The `mcp-only-guard` still denies every other
+native tool. Completed native commands appear in the timeline as Terminal entries through the
+lifecycle `PostToolUse` hook.
+
+In read mode the dynamic catalogue drops `p1_file` `search`, `search_paths` and `search_content`
+and its namespace description tells the model to use the native shell and `view_image`; `p1_file`
+`view` stays for PDFs and other documents, and every write stays on Aglit tools. Set
+`AGLIT_ENABLE_CODEX_NATIVE_READ_TOOLS=0` as an emergency kill switch.
 
 Background task sessions with `autoApproveTools` keep that sandbox and set the generated Aglit MCP
 server's `default_tools_approval_mode` to `approve`. Codex otherwise rejects MCP tools carrying
@@ -278,41 +287,20 @@ the request reaches Aglit's server. Aglit's session-scoped approval middleware r
 truth; this server setting only prevents a second provider-owned approval boundary from cancelling
 calls that Aglit has already authorized.
 
-The authorized search workspace is propagated separately from the provider process cwd. Explicit
-session project paths are preferred. When `p1_file` search is authorized without an explicit
-project, the user's home directory is the conservative native-search root; packaged
-application-generation directories are never accepted as workspaces. The adapter realpaths the selected directory before
-generating the hook and removes any stale hook when the root is missing or invalid, so native
-command execution fails closed.
-
-Completed `command_execution` search events are parsed into the canonical generated `p1_file`
-`search_content` or `search_paths` input and mirrored asynchronously. The mirror supplies backend
-presentation metadata and persists the normal Aglit search preview; it does not put another search
-decision into the model loop. File-search previews remain attached to the collapsed final assistant
-card just like completed file-view previews.
-
-`p1_code` Codex launches use the same contract. Their required explicit `projectPath` becomes the
-guard root, the generated session-scoped Codex home contains the same hook, and completed one-shot
-JSONL command events are decoded and replayed through the same preview mirror into the caller's
-canonical agent/session scope. `p1_code` awaits that mirror before reporting completion and resolves
-relative native-search roots against the actual coding command working directory, rather than the
-packaged app process directory. The coding subprocess does not gain arbitrary shell access from
-this feature.
-
 ```mermaid
 sequenceDiagram
     participant Codex
-    participant Guard as PreToolUse search guard
-    participant RG as trusted rg binary
-    participant Adapter as Codex adapter
-    participant Preview as p1_file search preview
+    participant Guard as PreToolUse read guard
+    participant Bin as trusted read binary
+    participant Hook as PostToolUse lifecycle hook
+    participant Timeline as Aglit Terminal entry
     Codex->>Guard: Bash(command)
-    alt direct allowlisted rg inside workspace
+    alt one direct allowlisted read command
         Guard-->>Codex: allow + rewritten trusted command
-        Codex->>RG: sandboxed repository search
-        RG-->>Codex: search output
-        Codex-->>Adapter: completed command_execution
-        Adapter->>Preview: asynchronous canonical search mirror
+        Codex->>Bin: sandboxed read
+        Bin-->>Codex: output
+        Codex-->>Hook: completed tool use
+        Hook->>Timeline: recorded native command and output
     else any other command or unsafe option
         Guard-->>Codex: deny before side effects
     end

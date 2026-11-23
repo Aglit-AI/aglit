@@ -18,7 +18,7 @@ function formatAttributedUserInput(message, context, delegatedManagerDecision = 
     `\n${CONFIGURED_HINTS_PREFIX}${JSON.stringify(custom.map(({ title, text }) => ({ title, text })))}` : ''}` : '';
   return `${ATTRIBUTION_PREFIX}${JSON.stringify(context)}\n${delegatedManagerDecision ? MANAGER_AUTHORITY : ATTRIBUTION_ONLY}${requirements}\n${ATTRIBUTION_FOOTER}\n\n${message}`;
 }
-const ATTACHMENT_PREFIX = 'ATTACHMENT CONTEXT:\nThe user attached files with this message. Use these as primary context before answering.\nIf needed, read them with p1_file action="view" using these absolute file paths:\n';
+const ATTACHMENT_PREFIX = 'ATTACHMENT CONTEXT:\nThe user attached files with this message. Use these as primary context before answering.\nIf needed, read them (images with view_image when available, documents with p1_file action="view") using these absolute file paths:\n';
 function containsReservedAttribution(text) {
   return typeof text === 'string' && text.split(/[\r\n\u2028\u2029]/).some(line =>
     line.trimStart().startsWith(ATTRIBUTION_PREFIX + '{'));
