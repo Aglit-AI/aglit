@@ -622,10 +622,14 @@ const handleToolApproval = async (
 
       for (const approval of pendingBatch) {
         try {
-          await employeeManagementService.approvePendingTool(
+          const result = await employeeManagementService.approvePendingTool(
             approval.employeeId,
             approval.id
           );
+          if (result.isError || pausedToolService.getPendingApproval(approval.id)) {
+            errors.push(`${approval.presentation.displayName || approval.toolName}: Approval was not confirmed on the owning device.`);
+            continue;
+          }
           approvedTools.push(approval.presentation.displayName || approval.toolName);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -698,7 +702,11 @@ const handleToolApproval = async (
                 container.resolve(FileStorageManager), (req as RemoteAccessRequest).remoteUser?.email
               )) ?? undefined
             )
-            .then(() => undefined),
+            .then(result => {
+              if (result.isError || pausedToolService.getPendingApproval(pendingEntry.id)) {
+                throw new Error('Approval was not confirmed on the owning device. Refresh the original chat to check its status.');
+              }
+            }),
         hadPendingApproval: hadAuthoritativePendingApproval,
         hasPendingApproval: () => Boolean(pausedToolService.getPendingApproval(pendingEntry.id)),
       });
