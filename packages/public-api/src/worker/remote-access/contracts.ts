@@ -139,8 +139,6 @@ export interface RemoteChatEnv extends PrivateDeviceTransportEnv {
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SESSION_HMAC_SECRET?: string;
-  CLOUDFLARE_REALTIME_APP_ID?: string;
-  CLOUDFLARE_REALTIME_API_TOKEN?: string;
   DOMAIN_NAME?: string;
   ENVIRONMENT: string;
   DEBUG?: string;

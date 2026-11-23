@@ -56,7 +56,6 @@ export {
   isDeviceViewerAuthorizedByTeam,
 } from './team-device-access';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
-import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-health';
 import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
 import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-auth';
 import {
@@ -3838,9 +3837,6 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
         status: 'ok',
         service: 'remote-access-api',
         environment: env.ENVIRONMENT,
-        services: {
-          cloudflareRealtimeSfu: getCloudflareRealtimeHealth(env),
-        },
         timestamp: new Date().toISOString(),
       });
     });
