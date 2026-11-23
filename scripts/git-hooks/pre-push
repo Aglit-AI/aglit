@@ -1,0 +1,51 @@
+#!/bin/sh
+# Run the merge guards (scripts/dev/merge-guards.cjs) on what a push adds to
+# master: recent fixes undone by a stale checkpoint or merge, "@aglit-ai/" text
+# the SDK declarations reject, email literals the release scanner rejects,
+# release inputs importing uncovered files, stale Host viewer pins and mobile
+# interface steps the iOS build refuses. Each would otherwise fail hours later
+# in a Pipeline build. Reads Git objects only; takes seconds.
+#
+# The guards come from the pushed commit itself, so a checkout whose files lag
+# master still runs the current rules.
+#
+# Install: scripts/dev/install-git-guards.sh
+# Intended finding: "Merge-Guard-Allow: <guard>" in a commit message of the
+# range, or AGLIT_MERGE_GUARD_ALLOW=<guard>[,<guard>] for one push.
+# Policy: docs/agent-guidance/shared-checkout-concurrency.md
+
+zero=0000000000000000000000000000000000000000
+PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v node >/dev/null 2>&1 || { echo "pre-push: node not found; merge guards skipped" >&2; exit 0; }
+root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd)
+
+tmp=
+cleanup() { [ -n "$tmp" ] && rm -rf "$tmp"; }
+trap cleanup EXIT
+
+status=0
+updates=$(cat)
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = refs/heads/master ] || continue
+  [ "$local_sha" = "$zero" ] && continue
+  [ "$remote_sha" = "$zero" ] && continue
+  if ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    echo "pre-push: master tip ${remote_sha%"${remote_sha#????????????}"} is not fetched here; merge guards skipped" >&2
+    continue
+  fi
+  [ -n "$tmp" ] || tmp=$(mktemp -d "${TMPDIR:-/tmp}/aglit-merge-guards.XXXXXX") || exit 1
+  if ! git cat-file blob "$local_sha:scripts/dev/merge-guards.cjs" > "$tmp/merge-guards.cjs" 2>/dev/null; then
+    echo "pre-push: the pushed commit has no scripts/dev/merge-guards.cjs; merge guards skipped" >&2
+    continue
+  fi
+  node "$tmp/merge-guards.cjs" --source "$root" --base "$remote_sha" --commit "$local_sha" >&2
+  case $? in
+    0) ;;
+    1) status=1 ;;
+    *) echo "pre-push: merge guards could not run; push allowed" >&2 ;;
+  esac
+done <<UPDATES
+$updates
+UPDATES
+[ "$status" = 0 ] || echo "pre-push: refused the push to master (merge guards above)" >&2
+exit $status

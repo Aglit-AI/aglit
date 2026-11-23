@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+'use strict';
+// Fast guards on what a merge or push adds to the base branch. Each one is a
+// release check that otherwise fails hours later inside a Pipeline build:
+//
+//   revert                  the range undoes a recent base commit (a stale
+//                           checkpoint or merge restoring old file content)
+//   sdk-private-text        "@aglit-ai/" text where the SDK inlines it into its
+//                           public declarations (packages/sdk/scripts/build-production.js)
+//   email-literal           an email address in shipped package source; the
+//                           release scanner rejects the packaged member
+//   release-input-coverage  a release input now imports a file outside its
+//                           package's release inputs (scripts/deploy/package-release-inputs.cjs)
+//   viewer-policy-pins      Host managed-viewer pins no longer match their
+//                           schemas (packages/host-app/scripts/check-managed-viewer-policy.cjs)
+//   mobile-interface-prep   packages/types generate:interfaces runs a command the
+//                           mobile build source refuses (scripts/mobile/prepare-build-source.cjs)
+//
+// Reads Git objects only (no checkout, install or build), so it takes seconds.
+// Build and type checks of the merged tree are verify-merge-tree.cjs.
+//
+//   node scripts/dev/merge-guards.cjs --base <commit> --commit <commit> [--source <checkout>]
+// scripts/git-hooks/pre-push runs it for every push to master.
+//
+// A finding that is intended: add a trailer to a commit in the range,
+//   Merge-Guard-Allow: <guard> [<base commit prefix>, for revert]
+// or, for one CLI push, AGLIT_MERGE_GUARD_ALLOW=<guard>[,<guard>].
+// Policy: docs/agent-guidance/shared-checkout-concurrency.md
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+
+const GIT = fs.existsSync('/usr/bin/git') ? '/usr/bin/git' : 'git';
+const REVERT_WINDOW = '21 days ago';
+const SHIPPED = /^packages\/(?:desktop-app|cli|sdk|host-app|runtime-ui|shared-ui|types|public-api|pipeline-app|mobile-app|crypto|public-api-client)\//;
+const NOT_SHIPPED = /(?:^|\/)(?:docs?|tests?|__tests__|fixtures?|scripts|e2e)\/|\.(?:md|mdx|txt|test\.[cm]?[jt]sx?|spec\.[cm]?[jt]sx?)$/i;
+const EMAIL = /[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[A-Za-z0-9][A-Za-z0-9.-]{0,190}\.[A-Za-z]{2,63}\b/;
+const PLACEHOLDER_EMAIL = /@(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:example|invalid|test|localhost))\b/i;
+
+function createReader(source) {
+  const run = (args, { allowFail = false, buffer = false } = {}) => {
+    const result = spawnSync(GIT, ['-C', source, ...args], { encoding: buffer ? 'buffer' : 'utf8', maxBuffer: 1 << 30,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      if (allowFail) return null;
+      throw Error(`git ${args[0]} failed: ${String(result.stderr).trim().split('\n')[0]}`);
+    }
+    return result.stdout;
+  };
+  const cache = new Map();
+  const blob = (commit, file, buffer = false) => {
+    const key = `${buffer ? 'b' : 't'}${commit}:${file}`;
+    if (!cache.has(key)) cache.set(key, run(['cat-file', 'blob', `${commit}:${file}`], { allowFail: true, buffer }));
+    return cache.get(key);
+  };
+  const ids = new Map();
+  const oid = (commit, file) => {
+    const key = `${commit}:${file}`;
+    if (!ids.has(key)) ids.set(key, String(run(['rev-parse', '--verify', '-q', key], { allowFail: true }) ?? '').trim() || null);
+    return ids.get(key);
+  };
+  return { run, text: args => run(args).trim(), blob, oid };
+}
+
+// `git diff -U0` / `git log -p -U0` text → Map(file → { added, removed }).
+function parsePatch(text) {
+  const files = new Map();
+  let current = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('diff --git ')) { current = null; continue; }
+    if (line.startsWith('+++ ')) {
+      const name = line.slice(4);
+      current = name === '/dev/null' ? null : name.replace(/^b\//, '');
+      if (current && !files.has(current)) files.set(current, { added: [], removed: [] });
+      continue;
+    }
+    if (line.startsWith('--- ') || !current) continue;
+    if (line.startsWith('+')) files.get(current).added.push(line.slice(1));
+    else if (line.startsWith('-')) files.get(current).removed.push(line.slice(1));
+  }
+  return files;
+}
+
+// Lines worth matching across versions: long enough to be specific.
+const significant = line => { const value = line.trim(); return value.length >= 12 && !/^[\s{}()[\];,'"`]*$/.test(value) ? value : null; };
+const lineSet = text => new Set(String(text ?? '').split('\n').map(significant).filter(Boolean));
+
+function revertGuard(context) {
+  const files = [...context.diff].filter(([, change]) => change.removed.length).map(([file]) => file).slice(0, 1500);
+  if (!files.length) return [];
+  const log = context.git.run(['log', '--no-merges', '-p', '-U0', '--no-renames', '--no-color', `--since=${REVERT_WINDOW}`,
+    '--max-count=400', '--format=%x00%H%x09%s', context.base, '--', ...files]);
+  const reverted = new Set([...context.messages.matchAll(/This reverts commit ([0-9a-f]{40})/g)].map(match => match[1]));
+  const findings = [];
+  for (const chunk of log.split('\0').slice(1)) {
+    const newline = chunk.indexOf('\n');
+    const [sha, subject] = chunk.slice(0, newline < 0 ? chunk.length : newline).split('\t');
+    if (reverted.has(sha) || context.allowed('revert', sha)) continue;
+    for (const [file, change] of parsePatch(chunk.slice(newline + 1))) {
+      const merged = context.diff.get(file);
+      if (!merged) continue;
+      const mergeText = context.git.blob(context.commit, file);
+      if (mergeText === null) continue; // Deleting a whole file is a decision, not a stale restore.
+      // A stale checkpoint or merge brings back the exact file from before the commit.
+      const now = context.git.oid(context.commit, file);
+      if (now === context.git.oid(`${sha}^`, file) && now !== context.git.oid(context.base, file)) {
+        findings.push(`${file}: undoes ${sha.slice(0, 10)} "${subject}" (the file is back exactly as it was before that commit)`);
+        continue;
+      }
+      const baseLines = lineSet(context.git.blob(context.base, file)), mergeLines = lineSet(mergeText);
+      const removedNow = new Set(merged.removed.map(significant).filter(Boolean));
+      const kept = [...new Set(change.added.map(significant).filter(Boolean))].filter(line => baseLines.has(line));
+      if (kept.length < 2) continue;
+      const gone = kept.filter(line => removedNow.has(line) && !mergeLines.has(line));
+      if (gone.length / kept.length < 0.8) continue;
+      const replaced = [...new Set(change.removed.map(significant).filter(Boolean))].filter(line => !baseLines.has(line));
+      const restored = replaced.filter(line => mergeLines.has(line));
+      // Removing what a commit added can be a deliberate rewrite; restoring what it
+      // replaced as well is what a stale checkpoint or merge looks like.
+      if (restored.length < 2 || restored.length / replaced.length < 0.5) continue;
+      findings.push(`${file}: undoes ${sha.slice(0, 10)} "${subject}" (${gone.length} of its ${kept.length} lines removed, ` +
+        `${restored.length} of the ${replaced.length} lines it replaced restored), e.g. ${JSON.stringify(gone[0].slice(0, 120))}`);
+    }
+  }
+  return findings;
+}
+
+const importStatement = /^\s*(?:import\b.*\bfrom\s*|export\b.*\bfrom\s*|import\s*)['"]@aglit-ai\/|(?:require|import)\s*\(\s*['"]@aglit-ai\//;
+function sdkPrivateTextGuard(context) {
+  const findings = [];
+  for (const [file, change] of context.diff) {
+    if (!/^packages\/(?:types\/(?:schema|src)|sdk\/src|crypto\/src|public-api-client\/src)\//.test(file)) continue;
+    for (const line of change.added) {
+      if (!line.includes('@aglit-ai/') || importStatement.test(line) || (/\.ya?ml$/.test(file) && /^\s*#/.test(line))) continue;
+      findings.push(`${file}: ${JSON.stringify(line.trim().slice(0, 140))} — the SDK inlines this into its public declarations and rejects "@aglit-ai/" text`);
+    }
+  }
+  return findings;
+}
+
+function emailLiteralGuard(context) {
+  const findings = [];
+  for (const [file, change] of context.diff) {
+    if (!SHIPPED.test(file) || NOT_SHIPPED.test(file)) continue;
+    for (const line of change.added) {
+      const match = EMAIL.exec(line);
+      if (!match || PLACEHOLDER_EMAIL.test(match[0])) continue;
+      findings.push(`${file}: email address ${JSON.stringify(match[0])} — the release scanner rejects it in packaged output; derive it at runtime or move it to deployment config`);
+    }
+  }
+  return findings;
+}
+
+// The base commit's own release-input rules, loaded from the merged tree.
+function loadFromTree(context, file) {
+  const text = context.git.blob(context.commit, file);
+  if (text === null) return null;
+  const module = { exports: {} };
+  new Function('module', 'exports', 'require', text)(module, module.exports, name => { throw Error(`${file} requires ${name}`); });
+  return module.exports;
+}
+
+function releaseInputCoverageGuard(context) {
+  const changed = [...context.diff].filter(([, change]) => change.added.some(line => /['"]\.\.?\//.test(line)));
+  if (!changed.length) return [];
+  const scope = loadFromTree(context, 'scripts/deploy/package-release-inputs.cjs');
+  if (!scope?.releaseInputs) return [];
+  const readManifest = relative => {
+    const text = context.git.blob(context.commit, relative);
+    if (text === null) throw Object.assign(Error(`missing ${relative}`), { code: 'ENOENT' });
+    return JSON.parse(text);
+  };
+  const sets = [];
+  for (const [name, platform] of [['desktop-app', 'mac'], ['desktop-app', 'win'], ['host-app', 'mac'], ['host-app', 'win']]) {
+    try { sets.push({ label: `${name} ${platform}`, inputs: scope.releaseInputs(name, platform, readManifest) }); } catch { /* Not a release of this package. */ }
+  }
+  const covered = (inputs, file) => inputs.some(prefix => file === prefix || file.startsWith(prefix + '/'));
+  const tree = context.tree();
+  const resolve = (from, specifier) => {
+    const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier));
+    const stem = base.replace(/\.(?:c|m)?js$/, '');
+    const candidates = [base, ...['.ts', '.tsx', '.js', '.cjs', '.mjs', '.json', '.d.ts'].flatMap(ext => [stem + ext, base + ext]),
+      ...['ts', 'tsx', 'js', 'cjs'].map(ext => `${base}/index.${ext}`)];
+    return candidates.find(candidate => tree.has(candidate)) ?? null;
+  };
+  const findings = new Set();
+  const specifiers = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s*)['"](\.\.?\/[^'"]+)['"]/g;
+  for (const [file, change] of changed) {
+    const owners = sets.filter(set => covered(set.inputs, file));
+    if (!owners.length) continue;
+    for (const line of change.added) for (const [, specifier] of line.matchAll(specifiers)) {
+      const target = resolve(file, specifier);
+      if (!target || target.split('/').includes('node_modules')) continue;
+      for (const set of owners) if (!covered(set.inputs, target)) {
+        findings.add(`${file} (a ${set.label} release input) now imports ${target}, which is not one; add it in scripts/deploy/package-release-inputs.cjs`);
+      }
+    }
+  }
+  return [...findings];
+}
+
+function viewerPolicyPinsGuard(context) {
+  const policy = 'packages/host-app/src/managed-viewer-route-policy.ts';
+  const text = context.git.blob(context.commit, policy);
+  if (text === null) return [];
+  const pins = [...text.matchAll(/"([^"\n]+)":\s*"([0-9a-f]{64})"/g)].map(([, file, sha]) => ({ file, sha }));
+  if (!pins.some(pin => context.diff.has(pin.file)) && !context.diff.has(policy)) return [];
+  return pins.filter(pin => {
+    const bytes = context.git.blob(context.commit, pin.file, true);
+    return !bytes || crypto.createHash('sha256').update(bytes).digest('hex') !== pin.sha;
+  }).map(pin => `${policy}: pin for ${pin.file} is stale; run node packages/host-app/scripts/check-managed-viewer-policy.cjs --write and commit the result`);
+}
+
+// Same admission as prepareBuildSource() in scripts/mobile/prepare-build-source.cjs.
+function mobileInterfacePrepGuard(context) {
+  const manifest = 'packages/types/package.json';
+  if (!context.diff.has(manifest)) return [];
+  let scripts;
+  try { scripts = JSON.parse(context.git.blob(context.commit, manifest)).scripts ?? {}; } catch { return [`${manifest} is not valid JSON`]; }
+  const findings = [], visiting = new Set(), tree = context.tree();
+  let commands = 0;
+  const expand = name => {
+    if (visiting.has(name) || typeof scripts[name] !== 'string') { findings.push(`${manifest}: script "${name}" is missing or recursive`); return; }
+    visiting.add(name);
+    for (const command of scripts[name].split(/\s*&&\s*/)) {
+      const nested = /^pnpm run ([a-z0-9:-]+)$/.exec(command);
+      if (nested) { expand(nested[1]); continue; }
+      const node = /^node (\.\.\/\.\.\/scripts\/sync\/[a-z0-9-]+\.js)$/.exec(command);
+      if (!node || ++commands > 32) { findings.push(`${manifest}: generate:interfaces runs "${command}"; the mobile build source only admits "node ../../scripts/sync/<name>.js" steps`); continue; }
+      const file = path.posix.normalize(path.posix.join('packages/types', node[1]));
+      if (!tree.has(file)) findings.push(`${manifest}: generate:interfaces runs ${file}, which does not exist`);
+    }
+    visiting.delete(name);
+  };
+  expand('generate:interfaces');
+  return findings;
+}
+
+const GUARDS = [
+  ['revert', revertGuard],
+  ['sdk-private-text', sdkPrivateTextGuard],
+  ['email-literal', emailLiteralGuard],
+  ['release-input-coverage', releaseInputCoverageGuard],
+  ['viewer-policy-pins', viewerPolicyPinsGuard],
+  ['mobile-interface-prep', mobileInterfacePrepGuard],
+];
+
+function runMergeGuards({ source, base, commit, allow = process.env.AGLIT_MERGE_GUARD_ALLOW ?? '' }) {
+  const git = createReader(source);
+  base = git.text(['rev-parse', '--verify', `${base}^{commit}`]);
+  commit = git.text(['rev-parse', '--verify', `${commit}^{commit}`]);
+  const messages = git.run(['log', '--format=%B', `${base}..${commit}`]);
+  const allowances = [...String(allow).split(',').map(value => value.trim()).filter(Boolean),
+    ...[...messages.matchAll(/^Merge-Guard-Allow:[ \t]*(.+)$/gim)].map(match => match[1].trim())];
+  const allowed = (guard, sha) => allowances.some(entry => {
+    const [name, prefix] = entry.split(/\s+/);
+    return name === guard && (!prefix || !sha || (prefix.length >= 7 && sha.startsWith(prefix)));
+  });
+  let tree = null;
+  const context = { git, base, commit, messages, allowed,
+    diff: parsePatch(git.run(['diff', '-U0', '--no-renames', '--no-color', base, commit])),
+    tree: () => tree ??= new Set(git.run(['ls-tree', '-r', '--name-only', commit]).split('\n').filter(Boolean)) };
+  const guards = GUARDS.map(([name, guard]) => {
+    const started = Date.now();
+    try {
+      const findings = guard(context);
+      const skipped = findings.length > 0 && allowed(name);
+      return { name, ok: !findings.length || skipped, allowed: skipped, findings, ms: Date.now() - started };
+    } catch (error) {
+      // A guard that cannot run must not block a merge; say so instead.
+      return { name, ok: true, error: error.message, findings: [], ms: Date.now() - started };
+    }
+  });
+  return { ok: guards.every(guard => guard.ok), base, commit, changed: context.diff.size, guards };
+}
+
+module.exports = { runMergeGuards };
+
+if (require.main === module) {
+  const argv = process.argv.slice(2);
+  const value = name => { const index = argv.indexOf(name); return index < 0 ? undefined : argv[index + 1]; };
+  try {
+    const source = path.resolve(value('--source') ?? process.cwd());
+    if (!value('--base') || !value('--commit')) throw Error('--base and --commit are required');
+    const result = runMergeGuards({ source, base: value('--base'), commit: value('--commit') });
+    console.log(`Merge guards for ${result.base.slice(0, 10)}..${result.commit.slice(0, 10)} (${result.changed} file(s)):`);
+    for (const guard of result.guards) {
+      const state = guard.error ? 'skip' : guard.allowed ? 'allow' : guard.ok ? 'ok  ' : 'FAIL';
+      console.log(`${state} ${guard.name} (${guard.ms} ms)${guard.error ? ` — could not run: ${guard.error}` : ''}`);
+      for (const finding of guard.findings) console.log(`       ${finding}`);
+    }
+    if (!result.ok) {
+      console.log('Fix the findings above. If one is intended, add "Merge-Guard-Allow: <guard>" to a commit message in the range' +
+        ' (for revert, "Merge-Guard-Allow: revert <commit>"), or set AGLIT_MERGE_GUARD_ALLOW=<guard> for this push.');
+    }
+    process.exitCode = result.ok ? 0 : 1;
+  } catch (error) {
+    console.error(`merge-guards: ${error.message}`);
+    process.exitCode = 2;
+  }
+}
