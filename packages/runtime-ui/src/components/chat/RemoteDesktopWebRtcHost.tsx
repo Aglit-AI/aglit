@@ -373,55 +373,6 @@ const roundNumber = (value: number | undefined, digits = 1): number | undefined 
 const getInputSentAtMs = (message: WebRtcInputMessage): number | undefined =>
   getFiniteNumber(message.clientSentAtEpochMs) ?? getFiniteNumber(message.sentAt);
 
-// Dropped files larger than one DataChannel message (Chromium caps SCTP
-// messages near 256 KiB) arrive as ordered chunks. Reassemble them here so a
-// file enters the bounded reliable queue as one input instead of hundreds.
-const FILE_DROP_TRANSFER_TTL_MS = 120_000;
-const FILE_DROP_MAX_CHUNKS = 16_384;
-const pendingFileDropTransfers = new WeakMap<
-  object,
-  Map<string, { chunks: string[]; received: number; updatedAt: number }>
->();
-const collectFileDropChunk = (
-  connection: object,
-  message: Extract<WebRtcInputMessage, { type: 'fileDrop' }>
-): Extract<WebRtcInputMessage, { type: 'fileDrop' }> | null => {
-  const { transferId, chunkIndex, chunkCount } = message;
-  if (typeof chunkCount !== 'number' || chunkCount <= 1) {
-    return message;
-  }
-  if (
-    typeof transferId !== 'string' || !transferId || transferId.length > 128 ||
-    typeof chunkIndex !== 'number' || !Number.isInteger(chunkIndex) || !Number.isInteger(chunkCount) ||
-    chunkIndex < 0 || chunkIndex >= chunkCount || chunkCount > FILE_DROP_MAX_CHUNKS
-  ) {
-    return null;
-  }
-  let transfers = pendingFileDropTransfers.get(connection);
-  if (!transfers) {
-    transfers = new Map();
-    pendingFileDropTransfers.set(connection, transfers);
-  }
-  const now = Date.now();
-  for (const [id, transfer] of transfers) {
-    if (now - transfer.updatedAt > FILE_DROP_TRANSFER_TTL_MS) transfers.delete(id);
-  }
-  const transfer = transfers.get(transferId) ?? { chunks: new Array<string>(chunkCount), received: 0, updatedAt: now };
-  if (transfer.chunks.length !== chunkCount) return null;
-  transfers.set(transferId, transfer);
-  if (transfer.chunks[chunkIndex] === undefined) {
-    transfer.chunks[chunkIndex] = message.dataBase64 ?? '';
-    transfer.received += 1;
-  }
-  transfer.updatedAt = now;
-  if (transfer.received < chunkCount) {
-    return null;
-  }
-  transfers.delete(transferId);
-  const { transferId: _transferId, chunkIndex: _chunkIndex, chunkCount: _chunkCount, ...rest } = message;
-  return { ...rest, dataBase64: transfer.chunks.join('') };
-};
-
 const getInputAgeMs = (message: WebRtcInputMessage, now = Date.now()): number | undefined => {
   const sentAt = getInputSentAtMs(message);
   if (sentAt === undefined) {
@@ -3965,12 +3916,12 @@ export function RemoteDesktopWebRtcHostProvider({
             // Preserve the final pointer position before ordered button/key boundaries while
             // still allowing intermediate move/drag samples to be coalesced and dropped.
             if (!nativeDesktop) flushPendingMoveInput(connection);
-            const reliableMessage = parsed.type === 'fileDrop'
-              ? collectFileDropChunk(connection, parsed)
-              : parsed;
-            if (!reliableMessage) {
-              return;
-            }
+            // Chunk transfers use the authenticated HTTP lane only. Never reinterpret
+            // versioned events or an older viewer's partial fileDrop as a whole file.
+            if ((parsed as {type:string}).type === 'fileDropChunkV1' ||
+                parsed.type === 'fileDrop' &&
+                ['transferId','chunkIndex','chunkCount'].some(key => key in parsed)) return;
+            const reliableMessage = parsed;
             flushPendingBufferedInput(connection);
             void enqueueReliableInput(connection, reliableMessage, currentSessionId, receivedAt)
               .then(() => {

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as fs from 'fs';
 import { dispatchRegisteredDeviceInput } from '../../devices/registered-device-input';
 import * as os from 'os';
@@ -495,73 +496,61 @@ const toNumericWindowId = (value: string | undefined): number | null => {
 // a title-bar drag maps against the bounds it started with instead of chasing
 // the moving window.
 const INPUT_TARGET_CACHE_TTL_MS = 500;
+const INPUT_TARGET_PIN_MAX_MS = 30_000;
+const inputTargetScope = new AsyncLocalStorage<{employeeId:string;sessionId:string}>();
 type ResolvedDesktopInputTarget = Awaited<ReturnType<typeof resolveDesktopInputTargetUncached>>;
-const inputTargetCache = new Map<
-  string,
-  { resolvedAt: number; pinned: boolean; promise: Promise<ResolvedDesktopInputTarget> }
->();
-const inputTargetCacheKey = (target: WebRtcInputTarget): string =>
-  [
-    target.streamType,
-    target.appId ?? '',
-    target.windowId ?? '',
-    typeof target.displayId === 'number' ? String(target.displayId) : '',
-  ].join('\u0000');
-
+const inputTargetCache = new Map<string, {
+  resolvedAt:number; pinnedUntil:number; sessionKey:string;
+  promise:Promise<ResolvedDesktopInputTarget>;
+}>();
+const inputTargetCacheKey = (target:WebRtcInputTarget):string =>
+  JSON.stringify([inputTargetScope.getStore(), target]);
+const inputTargetSessionKey = (employeeId:string, sessionId:string, webrtcSessionId:string) =>
+  JSON.stringify([employeeId, sessionId, webrtcSessionId]);
+export const clearRemoteDesktopInputTargetCache = (
+  employeeId:string, sessionId:string, webrtcSessionId:string
+):void => {
+  const sessionKey=inputTargetSessionKey(employeeId,sessionId,webrtcSessionId);
+  for(const [key,entry] of inputTargetCache) if(entry.sessionKey===sessionKey) inputTargetCache.delete(key);
+};
 const resolveDesktopInputTarget = (
-  target: WebRtcInputTarget,
-  options: { fresh?: boolean } = {}
-): Promise<ResolvedDesktopInputTarget> => {
-  const key = inputTargetCacheKey(target);
-  const cached = inputTargetCache.get(key);
-  if (
-    cached &&
-    !options.fresh &&
-    (cached.pinned || Date.now() - cached.resolvedAt < INPUT_TARGET_CACHE_TTL_MS)
-  ) {
+  target:WebRtcInputTarget, options:{fresh?:boolean}={}
+):Promise<ResolvedDesktopInputTarget> => {
+  const scope=inputTargetScope.getStore();
+  if(!scope) return resolveDesktopInputTargetUncached(target);
+  const now=Date.now(), key=inputTargetCacheKey(target), cached=inputTargetCache.get(key);
+  if(cached && !options.fresh &&
+      (cached.pinnedUntil>now || now-cached.resolvedAt<INPUT_TARGET_CACHE_TTL_MS))
     return cached.promise;
-  }
-  const entry = {
-    resolvedAt: Date.now(),
-    pinned: cached?.pinned ?? false,
-    promise: resolveDesktopInputTargetUncached(target),
-  };
-  inputTargetCache.set(key, entry);
-  entry.promise.catch(() => {
-    if (inputTargetCache.get(key) === entry) {
-      inputTargetCache.delete(key);
-    }
-  });
-  if (inputTargetCache.size > 64) {
-    const oldest = inputTargetCache.keys().next().value;
-    if (oldest !== undefined && oldest !== key) inputTargetCache.delete(oldest);
+  const entry={resolvedAt:now,pinnedUntil:0,
+    sessionKey:inputTargetSessionKey(scope.employeeId,scope.sessionId,target.webrtcSessionId),
+    promise:resolveDesktopInputTargetUncached(target)};
+  inputTargetCache.set(key,entry);
+  entry.promise.catch(()=>{if(inputTargetCache.get(key)===entry)inputTargetCache.delete(key);});
+  if(inputTargetCache.size>64){
+    const oldest=inputTargetCache.keys().next().value;
+    if(oldest!==undefined&&oldest!==key)inputTargetCache.delete(oldest);
   }
   return entry.promise;
 };
-
-const withInputTargetGesture = async <T>(
-  message: WebRtcInputMessage,
-  dispatch: () => Promise<T>
-): Promise<T> => {
-  const key = inputTargetCacheKey(message.target);
-  if (message.type === 'mouseDown' || message.type === 'click' || message.type === 'drag') {
-    // A new gesture always maps against the window's current bounds.
-    await resolveDesktopInputTarget(message.target, { fresh: true }).catch(() => undefined);
-    const entry = inputTargetCache.get(key);
-    if (entry && message.type === 'mouseDown') entry.pinned = true;
+const withInputTargetGesture = <T>(
+  employeeId:string|null|undefined, sessionId:string, message:WebRtcInputMessage,
+  dispatch:()=>Promise<T>
+):Promise<T> => inputTargetScope.run({employeeId:employeeId??'',sessionId},async()=>{
+  const key=inputTargetCacheKey(message.target);
+  if(message.type==='mouseDown'||message.type==='click'||message.type==='drag'){
+    await resolveDesktopInputTarget(message.target,{fresh:true}).catch(()=>undefined);
+    const entry=inputTargetCache.get(key);
+    if(entry&&message.type==='mouseDown')entry.pinnedUntil=Date.now()+INPUT_TARGET_PIN_MAX_MS;
   }
-  try {
-    return await dispatch();
-  } finally {
-    if (message.type === 'mouseUp' || message.type === 'click' || message.type === 'drag') {
-      const entry = inputTargetCache.get(key);
-      if (entry) {
-        entry.pinned = false;
-        entry.resolvedAt = Math.min(entry.resolvedAt, Date.now() - INPUT_TARGET_CACHE_TTL_MS + 50);
-      }
+  try{return await dispatch();}
+  finally{
+    if(message.type==='mouseUp'||message.type==='click'||message.type==='drag'){
+      const entry=inputTargetCache.get(key);
+      if(entry){entry.pinnedUntil=0;entry.resolvedAt=Date.now()-INPUT_TARGET_CACHE_TTL_MS;}
     }
   }
-};
+});
 
 const resolveDesktopInputTargetUncached = async (target: WebRtcInputTarget) => {
   if (target.streamType === 'desktop') {
@@ -665,8 +654,12 @@ const mapBrowserKey = (rawKey: string): string => {
 };
 
 const writeDroppedFileToTransferDirectory = async (
-  message: Extract<WebRtcInputMessage, { type: 'fileDrop' }>
+  message: Extract<WebRtcInputMessage, { type: 'fileDrop' }>,
+  assertCurrent: () => void = () => undefined
 ): Promise<string> => {
+  if (['transferId','chunkIndex','chunkCount'].some(key => key in message))
+    throw Error('Partial legacy file drops are not supported');
+  assertCurrent();
   const transfersDir = path.join(os.homedir(), 'Desktop', 'Aglit-Transfers');
   await fs.promises.mkdir(transfersDir, { recursive: true });
 
@@ -682,6 +675,7 @@ const writeDroppedFileToTransferDirectory = async (
       attempt === 1 ? safeName : `${stem} (${attempt})${extension}`
     );
     try {
+      assertCurrent();
       await fs.promises.writeFile(
         candidate,
         message.dataBase64 ? Buffer.from(message.dataBase64, 'base64') : Buffer.alloc(0),
@@ -707,7 +701,7 @@ const writeRemoteClipboardFile = async (filePath: string): Promise<boolean> => {
         const child = spawn(
           'osascript',
           ['-e', 'on run argv', '-e', 'set the clipboard to (POSIX file (item 1 of argv))', '-e', 'end run', filePath],
-          { stdio: ['ignore', 'ignore', 'pipe'] }
+          { stdio: ['ignore', 'ignore', 'ignore'], timeout: 10_000, killSignal: 'SIGKILL' }
         );
         child.on('error', reject);
         child.on('close', code => (code === 0 ? resolve() : reject(new Error(`osascript exited with ${code}`))));
@@ -719,7 +713,7 @@ const writeRemoteClipboardFile = async (filePath: string): Promise<boolean> => {
         const child = spawn(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -LiteralPath $env:AGLIT_DROPPED_FILE'],
-          { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, env: { ...process.env, AGLIT_DROPPED_FILE: filePath } }
+          { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true, timeout: 10_000, killSignal: 'SIGKILL', env: { ...process.env, AGLIT_DROPPED_FILE: filePath } }
         );
         child.on('error', reject);
         child.on('close', code => (code === 0 ? resolve() : reject(new Error(`Set-Clipboard exited with ${code}`))));
@@ -1254,7 +1248,10 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
   }
 
   if (message.type === 'fileDrop') {
-    const destPath = await writeDroppedFileToTransferDirectory(message);
+    const assertCurrent = fileDropExecutionGuards.get(message) ?? (() => undefined);
+    assertCurrent();
+    const destPath = await writeDroppedFileToTransferDirectory(message, assertCurrent);
+    assertCurrent();
 
     if (typeof message.x === 'number' && typeof message.y === 'number') {
       const point = await toScreenPoint(
@@ -1262,17 +1259,21 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
         { x: message.x, y: message.y },
         message.coordinateSystem
       );
+      assertCurrent();
       await desktopService.moveCursor(point.x, point.y);
     }
 
     const t = await resolveDesktopInputTarget(message.target);
+    assertCurrent();
     if (message.target.streamType !== 'desktop' &&
         (t.windowId === null || t.processId === null ||
           !await desktopService.focusWindow(t.appId, t.windowId, t.ownerName, t.processId))) {
       throw new Error('The original app window could not be focused.');
     }
 
+    assertCurrent();
     if (await writeRemoteClipboardFile(destPath)) {
+      assertCurrent();
       if (process.platform === 'darwin') {
         await dispatchMacWebRtcInput(
           {
@@ -1290,6 +1291,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
         await desktopService.sendKeyAction({ keys: ['v'], action: 'press', modifiers: { control: true } });
       }
     } else {
+      assertCurrent();
       await desktopService.type(quoteDroppedPath(destPath));
     }
 
@@ -1431,7 +1433,7 @@ const dispatchWebRtcInputOnce = (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> =>
-  withInputTargetGesture(message, () => dispatchWebRtcInputOnceForTarget(employeeId, sessionId, message));
+  withInputTargetGesture(employeeId, sessionId, message, () => dispatchWebRtcInputOnceForTarget(employeeId, sessionId, message));
 
 const dispatchWebRtcInputOnceForTarget = async (
   employeeId: string | null | undefined,
@@ -1710,7 +1712,22 @@ const pruneRecentInputDispatches = (now: number): void => {
   }
 };
 
+// Internal callbacks are never read from the wire message. Keep their lifetime through queue completion.
+const fileDropExecutionGuards = new WeakMap<WebRtcInputMessage, () => void>();
 export const dispatchWebRtcInput = (
+  employeeId: string | null | undefined, sessionId: string, message: WebRtcInputMessage,
+  assertFileTransferCurrent?: () => void
+): Promise<void> => {
+  if (!assertFileTransferCurrent) return dispatchWebRtcInputAdmitted(employeeId, sessionId, message);
+  if (message.type !== 'fileDrop' || fileDropExecutionGuards.has(message))
+    return Promise.reject(new Error('Invalid internal file transfer admission'));
+  fileDropExecutionGuards.set(message, assertFileTransferCurrent);
+  return dispatchWebRtcInputAdmitted(employeeId, sessionId, message).finally(() => {
+    fileDropExecutionGuards.delete(message);
+  });
+};
+
+const dispatchWebRtcInputAdmitted = (
   employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage

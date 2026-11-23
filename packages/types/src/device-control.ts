@@ -15,6 +15,22 @@ export type WebRtcInputTarget = {
 
 export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'display' | 'screen';
 
+// Versioned HTTP-only wire event. Older hosts reject this type before any file write.
+export type WebRtcFileDropChunkV1 = {
+  type: 'fileDropChunkV1';
+  target: WebRtcInputTarget;
+  transferId: string;
+  chunkIndex: number;
+  chunkCount: number;
+  name: string;
+  mimeType?: string;
+  size: number;
+  dataBase64: string;
+  x?: number;
+  y?: number;
+  coordinateSystem?: WebRtcInputCoordinateSystem;
+};
+
 export type WebRtcInputMessage =
   | {
       type: 'focus';
@@ -119,10 +135,6 @@ export type WebRtcInputMessage =
       mimeType?: string;
       size?: number;
       dataBase64?: string;
-      /** Large files arrive as ordered chunks of one transfer; the host reassembles them. */
-      transferId?: string;
-      chunkIndex?: number;
-      chunkCount?: number;
       x?: number;
       y?: number;
       coordinateSystem?: WebRtcInputCoordinateSystem;

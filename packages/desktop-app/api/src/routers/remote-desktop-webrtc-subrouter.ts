@@ -1,3 +1,5 @@
+import type { WebRtcFileDropChunkV1 } from '@aglit-ai/types/device-control';
+import { acceptFileDropChunk, cancelFileDropTransfers } from '../services/core/desktop/remote-desktop-file-drop-transfer';
 import { registeredAppWindow } from '../services/devices/app-device-surfaces';
 import type { BaseRouter } from '../utils/base-router';
 import { Response, Router, RequestHandler } from 'express';
@@ -22,6 +24,7 @@ import {
 import { DesktopService } from '../services/core/desktop-automation-service';
 import {
   dispatchWebRtcInput,
+  clearRemoteDesktopInputTargetCache,
   readRemoteClipboardText,
   type WebRtcInputCoordinateSystem,
   type WebRtcInputMessage,
@@ -1135,7 +1138,16 @@ export function addRemoteDesktopWebRtcRoutes(
         if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
           return;
         }
-        const inputMessage = parseWebRtcInputMessage(req.body);
+        const chunkWire = req.body?.type === 'fileDropChunkV1';
+        const chunkTarget = chunkWire ? parseWebRtcInputTarget(req.body.target) : null;
+        const chunkFields = ['type','target','employeeId','transferId','chunkIndex','chunkCount',
+          'name','mimeType','size','dataBase64','x','y','coordinateSystem','seq','sentAt',
+          'clientSentAtEpochMs','inputDebugId'];
+        const inputMessage = chunkWire
+          ? chunkTarget && !Object.keys(req.body).some(key => !chunkFields.includes(key))
+            ? { ...req.body, type: 'fileDropChunkV1', target: chunkTarget } as WebRtcFileDropChunkV1
+            : null
+          : parseWebRtcInputMessage(req.body);
         if (!inputMessage) {
           return res.status(400).json({ success: false, error: 'Invalid WebRTC input payload' });
         }
@@ -1198,6 +1210,31 @@ export function addRemoteDesktopWebRtcRoutes(
             success: false,
             error: 'WebRTC input target does not match the requested chat and stream session',
           });
+        }
+        if (inputMessage.type === 'fileDropChunkV1') {
+          // Assembly is deliberately after the same owner and target admission as
+          // every other input. A retired signaling session cannot finish a transfer.
+          if (!webrtcSession || webrtcSession.employeeId !== requestEmployeeId)
+            return res.status(409).json({ success:false, error:'Original WebRTC session and employee required' });
+          const isCurrent = () => {
+            const current=getRemoteDesktopWebRtcService().getSession(inputTarget.webrtcSessionId);
+            return Boolean(current && current.createdAt===webrtcSession.createdAt &&
+              current.remoteClientSessionId===webrtcSession.remoteClientSessionId &&
+              isAuthorizedRemoteDesktopInputTarget({activeStream:null,chatSessionId,
+                directSession:current,requestEmployeeId,target:inputTarget}));
+          };
+          let complete;
+          try { complete = acceptFileDropChunk(requestEmployeeId, chatSessionId, inputMessage, isCurrent); }
+          catch { return res.status(400).json({ success:false, error:'Invalid or unavailable versioned file transfer' }); }
+          if (!complete) return res.json({ success:true, accepted:true });
+          try {
+            if (!isCurrent()) return res.status(409).json({ success:false, error:'File transfer session ended' });
+            // Keep the bounded reservation until this one complete-file action settles.
+            await dispatchWebRtcInput(requestEmployeeId, chatSessionId, complete.message, () => {
+              if (!isCurrent()) throw new Error('File transfer session ended');
+            });
+            return res.json({ success:true, accepted:true });
+          } finally { complete.release(); }
         }
         // Authorization and queue admission are the HTTP contract. Input execution can involve
         // native automation and must not hold the viewer's fallback queue open until that work
@@ -1520,6 +1557,8 @@ export function addRemoteDesktopWebRtcRoutes(
         return res.status(403).json({ success: false, error: 'WebRTC session agent mismatch' });
       }
       const session = webrtc.deleteSession(webrtcSessionId);
+      cancelFileDropTransfers(requestEmployeeId, chatSessionId, webrtcSessionId);
+      clearRemoteDesktopInputTargetCache(requestEmployeeId, chatSessionId, webrtcSessionId);
       if (!session || session.chatSessionId !== chatSessionId) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
       }
