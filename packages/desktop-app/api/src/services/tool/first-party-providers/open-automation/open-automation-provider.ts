@@ -33,6 +33,12 @@ function credentialFillResult(status: string) {
 }
 
 const activeProviders = new Set<OpenAutomationProvider>();
+export function recentNativeBrowserTabCount(employeeId: string, sessionId: string): number | undefined {
+  for (const provider of activeProviders) {
+    const count = provider.recentBrowserTabCount(employeeId, sessionId);
+    if (count !== undefined) return count;
+  }
+}
 export async function disposeAllOpenAutomationProviders(): Promise<void> {
   await Promise.all([...activeProviders].map(provider => provider.dispose()));
 }
@@ -119,6 +125,10 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
   private streams = new Map<string, { abort: AbortController; timer?: NodeJS.Timeout; streamId?: string;
     inFlight?: Promise<any>; removeAbort?: () => void }>();
   constructor() { activeProviders.add(this); }
+
+  recentBrowserTabCount(employeeId: string, sessionId: string): number | undefined {
+    return this.browserService.recentTabCount(employeeId, sessionId);
+  }
   async dispose(): Promise<void> {
     this.systemPrompts.close();
     try {

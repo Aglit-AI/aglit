@@ -25,6 +25,7 @@ import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { MAX_REQUEST_ATTACHMENT_BYTES, persistRequestAttachments } from './request-attachments';
 import { queueProviderFollowUp } from './queue-provider-follow-up';
 import { withMessageSenderContext, hasUnresolvedSessionTodos } from '../chat/message-sender-context';
+import { readDeviceLoadForPrompt } from '../chat/device-load-prompt';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
 import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
@@ -853,7 +854,7 @@ const resolveOpenSessionStreamsForPrompt = (
   liveStreamStateService: StreamStateRepository,
   employeeId: string,
   sessionId: string
-): OpenSessionStreamPromptInfo[] => {
+): OpenSessionStreamPromptInfo[] | null => {
   try {
     const state = liveStreamStateService.loadState(employeeId, sessionId);
     const openStreams: OpenSessionStreamPromptInfo[] = [];
@@ -897,7 +898,7 @@ const resolveOpenSessionStreamsForPrompt = (
     return openStreams.sort((left, right) => left.streamId.localeCompare(right.streamId));
   } catch (error) {
     console.warn('[ProviderInvocationRouter] Failed to load session stream state:', error);
-    return [];
+    return null;
   }
 };
 
@@ -1766,10 +1767,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const messageHints = !hidden && !suppressUserMessageLog && authenticatedUserAuthor
         ? (await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true }))?.hints
         : undefined;
-      const attributeHumanMessage = (message: string, attributedSessionId: string): string =>
+      const attributeHumanMessage = (message: string, attributedSessionId: string, deviceLoad?: Awaited<ReturnType<typeof readDeviceLoadForPrompt>>): string =>
         !hidden && !suppressUserMessageLog && authenticatedUserAuthor
           ? withMessageSenderContext(message, authenticatedUserAuthor, null, undefined, false, messageHints,
-              hasUnresolvedSessionTodos(resolveSessionPath(storageManager, { employeeId, sessionId: attributedSessionId })))
+              hasUnresolvedSessionTodos(resolveSessionPath(storageManager, { employeeId, sessionId: attributedSessionId })), deviceLoad)
           : message;
       const normalizedCodexResumeSessionId =
         typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
@@ -3971,11 +3972,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      const openStreams = prewarm === true || taskBackedInvocation
-        ? []
+      const sessionStreams = prewarm === true || taskBackedInvocation
+        ? null
         : resolveOpenSessionStreamsForPrompt(
             liveStreamStateService, agentConfig?.id ?? employeeId, actualSessionId
           );
+      const openStreams = sessionStreams ?? [];
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
       const promptOptions: BuildSystemPromptOptions = {
         memories: memoryText,
@@ -4295,7 +4297,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const rawUserQuery = nativeVoicePreparation ? '' : voiceMode
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
-      let userQuery = nativeVoicePreparation ? '' : attributeHumanMessage(rawUserQuery, sessionId);
+      const deviceLoad = !nativeVoicePreparation && !hidden && !suppressUserMessageLog && authenticatedUserAuthor
+        ? await readDeviceLoadForPrompt(employeeId, actualSessionId,
+            sessionStreams?.filter(stream => stream.status === 'running').length ?? 'unknown')
+        : undefined;
+      let userQuery = nativeVoicePreparation ? '' : attributeHumanMessage(rawUserQuery, sessionId, deviceLoad);
       // Codex owns all prior context; current input and attachments are the entire turn.
       const buildAttemptPrompt = (): string => buildProviderInvocationPrompt({ attachmentPromptSection, userQuery });
       const effectivePrompt = buildAttemptPrompt();

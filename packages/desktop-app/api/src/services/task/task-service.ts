@@ -1876,7 +1876,7 @@ export class TaskService {
       ));
       if (!items) return null;
       const updates = taskTodoReviewUpdate(current, items);
-      return updates ? await this.updateTask(current.id, updates) : null;
+      return updates ? await this.updateTask(current.id, updates, undefined, { preserveCompleted: true }) : null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn('[TaskService] Failed to reconcile completed task todos:', error);
@@ -3537,10 +3537,25 @@ export class TaskService {
     return advanced;
   }
 
+  private readonly taskUpdateWrites = new Map<string, Promise<void>>();
+
+  private async serializeTaskWrite<Result>(taskId: string, persist: () => Promise<Result>): Promise<Result> {
+    const previousWrite = this.taskUpdateWrites.get(taskId) ?? Promise.resolve();
+    const write = previousWrite.then(persist);
+    const settled = write.then(() => undefined, () => undefined);
+    this.taskUpdateWrites.set(taskId, settled);
+    try {
+      return await write;
+    } finally {
+      if (this.taskUpdateWrites.get(taskId) === settled) this.taskUpdateWrites.delete(taskId);
+    }
+  }
+
   async updateTask(
     taskId: string,
     updates: UpdateTaskRequest,
-    verifiedExternalProject?: { id: string }
+    verifiedExternalProject?: { id: string },
+    options?: { preserveCompleted?: boolean }
   ): Promise<Task> {
     if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
       throw new Error('Delegated execution ownership is read-only');
@@ -3553,11 +3568,24 @@ export class TaskService {
       throw new Error('Invalid task attentionReason');
     }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    return this.serializeTaskWrite(canonicalTaskId, () =>
+      this.updateCanonicalTask(canonicalTaskId, updates, completionArtifacts, verifiedExternalProject, options)
+    );
+  }
+
+  private async updateCanonicalTask(
+    canonicalTaskId: string,
+    updates: UpdateTaskRequest,
+    completionArtifacts: ReturnType<typeof parseTaskCompletionArtifacts> | undefined,
+    verifiedExternalProject?: { id: string },
+    options?: { preserveCompleted?: boolean }
+  ): Promise<Task> {
     const existing = await this.getTaskForLifecycle(canonicalTaskId);
 
     if (!existing) {
-      throw new Error(`Task not found: ${taskId}`);
+      throw new Error(`Task not found: ${canonicalTaskId}`);
     }
+    if (options?.preserveCompleted && existing.status === 'completed') return existing;
 
     const now = new Date().toISOString();
     const updateRecord = updates as Record<string, unknown>;
@@ -4012,21 +4040,19 @@ export class TaskService {
       run.status === 'succeeded' ||
       run.status === 'failed' ||
       run.status === 'cancelled';
-    const recordedLastRunAt = shouldRecordLastRunAt
-      ? (run.finishedAt ?? run.startedAt)
-      : task.lastRunAt;
     const runWorkDays = shouldRecordLastRunAt && task.kind !== 'project' && task.kind !== 'chat'
       ? [run.startedAt, run.finishedAt].flatMap(timestamp => {
           const day = timestamp && taskWorkDay(timestamp);
           return day ? [day] : [];
         })
       : [];
-    let updatedTask: Task;
-{
-      updatedTask = {
-        ...task,
-        lastRunAt: recordedLastRunAt,
-        ...(runWorkDays.length ? { workDays: [...new Set([...readTaskWorkDays(task), ...runWorkDays])] } : {}),
+    const updatedTask = await this.serializeTaskWrite(canonicalTaskId, async () => {
+      const current = await this.getTaskForLifecycle(canonicalTaskId);
+      if (!current) throw new Error(`Task not found: ${taskId}`);
+      const nextTask: Task = {
+        ...current,
+        lastRunAt: shouldRecordLastRunAt ? (run.finishedAt ?? run.startedAt) : current.lastRunAt,
+        ...(runWorkDays.length ? { workDays: [...new Set([...readTaskWorkDays(current), ...runWorkDays])] } : {}),
         latestRunStatus: run.status,
         latestRunStartedAt: run.startedAt,
         ...(run.finishedAt
@@ -4042,9 +4068,10 @@ export class TaskService {
         updatedAt: now,
       };
 
-      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), updatedTask);
+      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), nextTask);
       this.clearTaskListCache();
-    }
+      return nextTask;
+    });
 
     void this.emitTaskUpdate(updatedTask, run).catch(error => {
       console.warn('[TaskService] Failed to broadcast live task update:', error);

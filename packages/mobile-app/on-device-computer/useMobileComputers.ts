@@ -8,8 +8,8 @@ import { DEVICE_LOCAL_NAMESPACE, nativeComputerIssuer, readGuestAdmissionIntent,
 import { LinuxComputer } from './linuxComputer';
 import { AppState, Linking, Platform } from 'react-native';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL, type MobileBrowserLinkRequest } from './browserLinks';
-import * as Notifications from 'expo-notifications';
-import { isNativeTaskNotification, resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
+import type { NotificationResponse } from 'expo-notifications';
+import { resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseMobileComputerPageInput, parseMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { DEVICE_LOCAL_COMPUTER_SCOPE, computerStorageBinding, openLocalComputerRegistry, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
@@ -162,24 +162,28 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
   }, [registry, accountId, accountScope, verifiedAccountKey, claimComputer]);
   useEffect(() => {
     if (!registry) return;
-    let alive = true;
     void setNativeTaskNotificationAccount(registry.accountNamespace, registry).catch(error => console.warn('[native-task-notification]', String(error)));
-    const receive = async (response: Notifications.NotificationResponse) => {
-      if (!isNativeTaskNotification(response.notification.request.content.data)) return;
+    return suspendNativeTaskNotifications;
+  }, [registry]);
+  const receiveTaskNotification = useMemo(() => {
+    if (!registry) return undefined;
+    const handled = new Set<string>();
+    return async (response: NotificationResponse): Promise<boolean> => {
+      const identifier = response.notification.request.identifier;
+      if (scope.current !== accountScope || handled.has(identifier)) return false;
       const target = await resolveNativeTaskNotification(response, registry).catch(() => null);
-      if (!target || !alive || scope.current !== accountScope) return;
+      if (!target || scope.current !== accountScope || handled.has(identifier)) return false;
+      handled.add(identifier);
+      if (handled.size > 64) handled.delete(handled.values().next().value!);
       explicitSelection.current = accountScope;
       selectNativeTaskNotificationTarget(target);
       // Keep the mounted host when this receipt targets its existing computer.
       // A fresh registry ref must not reset the task route it just consumed.
       setActive(previous => previous?.id === target.computer.id && previous.accountNamespace === target.computer.accountNamespace ? previous : target.computer);
       setVisible(true);
-      await Notifications.clearLastNotificationResponseAsync();
+      return true;
     };
-    const listener = Notifications.addNotificationResponseReceivedListener(response => { void receive(response).catch(error => console.warn('[native-task-notification]', String(error)));  });
-    void Notifications.getLastNotificationResponseAsync().then(response => { if (response) return receive(response); }).catch(() => {});
-    return () => { alive = false; listener.remove(); suspendNativeTaskNotifications(); };
-  }, [registry]);
+  }, [registry, accountScope]);
   useEffect(() => {
     // Run definitive revocation after the old registry listener has suspended.
     // Loading/remounting a scope must retain the incoming account's OS notices.
@@ -325,7 +329,12 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     }
   }, [accountScope, active?.id]);
   const restored = restoredCreationRoute.current;
-  return { computers, editRequest, prepareSignIn,
+  const leave = useCallback(() => {
+    if (scope.current !== accountScope) return;
+    explicitSelection.current = accountScope;
+    editOrigin.current = null; setEditRequest(0); setVisible(false);
+  }, [accountScope]);
+  return { computers, editRequest, prepareSignIn, receiveTaskNotification,
     restoredCreationRoute: restored?.scope === accountScope && restored.computerId === active?.id ? restored.route : undefined,
     cancelCreation: draftPrevious.current?.scope === accountScope && draftPrevious.current.createdId === active?.id ? () => {
       const previous = draftPrevious.current;
@@ -343,10 +352,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       if (origin?.scope === accountScope) { setActive(origin.active); setVisible(origin.visible); }
       else setVisible(false);
     },
-    leave: () => {
-      explicitSelection.current = accountScope;
-      editOrigin.current = null; setEditRequest(0); setVisible(false);
-    },
+    leave,
     retry: () => setRetry(value => value + 1),
     reopen: registry ? () => {
       setEditRequest(0);

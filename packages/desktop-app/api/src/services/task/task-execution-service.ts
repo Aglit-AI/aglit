@@ -6587,9 +6587,9 @@ export class TaskExecutionService {
           const timeTrigger = getTimeTrigger(task.trigger);
           if (timeTrigger && timeTrigger.frequency !== 'once') {
             const nextRunAt = computeNextRunAt(timeTrigger, new Date())?.toISOString() ?? null;
-            await this.taskService.updateTask(task.id, { nextRunAt });
+            await this.taskService.updateTask(task.id, { nextRunAt }, undefined, { preserveCompleted: true });
           } else {
-            await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
+            await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null }, undefined, { preserveCompleted: true });
           }
         } else if (triggerSource === 'time' && durableRun.state === 'succeeded') {
           // The completed row has already consumed this recurring occurrence. Advance the
@@ -8294,7 +8294,7 @@ export class TaskExecutionService {
             await this.taskService.updateTask(task.id, {
               nextRunAt: null,
               ...(latestRunStatus === 'cancelled' ? { status: 'paused' as const } : {}),
-            });
+            }, undefined, { preserveCompleted: true });
           }
           return null;
         }
@@ -8604,7 +8604,7 @@ export class TaskExecutionService {
         ...(runStatus === 'failed' && next ? { status: 'active' as const } : {}),
         ...(runStatus === 'failed' && !next ? { status: 'paused' as const } : {}),
         ...(runStatus === 'cancelled' ? { status: 'paused' as const } : {}),
-      });
+      }, undefined, { preserveCompleted: true });
       if (runStatus === 'failed') {
         appendTaskSchedulerDebugLog(retryHold.hold ? 'task.retry.held' : 'task.retry.scheduled', {
           taskId: task.id,

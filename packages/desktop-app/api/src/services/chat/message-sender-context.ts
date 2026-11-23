@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { formatAttributedUserInput } from '@aglit-ai/runtime-api/provider/prompt';
+import { formatAttributedUserInput, type DeviceLoadPromptSnapshot } from '@aglit-ai/runtime-api/provider/prompt';
 import { matchesAgentHintCondition, type AgentHint } from '@aglit-ai/types';
 import type { MessageAuthor } from '@aglit-ai/types/generated/runtime-api-types';
 
@@ -45,7 +45,8 @@ export function withMessageSenderContext(
   senderEmail?: string,
   delegatedManagerDecision = false,
   hints: readonly AgentHint[] = [],
-  hasUnresolvedTodos = false
+  hasUnresolvedTodos = false,
+  deviceLoad?: DeviceLoadPromptSnapshot
 ): string {
   const sender = author ?? createAuthenticatedUserAuthor(senderEmail);
   if (!sender?.displayName && !requestedByEmail) return message;
@@ -56,6 +57,7 @@ export function withMessageSenderContext(
         : { kind: sender.kind, name: sender.displayName, ...(sender.kind === 'agent' ? { role: sender.role ?? 'agent' } : {}) }
       : { kind: 'unknown' },
     ...(requestedByEmail ? { originalRequester: { kind: 'user', email: requestedByEmail } } : {}),
+    ...(sender?.kind === 'user' && deviceLoad ? { deviceLoad } : {}),
   };
   return formatAttributedUserInput(message, context, delegatedManagerDecision && author?.role === 'manager',
     hints.filter(hint => matchesAgentHintCondition(hint, hasUnresolvedTodos)));

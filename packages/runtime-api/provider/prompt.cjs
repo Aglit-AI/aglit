@@ -6,6 +6,9 @@ const ATTRIBUTION_FOOTER = 'Do not confuse the sender with the original requeste
 const managedMessageHints = require('@aglit-ai/types/managed-message-hints.json');
 const requirementFor = hint => `System Requirement: ${hint.text}`;
 const USER_MESSAGE_REQUIREMENTS = managedMessageHints.map(requirementFor).join('\n');
+const RUNTIME_MESSAGE_REQUIREMENTS = managedMessageHints.map(hint => requirementFor(hint.runtimeText
+  ? { ...hint, text: hint.runtimeText.replace('${knowledge:deviceLoad}', 'The runtime message context includes a point-in-time deviceLoad snapshot; it is not an admission decision.') }
+  : hint)).join('\n');
 const LEGACY_MESSAGE_REQUIREMENTS = managedMessageHints.filter(hint =>
   ['resource-audit', 'follow-up-routing'].includes(hint.id)).map(requirementFor).join('\n');
 const LEGACY_PREWARM_PREFIX = /^\[INSTRUCTIONS\]\n1\) Screen-first rule: [^\n]+\n1b\) For image-editing or image-to-3D requests, [^\n]+\n1c\) When multiple near-identical screenshots\/frames exist, [^\n]+\n2\) Otherwise, [^\n]+\n3\) If the task is multi-step, call p1_todo action:"add" to create a plan\.\n4\) Deliver the response as the native final message\. Use native request_user_input when user input is required\.\n\n\[USER MESSAGE\] /;
@@ -14,7 +17,7 @@ function formatAttributedUserInput(message, context, delegatedManagerDecision = 
   const human = context?.sender?.kind === 'user';
   const custom = human ? hints.filter(hint => hint.enabled && hint.trigger === 'message_send' &&
     !managedMessageHints.some(managed => managed.id === hint.id)) : [];
-  const requirements = human ? `\n${USER_MESSAGE_REQUIREMENTS}${custom.length ?
+  const requirements = human ? `\n${context.deviceLoad ? RUNTIME_MESSAGE_REQUIREMENTS : USER_MESSAGE_REQUIREMENTS}${custom.length ?
     `\n${CONFIGURED_HINTS_PREFIX}${JSON.stringify(custom.map(({ title, text }) => ({ title, text })))}` : ''}` : '';
   return `${ATTRIBUTION_PREFIX}${JSON.stringify(context)}\n${delegatedManagerDecision ? MANAGER_AUTHORITY : ATTRIBUTION_ONLY}${requirements}\n${ATTRIBUTION_FOOTER}\n\n${message}`;
 }
@@ -67,7 +70,7 @@ function unwrapAttribution(text) {
   }
   const requirements = requirementLines.join('\n');
   if (![ATTRIBUTION_ONLY, MANAGER_AUTHORITY].includes(lines[1]) || lines.at(-1) !== ATTRIBUTION_FOOTER ||
-      (requirements && requirements !== USER_MESSAGE_REQUIREMENTS && requirements !== LEGACY_MESSAGE_REQUIREMENTS)) return text;
+      (requirements && requirements !== USER_MESSAGE_REQUIREMENTS && requirements !== RUNTIME_MESSAGE_REQUIREMENTS && requirements !== LEGACY_MESSAGE_REQUIREMENTS)) return text;
   try {
     const context = JSON.parse(lines[0].slice(ATTRIBUTION_PREFIX.length));
     if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return text;

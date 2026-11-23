@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import { setMobileNotificationCategoryAsync } from '../notifications/mobileNotificationCategories';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
+import { isNativeTaskNotification } from '../notifications/mobileNotificationRuntime';
 import { computerStorageBinding, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
 import type { NativeTask, NativeTaskNotice } from './taskStore';
 
@@ -33,7 +34,6 @@ export type NativeTaskNotificationTarget = { computer: LocalComputerRef; taskId:
 let selectedTarget: NativeTaskNotificationTarget | null = null;
 const targetListeners = new Set<(value: NativeTaskNotificationTarget) => void>();
 
-export const isNativeTaskNotification = (data: unknown): boolean => Boolean(data && typeof data === 'object' && (data as Record<string, unknown>)[marker] === true);
 export async function canPresentNativeTaskNotification(request: Notifications.NotificationRequest): Promise<boolean> {
   const data = localData(request), generation = epoch;
   if (!data || activeAccount !== data.accountNamespace) return false;

@@ -22,6 +22,7 @@ type Session = {
   id: string; worker?: Worker; client?: Client; connecting?: Promise<Client>; connection?: Connection; closed: boolean;
   queue: Promise<unknown>; nativeQueue: Promise<unknown>; queued: number;
   active?: Invocation; tabs: Map<number, RecordValue>; idle?: NodeJS.Timeout;
+  tabCount?: { count: number; observedAt: number };
 };
 const record = (value: unknown): RecordValue => value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {};
 const tabId = (value: unknown): number => {
@@ -51,6 +52,11 @@ export class OpenBrowserUseService {
   private key(employeeId: string, sessionId: string): string {
     if (!employeeId || !sessionId) throw new Error('Browser employee and session are required.');
     return JSON.stringify([employeeId, sessionId]);
+  }
+
+  recentTabCount(employeeId: string, sessionId: string): number | undefined {
+    const inventory = this.sessions.get(this.key(employeeId, sessionId))?.tabCount;
+    return inventory && Date.now() - inventory.observedAt < 30_000 ? inventory.count : undefined;
   }
 
   private create(key: string): Session {
@@ -163,12 +169,14 @@ export class OpenBrowserUseService {
     if (method === 'getTabs' || method === 'getUserTabs') {
       const tabs = Array.isArray(result) ? result : record(result).tabs;
       if (!Array.isArray(tabs)) throw new Error('Native browser returned an invalid tab inventory.');
+      if (method === 'getTabs') session.tabCount = { count: tabs.length, observedAt: Date.now() };
       if (method === 'getUserTabs') session.tabs.clear();
       for (const value of tabs.slice(0,1024)) {
         const tab = record(value);
         try { session.tabs.set(tabId(tab.id), {...tab}); } catch { /* Ignore malformed native entries. */ }
       }
     } else if (method === 'createTab' || method === 'claimUserTab') {
+      session.tabCount = undefined;
       const tab = record(result);
       if (tab.id !== undefined) session.tabs.set(tabId(tab.id), {...tab});
     }
@@ -273,6 +281,7 @@ export class OpenBrowserUseService {
       throw error;
     }
     if (closedTab && id) {
+      session.tabCount = undefined;
       session.tabs.delete(id);
       invocation.previewTabs.delete(id);
       // The final frame is already audited. Returning it as a live outer preview

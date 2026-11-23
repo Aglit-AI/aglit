@@ -2995,7 +2995,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open
     inset: 0;
     z-index: 40;
     pointer-events: none;
-    border: 1px solid #e5e5e5;
+    border: 1px solid var(--aglit-color-border);
     border-radius: inherit;
   }
 

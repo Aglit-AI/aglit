@@ -92,6 +92,28 @@ const attachmentEnvelope = ['ATTACHMENT CONTEXT:',
   'If needed, read them with p1_file action="view" using these absolute file paths:',
   '- screenshot.png (image/png, 123 bytes) -> /private/screenshot.png'].join('\n');
 
+test('device load expands only the managed requirement and stays out of visible history', () => {
+  const message = 'Show ${knowledge:deviceLoad} as written.';
+  const sender = { kind: 'user' };
+  const deviceLoad = {
+    capturedAt: '2026-11-23T12:00:00.000Z', sampleCapturedAt: null,
+    cpuPercent: 'unknown', memoryPercent: 81, freeDiskBytes: 149_000_000_000,
+    startingOrRunningLocalTaskRuns: 0, runningStreamsInThisChat: 0,
+    connectedChromeTabsInThisChat: 'unknown',
+  };
+  const hints = [{ id: 'custom', title: 'Custom', text: '${knowledge:deviceLoad}', enabled: true, trigger: 'message_send' }];
+  const input = formatAttributedUserInput(message, { sender, deviceLoad }, false, hints);
+  const [header] = input.split('\n');
+  assert.deepEqual(JSON.parse(header.slice(header.indexOf('{'))).deviceLoad, deviceLoad);
+  assert.match(input, /System Requirement: The runtime message context includes a point-in-time deviceLoad snapshot/);
+  assert.match(input, /check current capacity and reservations/);
+  assert.equal(input.split('${knowledge:deviceLoad}').length - 1, 2);
+  assert.equal(visibleUserMessage(input), message);
+  const fallback = formatAttributedUserInput(message, { sender });
+  assert.match(fallback, /First check this device's resources/);
+  assert.equal(visibleUserMessage(fallback), message);
+});
+
 test('human input always carries resource and tangential-task requirements without changing visible content', () => {
   for (const message of ['Start the requested work.', 'Also investigate an unrelated issue.']) {
     const query = formatAttributedUserInput(message, { sender: { kind: 'user', name: 'Owner' } });

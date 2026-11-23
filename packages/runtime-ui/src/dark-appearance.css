@@ -26,6 +26,14 @@ html.dark .aglit-new-chat-composer:focus-within {
   --tw-ring-color: color-mix(in srgb, var(--aglit-color-focus) 24%, transparent);
 }
 
+html.dark .chat-composer-attachments .border-sky-200 {
+  border-color: var(--aglit-divider) !important;
+}
+
+html.dark .chat-composer-attachments .border-sky-100 {
+  border-color: var(--aglit-line-soft) !important;
+}
+
 html.dark :is(.aglit-app-shell, .aglit-new-chat-surface, .aglit-remote-chat-layout, .aglit-web-chat-dock)
   :is(.bg-white, .bg-neutral-50) {
   background-color: var(--aglit-surface);

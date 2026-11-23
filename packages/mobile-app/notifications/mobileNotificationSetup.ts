@@ -3,7 +3,8 @@ import { SharedKeychainModule } from '../config/mobileAppConstants';
 
 import * as Notifications from 'expo-notifications';
 import { setMobileNotificationCategoryAsync } from './mobileNotificationCategories';
-import { canPresentNativeTaskNotification, isNativeTaskNotification } from '../on-device-computer/taskNotifications';
+import { canPresentNativeTaskNotification } from '../on-device-computer/taskNotifications';
+import { isNativeTaskNotification } from './mobileNotificationRuntime';
 
 let hasConfiguredMobileNotifications = false;
 let androidBackgroundRepliesReady = false;

@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { Platform, useColorScheme } from 'react-native';
+import { Appearance, Platform, useColorScheme } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import palette from '../../types/src/appearance-palette.json';
 
@@ -16,6 +16,7 @@ const validPreference = (value: unknown): value is AppearancePreference =>
 const publish = (value: AppearancePreference) => {
   if (preference === value) return;
   preference = value;
+  if (Platform.OS === 'ios') Appearance.setColorScheme(value === 'system' ? null : value);
   for (const listener of listeners) listener();
 };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
