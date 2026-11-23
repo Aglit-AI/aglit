@@ -1819,6 +1819,18 @@ function executeTaskRuntime(action, payload) {
       )
       .get(String(payload.sessionId));
   }
+  if (action === 'run.get-prerequisite-state') {
+    if (typeof payload.taskId !== 'string' || !payload.taskId || payload.taskId.length > 256 ||
+        Object.keys(payload).some(key => key !== 'taskId')) throw Error('Exact prerequisite task required');
+    // Latest execution and unfinished/activity evidence share one SQLite snapshot.
+    const row = database.prepare(`SELECT r.state, r.updated_at AS updatedAt,
+      (SELECT MAX(a.updated_at) FROM task_runtime_runs a WHERE a.task_id = r.task_id) AS lastActivityAt,
+      EXISTS(SELECT 1 FROM task_runtime_runs u WHERE u.task_id = r.task_id
+        AND u.state IN ('waiting', 'starting', 'running', 'paused')) AS hasUnfinished
+      FROM task_runtime_runs r WHERE r.task_id = ?
+      ORDER BY r.enqueued_at DESC, r.id DESC LIMIT 1`).get(payload.taskId);
+    return row ? { ...row, hasUnfinished: row.hasUnfinished === 1 } : null;
+  }
   if (action === 'run.get-active-task') {
     return database
       .prepare(

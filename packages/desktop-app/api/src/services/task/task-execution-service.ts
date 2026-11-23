@@ -1,6 +1,5 @@
 import { TaskSchedulerService, type ScheduledPassSource } from './task-scheduler-service';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
-import { appendSessionTimelineEntry } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
 const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
 import type { TaskContinuationSender } from '../chat/task-continuation-sender';
@@ -83,6 +82,7 @@ import { assertMaintenanceChatArguments } from './device-maintenance-chat-policy
 import {
   DurableTaskRuntimeStore,
   type DurableTaskPriority,
+  type DurableTaskPrerequisiteState,
   type DurableTaskRun,
 } from '../../runtime/desktop-task-runtime';
 import { TaskRunEnqueueService } from './task-run-enqueue-service';
@@ -1233,17 +1233,18 @@ const STALLED_PREREQUISITE_MS = 30 * 60 * 1000;
 export function describeStalledPrerequisite(
   taskId: string,
   prerequisite: Pick<Task, 'status' | 'ticketId' | 'name'> | null | undefined,
-  runs: readonly Pick<DurableTaskRun, 'taskId' | 'state' | 'updatedAt'>[],
+  evidence: DurableTaskPrerequisiteState | null,
   now: number
 ): string | null {
   if (!prerequisite) return `task ${taskId}, which no longer exists`;
   const label = `task ${prerequisite.ticketId ?? taskId}${prerequisite.name ? ` ("${prerequisite.name}")` : ''}`;
   if ((prerequisite.status as string) === 'cancelled') return `${label}, which was cancelled`;
-  const own = runs.filter(run => run.taskId === taskId).sort((a, b) => b.updatedAt - a.updatedAt);
-  const latest = own[0];
-  if (!latest || latest.state !== 'failed' || now - latest.updatedAt < STALLED_PREREQUISITE_MS) return null;
-  if (own.some(run => ['waiting', 'starting', 'running', 'paused'].includes(run.state))) return null;
-  return `${label}, whose latest run failed at ${new Date(latest.updatedAt).toISOString()} and has not run since`;
+  if (!evidence || evidence.state !== 'failed' || evidence.hasUnfinished !== false ||
+      !Number.isSafeInteger(now) || !Number.isSafeInteger(evidence.updatedAt) ||
+      !Number.isSafeInteger(evidence.lastActivityAt) || evidence.updatedAt <= 0 ||
+      evidence.lastActivityAt < evidence.updatedAt || evidence.lastActivityAt > now ||
+      now - evidence.lastActivityAt < STALLED_PREREQUISITE_MS) return null;
+  return `${label}, whose latest run failed at ${new Date(evidence.updatedAt).toISOString()} and has been idle since ${new Date(evidence.lastActivityAt).toISOString()}`;
 }
 
 export function getConfiguredTaskEmployeeId(task: Pick<Task, 'sequence'>): string | undefined {
@@ -5644,7 +5645,8 @@ export class TaskExecutionService {
           if (!satisfied) {
             // A prerequisite that failed and is not running may never complete. Wake the
             // waiter once with that fact instead of leaving it paused indefinitely.
-            const stalled = describeStalledPrerequisite(condition.task_id, prerequisite, durableRuns, Date.now());
+            const evidence = prerequisite ? await this.durableRuntime.getPrerequisiteState(prerequisite.id) : null;
+            const stalled = describeStalledPrerequisite(condition.task_id, prerequisite, evidence, Date.now());
             if (stalled) {
               satisfied = true;
               stalledPrerequisite = stalled;
@@ -5685,16 +5687,16 @@ export class TaskExecutionService {
             '(for Dev or a URL being healthy, use p1_system action="wait" with until url_ok) ' +
             'and continue with your next open todo.';
           const messageId = `prerequisite-stalled:${run.id}:${run.updatedAt}`;
-          this.pendingUserMessageService.queue(run.sessionId, content, {
-            source: 'pending_todo_automation', displayMessage: content, idempotencyKey: messageId,
-          });
-          const employeeId = getConfiguredTaskEmployeeId(task);
-          if (employeeId) {
-            appendSessionTimelineEntry(
-              employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', run.sessionId),
-              { role: 'user', content, timestamp: new Date().toISOString(),
-                metadata: { source: 'pending_todo_automation', sourceDetail: 'prerequisite_stalled', clientMessageId: messageId } }
-            );
+          try {
+            // Canonical queued delivery owns hint identity/history; do not append it twice.
+            this.pendingUserMessageService.queue(run.sessionId, content, {
+              source: 'pending_todo_automation', displayMessage: content, idempotencyKey: messageId,
+            });
+          } catch (error) {
+            appendTaskSchedulerDebugLog('run.prerequisite_hint_queue_failed', {
+              taskId: task.id, runId: run.id,
+              error: error instanceof Error ? error.message : String(error),
+            });
           }
         }
         await this.durableRuntime.appendEvent({

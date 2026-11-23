@@ -11,7 +11,7 @@ module.exports = function classifyStorageRequest(message) {
       ['ticket.state', 'lease.available', 'follow-up.list', 'run.get', 'run.read-admission-fence', 'run.list',
         'run.list-recovery', 'run.list-capacity', 'run.list-active',
         'run.get-latest-summaries', 'run.list-summaries', 'run.get-execution', 'run.get-active-session', 'run.get-resumable-session',
-        'run.get-active-task', 'run.list-owned-providers',
+        'run.get-active-task', 'run.get-prerequisite-state', 'run.list-owned-providers',
         'event.get', 'event.list-recent'].includes(message.action)) ||
     (message.operation === 'email-routing' &&
       ['cursor', 'thread', 'reply', 'plans'].includes(message.action));
