@@ -1073,7 +1073,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
   const requestedEmployeeId = routeFromLocation?.employeeId ?? null;
-  const hasExplicitScopedRoute = Boolean(requestedEmployeeId) || hasExplicitRemoteDeviceRoute(routeFromLocation);
+  // /projects keeps its device in the history entry (see remoteRouteStore), not
+  // the path. Treat that as explicit: otherwise the bootstrap "adopts" the same
+  // device route, which is a no-op, and readiness never arrives.
+  const hasExplicitScopedRoute = Boolean(requestedEmployeeId) || hasExplicitRemoteDeviceRoute(routeFromLocation) ||
+    (routeFromLocation?.routeId === 'projects' && Boolean(routeDeviceId?.trim()));
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const clearRemoteResolvedContext = useRemoteResolvedContextStore(state => state.clearContext);
 
