@@ -82,7 +82,13 @@ async function build(mode){
  const manifestSource='packages/host-app/resources/windows-store-manifest.xml',manifestBytes=execFileSync('git',['show',source+':'+manifestSource],{cwd:root,windowsHide:true,maxBuffer:65536});
  need(fs.readFileSync(path.join(root,manifestSource)).equals(manifestBytes),'Frozen Store billing manifest required');
  custody.writePrivateWindowsFile(path.join(resources,'AppxManifest.xml'),manifestBytes);
- const output=path.join(releaseRoot,'customer-'+id),controller=path.join(root,'packages/host-app/.build/customer-controller-'+suffix,'customer-controller-build.json'),entry=path.join(releaseRoot,'github-build-'+suffix,'customer-controller-entry.json');
+ const output=path.join(releaseRoot,'customer-'+crypto.randomBytes(6).toString('hex'));
+ // MakePri's MAX_PATH includes the terminating NUL; check every generated asset.
+ const indexedAssets=fs.readdirSync(path.join(resources,'appx'));
+ need(indexedAssets.length>0&&indexedAssets.every(name=>
+  path.join(output,'__appx-x64','appx','assets',name).length<260),
+  'Windows Store resource paths exceed MakePri MAX_PATH; shorten the canonical build root');
+ const controller=path.join(root,'packages/host-app/.build/customer-controller-'+suffix,'customer-controller-build.json'),entry=path.join(releaseRoot,'github-build-'+suffix,'customer-controller-entry.json');
  const env=native.environment(process.env,admission);
  Object.assign(env,{NODE_ENV:'production',CSC_IDENTITY_AUTO_DISCOVERY:'false',AGLIT_CUSTOMER_WINDOWS_SIGNED:'0',AGLIT_CUSTOMER_ENTRY_MANIFEST:entry,AGLIT_CUSTOMER_CONTROLLER_BUILD:controller,AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:path.join(releaseRoot,'github-build-'+suffix,'oauth-proxy'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_PACKAGE_RELEASE_VERSION:built.version,AGLIT_CUSTOMER_WINDOWS_STORE_MODE:mode,AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES:resources});
  await admission.verify();
