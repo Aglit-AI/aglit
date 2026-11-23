@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 
 // Dev-only: open pages survive a blue-green flip of the dev web or API backends.
 //
-// Flip contract (docs/development/dev-backend-flip-contract.md):
+// Flip contract: docs/development/dev-backend-flip-contract.md
 // - A retiring web backend receives IPC {type: 'shutdown'} from its supervisor. This
 //   plugin then broadcasts the HMR custom event `aglit:dev-backend-draining`. A page that
 //   saw it reconnects HMR to the replacement backend instead of reloading, as long as the
@@ -12,7 +12,7 @@ const crypto = require('node:crypto');
 //   page's drafts and scroll positions are restored from sessionStorage afterwards.
 // - A proxied API request that failed before any response byte is retried here when it
 //   has no body (GET/HEAD/OPTIONS). Everything else becomes
-//   503 + `X-Aglit-Dev-Unavailable: upstream`, never Vite's bare 502.
+//   503 + `X-Aglit-Dev-Unavailable: refused|upstream`, never Vite's bare 502.
 // Nothing here touches authentication, request signing or payload encryption: proxied
 // requests are re-sent byte for byte, and only when the upstream never answered them.
 const DRAIN_EVENT = 'aglit:dev-backend-draining';
@@ -44,7 +44,9 @@ function onProxyError(proxy, error, req, res) {
   }
   const body = 'Aglit Dev backend is switching. Try again shortly.\n';
   res.writeHead(503, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store',
-    'retry-after': '1', 'x-aglit-dev-unavailable': 'upstream', 'content-length': Buffer.byteLength(body)});
+    'retry-after': '1',
+    // `refused`: the upstream never accepted the connection, so the request was not delivered.
+    'x-aglit-dev-unavailable': error?.code === 'ECONNREFUSED' ? 'refused' : 'upstream', 'content-length': Buffer.byteLength(body)});
   res.end(body);
 }
 
