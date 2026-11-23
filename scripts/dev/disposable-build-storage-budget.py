@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 3
+VERSION = 4
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -40,6 +40,18 @@ RETENTION = [
 # ~/.aglit-ai/pipelines/mobile-native-ios is never collected here: its cohorts
 # are retired only by scripts/mobile/release-native-inputs.py under build.lock
 # (a non-blocking flock, so a collector holding it would fail a real build).
+# Size caps with LRU eviction (oldest entry first) for regenerable caches. Each
+# cap waits only for its own writer, not for every package manager on the Mac.
+CAPS = [
+    # (glob of evictable entries, cap bytes, writer pattern in ps argv)
+    ('.npm/_cacache', 3 * GIB, r'(?:^|[ /])(?:npm|npx)(?:-cli\.js)?(?:\s|$)'),
+    ('Library/Caches/pnpm/v11/metadata*', 1 * GIB, r'(?:^|[ /])pnpm(?:\.c?js)?(?:\s|$)'),
+    ('Library/Developer/Xcode/DerivedData/*', 10 * GIB, r'(?:^|[ /])(?:xcodebuild|XCBBuildService|swift-build)(?:\s|$)'),
+    ('.gradle/caches/build-cache-*', 2 * GIB, r'[Gg]radle[A-Za-z]*Daemon|(?:^|[ /])gradlew?(?:\s|$)'),
+]
+# Near the Pipeline build floor (10 GB reserve + 2 GB allowance) the scheduled
+# pass uses the pressure removal budget instead of waiting for a capacity wait.
+NEAR_FLOOR_BYTES = 15_000_000_000
 MAX_BYTES = 40 * GIB
 MAX_ENTRIES = 200000
 QUIET_SECONDS = 2 * 3600
@@ -102,6 +114,35 @@ def native_references():
     return ps + '\n' + opened.stdout + '\n' + '\n'.join(str(x) for x in pins), writer
 
 SECRET_NAMES = {'.ssh', 'keychains', 'signing', 'credentials.json', 'auth.json'}
+
+def du_bytes(p):
+    result = subprocess.run(['/usr/bin/du', '-skx', str(p)], capture_output=True, text=True, timeout=180)
+    if result.returncode:
+        raise Deferred('native-measure-unavailable')
+    return int(result.stdout.split()[0]) * 1024
+
+def capped(home, retained):
+    rows = []
+    for pattern, cap, writer in CAPS:
+        entries = []
+        for text in glob.glob(str(home / pattern))[:500]:
+            p = pathlib.Path(text)
+            try:
+                if p.is_symlink() or not p.is_dir() or p.resolve() != p or p.lstat().st_uid != os.getuid():
+                    continue
+                entries.append({'path': str(p), 'bytes': du_bytes(p), 'mtime': p.stat().st_mtime, 'identity': stamp(p)})
+            except (OSError, subprocess.SubprocessError, Deferred):
+                retained.append({'path': str(p), 'reason': 'cap-measure-unavailable'})
+        total = sum(row['bytes'] for row in entries)
+        for row in sorted(entries, key=lambda v: v['mtime']):
+            if total <= cap:
+                break
+            if time.time() - row['mtime'] < QUIET_SECONDS:
+                retained.append({'path': row['path'], 'reason': 'recent-writer'})
+                continue
+            rows.append({**row, 'family': 'cap:' + pattern, 'terminal': True, 'writerPattern': writer})
+            total -= row['bytes']
+    return rows
 
 def measure(p, deadline, remaining, generated=False):
     initial = stamp(p)
@@ -188,8 +229,10 @@ def candidates(deadline):
             p = pathlib.Path(text)
             if p.is_dir() and not p.is_symlink() and p.resolve() == p:
                 groups.setdefault((family, keep), []).append(p)
+    capped_rows = capped(home, retained)
+    found.extend(capped_rows)
+    visited = {pathlib.Path(row['path']) for row in capped_rows}
     families = {family for _, _, family in RETENTION}
-    visited = set()
     for (parent, keep), items in groups.items():
         terminal = parent in families
         for index, p in enumerate(sorted(set(items), key=lambda v: v.stat().st_mtime, reverse=True)):
@@ -232,6 +275,8 @@ def collect(apply, pressure=False):
         known = sum(v['bytes'] for v in paths if not v.get('terminal'))
         report['eligibleBytesBefore'] = known
         report['retentionBytesBefore'] = sum(v['bytes'] for v in paths if v.get('terminal'))
+        if before['freeBytes'] < NEAR_FLOOR_BYTES:
+            pressure = report['pressure'] = True
         limit = PRESSURE_REMOVALS if pressure else MAX_REMOVALS
         # Retention (count-bounded terminal outputs) first, oldest first; generic
         # caches only while the volume is below its reserve or over the pool cap.
@@ -249,6 +294,8 @@ def collect(apply, pressure=False):
                 references, writer = native_references()
                 if writer and not row.get('terminal'):
                     raise Deferred('build-or-package-writer-active')
+                if row.get('writerPattern') and re.search(row['writerPattern'], references, re.MULTILINE):
+                    raise Deferred('cache-writer-active')
                 scope = p
                 generated_root = pathlib.Path.home() / '.aglit-ai/pipelines'
                 if generated_root in p.parents:

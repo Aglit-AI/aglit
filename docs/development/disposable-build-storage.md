@@ -21,10 +21,10 @@ Package-manager stores and installed dependency graphs are excluded from filesys
 
 Android Rust target directories and Gradle intermediates are included only under declared generated Pipeline namespaces. Any native reference to their containing generated project protects the project, including pauses between compiler child processes. Active builds can still grow; this service does not cancel another task or impose a filesystem quota.
 
-## Bounded retention for terminal Pipeline outputs (policy version 3, 2026-11-22)
+## Bounded retention for terminal Pipeline outputs (policy version 4, 2026-11-22)
 
 Allen asked on November 22, 2026 to stop the recurring disk leaks on build devices
-"for good". The Mac collector (`VERSION = 3`) now also collects **terminal Pipeline
+"for good". The Mac collector (`VERSION = 4`) now also collects **terminal Pipeline
 outputs by count**, independent of disk pressure:
 
 | Family | Path (under `~`) | Keep | Removed | Kept for audit |
@@ -77,3 +77,48 @@ helper is unchanged.
 - Computer Use `runtimes/` (software retention owns them);
 - Desktop `artifacts/native-packages/github-build-*` (`package-output-retention.cjs` owns them);
 - simulators and their data (never stopped or deleted).
+
+## Delete after upload (Allen, 2026-11-22)
+
+Allen's decision: "You can delete and try to automate deletion. After upload, they
+should be deleted." The rule is built into the upload step itself through
+`scripts/deploy/delete-uploaded-artifacts.cjs`:
+
+- Once the store confirms the upload, and no later step of the same run reads the
+  local file, the step deletes its own payload: xcarchive, ipa, apk/aab, installer.
+- It writes `uploaded-artifacts-deleted.json` next to the run's receipts. The receipt
+  records the upload identity (store, app, version, build, sha256) and the bytes freed.
+- Rollback uses the store's copy.
+- A failed deletion is logged and never fails the step. The count-based retention
+  above stays as the backstop.
+
+| Lane | Deleted when | Payload |
+| --- | --- | --- |
+| Staging iOS (`mobile-staging-pipeline.cjs testflight`) | the journal reaches `internal-testflight-completed` | `*.xcarchive`, `export/`, the signed ipa |
+| Production iOS / Android (`package-commands.cjs`) | not needed: one fixed `release-artifacts/<platform>/current` slot, replaced by every build | kept until the later production-review step uploads it |
+| Staging Android | never: the APK *is* the authorized-sideload distribution | — |
+| Desktop / CLI / Host | not yet: outputs are owned by `package-output-retention.cjs` (follow-up) | — |
+
+A re-run of a Staging iOS step whose payload was deleted after upload reports that it
+is already distributed, instead of looking for the ipa again.
+
+## Cache size caps and near-floor cleanup (policy version 4)
+
+Regenerable caches have size caps with oldest-first (LRU) eviction:
+
+| Cache | Cap |
+| --- | --- |
+| `~/.npm/_cacache` | 3 GiB |
+| `~/Library/Caches/pnpm/v11/metadata*` | 1 GiB |
+| Xcode `DerivedData/*` | 10 GiB |
+| `~/.gradle/caches/build-cache-*` | 2 GiB |
+
+- Each cap waits only for its own writer (npm, pnpm, xcodebuild or a Gradle daemon),
+  not for every package manager on the Mac.
+- Entries written in the last two hours are kept.
+- Excluded: the pnpm store, Gradle `modules-2`, `cache/ios-native-compiler` and
+  native cohorts.
+
+When free space drops below 15 GB (the 12 GB build floor plus margin), the scheduled
+15-minute pass switches to the pressure removal budget. It no longer waits for a
+Pipeline capacity wait to trigger cleanup.
