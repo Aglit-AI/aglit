@@ -195,7 +195,8 @@ export async function rebuildDevRuntime(projectPath: string) {
   }
   if (process.platform === 'win32') throw new DevSwarmReviewError('Rebuild from the project page is available on macOS Dev hosts.');
   const command = (await run('ps', ['-o', 'command=', '-p', String(owner.pid)], { timeout: 5_000 }).catch(() => ({ stdout: '' }))).stdout;
-  if (!/watch-computer-use\.cjs/.test(command)) throw new DevSwarmReviewError('The Dev source watcher is restarting. Try again in a moment.');
+  // The service runs the watcher inside start-private-dev-runtime.cjs; `pnpm dev` runs it directly.
+  if (!/scripts\/dev\/(?:watch-computer-use|start-private-dev-runtime)\.cjs/.test(command)) throw new DevSwarmReviewError('The Dev source watcher is restarting. Try again in a moment.');
   process.kill(owner.pid, 'SIGUSR2');
   return { requested: true };
 }
