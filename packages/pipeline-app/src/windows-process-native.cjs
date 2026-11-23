@@ -11,8 +11,9 @@ const path = require('node:path');
 const { execFile, execFileSync } = require('node:child_process');
 
 const HELPER = 'WindowsProcessHelper.exe';
-// Lookups take milliseconds. The limit only bounds a host that has stopped
-// scheduling work, and it is reported as an error, never as "no process".
+// A call costs one process start (under a second even on a saturated host). The
+// limit only bounds a host that has stopped scheduling work, and it is reported
+// as an error, never as "no process".
 const TIMEOUT_MS = 15000;
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
@@ -110,7 +111,7 @@ function processAncestry(fromPid, toPid) {
   }
 }
 
-/** Every process: {pid, alive, birth, parent, commandLine}; details are null where Windows denies access. */
+/** Every process except the helper: {pid, alive, birth, parent, commandLine}; details are null where Windows denies access. */
 function processList() {
   const rows = run(['list']);
   if (!Array.isArray(rows)) throw Error('Windows process helper returned an invalid process list');

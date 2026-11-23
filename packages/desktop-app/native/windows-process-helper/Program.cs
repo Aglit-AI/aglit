@@ -1,12 +1,13 @@
 // Reads Windows process facts straight from the kernel: start time, parent,
 // owner SID, image path and command line. Pipeline custody uses these to prove a
-// recorded PID is still the same process. Each call takes milliseconds and does
-// not depend on PowerShell or WMI, whose latency on a loaded host made the old
-// lookups time out and silently drop the start time.
+// recorded PID is still the same process. The lookups themselves are immediate
+// (a call costs one process start) and do not depend on PowerShell or WMI, whose
+// latency on a loaded host made the old lookups time out and silently drop the
+// start time.
 //
 //   WindowsProcessHelper identity <pid>
 //   WindowsProcessHelper ancestry <fromPid> <toPid>   (fromPid, its parent, ... up to toPid; at most 16)
-//   WindowsProcessHelper list
+//   WindowsProcessHelper list                        (every process except this helper)
 //
 // Output is one JSON value on stdout. Exit 0 on success, 2 for bad arguments,
 // 3 when an ancestry chain cannot be proven, 1 for any other failure.
@@ -230,6 +231,9 @@ internal static class Program
             if (!Process32FirstW(snapshot, ref entry)) return rows;
             do
             {
+                // The helper is the caller's child; listing it would make a caller that
+                // scans command lines for a checkout find its own lookup.
+                if (entry.th32ProcessID == (uint)Environment.ProcessId) continue;
                 var row = new Row { Pid = entry.th32ProcessID, Alive = true, Parent = entry.th32ParentProcessID };
                 if (entry.th32ProcessID > 4)
                 {
