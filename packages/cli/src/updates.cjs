@@ -161,7 +161,12 @@ function writeStartup() {
   if(!fs.existsSync(launcher)||!fs.readFileSync(launcher).equals(source)) {
     const staged = launcher + '.' + crypto.randomUUID(); fs.writeFileSync(staged, source, {flag: 'wx', mode: 0o600}); fs.renameSync(staged, launcher);
   }
-  const startupFile=path.join(installation.root,'cli-startup.json'),startup={kind:'aglit-computer-use-cli-startup-v1',nodeExecutable:fs.realpathSync(process.execPath),launcher};
+  // Keep the recorded Node while it is still installed, so running the CLI under another
+  // node.exe on PATH does not rewrite the login item on every update.
+  const startupFile=path.join(installation.root,'cli-startup.json');
+  let nodeExecutable=fs.realpathSync(process.execPath);
+  try{const recorded=privateJson(startupFile).nodeExecutable;if(typeof recorded==='string'&&path.isAbsolute(recorded)&&fs.lstatSync(recorded).isFile()&&fs.realpathSync(recorded)===recorded)nodeExecutable=recorded;}catch{/* Missing or unreadable: record this Node. */}
+  const startup={kind:'aglit-computer-use-cli-startup-v1',nodeExecutable,launcher};
   if(!fs.existsSync(startupFile)||JSON.stringify(privateJson(startupFile))!==JSON.stringify(startup))writeJson(startupFile,startup);
   if(installation.development)writeSourceCommand();
   if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},true,{refreshOnly:true});
