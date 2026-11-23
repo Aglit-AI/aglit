@@ -4,12 +4,12 @@ import { memo, useEffect, useRef } from 'react';
 
 import { X } from 'lucide-react';
 
-export const anchoredDialogTopSectionClassName = 'border-b border-neutral-200 bg-white';
-export const anchoredDialogFooterSectionClassName = 'border-t border-neutral-200 bg-white';
+export const anchoredDialogTopSectionClassName = 'border-b border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)]';
+export const anchoredDialogFooterSectionClassName = 'border-t border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)]';
 export const anchoredDialogSecondaryButtonClassName =
-  'rounded-full border border-neutral-300 bg-white px-4 py-2 text-[11px] font-medium text-neutral-800 transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-full border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] px-4 py-2 text-[11px] font-medium text-[var(--aglit-color-text)] transition hover:bg-[var(--aglit-color-raised)] disabled:cursor-not-allowed disabled:opacity-50';
 export const anchoredDialogPrimaryButtonClassName =
-  'rounded-full border border-neutral-950 bg-neutral-950 px-4 py-2 text-[11px] font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-full border border-[var(--aglit-color-primary)] bg-[var(--aglit-color-primary)] px-4 py-2 text-[11px] font-semibold text-[var(--aglit-color-on-primary)] shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50';
 
 export interface AnchoredDialogAction {
   label: string;
@@ -122,7 +122,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
       ref={dialogRef}
       data-aglit-glass-surface="dialog"
       data-appearance-surface="dialog"
-      className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-neutral-200 bg-white text-neutral-950 shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)] ${className ?? ''}`.trim()}
+      className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)] ${className ?? ''}`.trim()}
     >
       {!hideHeader ? (
         <div
@@ -130,20 +130,20 @@ export const AnchoredDialog = memo(function AnchoredDialog({
         >
           <button
             type="button"
-            className={`absolute inline-flex items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950 ${compact ? 'right-2.5 top-2.5 h-7 w-7' : 'right-3 top-3 h-8 w-8'}`}
+            className={`absolute inline-flex items-center justify-center rounded-full border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-secondary)] transition hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)] ${compact ? 'right-2.5 top-2.5 h-7 w-7' : 'right-3 top-3 h-8 w-8'}`}
             onClick={onClose}
             aria-label={t('dialogs.closeDialog')}
           >
             <X className="h-4 w-4" />
           </button>
           <div
-            className={`pr-10 font-semibold text-neutral-950 [text-shadow:none] ${compact ? 'text-sm' : 'text-lg'}`}
+            className={`pr-10 font-semibold text-[var(--aglit-color-text)] [text-shadow:none] ${compact ? 'text-sm' : 'text-lg'}`}
           >
             {title}
           </div>
           {description ? (
             <div
-              className={`mt-1 text-neutral-600 [text-shadow:none] ${compact ? 'text-[11px] leading-4' : 'text-xs leading-5'}`}
+              className={`mt-1 text-[var(--aglit-color-secondary)] [text-shadow:none] ${compact ? 'text-[11px] leading-4' : 'text-xs leading-5'}`}
             >
               {description}
             </div>

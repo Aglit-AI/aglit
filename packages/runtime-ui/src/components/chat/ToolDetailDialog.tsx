@@ -15,7 +15,7 @@ import {
   isNativeApprovalPausedAction,
   readApprovalResource,
 } from '@aglit-ai/types';
-import { Code2, Maximize2, ScrollText } from 'lucide-react';
+import { Code2, Maximize2 } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import {
@@ -683,7 +683,7 @@ function ToolDetailDialogComponent({
 
   // Tabs for Request/Response with view mode toggle integrated
   const tabBar = (
-    <div className="flex items-center justify-between border-b border-neutral-200 px-3">
+    <div className="flex items-center justify-between border-b border-[var(--aglit-line-soft)] px-3">
       {/* Tabs */}
       <div className="flex">
         {hasRequestTab && (
@@ -692,8 +692,8 @@ function ToolDetailDialogComponent({
             onClick={() => setActiveTab('request')}
             className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
               activeTab === 'request'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-500 hover:text-neutral-800'
+                ? 'border-[var(--aglit-color-primary)] text-[var(--aglit-color-text)]'
+                : 'border-transparent text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]'
             }`}
           >
             {t('common.toolDetail.tabs.request')}
@@ -705,8 +705,8 @@ function ToolDetailDialogComponent({
             onClick={() => setActiveTab('response')}
             className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
               activeTab === 'response'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-500 hover:text-neutral-800'
+                ? 'border-[var(--aglit-color-primary)] text-[var(--aglit-color-text)]'
+                : 'border-transparent text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]'
             }`}
           >
             {t('common.toolDetail.tabs.response')}
@@ -722,8 +722,8 @@ function ToolDetailDialogComponent({
             title={t('common.toolDetail.viewModes.curl')}
             className={`p-1 rounded transition-colors ${
               viewMode === 'curl'
-                ? 'bg-neutral-100 text-neutral-950'
-                : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800'
+                ? 'bg-[var(--aglit-color-raised)] text-[var(--aglit-color-text)]'
+                : 'text-[var(--aglit-color-secondary)] hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)]'
             }`}
           >
             <Code2 size={12} />
@@ -757,9 +757,9 @@ function ToolDetailDialogComponent({
           onClick={() => setAuditOpen(true)}
           title="View audit details for this tool"
           aria-label="View audit evidence"
-          className={isApprovalMode ? "inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-neutral-200 bg-white px-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500" : approvalContextActionClass}
+          className={isApprovalMode ? "inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] px-1.5 text-xs font-medium text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500" : approvalContextActionClass}
         >
-          {isApprovalMode ? <><ScrollText size={14} aria-hidden="true" className="shrink-0" />Audit</> : <Maximize2 size={14} aria-hidden="true" />}
+          {isApprovalMode ? 'Audit' : <Maximize2 size={14} aria-hidden="true" />}
         </button>
       ) : null}
     </span>
@@ -773,7 +773,7 @@ function ToolDetailDialogComponent({
           label={approvalContext}
           onOpen={onClose}
         />
-      ) : approvalContext && <span className="break-words text-sm font-semibold text-neutral-950">{approvalContext}</span>}
+      ) : approvalContext && <span className="break-words text-sm font-semibold text-[var(--aglit-color-text)]">{approvalContext}</span>}
       <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1">
         {headerToolExecution ? (
           <ToolPillDisplay
@@ -788,11 +788,11 @@ function ToolDetailDialogComponent({
     </span>
   );
   const batchHeaderTabs = isExecuteToolsBatch && isApprovalMode ? (
-    <label className="mt-2 block text-xs text-neutral-600">
+    <label className="mt-2 block text-xs text-[var(--aglit-color-secondary)]">
       Requested actions
       <select value={selectedExecuteToolsChild?.id ?? ''}
         onChange={event => setSelectedExecuteToolsChildId(event.target.value)}
-        className="mt-1 block w-full rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-950">
+        className="mt-1 block w-full rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] px-2 py-1.5 text-sm text-[var(--aglit-color-text)]">
         {visibleExecuteToolsChildren.map(child => (
           <option key={child.id} value={child.id}>{child.metadata?.source === 'open_automation'
             ? `${getNativeActionLabel(child)}${child.isError ? ' (failed)' : ''}`
@@ -813,8 +813,8 @@ function ToolDetailDialogComponent({
               onClick={() => setSelectedExecuteToolsChildId(childTool.id ?? null)}
               className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 isSelected
-                  ? 'border-neutral-950 bg-neutral-950 text-white'
-                  : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400 hover:text-neutral-950'
+                  ? 'border-[var(--aglit-color-primary)] bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)]'
+                  : 'border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] hover:border-[var(--aglit-color-focus)] hover:text-[var(--aglit-color-text)]'
               }`}
               title={childTool.metadata?.source === 'open_automation'
                 ? getNativeActionLabel(childTool)
@@ -841,10 +841,10 @@ function ToolDetailDialogComponent({
         event.preventDefault();
         if (canDecide && !isApproving && !isRejecting) onReject(rejectionReason.trim());
       }}>
-        <label className="block text-sm text-neutral-800">Rejection reason (optional)
+        <label className="block text-sm text-[var(--aglit-color-text)]">Rejection reason (optional)
           <textarea rows={3} maxLength={2000} value={rejectionReason} autoFocus
             disabled={isRejecting} onChange={event => setRejectionReason(event.target.value)}
-            className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-base text-neutral-950" />
+            className="mt-1 w-full rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] px-3 py-2 text-base text-[var(--aglit-color-text)]" />
         </label>
         <div className="flex justify-end gap-2">
           <button type="button" className={secondaryApprovalActionClass} disabled={isRejecting}
@@ -880,7 +880,7 @@ function ToolDetailDialogComponent({
   const body = (
     <div ref={auditPreviewRef} className={`flex min-h-0 flex-col ${useApprovalDialog || inlineApproval ? '' : 'h-full'}`}>
       {isApprovalMode && (approvalQuestion || resourceAction) ? (
-        <p className="shrink-0 whitespace-pre-wrap text-sm font-medium leading-5 text-neutral-950 [overflow-wrap:anywhere]">
+        <p className="shrink-0 whitespace-pre-wrap text-sm font-medium leading-5 text-[var(--aglit-color-text)] [overflow-wrap:anywhere]">
           {approvalQuestion && resourceAction && resourceMatch ? (
             <>{approvalQuestion.slice(0, resourceMatch.index)}{resourceAction}{approvalQuestion.slice(resourceMatch.index + resourceMatch[0].length)}</>
           ) : (
@@ -890,7 +890,7 @@ function ToolDetailDialogComponent({
       ) : null}
       {isApprovalMode ? batchHeaderTabs : null}
       {isApprovalMode && approvalImageSrc ? (
-        <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-neutral-200 bg-black">
+        <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-black">
           <ExpandableSecureImage
             src={approvalImageSrc}
             alt="Approval context"
@@ -924,11 +924,11 @@ function ToolDetailDialogComponent({
             <div><dt className="font-medium">Execution ID</dt><dd className="break-all">{detailExecution.id}</dd></div>
             {auditTimestamp !== undefined && <div><dt className="font-medium">Requested</dt><dd>{new Date(auditTimestamp).toLocaleString()}</dd></div>}
           </dl>
-          <p className="mt-3 text-sm text-neutral-600">No saved visual evidence is available for this request.</p>
+          <p className="mt-3 text-sm text-[var(--aglit-color-secondary)]">No saved visual evidence is available for this request.</p>
         </Dialog>
       ) : null}
       {hasDetailsPanel && (
-        <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-transparent text-foreground">
+        <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-transparent text-[var(--aglit-color-text)]">
           {tabBar}
           <div
             className={`min-h-0 overflow-y-auto px-3 py-2 ${isApprovalMode ? '' : 'flex-1 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh] [&_[data-file-preview-image]_img]:max-h-none'}`}
@@ -939,7 +939,7 @@ function ToolDetailDialogComponent({
             {activeTab === 'request' && (
               <div className="pr-1">
                 {developerModeEnabled && !isNativeComputerApproval && viewMode === 'curl' ? (
-                  <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
+                  <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-[var(--aglit-color-raised)] p-2 font-mono text-[10px] leading-relaxed text-[var(--aglit-color-text)]">
                     {detailCurlCommand}
                   </pre>
                 ) : showApprovalRequestFallback || showStructuredRequestFallback ? (
@@ -959,12 +959,12 @@ function ToolDetailDialogComponent({
                   />
                 ) : detailHasArguments ? (
                   developerModeEnabled ? (
-                    <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
+                    <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-[var(--aglit-color-raised)] p-2 font-mono text-[10px] leading-relaxed text-[var(--aglit-color-text)]">
                       {memoizedRequestArgsJson ?? '{}'}
                     </pre>
                   ) : null
                 ) : (
-                  <p className="text-[10px] italic text-neutral-500">
+                  <p className="text-[10px] italic text-[var(--aglit-color-secondary)]">
                     {t('common.toolDetail.noArguments')}
                   </p>
                 )}
@@ -974,7 +974,7 @@ function ToolDetailDialogComponent({
             {activeTab === 'response' && hasResult ? (
               <div className={`pr-1 ${execution?.isError ? 'text-rose-700' : ''}`}>
                 {developerModeEnabled && viewMode === 'curl' ? (
-                  <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
+                  <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-[var(--aglit-color-raised)] p-2 font-mono text-[10px] leading-relaxed text-[var(--aglit-color-text)]">
                     {memoizedResultJson ?? '{}'}
                   </pre>
                 ) : showFormattedResponse && responseExecution ? (
@@ -1059,7 +1059,7 @@ function ToolDetailDialogComponent({
             description={isApprovalMode ? undefined : headerDescription}
             headerExtra={isApprovalMode ? undefined : batchHeaderTabs}
             widthClassName={isApprovalMode ? 'w-[min(92vw,40rem)]' : 'w-[min(92vw,56rem)]'}
-            className="flex max-h-[82vh] select-text flex-col bg-white text-neutral-950"
+            className="flex max-h-[82vh] select-text flex-col bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)]"
             bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-2"
             compact={true}
             uniformSurface={true}
@@ -1110,7 +1110,7 @@ const ResultContent = memo(function ResultContent({
             {textItems.map((item: any, idx: number) => (
               <pre
                 key={idx}
-                className="whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-700"
+                className="whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-[var(--aglit-color-text)]"
               >
                 {item.text}
               </pre>
@@ -1143,7 +1143,7 @@ const ResultContent = memo(function ResultContent({
   // Fallback to stringified result in developer mode only.
   if (typeof result === 'string') {
     return (
-      <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-700">
+      <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-[var(--aglit-color-text)]">
         {result}
       </pre>
     );
@@ -1164,7 +1164,7 @@ const ResultContent = memo(function ResultContent({
   }
 
   return (
-    <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-700">
+    <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-[var(--aglit-color-text)]">
       {JSON.stringify(result, null, 2)}
     </pre>
   );

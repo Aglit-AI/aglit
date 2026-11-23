@@ -124,7 +124,7 @@ export function ApprovalRequestFallback({
   return (
     <div className="space-y-1">
       {previewUnavailable && !nativeComputer ? (
-        <div className="flex items-center gap-1.5 rounded-md bg-neutral-100 px-2 py-1.5 text-[10px] leading-[14px] text-neutral-600" role="status">
+        <div className="flex items-center gap-1.5 rounded-md bg-[var(--aglit-color-raised)] px-2 py-1.5 text-[10px] leading-[14px] text-[var(--aglit-color-secondary)]" role="status">
           <ImageOff size={12} aria-hidden="true" />
           No screenshot attached to this request.
         </div>
@@ -132,17 +132,17 @@ export function ApprovalRequestFallback({
       {nativeComputer ? (
         <div className="min-w-0 space-y-2 text-[10px] leading-[14px]">
           <div className="min-w-0 space-y-1">
-            <p className="text-neutral-500">Requested action</p>
-            <p className="whitespace-pre-wrap break-words text-[11px] font-medium leading-4 text-neutral-950">
+            <p className="text-[var(--aglit-color-secondary)]">Requested action</p>
+            <p className="whitespace-pre-wrap break-words text-[11px] font-medium leading-4 text-[var(--aglit-color-text)]">
               {approvalRequest || reason?.trim() || requestTitle || actionLabel?.trim() || 'Computer automation'}
             </p>
           </div>
           {rows.length > 0 ? (
-            <dl className="min-w-0 space-y-1.5 border-t border-neutral-200 pt-2">
+            <dl className="min-w-0 space-y-1.5 border-t border-[var(--aglit-line-soft)] pt-2">
               {rows.map(row => (
                 <div key={row.label} className="min-w-0">
-                  <dt className="text-neutral-500">{row.label === 'App Id' ? 'App' : row.label === 'Window Id' ? 'Window' : row.label === 'Target Variable' ? 'Saved target' : row.label}</dt>
-                  <dd className="whitespace-pre-wrap break-words text-neutral-800 [overflow-wrap:anywhere]">{row.value}</dd>
+                  <dt className="text-[var(--aglit-color-secondary)]">{row.label === 'App Id' ? 'App' : row.label === 'Window Id' ? 'Window' : row.label === 'Target Variable' ? 'Saved target' : row.label}</dt>
+                  <dd className="whitespace-pre-wrap break-words text-[var(--aglit-color-text)] [overflow-wrap:anywhere]">{row.value}</dd>
                 </div>
               ))}
             </dl>
@@ -152,7 +152,7 @@ export function ApprovalRequestFallback({
         <>
           <ToolPreviewHeader title="Request details" />
           {rows.length > 0 ? <KeyValueGrid rows={rows} /> : (
-            <p className="text-[10px] leading-[14px] text-neutral-600">No additional request details were provided.</p>
+            <p className="text-[10px] leading-[14px] text-[var(--aglit-color-secondary)]">No additional request details were provided.</p>
           )}
         </>
       )}

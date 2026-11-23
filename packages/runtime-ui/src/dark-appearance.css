@@ -50,7 +50,7 @@ html.dark :is(.aglit-app-shell, .aglit-new-chat-surface, .aglit-remote-chat-layo
 /* Glass edges should separate surfaces without outlining every panel in white. */
 html.dark .aglit-web-mini-chat.aglit-remote-chat-light-theme,
 html.dark .aglit-new-chat-composer-surface {
-  border-color: var(--aglit-divider);
+  border-color: var(--aglit-line-soft);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04),
     0 12px 36px rgb(0 0 0 / 0.18);
 }
@@ -76,4 +76,13 @@ html.dark .aglit-new-chat-composer-input:empty::before {
 html.dark .aglit-remote-new-chat-link {
   background: var(--aglit-surface-raised);
   color: var(--aglit-ink);
+}
+
+/* Compact conversations retain separation without a bright outline around each panel. */
+@media (max-width: 640px) {
+  html.dark :is(.aglit-new-chat-drawer, .aglit-new-chat-desktop-frame,
+    .aglit-web-mini-chat-dialog, .chat-dialog-header-theme) {
+    border-color: var(--aglit-line-soft);
+    box-shadow: none;
+  }
 }

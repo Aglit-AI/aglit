@@ -1111,7 +1111,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             (typeof performance !== 'undefined' ? performance.now() : Date.now()) - requestStartedAt
           ),
         });
-        return result.success;
+        return result;
       } finally {
         historyFetchInFlightRef.current = false;
       }
@@ -1355,7 +1355,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
     // Existing rows can render immediately, but reopening must read current history.
-    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }).then(success => {
+    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }).then(({ success }) => {
       if (!success && lastIdentityFetchKeyRef.current === recentConversationsIdentityKey) {
         lastIdentityFetchKeyRef.current = null;
       }
@@ -1369,14 +1369,29 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     remoteWorkspaceAuthReady,
   ]);
 
-  // Catch up once per reconnection without interrupting pagination on rerenders.
+  // Catch up once per reconnection without interrupting pagination on rerenders. The
+  // device is often still settling when the stream reconnects (for example after a
+  // Staging release switch), so a transient failure retries until the catch-up lands.
   const wasSseConnectedRef = React.useRef(sseConnected);
   React.useEffect(() => {
     const reconnected = sseConnected && !wasSseConnectedRef.current;
     wasSseConnectedRef.current = sseConnected;
-    if (includeRecentHistory && reconnected) {
-      void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
-    }
+    if (!includeRecentHistory || !reconnected) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let attempts = 0;
+    const catchUp = async () => {
+      if (cancelled) return;
+      const result = await fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
+      if (!cancelled && !result.success && result.retryAfterMs && ++attempts < 5) {
+        timer = window.setTimeout(() => void catchUp(), result.retryAfterMs);
+      }
+    };
+    void catchUp();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [fetchSummaries, includeRecentHistory, sseConnected]);
 
   // Native CLI files and background imports do not emit live chat events.
@@ -1389,12 +1404,21 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     let timer: number | undefined;
     const refreshDelay = sseConnected ? 15000 : 5000;
     let failureDelay = refreshDelay;
+    // Quick retries cover a restart or a dropped channel socket; a device that stays
+    // unreachable falls back to the normal backoff so it does not load the gateway.
+    let quickRetries = 0;
     const refresh = async () => {
       if (cancelled) return;
       if (isPageActiveForRecentConversationPolling() && !historyFetchInFlightRef.current) {
         try {
-          const success = await fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
-          failureDelay = success ? refreshDelay : Math.min(failureDelay * 2, 60000);
+          const { success, retryAfterMs } = await fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
+          // A briefly unreachable device retries when it answers again; other failures back off.
+          if (success) quickRetries = 0;
+          failureDelay = success
+            ? refreshDelay
+            : retryAfterMs && quickRetries++ < 3
+              ? Math.min(retryAfterMs, refreshDelay)
+              : Math.min(failureDelay * 2, 60000);
         } catch {
           failureDelay = Math.min(failureDelay * 2, 60000);
         }

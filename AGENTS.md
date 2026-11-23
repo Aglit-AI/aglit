@@ -54,16 +54,16 @@ Verify identity and original host before acting — see
 | --- | --- | --- |
 | Agle | Allen's interactive Mac (`Agle-2.local`): coordination, canonical source (`/Users/allen/Projects/monorepo`), shared QA iPhone | `allen@TAILNET_IP` (`agle.tailnet.ts.net`; host key changed 2026-11-18 — verify before re-trusting); guest VM user `admin` |
 | Allen's MacBook Air | Allen's laptop (`Allens-Air`); has its own checkout that merges from Agle. **Not Agle.** | local |
-| Brian | iOS/TestFlight builds & signing; Android emulator QA on request | — |
+| Brian | iOS/TestFlight builds & signing; Android emulator QA on request | `allen@aglit.ai` |
 | Mike | Mac + Android/Google Play builds, Mac Store, model proxy | `allen@aglit.ai` |
-| Miki | Mac installer canary (device `9ebc83c5d85d7b0e`) | `miki.tailnet.ts.net` |
-| Joe | Windows Demo Host, installer canary and default Windows release runner (device `ac89116073c26299`) | `joe.tailnet.ts.net` |
-| Eglit | Windows dev + native Pipeline builds (device `ecc0ab8810cb1ebf`) | `allens-windows.tailnet.ts.net` |
+| Miki | Mac installer canary (device `9ebc83c5d85d7b0e`) | `allen@aglit.ai` |
+| Joe | Windows Demo Host, installer canary and default Windows release runner (device `ac89116073c26299`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-JH9TKFV`; no Python) |
+| Eglit | Windows dev + native Pipeline builds (device `ecc0ab8810cb1ebf`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-M7SSBMQ`) |
 | Iris | Managed Windows host for existing workloads | `allen@aglit.ai` |
-| Milly | Managed Mac; runs the Staging web/API | — |
+| Milly | Managed Mac; runs the Staging web/API | `allen@aglit.ai` (key on Agle only) |
 
 Default release runners: **Joe** (Windows), **Mike** (Mac, Android), **Brian** (iOS).
-Fill in “—” when confirmed; record the source in memories.
+SSH addresses verified 2026-11-23 from Agle; Windows hosts need PowerShell, not `python3`. Fill in “—” when confirmed; record the source in memories.
 
 ## Pipelines in one paragraph
 

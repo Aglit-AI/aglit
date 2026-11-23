@@ -18,14 +18,9 @@ const stagingHost = 'staging.aglit.ai';
 const consoleHost = 'console.staging.aglit.ai';
 const stagingAuthority = /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai(?::443)?$/;
 const accountPage = /^\/(?:chats|tasks|pipelines|settings|agents|setup)(?:\/[^/.\\]+)*\/?$/i;
-const immutableAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
-// Every enrolled computer and every open Console tab holds one channel upgrade
-// for as long as it is connected. 16 was exhausted by ordinary use, refusing
-// every new device channel with 503.
-const limits = {finite: 48, assets: 64, events: 128, health: 4, upgrades: 256};
-const eventsPerSession = 32;
-const maxBufferedResponseBytes = 512 * 1024;
-const maxBufferedIngressBytes = 8 * 1024 * 1024;
+// The ingress forwards everything it can route. It has no request-count admission:
+// fixed caps were exhausted by ordinary fleet traffic and refused real work with 503.
+// Streams use pipe() backpressure, so a slow client slows its own upstream only.
 // A routine release switch restarts the API for a few seconds. Hold new
 // requests for that long instead of failing them.
 const upstreamHoldMs = 30_000;
@@ -100,106 +95,16 @@ function isRetired(pathname) {
     pathname.includes('__vite_hmr');
 }
 
-function createAdmission(metrics) {
-  const active = {finite: 0, assets: 0, events: 0, health: 0, upgrades: 0};
-  const eventsBySession = new WeakMap();
-  const queues = {
-    // A cold Console load requests ~70 code-split chunks at once; any rejected
-    // chunk breaks the page, so queue a full load instead of refusing it.
-    assets: {waiting: new Set(), maxWaiting: 512, timeoutMs: 15_000},
-    finite: {waiting: new Set(), maxWaiting: 8, timeoutMs: 2_000},
-  };
-  function admit(kind, session) {
-    const sessionEvents = session ? eventsBySession.get(session) ?? 0 : 0;
-    if (active[kind] >= limits[kind] || sessionEvents >= eventsPerSession) return null;
-    active[kind]++;
-    if (kind === 'events') metrics.peakEvents = Math.max(metrics.peakEvents, active.events);
-    if (session) eventsBySession.set(session, sessionEvents + 1);
-    return () => {
-      active[kind]--;
-      if (session) eventsBySession.set(session, eventsBySession.get(session) - 1);
-      const next = queues[kind]?.waiting.values().next().value;
-      if (next) next(admit(kind));
-    };
-  }
-  function waitForSlot(kind, request, response, connect) {
-    const queue = queues[kind];
-    if (!queue || queue.waiting.size >= queue.maxWaiting) return false;
-    const stream = response.stream;
-    const cancel = () => finish(null);
-    const timer = setTimeout(cancel, queue.timeoutMs);
-    timer.unref();
-    function finish(release) {
-      if (!queue.waiting.delete(finish)) return;
-      clearTimeout(timer);
-      request.off('aborted', cancel);
-      response.off('close', cancel);
-      stream?.off('close', cancel);
-      connect(release);
-    }
-    queue.waiting.add(finish);
-    request.once('aborted', cancel);
-    response.once('close', cancel);
-    stream?.once('close', cancel);
-    return true;
-  }
-  return {admit, waitForSlot, active};
-}
-
-function createBufferMonitor(metrics) {
-  const paused = new Set();
-  const timer = setInterval(() => {
-    let bufferedBytes = 0;
-    const samples = [];
-    for (const response of paused) {
-      const bytes = response.bufferedBytes();
-      metrics.peakResponseBytes = Math.max(metrics.peakResponseBytes, bytes);
-      bufferedBytes += bytes;
-      samples.push({response, bytes});
-    }
-    metrics.peakBufferedBytes = Math.max(metrics.peakBufferedBytes, bufferedBytes);
-    if (bufferedBytes > maxBufferedIngressBytes) samples.sort((a, b) => b.bytes - a.bytes);
-    for (const {response, bytes} of samples) {
-      if (bytes > maxBufferedResponseBytes || bufferedBytes > maxBufferedIngressBytes) {
-        bufferedBytes -= bytes;
-        response.cancel('bufferLimit');
-      }
-    }
-  }, 250);
-  timer.unref();
-  return {paused, close: () => clearInterval(timer)};
-}
-
-function sendBody(source, body, response, monitor, metrics, cancel) {
-  let timer;
-  const pending = {
-    // Node exposes these queues, while the kernel's TCP queues remain separate.
-    bufferedBytes: () => source.readableLength
-      + (body === source ? 0 : body.writableLength + body.readableLength)
-      + (response.stream?.writableLength ?? response.writableLength ?? 0),
-    cancel(reason) {
-      clear();
-      metrics[reason]++;
-      cancel();
-    },
-  };
-  const clear = () => {
-    monitor.paused.delete(pending);
-    clearTimeout(timer);
-    timer = undefined;
-  };
-  body.on('pause', () => {
-    if (!timer && !body.readableEnded && !response.destroyed) {
-      monitor.paused.add(pending);
-      timer = setTimeout(() => pending.cancel('stalledWrites'), 30_000);
-      timer.unref();
-    }
-  });
-  body.on('resume', clear);
-  body.once('end', clear);
-  response.once('close', clear);
-  response.once('finish', clear);
-  body.pipe(response);
+// While an installer drains this ingress for a release switch, new requests wait
+// for the switch to finish (bounded by the upstream hold) instead of failing.
+function whenServing(drain, gone, run, refuse) {
+  const deadline = Date.now() + upstreamHoldMs;
+  (function check() {
+    if (gone()) return;
+    if (!drain.isDraining()) run();
+    else if (Date.now() < deadline) setTimeout(check, upstreamRetryMs).unref();
+    else refuse();
+  })();
 }
 
 function incomingHeaders(request, route) {
@@ -294,18 +199,6 @@ function startIngress(config) {
   const {stagingTls, consoleTls, stagingPort} = config;
   const pool = createPool(config.upstreamsFile, stagingPort, config.tlsPort);
   const drain = createDrain(config.drainFile);
-  const metrics = {peakEvents: 0, peakResponseBytes: 0, peakBufferedBytes: 0, eventRejections: 0,
-    eventCloses: 0, bufferLimit: 0, stalledWrites: 0};
-  const {admit, waitForSlot, active} = createAdmission(metrics);
-  const monitor = createBufferMonitor(metrics);
-  const report = setInterval(() => {
-    if (Object.values(metrics).some(Boolean)) {
-      console.log('Staging ingress metrics ' + JSON.stringify({activeEvents: active.events, ...metrics}));
-      for (const key of Object.keys(metrics)) metrics[key] = 0;
-      metrics.peakEvents = active.events;
-    }
-  }, 60_000);
-  report.unref();
   const sockets = new Set(), sessions = new Set();
   const tlsFor = hostname => hostname === consoleHost ? consoleTls : stagingTls;
   function routeRequest(request) {
@@ -328,34 +221,23 @@ function startIngress(config) {
   }, (request, response) => {
     const route = routeRequest(request);
     if (!route) { response.writeHead(421).end(); return; }
-    if (drain.isDraining()) {
-      request.resume();
-      response.writeHead(503, retryHeaders).end('Staging service is switching releases. Retry shortly.');
-      return;
-    }
     if (route.redirect) {
       response.writeHead(307, {location: route.redirect, 'cache-control': 'no-store'}).end();
       return;
     }
-    const health = ['GET', 'HEAD'].includes(request.method) && route.pathname === '/health';
-    const asset = request.method === 'GET' && immutableAsset.test(route.pathname);
-    const events = request.method === 'GET' && /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
-    const kind = health ? 'health' : asset ? 'assets' : events ? 'events' : 'finite';
     const close = () => {
       if (response.stream) response.stream.close(http2.constants.NGHTTP2_CANCEL);
       else response.destroy();
     };
-    let untrack = drain.track(close, false);
+    let untrack = () => {};
     response.once('close', () => untrack());
     response.once('finish', () => untrack());
-    function connect(release) {
-      if (request.aborted || response.destroyed) { release?.(); return; }
-      if (!release) {
-        if (kind === 'events') metrics.eventRejections++;
-        request.resume();
-        response.writeHead(503, retryHeaders).end('Staging service busy. Retry shortly.');
-        return;
-      }
+    whenServing(drain, () => request.aborted || response.destroyed, forward, () => {
+      request.resume();
+      response.writeHead(503, retryHeaders).end('Staging service is switching releases. Retry shortly.');
+    });
+    function forward() {
+      untrack = drain.track(close, false);
       // A release switch restarts the API behind this ingress. Hold the request
       // while the API is not listening, and forward it once the new release
       // accepts connections. Only a refused connection is retried, before any
@@ -369,13 +251,12 @@ function startIngress(config) {
       response.once('close', () => untrackClient());
       response.once('finish', () => untrackClient());
       function unavailable(status = 503) {
-        release();
         request.resume();
         response.writeHead(status, status === 503 ? retryHeaders : {'cache-control': 'no-store'})
           .end('Staging service unavailable. Retry shortly.');
       }
       function attempt() {
-        if (request.aborted || response.destroyed) { release(); return; }
+        if (request.aborted || response.destroyed) return;
         const client = pool.pick();
         if (!client) {
           if (Date.now() < deadline) { setTimeout(attempt, upstreamRetryMs).unref(); return; }
@@ -425,10 +306,7 @@ function startIngress(config) {
               body = result.pipe(gzip);
             }
             response.writeHead(result.statusCode, headers);
-            sendBody(result, body, response, monitor, metrics, () => {
-              upstream.destroy();
-              close();
-            });
+            body.pipe(response);
           });
         } catch {
           pool.failed(client);
@@ -441,11 +319,6 @@ function startIngress(config) {
           const forward = () => { connected = true; request.pipe(current); };
           if (socket.connecting) socket.once('connect', forward);
           else forward();
-        });
-        current.once('close', () => {
-          if (retrying) return;
-          release();
-          if (kind === 'events') metrics.eventCloses++;
         });
         current.once('error', error => {
           if (!connected && !response.headersSent && !request.aborted && !response.destroyed &&
@@ -461,37 +334,17 @@ function startIngress(config) {
       }
       attempt();
     }
-    const slot = admit(kind, kind === 'events' ? request.stream?.session : undefined);
-    // Hold the original request briefly before forwarding. Never replay a write.
-    const interactive = kind === 'finite' && (
-      (request.method === 'GET' && (request.headers['sec-fetch-dest'] === 'document' ||
-        /\btext\/html\b/i.test(String(request.headers.accept || '')))) ||
-      (request.method === 'POST' &&
-        /\/(?:chats\/(?:init|stream|[^/]+\/pending-message)|tools\/approval\/[^/]+\/approve)$/.test(route.pathname))
-    );
-    if (slot || (kind !== 'assets' && !interactive) || !waitForSlot(kind, request, response, connect)) {
-      connect(slot);
-    }
   });
 
   server.on('upgrade', (request, socket, head) => {
     const route = routeRequest(request);
-    const release = route && !drain.isDraining() ? admit('upgrades') : null;
     socket.on('error', () => socket.destroy());
     if (!route) { socket.destroy(); return; }
     const refuse = () => socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 2\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-    if (!release) { refuse(); return; }
-    // Same hold as finite requests: a device or browser reconnecting during a
+    // Same hold as other requests: a device or browser reconnecting during a
     // release switch waits for the new API instead of being refused.
-    const deadline = Date.now() + upstreamHoldMs;
-    let upstream, done = false;
-    const untrack = drain.track(() => { upstream?.destroy(); socket.destroy(); }, true);
-    function finish() {
-      if (done) return;
-      done = true;
-      release();
-      untrack();
-    }
+    let deadline, upstream, untrack = () => {};
+    const finish = () => untrack();
     socket.once('close', () => { upstream?.destroy(); finish(); });
     function attempt() {
       if (socket.destroyed) { finish(); return; }
@@ -541,7 +394,11 @@ function startIngress(config) {
         socket.destroy();
       });
     }
-    attempt();
+    whenServing(drain, () => socket.destroyed, () => {
+      deadline = Date.now() + upstreamHoldMs;
+      untrack = drain.track(() => { upstream?.destroy(); socket.destroy(); }, true);
+      attempt();
+    }, refuse);
   });
 
   server.headersTimeout = 15_000;
@@ -566,8 +423,6 @@ function startIngress(config) {
   process.once('SIGTERM', stop);
   function stopMonitoring() {
     pool.close();
-    monitor.close();
-    clearInterval(report);
   }
   server.once('close', () => {
     drain.stop();

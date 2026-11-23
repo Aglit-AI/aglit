@@ -175,15 +175,15 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
     const preferredAccount = selectedAccount ?? accounts?.find(option => option.local && option.pool) ?? accounts?.find(option => option.pool) ?? accounts?.[0];
     const search = query.trim().toLowerCase();
     const visibleModels = [...models].filter(([, [option]]) => `${option.label} ${option.model} ${providerDisplayLabel(option.provider)}`.toLowerCase().includes(search));
-    const secondaryText = 'text-current opacity-60';
-    const rowClass = 'flex min-h-9 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-current/5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50';
+    const secondaryText = 'text-[var(--aglit-color-secondary)]';
+    const rowClass = 'flex min-h-9 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--aglit-color-raised)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50';
     return <div className="text-sm" aria-busy={saving}>
       <div className="border-b border-[var(--aglit-line-soft)] p-1.5" role="group" aria-label="Model">
         {models.size > 7 ? <label className={`mx-2 my-1 flex items-center gap-2 border-b border-[var(--aglit-line-soft)] py-1.5 ${secondaryText}`}>
           <Search size={14} aria-hidden="true" />
           <input type="search" aria-label="Search models" placeholder="Search models" value={query}
             onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
-            className="w-full min-w-0 bg-transparent text-xs text-current outline-none placeholder:text-current/70 focus-visible:ring-1 focus-visible:ring-ring" />
+            className="w-full min-w-0 bg-transparent text-xs text-current outline-none placeholder:text-[var(--aglit-color-secondary)] focus-visible:ring-1 focus-visible:ring-ring" />
         </label> : null}
         <div ref={modelList} className="max-h-[min(14rem,25dvh)] overflow-y-auto overscroll-contain">
           {key && !accounts && !search ? <div className={`${rowClass} ${secondaryText}`}>
@@ -205,7 +205,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
         </div>
         {status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 text-xs ${secondaryText}`}>No available models.</p> : null}
       </div>
-      {accounts && accounts.length > 1 ? <details className="border-b border-[var(--aglit-line-soft)] px-3 py-2 text-xs">
+      {accounts && accounts.length > 0 ? <details className="border-b border-[var(--aglit-line-soft)] px-3 py-2 text-xs">
         <summary className="cursor-pointer text-[var(--aglit-color-secondary)]">Advanced</summary>
         <label className="mt-2 flex items-center gap-2">
         <span className={secondaryText}>Account</span>
@@ -222,7 +222,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
           {PROVIDER_REASONING_EFFORTS.map(effort => {
             const selected = effectiveEffort(value, defaults) === effort;
             return <button type="button" key={effort} aria-pressed={selected} disabled={disabled || saving} onClick={() => selectEffort(effort)}
-              className={`min-h-8 rounded-md px-1.5 text-xs focus-visible:outline focus-visible:outline-2 disabled:opacity-50 ${selected ? 'bg-current/10 font-medium' : `${secondaryText} hover:bg-current/5`}`}>
+              className={`min-h-8 rounded-md px-1.5 text-xs focus-visible:outline focus-visible:outline-2 disabled:opacity-50 ${selected ? 'bg-[var(--aglit-color-raised)] font-medium' : `${secondaryText} hover:bg-[var(--aglit-color-raised)]`}`}>
               {effortLabel(effort)}
             </button>;
           })}

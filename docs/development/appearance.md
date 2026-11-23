@@ -42,3 +42,17 @@ matching native build; ordinary renderer and mobile JavaScript changes use HMR.
 Verify actual chats, dialogs, previews, both appearances, a narrow viewport and
 refresh. Compilation or a themed browser viewport does not establish native
 mobile adoption.
+
+Shared semantic Tailwind utilities are supplied by
+`packages/shared-ui/src/styles/tailwind-preset.cjs` to both renderer configs.
+`border-border`, `text-foreground`, `bg-card`, `bg-muted`, `ring-ring` and their
+opacity variants resolve to the generated palette RGB roles. Keep this adapter
+shared; missing semantic colors can leave borders using the inherited text color.
+
+Use `--aglit-composer-fill` for every new-chat and existing-chat input, including
+native phone and landscape layouts. It derives from the shared gradient roles in
+`appearance-components.css`. Use `--aglit-line-soft` for quiet chrome separators.
+Layout overrides must not force white backgrounds or borders over these roles.
+Use the shared `StartupSplash` for route loading and account restoration; retain
+phase labels in diagnostics rather than rendering separate loading screens.
+The intentionally white `voice` role also supplies the stop button's inner glyph.

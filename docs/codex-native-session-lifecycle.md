@@ -268,7 +268,7 @@ context) on a POSIX host get Codex's own `view_image` and shell tools in read-on
 orchestrator passes `--aglit-enable-native-read-tools` and `AGLIT_CODEX_NATIVE_READ_ENABLED=1`;
 the adapter writes `hooks/native-read-guard.cjs`, a deny-by-default `PreToolUse` hook matched to
 `Bash`/`exec_command`. It admits one direct `rg`, `cat`, `head`, `tail`, `sed -n <range>p`, `wc`,
-`ls` or `nl` command, rejects shell composition, `$` expansion and non-allowlisted flags (including
+`ls`, `nl` or `du` (`-shkmcx`, `-d N`) command, rejects shell composition, `$` expansion and non-allowlisted flags (including
 `rg --pre` and `tail -f`), strips sandbox-escalation fields, and rewrites the call to the trusted
 absolute binary. Codex keeps its read-only or workspace-write sandbox with network disabled; read
 mode never enables the approvals-and-sandbox bypass. The `mcp-only-guard` still denies every other

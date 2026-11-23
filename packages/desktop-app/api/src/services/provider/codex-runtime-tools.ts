@@ -30,7 +30,7 @@ export const getNativeTaskRunContext = () => nativeTaskExecutions.getStore();
 const NATIVE_READ_REPLACED_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   p1_file: new Set(['search', 'search_paths', 'search_content']),
 };
-const NATIVE_READ_NOTE = 'Read text files with the native shell (one direct rg, cat, head, tail, sed -n, wc, ls or nl command; ' +
+const NATIVE_READ_NOTE = 'Read text files with the native shell (one direct rg, cat, head, tail, sed -n, wc, ls, nl or du command; ' +
   'no pipes, redirects or chaining; set workdir instead of cd) and images with view_image. ' +
   'Use p1_file view for PDFs and other documents, and Aglit tools for every write or other command.';
 

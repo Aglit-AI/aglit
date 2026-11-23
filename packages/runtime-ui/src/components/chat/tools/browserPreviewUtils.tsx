@@ -59,11 +59,11 @@ export const KeyValueGrid = memo(
       <div className="grid grid-cols-[90px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[10px]">
         {items.map(item => (
           <div key={item.label} className="contents">
-            <div className="truncate text-neutral-500">{item.label}</div>
+            <div className="truncate tool-preview-secondary">{item.label}</div>
             <div
               title={item.displayValue}
               style={valueClampStyle}
-              className={`break-words text-right text-neutral-700 ${item.mono ? 'font-mono' : ''}`}
+              className={`break-words text-right tool-preview-text ${item.mono ? 'font-mono' : ''}`}
             >
               {item.displayValue}
             </div>

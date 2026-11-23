@@ -1,5 +1,8 @@
+import sharedAppearancePreset from '../shared-ui/src/styles/tailwind-preset.cjs';
+
 /** @type {import('tailwindcss').Config} */
 export default {
+  presets: [sharedAppearancePreset],
   content: {
     relative: true,
     files: [

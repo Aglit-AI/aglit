@@ -38,6 +38,21 @@ import { useRemoteBootstrapStore } from './remoteBootstrapStore';
 type LoadRecentConversationsResult = {
   success: boolean;
   skipped?: boolean;
+  /** Set when the read failed only because the device was briefly unreachable. */
+  retryAfterMs?: number;
+};
+
+// A device channel socket drop, a Staging release switch or a gateway 5xx is transient.
+// Recent chats retry as soon as the device answers again instead of backing off.
+const TRANSIENT_HISTORY_STATUSES = new Set([408, 502, 503, 504, 524, 530]);
+const transientHistoryRetryMs = (error: unknown): number | undefined => {
+  const failure = (error ?? {}) as { status?: number; retryAfterMs?: number; name?: string };
+  const transient = failure.status === undefined
+    ? error instanceof TypeError || failure.name === 'TimeoutError'
+    : TRANSIENT_HISTORY_STATUSES.has(failure.status);
+  if (!transient) return undefined;
+  const hinted = Number(failure.retryAfterMs);
+  return Math.min(Math.max(Number.isFinite(hinted) && hinted > 0 ? hinted : 2_000, 1_000), 15_000);
 };
 
 // Selected/local history retains its existing request coalescing. Global target
@@ -1205,7 +1220,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
               recentHistoryError: 'Recent chats could not be loaded.',
             };
           });
-          return { success: false };
+          return { success: false, retryAfterMs: transientHistoryRetryMs(error) };
         }
         if (shouldSuppressRemoteHistory()) {
           set(state => ({
@@ -1218,7 +1233,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         }
         console.error('Failed to load recent conversations:', error);
         set({ loading: false, recentHistoryError: 'Recent chats could not be loaded.' });
-        return { success: false };
+        return { success: false, retryAfterMs: transientHistoryRetryMs(error) };
       } finally {
         const ownsActiveLoad = recentConversationsLoadPromise === cacheEntry.promise;
         cacheEntry.promise = undefined;
