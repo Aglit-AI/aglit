@@ -54,6 +54,17 @@ root.render(
   </React.StrictMode>
 );
 
+// Startup-only side effects (fetch interceptor, i18n init) must not re-run on
+// HMR. Their graph (auth hooks, public-api-client, shared types) would otherwise
+// dead-end here and reload every open website and Console page. Accept them
+// without re-running; components update through their own Fast Refresh.
+if (import.meta.hot) {
+  import.meta.hot.accept(['./i18n', './utils/fetchWithAuth.ts'], () => {});
+  import.meta.hot.accept('./App.tsx', next => {
+    if (next) root.render(<React.StrictMode><next.default /></React.StrictMode>);
+  });
+}
+
 if (!shouldShowStartupSplash) {
   hideInitialStartupScreen();
 } else {

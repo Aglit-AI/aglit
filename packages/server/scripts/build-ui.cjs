@@ -11,6 +11,7 @@ async function buildUi(root,out){
   'react-dom':fs.realpathSync(path.join(root,'node_modules/react-dom')),
   'highlight.js':path.join(root,'node_modules/highlight.js'),
   '@aglit-ai/runtime-api/provider/teams':path.join(packages,'runtime-api/provider/teams.cjs'),
+  '@aglit-ai/runtime-api/provider/codex-voice-names':path.join(packages,'runtime-api/provider/codex-voice-names.cjs'),
   '@aglit-ai/runtime-api/provider/codex-voice':path.join(packages,'runtime-api/provider/codex-voice.cjs'),
   '@aglit-ai/crypto':path.join(packages,'crypto/src'),
   '@aglit-ai/shared-ui':path.join(packages,'shared-ui/src/index.ts'),

@@ -201,7 +201,14 @@ async function start() {
   if (fs.existsSync(path.join(state, 'storage/v3')) && !fs.existsSync(path.join(engineDirectory, 'dev-import.json'))) {
     throw Error('Migrate the existing private Dev store before starting OpenOrange');
   }
-  const engine = await startEngine({ directory: engineDirectory, engineBinary });
+  let engine;
+  try { engine = await startEngine({ directory: engineDirectory, engineBinary }); }
+  catch (error) {
+    await apns?.stop();
+    await email?.stop();
+    for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
+    throw error;
+  }
   const engineEnv = {
     PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH,
     HOME: project, DO_NOT_TRACK: '1',
@@ -215,146 +222,275 @@ async function start() {
   };
   fs.writeFileSync(orangeConfig, JSON.stringify(runtimeConfig), {mode: 0o600});
   runtimeEnvFiles.add(orangeConfig);
-  let worker;
-  try {
-    await require('./open-orange-d1.cjs').prepareDevDatabase({cli, project, config: runtimeConfig, environment: engineEnv});
-    worker = spawn(process.execPath, [cli, 'serve', '-c', orangeConfig, '--ip', '127.0.0.1', '--port', '58887'],
-      {cwd: project, env: engineEnv, stdio: 'inherit', detached: process.platform === 'darwin'});
-  } catch (error) {
-    await engine.stop();
-    await apns?.stop();
-    await email?.stop();
-    for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
-    throw error;
-  }
-  let shuttingDown = false;
-  let stopReason = 'unexpected_exit';
-  let checkingHealth = false, healthReady = false;
-  const workerStartedAt = performance.now();
-  const logHealth = (level, event, fields = {}) => console[level]('[dev-api-health] ' + JSON.stringify({
-    event, at: new Date().toISOString(), supervisorPid: process.pid, workerPid: worker.pid,
-    uptimeMs: Math.round(performance.now() - workerStartedAt), ...fields,
+  // Blue-green Worker. This launcher owns public port 58887 and never closes it
+  // during a reload; each Worker backend serves on its own loopback port. KV, D1
+  // and Durable Object state lives only in the single Rivet engine above (which
+  // holds its store lock), and a rising RIVET_NODE_VERSION makes Rivet drain each
+  // actor to the newest backend, so every object keeps exactly one owner. A source
+  // change starts and health-checks a replacement before new traffic flips; the
+  // old backend then stops and its streams reconnect once through this port.
+  // Auth, device keys and E2E checks are untouched: requests pass through as TCP.
+  const PUBLIC_PORT = 58887;
+  const net = require('node:net');
+  const {createInterface} = require('node:readline');
+  const {setTimeout: delay} = require('node:timers/promises');
+  const {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
+  const {inspectPrivateDevApiSockets} = require('./private-dev-api-socket-budget.cjs');
+  const {createPrivateDevApiMemoryBudget, readWorkerdFootprints, MEMORY_SAMPLE_INTERVAL_MS} = require('./private-dev-api-memory-budget.cjs');
+  const backends = new Set();
+  let current, replacing, pending, cleaning, front;
+  let shuttingDown = false, stopReason = 'unexpected_exit', exitCode = 1, checkingHealth = false;
+  let nodeVersion = Math.floor(Date.now() / 1000);
+  let waiters = [];
+  const logHealth = (level, event, fields = {}, backend = current) => console[level]('[dev-api-health] ' + JSON.stringify({
+    event, at: new Date().toISOString(), supervisorPid: process.pid, workerPid: backend?.child.pid,
+    uptimeMs: backend ? Math.round(performance.now() - backend.startedAt) : undefined, ...fields,
   }));
-  const stopWorker = (reason, signal = 'SIGTERM', fields = {}) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    stopReason = reason;
-    logHealth('warn', 'worker_stop_requested', {reason, signal, ...fields});
-    worker.kill(signal);
+  const cleanup = () => cleaning ||= (async () => {
+    clearInterval(healthTimer); clearTimeout(initialHealthTimer);
+    if (front?.listening) front.close();
+    await watcher?.close();
+    await engine.stop();
+    await email?.stop();
+    await apns?.stop();
+    for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
+  })();
+  const stopBackend = (backend, reason, signal = 'SIGTERM', fields = {}) => {
+    if (backend.stopping || backend.exited) return;
+    backend.stopping = true;
+    backend.stopReason = reason;
+    logHealth('warn', 'worker_stop_requested', {reason, signal, ...fields}, backend);
+    backend.child.kill(signal);
     // OpenOrange's CLI owns an HTTP runner. Long-lived requests can keep the
     // runner draining indefinitely after it closes the listening socket.
     if (process.platform === 'darwin') {
       const deadline = setTimeout(() => {
-        try { process.kill(-worker.pid, 'SIGKILL'); }
-        catch (error) { if (error.code !== 'ESRCH') logHealth('error', 'worker_stop_failed', {errorCode: error.code}); }
+        try { process.kill(-backend.child.pid, 'SIGKILL'); }
+        catch (error) { if (error.code !== 'ESRCH') logHealth('error', 'worker_stop_failed', {errorCode: error.code}, backend); }
       }, 15000);
       deadline.unref();
-      worker.once('exit', () => clearTimeout(deadline));
+      backend.child.once('exit', () => clearTimeout(deadline));
     }
   };
-  worker.once('spawn', () => logHealth('log', 'worker_spawned'));
-  const {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
-  const healthPolicy = createPrivateDevApiHealthPolicy();
-  const {inspectPrivateDevApiSockets} = require('./private-dev-api-socket-budget.cjs');
-  const {createPrivateDevApiMemoryBudget, readWorkerdFootprints, MEMORY_SAMPLE_INTERVAL_MS} = require('./private-dev-api-memory-budget.cjs');
-  const memoryBudget = createPrivateDevApiMemoryBudget();
-  let nextMemorySampleAt = workerStartedAt + MEMORY_SAMPLE_INTERVAL_MS;
+  const spawnBackend = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, 'serve', '-c', orangeConfig, '--ip', '127.0.0.1', '--port', '0'],
+      {cwd: project, env: {...engineEnv, RIVET_NODE_VERSION: String(++nodeVersion)},
+        stdio: ['ignore', 'pipe', 'inherit'], detached: process.platform === 'darwin'});
+    const backend = {child, port: undefined, startedAt: performance.now(), sockets: new Set(), exited: false,
+      health: createPrivateDevApiHealthPolicy(), memory: createPrivateDevApiMemoryBudget(), ready: false,
+      nextMemorySampleAt: performance.now() + MEMORY_SAMPLE_INTERVAL_MS};
+    backends.add(backend);
+    const lines = createInterface({input: child.stdout});
+    lines.on('line', line => {
+      process.stdout.write(line + '\n');
+      const match = !backend.port && /^orange serve listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(line);
+      if (match) { backend.port = Number(match[1]); resolve(backend); }
+    });
+    child.once('spawn', () => logHealth('log', 'worker_spawned', {}, backend));
+    child.once('error', error => logHealth('error', 'worker_error', {errorName: error.name, errorCode: error.code}, backend));
+    child.once('exit', (code, signal) => {
+      backend.exited = true;
+      backends.delete(backend);
+      lines.close();
+      for (const socket of backend.sockets) socket.destroy();
+      logHealth('log', 'worker_exited', {reason: backend.stopReason ?? stopReason, code, signal}, backend);
+      if (!backend.port) reject(Error('Development API backend exited before listening'));
+      if (shuttingDown) {
+        if (!backends.size) void cleanup().finally(() => process.exit(exitCode));
+        return;
+      }
+      if (backend === current) {
+        current = undefined;
+        if (!replacing) requestReplace('unexpected_exit');
+      }
+    });
+  });
+  const probe = async backend => {
+    const response = await fetch(`http://127.0.0.1:${backend.port}/health`, {
+      headers: privateDevHealthHeaders(origins.appHost, Boolean(account)), signal: AbortSignal.timeout(PRIVATE_DEV_API_HEALTH_TIMEOUT_MS),
+    });
+    const health = await response.json().catch(() => ({}));
+    return {httpStatus: response.status,
+      healthy: response.status === 200 && health.status === 'healthy' && health.environment === 'development'};
+  };
+  const waitHealthy = async backend => {
+    const deadline = performance.now() + 10 * 60_000;
+    for (;;) {
+      if (backend.exited || shuttingDown) throw Error('Backend stopped before it was healthy');
+      if ((await probe(backend).catch(() => ({}))).healthy) return;
+      if (performance.now() > deadline) throw Error('Backend did not become healthy');
+      await delay(1000);
+    }
+  };
+  // One replacement at a time; edits during a replacement coalesce into one more.
+  const requestReplace = reason => {
+    pending = reason;
+    if (!replacing && !shuttingDown) replacing = runReplacements().finally(() => { replacing = undefined; });
+  };
+  const runReplacements = async () => {
+    let failures = 0;
+    while (pending && !shuttingDown) {
+      const reason = pending;
+      pending = undefined;
+      const previous = current;
+      const startedAt = performance.now();
+      logHealth('log', 'replacement_started', {reason}, previous);
+      let next;
+      try {
+        next = await spawnBackend();
+        await waitHealthy(next);
+      } catch (error) {
+        if (next && !next.exited) stopBackend(next, 'replacement_failed');
+        logHealth('error', 'replacement_failed', {reason, errorMessage: String(error?.message).slice(0, 200)}, previous);
+        // Keep the previous backend serving; a corrective edit retries. With no
+        // backend at all, retry with backoff instead of leaving the port dark.
+        if (!current) { pending ??= reason; await delay(Math.min(30_000, 2000 * 2 ** failures++)); }
+        continue;
+      }
+      if (shuttingDown) { stopBackend(next, stopReason); return; }
+      current = next;
+      next.ready = true;
+      failures = 0;
+      for (const wake of waiters) wake();
+      waiters = [];
+      logHealth('log', previous ? 'replacement_switched' : 'readiness_ready',
+        {reason, previousWorkerPid: previous?.child.pid, switchMs: Math.round(performance.now() - startedAt)}, next);
+      // A short grace lets requests already admitted to the old backend finish.
+      if (previous) setTimeout(() => stopBackend(previous, 'replaced'), 2000).unref();
+    }
+  };
+  const unavailable = socket => {
+    const body = 'Aglit Dev API is starting. Try again shortly.\n';
+    socket.resume();
+    socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 3\r\n' +
+      'Cache-Control: no-store\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n' +
+      'Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+    socket.destroySoon();
+  };
+  front = net.createServer({pauseOnConnect: true}, async socket => {
+    socket.on('error', () => socket.destroy());
+    const backend = current ?? await new Promise(resolve => {
+      const wake = () => { clearTimeout(timer); resolve(current); };
+      const timer = setTimeout(() => { waiters = waiters.filter(item => item !== wake); resolve(undefined); }, 12_000);
+      waiters.push(wake);
+    });
+    if (socket.destroyed) return;
+    if (!backend || backend.exited) { unavailable(socket); return; }
+    backend.sockets.add(socket);
+    socket.once('close', () => backend.sockets.delete(socket));
+    const upstream = net.connect({host: '127.0.0.1', port: backend.port});
+    upstream.on('error', () => socket.destroy());
+    socket.once('close', () => upstream.destroy());
+    upstream.once('close', () => socket.destroy());
+    upstream.once('connect', () => {
+      if (socket.destroyed) { upstream.destroy(); return; }
+      socket.pipe(upstream).pipe(socket);
+      socket.resume();
+    });
+  });
+  let healthTimer, initialHealthTimer, watcher;
+  try {
+    await new Promise((resolve, reject) => {
+      front.once('error', reject);
+      front.listen(PUBLIC_PORT, '127.0.0.1', resolve);
+    });
+    await require('./open-orange-d1.cjs').prepareDevDatabase({cli, project, config: runtimeConfig, environment: engineEnv});
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+  const shutdown = (reason, signal = 'SIGTERM') => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    stopReason = reason;
+    exitCode = reason === 'supervisor_signal' ? 0 : 1;
+    if (front.listening) front.close();
+    for (const wake of waiters) wake();
+    waiters = [];
+    if (!backends.size) { void cleanup().finally(() => process.exit(exitCode)); return; }
+    for (const backend of backends) stopBackend(backend, reason, signal);
+  };
   const inspectHealth = async () => {
-    if (shuttingDown || checkingHealth) return;
+    const backend = current;
+    if (shuttingDown || checkingHealth || replacing || !backend) return;
     checkingHealth = true;
     let socketCount, socketLimit;
     try {
-      const sockets = inspectPrivateDevApiSockets(worker.pid);
+      const sockets = inspectPrivateDevApiSockets(backend.child.pid);
       socketCount = sockets.count;
       socketLimit = sockets.limit;
       if (sockets.exceeded) {
         // Stranded sockets exhaust the Mac's shared ephemeral ports, which also
-        // breaks Staging Pipelines and chats on this host. Restart before that.
-        stopWorker('socket_budget', 'SIGTERM', {socketCount, socketLimit});
+        // breaks Staging Pipelines and chats on this host. Replace before that.
+        logHealth('warn', 'worker_replace_requested', {reason: 'socket_budget', socketCount, socketLimit}, backend);
+        requestReplace('socket_budget');
         return;
       }
     } catch (error) {
-      logHealth('warn', 'socket_budget_unavailable', {errorName: error?.name, errorCode: error?.code});
+      logHealth('warn', 'socket_budget_unavailable', {errorName: error?.name, errorCode: error?.code}, backend);
     }
-    if (process.platform === 'darwin' && healthReady && performance.now() >= nextMemorySampleAt) {
-      nextMemorySampleAt = performance.now() + MEMORY_SAMPLE_INTERVAL_MS;
+    if (process.platform === 'darwin' && performance.now() >= backend.nextMemorySampleAt) {
+      backend.nextMemorySampleAt = performance.now() + MEMORY_SAMPLE_INTERVAL_MS;
       try {
-        const exceeded = memoryBudget.observe(await readWorkerdFootprints(worker.pid));
-        if (shuttingDown) return;
+        const exceeded = backend.memory.observe(await readWorkerdFootprints(backend.child.pid));
+        if (shuttingDown || backend !== current) return;
         if (exceeded) {
-          stopWorker('memory_budget', 'SIGTERM', exceeded);
+          logHealth('warn', 'worker_replace_requested', {reason: 'memory_budget', ...exceeded}, backend);
+          requestReplace('memory_budget');
           return;
         }
       } catch (error) {
-        memoryBudget.observe([]);
-        logHealth('warn', 'memory_budget_unavailable', {errorName: error?.name, errorCode: error?.code});
+        backend.memory.observe([]);
+        logHealth('warn', 'memory_budget_unavailable', {errorName: error?.name, errorCode: error?.code}, backend);
       }
     }
-    if (shuttingDown) return;
+    if (shuttingDown || backend !== current) return;
     const probeStartedAt = performance.now();
     let httpStatus;
     const probeFields = () => ({httpStatus, socketCount, socketLimit,
       probeMs: Math.round(performance.now() - probeStartedAt)});
     try {
-      const response = await fetch('http://127.0.0.1:58887/health', {
-        headers: privateDevHealthHeaders(origins.appHost, Boolean(account)), signal: AbortSignal.timeout(PRIVATE_DEV_API_HEALTH_TIMEOUT_MS),
-      });
-      httpStatus = response.status;
-      const health = await response.json();
-      if (shuttingDown) return;
-      if (response.status !== 200 || health.status !== 'healthy' || health.environment !== 'development')
-        throw Error('Development API health unavailable');
-      const result = healthPolicy.observe(true);
+      const result = await probe(backend);
+      httpStatus = result.httpStatus;
+      if (shuttingDown || backend !== current) return;
+      if (!result.healthy) throw Error('Development API health unavailable');
+      const observed = backend.health.observe(true);
       const fields = probeFields();
-      if (result.recovered) logHealth('log', 'readiness_recovered', {...fields,
-        failedProbeCount: result.failedProbeCount, failureWindowMs: result.failureWindowMs});
-      else if (!healthReady) logHealth('log', 'readiness_ready', fields);
+      if (observed.recovered) logHealth('log', 'readiness_recovered', {...fields,
+        failedProbeCount: observed.failedProbeCount, failureWindowMs: observed.failureWindowMs}, backend);
       else if (fields.probeMs >= 1000 || (socketLimit > 0 && socketCount >= socketLimit * 0.75)) {
-        logHealth('warn', 'readiness_degraded', fields);
+        logHealth('warn', 'readiness_degraded', fields, backend);
       }
-      healthReady = true;
     } catch (error) {
-      if (shuttingDown) return;
-      const result = healthPolicy.observe(false);
-      logHealth('warn', 'readiness_failed', {...probeFields(), ...result,
-        errorName: error?.name, errorCode: error?.cause?.code ?? error?.code});
-      if (result.restart) {
-        // Stop only this launcher's child. launchd owns recovery; persistent
-        // signing keys, accounts and Worker storage stay in their original paths.
-        stopWorker('readiness_timeout');
-      }
+      if (shuttingDown || backend !== current) return;
+      const observed = backend.health.observe(false);
+      logHealth('warn', 'readiness_failed', {...probeFields(), ...observed,
+        errorName: error?.name, errorCode: error?.cause?.code ?? error?.code}, backend);
+      // Persistent signing keys, accounts and Worker storage stay in their
+      // original paths; a warm replacement takes over before this one stops.
+      if (observed.restart) requestReplace('readiness_timeout');
     } finally { checkingHealth = false; }
   };
-  const healthTimer = setInterval(inspectHealth, 30000);
+  healthTimer = setInterval(inspectHealth, 30000);
   healthTimer.unref();
-  const initialHealthTimer = setTimeout(inspectHealth, 1000);
+  initialHealthTimer = setTimeout(inspectHealth, 1000);
   initialHealthTimer.unref();
-  const watcher = require('chokidar').watch([path.join(packageRoot, 'src'), path.join(root, 'packages/types/src'),
+  watcher = require('chokidar').watch([path.join(packageRoot, 'src'), path.join(root, 'packages/types/src'),
     path.join(packageRoot, 'wrangler.toml'), path.join(packageRoot, 'wrangler.public-api.dev.toml')], {ignoreInitial: true});
-  watcher.on('all', () => stopWorker('source_changed'));
-  engine.closed.then(() => stopWorker('engine_exit'));
-  const cleanup = async () => {
-    await watcher.close();
-    await engine.stop();
-    shuttingDown = true;
-    clearInterval(healthTimer); clearTimeout(initialHealthTimer);
-    await email?.stop();
-    await apns?.stop();
-    for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
-  };
-  email?.onExit(() => stopWorker('email_bridge_exit'));
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
-    stopWorker('supervisor_signal', signal);
+  let changeTimer;
+  watcher.on('all', () => {
+    clearTimeout(changeTimer);
+    changeTimer = setTimeout(() => requestReplace('source_changed'), 500);
   });
-  worker.once('error', error => {
-    logHealth('error', 'worker_error', {errorName: error.name, errorCode: error.code});
-    void cleanup().finally(() => {process.exitCode = 1;});
-  });
-  worker.once('exit', (code, signal) => {
-    logHealth('log', 'worker_exited', {reason: stopReason, code, signal});
-    void cleanup().finally(() => process.exit(code ?? 1));
-  });
-  return worker;
+  engine.closed.then(() => shutdown('engine_exit'));
+  email?.onExit(() => shutdown('email_bridge_exit'));
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => shutdown('supervisor_signal', signal));
+  // Agents can ask for a fresh Worker without dropping the port: kill -USR2 <pid>.
+  process.on('SIGUSR2', () => requestReplace('requested'));
+  requestReplace('initial');
+  return front;
 }
 module.exports = {start};
-if (require.main === module) start().catch(error => {console.error(error.message); process.exitCode = 1;});
+// Exit on startup failure so launchd retries; a live child (such as the email
+// bridge) must not keep a launcher that never opened the API port running.
+if (require.main === module) start().catch(error => {console.error(error.message); process.exit(1);});

@@ -11,6 +11,7 @@ import path from 'path';
 import { defineConfig, loadEnv, normalizePath } from 'vite';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
+import { devFlipResilience } from '../../scripts/dev/vite-dev-flip-resilience.cjs';
 import { operatorConfigurationRoots, readOperatorFile } from '../../scripts/deploy/pipeline-operator-config.cjs';
 
 const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
@@ -483,7 +484,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // Bundled DEV assets use the production JSX transform while the runtime
     // stays in development mode; JSX self metadata must not reference CJS exports.
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
-    plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
+    plugins: [devFlipResilience(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
       ...(obfuscate ? [firstPartyObfuscation(__dirname, [path.resolve(__dirname, 'src'), path.resolve(__dirname, '../runtime-ui/src')])] : []),
       ...(command === 'serve'
         ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT ? [] : [localSdkToolExecutionBridge()])]
@@ -754,6 +755,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         'highlight.js': highlightJsPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/runtime-api/provider/teams': path.resolve(__dirname, '../runtime-api/provider/teams.cjs'),
+        '@aglit-ai/runtime-api/provider/codex-voice-names': path.resolve(__dirname, '../runtime-api/provider/codex-voice-names.cjs'),
         '@aglit-ai/runtime-api/provider/codex-voice': path.resolve(__dirname, '../runtime-api/provider/codex-voice.cjs'),
         '@aglit-ai/crypto': path.resolve(__dirname, '../crypto/src'),
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
@@ -803,7 +805,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       },
     },
     optimizeDeps: {
-      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/runtime-api/provider/codex-voice', '@aglit-ai/runtime-api/provider/conversation-history', '@aglit-ai/runtime-api/provider/employee-profiles', '@aglit-ai/runtime-api/provider/teams', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
+      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/runtime-api/provider/codex-voice-names', '@aglit-ai/runtime-api/provider/conversation-history', '@aglit-ai/runtime-api/provider/employee-profiles', '@aglit-ai/runtime-api/provider/teams', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
       // The optimized CommonJS prompt imports JSON from @aglit-ai/types.
       exclude: [
         'electron',
