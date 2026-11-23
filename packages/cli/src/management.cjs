@@ -3,6 +3,9 @@
 const options = {
   'pipelines-promote':['to','run','source','bypass','reason','rebuild','request-id','source-session','json'],
   'pipelines-candidates':['to','json'],
+  'pipelines-deploy':['to','source','bypass','reason','rebuild','request-id','source-session','json'],
+  'pipelines-cancel':['to','run','source','source-session','json'],
+  'pipelines-retry':['to','run','source','source-session','json'],
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
   'devices-list':['employee','json'],
@@ -58,7 +61,13 @@ async function readMessage(values, stdinAllowed = false) {
 }
 
 function validate(command, argument, values) {
-  if(command==='pipelines-promote'){
+  if(['pipelines-cancel','pipelines-retry'].includes(command)){
+    id(argument,'pipeline');
+    if(values.to!==undefined||command==='pipelines-retry')if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
+    if(values.run!==undefined)id(values.run,'run');
+    if(values.source!==undefined&&!/^[a-f0-9]{40}$/.test(values.source))throw Error('Provide --source with the full source commit.');
+  }
+  if(command==='pipelines-promote'||command==='pipelines-deploy'){
     id(argument,'pipeline');
     if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
     if(values.run!==undefined)id(values.run,'run');
@@ -218,13 +227,49 @@ async function managementCommand(configPath, control, command, argument, values,
   }
   if (command === 'devices-list') return call('p1_employee', {action:'list_devices',employee_id:target});
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
+  if(command==='pipelines-cancel'||command==='pipelines-retry'){
+    // A step is addressed by stage plus candidate: --source FULL_COMMIT (or --run RUN_ID).
+    // Without either, the active run is used. The device rechecks the exact attempt.
+    const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
+    const pipeline=selected.pipeline||selected;
+    const fits=run=>run&&(values.run===undefined||run.id===values.run)&&(values.source===undefined||run.sourceCommit===values.source);
+    let run=pipeline.currentRun;
+    if(values.run===undefined&&values.source===undefined&&(!run||pipeline.activeRunId!==run.id))throw Error('No active Pipeline run; pass --source FULL_COMMIT or --run RUN_ID.');
+    if(!fits(run)){
+      const page=await call('p1_pipeline',{action:'list_runs',pipelineId:argument});
+      const runs=Array.isArray(page)?page:page.runs||page.items||[];
+      run=runs.find(fits);
+      if(run&&!Array.isArray(run.commands)){const read=await call('p1_pipeline',{action:'get_run',pipelineId:argument,runId:run.id});run=read.run||read;}
+    }
+    if(!fits(run))throw Error('No Pipeline run for that candidate. Check pipelines candidates, or pass --run RUN_ID.');
+    if (sessionId) await ensureSourceSession(command==='pipelines-cancel'?'CLI Pipeline cancel':'CLI Pipeline retry');
+    if(command==='pipelines-cancel'&&values.to===undefined){
+      process.stderr.write('Cancel run '+run.id+' ('+String(run.sourceCommit).slice(0,12)+')\n');
+      const result=await call('p1_pipeline',{action:'cancel_run',pipelineId:argument,runId:run.id},40);
+      return {pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
+    }
+    const steps=(run.commands||[]).filter(item=>item.key===values.to||item.id===values.to||String(item.key).endsWith('/'+values.to));
+    if(steps.length!==1)throw Error(steps.length?'Stage '+values.to+' is ambiguous; use branch/stage: '+steps.map(item=>item.key).join(', ')+'.'
+      :'Stage '+values.to+' is not in run '+run.id+'. Stages: '+(run.commands||[]).map(item=>item.key).join(', ')+'.');
+    const step=steps[0],attempt=step.attempts?.at(-1)?.id;
+    if(command==='pipelines-cancel'){
+      process.stderr.write('Cancel '+step.key+' in run '+run.id+' ('+String(run.sourceCommit).slice(0,12)+')\n');
+      const result=await call('p1_pipeline',{action:'cancel_command',pipelineId:argument,runId:run.id,commandId:step.id,expectedAttemptId:attempt??null},40);
+      return {pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,stage:step.key,attempt_id:attempt??null,result};
+    }
+    if(!attempt)throw Error('Stage '+step.key+' has not run yet; nothing to retry.');
+    process.stderr.write('Retry '+step.key+' in run '+run.id+' ('+String(run.sourceCommit).slice(0,12)+')\n');
+    const result=await call('p1_pipeline',{action:'retry_command',pipelineId:argument,runId:run.id,commandId:step.id,attemptId:attempt,
+      ...(pipeline.activeRunId?{expectedCurrentRunId:pipeline.activeRunId}:{})},40);
+    return {pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,stage:step.key,attempt_id:attempt,result};
+  }
   if(command==='pipelines-candidates'){
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
     const pipeline=selected.pipeline||selected,stages=pipeline.stageCandidates||{};
     return {pipeline_id:argument,stages:Object.fromEntries(Object.entries(stages).filter(([stage])=>values.to===undefined||stage===values.to)
       .map(([stage,list])=>[stage,{deployed:pipeline.stageDeployed?.[stage]||null,candidates:list}]))};
   }
-  if(command==='pipelines-promote'&&(values.bypass||values.rebuild||values.source!==undefined&&values.run===undefined)){
+  if(command==='pipelines-deploy'||command==='pipelines-promote'&&(values.bypass||values.rebuild||values.source!==undefined&&values.run===undefined)){
     // Deploy or redeploy one stage's candidate (or bypass the workflow for a commit).
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
     const pipeline=selected.pipeline||selected,requestId=values['request-id']||require('node:crypto').randomUUID();

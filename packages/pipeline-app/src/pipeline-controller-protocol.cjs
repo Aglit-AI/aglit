@@ -28,9 +28,35 @@ function promotionConflictMessage(message){
   'Pipeline candidate changed; refresh before promoting',
   'Pipeline progression changed; refresh before promoting',
   'This candidate already has a one-time promotion',
+  // Cancel, retry, deploy and run requests: fixed text, so callers see why.
+  'The selected run is no longer active. Refresh before cancelling.',
+  'The selected step changed. Refresh before cancelling.',
+  'Cancelled steps are preserved; start a new build instead',
+  'Historical and cancelled runs are preserved; start a new build instead',
+  'Original attempt must have confirmed closure before retrying',
+  'Original retained work must have confirmed closure before retrying',
+  'Pipeline attempt changed; refresh before retrying',
+  'Pipeline run changed; refresh before retrying',
+  'Pipeline run changed; refresh before requesting a run',
+  'Pipeline source changed; refresh before requesting a run',
+  'Pipeline request identifier already has a different binding',
+  'Pipeline progression changed; refresh before deploying',
+  'Pipeline progression changed; refresh before changing it',
+  'Pipeline control revision is unavailable',
+  'Pipeline controller is updating; retry after it finishes',
+  'Approve the current candidate with its current progression revision',
+  'Deploy request identifier already has a different binding',
+  'Deploy target must be a stage',
+  'Fix the pipeline configuration before deploying',
+  'Fix the pipeline configuration before requesting a run',
+  "Another run's local step holds the build source; retry when it finishes",
  ].includes(message))return message;
+ const stage=/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}){0,7}$/;
  const prefix=/^(?:Promotion prerequisites have not completed successfully: |Promotion requires an unstarted pending stage: )/;
  if(prefix.test(message)&&/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,7}$/.test(message.replace(prefix,'')))return message;
+ for(const [head,tail] of [['Resume ',' before deploying to it'],['Stage ',' is not defined at that commit'],
+   ['This candidate is already queued for ',''],['This commit is not a candidate for ','. Bypass the workflow explicitly, with a reason, to deploy it.']])
+  if(message.startsWith(head)&&message.endsWith(tail)&&stage.test(message.slice(head.length,message.length-tail.length)))return message;
  return undefined;
 }
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
