@@ -53,9 +53,14 @@ function driveCredential(project, name, action) {
 }
 function operation(action, name, {project = DEFAULT_PROJECT, value} = {}) {
   if (!valid(project) || !valid(name) || !['read', 'write', 'describe'].includes(action) || action === 'write' && (!Buffer.isBuffer(value) || value.length > 1024 * 1024)) throw Error('Invalid deployer credential request');
+  const local = require('./deployer-file-secrets.cjs');
+  // The team store comes first: the desktop Pipeline runtime rebuilds it from
+  // the deploy secrets the team shares over its enrolled credential channel.
+  const team = path.join(os.homedir(), '.aglit-ai', 'pipelines', 'deploy-credentials');
+  if (action !== 'write' && !process.env.AGLIT_DEPLOY_SECRETS_DIR && fs.existsSync(path.join(team, project, name + '.json')))
+    return local.withStoreDirectory(team, () => local.operation(action, name, {project}));
   const shared = require('./deployer-secret-bundle.cjs').operation(action, name, project);
   if (shared) return shared;
-  const local = require('./deployer-file-secrets.cjs');
   try {
     return local.operation(action, name, {project, value});
   } catch (error) {
