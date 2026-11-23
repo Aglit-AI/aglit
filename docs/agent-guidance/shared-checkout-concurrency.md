@@ -1,0 +1,84 @@
+# Many agents, one checkout: commit and reconcile policy
+
+How hundreds of concurrent agents change this repository without losing or
+silently reverting each other's work. Applies to every shared checkout (the
+canonical Agle checkout and any synchronized copy). The guard and helpers are in
+`scripts/dev/` and `scripts/git-hooks/`.
+
+## The incident this prevents (2026-11-22)
+
+An agent reconciled `dev-swarm` with `origin/master` by building a merge commit
+with `commit-tree` and moving the checked-out branch with `update-ref`, leaving
+"authored working files untouched". Every *other* file the merge changed also
+stayed at its old content. Git showed 72 files as local edits that reverted
+master, and the Dev app (which runs from the checkout) lost them: Dev desktop
+streaming failed with "Signaling for an encrypted session must be sealed",
+because the fix for that check existed only in the commit, not on disk. Nothing
+was deleted; the branch and the files simply disagreed.
+
+## The model
+
+1. **Remote branches are the only shared history.** Agents publish by pushing a
+   commit built on the *current remote tip*. A non-forced push is the
+   compare-and-swap: if the tip moved, rebuild on the new tip and push again.
+2. **An agent owns paths, not the checkout.** It edits its files in place and
+   commits exactly those paths. It never stages, stashes, resets, checks out,
+   cleans or "restores" a path it does not own.
+3. **The checkout's branch moves only together with its files.** Nobody runs
+   `update-ref`, `reset --soft`, or `branch -f` on the checked-out branch. The
+   integration owner advances it with `advance-shared-checkout.cjs`, which
+   updates every file the move changes and three-way merges files that carry
+   someone's uncommitted edits.
+4. **Conflicts stop the operation and name the paths.** No tool resolves a
+   conflict by picking a side. The path's owner merges it.
+
+## Commands
+
+| Task | Command |
+| --- | --- |
+| Install the guard (once per clone) | `sh scripts/dev/install-git-guards.sh` |
+| Publish your owned paths | `node scripts/dev/commit-owned-paths.cjs --branch dev-swarm -F msg.txt -- <paths>` |
+| Bring the checkout up to a newer commit | `node scripts/dev/advance-shared-checkout.cjs <commit>` |
+| Merge another branch into the checked-out one | `node scripts/dev/advance-shared-checkout.cjs --merge origin/master` |
+| Preview either | add `--dry-run` |
+
+`commit-owned-paths.cjs` compares each path at three points: your base (the
+checkout's `HEAD`), your file on disk, and the remote tip. It takes your version
+when the tip has not touched the path, merges when both changed, and refuses on a
+conflict. It never touches the checkout's branch, index or files.
+
+`advance-shared-checkout.cjs` takes a lock in the Git directory, plans every
+changed path (untouched → replace; already current → keep; locally edited →
+three-way merge), writes nothing if any path conflicts, re-checks each file just
+before writing, updates the index, and moves the branch last with a
+compare-and-swap on its old value. `--merge` builds the merge commit with
+`git merge-tree` first and refuses on conflicts.
+
+## The guard
+
+`scripts/git-hooks/reference-transaction` runs on every ref update. When the
+checked-out branch moves, it lists the files the move changes and refuses the
+move if any of them are still byte-identical to the old commit on disk, which
+is exactly the stale state above. Normal `commit`, `merge`, `pull`, `rebase` and
+`reset --hard` update the files first and pass, as do files carrying someone's
+edits. Pushing a commit built in a temporary index never moves a local branch,
+so it is unaffected.
+
+The override `AGLIT_ALLOW_STALE_CHECKOUT=1` exists for a deliberate soft reset
+and needs the checkout owner's approval.
+
+## Rules of thumb at scale
+
+- Keep commits path-scoped and small. Two agents editing the same file is a
+  coordination problem first: give the file one owner, or merge sequentially.
+- Record the base you started from when it differs from the checkout's `HEAD`
+  (`--base`). A wrong base turns a merge into an overwrite.
+- One integration owner advances each shared checkout; everyone else only
+  pushes. Holding the advance lock across builds or waits blocks everyone.
+- A file shown as modified that undoes a recent fix is a stale checkout, not
+  someone's work: compare it with the previous commit (`git diff <old> -- path`)
+  before committing or "restoring" it.
+- Dev runs from the checkout. After a large advance, reload Dev through
+  `scripts/dev/reload-private-dev-runtime.sh` and check the changed behavior.
+- Git metadata synchronized between devices is not a distributed transaction.
+  Install the guard in every synchronized copy and publish through the remote.

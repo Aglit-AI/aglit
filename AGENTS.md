@@ -33,6 +33,9 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
 - **Support touch, trackpad and mouse in shared WebView UI.** Verify mobile swipes, horizontal trackpad gestures, and a draggable, hover-revealed scrollbar for mouse users on horizontally scrolling surfaces. Keep vertical scrolling inside content working.
 - **Reuse the existing checkout/branch**; no new worktrees unless Allen asks. Never stash others'
   edits, force-push or rebase published history.
+- **Never move a checked-out branch without its files** (`update-ref`, `reset --soft`). Publish with
+  `scripts/dev/commit-owned-paths.cjs`; advance shared checkouts with `scripts/dev/advance-shared-checkout.cjs`
+  ([policy](docs/agent-guidance/shared-checkout-concurrency.md)).
 - **Credentials stay where they are.** Lookup instructions are in standing policies
   ("Managed-device credential lookup"); secrets live in Apple Passwords / Keychain. Never record secret values.
 - Ask the user only for a real decision, approval or human-only action; otherwise do the

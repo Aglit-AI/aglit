@@ -12,3 +12,9 @@ After the GitHub merge, fetch both tips again and verify the approved PR head is
 | Each branch has new commits | Merge the base into integration under one owner, resolve overlaps against both pinned tips, and verify the resulting diff. |
 
 Use the shared Git mutex for the short mutation window. Check the local branch, index and remote tips again before publication. A rejected push means a ref advanced. Fetch and repeat the ancestry checks. Preserve unpublished commits and active edits when updating the canonical checkout.
+
+## Updating a shared checkout
+
+Publishing never requires moving a local branch: build the commit in an isolated index on the fetched tip and push it. To bring the canonical checkout up to a published or reconciled commit, move its files and its branch together. For every path the move changes, replace a file that still matches the old commit, keep one that already matches the new commit, three-way merge one that carries uncommitted edits (old commit as base), and stop without writing anything if a merge conflicts or a local file collides with an incoming addition or deletion. Move the branch last, with a compare-and-swap on its old value. `git update-ref`, `git reset --soft` or `git branch -f` on a checked-out branch skip the file step and leave the checkout silently reverting the new commits.
+
+In Aglit's repository, `node scripts/dev/advance-shared-checkout.cjs --merge origin/master` performs the reconciliation and update; `--dry-run` previews it. The `reference-transaction` guard from `scripts/dev/install-git-guards.sh` refuses any branch move that leaves changed files at their old content.
