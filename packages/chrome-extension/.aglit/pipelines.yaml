@@ -26,6 +26,10 @@ stages:
         name: Brian
         command: pnpm run staging:update
         employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+      - id: staging-joe
+        name: Joe (Windows)
+        command: pnpm run staging:update
+        employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
   # This is the unattended submission stage; the former preparation-only
   # stage's saved pause must not carry over to the authorized CD workflow.
   - id: submit-and-publish
