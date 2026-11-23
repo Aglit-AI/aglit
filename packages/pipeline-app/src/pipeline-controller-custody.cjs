@@ -5,6 +5,21 @@ const {execFile}=require('node:child_process');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 const windowsCustody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
+// Windows rename over an open file fails transiently (EPERM/EACCES/EBUSY) while
+// antivirus, indexers or our own readers hold a handle. Retry briefly, then remove
+// the temporary file so failed writes do not accumulate.
+function replaceFileSync(temporary,file){
+ for(let attempt=0;;attempt++){
+  try{fs.renameSync(temporary,file);return;}
+  catch(error){
+   if(process.platform==='win32'&&['EPERM','EACCES','EBUSY'].includes(error.code)&&attempt<20){
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25*(attempt+1));continue;
+   }
+   try{fs.unlinkSync(temporary);}catch{}
+   throw error;
+  }
+ }
+}
 const root=()=>path.join(os.homedir(),'.aglit-ai','pipelines','device','controller-parents');
 function filename(identity){return path.join(root(),identity.pid+'-'+crypto.createHash('sha256').update(identity.birth).digest('hex')+'.json');}
 async function read(file){
@@ -27,7 +42,7 @@ function createControllerParentRetention(){
   const temporary=file+'.'+crypto.randomUUID()+'.tmp',bytes=Buffer.from(JSON.stringify({version:1,parent:identity,...value}));
   if(process.platform==='win32')await windowsCustody.writePrivateWindowsFileAsync(temporary,bytes);
   else {const fd=fs.openSync(temporary,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
-  fs.renameSync(temporary,file);
+  replaceFileSync(temporary,file);
   if(process.platform==='win32'&&!(await windowsCustody.heldPrivateWindowsBytesAsync(file,32768)).equals(bytes))throw Error('Native retention record differs');
  }
  return {
