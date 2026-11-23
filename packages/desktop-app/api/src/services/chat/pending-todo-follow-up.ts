@@ -184,14 +184,24 @@ function readStalledAfterHint(sessionPath: string): PendingTodo[] | null {
 
 async function escalateStalledTodos(options: Parameters<typeof queuePendingTodoFollowUp>[0]): Promise<void> {
   const { sessionPath, sessionId, mailbox } = options;
-  const todos = readStalledAfterHint(sessionPath);
-  if (!todos || mailbox.hasPending(sessionId) || !(await options.canContinue())) return;
+  const previous = readContinuation(sessionPath), todos = readStalledAfterHint(sessionPath);
+  if (!previous || !todos || mailbox.hasPending(sessionId) || !(await options.canContinue())) return;
+  const continuation = JSON.stringify(previous), openTodos = JSON.stringify(todos);
   const blocker = await options.readBlocker?.().catch(() => null);
-  const previous = readContinuation(sessionPath);
-  if (!previous || previous.escalatedAt !== undefined) return;
-  // Record first: a failed escalation is never repeated for the same hint.
-  saveContinuation(sessionPath, { ...previous, escalatedAt: Date.now() });
-  await options.escalate!({ todos, reason: buildStalledTodoReason(todos, blocker) })
+  await options.escalate!({ todos, reason: buildStalledTodoReason(todos, blocker),
+    // The caller resolves the owning task before claiming, so its async reads
+    // cannot let an obsolete hint pause a task after new input or todo progress.
+    claimEscalation: async () => {
+      if (mailbox.hasPending(sessionId) || !(await options.canContinue())) return false;
+      // Nothing asynchronous may separate these fresh reads from the marker.
+      if (mailbox.hasPending(sessionId) ||
+          JSON.stringify(readContinuation(sessionPath)) !== continuation ||
+          readLatestSessionUserSequence(sessionPath) !== previous.hintSequence ||
+          JSON.stringify(readStalledAfterHint(sessionPath)) !== openTodos) return false;
+      // Record first: a failed escalation is never repeated for the same hint.
+      saveContinuation(sessionPath, { ...previous, escalatedAt: Date.now() });
+      return true;
+    } })
     .catch(error => console.warn('[PendingTodoFollowUp] Escalation failed', error));
 }
 
@@ -214,7 +224,7 @@ export async function queuePendingTodoFollowUp(options: {
    * Called at most once per hint when the turn it started ended with no todo progress.
    * Without this, the no-progress rule leaves the task silently idle.
    */
-  escalate?: (input: { todos: PendingTodo[]; reason: string }) => Promise<void>;
+  escalate?: (input: { todos: PendingTodo[]; reason: string; claimEscalation: () => Promise<boolean> }) => Promise<void>;
 }): Promise<boolean> {
   const { employeeId, sessionId, sessionPath, mailbox } = options;
   const stateOptions = { afterFailedTurn: Boolean(options.failure) };

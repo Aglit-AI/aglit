@@ -4548,11 +4548,13 @@ export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: strin
  * A hint's turn ended with no todo progress: park the task as paused with a reason (the
  * same state a clarification request leaves), so it shows under attention and a reply resumes it.
  */
-async function escalateStalledTaskTodos(employeeId: string, sessionId: string, input: { todos: PendingTodo[]; reason: string }): Promise<void> {
+async function escalateStalledTaskTodos(employeeId: string, sessionId: string, input: {
+  todos: PendingTodo[]; reason: string; claimEscalation: () => Promise<boolean>;
+}): Promise<void> {
   const { TaskService } = await import('../task/task-service');
   const tasks = container.resolve(TaskService);
   const task = await tasks.resolveTaskBySessionId(sessionId);
-  if (!task || task.status !== 'active') return;
+  if (!task || task.status !== 'active' || !(await input.claimEscalation())) return;
   await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: input.reason });
   console.warn(`[PendingTodoFollowUp] ${task.ticketId ?? task.id}: no progress after a reminder (${input.todos.length} open); paused for direction`);
   const { EmployeeManagementService } = await import('../agent/employee-management-service');
