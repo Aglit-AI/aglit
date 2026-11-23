@@ -896,6 +896,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (pending || !active || needsSignIn) return;
     const controller = new AbortController(); reads.add(controller);
     pending = true;
+    // The first read waits on every device; never let a slow load look like "no pipelines".
+    const loading = !readAvailable && !pipelines.length && !message.textContent;
+    if (loading) message.textContent = 'Loading pipelines…';
     try {
       const value = await api('pipelines', undefined, '', {}, {
         signal: controller.signal,
@@ -905,6 +908,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       applyReadModel(value);
     } catch {
       // Keep the last device report. Its timestamp still governs control availability.
+      if (loading && message.textContent === 'Loading pipelines…') message.textContent = 'Pipelines are unavailable right now. Refresh to retry.';
       if (active && !controller.signal.aborted) render();
     } finally {
       reads.delete(controller); pending = false;
