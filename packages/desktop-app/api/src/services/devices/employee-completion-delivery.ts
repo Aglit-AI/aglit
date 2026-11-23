@@ -12,9 +12,11 @@ import { linkEmployeeCompletionRun, listOutboundReceipts, readEmployeeTaskRefere
   type EmployeeTaskReference } from './employee-task-receipts';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 
 // This observes accepted delegations through the same signed read path as p1_employee.
-// It never accepts/reopens the manager task or runs the employee again.
+// It never accepts/reopens the manager task or runs the employee again; it wakes the
+// still-active manager task once per completion with the delegate's report.
 let running = false;
 let checkedAt = 0;
 let cursor = 0;
@@ -41,8 +43,42 @@ async function linkLaunchedRun(storage: FileStorageManager, reference: EmployeeT
   return { runId: run.id, sessionId: run.chatSessionId };
 }
 
+export type ResumeOriginTask = (task: Task, input: { sessionId: string; message: string;
+  author: { kind: 'agent'; id: string; displayName: string } }) => Promise<unknown>;
+
+// The delegate's own closing report, so the manager reads the outcome rather than only "Completed".
+function finalReport(outcome: unknown): string | undefined {
+  const messages = (outcome as { activity?: { messages?: unknown } } | undefined)?.activity?.messages;
+  if (!Array.isArray(messages)) return undefined;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index] as { role?: unknown; text?: unknown } | null;
+    if (message?.role === 'assistant' && typeof message.text === 'string' && message.text.trim())
+      return message.text.trim().slice(0, 6000);
+  }
+  return undefined;
+}
+
+/** A delegated step finishing must move the delegating task on. Wake the original task
+ * in its own chat with the delegate's report; it decides whether the step really passed. */
+async function resumeOrigin(tasks: Task[], resume: ResumeOriginTask | undefined, reference: EmployeeTaskReference,
+  employeeName: string, ticketId: string, outcome: unknown) {
+  const scope = reference.delegation;
+  const origin = tasks.find(task => task.status === 'active' && task.chatSessionId === scope.originSessionId &&
+    getTaskDefinitionEmployeeId(task) === scope.managerEmployeeId);
+  if (!resume || !origin) return;
+  const report = finalReport(outcome);
+  await resume(origin, {
+    sessionId: scope.originSessionId,
+    author: { kind: 'agent', id: scope.employeeId, displayName: employeeName },
+    message: `${employeeName} finished ${ticketId}, the step you handed off.` +
+      (report ? `\n\nTheir final report:\n\n${report}` : ' They left no final report; read their run with p1_employee get_run.') +
+      '\n\nA finished run only means it ended. Check the report against what this task needs, then continue: ' +
+      'finish the task, or if they were blocked, clear the blocker or hand the step to someone who can.',
+  });
+}
+
 async function deliverCompletion(storage: FileStorageManager, reference: EmployeeTaskReference,
-  runId: string, sessionId: string, ticketId: string) {
+  runId: string, sessionId: string, ticketId: string, tasks: Task[], resume?: ResumeOriginTask) {
   const scope = reference.delegation;
   const binding = {deviceId:scope.targetDeviceId,employeeId:scope.employeeId,sessionId,
     taskId:scope.employeeTaskId,runId,employeeName:reference.employeeDisplayName,
@@ -59,9 +95,11 @@ async function deliverCompletion(storage: FileStorageManager, reference: Employe
   appendSessionTimelineEntry(sessionPath, {...message,timestamp:new Date().toISOString()});
   broadcastSessionEventGlobally(scope.originSessionId, scope.managerEmployeeId,
     {type:'message_added',message:{...message,sessionId:scope.originSessionId},data:{...message,sessionId:scope.originSessionId}});
+  // Once per completion: the timeline event above is the de-duplication key.
+  await resumeOrigin(tasks, resume, reference, binding.employeeName || 'Your teammate', ticketId, result._meta?.result);
 }
 
-export async function deliverEmployeeCompletions(tasks: Task[]) {
+export async function deliverEmployeeCompletions(tasks: Task[], resume?: ResumeOriginTask) {
   if (running || Date.now() - checkedAt < 15000) return;
   running = true; checkedAt = Date.now();
   try {
@@ -91,10 +129,10 @@ export async function deliverEmployeeCompletions(tasks: Task[]) {
             const scope = item.reference.delegation;
             if (!existsSync(resolveSessionPath(storage, {employeeId:scope.managerEmployeeId,sessionId:scope.originSessionId,ensureDirectory:false}))) continue;
             const linked = await linkLaunchedRun(storage, item.reference);
-            if (linked) await deliverCompletion(storage, item.reference, linked.runId, linked.sessionId, item.ticketId);
+            if (linked) await deliverCompletion(storage, item.reference, linked.runId, linked.sessionId, item.ticketId, tasks, resume);
             continue;
           }
-          await deliverCompletion(storage, item.reference, item.runId, item.sessionId, item.ticketId);
+          await deliverCompletion(storage, item.reference, item.runId, item.sessionId, item.ticketId, tasks, resume);
           continue;
         }
         const task = item.task;
@@ -106,7 +144,7 @@ export async function deliverEmployeeCompletions(tasks: Task[]) {
             scope.targetDeviceId !== execution.employeeDeviceId || scope.employeeId !== execution.employeeId) continue;
         const ticketId = scope.canonicalTicketId || task.ticketId;
         if (ticketId && scope.managerEmployeeId === execution.managerEmployeeId)
-          await deliverCompletion(storage, reference, execution.runId, execution.sessionId, ticketId);
+          await deliverCompletion(storage, reference, execution.runId, execution.sessionId, ticketId, tasks, resume);
       } catch (error) { console.warn('[EmployeeCompletion] Original delegation unavailable:', error instanceof Error ? error.message : String(error)); }
     }
   } catch (error) { console.warn('[EmployeeCompletion] Could not load completion bindings:', error); }
