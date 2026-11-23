@@ -1644,19 +1644,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onMouseDown={stopControlEvent}
             onMouseUp={stopControlEvent}
           >
+            {/* The strip stays reserved so the remote Dock/taskbar is never covered; the
+                controls float in it as the shared translucent capsule from the Console mock. */}
             <div
-              className={`pointer-events-auto flex items-center justify-center bg-black px-1 py-1 ${
+              className={`aglit-material-dock pointer-events-auto flex items-center justify-center text-white ${
                 useDesktopBottomActionRail
-                  ? 'h-full w-full flex-row border-t border-white/25 [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden'
-                  : 'max-h-[inherit] w-14 flex-col overflow-visible rounded-2xl'
+                  ? 'mx-auto mt-1 h-12 w-fit max-w-[calc(100%-1rem)] flex-row rounded-[18px] px-1 [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden'
+                  : 'max-h-[inherit] w-14 flex-col overflow-visible rounded-2xl px-1 py-1'
               }`}
-              style={{
-                background: '#000000',
-                border: '1px solid rgba(255, 255, 255, 0.34)',
-                boxShadow:
-                  '0 14px 34px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14) inset',
-                color: '#ffffff',
-              }}
             >
               {controlsContent}
             </div>

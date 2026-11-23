@@ -487,7 +487,83 @@ const toNumericWindowId = (value: string | undefined): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-const resolveDesktopInputTarget = async (target: WebRtcInputTarget) => {
+// Resolving an app window enumerates every running app's windows (and on macOS
+// falls through to a native lookup for the pid). Doing that per pointer sample
+// made app drags trail the cursor by hundreds of milliseconds. Pointer samples
+// reuse one resolution: briefly between gestures, and for the whole gesture
+// while a button is held (mouseDown re-resolves, mouseUp releases the pin), so
+// a title-bar drag maps against the bounds it started with instead of chasing
+// the moving window.
+const INPUT_TARGET_CACHE_TTL_MS = 500;
+type ResolvedDesktopInputTarget = Awaited<ReturnType<typeof resolveDesktopInputTargetUncached>>;
+const inputTargetCache = new Map<
+  string,
+  { resolvedAt: number; pinned: boolean; promise: Promise<ResolvedDesktopInputTarget> }
+>();
+const inputTargetCacheKey = (target: WebRtcInputTarget): string =>
+  [
+    target.streamType,
+    target.appId ?? '',
+    target.windowId ?? '',
+    typeof target.displayId === 'number' ? String(target.displayId) : '',
+  ].join('\u0000');
+
+const resolveDesktopInputTarget = (
+  target: WebRtcInputTarget,
+  options: { fresh?: boolean } = {}
+): Promise<ResolvedDesktopInputTarget> => {
+  const key = inputTargetCacheKey(target);
+  const cached = inputTargetCache.get(key);
+  if (
+    cached &&
+    !options.fresh &&
+    (cached.pinned || Date.now() - cached.resolvedAt < INPUT_TARGET_CACHE_TTL_MS)
+  ) {
+    return cached.promise;
+  }
+  const entry = {
+    resolvedAt: Date.now(),
+    pinned: cached?.pinned ?? false,
+    promise: resolveDesktopInputTargetUncached(target),
+  };
+  inputTargetCache.set(key, entry);
+  entry.promise.catch(() => {
+    if (inputTargetCache.get(key) === entry) {
+      inputTargetCache.delete(key);
+    }
+  });
+  if (inputTargetCache.size > 64) {
+    const oldest = inputTargetCache.keys().next().value;
+    if (oldest !== undefined && oldest !== key) inputTargetCache.delete(oldest);
+  }
+  return entry.promise;
+};
+
+const withInputTargetGesture = async <T>(
+  message: WebRtcInputMessage,
+  dispatch: () => Promise<T>
+): Promise<T> => {
+  const key = inputTargetCacheKey(message.target);
+  if (message.type === 'mouseDown' || message.type === 'click' || message.type === 'drag') {
+    // A new gesture always maps against the window's current bounds.
+    await resolveDesktopInputTarget(message.target, { fresh: true }).catch(() => undefined);
+    const entry = inputTargetCache.get(key);
+    if (entry && message.type === 'mouseDown') entry.pinned = true;
+  }
+  try {
+    return await dispatch();
+  } finally {
+    if (message.type === 'mouseUp' || message.type === 'click' || message.type === 'drag') {
+      const entry = inputTargetCache.get(key);
+      if (entry) {
+        entry.pinned = false;
+        entry.resolvedAt = Math.min(entry.resolvedAt, Date.now() - INPUT_TARGET_CACHE_TTL_MS + 50);
+      }
+    }
+  }
+};
+
+const resolveDesktopInputTargetUncached = async (target: WebRtcInputTarget) => {
   if (target.streamType === 'desktop') {
     const displays = await getDesktopService().getDisplays();
     const requestedDisplayId =
@@ -594,16 +670,70 @@ const writeDroppedFileToTransferDirectory = async (
   const transfersDir = path.join(os.homedir(), 'Desktop', 'Aglit-Transfers');
   await fs.promises.mkdir(transfersDir, { recursive: true });
 
-  const safeName = (message.name || 'dropped-file').replace(/[\\/:*?"<>|]/g, '_');
-  const destPath = path.join(transfersDir, safeName);
-
-  if (message.dataBase64) {
-    const buffer = Buffer.from(message.dataBase64, 'base64');
-    await fs.promises.writeFile(destPath, buffer);
+  const safeName =
+    (path.basename(message.name || '') || 'dropped-file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200) ||
+    'dropped-file';
+  const extension = path.extname(safeName);
+  const stem = safeName.slice(0, safeName.length - extension.length) || 'dropped-file';
+  // Never overwrite an earlier transfer: a second drop of report.pdf becomes report (2).pdf.
+  for (let attempt = 1; attempt <= 500; attempt += 1) {
+    const candidate = path.join(
+      transfersDir,
+      attempt === 1 ? safeName : `${stem} (${attempt})${extension}`
+    );
+    try {
+      await fs.promises.writeFile(
+        candidate,
+        message.dataBase64 ? Buffer.from(message.dataBase64, 'base64') : Buffer.alloc(0),
+        { flag: 'wx' }
+      );
+      return candidate;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+    }
   }
-
-  return destPath;
+  throw new Error(`Could not choose a free name for ${safeName} in ${transfersDir}`);
 };
+
+/**
+ * Put a file (not its path text) on the remote clipboard, so a paste into
+ * Finder/Explorer copies the file, a chat or mail app attaches it, and a
+ * terminal receives its path, the way a local drag-and-drop would.
+ */
+const writeRemoteClipboardFile = async (filePath: string): Promise<boolean> => {
+  try {
+    if (process.platform === 'darwin') {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          'osascript',
+          ['-e', 'on run argv', '-e', 'set the clipboard to (POSIX file (item 1 of argv))', '-e', 'end run', filePath],
+          { stdio: ['ignore', 'ignore', 'pipe'] }
+        );
+        child.on('error', reject);
+        child.on('close', code => (code === 0 ? resolve() : reject(new Error(`osascript exited with ${code}`))));
+      });
+      return true;
+    }
+    if (process.platform === 'win32') {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -LiteralPath $env:AGLIT_DROPPED_FILE'],
+          { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, env: { ...process.env, AGLIT_DROPPED_FILE: filePath } }
+        );
+        child.on('error', reject);
+        child.on('close', code => (code === 0 ? resolve() : reject(new Error(`Set-Clipboard exited with ${code}`))));
+      });
+      return true;
+    }
+  } catch (error) {
+    console.warn('[remote-desktop-webrtc-input] Could not put the dropped file on the clipboard', error);
+  }
+  return false;
+};
+
+const quoteDroppedPath = (filePath: string): string =>
+  /\s/.test(filePath) ? `"${filePath}"` : filePath;
 
 const writeTextToProcessStdin = (command: string, args: string[], text: string): Promise<void> =>
   new Promise((resolve, reject) => {
@@ -1124,34 +1254,48 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
   }
 
   if (message.type === 'fileDrop') {
-    try {
-      const destPath = await writeDroppedFileToTransferDirectory(message);
+    const destPath = await writeDroppedFileToTransferDirectory(message);
 
-      if (typeof message.x === 'number' && typeof message.y === 'number') {
-        const point = await toScreenPoint(
-          message.target,
-          { x: message.x, y: message.y },
-          message.coordinateSystem
-        );
-        await desktopService.moveCursor(point.x, point.y);
-      }
-
-      const t = await resolveDesktopInputTarget(message.target);
-      if (message.target.streamType !== 'desktop' &&
-          (t.windowId === null || t.processId === null ||
-            !await desktopService.focusWindow(t.appId, t.windowId, t.ownerName, t.processId))) {
-        throw new Error('The original app window could not be focused.');
-      }
-
-      const quoted = destPath.includes(' ') ? `"${destPath}"` : destPath;
-      await desktopService.type(quoted);
-
-      persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
-        directDesktop: false,
-      });
-    } catch (err) {
-      console.warn('[remote-desktop-webrtc-input] fileDrop handling failed', err);
+    if (typeof message.x === 'number' && typeof message.y === 'number') {
+      const point = await toScreenPoint(
+        message.target,
+        { x: message.x, y: message.y },
+        message.coordinateSystem
+      );
+      await desktopService.moveCursor(point.x, point.y);
     }
+
+    const t = await resolveDesktopInputTarget(message.target);
+    if (message.target.streamType !== 'desktop' &&
+        (t.windowId === null || t.processId === null ||
+          !await desktopService.focusWindow(t.appId, t.windowId, t.ownerName, t.processId))) {
+      throw new Error('The original app window could not be focused.');
+    }
+
+    if (await writeRemoteClipboardFile(destPath)) {
+      if (process.platform === 'darwin') {
+        await dispatchMacWebRtcInput(
+          {
+            type: 'key',
+            key: 'v',
+            keyEvent: 'press',
+            modifiers: { command: true },
+            forceHid: true,
+            globalSeatAuthorized: true,
+          },
+          undefined,
+          MAC_KEY_DISPATCH_OPTIONS
+        );
+      } else {
+        await desktopService.sendKeyAction({ keys: ['v'], action: 'press', modifiers: { control: true } });
+      }
+    } else {
+      await desktopService.type(quoteDroppedPath(destPath));
+    }
+
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
+      directDesktop: false,
+    });
     return;
   }
 
@@ -1282,7 +1426,14 @@ const GLOBAL_POINTER_ACTIONS = new Set<GlobalPointerAction>([
   'gesture',
 ]);
 
-const dispatchWebRtcInputOnce = async (
+const dispatchWebRtcInputOnce = (
+  employeeId: string | null | undefined,
+  sessionId: string,
+  message: WebRtcInputMessage
+): Promise<void> =>
+  withInputTargetGesture(message, () => dispatchWebRtcInputOnceForTarget(employeeId, sessionId, message));
+
+const dispatchWebRtcInputOnceForTarget = async (
   employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
@@ -1603,6 +1754,7 @@ export const dispatchWebRtcInput = (
 
 export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
   recentInputDispatches.clear();
+  inputTargetCache.clear();
   orderedInputDispatchQueues.clear();
   unorderedInputCoalesceLanes.clear();
   pointerButtonLatches.clear();
@@ -1901,8 +2053,38 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         return true;
       case 'focus':
         return true;
+      case 'fileDrop': {
+        const destPath = await writeDroppedFileToTransferDirectory(message);
+        if (await writeRemoteClipboardFile(destPath)) {
+          await dispatchMacWebRtcInput(
+            {
+              type: 'key',
+              key: 'v',
+              keyEvent: 'press',
+              modifiers: { command: true },
+              pid: target.processId,
+              windowNumber: target.windowId,
+              forceHid: true,
+            },
+            undefined,
+            MAC_KEY_DISPATCH_OPTIONS
+          );
+        } else {
+          await dispatchMacWebRtcInput(
+            {
+              type: 'type',
+              text: quoteDroppedPath(destPath),
+              pid: target.processId,
+              windowNumber: target.windowId,
+              forceHid: true,
+            },
+            undefined,
+            MAC_TYPE_DISPATCH_OPTIONS
+          );
+        }
+        return true;
+      }
       case 'gesture':
-      case 'fileDrop':
         throw new Error(`Isolated app input does not support ${message.type}`);
     }
   }

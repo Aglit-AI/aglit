@@ -119,6 +119,10 @@ export type WebRtcInputMessage =
       mimeType?: string;
       size?: number;
       dataBase64?: string;
+      /** Large files arrive as ordered chunks of one transfer; the host reassembles them. */
+      transferId?: string;
+      chunkIndex?: number;
+      chunkCount?: number;
       x?: number;
       y?: number;
       coordinateSystem?: WebRtcInputCoordinateSystem;

@@ -91,6 +91,9 @@ const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
+const FILE_DROP_CHUNK_BYTES = 48 * 1024;
+const FILE_DROP_MAX_BUFFERED_BYTES = 512 * 1024;
+const FILE_DROP_MAX_BYTES = 200 * 1024 * 1024;
 // Motion shares the ordered reliable channel with clicks. A 64 KiB motion backlog
 // can replay seconds of obsolete cursor positions before a click reaches the host.
 // Keep at most a few packets in flight and coalesce the rest to the latest position.
@@ -102,6 +105,10 @@ const shouldSuppressHoverAfterRecentKeyboard = (lastKeyboardInputAt: number, now
 const WEBRTC_CRITICAL_RELIABLE_INPUT_TYPES = new Set([
   'key',
   'type',
+  // A paste or file the user handed over must not be dropped behind a pointer
+  // motion backlog; file chunks are paced on bufferedAmount by the sender.
+  'clipboard',
+  'fileDrop',
   'mouseDown',
   'mouseDrag',
   'mouseUp',
@@ -112,7 +119,9 @@ const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
 const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
 const REMOTE_CLIPBOARD_COPY_INITIAL_DELAY_MS = 80;
 const REMOTE_CLIPBOARD_COPY_POLL_INTERVAL_MS = 80;
-const REMOTE_CLIPBOARD_COPY_TIMEOUT_MS = 1_600;
+// Each poll is an HTTP read that may cross the relay (hundreds of ms from the
+// Console), so 1.6 s often expired before the copied text was seen.
+const REMOTE_CLIPBOARD_COPY_TIMEOUT_MS = 5_000;
 // Chromium can deliver the native `paste` event on a later task than the shortcut keydown.
 // Keep the Clipboard API fallback behind a short grace period so both paths cannot dispatch
 // the same user paste. The native event remains immediate; only the compatibility fallback waits.
@@ -4620,13 +4629,23 @@ export const useWebRtcLiveStreamInteractions = ({
         .toString(36)
         .slice(2)}__`;
       const textPromise = (async () => {
+        // Remember the remote clipboard so a copy with nothing selected does not
+        // leave the sentinel behind for the next remote paste.
+        const previousText = await readRemoteClipboardText().catch(() => null);
         await interaction.clipboard({ text: sentinel, sensitive: true });
         await interaction.key(keyPayload);
-        return readRemoteClipboardTextAfterCopy(sentinel);
+        try {
+          return await readRemoteClipboardTextAfterCopy(sentinel);
+        } catch (error) {
+          if (previousText !== null) {
+            await interaction.clipboard({ text: previousText, sensitive: true }).catch(() => undefined);
+          }
+          throw error;
+        }
       })();
       await writeRemoteClipboardPromiseToBrowser(textPromise);
     },
-    [interaction, readRemoteClipboardTextAfterCopy, writeRemoteClipboardPromiseToBrowser]
+    [interaction, readRemoteClipboardText, readRemoteClipboardTextAfterCopy, writeRemoteClipboardPromiseToBrowser]
   );
 
   const processKeyboardEvent = useCallback(
@@ -5334,31 +5353,56 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      const fileToBase64 = (file: File): Promise<string> =>
-        new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onerror = () => reject(new Error('Failed to read dropped file'));
-          reader.onload = () => {
-            const result = reader.result as string;
-            const idx = result.indexOf(',');
-            resolve(idx >= 0 ? result.slice(idx + 1) : result);
-          };
-          reader.readAsDataURL(file);
-        });
+      // One DataChannel message is capped near 256 KiB, so the whole-file
+      // base64 message never arrived for most real files. Send ordered chunks
+      // of one transfer and wait for the channel to drain between them; the
+      // host reassembles the file before dispatching it.
+      const chunkBytes = FILE_DROP_CHUNK_BYTES;
+      const toBase64 = (bytes: Uint8Array): string => {
+        let binary = '';
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+        }
+        return btoa(binary);
+      };
+      const waitForReliableDrain = async () => {
+        const startedAt = Date.now();
+        while (
+          (webRtcInputReliableChannelRef.current?.bufferedAmount ?? 0) > FILE_DROP_MAX_BUFFERED_BYTES &&
+          Date.now() - startedAt < 30_000
+        ) {
+          await delay(10);
+        }
+      };
 
       for (const f of files) {
-        try {
-          const dataBase64 = await fileToBase64(f);
-          await interaction.fileDrop({
+        if (f.size > FILE_DROP_MAX_BYTES) {
+          console.warn('[WebRtcLiveStreamInteractions] Dropped file is too large to send', {
             name: f.name,
-            mimeType: f.type || undefined,
             size: f.size,
-            dataBase64,
-            x: target.x,
-            y: target.y,
-            coordinateSystem,
-            reason: 'User dropped file onto WebRTC live stream',
+            maxBytes: FILE_DROP_MAX_BYTES,
           });
+          continue;
+        }
+        try {
+          const chunkCount = Math.max(1, Math.ceil(f.size / chunkBytes));
+          const transferId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+          for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
+            const slice = f.slice(chunkIndex * chunkBytes, (chunkIndex + 1) * chunkBytes);
+            const dataBase64 = toBase64(new Uint8Array(await slice.arrayBuffer()));
+            await waitForReliableDrain();
+            await interaction.fileDrop({
+              name: f.name,
+              mimeType: f.type || undefined,
+              size: f.size,
+              dataBase64,
+              ...(chunkCount > 1 ? { transferId, chunkIndex, chunkCount } : {}),
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+              reason: 'User dropped file onto WebRTC live stream',
+            });
+          }
         } catch (err) {
           console.warn('[WebRtcLiveStreamInteractions] fileDrop send failed for', f.name, err);
         }
