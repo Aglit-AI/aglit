@@ -22,12 +22,12 @@ export class StartupErrorBoundary extends Component<{ children: ReactNode }, { f
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#fbfbfc] p-6 text-neutral-950">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--aglit-color-canvas)] p-6 text-[var(--aglit-color-text)]">
         <div role="alert" className="max-w-sm space-y-3 text-center">
           <p>Aglit couldn’t finish loading. Please reload to try again.</p>
           <button
             type="button"
-            className="rounded-full bg-neutral-950 px-4 py-2 text-sm text-white"
+            className="rounded-full bg-[var(--aglit-color-primary)] px-4 py-2 text-sm text-[var(--aglit-color-on-primary)]"
             onClick={() => window.location.reload()}
           >
             Reload

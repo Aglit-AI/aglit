@@ -78,7 +78,7 @@ export function mountPasswordList<Row extends PasswordRow>(
     .aglit-password-list small, .aglit-password-list p { color: var(--muted,#737373); overflow-wrap: anywhere; }
     .aglit-password-list .password-description { display: block; margin-top: 3px; white-space: pre-wrap; }
     .aglit-password-list p { margin: 6px 0; }
-    .aglit-password-list [role=alert] { color: #991b1b; }
+    .aglit-password-list [role=alert] { color: var(--aglit-color-danger); }
     .aglit-password-list form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
     .aglit-password-list button, .aglit-password-list input, .aglit-password-list select { min-height: 30px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line,#e5e5e5); border-radius: 5px; padding: 3px 8px; }
     .aglit-password-list button:focus-visible, .aglit-password-list input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -89,13 +89,13 @@ export function mountPasswordList<Row extends PasswordRow>(
     .aglit-password-list .password-heading, .aglit-password-list .password-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
     .aglit-password-list .password-heading { justify-content:space-between; }
     .aglit-password-list .password-pagination { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px; }
-    .aglit-password-list .password-delete { color:#991b1b; }
+    .aglit-password-list .password-delete { color:var(--aglit-color-danger); }
     .aglit-password-list .password-heading h3 { margin:0; }
     .aglit-password-list .password-create { display:grid; gap:8px; padding:12px; border:1px solid var(--line,#e5e5e5); border-radius:8px; }
     .aglit-password-list .password-create label { display:grid; gap:3px; }
     .aglit-password-list .password-create input, .aglit-password-list .password-create select { width:100%; min-width:0; }
     .aglit-password-list .password-create .password-actions { justify-content:flex-end; }
-    .aglit-password-list .password-create button[type=submit] { background:#171717; color:#fff; }
+    .aglit-password-list .password-create button[type=submit] { background:var(--aglit-color-primary); color:var(--aglit-color-on-primary); }
     .aglit-password-list [hidden] { display:none !important; }
   `;
   const section = element('section');

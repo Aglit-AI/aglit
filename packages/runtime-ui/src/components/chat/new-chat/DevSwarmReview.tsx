@@ -131,22 +131,22 @@ function LineFeedback({ scope, file, line, onCancel }: {
     }
   }
 
-  return <form aria-label={`Feedback on added line ${line}`} className="mt-2 space-y-2 rounded-md border border-neutral-200 p-3 text-xs"
+  return <form aria-label={`Feedback on added line ${line}`} className="mt-2 space-y-2 rounded-md border border-[var(--aglit-color-border)] p-3 text-xs"
     onSubmit={event => { event.preventDefault(); void send(); }}>
     {!sent && <>
       <label className="block font-semibold">
         Comment on line {line}
-        <textarea className="mt-1 block w-full resize-y rounded border border-neutral-300 bg-white p-2 text-sm text-black"
+        <textarea className="mt-1 block w-full resize-y rounded border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-2 text-sm text-[var(--aglit-color-text)]"
           rows={3} maxLength={4000} disabled={pending} value={comment} onChange={event => setComment(event.target.value)} />
       </label>
-      <p className="text-neutral-600">Sends your comment and review context to the chat that published this line.</p>
+      <p className="text-[var(--aglit-color-secondary)]">Sends your comment and review context to the chat that published this line.</p>
     </>}
-    {status && <p role="status" className="text-neutral-700">{status}</p>}
+    {status && <p role="status" className="text-[var(--aglit-color-text)]">{status}</p>}
     <div className="flex flex-wrap gap-2">
-      {!sent && <button className="rounded bg-black px-3 py-2 text-white disabled:opacity-40" type="submit" disabled={pending || !comment.trim()}>
+      {!sent && <button className="rounded bg-black px-3 py-2 text-[var(--aglit-color-on-primary)] disabled:opacity-40" type="submit" disabled={pending || !comment.trim()}>
         {pending ? 'Sending…' : 'Send feedback'}
       </button>}
-      <button type="button" disabled={pending} onClick={onCancel} className="rounded border border-neutral-300 px-3 py-2 disabled:opacity-40">
+      <button type="button" disabled={pending} onClick={onCancel} className="rounded border border-[var(--aglit-color-border)] px-3 py-2 disabled:opacity-40">
         {sent ? 'Done' : 'Cancel'}
       </button>
     </div>
@@ -154,7 +154,7 @@ function LineFeedback({ scope, file, line, onCancel }: {
 }
 
 function GuideMarkdown({ text }: { text: string }) {
-  return <MarkdownRenderer content={text} className="min-w-0 break-words text-neutral-600" />;
+  return <MarkdownRenderer content={text} className="min-w-0 break-words text-[var(--aglit-color-secondary)]" />;
 }
 
 function FileDiff({ file, local = false, commit, summary }: { file: Review['files'][number]; local?: boolean; commit?: string; summary?: string }) {
@@ -164,13 +164,13 @@ function FileDiff({ file, local = false, commit, summary }: { file: Review['file
       {file.path}{' '}
       <span className="font-mono text-emerald-700">+{file.additions}</span>{' '}
       <span className="font-mono text-rose-700">−{file.deletions}</span>
-      {commit && <span className="ml-2 font-mono text-neutral-500">From {commit.slice(0, 8)}</span>}
+      {commit && <span className="ml-2 font-mono text-[var(--aglit-color-secondary)]">From {commit.slice(0, 8)}</span>}
     </summary>
     <div className="px-3 pb-3 [content-visibility:auto] [contain-intrinsic-size:auto_144px]">
       {summary && <div className="mb-2"><GuideMarkdown text={summary} /></div>}
       {file.patch
         ? <SplitDiffPreview diffText={file.patch} wrap lineNumbers={!local} />
-        : <p className="text-xs text-neutral-600">{local
+        : <p className="text-xs text-[var(--aglit-color-secondary)]">{local
           ? 'No text diff to display.'
           : 'Open GitHub to see this file.'}</p>}
     </div>
@@ -198,7 +198,7 @@ function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollap
     setOpen(event.currentTarget.open);
     onFileCollapsedChange(file.path, !event.currentTarget.open);
   }}>
-    <summary className="cursor-pointer break-all border-b border-neutral-200 px-3 py-2 font-mono text-xs">
+    <summary className="cursor-pointer break-all border-b border-[var(--aglit-color-border)] px-3 py-2 font-mono text-xs">
       {file.path} <span className="text-emerald-700">+{file.additions}</span>{' '}
       <span className="text-rose-700">−{file.deletions}</span>
     </summary>
@@ -206,7 +206,7 @@ function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollap
       onSelectAddedLine={feedback && line === undefined ? setLine : undefined}
       addedLineDetail={feedback && line !== undefined ? {
         line, content: <LineFeedback key={line} scope={feedback} file={file.path} line={line} onCancel={() => setLine(undefined)} />,
-      } : undefined} /> : <p className="p-3 text-xs text-neutral-600">Open GitHub to see this file.</p>)}
+      } : undefined} /> : <p className="p-3 text-xs text-[var(--aglit-color-secondary)]">Open GitHub to see this file.</p>)}
   </details>;
 }
 
@@ -260,13 +260,13 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
   return <div className="aglit-plannotator min-w-0">
     <style>{plannotatorTheme}</style>
     <GuideHostProvider value={host}>
-      <Suspense fallback={<p className="text-sm text-neutral-600">Loading review…</p>}>
+      <Suspense fallback={<p className="text-sm text-[var(--aglit-color-secondary)]">Loading review…</p>}>
         <GuideView bare guide={guide} reviewed={reviewed}
           onToggleReviewed={index => setReviewed(previous => guide.sections.map((_, position) => position === index ? !previous[position] : !!previous[position]))}
           focusedFile={focusedFile} onFocusFile={setFocusedFile} fitFileHeights
           unplacedAction={<div className="flex min-w-0 flex-wrap items-center gap-2">
-            <button type="button" onClick={regroupRequest} className="min-h-9 rounded-md border border-neutral-200 px-2 text-xs font-medium hover:bg-neutral-50">Copy regrouping request</button>
-            {requestStatus && <span role="status" className="text-xs text-neutral-600">{requestStatus}</span>}
+            <button type="button" onClick={regroupRequest} className="min-h-9 rounded-md border border-[var(--aglit-color-border)] px-2 text-xs font-medium hover:bg-[var(--aglit-color-raised)]">Copy regrouping request</button>
+            {requestStatus && <span role="status" className="text-xs text-[var(--aglit-color-secondary)]">{requestStatus}</span>}
           </div>} />
       </Suspense>
     </GuideHostProvider>
@@ -347,66 +347,66 @@ export function DevSwarmReview(props: Props) {
         {!embedded && <h2 className="text-base font-semibold">Changes</h2>}
         {local && !!review?.files.length && props.onCommitLocalChanges && <button type="button"
           disabled={startingCommitChat || !!error} onClick={() => void startCommitChat()}
-          className="min-h-10 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold hover:bg-neutral-50 disabled:opacity-50">
+          className="min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-xs font-semibold hover:bg-[var(--aglit-color-raised)] disabled:opacity-50">
           {startingCommitChat ? 'Starting commit chat…' : 'Commit Local Changes'}
         </button>}
-        {local && commitError && <p role="alert" className="w-full text-xs text-red-700">{commitError}</p>}
+        {local && commitError && <p role="alert" className="w-full text-xs text-[var(--aglit-color-danger)]">{commitError}</p>}
         {review && !local && <a href={review.url} target="_blank" rel="noreferrer"
             onClick={event => {
               if (openExternalUrl(event.currentTarget.href)) event.preventDefault();
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold">
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-xs font-semibold">
             <GitPullRequest size={14} /> {review.number && !review.url.includes('/compare/') ? `GitHub PR #${review.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} />
           </a>}
       </div>;
-  const content = <div className="space-y-4 text-neutral-900">
-        {embedded ? header : <p className="break-all text-xs text-neutral-600">{path}</p>}
-        {unavailable && <p role="status" className="text-sm text-neutral-600">
+  const content = <div className="space-y-4 text-[var(--aglit-color-text)]">
+        {embedded ? header : <p className="break-all text-xs text-[var(--aglit-color-secondary)]">{path}</p>}
+        {unavailable && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">
           No published comparison is available on this computer. Open the project on a computer with a Git checkout, a GitHub remote, and a published integration branch.
         </p>}
         {current && endpoints.length > 0 && <div className="flex flex-wrap items-start gap-2">
-          <p className="px-1 py-2 text-sm text-neutral-600">{current.review.base_branch ?? 'Base'} tip {current.review.base && <code>{current.review.base.slice(0, 8)}</code>} <span aria-hidden="true">→</span></p>
+          <p className="px-1 py-2 text-sm text-[var(--aglit-color-secondary)]">{current.review.base_branch ?? 'Base'} tip {current.review.base && <code>{current.review.base.slice(0, 8)}</code>} <span aria-hidden="true">→</span></p>
           <select aria-label="Review endpoint" value={revision} onChange={event => setRevision(event.target.value)}
-            className="min-h-10 min-w-0 max-w-md flex-1 truncate rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium">
+            className="min-h-10 min-w-0 max-w-md flex-1 truncate rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 text-sm font-medium">
             {endpoints.map(commit => <option key={commit.sha} value={commit.sha}>
               {commit.sha && commit.sha !== 'local' ? `${commit.sha.slice(0, 8)} · ` : ''}{commit.title}
             </option>)}
           </select>
         </div>}
-        {pending && <p role="status" className="text-xs text-neutral-600">Loading changes…</p>}
+        {pending && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Loading changes…</p>}
         {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-xs">
           <p>{review ? 'Couldn’t refresh changes. Showing the last loaded comparison.' : error}</p>
           <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>Try again</button>
         </div>}
         {review && <div className="flex flex-col gap-4">
           {!embedded && <details open={(!embedded && !collapseLocalChanges) || localOpen} onToggle={event => setLocalOpen(event.currentTarget.open)} className="space-y-2">
-            <summary className="cursor-pointer text-sm font-semibold">Local changes {review.local_changes && <span className="font-normal text-neutral-500">{review.local_changes.files.length}</span>}</summary>
+            <summary className="cursor-pointer text-sm font-semibold">Local changes {review.local_changes && <span className="font-normal text-[var(--aglit-color-secondary)]">{review.local_changes.files.length}</span>}</summary>
             {((!embedded && !collapseLocalChanges) || localOpen) && <>
-            <p className="text-xs text-neutral-600">Uncommitted changes in this repo, including staged, unstaged, and untracked files.</p>
-            {!review.local_changes && <p className="text-xs text-neutral-600">{current?.target.projectId
+            <p className="text-xs text-[var(--aglit-color-secondary)]">Uncommitted changes in this repo, including staged, unstaged, and untracked files.</p>
+            {!review.local_changes && <p className="text-xs text-[var(--aglit-color-secondary)]">{current?.target.projectId
               ? 'Only published changes are loaded from the registered project source.'
               : 'Local changes are unavailable on this computer’s current runtime.'}</p>}
-            {review.local_changes && !review.local_changes.files.length && <p className="text-xs text-neutral-600">No local changes.</p>}
-            {review.local_changes?.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.local_changes.files.length} local files.</p>}
-            <div className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+            {review.local_changes && !review.local_changes.files.length && <p className="text-xs text-[var(--aglit-color-secondary)]">No local changes.</p>}
+            {review.local_changes?.files_limited && <p className="text-xs text-[var(--aglit-color-secondary)]">Showing the first {review.local_changes.files.length} local files.</p>}
+            <div className="divide-y divide-neutral-200 rounded-lg border border-[var(--aglit-color-border)]">
               {review.local_changes?.files.map(file => <FileDiff key={file.path} file={file} local />)}
             </div>
             </>}
           </details>}
-          {!local && !review.commits.length && <p className="text-sm text-neutral-600">No published changes on {review.integration_branch ?? 'dev-swarm'} since the base branch.</p>}
-          {local && <p className="text-sm text-neutral-600">{review.files.length ? 'Includes uncommitted work on this computer. Line feedback is only available for published reviews.' : 'The working tree matches the base.'}</p>}
+          {!local && !review.commits.length && <p className="text-sm text-[var(--aglit-color-secondary)]">No published changes on {review.integration_branch ?? 'dev-swarm'} since the base branch.</p>}
+          {local && <p className="text-sm text-[var(--aglit-color-secondary)]">{review.files.length ? 'Includes uncommitted work on this computer. Line feedback is only available for published reviews.' : 'The working tree matches the base.'}</p>}
           <section key={JSON.stringify([employeeId, deviceId, teamId, path, review.base, review.head])} aria-label="Files changed" className="space-y-2">
             {!embedded && <h3 className="text-sm font-semibold">Published changes {revision && <code>through {revision.slice(0, 8)}</code>}</h3>}
-            {!embedded && review.base && <p className="text-xs text-neutral-600">Default branch <code>{review.base.slice(0, 8)}</code> → <code>{review.head.slice(0, 8)}</code></p>}
-            {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files.{!local && ' Open GitHub to review the rest.'}</p>}
-            {embedded && !local && review.files.length > 0 && <p className="text-xs text-neutral-600">{feedback
+            {!embedded && review.base && <p className="text-xs text-[var(--aglit-color-secondary)]">Default branch <code>{review.base.slice(0, 8)}</code> → <code>{review.head.slice(0, 8)}</code></p>}
+            {review.files_limited && <p className="text-xs text-[var(--aglit-color-secondary)]">Showing the first {review.files.length} files.{!local && ' Open GitHub to review the rest.'}</p>}
+            {embedded && !local && review.files.length > 0 && <p className="text-xs text-[var(--aglit-color-secondary)]">{feedback
               ? 'Open a file and use the comment icon next to an added line to send feedback to its publishing chat.'
               : 'Line feedback is available for published pull requests.'}</p>}
-            {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-neutral-600">No feature chapters were published for this range. Files are still available below.</p>}
+            {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-[var(--aglit-color-secondary)]">No feature chapters were published for this range. Files are still available below.</p>}
             {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} />}
             {local && <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>}
-            {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-neutral-200">
-              <div className="space-y-3 border-b border-neutral-200 bg-neutral-50 p-4">
+            {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-[var(--aglit-color-border)]">
+              <div className="space-y-3 border-b border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-4">
                 <h4 className="text-base font-semibold">{chapter.title}</h4>
                 {chapter.overview && <GuideMarkdown text={chapter.overview} />}
               </div>
@@ -417,16 +417,16 @@ export function DevSwarmReview(props: Props) {
                 })}
               </div>
             </article>)}
-            {!embedded && ungroupedFiles.length > 0 && <details key={revision} open className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+            {!embedded && ungroupedFiles.length > 0 && <details key={revision} open className="divide-y divide-neutral-200 rounded-lg border border-[var(--aglit-color-border)]">
               <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Files without a guide ({ungroupedFiles.length})</summary>
               {ungroupedFiles.map(file => <FileDiff key={file.path} file={file} />)}
             </details>}
           </section>
           <details open={embedded ? undefined : true} className="space-y-2">
-            <summary className="cursor-pointer text-sm font-semibold">Commits <span className="font-normal text-neutral-500">{commits.length}</span></summary>
-            {commits.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-neutral-200 p-3 text-xs">
+            <summary className="cursor-pointer text-sm font-semibold">Commits <span className="font-normal text-[var(--aglit-color-secondary)]">{commits.length}</span></summary>
+            {commits.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
               <p className="break-words font-semibold">{commit.title}</p>
-              <p className="flex flex-wrap gap-x-2 text-neutral-600">
+              <p className="flex flex-wrap gap-x-2 text-[var(--aglit-color-secondary)]">
                 <code>{commit.sha.slice(0, 7)}</code>
                 {commit.chat_url && <a href={commit.chat_url} target="_blank" rel="noreferrer" className="underline">Open chat</a>}
                 {commit.comment_url && <a href={commit.comment_url} target="_blank" rel="noreferrer" className="underline">PR comment</a>}
@@ -435,11 +435,11 @@ export function DevSwarmReview(props: Props) {
                 {commit.proofs.map(proof => <li key={proof.url}>
                   <button type="button" title={proof.title}
                     onClick={() => openExpandableMediaDialog({ src: proof.url, kind: proof.kind, title: proof.title })}
-                    className="flex max-w-56 items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5 text-left hover:bg-neutral-100">
+                    className="flex max-w-56 items-center gap-2 rounded-md border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-1.5 text-left hover:bg-[var(--aglit-color-raised)]">
                     {proof.kind === 'image'
                       ? <img src={proof.url} alt="" referrerPolicy="no-referrer" loading="lazy"
                           className="h-9 w-14 shrink-0 rounded object-cover" />
-                      : <span className="flex h-9 w-14 shrink-0 items-center justify-center rounded bg-neutral-200"><Play size={14} /></span>}
+                      : <span className="flex h-9 w-14 shrink-0 items-center justify-center rounded bg-[var(--aglit-color-raised)]"><Play size={14} /></span>}
                     <span className="truncate pr-1">{proof.title}</span>
                   </button>
                 </li>)}
@@ -449,5 +449,5 @@ export function DevSwarmReview(props: Props) {
         </div>}
       </div>;
   return embedded ? content : <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl"
-    headerContent={<div className="border-b border-neutral-200 px-4 py-3 pr-12">{header}</div>}>{content}</Dialog>;
+    headerContent={<div className="border-b border-[var(--aglit-color-border)] px-4 py-3 pr-12">{header}</div>}>{content}</Dialog>;
 }

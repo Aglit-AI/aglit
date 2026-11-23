@@ -3961,7 +3961,9 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface [data-testid='c
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface .aglit-new-chat-composer,
 html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface .aglit-new-chat-composer {
-  background: #fff;
+  background: linear-gradient(145deg,
+    var(--aglit-color-surface-gradient-start),
+    var(--aglit-color-surface-gradient-end));
   border-radius: 20px;
 }
 
@@ -3981,7 +3983,9 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
   }
 
   .aglit-new-chat-composer-surface .aglit-new-chat-composer {
-    background: #fff;
+    background: linear-gradient(145deg,
+      var(--aglit-color-surface-gradient-start),
+      var(--aglit-color-surface-gradient-end));
     border-radius: 20px;
   }
 

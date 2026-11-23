@@ -55,7 +55,7 @@ export function TeamDeviceEnrollment({ teamId, teamLabel, onClose }: { teamId: s
   };
   return <RemoteSecurityCodeDialog isOpen entry description={`Team: ${teamLabel}`} onClose={onClose} zIndex={100040}>
     <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={event => { event.preventDefault(); if (complete) onClose(); else if (code.length === 6) void submit(); }}>
-      <p className="text-sm leading-relaxed text-neutral-600">
+      <p className="text-sm leading-relaxed text-[var(--aglit-color-secondary)]">
         {complete ? 'Approved. Your trusted devices will connect securely, including when they return online.'
           : 'Approve sign-in on any trusted device, then enter its security code.'}
       </p>
@@ -63,13 +63,13 @@ export function TeamDeviceEnrollment({ teamId, teamLabel, onClose }: { teamId: s
         onChange={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
         onResend={() => void submit(true)} resendLabel="Send new code" resendPendingLabel="Sending…"
         disabled={busy} resendDisabled={busy || !proposal} resending={requesting}
-        labelClassName="text-neutral-500" resendClassName="text-neutral-600 hover:text-neutral-950"
-        inputClassName="border-neutral-200 bg-neutral-50 text-neutral-950 focus:border-neutral-500 focus:ring-neutral-200" />}
-      {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
-      <div className="flex justify-end gap-3 border-t border-neutral-200 pt-4">
-        {!complete && <button type="button" onClick={onClose} className="rounded-full border border-neutral-200 px-4 py-2 text-xs font-medium text-neutral-700">Cancel</button>}
+        labelClassName="text-[var(--aglit-color-secondary)]" resendClassName="text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]"
+        inputClassName="border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] text-[var(--aglit-color-text)] focus:border-[var(--aglit-color-focus)] focus:ring-[var(--aglit-color-border)]" />}
+      {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
+      <div className="flex justify-end gap-3 border-t border-[var(--aglit-color-border)] pt-4">
+        {!complete && <button type="button" onClick={onClose} className="rounded-full border border-[var(--aglit-color-border)] px-4 py-2 text-xs font-medium text-[var(--aglit-color-text)]">Cancel</button>}
         <button type="button" onClick={() => complete ? onClose() : void submit()} disabled={!complete && (busy || code.length !== 6 || !proposal)}
-          className="rounded-full bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50">
+          className="rounded-full bg-[var(--aglit-color-primary)] px-4 py-2 text-xs font-medium text-[var(--aglit-color-on-primary)] disabled:opacity-50">
           {complete ? 'Done' : busy && !requesting ? 'Verifying…' : 'Verify and connect'}
         </button>
       </div>

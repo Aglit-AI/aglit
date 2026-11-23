@@ -329,7 +329,7 @@ root.render(
       ) : isRemotePageMode ? (
         <Suspense
           fallback={
-            <div className="flex h-screen min-h-screen w-full items-center justify-center bg-[#fbfbfc]">
+            <div className="flex h-screen min-h-screen w-full items-center justify-center bg-[var(--aglit-color-canvas)]">
               <StartupPhaseStatus label="Loading interface" detail="Downloading and preparing the screen." />
             </div>
           }
