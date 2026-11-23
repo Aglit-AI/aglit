@@ -11,11 +11,11 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { readTeamDeviceCredential } from './team-device-credentials';
 
 const run = promisify(execFile);
-// A team is one machine: the GitHub key one teammate shares (website github.com,
+// A team is one machine: the GitHub key one teammate shares (website github,
 // username git) is the key every teammate's Pipeline git uses. It stays on the
 // sharing device and is read over the enrolled private channel, then kept here
 // so steps still fetch when that teammate is briefly offline.
-export const teamGitService = 'github.com';
+export const teamGitService = 'github'; // p1_passwords normalizes github.com to github
 export const teamGitUsername = 'git';
 export function teamGitKeyFile(home = os.homedir()) {
   return path.join(home, '.aglit-ai', 'pipelines', 'repository-access', 'github-team-key');
