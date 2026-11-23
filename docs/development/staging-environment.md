@@ -294,3 +294,55 @@ Each release uses fixed `releases/a` or `releases/b` and matching private `serve
 This qualification installation runs without an enterprise reporting-exempt license: successful login email, public origin and latest login time remain in the server's private local ledger for 90 days. No external collector is configured. The qualification public key is not designated as the production publisher authority, and these artifacts must not be published. Configuration disclosure and root review precede activation.
 
 Only staged static renderer assets are served as files. API and upgraded connections pass to the installed server with the staging host preserved. The front overwrites forwarded host/protocol, binds only loopback, closes on owned server failure and stops only its supervised CLI on shutdown. The provenance endpoint reports source and artifact hashes, engine, qualification status, license mode and services without exposing private configuration. Actual authenticated API, UI and pipeline acceptance remain separate gates; a static HTTP200 is insufficient.
+
+## November 23, 2026 API continuity incident
+
+Two independent mechanisms contributed to Staging failures. Unrelated source
+changes repeatedly restarted the single API client: an observed Host-only change
+drained 35 requests and left a 5.697-second readiness gap. Separately, the
+OpenOrange worker on Node 24.15.0 spent all 1,668 sampled main-thread stacks in
+`FinalizationRegistry` cleanup through `Set.forEach` and `WeakRef.deref`.
+The deployed request wrappers combined per-request signals with a long-lived
+disposal signal using `AbortSignal.any`. The corresponding upstream cleanup
+scans dependent signals in Node 24.15; the qualified Node 24.22.3 implementation
+deletes the exact dependent reference instead.
+
+The normal Public API installer now compares complete verified artifact outputs
+before restarting a client. Only the literal source-revision bytes in the closed
+website release record may differ; config, process identity, topology, health and
+native custody must also match. A real later candidate retained the prior serving
+revision across 607 verified files with both API and TLS PIDs unchanged. Its
+receipt explicitly recorded candidate versus retained source and `installed:false`.
+See [output equivalence](../../scripts/staging/output-equivalence.md); a retained
+release must never be reported as a newly installed source.
+
+The original Agle publisher selected an independently verified official Node
+24.22.3 archive, checksum and Apple signature for the Milly API target, retaining
+the prior binary for rollback. Only its private target's `nodeBinary` changed. Staging preflight,
+direct installation and OpenOrange startup now require the qualified Node 24 LTS
+line with minor version at least 16; other major lines are not implicitly allowed.
+
+The first guarded adoption exposed a launchd mismatch: rewriting a plist and
+`kickstart -k` did not replace the already loaded program arguments. The canonical
+installer now captures the actual loaded API registration, performs
+bootout/confirmed owned-process closure/bootstrap, and allows 25 seconds against
+the job's 15-second exit timeout. Rollback restores the actual prior arguments
+and verifies the prior API plus both TLS authorities against the exact original
+source, artifact and server-runtime identity. Unconfirmed restoration preserves
+the custody lease. Disk plist bytes alone are not proof of the loaded executable.
+
+The normal deployment of `74e41290` completed Staging at 13:51:44 UTC with Node
+24.22.3 actually running. One finite live observer measured 136 old-runtime reads
+with 10 two-second timeouts, then 445 fixed-runtime reads over 7 minutes 26 seconds
+with **zero failures**, median 20 ms, p95 89 ms and maximum 1,515 ms. Eight
+transition/unknown-runtime observations were excluded from those cohorts. Each
+duration includes a revision read plus the health request. A new three-second OS
+sample had no finalization-registry/`Set.forEach` cleanup stack; worker CPU remained
+high with other database work, so this did not establish zero load or universal
+latency guarantees. An actual saved web chat reopened and accepted one follow-up
+with one persisted user/assistant pair, about seven seconds apart. API Production
+then completed all four Worker publication receipts at 14:07 UTC.
+
+These were bounded operational observations, not automated tests or fault
+injection. Ordinary deployments with changed outputs can still restart a single
+client; this incident did not qualify a zero-downtime multi-client cutover.
