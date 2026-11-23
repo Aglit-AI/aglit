@@ -5709,7 +5709,7 @@ export class TaskExecutionService {
     }
 
     if (!(await this.canContinueAutomaticScheduling())) return;
-    void deliverEmployeeCompletions(tasks);
+    void deliverEmployeeCompletions(tasks, (task, input) => this.continueTaskRun(task, input));
     this.runEmailTriggersIfIdle(tasks);
 
     const now = new Date();
