@@ -1,3 +1,4 @@
+import { StartupSplash } from '../../../shared-ui/src/components/StartupSplash';
 import { useEffect } from 'react';
 import { reportStartupTiming } from '../utils/startupTiming';
 
@@ -9,10 +10,5 @@ export function StartupPhaseStatus({ label }: { label: string; detail?: string }
     return () => reportStartupTiming(`${label} finished`, startedAt);
   }, [label]);
 
-  return <div role="status" aria-label="Loading Aglit" style={{
-    position: 'fixed', inset: 0, display: 'grid', placeItems: 'center',
-    background: 'var(--aglit-color-canvas)', color: 'var(--aglit-color-text)',
-  }}>
-    <img src="/logo-icon.png" alt="" width={72} height={72} />
-  </div>;
+  return <StartupSplash />;
 }

@@ -92,7 +92,6 @@ export function ChatAttachmentControls({
   isStreaming,
   allowWhileStreaming = false,
   buttonVariant = 'icon',
-  buttonTone = 'default',
   buttonLabel,
   iconButtonSizeClass: iconButtonSizeClassOverride,
   attachmentOverride,
@@ -402,24 +401,17 @@ export function ChatAttachmentControls({
     hasVideoCaptureOption ||
     hasSketchCaptureOption;
   const isPillVariant = buttonVariant === 'pill';
-  const isLightTone = buttonTone === 'light';
   const iconButtonSizeClass =
     iconButtonSizeClassOverride ?? (isInlineLayout ? 'h-8 w-8' : 'h-9 w-9');
-  const attachmentButtonClasses = isPillVariant
-    ? `relative inline-flex h-10 items-center gap-2 rounded-full border px-3 text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-        hasAttachment || attachmentMenuOpen
-          ? 'border-slate-400/80 bg-slate-100 text-slate-800 shadow-[0_10px_24px_rgba(15,23,42,0.10)] hover:bg-slate-200 dark:border-white/20 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-700'
-          : 'border-slate-300/80 bg-white/90 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800'
-      }`
-    : `relative inline-flex ${iconButtonSizeClass} items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-        hasAttachment || attachmentMenuOpen
-          ? isLightTone
-            ? 'border-slate-300/90 bg-slate-100 text-slate-700 shadow-[0_10px_24px_rgba(15,23,42,0.10)] hover:bg-slate-200 dark:border-white/20 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-700'
-            : 'border-transparent bg-slate-100 text-black hover:bg-slate-200'
-          : isLightTone
-            ? 'border-transparent bg-transparent text-black hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800'
-            : 'border-transparent bg-transparent text-black hover:bg-slate-100'
-      }`;
+  const attachmentPalette = hasAttachment || attachmentMenuOpen
+    ? 'border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] text-[var(--aglit-color-text)]'
+    : isPillVariant
+      ? 'border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)]'
+      : 'border-transparent bg-transparent text-[var(--aglit-color-text)]';
+  const attachmentButtonClasses = `relative inline-flex items-center rounded-full border transition-all hover:bg-[var(--aglit-color-raised)] disabled:opacity-50 disabled:cursor-not-allowed ${attachmentPalette} ${
+    isPillVariant ? 'h-10 gap-2 px-3 text-sm font-medium' : `${iconButtonSizeClass} justify-center`
+  }`;
+
 
   const handleAttachmentButtonClick = () => {
     if (hasAttachmentMenuOptions) {

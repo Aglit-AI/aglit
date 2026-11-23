@@ -647,6 +647,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               });
             }
           }
+          // A ready task with no real todos (or only cancelled todos) has no work to review.
+          const reviewableChats: TodoCandidate[] = [];
+          for (let offset = 0; offset < reviewChats.length && !res.destroyed; offset += 16) {
+            const batch = await Promise.all(reviewChats.slice(offset, offset + 16).map(async candidate => {
+              const items = await sessionTodoService.list(candidate.employeeId, candidate.sessionId);
+              return items.some(item => (!item.type || item.type === 'todo') && item.status !== 'cancelled') ? candidate : null;
+            }));
+            for (const candidate of batch) if (candidate) reviewableChats.push(candidate);
+          }
           const openTodoChats: Array<TodoCandidate & { openTodoCount: number }> = [];
           const eligible = [...candidates.values()].filter(({ sessionId }) =>
             !excludedSessions.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
@@ -664,7 +673,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               openTodoChats.push({ ...candidate, openTodoCount });
             }));
           }
-          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats, reviewChats, waitingChats });
+          writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, openTodoChats, reviewChats: reviewableChats, waitingChats });
         } catch {
           writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions, todoAttentionIncomplete: true });
         }

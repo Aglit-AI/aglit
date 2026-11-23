@@ -2125,7 +2125,7 @@ function MarketingHomePage() {
                 <p className="text-neutral-600">Tell us what you want to run and what your team needs from an enterprise deployment.</p>
                 <Link to="/docs#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
                 <button type="button" onClick={openRequestDemoFlow}
-                  className="mt-auto rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-950 hover:bg-neutral-100">
+                  className="mt-auto rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
                   Talk to us
                 </button>
               </div>
