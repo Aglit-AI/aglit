@@ -107,6 +107,12 @@ const credentialUsername = (record: CredentialRecord): string | null =>
 
 const resolveDeviceId = (): string => getLocalSessionDeviceId();
 
+const sharedCredentialReasons = new Set(['Original employee session required', 'Authenticated credential owner required',
+  'Current enrolled team required', 'Credential sharing account or enrollment changed', 'Model account owner sign-in required',
+  'Original enrolled computer identity changed', 'Personal enrollment team unavailable', 'Enrolled private device identity changed',
+  'Invalid personal enrollment roster', 'Configured local credential required', 'Shared credential limit reached',
+  'Credential sharing grant changed', 'Private credential file unavailable; check its ownership, permissions and format']);
+
 const resolveAccountsPath = (deviceId: string): string | null => {
   const explicitAccountFile = toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_ACCOUNTS_FILE);
   if (explicitAccountFile) {
@@ -591,8 +597,12 @@ export class PasswordsTool extends BaseTool {
           {success:false, website, username:requested ?? '', reason:'credential_not_configured'};
         return {content:[{type:'text',text:passwordResultText(result)}],isError:false,
           _meta:{toolName:this.name,...(credential?{sensitive:true}:{}),result}};
-      } catch {
-        return this.createErrorResult('Shared credential unavailable. Check the private credential file, team enrollment and source connection.');
+      } catch (error) {
+        // Name the failed scope check. Only these fixed messages are shown; others can carry secret bytes.
+        const message = error instanceof Error ? error.message : '';
+        const reason = sharedCredentialReasons.has(message) || /^Registered private devices are unavailable \(HTTP \d{3}\)$/.test(message)
+          ? ` (${message})` : '';
+        return this.createErrorResult(`Shared credential unavailable${reason}. Check the private credential file, team enrollment and source connection.`);
       }
     }
     if (website === 'phone-passcode' || website === 'windows-pin' || website === 'chrome-remote-desktop') {

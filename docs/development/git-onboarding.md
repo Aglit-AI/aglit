@@ -6,7 +6,7 @@ team's GitHub access with no per-device keys and no manual copying.
 ## Team GitHub key
 
 The team has one GitHub SSH key, shared once through the team credential
-channel (`p1_passwords`, website `github.com`, username `git`). The sharing
+channel (`p1_passwords`, website `github`, username `git`; the tool normalizes `github.com` to `github`). The sharing
 device keeps the key in its own managed accounts file and shares it with
 `p1_passwords share_file` (`credential_source: private_file`). Other devices
 read it over the enrolled private channel. Nothing goes through Cloudflare
