@@ -160,7 +160,10 @@ export function getDevicePipelineRuntime(): Service {
   const stateRoot = process.argv.includes('--computer-use') && !scoped
     ? path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device')
     : path.join(storage.userDataPath, 'pipelines');
-  const onError = () => console.warn('[Pipelines] Durable controller is waiting; existing work is preserved.');
+  // Keep the cause: a controller that never activates (no worker log, every
+  // protected call 'unavailable during verified handoff') is otherwise undiagnosable.
+  const onError = (error?: unknown) => console.warn('[Pipelines] Durable controller is waiting; existing work is preserved.',
+    error instanceof Error ? error.message.slice(0, 500) : error === undefined ? '' : String(error).slice(0, 500));
   // The Staging profile runs Aglit's Pipelines, so it owns this device's execution
   // configuration and writes it when missing. Other profiles only read it.
   const ownsExecutionConfiguration = scoped?.environment === 'staging';
