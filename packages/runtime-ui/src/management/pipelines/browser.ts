@@ -575,11 +575,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       }
       if (enabled && !approval) { connector.className = 'step-connector'; append(flow, connector); }
       else {
-        // A gate sits on the line between stages, with arrows showing the way it opens.
+        // Keep the gate on the connecting line without extra arrow glyphs.
         connector.className = 'gate-pill' + (approval ? ' approval' : ' paused');
         const gate = element('div', undefined, 'step-gate' + (approval ? ' approval' : ' paused'));
-        const arrow = () => { const value = element('span', '↓', 'gate-arrow'); value.setAttribute('aria-hidden', 'true'); return value; };
-        append(gate, arrow(), connector, arrow());
+        append(gate, connector);
         append(flow, gate);
       }
     }
@@ -866,6 +865,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(flow, withIcon(source, 'source'));
       const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');
       for (const view of views) append(branches, renderSteps(view));
+      if (views.length > 1) {
+        flow.classList.add('source-split');
+        branches.style.setProperty('--branch-count', String(views.length));
+      }
       appendProgression(flow, branches);
       append(detail, flow);
     }
