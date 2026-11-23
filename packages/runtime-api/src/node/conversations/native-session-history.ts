@@ -63,6 +63,13 @@ export function createNativeSessionHistoryRuntime(bindings: NativeHistoryRuntime
 const safeId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(id);
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const scopeDenied = (message: string) => new NativeHistoryAccessError(message);
+// Codex on Windows may report the same absolute DOS path with its native prefix.
+// Keep all other spellings (including traversal and other namespaces) unchanged.
+const normalizeNativeRolloutPath = (value: string): string =>
+  process.platform === 'win32' && value.startsWith('\\\\?\\') && /^[A-Za-z]:\\/.test(value.slice(4)) &&
+  !value.slice(4).split(/[\\/]/).some(part => part === '.' || part === '..')
+    ? value.slice(4) : value;
+
 const readConfigValue = (text: string): Record<string, any> => {
   const value = JSON.parse(text);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid native history metadata');
@@ -479,7 +486,9 @@ async function persistNativeSessionHistory(storage: FileStorageManager, scope: N
   if (scope.foreignProfile) throw scopeDenied('Foreign native history cannot create a local delivery alias');
   await scope.assertCurrent();
   if (selected && scope.deviceNative) throw scopeDenied('Device-native chats are read-only');
-  const verified = validateCodexHistoryBinding(binding, scope);
+  const admitted = validateCodexHistoryBinding(binding, scope);
+  const verified = admitted.rolloutPath
+    ? {...admitted, rolloutPath: normalizeNativeRolloutPath(admitted.rolloutPath)} : admitted;
   if (!safeId(verified.threadId) || verified.rolloutPath && !verified.rolloutPath.startsWith(scope.originalCodexHome + path.sep))
     throw scopeDenied('Native history binding escaped its original home');
   if (verified.rolloutPath) {
@@ -664,7 +673,7 @@ async function resolveNativeChatPresentationScope(storage: FileStorageManager, e
 const nativeThreadBinding = (scope: NativeSessionHistoryScope, id: string, rolloutPath?: string): CodexHistoryBinding => ({
   version: 1, originalDeviceId: scope.originalDeviceId, employeeId: scope.employeeId,
   accountNamespace: scope.accountNamespace, threadId: id, originalCodexHome: scope.originalCodexHome,
-  ...(rolloutPath ? { rolloutPath } : {}),
+  ...(rolloutPath ? { rolloutPath: normalizeNativeRolloutPath(rolloutPath) } : {}),
 });
 
 async function readNativeThreadBinding(scope: NativeSessionHistoryScope, threadId: string): Promise<CodexHistoryBinding> {
@@ -879,7 +888,8 @@ async function prepareNativeResume(scope: NativeSessionHistoryScope, threadId: s
     if (result?.thread?.id !== threadId || typeof result.thread.modelProvider !== 'string' ||
         !/^[A-Za-z0-9_-]{1,64}$/.test(result.thread.modelProvider))
       throw scopeDenied('Original native model provider required');
-    if (binding?.rolloutPath && result.thread.path !== binding.rolloutPath)
+    if (binding?.rolloutPath && (typeof result.thread.path !== 'string' ||
+        normalizeNativeRolloutPath(result.thread.path) !== normalizeNativeRolloutPath(binding.rolloutPath)))
       throw scopeDenied('Original native rollout changed');
     return { scope: Object.freeze({ ...scope, nativeModelProvider: result.thread.modelProvider }),
       binding: binding ?? nativeThreadBinding(scope, threadId, typeof result.thread.path === 'string' ? result.thread.path : undefined) };
