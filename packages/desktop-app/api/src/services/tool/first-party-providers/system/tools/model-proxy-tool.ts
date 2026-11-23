@@ -13,9 +13,11 @@ import { projectPreferencePrincipal } from '../../../../provider/project-prefere
 import { readTeamAccountPool, teamPoolHost } from '../../../../provider/team-model-account-pool';
 
 
+const PROVIDER_LOGIN_PROVIDERS = ['claude', 'codex', 'grok'] as const;
 const fields: Record<string, string[]> = {
   team_pool_inventory: ['team_id'], team_pool_replace: ['team_id','accounts','expected_revision'],
   team_custom_model_save: ['team_id','endpoint_url','model_id','name','expected_revision'],
+  provider_login: ['provider','mode'],
   voice_profiles: [], connect_voice: ['provider','browser_profile'], disconnect_voice: ['connection_id'], select_voice: ['connection_id'],
   catalog: ['employee_id','use_model_proxy','connection_id','local_only'],
   select: ['employee_id','provider','model_id','use_model_proxy','connection_id'],
@@ -95,6 +97,17 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
         ...(account.id.startsWith('local:custom:') ? { models: account.models.map(model => ({ id: model.id, name: model.name })) } : {}),
         ...(account.quota ? { quota: account.quota } : {}),
       })) };
+  }
+  if (operation === 'provider_login') {
+    // Opens the provider's own sign-in on this device; the person completes it here.
+    // Only fixed provider CLIs run, and no credential crosses the tool boundary.
+    if (!(PROVIDER_LOGIN_PROVIDERS as readonly unknown[]).includes(args.provider)) throw Error('Sign-in on this device supports Claude, Codex and Grok.');
+    if (args.mode !== undefined && args.mode !== 'login' && args.mode !== 'relogin') throw Error('Invalid sign-in mode');
+    await assertOwner();
+    const { launchProviderLoginTerminal } = await import('../../../../../routers/setup-router');
+    await launchProviderLoginTerminal({ providerId: args.provider, requestedMode: args.mode ?? 'login',
+      operator: 'owner-tool', sendAuthSequence: true });
+    return { action: 'model_proxy', success: true, provider_login: { provider: args.provider, status: 'started' } };
   }
   if (operation === 'voice_profiles') return { action: 'model_proxy', voice_profiles: listConsumerVoiceProfiles(owner) };
   if (operation === 'connect_voice') {

@@ -7,8 +7,8 @@ $defs:
       action: {type: string, enum: [model_proxy, model_proxy_read]}
       model_action:
         type: string
-        enum: [list, credentials, discover, save, delete, configure, publish, register, catalog, select, voice_profiles, connect_voice, disconnect_voice, select_voice, team_pool_inventory, team_pool_replace, team_custom_model_save]
-        description: Manage the current signed-in owner's models on the addressed device. Custom endpoints run on that device and handle their own authentication. Detected accounts are proxyable by default. credentials lists account emails and credential storage locations without secrets; address each authorized device separately. register pins a verified device for proxying. Sharing never enables Anywhere Access. voice_profiles lists owner-matching original Chrome profiles; connect_voice verifies and mounts native consumer voice on this device without exporting credentials. select_voice chooses a connected native voice account independently of text models; null restores model-account voice. disconnect_voice preserves the original browser login.
+        enum: [list, credentials, discover, save, delete, configure, publish, register, catalog, select, voice_profiles, connect_voice, disconnect_voice, select_voice, team_pool_inventory, team_pool_replace, team_custom_model_save, provider_login]
+        description: Manage the current signed-in owner's models on the addressed device. Custom endpoints run on that device and handle their own authentication. Detected accounts are proxyable by default. credentials lists account emails and credential storage locations without secrets; address each authorized device separately. register pins a verified device for proxying. Sharing never enables Anywhere Access. voice_profiles lists owner-matching original Chrome profiles; connect_voice verifies and mounts native consumer voice on this device without exporting credentials. select_voice chooses a connected native voice account independently of text models; null restores model-account voice. disconnect_voice preserves the original browser login. provider_login opens the provider's own sign-in (claude, codex or grok) on the addressed device for the person to complete there; poll catalog with local_only to see the new account.
       team_id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
       accounts:
         type: array
@@ -23,6 +23,7 @@ $defs:
       browser_profile: {type: string, maxLength: 80, description: Exact original Chrome profile ID returned by voice_profiles. Native consumer voice only; no cookies or passwords enter tool arguments.}
       employee_id: {type: string}
       provider: {type: string}
+      mode: {type: string, enum: [login, relogin], description: provider_login only. Defaults to login.}
       use_model_proxy: {type: boolean}
       endpoint_url: {type: string, description: Loopback HTTP endpoint URL on the addressed device.}
       model_id: {type: string, maxLength: 128}
@@ -71,6 +72,13 @@ $defs:
           connection_id: {type: string}
           provider: {type: string, enum: [claude, gemini]}
       team_pool: {type: object, additionalProperties: true}
+      provider_login:
+        type: object
+        additionalProperties: false
+        required: [provider, status]
+        properties:
+          provider: {type: string, enum: [claude, codex, grok]}
+          status: {type: string, enum: [started]}
       team_pool_inventory:
         type: array
         maxItems: 128
