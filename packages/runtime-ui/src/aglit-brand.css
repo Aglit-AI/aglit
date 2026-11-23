@@ -154,52 +154,39 @@
   --aglit-material-bar: rgb(20 20 22 / 0.72);
 }
 
-/* Segmented tabs: the default navigation inside dialogs (DialogTabs).
-   One horizontal track at every width; it scrolls sideways when tabs overflow. */
-.aglit-segmented {
+/* Dialog tabs: one row of plain text tabs, underline on the selected tab. */
+.aglit-dialog-tabs {
   display: flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--aglit-radius-md);
-  background: var(--aglit-sunken);
-  box-shadow: inset 0 0 0 1px var(--aglit-line-soft);
+  gap: var(--aglit-space-5);
+  border-bottom: 1px solid var(--aglit-line);
   overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
-.aglit-segmented::-webkit-scrollbar { display: none; }
-.aglit-segmented-item {
-  display: inline-flex;
-  flex: 1 0 auto;
-  min-height: calc(var(--aglit-touch-target) - 6px);
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 var(--aglit-space-3);
-  border-radius: calc(var(--aglit-radius-md) - 3px);
+.aglit-dialog-tabs::-webkit-scrollbar { display: none; }
+.aglit-dialog-tab {
+  position: relative;
+  flex: none;
+  padding: 10px 0;
   color: var(--aglit-muted);
   font: 600 var(--aglit-text-ui) var(--aglit-font-ui);
   white-space: nowrap;
-  scroll-snap-align: start;
-  transition: background-color var(--aglit-motion-fast) var(--aglit-ease),
-    color var(--aglit-motion-fast) var(--aglit-ease),
-    box-shadow var(--aglit-motion-fast) var(--aglit-ease);
+  transition: color var(--aglit-motion-fast) var(--aglit-ease);
 }
-.aglit-segmented-item svg { width: 16px; height: 16px; flex: none; }
-.aglit-segmented-item:hover { color: var(--aglit-ink-1); }
-.aglit-segmented-item[aria-selected='true'] {
-  background: var(--aglit-raised);
-  color: var(--aglit-ink-1);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--aglit-line-soft);
+.aglit-dialog-tab:hover,
+.aglit-dialog-tab[aria-selected='true'] { color: var(--aglit-ink-1); }
+.aglit-dialog-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
 }
-.aglit-segmented-item:focus-visible {
+.aglit-dialog-tab:focus-visible {
   outline: 2px solid var(--aglit-accent);
   outline-offset: 2px;
-}
-.aglit-segmented[data-compact='true'] .aglit-segmented-item { padding: 0 var(--aglit-space-2); }
-
-@media (prefers-reduced-motion: reduce) {
-  .aglit-segmented-item { transition: none; }
+  border-radius: 4px;
 }
