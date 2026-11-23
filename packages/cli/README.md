@@ -464,6 +464,20 @@ an uncertain response. A chat on another computer requires the latest CLI
 there and an existing authorized private SSH connection. Omit `--employee`
 to use the employee installed on this computer.
 
+### Approvals
+
+```sh
+aglit approvals list --chat CHAT_ID
+aglit approvals approve APPROVAL_ID --chat CHAT_ID
+aglit approvals approve APPROVAL_ID --chat CHAT_ID --choice CHOICE_ID
+aglit approvals reject APPROVAL_ID --chat CHAT_ID --reason "Use the staging branch instead."
+```
+
+`approvals list` shows a chat's pending tool approvals and questions with their
+IDs. Approve one, or answer a question with `--choice` and one of its choice
+IDs. Reject with a reason, which the chat's agent receives. An agent can
+answer other chats' requests but never its own.
+
 ### Soul
 
 ```sh

@@ -8,6 +8,11 @@ function commandGroups(positionals) {
       return [group+'-'+action, ...(argument ? [argument] : [])];
     throw Error('Use aglit '+group+' '+(group === 'access' ? [...management[group], 'codes'] : management[group]).join('|')+(group === 'tasks' ? ' [TASK_ID]' : '')+'. Run aglit --help.');
   }
+  if (group === 'approvals') {
+    if (action === 'list' && positionals.length === 2) return ['approvals-list'];
+    if (['approve','reject'].includes(action) && argument && positionals.length === 3) return ['approvals-'+action, argument];
+    throw Error('Use aglit approvals list --chat CHAT_ID, approvals approve APPROVAL_ID --chat CHAT_ID [--choice CHOICE_ID] [--reason TEXT], or approvals reject APPROVAL_ID --chat CHAT_ID --reason TEXT.');
+  }
   if (group === 'desktop') {
     if (['status','setup','capture'].includes(action) && positionals.length === 2) return ['desktop-'+action];
     throw Error('Use aglit desktop status|setup|capture.');
