@@ -34,6 +34,9 @@ type Deps = {
 const TASK_NAMESPACES = ['tasks', 'managed-task-runtime'] as const;
 const APPROVAL_EVENT = /approval|paused|stopped|terminal|ended/i;
 const CHANGE_DEBOUNCE_MS = 250;
+const READ_CACHE_MAX_ENTRIES = 512;
+const READ_CACHE_IDLE_MS = 10 * 60_000;
+type CachedRead<T> = { value: Promise<T>; pending: boolean; touched: number };
 
 /**
  * Device-side projection of the Notifications to-do inventory (stuck, review, waiting).
@@ -47,8 +50,8 @@ export class TodoAttentionProjection {
   private started?: Promise<void>;
   private generation = 0;
   private memo?: { generation: number; value: Promise<TodoAttention> };
-  private readonly todoReads = new Map<string, Promise<unknown>>();
-  private readonly owners = new Map<string, Promise<boolean>>();
+  private readonly todoReads = new Map<string, CachedRead<unknown>>();
+  private readonly owners = new Map<string, CachedRead<boolean>>();
   private readonly listeners = new Set<() => void>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
 
@@ -111,29 +114,56 @@ export class TodoAttentionProjection {
     }, CHANGE_DEBOUNCE_MS);
   }
 
-  private todoRead<T>(kind: 'list' | 'summary', employeeId: string, sessionId: string, read: () => Promise<T>): Promise<T> {
-    const key = `${kind}\0${path.join(this.deps.todos.getSessionPath(employeeId, sessionId), 'todo-list.json')}`;
-    let value = this.todoReads.get(key) as Promise<T> | undefined;
-    if (!value) {
-      value = read();
-      this.todoReads.set(key, value);
-      value.catch(() => {
-        if (this.todoReads.get(key) === value) this.todoReads.delete(key);
-      });
+  private pruneReads<T>(cache: Map<string, CachedRead<T>>, keep?: ReadonlySet<string>): void {
+    const now = Date.now();
+    for (const [key, entry] of cache) {
+      if (!entry.pending && (now - entry.touched > READ_CACHE_IDLE_MS || keep && !keep.has(key)))
+        cache.delete(key);
     }
-    return value;
+  }
+
+  private cachedRead<T>(
+    cache: Map<string, CachedRead<T>>, key: string, read: () => Promise<T>,
+    retain: (value: T) => boolean = () => true
+  ): Promise<T> {
+    const cached = cache.get(key);
+    if (cached) {
+      cached.touched = Date.now();
+      cache.delete(key); cache.set(key, cached);
+      return cached.value;
+    }
+    // Evict only settled entries; never replace an in-flight occurrence.
+    for (const [oldKey, entry] of cache) {
+      if (cache.size < READ_CACHE_MAX_ENTRIES) break;
+      if (!entry.pending) cache.delete(oldKey);
+    }
+    if (cache.size >= READ_CACHE_MAX_ENTRIES) return read();
+    const entry: CachedRead<T> = { value: read(), pending: true, touched: Date.now() };
+    cache.set(key, entry);
+    entry.value.then(value => {
+      entry.pending = false;
+      if (!retain(value) && cache.get(key) === entry) cache.delete(key);
+    }, () => {
+      entry.pending = false;
+      if (cache.get(key) === entry) cache.delete(key);
+    });
+    return entry.value;
+  }
+
+  private todoKey(kind: 'list' | 'summary', employeeId: string, sessionId: string): string {
+    return `${kind}\0${path.join(this.deps.todos.getSessionPath(employeeId, sessionId), 'todo-list.json')}`;
+  }
+
+  private todoRead<T>(kind: 'list' | 'summary', employeeId: string, sessionId: string, read: () => Promise<T>): Promise<T> {
+    return this.cachedRead(this.todoReads, this.todoKey(kind, employeeId, sessionId), read) as Promise<T>;
   }
 
   /** A chat's owning employee never changes; only confirmed owners are cached. */
   private ownsConversation(employeeId: string, sessionId: string): Promise<boolean> {
-    const key = `${employeeId}\0${sessionId}`;
-    const cached = this.owners.get(key);
-    if (cached) return cached;
-    const value = this.deps.conversations.getConversationById(sessionId, employeeId, {
-      includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
-    }).then(conversation => conversation?.employeeId === employeeId);
-    value.then(owned => { if (owned) this.owners.set(key, value); }, () => undefined);
-    return value;
+    return this.cachedRead(this.owners, `${employeeId}\0${sessionId}`, () =>
+      this.deps.conversations.getConversationById(sessionId, employeeId, {
+        includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
+      }).then(conversation => conversation?.employeeId === employeeId), owned => owned);
   }
 
   private async compute(): Promise<TodoAttention> {
@@ -189,6 +219,13 @@ export class TodoAttentionProjection {
         });
       }
     }
+    const eligible = [...candidates.values()].filter(({ sessionId }) =>
+      !excludedSessions.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
+    this.pruneReads(this.todoReads, new Set([
+      ...reviewChats.map(row => this.todoKey('list', row.employeeId, row.sessionId)),
+      ...eligible.map(row => this.todoKey('summary', row.employeeId, row.sessionId)),
+    ]));
+    this.pruneReads(this.owners, new Set(eligible.map(row => `${row.employeeId}\0${row.sessionId}`)));
     // A ready task with no real todos (or only cancelled todos) has no work to review.
     const reviewable: TodoCandidate[] = [];
     for (let offset = 0; offset < reviewChats.length; offset += 16) {
@@ -200,8 +237,6 @@ export class TodoAttentionProjection {
       for (const candidate of batch) if (candidate) reviewable.push(candidate);
     }
     const openTodoChats: TodoAttention['openTodoChats'] = [];
-    const eligible = [...candidates.values()].filter(({ sessionId }) =>
-      !excludedSessions.has(sessionId) && !pendingManualInput.has(sessionId) && !wasSessionUserCancelled(sessionId));
     for (let offset = 0; offset < eligible.length; offset += 16) {
       await Promise.all(eligible.slice(offset, offset + 16).map(async candidate => {
         const { sessionId, employeeId } = candidate;
