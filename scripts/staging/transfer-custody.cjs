@@ -403,14 +403,16 @@ function createCustody({hardwareUuid,processIdentity}={}){
     const service=require('node:child_process').spawnSync('/bin/launchctl',['print',domain+'/'+label],{encoding:'utf8',timeout:5000});
     need(!service.error&&service.status===113&&service.stderr.includes('Could not find service "'+label+'"'),
       'Failed OpenOrange slot must be unloaded');
-    ingressInstall=path.join(state,'ingress-install');
    }else{
     const plan=read(path.join(state,'open-orange-cutover.json')).value;
     need(earlyRuntime==='miniflare'&&plan.previousSourceSha===prior.sourceSha&&
       plan.previousArtifactSha256===prior.artifactSha256&&!fs.existsSync(inactiveInstall),
       'Original Miniflare cutover plan and uninstalled candidate required');
    }
-   const cli=path.join(ingressInstall,'node_modules/@aglit-ai/server/dist/cli.cjs');
+   // OpenOrange releases run the ingress from install.cjs's content-addressed copy.
+   const cli=earlyRuntime==='open-orange'&&/^[0-9a-f]{64}$/.test(prior.packageFiles['dist/cli.cjs'])
+    ?path.join(state,'ingress','cli-'+prior.packageFiles['dist/cli.cjs']+'.cjs')
+    :path.join(ingressInstall,'node_modules/@aglit-ai/server/dist/cli.cjs');
    const service=JSON.parse(require('node:child_process').execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));
    const args=[process.execPath,cli,'ingress','--config',path.join(require('node:os').homedir(),'.aglit-ai/development/private-dev-access/gateway.json'),'--drain-file',path.join(state,'ingress-maintenance')];
    need(service.Label==='ai.aglit.staging.tls-gateway'&&same(service.ProgramArguments,args)&&

@@ -23,6 +23,11 @@ const limits = {finite: 48, assets: 16, events: 128, health: 4, upgrades: 16};
 const eventsPerSession = 32;
 const maxBufferedResponseBytes = 512 * 1024;
 const maxBufferedIngressBytes = 8 * 1024 * 1024;
+// A routine release switch restarts the API for a few seconds. Hold new
+// requests for that long instead of failing them.
+const upstreamHoldMs = 30_000;
+const upstreamRetryMs = 250;
+const retryableConnect = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE']);
 const retryHeaders = {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '2'};
 const hopHeaders = ['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
@@ -346,80 +351,110 @@ function startIngress(config) {
         response.writeHead(503, retryHeaders).end('Staging service busy. Retry shortly.');
         return;
       }
-      let upstream;
-      const client = pool.pick();
-      if (!client) {
-        release();
-        request.resume();
-        response.writeHead(503, retryHeaders).end('Staging service unavailable. Retry shortly.');
-        return;
-      }
-      let untrackClient = pool.track(client, close, false);
-      response.once('close', () => untrackClient());
-      response.once('finish', () => untrackClient());
-      function fail() {
-        if (request.aborted || response.destroyed) return;
-        if (response.headersSent) response.destroy();
-        else response.writeHead(503, retryHeaders).end('Staging service unavailable. Retry shortly.');
-      }
-      try {
-        const transport = client.origin.protocol === 'https:' ? https : http;
-        upstream = transport.request({
-          hostname: client.origin.hostname, servername: client.origin.hostname, rejectUnauthorized: true,
-          port: Number(client.origin.port) || 443, agent: false, method: request.method,
-          path: route.path, headers: incomingHeaders(request, route),
-        }, result => {
-          if (response.destroyed || response.writableEnded) { result.destroy(); return; }
-          if (request.method === 'GET' &&
-              /^text\/event-stream\b/i.test(String(result.headers['content-type'] || ''))) {
-            untrack();
-            untrack = drain.track(close, true);
-            untrackClient();
-            untrackClient = pool.track(client, close, true);
-          }
-          result.once('error', fail);
-          const headers = outgoingHeaders(result, request, route, stagingPort);
-          if (!headers) {
-            result.resume();
-            response.writeHead(502, {'cache-control': 'no-store'}).end('Staging redirect refused.');
-            return;
-          }
-          const compress = request.method !== 'HEAD' && result.statusCode === 200 &&
-            !headers['content-encoding'] && /(?:text\/(?!event-stream)|javascript|json|svg)/i.test(String(headers['content-type'] || '')) &&
-            acceptsGzip(request.headers['accept-encoding']);
-          let body = result;
-          if (compress) {
-            delete headers['content-length'];
-            if (headers.etag && !headers.etag.startsWith('W/')) headers.etag = 'W/' + headers.etag;
-            headers['content-encoding'] = 'gzip';
-            const gzip = createGzip();
-            gzip.once('error', fail);
-            response.once('close', () => gzip.destroy());
-            body = result.pipe(gzip);
-          }
-          response.writeHead(result.statusCode, headers);
-          sendBody(result, body, response, monitor, metrics, () => {
-            upstream.destroy();
-            close();
-          });
-        });
-      } catch {
-        pool.failed(client);
-        untrackClient();
-        release();
-        response.writeHead(502, {'cache-control': 'no-store'}).end('Staging service unavailable.');
-        return;
-      }
-      upstream.once('close', () => {
-        release();
-        if (kind === 'events') metrics.eventCloses++;
-      });
-      upstream.once('error', () => { pool.failed(client); fail(); });
-      const cancel = () => upstream.destroy();
+      // A release switch restarts the API behind this ingress. Hold the request
+      // while the API is not listening, and forward it once the new release
+      // accepts connections. Only a refused connection is retried, before any
+      // byte of the request reached the API, so a write is never replayed.
+      const deadline = Date.now() + upstreamHoldMs;
+      let upstream, untrackClient = () => {};
+      const cancel = () => upstream?.destroy();
       request.once('aborted', cancel);
       response.once('close', cancel);
       response.stream?.once('close', cancel);
-      request.pipe(upstream);
+      response.once('close', () => untrackClient());
+      response.once('finish', () => untrackClient());
+      function unavailable(status = 503) {
+        release();
+        request.resume();
+        response.writeHead(status, status === 503 ? retryHeaders : {'cache-control': 'no-store'})
+          .end('Staging service unavailable. Retry shortly.');
+      }
+      function attempt() {
+        if (request.aborted || response.destroyed) { release(); return; }
+        const client = pool.pick();
+        if (!client) {
+          if (Date.now() < deadline) { setTimeout(attempt, upstreamRetryMs).unref(); return; }
+          unavailable();
+          return;
+        }
+        untrackClient = pool.track(client, close, false);
+        let connected = false, retrying = false;
+        function fail() {
+          if (request.aborted || response.destroyed) return;
+          if (response.headersSent) response.destroy();
+          else response.writeHead(503, retryHeaders).end('Staging service unavailable. Retry shortly.');
+        }
+        try {
+          const transport = client.origin.protocol === 'https:' ? https : http;
+          upstream = transport.request({
+            hostname: client.origin.hostname, servername: client.origin.hostname, rejectUnauthorized: true,
+            port: Number(client.origin.port) || 443, agent: false, method: request.method,
+            path: route.path, headers: incomingHeaders(request, route),
+          }, result => {
+            if (response.destroyed || response.writableEnded) { result.destroy(); return; }
+            if (request.method === 'GET' &&
+                /^text\/event-stream\b/i.test(String(result.headers['content-type'] || ''))) {
+              untrack();
+              untrack = drain.track(close, true);
+              untrackClient();
+              untrackClient = pool.track(client, close, true);
+            }
+            result.once('error', fail);
+            const headers = outgoingHeaders(result, request, route, stagingPort);
+            if (!headers) {
+              result.resume();
+              response.writeHead(502, {'cache-control': 'no-store'}).end('Staging redirect refused.');
+              return;
+            }
+            const compress = request.method !== 'HEAD' && result.statusCode === 200 &&
+              !headers['content-encoding'] && /(?:text\/(?!event-stream)|javascript|json|svg)/i.test(String(headers['content-type'] || '')) &&
+              acceptsGzip(request.headers['accept-encoding']);
+            let body = result;
+            if (compress) {
+              delete headers['content-length'];
+              if (headers.etag && !headers.etag.startsWith('W/')) headers.etag = 'W/' + headers.etag;
+              headers['content-encoding'] = 'gzip';
+              const gzip = createGzip();
+              gzip.once('error', fail);
+              response.once('close', () => gzip.destroy());
+              body = result.pipe(gzip);
+            }
+            response.writeHead(result.statusCode, headers);
+            sendBody(result, body, response, monitor, metrics, () => {
+              upstream.destroy();
+              close();
+            });
+          });
+        } catch {
+          pool.failed(client);
+          untrackClient();
+          unavailable(502);
+          return;
+        }
+        const current = upstream;
+        current.once('socket', socket => {
+          const forward = () => { connected = true; request.pipe(current); };
+          if (socket.connecting) socket.once('connect', forward);
+          else forward();
+        });
+        current.once('close', () => {
+          if (retrying) return;
+          release();
+          if (kind === 'events') metrics.eventCloses++;
+        });
+        current.once('error', error => {
+          if (!connected && !response.headersSent && !request.aborted && !response.destroyed &&
+              retryableConnect.has(error?.code) && Date.now() < deadline) {
+            retrying = true;
+            untrackClient();
+            setTimeout(attempt, upstreamRetryMs).unref();
+            return;
+          }
+          pool.failed(client);
+          fail();
+        });
+      }
+      attempt();
     }
     const slot = admit(kind, kind === 'events' ? request.stream?.session : undefined);
     // Hold the original request briefly before forwarding. Never replay a write.
@@ -436,45 +471,72 @@ function startIngress(config) {
 
   server.on('upgrade', (request, socket, head) => {
     const route = routeRequest(request);
-    const client = route && !drain.isDraining() ? pool.pick() : null;
-    const release = client ? admit('upgrades') : null;
+    const release = route && !drain.isDraining() ? admit('upgrades') : null;
     socket.on('error', () => socket.destroy());
     if (!route) { socket.destroy(); return; }
-    if (!release) {
-      socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 2\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      return;
-    }
-    const secure = client.origin.protocol === 'https:';
-    const upstream = (secure ? tls.connect : net.connect)({host: client.origin.hostname,
-      port: Number(client.origin.port) || 443, ...(secure ? {servername: client.origin.hostname, rejectUnauthorized: true} : {})}, () => {
-      const headers = request.rawHeaders;
-      const forwarded = [];
-      for (let i = 0; i < headers.length; i += 2) {
-        const name = headers[i], lower = name.toLowerCase();
-        if (['host', 'x-forwarded-proto', 'x-forwarded-host'].includes(lower)) continue;
-        const value = route.alias && lower === 'origin' && headers[i + 1] === 'https://' + route.authority
-          ? 'https://' + route.upstream : headers[i + 1];
-        forwarded.push(name + ': ' + value);
-      }
-      forwarded.push('Host: ' + route.upstream, 'X-Forwarded-Proto: https', 'X-Forwarded-Host: ' + route.upstream);
-      upstream.write(request.method + ' ' + route.path + ' HTTP/' + request.httpVersion + '\r\n' + forwarded.join('\r\n') + '\r\n\r\n');
-      if (head.length) upstream.write(head);
-      upstream.pipe(socket);
-      socket.pipe(upstream);
-    });
-    const untrack = drain.track(() => {
-      upstream.destroy();
-      socket.destroy();
-    }, true);
-    const untrackClient = pool.track(client, () => { upstream.destroy(); socket.destroy(); }, true);
-    upstream.once('close', () => {
+    const refuse = () => socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 2\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    if (!release) { refuse(); return; }
+    // Same hold as finite requests: a device or browser reconnecting during a
+    // release switch waits for the new API instead of being refused.
+    const deadline = Date.now() + upstreamHoldMs;
+    let upstream, done = false;
+    const untrack = drain.track(() => { upstream?.destroy(); socket.destroy(); }, true);
+    function finish() {
+      if (done) return;
+      done = true;
       release();
       untrack();
-      untrackClient();
-      socket.destroy();
-    });
-    upstream.on('error', () => { pool.failed(client); upstream.destroy(); socket.destroy(); });
-    socket.once('close', () => upstream.destroy());
+    }
+    socket.once('close', () => { upstream?.destroy(); finish(); });
+    function attempt() {
+      if (socket.destroyed) { finish(); return; }
+      const client = pool.pick();
+      if (!client) {
+        if (Date.now() < deadline) { setTimeout(attempt, upstreamRetryMs).unref(); return; }
+        finish();
+        refuse();
+        return;
+      }
+      const secure = client.origin.protocol === 'https:';
+      let connected = false, retrying = false;
+      const current = upstream = (secure ? tls.connect : net.connect)({host: client.origin.hostname,
+        port: Number(client.origin.port) || 443, ...(secure ? {servername: client.origin.hostname, rejectUnauthorized: true} : {})}, () => {
+        connected = true;
+        const headers = request.rawHeaders;
+        const forwarded = [];
+        for (let i = 0; i < headers.length; i += 2) {
+          const name = headers[i], lower = name.toLowerCase();
+          if (['host', 'x-forwarded-proto', 'x-forwarded-host'].includes(lower)) continue;
+          const value = route.alias && lower === 'origin' && headers[i + 1] === 'https://' + route.authority
+            ? 'https://' + route.upstream : headers[i + 1];
+          forwarded.push(name + ': ' + value);
+        }
+        forwarded.push('Host: ' + route.upstream, 'X-Forwarded-Proto: https', 'X-Forwarded-Host: ' + route.upstream);
+        current.write(request.method + ' ' + route.path + ' HTTP/' + request.httpVersion + '\r\n' + forwarded.join('\r\n') + '\r\n\r\n');
+        if (head.length) current.write(head);
+        current.pipe(socket);
+        socket.pipe(current);
+      });
+      const untrackClient = pool.track(client, () => { current.destroy(); socket.destroy(); }, true);
+      current.once('close', () => {
+        untrackClient();
+        if (retrying) return;
+        finish();
+        socket.destroy();
+      });
+      current.on('error', error => {
+        if (!connected && !socket.destroyed && retryableConnect.has(error?.code) && Date.now() < deadline) {
+          retrying = true;
+          current.destroy();
+          setTimeout(attempt, upstreamRetryMs).unref();
+          return;
+        }
+        pool.failed(client);
+        current.destroy();
+        socket.destroy();
+      });
+    }
+    attempt();
   });
 
   server.headersTimeout = 15_000;
