@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 4
+VERSION = 5
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -52,6 +52,21 @@ CAPS = [
 # Near the Pipeline build floor (10 GB reserve + 2 GB allowance) the scheduled
 # pass uses the pressure removal budget instead of waiting for a capacity wait.
 NEAR_FLOOR_BYTES = 15_000_000_000
+# Delete once uploaded (Allen, 2026-11-22): the run's own upload journal decides.
+# An archive goes once App Store Connect accepted the upload; the ipa/export only
+# after TestFlight distribution, because a resumed testflight step re-reads it.
+# An uncertain upload keeps its ipa for inspection.
+UPLOADED = {'upload-command-succeeded', 'internal-testflight-completed'}
+UNCERTAIN = {'upload-starting', 'upload-failed-or-uncertain'}
+
+def upload_phase(run):
+    try:
+        journal = run / 'pipeline-upload.json'
+        if journal.is_symlink() or journal.stat().st_size > 65536:
+            return None
+        return json.loads(journal.read_text()).get('phase')
+    except (OSError, ValueError, AttributeError):
+        return None
 MAX_BYTES = 40 * GIB
 MAX_ENTRIES = 200000
 QUIET_SECONDS = 2 * 3600
@@ -239,7 +254,12 @@ def candidates(deadline):
             if p in visited:
                 continue
             visited.add(p)
-            if index < keep:
+            phase = upload_phase(p.parent) if parent in ('ios-run-archive', 'ios-run-export') else None
+            if parent == 'ios-run-export' and phase in UNCERTAIN:
+                retained.append({'path': str(p), 'reason': 'upload-outcome-uncertain'})
+                continue
+            uploaded = phase == 'internal-testflight-completed' or parent == 'ios-run-archive' and phase in UPLOADED
+            if index < keep and not uploaded:
                 retained.append({'path': str(p), 'reason': 'newest-release'})
                 continue
             try:
@@ -247,8 +267,8 @@ def candidates(deadline):
                     raise Deferred('owner-or-path')
                 row = measure(p, deadline, remaining, generated=terminal)
                 if terminal:
-                    row.update(family=parent, terminal=True)
-                if time.time() - row['mtime'] < QUIET_SECONDS:
+                    row.update(family=parent, terminal=True, **({'uploadPhase': phase} if phase else {}))
+                if time.time() - row['mtime'] < QUIET_SECONDS and not uploaded:
                     retained.append({'path': str(p), 'reason': 'recent-writer'})
                     continue
                 found.append(row)

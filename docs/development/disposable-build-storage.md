@@ -95,6 +95,7 @@ should be deleted." The rule is built into the upload step itself through
 | Lane | Deleted when | Payload |
 | --- | --- | --- |
 | Staging iOS (`mobile-staging-pipeline.cjs testflight`) | the journal reaches `internal-testflight-completed` | `*.xcarchive`, `export/`, the signed ipa |
+| Staging iOS backstop (storage collector v5) | archive: `pipeline-upload.json` reaches `upload-command-succeeded` or later; export/ipa: `internal-testflight-completed` | as above; an uncertain upload (`upload-starting`, `upload-failed-or-uncertain`) always keeps its ipa |
 | Production iOS / Android (`package-commands.cjs`) | not needed: one fixed `release-artifacts/<platform>/current` slot, replaced by every build | kept until the later production-review step uploads it |
 | Staging Android | never: the APK *is* the authorized-sideload distribution | — |
 | Desktop / CLI / Host | not yet: outputs are owned by `package-output-retention.cjs` (follow-up) | — |
@@ -102,7 +103,7 @@ should be deleted." The rule is built into the upload step itself through
 A re-run of a Staging iOS step whose payload was deleted after upload reports that it
 is already distributed, instead of looking for the ipa again.
 
-## Cache size caps and near-floor cleanup (policy version 4)
+## Cache size caps and near-floor cleanup (policy version 4–5)
 
 Regenerable caches have size caps with oldest-first (LRU) eviction:
 
