@@ -10,6 +10,6 @@ Restore intended access through the existing invitation and acceptance flow:
 2. The recipient signs in using that same existing account and explicitly accepts the invitation.
 3. Verify the team appears in the recipient's authenticated team catalog, its intended computers are accessible, and unrelated teams remain forbidden.
 
-The revision-bound management API is `POST /api/team/access` with `action: "invite"`, `teamId`, `expectedRevision`, and `email`. Recipient acceptance is `POST /api/teams/:teamId/accept` with an empty body, authenticated as the invited recipient. The server rechecks administrator authority and the recipient's explicit invitation.
+The revision-bound management API is `POST /api/team/access` with `action: "invite"`, `teamId`, `expectedRevision`, and `email`. Recipient acceptance is `POST /api/companies/teams/:teamId/accept` with an empty body, authenticated as the invited recipient. The server rechecks administrator authority and the recipient's explicit invitation.
 
 App Review account instructions are maintained in [the internal App Review README](../app-review/README.md). Do not recreate accounts, grant database access directly, restore retired rules, or bypass pending or revoked membership. An intentionally empty account must remain without team devices unless separately invited.

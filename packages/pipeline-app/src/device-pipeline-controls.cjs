@@ -322,7 +322,9 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
       const node=(value.activeRunId?getRunRecord(id,value.activeRunId).nodes:value.nodes).find(item=>item.key===stageId);
       if(enabled&&(node?.manualApproval===true||value.nodes.find(item=>item.key===stageId)?.manualApproval===true)&&(!value.activeRunId||expectedRevision===undefined))throw conflict('Approve the current candidate with its current progression revision');
-      if(!enabled)for(const runId of openRunIds(value)){const run=getRunRecord(id,runId);if(run.promotions?.[stageId]&&!run.deployment){delete run.promotions[stageId];saveRun(run);}}
+      // A global hold revokes only the selected ordinary candidate, not approvals
+      // retained by other open runs. Repeating false may intentionally revoke it.
+      if(!enabled&&value.activeRunId){const run=getRunRecord(id,value.activeRunId);if(run.promotions?.[stageId]&&!run.deployment){delete run.promotions[stageId];saveRun(run);}}
       value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
     },
     async retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId) {

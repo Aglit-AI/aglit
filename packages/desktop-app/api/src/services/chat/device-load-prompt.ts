@@ -10,7 +10,7 @@ export async function readDeviceLoadForPrompt(
 ): Promise<DeviceLoadPromptSnapshot> {
   const activeRunLimit = 100;
   const [metrics, activeRuns, tabCount] = await Promise.allSettled([
-    Promise.resolve().then(() => container.resolve(ComputerMetricsService).getFreshMetrics()),
+    Promise.resolve().then(() => container.resolve(ComputerMetricsService).getMetrics()),
     Promise.resolve().then(() => container.resolve(DurableTaskRuntimeStore).listActive(activeRunLimit)),
     import('../tool/first-party-providers/open-automation/open-automation-provider')
       .then(({ recentNativeBrowserTabCount }) => recentNativeBrowserTabCount(employeeId, sessionId)),
