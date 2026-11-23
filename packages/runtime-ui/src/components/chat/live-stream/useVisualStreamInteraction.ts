@@ -1055,7 +1055,7 @@ export function useVisualStreamInteraction({
         (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
 
       const payload: Record<string, unknown> = {
-        type: 'fileDrop',
+        type: params.transferId ? 'fileDropChunkV1' : 'fileDrop',
         name: params.name,
         ...(params.mimeType ? { mimeType: params.mimeType } : {}),
         ...(typeof params.size === 'number' ? { size: params.size } : {}),
@@ -1067,6 +1067,16 @@ export function useVisualStreamInteraction({
         ...(typeof params.y === 'number' ? { y: Math.round(params.y) } : {}),
         coordinateSystem: resolvedCoordinateSystem,
       };
+
+      if (params.transferId) {
+        if (requireDirectInputTransport || !directInputFallback ||
+            !['desktop','app'].includes(effectiveDirectInputStreamType))
+          throw Error('This surface does not allow versioned HTTP file transfers');
+        // Await the original authenticated HTTP acceptance for each chunk. Never
+        // downgrade it to a legacy fileDrop or retry it over a different transport.
+        await directInputFallback(buildDirectInputPayload(payload));
+        return;
+      }
 
       if (sendDirectInput(payload)) {
         logDirectInputDispatch('fileDrop', {
@@ -1081,7 +1091,8 @@ export function useVisualStreamInteraction({
       }
       warnDirectInputUnavailable('fileDrop', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput,
+      requireDirectInputTransport, directInputFallback, buildDirectInputPayload]
   );
 
   return {

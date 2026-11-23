@@ -1,3 +1,4 @@
+import { useToast } from '../../../hooks/useToast';
 import type { DeviceControlEvent } from '@aglit-ai/types/device-control';
 import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
@@ -91,9 +92,9 @@ const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
-const FILE_DROP_CHUNK_BYTES = 48 * 1024;
-const FILE_DROP_MAX_BUFFERED_BYTES = 512 * 1024;
-const FILE_DROP_MAX_BYTES = 200 * 1024 * 1024;
+const FILE_DROP_CHUNK_BYTES = 1024 * 1024;
+const FILE_DROP_LEGACY_MAX_BYTES = 48 * 1024;
+const FILE_DROP_MAX_BYTES = 16 * 1024 * 1024;
 // Motion shares the ordered reliable channel with clicks. A 64 KiB motion backlog
 // can replay seconds of obsolete cursor positions before a click reaches the host.
 // Keep at most a few packets in flight and coalesce the rest to the latest position.
@@ -459,6 +460,7 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcInputReady = true,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
+  const { error: showFileDropError } = useToast();
   const supportedInputsRef = useRef(supportedInputs);
   supportedInputsRef.current = supportedInputs;
   const supportsInput = useCallback(
@@ -784,7 +786,8 @@ export const useWebRtcLiveStreamInteractions = ({
     // silently no-op while decoded video remains usable during a reconnect.
     requireDirectInputTransport: nativeMobileInput,
     directInputFallback: async payload => {
-      if (!supportsInput(payload.type)) throw new Error('This device does not support that input event');
+      if (!supportsInput(payload.type === 'fileDropChunkV1' ? 'fileDrop' : payload.type))
+        throw new Error('This device does not support that input event');
       const resolvedEmployeeId = (employeeId ?? '').trim();
       if (!sessionId || !resolvedEmployeeId) {
         throw new Error('Remote desktop input fallback requires a chat session and agent');
@@ -5353,10 +5356,8 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      // One DataChannel message is capped near 256 KiB, so the whole-file
-      // base64 message never arrived for most real files. Send ordered chunks
-      // of one transfer and wait for the channel to drain between them; the
-      // host reassembles the file before dispatching it.
+      // Small files retain legacy complete-file input. Large files use a
+      // versioned HTTP-only event, rejected by old hosts before any write.
       const chunkBytes = FILE_DROP_CHUNK_BYTES;
       const toBase64 = (bytes: Uint8Array): string => {
         let binary = '';
@@ -5365,18 +5366,10 @@ export const useWebRtcLiveStreamInteractions = ({
         }
         return btoa(binary);
       };
-      const waitForReliableDrain = async () => {
-        const startedAt = Date.now();
-        while (
-          (webRtcInputReliableChannelRef.current?.bufferedAmount ?? 0) > FILE_DROP_MAX_BUFFERED_BYTES &&
-          Date.now() - startedAt < 30_000
-        ) {
-          await delay(10);
-        }
-      };
 
       for (const f of files) {
         if (f.size > FILE_DROP_MAX_BYTES) {
+          showFileDropError('File transfers are limited to 16 MiB. Choose a smaller file.');
           console.warn('[WebRtcLiveStreamInteractions] Dropped file is too large to send', {
             name: f.name,
             size: f.size,
@@ -5386,17 +5379,17 @@ export const useWebRtcLiveStreamInteractions = ({
         }
         try {
           const chunkCount = Math.max(1, Math.ceil(f.size / chunkBytes));
-          const transferId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+          const versioned = f.size > FILE_DROP_LEGACY_MAX_BYTES;
+          const transferId = crypto.randomUUID();
           for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
             const slice = f.slice(chunkIndex * chunkBytes, (chunkIndex + 1) * chunkBytes);
             const dataBase64 = toBase64(new Uint8Array(await slice.arrayBuffer()));
-            await waitForReliableDrain();
             await interaction.fileDrop({
               name: f.name,
               mimeType: f.type || undefined,
               size: f.size,
               dataBase64,
-              ...(chunkCount > 1 ? { transferId, chunkIndex, chunkCount } : {}),
+              ...(versioned ? { transferId, chunkIndex, chunkCount } : {}),
               x: target.x,
               y: target.y,
               coordinateSystem,
@@ -5404,11 +5397,12 @@ export const useWebRtcLiveStreamInteractions = ({
             });
           }
         } catch (err) {
-          console.warn('[WebRtcLiveStreamInteractions] fileDrop send failed for', f.name, err);
+          showFileDropError('File transfer was not confirmed. Update the remote device if needed; check its transfer folder before retrying.');
+          console.warn('[WebRtcLiveStreamInteractions] Versioned file transfer was not confirmed');
         }
       }
     },
-    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints, supportsInput]
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints, supportsInput, showFileDropError]
   );
 
   const handleSearchShortcut = useCallback(() => {
