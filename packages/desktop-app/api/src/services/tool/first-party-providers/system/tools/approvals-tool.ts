@@ -83,6 +83,15 @@ export class ApprovalsTool extends BaseTool {
   }
 
   async execute(args: ApprovalsInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    // The profile-wide local SDK credential does not attest the automation's
+    // originating chat or a human decision. Never let a claimed/hidden chat
+    // sidestep the native self-approval boundary. Read-only listing remains available.
+    if (args.action !== 'list' && context?.metadata?.localSdkOperator === true) {
+      return this.createErrorResult(
+        'Local SDK approval changes require an authenticated originating caller. Use the original Console approval UI or the native p1_approvals tool from its genuine caller chat.',
+        { windowId: 'system' }
+      );
+    }
     const sessionId = args.sessionId || context?.sessionId;
 
     if (!sessionId) {
