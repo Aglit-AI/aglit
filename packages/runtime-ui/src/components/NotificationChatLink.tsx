@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { runtimeAPI } from '../api/runtime-api';
 import { usePersistedTaskMetadata } from '../hooks/usePersistedTaskTitle';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
@@ -45,7 +45,7 @@ export function NotificationChatTitleLink({ href, label, onOpen, compact }: {
       navigateEmployeeChatLink(href, event);
       onOpen?.();
     }}>
-    <span className="min-w-0 truncate" title={label}>{label}</span>
-    <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400 group-hover:text-neutral-700" aria-hidden="true" />
+    <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]" title={label}>{label}</span>
+    <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400 group-hover:text-neutral-700" aria-hidden="true" />
   </a>;
 }

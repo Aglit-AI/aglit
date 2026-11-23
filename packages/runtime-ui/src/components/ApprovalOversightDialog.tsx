@@ -81,7 +81,7 @@ function readPendingRequest(row: OversightItem, fresh = false): Promise<SessionP
 function NotificationPager({ index, total, disabled, onNavigate }: {
   index: number; total: number; disabled: boolean; onNavigate: (offset: -1 | 1) => void;
 }) {
-  return <div className="flex shrink-0 items-center gap-2">
+  return <div className="flex items-center justify-center gap-2">
     {total > 1 && <button type="button" className={pagerButton} aria-label="Previous"
       disabled={disabled} onClick={() => onNavigate(-1)}>
       <ChevronLeft size={16} aria-hidden="true" />
@@ -313,11 +313,9 @@ export function ApprovalOversightDialog({
       </div>
       {tab === 'review' && <div className="space-y-3 py-2">
         {review.selected && <>
-          <div className="flex items-start justify-between gap-3">
+          <div>
             <NotificationChatLink {...review.selected.row} href={buildEmployeeChatPath(review.selected.row.employeeId,
               { deviceId: review.selected.row.deviceId, sessionId: review.selected.row.sessionId })} />
-            <NotificationPager index={review.index} total={reviews.length} disabled={false}
-              onNavigate={offset => review.select(review.adjacent(offset)?.key)} />
           </div>
           <OversightReviewChat key={review.currentKey} row={review.selected.row} onUnavailable={() => {
             const unavailable = review.selected;
@@ -331,6 +329,8 @@ export function ApprovalOversightDialog({
             setHiddenReviews(previous => new Set(previous).add(completed.key));
             onTodoChatChanged?.();
           }} />
+          <NotificationPager index={review.index} total={reviews.length} disabled={false}
+            onNavigate={offset => review.select(review.adjacent(offset)?.key)} />
         </>}
         {notice && <p role="status">{notice}</p>}
         {!notice && !reviews.length && <p className="text-sm text-[var(--aglit-color-secondary)]">No tasks are ready for review.</p>}
@@ -351,11 +351,9 @@ export function ApprovalOversightDialog({
         {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>}
         {selected ? (
           <>
-            <div className="flex items-start justify-between gap-3">
+            <div>
               <NotificationChatLink {...selected.row} href={selected.kind === 'request' ? selected.row.chatPath
                 : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />
-              <NotificationPager index={selectedIndex} total={attention.length}
-                disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />
             </div>
             {selected.kind === 'request' ? <>
               <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
@@ -363,6 +361,8 @@ export function ApprovalOversightDialog({
               {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
             </> : <OversightStuckEmployee key={currentKey}
               row={selected.row} onResolved={() => onTodoChatChanged?.()} />}
+            <NotificationPager index={selectedIndex} total={attention.length}
+              disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />
           </>
         ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">No requests to show.</p>}
         {notice && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
