@@ -45,18 +45,52 @@ function Metric({ name, value }: { name: string; value: string }) {
   return <div><dt className="text-[9px] tool-preview-secondary">{name}</dt><dd className="mt-0.5 font-medium tabular-nums">{value}</dd></div>;
 }
 
+const GOAL_STATUS_WORDS: Record<string, string> = {
+  active: 'In progress', complete: 'Complete', completed: 'Complete', blocked: 'Blocked',
+  paused: 'Paused', cancelled: 'Cancelled', canceled: 'Cancelled', failed: 'Failed',
+};
+const goalStatusWord = (value: unknown) => GOAL_STATUS_WORDS[text(value).toLowerCase()] ?? label(value);
+const goalStatusTone = (value: unknown) => {
+  const status = text(value).toLowerCase();
+  return status === 'complete' || status === 'completed' ? 'tool-preview-text-success'
+    : status === 'blocked' || status === 'failed' ? 'tool-preview-text-warning' : 'tool-preview-secondary';
+};
+const duration = (seconds: number) => seconds < 60 ? Math.round(seconds) + 's'
+  : seconds < 3600 ? Math.floor(seconds / 60) + 'm ' + Math.round(seconds % 60) + 's'
+    : Math.floor(seconds / 3600) + 'h ' + Math.floor(seconds % 3600 / 60) + 'm';
+
 export function GoalPreview({ args, result, response }: { args: Data; result: unknown; response: boolean }) {
   const data = readActivityResult(result);
   const goal = record(data?.goal);
   const objective = text(response ? goal?.objective : args.objective);
   const tokens = number(goal?.tokensUsed);
+  const seconds = number(goal?.timeUsedSeconds);
   const budget = number(response ? goal?.tokenBudget : args.token_budget);
-  const status = label(args.status);
+  const requestedStatus = text(args.status);
+  const recordedStatus = response ? text(goal?.status) : '';
   const remaining = number(record(data?.remainingTokens)?.remaining) ?? number(data?.remainingTokens);
+  const action = text(args.objective) ? 'create' : requestedStatus ? 'update' : 'read';
+  const heading = response
+    ? !goal ? (data?.goal === null ? 'No active goal' : 'Goal details unavailable')
+      : action === 'create' ? 'Goal set'
+        : action === 'update' ? 'Goal marked ' + goalStatusWord(recordedStatus || requestedStatus).toLowerCase()
+          : 'Current goal'
+    : action === 'create' ? 'Set a new goal'
+      : action === 'update' ? 'Mark the goal ' + goalStatusWord(requestedStatus).toLowerCase()
+        : 'Read the current goal';
+  const usage = [
+    tokens !== null && tokens > 0 ? tokens.toLocaleString() + ' tokens used' : '',
+    seconds !== null && seconds > 0 ? duration(seconds) + ' elapsed' : '',
+  ].filter(Boolean).join(' · ');
   return <Body title="Goal">
-    {!response ? <p className="text-[11px] font-semibold">{objective ? 'Create goal' : status ? 'Update goal' : 'Read goal'}</p> : null}
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      <p className="text-[11px] font-semibold">{heading}</p>
+      {recordedStatus && action !== 'update' ? <span className={'text-[9px] font-medium ' + goalStatusTone(recordedStatus)}>{goalStatusWord(recordedStatus)}</span> : null}
+    </div>
     {objective ? <p className="text-[11px] leading-4">{objective}</p>
-      : <p className="tool-preview-secondary">{response ? goal ? 'Objective unavailable.' : data?.goal === null ? 'No active goal.' : 'Goal details unavailable.' : status ? 'Set the goal status to ' + status + '.' : 'Read the current objective.'}</p>}
+      : response && goal ? <p className="tool-preview-secondary">Objective unavailable.</p>
+        : !response && action === 'update' ? <p className="tool-preview-secondary">Updates the status of the current goal.</p> : null}
+    {usage && !(budget !== null && budget > 0) ? <p className="tool-preview-secondary">{usage}</p> : null}
     {budget !== null ? <dl className="border-t tool-preview-border pt-2">
       <Metric name="Token budget" value={budget.toLocaleString()} />
     </dl> : null}
@@ -64,7 +98,7 @@ export function GoalPreview({ args, result, response }: { args: Data; result: un
       <div role="progressbar" aria-label="Token budget used" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(tokens, budget)} className="h-1.5 overflow-hidden rounded tool-preview-raised">
         <div className="h-full tool-preview-surface" style={{ width: Math.min(100, tokens / budget * 100) + '%' }} />
       </div>
-      <p className="mt-1 tool-preview-secondary">{Math.round(tokens / budget * 100)}% of token budget used{remaining !== null ? ' · ' + remaining.toLocaleString() + ' remaining' : ''}</p>
+      <p className="mt-1 tool-preview-secondary">{Math.round(tokens / budget * 100)}% of token budget used{remaining !== null ? ' · ' + remaining.toLocaleString() + ' remaining' : ''}{seconds !== null && seconds > 0 ? ' · ' + duration(seconds) + ' elapsed' : ''}</p>
     </div> : null}
   </Body>;
 }

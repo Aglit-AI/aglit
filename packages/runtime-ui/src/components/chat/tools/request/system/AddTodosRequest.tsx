@@ -1,12 +1,12 @@
-import { useTypedTranslation } from '@/i18n';
-
 import { memo } from 'react';
 
+import { ListPlus } from 'lucide-react';
+
+import { TodoListSnapshot, type TodoItem } from '../../response/system/TodoListSnapshot';
 import { ToolRequestProps } from '../../shared';
 
-/** Request preview for p1_todo action=add - shows the items being added */
+/** Request preview for p1_todo action=add - the unchecked items the agent asked to add. */
 export const AddTodosRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
   const itemsFromArray: string[] = Array.isArray(args.items)
     ? args.items
         .filter((item): item is string => typeof item === 'string')
@@ -25,20 +25,22 @@ export const AddTodosRequest = memo(({ args }: ToolRequestProps) => {
   ].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
   const items: string[] =
     itemsFromArray.length > 0 ? itemsFromArray : fallbackSingleItem ? [fallbackSingleItem] : [];
+  const todos: TodoItem[] = items.map((content, index) => ({ id: `request-${index}`, content, status: 'pending' }));
 
   return (
-    <div className="space-y-1 rounded border tool-preview-border tool-preview-raised px-2 py-1.5 tool-preview-text">
-      <div className="mb-1 text-[9px] uppercase tracking-wide tool-preview-secondary">
-        {t('toolRequest.labels.count')}: {items.length}
+    <section aria-label="Add checklist items" className="min-w-0 space-y-1.5 text-[10px] leading-[14px] tool-preview-text">
+      <div className="flex items-center gap-1.5">
+        <ListPlus size={12} aria-hidden className="shrink-0" />
+        <span className="text-[11px] font-semibold">
+          Add {items.length} checklist {items.length === 1 ? 'item' : 'items'}
+        </span>
       </div>
-      <ul className="list-disc space-y-1 pl-4">
-        {items.map((item, index) => (
-          <li key={index} className="break-words text-[10px] tool-preview-text">
-            {item}
-          </li>
-        ))}
-      </ul>
-    </div>
+      {todos.length > 0 ? (
+        <TodoListSnapshot todos={todos} />
+      ) : (
+        <p className="tool-preview-secondary">No item text was recorded.</p>
+      )}
+    </section>
   );
 });
 AddTodosRequest.displayName = 'AddTodosRequest';
