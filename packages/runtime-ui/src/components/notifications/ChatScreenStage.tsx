@@ -67,16 +67,20 @@ export async function readChatActivity(scope: ChatScope, signal?: AbortSignal): 
 }
 
 /** A glass input with a send button, for a quick instruction to the employee. */
-export function GlassComposer({ value, onChange, onSubmit, placeholder, disabled, busy, label }: {
+export function GlassComposer({ value, onChange, onSubmit, placeholder, disabled, busy, label, emptySubmitLabel }: {
   value: string; onChange: (value: string) => void; onSubmit: () => void;
   placeholder: string; disabled?: boolean; busy?: boolean; label: string;
+  /** When set, sending with an empty box is allowed and does this (e.g. Continue). */
+  emptySubmitLabel?: string;
 }) {
+  const empty = !value.trim();
   return <form data-swipe-ignore className="aglit-glass-inset flex items-center gap-2 rounded-full py-1 pl-4 pr-1"
-    onSubmit={event => { event.preventDefault(); if (value.trim() && !disabled) onSubmit(); }}>
+    onSubmit={event => { event.preventDefault(); if ((!empty || emptySubmitLabel) && !disabled) onSubmit(); }}>
     <input value={value} disabled={disabled} aria-label={label} placeholder={placeholder} maxLength={4000}
       enterKeyHint="send" onChange={event => onChange(event.target.value)}
       className="min-w-0 flex-1 bg-transparent py-1.5 text-base text-[var(--aglit-color-text)] placeholder:text-[var(--aglit-color-secondary)] focus:outline-none sm:text-sm" />
-    <button type="submit" aria-label="Send" disabled={disabled || !value.trim()}
+    <button type="submit" aria-label={empty && emptySubmitLabel ? emptySubmitLabel : 'Send'} title={empty && emptySubmitLabel ? emptySubmitLabel : undefined}
+      disabled={disabled || (empty && !emptySubmitLabel)}
       className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-neutral-950 text-white disabled:opacity-30">
       {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Send size={15} aria-hidden="true" />}
     </button>
