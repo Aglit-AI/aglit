@@ -12,6 +12,7 @@ import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner, userModelConnections } from '../provider/user-model-connections';
+import { followAccountRevisions } from '../remote/account-notification-revisions';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import type { ProjectShareRegistry, FolderSyncScope, FolderSyncRecord } from './project-share-registry.cjs';
 
@@ -44,9 +45,7 @@ function canonicalFolderSource(scope:FolderSyncScope,folder:Folder,group:Group,e
 export class AccountFolderSync {
   error?:string;
   private cache?:{owner:string;session:string;at:number;registry:Registry};
-  private timer?:ReturnType<typeof setInterval>;
-  private driveWatch?:FSWatcher;
-  private discoveryTimer?:ReturnType<typeof setTimeout>;
+  private stopSync?: () => void;
   private queue:Promise<unknown>=Promise.resolve();
   constructor(private storage:FileStorageManager,private engine:ProjectShareRegistry,
     private localScope:()=>Promise<FolderSyncScope>, private drive?:AglitProjectDrive){}
@@ -276,23 +275,121 @@ export class AccountFolderSync {
     if(group.team_id&&!registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(scope.deviceId)))throw Error('Computer is not enrolled in the project team');
     return {registry,record};
   }
-  private catalogUpdate?: Promise<void>;
   private syncProviderCatalogs() {
-    if (!this.catalogUpdate) this.catalogUpdate = currentModelOwner(this.storage)
+    return currentModelOwner(this.storage)
       .then(owner => userModelConnections(this.storage, owner.email))
-      .then(service => service.syncPeerCatalogs()).catch(() => undefined)
-      .finally(() => { this.catalogUpdate = undefined; });
+      .then(service => service.syncPeerCatalogs());
   }
-  start(){if(this.timer)return;this.syncProviderCatalogs();void this.reconcile().catch(()=>undefined);
-    if(this.drive)void this.drive.entries('').then(()=>{
-      if(!this.timer)return;
-      const watcher=watch(this.drive!.root,{persistent:false},()=>{
-        clearTimeout(this.discoveryTimer);
-        this.discoveryTimer=setTimeout(()=>void this.reconcile().catch(()=>undefined),500);this.discoveryTimer.unref();
+  start() {
+    if (this.stopSync) return;
+    let stopped = false;
+    let scope: string | undefined;
+    let foldersRevision: number | undefined;
+    let devicesRevision: number | undefined;
+    let providersRevision: number | undefined;
+    let discoveryTimer: ReturnType<typeof setTimeout> | undefined;
+    let convergenceTimer: ReturnType<typeof setTimeout> | undefined;
+    let fallback: ReturnType<typeof setInterval> | undefined;
+    let grantRenewal: ReturnType<typeof setInterval> | undefined;
+    let driveWatch: FSWatcher | undefined;
+    const coalesce = (refresh: () => Promise<unknown>) => {
+      let running = false;
+      let pending = false;
+      return () => {
+        if (stopped) return;
+        pending = true;
+        if (running) return;
+        running = true;
+        void (async () => {
+          while (pending && !stopped) {
+            pending = false;
+            await refresh().catch(() => undefined);
+          }
+          running = false;
+        })();
+      };
+    };
+    const refreshFolders = coalesce(() => this.reconcile());
+    const refreshProviders = coalesce(() => this.syncProviderCatalogs());
+    const startFallback = () => {
+      if (fallback) return;
+      fallback = setInterval(() => {
+        if (foldersRevision === undefined) refreshFolders();
+        if (providersRevision === undefined) refreshProviders();
+      }, 30_000 + Math.floor(Math.random() * 5_000));
+      fallback.unref();
+    };
+    const unsubscribe = followAccountRevisions(this.storage, notice => {
+      if (stopped) return;
+      if (scope !== notice.scope) {
+        foldersRevision = undefined;
+        devicesRevision = undefined;
+        providersRevision = undefined;
+        clearTimeout(convergenceTimer);
+        clearInterval(grantRenewal);
+        grantRenewal = undefined;
+        startFallback();
+        if (scope !== undefined) {
+          this.cache = undefined;
+          refreshFolders();
+          refreshProviders();
+        }
+        scope = notice.scope;
+      }
+      if (notice.revision?.topic === 'devices') {
+        if (devicesRevision !== undefined && devicesRevision !== notice.revision.revision) {
+          refreshFolders();
+          refreshProviders();
+        }
+        devicesRevision = notice.revision.revision;
+      }
+      if (notice.revision?.topic === 'folders' && foldersRevision !== notice.revision.revision) {
+        foldersRevision = notice.revision.revision;
+        refreshFolders();
+        clearTimeout(convergenceTimer);
+        convergenceTimer = setTimeout(refreshFolders, 65_000 + Math.random() * 5_000);
+        convergenceTimer.unref();
+      }
+      if (notice.revision?.topic === 'providers' && providersRevision !== notice.revision.revision) {
+        providersRevision = notice.revision.revision;
+        refreshProviders();
+        if (!grantRenewal) {
+          grantRenewal = setInterval(refreshProviders, 5 * 60_000 + Math.floor(Math.random() * 20_000));
+          grantRenewal.unref();
+        }
+      }
+      if (foldersRevision !== undefined && providersRevision !== undefined) {
+        clearInterval(fallback);
+        fallback = undefined;
+      }
+    });
+    this.stopSync = () => {
+      stopped = true;
+      unsubscribe();
+      clearInterval(fallback);
+      clearInterval(grantRenewal);
+      clearTimeout(discoveryTimer);
+      clearTimeout(convergenceTimer);
+      driveWatch?.close();
+    };
+    startFallback();
+    refreshFolders();
+    refreshProviders();
+    const drive = this.drive;
+    if (drive) void drive.entries('').then(() => {
+      if (stopped) return;
+      const watcher = watch(drive.root, { persistent: false }, () => {
+        clearTimeout(discoveryTimer);
+        discoveryTimer = setTimeout(refreshFolders, 500);
+        discoveryTimer.unref();
       });
-      this.driveWatch=watcher;
-      watcher.on('error',()=>{watcher.close();if(this.driveWatch===watcher)this.driveWatch=undefined;});
-    }).catch(()=>undefined);
-    this.timer=setInterval(()=>{this.syncProviderCatalogs();void this.reconcile().catch(()=>undefined);},30000+Math.floor(Math.random()*5000));this.timer.unref();}
-  stop(){clearInterval(this.timer);clearTimeout(this.discoveryTimer);this.driveWatch?.close();this.driveWatch=undefined;this.timer=undefined;}
+      driveWatch = watcher;
+      watcher.on('error', () => { watcher.close(); if (driveWatch === watcher) driveWatch = undefined; });
+    }).catch(() => undefined);
+  }
+
+  stop() {
+    this.stopSync?.();
+    this.stopSync = undefined;
+  }
 }

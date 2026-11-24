@@ -23,7 +23,8 @@ async function directories(parent: string) {
 
 // Only metadata from the authenticated peer channel enters this projection.
 // A device key replacement or a new application login starts a separate projection.
-export function providerCatalogFolder(profile: string, ownerId: string, sessionId: string, teamId?: string) {
+export function providerCatalogFolder(profile: string, ownerId: string, sessionId: string, teamId?: string,
+  original?: { deviceId: string; changed(): Promise<void> }) {
   const digest = (parts: unknown) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
   const root = path.join(profile, 'provider-accounts', 'v1', 'catalogs', digest([ownerId, sessionId, teamId ?? '']));
   const file = (endpoint: RegisteredModelEndpoint) =>
@@ -117,7 +118,11 @@ export function providerCatalogFolder(profile: string, ownerId: string, sessionI
           await writePrivateDriveRecord(manifest(entry, endpoint), account);
           entries.push(entry);
         }
-        await writePrivateDriveRecord(index, accounts ? { catalog: metadata, entries } : metadata);
+        const next = accounts ? { catalog: metadata, entries } : metadata;
+        const notify = original?.deviceId === endpoint.device_id &&
+          JSON.stringify(await readPrivateDriveRecord(index)) !== JSON.stringify(next);
+        await writePrivateDriveRecord(index, next);
+        if (notify) await original.changed();
         const layout = digest(entries.map(entry => [entry.id, entry.provider, entry.folder]));
         if (reconciled.get(index) !== layout) {
           await retire(endpoint, entries);

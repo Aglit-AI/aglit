@@ -1,5 +1,5 @@
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
-import { localGrantModels, localGrantedCredential, syncProviderGrants } from './provider-account-grants';
+import { localGrantModels, localGrantedCredential, publishProviderAccountsChanged, syncProviderGrants } from './provider-account-grants';
 import { providerCatalogFolder } from './provider-catalog-folder';
 import { restoreConsumerVoiceAccounts, selectedConsumerVoiceConnection, prepareConsumerVoiceConnection } from './consumer-voice-connections';
 import { container } from 'tsyringe';
@@ -69,7 +69,10 @@ export async function userModelConnections(storage: FileStorageManager, expected
     const aglitPool = options?.deviceOnly ? [] : await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
     return [...accounts, ...endpoints, ...aglitPool];
   };
-  const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId);
+  const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, undefined, {
+    deviceId: getLocalSessionDeviceId(),
+    changed: async () => publishProviderAccountsChanged((await identity()).token),
+  });
   const dispatchCredential = async (body: RuntimeApi.ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>) => {
     const binding = await readBinding();
     const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: binding.accountId,
