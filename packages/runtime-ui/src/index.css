@@ -2396,7 +2396,8 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.92), rgba(2, 6, 23, 0.96)), #020617;
+  /* Plain black in light and dark, matching the live stream that replaces it. */
+  background: #000;
 }
 
 .aglit-new-chat-primary-loading-card {
@@ -2405,11 +2406,11 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   align-items: center;
   gap: 12px;
   border-radius: 10px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.8);
   padding: 12px 14px;
-  color: rgba(226, 232, 240, 0.94);
-  box-shadow: 0 18px 52px -34px rgba(15, 23, 42, 0.9);
+  color: rgba(245, 245, 245, 0.94);
+  box-shadow: none;
 }
 
 .aglit-new-chat-primary-loading-icon {
@@ -2420,8 +2421,8 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: rgba(30, 41, 59, 0.9);
-  color: rgba(191, 219, 254, 0.96);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(245, 245, 245, 0.96);
 }
 
 /* Rotate the HTML wrapper (compositor-animated) rather than the SVG, whose
