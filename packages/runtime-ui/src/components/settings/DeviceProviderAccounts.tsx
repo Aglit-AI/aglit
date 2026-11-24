@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Bot, Check, Loader2, Server } from 'lucide-react';
+import { Check, Loader2, Server } from 'lucide-react';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { modelProxyAction } from '../setup/model-proxy-action';
-import { customerProviderImages } from '../../../../host-setup-shared/src/ui/customerProviderImages';
+import { CustomerSetupProviderButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 import { useAgentSettingsDeviceId } from './agent-settings-action';
 
 type Catalog = RuntimeApi.GetAgentModelCatalogOutput;
 type Account = NonNullable<Catalog['accounts']>[number];
-type SignInProvider = 'codex' | 'claude' | 'grok';
+type SignInProvider = 'codex' | 'claude' | 'grok' | 'muse' | 'antigravity';
 
-/** Providers whose accounts the chat model picker can use and whose sign-in the desktop can open. */
-const PROVIDERS: { id: SignInProvider; label: string; detail: string }[] = [
-  { id: 'codex', label: 'ChatGPT', detail: 'Codex models with your ChatGPT plan' },
-  { id: 'claude', label: 'Claude', detail: 'Claude models with your Claude plan' },
-  { id: 'grok', label: 'Grok', detail: 'Grok models with your xAI account' },
+/** The same providers, order and tiles as the setup page. `signIn` marks those the desktop can open remotely today. */
+const PROVIDERS: { id: SignInProvider; label: string; signIn: boolean }[] = [
+  { id: 'codex', label: 'ChatGPT', signIn: true },
+  { id: 'claude', label: 'Claude', signIn: true },
+  { id: 'grok', label: 'Grok', signIn: true },
+  { id: 'muse', label: 'Muse', signIn: false },
+  { id: 'antigravity', label: 'Antigravity', signIn: false },
 ];
 const READ_TIMEOUT_MS = 25_000;
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
@@ -40,11 +42,12 @@ const modelCount = (accounts: Account[], provider?: SignInProvider) =>
 const identities = (catalog: Catalog, provider: SignInProvider) => new Set(providerAccounts(catalog, provider)
   .filter(account => account.available).map(account => JSON.stringify([account.id, account.account_key ?? ''])));
 
-function ProviderLogo({ provider }: { provider: string }) {
-  const image = customerProviderImages[provider as keyof typeof customerProviderImages];
-  return <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${line} bg-white`}>
-    {image ? <img src={image} alt="" className="h-6 w-6 object-contain" /> : <Bot aria-hidden="true" className="h-5 w-5 text-neutral-700" />}
-  </span>;
+/** Turns provider tool failures into a next step the person can take on the target computer. */
+function signInFailure(text: string, label: string, where: string) {
+  if (/model_action must be one of/.test(text)) return `Signing in from here needs the latest Aglit on ${where}. Update Aglit there, then try again.`;
+  if (/Grok CLI executable not found/.test(text)) return `Grok sign-in needs Grok Build on ${where}. Install it from x.ai/cli there, then try again.`;
+  if (/executable not found|CLI not found/i.test(text)) return `${label} sign-in needs the ${label} app on ${where}. Install it there, then try again.`;
+  return text.replace(/\s*\[Tool Execution ID:[^\]]*\]/, '') || `Couldn’t open ${label} sign-in.`;
 }
 
 /**
@@ -134,10 +137,8 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
       }
       setRowMessage({ provider, text: `No new ${label} account showed up on ${where}. Finish signing in there and try again. Signing in to an account that’s already added doesn’t add another.`, error: true });
     } catch (failure) {
-      const text = failure instanceof Error ? failure.message : '';
-      if (generation.current === current) setRowMessage({ provider, error: true, text: /model_action must be one of/.test(text)
-        ? `Signing in from here needs the latest Aglit on ${where}. Update Aglit there, then try again.`
-        : text || `Couldn’t open ${label} sign-in.` });
+      if (generation.current === current) setRowMessage({ provider, error: true,
+        text: signInFailure(failure instanceof Error ? failure.message : '', label, where) });
     } finally {
       if (generation.current === current) setPending(null);
     }
@@ -180,38 +181,33 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
         : 'Sign-in opens in your browser. When you finish, the account shows up here and in the model picker.'}
     </p>
 
-    <ul className={`divide-y ${line} overflow-hidden rounded-xl border ${line}`} aria-busy={loading}>
-      {PROVIDERS.map(({ id, label, detail }) => {
-        const accounts = providerAccounts(catalog, id);
-        const count = modelCount(accounts, id);
-        const signedIn = count > 0;
-        const isPending = pending?.provider === id;
-        const message = rowMessage?.provider === id ? rowMessage : null;
-        return <li key={id} className="px-4 py-3">
-          <div className="flex items-center gap-3">
-            <ProviderLogo provider={id} />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium">{label}</div>
-              <div className={`truncate text-xs ${secondary}`}>
-                {loading && !catalog ? 'Checking…' : signedIn
-                  ? <span className="inline-flex items-center gap-1"><Check size={12} aria-hidden="true" className="text-emerald-500" />
-                    Signed in · {count} model{count === 1 ? '' : 's'}{accounts.length > 1 ? ` · ${accounts.length} accounts` : ''}</span>
-                  : detail}
-              </div>
-            </div>
-            {isPending
-              ? <button type="button" className={rowButton} onClick={cancel}>Cancel</button>
-              : <button type="button" className={rowButton} disabled={Boolean(pending) || (loading && !catalog) || Boolean(loadError && !catalog)}
-                  onClick={() => void signIn(id, label)}>{signedIn ? 'Add account' : 'Sign in'}</button>}
-          </div>
-          {isPending && <p role="status" className={`mt-2 flex items-center gap-2 pl-[3.25rem] text-xs ${secondary}`}>
-            <Loader2 size={12} aria-hidden="true" className="animate-spin" />
-            {pending.phase === 'starting' ? `Opening ${label} sign-in on ${where}…` : `Finish signing in to ${label} in ${where}’s browser. This updates on its own.`}
-          </p>}
-          {message && <p role={message.error ? 'alert' : 'status'} className={`mt-2 pl-[3.25rem] text-xs ${message.error ? 'text-red-500' : 'text-emerald-600'}`}>{message.text}</p>}
-        </li>;
+    <div role="radiogroup" aria-label="Model providers" aria-busy={loading} className="grid grid-cols-3 gap-2 pt-2 sm:grid-cols-5">
+      {PROVIDERS.map(({ id, label, signIn: canSignIn }) => {
+        const connected = modelCount(providerAccounts(catalog, id), id) > 0;
+        return <CustomerSetupProviderButton key={id} id={id} label={label} connected={connected} selected={pending?.provider === id}
+          unsupported={!canSignIn && !connected} accountSetupRequired={!connected}
+          unavailableLabel={loading && !catalog ? 'Checking…' : !canSignIn && !connected ? 'Coming soon' : undefined}
+          disabled={(!canSignIn && !connected) || Boolean(pending) || (loading && !catalog) || Boolean(loadError && !catalog)}
+          onSelect={() => { if (canSignIn) void signIn(id, label); }} />;
       })}
-    </ul>
+    </div>
+    {(() => {
+      const provider = PROVIDERS.find(value => value.id === (pending?.provider ?? rowMessage?.provider));
+      if (!provider) return null;
+      const accounts = providerAccounts(catalog, provider.id);
+      const count = modelCount(accounts, provider.id);
+      return <div className={`rounded-xl border ${line} px-4 py-3 text-sm`}>
+        {pending ? <div className="flex items-center gap-3">
+          <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-spin" />
+          <p role="status" className="min-w-0 flex-1">{pending.phase === 'starting'
+            ? `Opening ${provider.label} sign-in on ${where}…`
+            : `Finish signing in to ${provider.label} in ${where}’s browser. This updates on its own.`}</p>
+          <button type="button" className={rowButton} onClick={cancel}>Cancel</button>
+        </div> : rowMessage && <p role={rowMessage.error ? 'alert' : 'status'} className={rowMessage.error ? 'text-red-500' : 'text-emerald-600'}>
+          {!rowMessage.error && <Check size={14} aria-hidden="true" className="mr-1 inline" />}{rowMessage.text}
+          {!rowMessage.error && count > 0 ? ` ${count} model${count === 1 ? '' : 's'} from ${accounts.length} account${accounts.length === 1 ? '' : 's'}.` : ''}</p>}
+      </div>;
+    })()}
 
     {loadError && <p role="alert" className="text-sm text-red-500">{loadError}{' '}
       <button type="button" className="underline underline-offset-2" onClick={() => void load()}>Try again</button></p>}
