@@ -97,6 +97,7 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
     const runtime = getRuntimeAPI();
     const deviceChoices: Choice[] = [];
     const readable = new Set<string>();
+    let withoutStarEndpoint = 0;
     let partial = false;
     const scopeKey = (target: DeviceScope) => JSON.stringify([target.deviceId, target.employeeId]);
     for (let offset = 0; offset < targets.length; offset += 4) {
@@ -110,12 +111,17 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
             after = page.nextCursor;
           } while (after);
           readable.add(scopeKey(target));
-        } catch {
-          partial = true;
+        } catch (error) {
+          // A device on an older app has no star endpoint and answers 404
+          // ("Conversation not found"). It has no device stars to read, so
+          // that is not a failed load; the account-level stars still apply.
+          const status = (error as { status?: unknown } | null)?.status;
+          if (status === 404) withoutStarEndpoint += 1;
+          else partial = true;
         }
       }));
     }
-    if (targets.length && !readable.size && !deviceChoices.length) throw new Error('No chat star device reachable');
+    if (targets.length && !readable.size && !withoutStarEndpoint && !deviceChoices.length) throw new Error('No chat star device reachable');
     const permittedTargets = new Set(targets.map(target => JSON.stringify([target.deviceId, target.employeeId])));
     const legacyChoices = (await legacy)
       .filter(choice => permittedTargets.has(scopeKey(choice)) && (!chatId || choice.sessionId === chatId));

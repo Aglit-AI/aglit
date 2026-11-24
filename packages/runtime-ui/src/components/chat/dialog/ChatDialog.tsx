@@ -7186,8 +7186,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div
             className={
               isPublicLayout || windowed
-                ? 'relative z-30 flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
-                : 'relative z-30 flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
+                ? 'aglit-stream-strip-overlay relative z-30 flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
+                : 'aglit-stream-strip-overlay relative z-30 flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
             }
           >
             <StreamPreviewTray>

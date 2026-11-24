@@ -67,7 +67,7 @@ import {
   resolveSessionTaskId,
 } from '../utils/persistedTaskTitle';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
-import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
+import { ticketLabelFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { AnchoredMenu } from './AnchoredMenu';
 import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
@@ -3163,15 +3163,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '');
                 const attentionLabel = conversationAttentionLabel(summary, activeEntry);
                 const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
-                const sessionConversation = conversations[summary.id];
-                const previewParts = resolveRecentConversationPreviewParts(
-                  summary,
-                  sessionConversation
-                );
-                const assistantPreviewText = collapseDisplayText(
-                  previewParts.latestMessage ?? previewParts.fallbackText ?? ''
-                );
-                const hasPreviewText = Boolean(assistantPreviewText);
                 const isHighlightedConversation =
                   isConversationHighlighted?.(summary, context) === true;
                 const isSelectedConversation =
@@ -3183,18 +3174,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   taskPresentation?.ticketLabel?.trim() ||
                   ticketLabelFromSession(summary.sessionContext) ||
                   taskLabelFromConversationTitle(summary.title);
-                const requesterEmail =
-                  taskPresentation?.requestedByEmail?.trim().toLowerCase() ||
-                  requesterEmailFromSession(summary.sessionContext) ||
-                  '';
-                const rowMetadata = [
-                  collapseDisplayText(summary.agentName),
-                  taskLabel,
-                  requesterEmail,
-                  formatRelativeTime(
-                    getLastMessageActivityMs(summary, activeEntry, sessionConversation)
-                  ),
-                ].filter(Boolean);
                 const conversationHref = disabled
                   ? undefined
                   : getConversationHref?.(summary, context);
@@ -3244,6 +3223,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           </span>
                           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden">
                             <div className="flex min-w-0 items-center gap-2">
+                              {taskLabel ? (
+                                <span className="aglit-chat-header-task-id shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-neutral-600">
+                                  {taskLabel}
+                                </span>
+                              ) : null}
                               {displayTitle ? (
                                 <div
                                   className={`min-w-0 flex-1 truncate text-[15px] normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
@@ -3253,8 +3237,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               ) : null}
                               {isActive ? <ActiveChatIndicator compact /> : null}
                               {attentionLabel ? (
-                                <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status" aria-label={attentionLabel} title={attentionLabel}>
-                                  <AlertTriangle size={14} aria-hidden="true" />
+                                <span
+                                  role="status"
+                                  data-attention="input"
+                                  className="aglit-chat-attention-pill inline-flex shrink-0 items-center rounded-full bg-neutral-900/[0.08] px-2 py-1 text-[11px] font-semibold leading-none text-neutral-900"
+                                >
+                                  {attentionLabel}
                                 </span>
                               ) : null}
                               {metadata?.badge ? (
@@ -3265,36 +3253,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                 <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
                               ) : null}
                             </div>
-                            <div
-                              className={`flex min-w-0 items-center overflow-hidden text-xs text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
-                            >
-                              {rowMetadata.map((value, index) => (
-                                <React.Fragment key={`${summary.id}-metadata-${index}`}>
-                                  {index > 0 ? (
-                                    <span className="shrink-0 px-1" aria-hidden="true">
-                                      •
-                                    </span>
-                                  ) : null}
-                                  <span
-                                    className={index === 2 ? 'min-w-0 truncate' : 'shrink-0'}
-                                    title={value}
-                                  >
-                                    {value}
-                                  </span>
-                                </React.Fragment>
-                              ))}
-                            </div>
-                            {hasPreviewText ? (
-                              <div className="mt-0.5 space-y-0.5">
-                                {assistantPreviewText ? (
-                                  <div
-                                    className={`flex min-w-0 items-center gap-1 text-[13px] ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : 'text-neutral-600'}`}
-                                  >
-                                    <span className="min-w-0 flex-1 truncate">
-                                      {assistantPreviewText}
-                                    </span>
-                                  </div>
-                                ) : null}
+                            {summary.agentName ? (
+                              <div
+                                className={`min-w-0 truncate text-xs text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
+                                title={collapseDisplayText(summary.agentName)}
+                              >
+                                {collapseDisplayText(summary.agentName)}
                               </div>
                             ) : null}
                           </div>

@@ -83,7 +83,7 @@ export function CompactChatHeader({
   return (
     <header
       className={`${isMini ? 'aglit-mini-chat-header' : ''} relative flex shrink-0 items-center border-b transition-colors ${
-        isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
+        isMini ? 'h-11 gap-2 pl-3.5 pr-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
         showDarkAttention
           ? 'border-neutral-950 bg-neutral-950 text-white'
@@ -110,13 +110,6 @@ export function CompactChatHeader({
     >
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
-          {!isMinimizedBar && (attention === 'approval' || attention === 'input') ? (
-            <CircleAlert
-              className={`h-4 w-4 shrink-0 ${showAttention ? 'text-white' : 'text-amber-600'}`}
-              role="img"
-              aria-label={ATTENTION_LABELS[attention]}
-            />
-          ) : null}
           <div className="min-w-0 flex-1">
             {isMinimizedBar ? (
               <span
@@ -167,7 +160,7 @@ export function CompactChatHeader({
           </span>
         ) : null}
       </div>
-      {showAttention && attention && attention !== 'reply' ? (
+      {attention && attention !== 'reply' ? (
         <span
           data-attention={attention}
           className={`aglit-chat-attention-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold leading-none ${
