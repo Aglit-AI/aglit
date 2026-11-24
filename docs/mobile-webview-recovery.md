@@ -24,10 +24,6 @@ flowchart TD
   Auth[Authenticated session repair] --> AuthRecovery[Existing authenticated recovery]
 ```
 
-## Regression evidence
-
-The prior helper produced 20 reloads for 20 alternating bootstrap/runtime error details and three reloads for three errors in an already hydrated chat. It also treated a three-second mobile hydration delay as a recovery trigger. Focused behavioral tests reproduce these failures and verify the new bounds, primary/remote isolation, scope changes, and preservation of the latest in-WebView route.
-
-The recovery helper and its tests pass a narrow strict TypeScript check. The bridge change passes syntax transformation. These checks establish the source-level reload defect; actual iPhone event traces for the reported conversation were unavailable. They do not prove that this defect was the only source of that particular device's reloads or missing speech. Recreating a WebView necessarily destroys its browser microphone and playback session, so eliminating unnecessary reloads removes that interruption path.
-
 Subresource HTTP failures (including thumbnails) do not mark the main document unavailable. Document navigation records its current URL so an HTTP error is handled only when it matches that document.
+
+For recovery changes, check startup and an active voice call on a physical phone in Staging. Confirm that ordinary JavaScript errors do not reload the chat or interrupt the call, and that a remote surface failure does not reload the primary app.
