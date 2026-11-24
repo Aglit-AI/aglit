@@ -18,7 +18,6 @@ import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
 import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
 import { ChatTodoButton } from './notifications/ChatTodoButton';
-import { ChatStatusBadge, type ChatStatus } from './shared/ChatStatusBadge';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
@@ -107,25 +106,15 @@ function NotificationPager({ index, total, disabled, onNavigate }: {
   </span>;
 }
 
-/** Each card's status, as the same badge chats show in their header and in recent chats. */
-const cardKinds = {
-  approval: 'approval',
-  clarification: 'input',
-  reply: 'input',
-  stuck: 'stuck',
-  review: 'review',
-} as const satisfies Record<string, ChatStatus>;
-
-/** The card's first line: what kind of card it is and the original chat. */
-function StageHeader({ kind, chat, error, todos }: {
-  kind: keyof typeof cardKinds; chat: ReactNode; error?: string;
+/** The card's first line: the original chat and its to-dos. */
+function StageHeader({ chat, error, todos }: {
+  chat: ReactNode; error?: string;
   /** The chat's to-do checklist, to see what was done before answering. */
   todos?: ReactNode;
 }) {
   return <div className="space-y-1">
     <div className="flex min-h-7 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
       <div className="min-w-0 flex-1">{chat}</div>
-      <ChatStatusBadge status={cardKinds[kind]} />
       {todos}
     </div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
@@ -404,7 +393,7 @@ export function ApprovalOversightDialog({
             chrome={{
               top: <NotificationPager index={review.index} total={reviews.length} disabled={false}
                 onNavigate={offset => review.select(review.adjacent(offset)?.key)} />,
-              header: <StageHeader kind="review" chat={<NotificationChatLink compact {...current.row} onOpen={close}
+              header: <StageHeader chat={<NotificationChatLink compact {...current.row} onOpen={close}
                 href={buildEmployeeChatPath(current.row.employeeId, { deviceId: current.row.deviceId, sessionId: current.row.sessionId })} />}
                 todos={<ChatTodoButton deviceId={current.row.deviceId} employeeId={current.row.employeeId} sessionId={current.row.sessionId} />} />,
               onOpenScreen: close,
@@ -451,12 +440,12 @@ export function ApprovalOversightDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind="stuck" chat={chat}
+              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat}
                 todos={<ChatTodoButton deviceId={stuck.row.deviceId} employeeId={stuck.row.employeeId} sessionId={stuck.row.sessionId} />} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind={selected.row.kind} chat={chat} error={error}
+            chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error}
               todos={<ChatTodoButton deviceId={selected.row.deviceId} employeeId={selected.row.employeeId} sessionId={selected.row.sessionId} />} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
