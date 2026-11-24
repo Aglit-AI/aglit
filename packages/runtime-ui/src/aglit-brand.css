@@ -239,9 +239,6 @@
 
 /* Phone composer: the selector chips and the input card sit straight on the
    page. The shared gradient surface is for wider layouts only. */
-@media (max-width: 640px) {
-  html body .aglit-new-chat-composer-surface { background: none; box-shadow: none; }
-}
 html[data-aglit-mobile-layout='true'] body .aglit-new-chat-composer-surface,
 html.aglit-mobile-webview-embed body .aglit-new-chat-composer-surface { background: none; box-shadow: none; }
 
@@ -415,4 +412,50 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge {
 /* One stream: the Employee selector already names it, so drop the preview label. */
 .aglit-new-chat-stream-stage:is([data-stream-count='0'], [data-stream-count='1']) .stream-preview-label {
   display: none;
+}
+
+/* Dialogs and menus: liquid glass. Floating surfaces are translucent with a
+   strong blur so the page underneath shows through; full-page phone dialogs
+   stay opaque. The backdrop only dims, it no longer blurs. */
+:root {
+  --aglit-ease-spring: cubic-bezier(0.32, 1.25, 0.6, 1);
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.72);
+  --aglit-glass-edge: rgb(255 255 255 / 0.55);
+  --aglit-glass-filter: blur(28px) saturate(1.8);
+}
+html.dark {
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.68);
+  --aglit-glass-edge: rgb(255 255 255 / 0.09);
+}
+:root:root :is(.aglit-overlay-surface, [data-appearance-surface='dialog'])[data-dialog-layout='modal'],
+:root:root .aglit-overlay-surface[data-responsive-overlay-layout='desktop']:not([data-dialog-layout]) {
+  background-color: var(--aglit-glass-fill);
+  -webkit-backdrop-filter: var(--aglit-glass-filter);
+  backdrop-filter: var(--aglit-glass-filter);
+  border-color: var(--aglit-glass-edge);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 30px 80px -30px rgb(0 0 0 / 0.45);
+}
+:root:root :is(.aglit-overlay-surface, [data-appearance-surface='dialog'])[data-dialog-layout='modal'] :is(header, footer, [data-responsive-overlay-header]),
+:root:root .aglit-overlay-surface[data-responsive-overlay-layout='desktop']:not([data-dialog-layout]) :is(header, footer, [data-responsive-overlay-header]) {
+  background-color: transparent;
+}
+[data-dialog-root='true'].aglit-motion-fade {
+  background-color: rgb(0 0 0 / 0.28);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 0 0 / 0.42); }
+
+/* Dialog motion: a light spring in, a quick fade and shrink out. */
+@keyframes aglit-dialog-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aglit-fade-out { to { opacity: 0; } }
+.aglit-motion-dialog { animation: aglit-dialog-in 260ms var(--aglit-ease-spring) both; }
+[data-motion-state='closed'] .aglit-motion-dialog { animation: aglit-pop-out 160ms ease-in both; }
+.aglit-motion-fade[data-motion-state='closed'] { animation: aglit-fade-out 170ms ease-in both; }
+@media (prefers-reduced-motion: reduce) {
+  .aglit-motion-dialog, [data-motion-state='closed'] .aglit-motion-dialog,
+  .aglit-motion-fade[data-motion-state='closed'] { animation: none; }
 }
