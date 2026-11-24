@@ -62,7 +62,9 @@ function workerLog(stateRoot){
 function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=process.execPath,options={},holdGenerationFiles,nativeMetadata,onError=()=>{}}){
  if(!path.isAbsolute(workerExecPath)||process.versions.electron&&workerExecPath===process.execPath)throw Error('Packaged pipeline controller requires its bundled Node executable');
  stateRoot=path.resolve(stateRoot);selectionFile=path.resolve(selectionFile);
- const retention=nativeMetadata?.retention||createControllerParentRetention();
+ // Record parents under the profile this supervisor serves, where activation
+ // recovery proves prior parents closed (also mirrored to the shared guard root).
+ const retention=nativeMetadata?.retention||createControllerParentRetention({stateRoot});
  const bridge=createControllerParentBridge({...options,stateRoot});
  let active,resident,transition=Promise.resolve(),stopped=false,phase='idle',inFlight=0,pendingClose,parentDrain,pendingRetirement,retainedOwners=false;
  const error=()=>Error('Pipeline controller unavailable during verified handoff; inspect durable execution evidence');

@@ -1,0 +1,121 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createBearerAuthHeaders, createDesktopPublicApiClient } from '../../utils/public-api-client';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import { currentModelOwner } from '../provider/user-model-connections';
+
+type Owner = Awaited<ReturnType<typeof currentModelOwner>>;
+type Topic = 'devices' | 'folders' | 'providers';
+type Revision = { topic: Topic; phase: 'ready' | 'changed'; revision: number };
+type Notice = { scope: string; revision?: Revision };
+type Listener = (notice: Notice) => void;
+type Follower = { abort: AbortController; listeners: Set<Listener>; scope?: string; revisions: Map<Topic, Revision> };
+const followers = new WeakMap<FileStorageManager, Follower>();
+const streamUrl = () => createDesktopPublicApiClient().resolveUrl('/users/me/push/notifications/stream', {});
+const accountScope = (owner: Owner, url: string) => JSON.stringify([url, owner.ownerId, owner.sessionId]);
+
+export function followAccountRevisions(storage: FileStorageManager, listener: Listener): () => void {
+  let follower = followers.get(storage);
+  if (!follower) {
+    follower = { abort: new AbortController(), listeners: new Set([listener]), revisions: new Map() };
+    followers.set(storage, follower);
+    void follow(storage, follower);
+  } else {
+    const existing = follower;
+    existing.listeners.add(listener);
+    const { scope } = existing;
+    if (scope !== undefined) {
+      const revisions = [...existing.revisions.values()];
+      queueMicrotask(() => {
+        if (!existing.listeners.has(listener) || existing.scope !== scope) return;
+        listener({ scope });
+        for (const revision of revisions) {
+          if (existing.revisions.get(revision.topic) === revision) listener({ scope, revision });
+        }
+      });
+    }
+  }
+  const subscription = follower;
+  return () => {
+    if (!subscription.listeners.delete(listener)) return;
+    if (!subscription.listeners.size) {
+      followers.delete(storage);
+      subscription.abort.abort();
+    }
+  };
+}
+
+async function follow(storage: FileStorageManager, follower: Follower): Promise<void> {
+  const signal = follower.abort.signal;
+  let failures = 0;
+  const emit = (notice: Notice) => {
+    for (const listener of follower.listeners) listener(notice);
+  };
+  while (!signal.aborted) {
+    let connectedAt: number | undefined;
+    try {
+      const owner = await currentModelOwner(storage);
+      const url = streamUrl();
+      const scope = accountScope(owner, url);
+      signal.throwIfAborted();
+      if (scope !== follower.scope) {
+        follower.scope = scope;
+        follower.revisions.clear();
+        emit({ scope });
+      }
+      const sessionSignal = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
+      const response = await fetch(url, {
+        headers: { ...createBearerAuthHeaders(owner.token), Accept: 'text/event-stream' },
+        redirect: 'error', cache: 'no-store', signal: sessionSignal,
+      });
+      if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+        await response.body?.cancel();
+        throw Error(`Account stream unavailable (HTTP ${response.status})`);
+      }
+      connectedAt = Date.now();
+      await readRevisions(response.body, async revision => {
+        sessionSignal.throwIfAborted();
+        if (accountScope(await currentModelOwner(storage), streamUrl()) !== scope) throw Error('Account stream scope changed');
+        sessionSignal.throwIfAborted();
+        follower.revisions.set(revision.topic, revision);
+        emit({ scope, revision });
+      });
+    } catch {
+      if (signal.aborted) return;
+    }
+    const healthy = connectedAt !== undefined && Date.now() - connectedAt >= 25_000;
+    failures = healthy ? 0 : Math.min(7, failures + 1);
+    const delay = Math.min(60_000, 500 * 2 ** failures) + Math.random() * 500;
+    await sleep(delay, undefined, { signal, ref: false }).catch(() => undefined);
+  }
+}
+
+async function readRevisions(body: ReadableStream<Uint8Array>, onRevision: (revision: Revision) => Promise<void>) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) return;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let separator: RegExpExecArray | null;
+      while ((separator = /\r?\n\r?\n/.exec(buffer))) {
+        const lines = buffer.slice(0, separator.index).split(/\r?\n/);
+        buffer = buffer.slice(separator.index + separator[0].length);
+        const match = /^event: *(devices|folders|providers)_(ready|changed)$/.exec(lines.find(line => line.startsWith('event:')) ?? '');
+        if (!match) continue;
+        const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+        if (data.length > 128) continue;
+        let payload: unknown;
+        try { payload = JSON.parse(data); } catch { continue; }
+        const revision = (payload as { revision?: unknown } | null)?.revision;
+        if (typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0)
+          await onRevision({ topic: match[1] as Topic, phase: match[2] as Revision['phase'], revision });
+      }
+      if (buffer.length > 256 * 1024) throw Error('Account event exceeded its size bound');
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}

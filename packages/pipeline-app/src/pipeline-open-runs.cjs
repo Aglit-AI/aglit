@@ -5,9 +5,13 @@
 // pipeline-wide run limit: each step's lane takes one commit at a time. `activeRunId` stays
 // as a compatibility alias for the newest open run.
 const CANDIDATES_PER_STAGE = 20, DEPLOYMENTS_PER_CANDIDATE = 10, CANDIDATE_AUDIT_LIMIT = 200;
+// Read-only. A catalog written before openRunIds existed reads its activeRunId
+// alias without being rewritten here: owner snapshots and controller handoff
+// receipts hash the catalog, so a read that migrated the record would change
+// that digest mid-handoff and strand the successor worker. Writers (openRun,
+// closeRun) assign the field explicitly.
 function openRunIds(value) {
-  if (!Array.isArray(value.openRunIds)) value.openRunIds = value.activeRunId ? [value.activeRunId] : [];
-  return value.openRunIds;
+  return Array.isArray(value.openRunIds) ? value.openRunIds : value.activeRunId ? [value.activeRunId] : [];
 }
 // The alias prefers the newest ordinary run: a small deploy run of one stage
 // must not replace the pipeline's current view of its full workflow.

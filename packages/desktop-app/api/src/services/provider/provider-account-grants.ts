@@ -12,6 +12,7 @@ import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { approvedEnrollmentTeam } from '../remote/team-enrollment-state';
 import { readPrivateDriveRecord, writePrivateDriveRecord } from '../devices/aglit-project-drive.cjs';
 import { currentModelOwner } from './user-model-connections';
+import { createBearerAuthHeaders, createDesktopPublicApiClient } from '../../utils/public-api-client';
 
 const route = '/remote-access/api/models/provider-accounts/sync';
 const leaseMs = 10 * 60_000;
@@ -61,21 +62,37 @@ async function accountAccess(account: LocalModelConnection) {
     baseUrl:binding.baseUrl,apiKey:binding.apiKey,upstreamAccountId:binding.upstreamAccountId,credentialKind:binding.credentialKind,
     expiresAt:binding.expiresAt,models:binding.models.filter(model => allowed.has(model.id)).map(({id,gatewayModel})=>({id,gatewayModel}))}};
 }
+export async function publishProviderAccountsChanged(token: string) {
+  try {
+    const stream = createDesktopPublicApiClient().resolveUrl('/users/me/push/notifications/stream', {});
+    const url = new URL('provider-accounts-changed', stream);
+    const response = await fetch(url, {
+      method: 'POST', headers: createBearerAuthHeaders(token), redirect: 'error', signal: AbortSignal.timeout(5_000),
+    });
+    await response.body?.cancel();
+    if (!response.ok && response.status !== 404) console.warn('[ModelConnections] Provider revision publish failed', response.status);
+  } catch {
+    console.warn('[ModelConnections] Provider revision publish unavailable');
+  }
+}
+
 export async function changeProviderGrant(storage: FileStorageManager, service: ModelConnectionService, account: string, device: string, fingerprint: string, revoke: boolean) {
   const owner = await currentModelOwner(storage);
   if (!/^local:[A-Za-z0-9._:-]{1,180}$/.test(account) || !/^[a-f0-9]{64}$/.test(fingerprint) || !/^[A-Za-z0-9._:-]{1,180}$/.test(device)) throw denied();
   const scope = originScope(owner,device,fingerprint);
+  let changed: number;
   if (revoke) {
     await service.assertCurrentOwner();
-    await storage.modelConnections('provider-revoke',{scope,account});
+    changed = await storage.modelConnections<number>('provider-revoke',{scope,account});
   } else {
     await enrolledKey(storage,device,fingerprint);
     const source = (await service.detectedAccounts([account])).find(value => value.id === account);
     if (!source) throw denied();
     const {identity} = await accountAccess(source);
     await service.assertCurrentOwner();
-    await storage.modelConnections('provider-grant',{scope,account,identity});
+    changed = await storage.modelConnections<number>('provider-grant',{scope,account,identity});
   }
+  if (changed) await publishProviderAccountsChanged(owner.token);
   return {connection_id:account,device_id:device,granted:!revoke};
 }
 export async function issueProviderAccounts(storage: FileStorageManager, service: ModelConnectionService,

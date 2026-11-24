@@ -1986,8 +1986,7 @@ function providerAccountRecord(db, action, p) {
     if (typeof p.account !== 'string' || !/^local:[A-Za-z0-9._:-]{1,180}$/.test(p.account)) throw Error('Invalid provider account');
     if (action === 'provider-revoke') return db.prepare('DELETE FROM provider_account_grants WHERE scope=? AND account=?').run(p.scope,p.account).changes;
     if (!valid(p.identity)) throw Error('Invalid provider account identity');
-    db.prepare('INSERT INTO provider_account_grants VALUES(?,?,?) ON CONFLICT(scope,account) DO UPDATE SET identity=excluded.identity').run(p.scope,p.account,p.identity);
-    return true;
+    return db.prepare('INSERT INTO provider_account_grants VALUES(?,?,?) ON CONFLICT(scope,account) DO UPDATE SET identity=excluded.identity WHERE identity<>excluded.identity').run(p.scope,p.account,p.identity).changes;
   }
   db.exec('CREATE TABLE IF NOT EXISTS provider_account_receipts(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT)');
   if (action === 'provider-next-revision')

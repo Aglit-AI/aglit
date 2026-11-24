@@ -3452,6 +3452,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/notifications/provider-accounts-changed:
+    post:
+      operationId: post_api_users_me_push_notifications_provider_accounts_changed
+      summary: Tell the user's notification stream that provider accounts changed
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Provider revision published
+        '401':
+          description: Authentication required
+        '403':
+          description: Unauthorized
+        '503':
+          description: Notification stream or provider revision unavailable
   /api/users/me/push/notifications/stream:
     get:
       operationId: get_api_users_me_push_notifications_stream
@@ -4225,6 +4241,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/push/notifications/provider-accounts-changed:
+    post:
+      operationId: post_me_push_notifications_provider_accounts_changed
+      summary: Tell the user's notification stream that provider accounts changed
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Provider revision published
+        '401':
+          description: Authentication required
+        '403':
+          description: Unauthorized
+        '503':
+          description: Notification stream or provider revision unavailable
   /me/push/notifications/stream:
     get:
       operationId: get_me_push_notifications_stream

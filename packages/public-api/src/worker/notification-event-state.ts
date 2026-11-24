@@ -17,9 +17,11 @@ const isLiveAttention = (record: PushNotificationAuditRecord) =>
 const encoder = new TextEncoder();
 const invitationFrame = 'event: invitations_changed\ndata: {}\n\n';
 const invitationReadyFrame = 'event: invitations_ready\ndata: {}\n\n';
-/** Device-list revision: no device data, only a cue to re-read the authorized list. */
-const devicesFrame = (event: 'devices_ready' | 'devices_changed', revision: number) =>
-  `event: ${event}\ndata: ${JSON.stringify({ revision })}\n\n`;
+const revisionTopics = ['devices', 'folders', 'providers'] as const;
+type RevisionTopic = typeof revisionTopics[number];
+const revisionKey = (topic: RevisionTopic) => `${topic}Revision`;
+const revisionFrame = (topic: RevisionTopic, phase: 'ready' | 'changed', revision: number) =>
+  `event: ${topic}_${phase}\ndata: ${JSON.stringify({ revision })}\n\n`;
 const notificationFrame = (record: PushNotificationAuditRecord) =>
   `id: ${record.id}\nevent: notification\ndata: ${JSON.stringify(record)}\n\n`;
 
@@ -86,6 +88,15 @@ export type NotificationEventEnv = {
 export const notificationEventStub = (env: NotificationEventEnv, userId: string) =>
   env.USER_NOTIFICATION_EVENTS?.get(env.USER_NOTIFICATION_EVENTS.idFromName(userId));
 
+export async function publishAccountRevision(env: NotificationEventEnv, userId: string, topic: RevisionTopic): Promise<void> {
+  try {
+    const response = await notificationEventStub(env, userId)?.fetch(`https://user.internal/${topic}-changed`, { method: 'POST' });
+    if (response && !response.ok) throw Error(`HTTP ${response.status}`);
+  } catch (error) {
+    console.warn('[AccountRevision] Change notice failed', { topic, error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 /** Per-user bounded replay and live fanout. Idle clients perform no KV reads or lists. */
 export class UserNotificationEventState {
   private history: PushNotificationAuditRecord[] = [];
@@ -93,7 +104,7 @@ export class UserNotificationEventState {
   private listeners = new Set<(frame: string) => void>();
   private liveAttentionIds = new Set<string>();
   private historyLoaded = false;
-  private devicesRevisionValue?: number;
+  private readonly revisions = new Map<RevisionTopic, number>();
   private readonly notificationHistory: NotificationHistoryIndex;
 
   constructor(
@@ -141,15 +152,16 @@ export class UserNotificationEventState {
       this.broadcastFrame(invitationFrame);
       return new Response(null, { status: 204 });
     }
-    if (url.pathname === '/devices-changed' && request.method === 'POST') {
-      // Readers on every computer and Console tab re-read the list once per revision.
-      const revision = await this.ctx.blockConcurrencyWhile(async () => {
-        const next = (await this.devicesRevision()) + 1;
-        await this.ctx.storage.put('devicesRevision', next);
-        this.devicesRevisionValue = next;
-        return next;
+    const changedTopic = request.method === 'POST'
+      ? revisionTopics.find(topic => url.pathname === `/${topic}-changed`)
+      : undefined;
+    if (changedTopic) {
+      await this.ctx.blockConcurrencyWhile(async () => {
+        const revision = (await this.revision(changedTopic)) + 1;
+        await this.ctx.storage.put(revisionKey(changedTopic), revision);
+        this.revisions.set(changedTopic, revision);
+        this.broadcastFrame(revisionFrame(changedTopic, 'changed', revision));
       });
-      this.broadcastFrame(devicesFrame('devices_changed', revision));
       return new Response(null, { status: 204 });
     }
     if (url.pathname === '/attention' && request.method === 'POST') {
@@ -183,12 +195,15 @@ export class UserNotificationEventState {
     }
     if (request.method !== 'GET') return new Response(null, { status: 405 });
 
+    await Promise.all(revisionTopics.map(topic => this.revision(topic)));
+    const readyFrames = revisionTopics.map(topic => revisionFrame(topic, 'ready', this.revisions.get(topic) ?? 0));
+
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const pair = new WebSocketPair();
       const server = pair[1] as unknown as WorkerWebSocket;
       this.ctx.acceptWebSocket(server);
       server.send(invitationReadyFrame);
-      server.send(devicesFrame('devices_ready', await this.devicesRevision()));
+      for (const frame of readyFrames) server.send(frame);
       const events = this.recent();
       const after = url.searchParams.get('after');
       const index = after ? events.findIndex(event => event.id === after) : -1;
@@ -197,7 +212,6 @@ export class UserNotificationEventState {
     }
 
     // Compatibility with an overlapping Worker generation that still requests SSE.
-    const devicesReady = devicesFrame('devices_ready', await this.devicesRevision());
     let cleanup = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start: controller => {
@@ -238,7 +252,7 @@ export class UserNotificationEventState {
         const expiry = setTimeout(close, CONNECTION_MS);
         cleanup = close;
         request.signal.addEventListener('abort', close, { once: true });
-        controller.enqueue(encoder.encode(': connected\n\n' + invitationReadyFrame + devicesReady));
+        controller.enqueue(encoder.encode(': connected\n\n' + invitationReadyFrame + readyFrames.join('')));
         const events = this.recent();
         const after = url.searchParams.get('after');
         const index = after ? events.findIndex(event => event.id === after) : -1;
@@ -257,9 +271,13 @@ export class UserNotificationEventState {
     });
   }
 
-  private async devicesRevision(): Promise<number> {
-    this.devicesRevisionValue ??= (await this.ctx.storage.get<number>('devicesRevision')) ?? 0;
-    return this.devicesRevisionValue;
+  private async revision(topic: RevisionTopic): Promise<number> {
+    const cached = this.revisions.get(topic);
+    if (cached !== undefined) return cached;
+    const stored = (await this.ctx.storage.get<number>(revisionKey(topic))) ?? 0;
+    const current = this.revisions.get(topic) ?? stored;
+    this.revisions.set(topic, current);
+    return current;
   }
 
   webSocketClose(socket: WorkerWebSocket, code: number): void {

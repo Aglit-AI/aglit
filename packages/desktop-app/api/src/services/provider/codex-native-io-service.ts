@@ -53,7 +53,15 @@ export interface NativeIoBackend {
   shutdown(): Promise<void>;
 }
 type Pending = { method: string; resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
-type Output = { stdout: StringDecoder; stderr: StringDecoder; capReached: boolean; deliveryFailed: boolean; terminalCommand?: string; callback: NonNullable<NativeExecOptions['onOutput']> };
+type Output = { stdout: StringDecoder; stderr: StringDecoder; capReached: boolean; deliveryFailed: boolean; terminalCommand?: string; startedAtMs?: number; callback: NonNullable<NativeExecOptions['onOutput']> };
+
+/** BSD ps etime: [[dd-]hh:]mm:ss. */
+const parseElapsedSeconds = (value: string): number | null => {
+  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(value);
+  if (!match) return null;
+  return Number(match[1] ?? 0) * 86_400 + Number(match[2] ?? 0) * 3_600 +
+    Number(match[3]) * 60 + Number(match[4]);
+};
 
 /** Credential-free local executor. Registry/path authorization belongs to the caller;
  * this service owns the native sandbox, process receipts and isolated runtime. */
@@ -217,50 +225,71 @@ export class CodexNativeIoService implements NativeIoBackend {
     const revision = this.activityRevision;
     const available = () => this.child === child && Boolean(child?.pid) && !child!.killed &&
       child!.exitCode === null && child!.signalCode === null && !this.closing &&
-      this.activityRevision === revision && this.outputs.size > 0 && this.active === this.outputs.size &&
-      [...this.outputs.values()].every(output => Boolean(output.terminalCommand)) &&
-      [...this.pending.values()].every(pending => pending.method === 'command/exec');
+      this.activityRevision === revision;
     if (!child?.pid || !command || !available()) return null;
     try {
       // command/exec's processId is opaque and is not an OS PID. Inspect the
-      // backend's actual ChildProcess receipt instead. Requiring the entire
-      // helper cohort to contain only childless known shells is conservative:
-      // any other native job holds every candidate, never someone else's job.
+      // backend's actual ChildProcess receipt instead and identify each shell
+      // individually. The previous cohort rule (every helper child had to be a
+      // childless known shell and no other native job could be running) held
+      // every idle shell whenever any one terminal ran a command, so busy
+      // devices accumulated dozens of login shells until the app restarted.
       const stdout = await new Promise<string>((resolve, reject) => {
-        execFile('/bin/ps', ['-ww', '-axo', 'pid=,ppid=,uid=,comm='],
-          { timeout: 2000, maxBuffer: 1024 * 1024, encoding: 'utf8' },
+        execFile('/bin/ps', ['-ww', '-axo', 'pid=,ppid=,uid=,etime=,comm='],
+          { timeout: 2000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' },
           (error, output) => error ? reject(error) : resolve(output));
       });
+      const sampledAtMs = Date.now();
       if (!available()) return null;
       const rows = stdout.trim().split('\n').map(line => {
-        const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+        const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
         if (!match) throw new Error('Native process inventory is incomplete');
-        return { pid: Number(match[1]), parent: Number(match[2]), uid: Number(match[3]), command: match[4].trim() };
+        return { pid: Number(match[1]), parent: Number(match[2]), uid: Number(match[3]),
+          elapsedSeconds: parseElapsedSeconds(match[4]), command: match[5].trim() };
       });
       const owner = rows.find(row => row.pid === child.pid);
       const uid = process.getuid?.();
       if (!owner || uid === undefined || owner.uid !== uid || owner.parent !== process.pid ||
           fs.realpathSync(owner.command) !== fs.realpathSync(command)) return null;
-      const shells = rows.filter(row => row.parent === child.pid);
-      if (shells.length !== this.outputs.size) return null;
-      const knownShells = new Map<string, number>();
-      for (const output of this.outputs.values()) {
-        const shell = output.terminalCommand!;
-        if (!['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'csh', 'tcsh'].includes(path.basename(shell))) return null;
-        const executable = fs.realpathSync(shell);
-        knownShells.set(executable, (knownShells.get(executable) ?? 0) + 1);
-      }
       const parents = new Set(rows.map(row => row.parent));
-      for (const shell of shells) {
-        const executable = fs.realpathSync(shell.command);
-        const remaining = knownShells.get(executable) ?? 0;
-        if (shell.uid !== uid || remaining === 0 || parents.has(shell.pid)) return null;
-        knownShells.set(executable, remaining - 1);
+      const realpath = (file: string): string | null => {
+        try { return fs.realpathSync(file); } catch { return null; }
+      };
+      const shells = rows.filter(row => row.parent === child.pid && row.uid === uid &&
+        row.elapsedSeconds !== null).map(row => ({
+        ...row,
+        executable: realpath(row.command),
+        startedAtMs: sampledAtMs - row.elapsedSeconds! * 1000,
+      }));
+      // Map each owned terminal to exactly one helper child: same shell executable and
+      // started within the dispatch window. Any ambiguity (two shells of one binary
+      // started together) holds both; a shell with its own children is never released.
+      const matchesByShell = new Map<number, string[]>();
+      const shellByOutput = new Map<string, (typeof shells)[number]>();
+      for (const [processId, output] of this.outputs) {
+        if (!output.terminalCommand || output.startedAtMs === undefined) continue;
+        if (!['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'csh', 'tcsh'].includes(path.basename(output.terminalCommand))) continue;
+        const executable = realpath(output.terminalCommand);
+        if (!executable) continue;
+        const candidates = shells.filter(shell => shell.executable === executable &&
+          shell.startedAtMs >= output.startedAtMs! - 2_000 &&
+          shell.startedAtMs <= output.startedAtMs! + 15_000);
+        for (const shell of candidates) {
+          matchesByShell.set(shell.pid, [...(matchesByShell.get(shell.pid) ?? []), processId]);
+        }
+        if (candidates.length === 1) shellByOutput.set(processId, candidates[0]);
       }
-      if (!available() || [...knownShells.values()].some(count => count !== 0)) return null;
+      const releasable = new Set<string>();
+      for (const [processId, shell] of shellByOutput) {
+        if ((matchesByShell.get(shell.pid) ?? []).length !== 1) continue;
+        if (parents.has(shell.pid)) continue;
+        releasable.add(processId);
+      }
+      if (!available() || releasable.size === 0) return null;
       return { canRelease: terminal => {
         const processId = this.terminalHandles.get(terminal);
-        return available() && Boolean(processId && this.outputs.has(processId)) && terminal.isAlive();
+        return available() && Boolean(processId && releasable.has(processId) &&
+          this.outputs.has(processId)) && terminal.isAlive();
       } };
     } catch {
       // A failed or unknown native inventory is never evidence of an idle shell.
@@ -290,7 +319,7 @@ export class CodexNativeIoService implements NativeIoBackend {
       if (this.closing) throw new Error('Native I/O backend is shutting down');
       policy = this.policy(options, command);
       if (options.abortSignal?.aborted) throw new Error('Command aborted');
-      this.outputs.set(processId, { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8'), capReached: false, deliveryFailed: false, ...(tty ? { terminalCommand: command[0] } : {}), callback: (text, stream) => { if (!tty) { if (stream === 'stdout') stdout += text; else stderr += text; } options.onOutput?.(text, stream); } });
+      this.outputs.set(processId, { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8'), capReached: false, deliveryFailed: false, ...(tty ? { terminalCommand: command[0], startedAtMs: Date.now() } : {}), callback: (text, stream) => { if (!tty) { if (stream === 'stdout') stdout += text; else stderr += text; } options.onOutput?.(text, stream); } });
       abort = () => { void this.request('command/exec/terminate', { processId }).catch(() => {}); };
       options.abortSignal?.addEventListener('abort', abort, { once: true });
       const env: Record<string, string | null> = {};

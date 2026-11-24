@@ -20,6 +20,10 @@ export type DeviceLoadPromptSnapshot = {
   sampleCapturedAt: string | null;
   cpuPercent: number | 'unknown';
   memoryPercent: number | 'unknown';
+  memoryPressure: 'normal' | 'warn' | 'critical' | 'unknown';
+  swapUsedBytes: number | 'unknown';
+  /** Same verdict as provider-dispatch admission: CPU saturation or memory pressure. */
+  loadStatus: 'pressured' | 'nominal' | 'unknown';
   freeDiskBytes: number | 'unknown';
   startingOrRunningLocalTaskRuns: number | 'unknown';
   runningStreamsInThisChat: number | 'unknown';

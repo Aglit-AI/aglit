@@ -76,6 +76,40 @@ const recordUsage = (userDataPath: string, teamId: string, tokens: number) => {
   return usageWrite;
 };
 
+/**
+ * Reads the provider's final token usage from a Responses stream (`response.completed`) or JSON body.
+ * Only top-level `usage` objects count: nested detail fields also carry `total_tokens`.
+ */
+class UsageMeter {
+  private readonly decoder = new TextDecoder();
+  private pending = '';
+  private body = '';
+  private total = 0;
+  /** `wholeBody` keeps a non-streaming JSON body (bounded) so its top-level usage can be read. */
+  constructor(private readonly wholeBody: boolean) {}
+  push(bytes: Uint8Array) { this.feed(this.decoder.decode(bytes, { stream: true })); }
+  finish(): number {
+    this.feed(`${this.decoder.decode()}\n`);
+    if (!this.total && this.body) this.read(this.body);
+    return this.total;
+  }
+  private feed(text: string) {
+    if (this.wholeBody) this.body = this.body.length + text.length <= MAX_BODY_BYTES ? this.body + text : '';
+    const lines = `${this.pending}${text}`.split('\n');
+    this.pending = lines.pop() ?? '';
+    if (this.pending.length > MAX_BODY_BYTES) this.pending = '';
+    for (const line of lines) if (line.startsWith('data:') && line.includes('"usage"')) this.read(line.slice(5));
+  }
+  private read(json: string) {
+    try {
+      const value = JSON.parse(json) as { usage?: unknown; response?: { usage?: unknown } };
+      const usage = (value?.response?.usage ?? value?.usage) as Record<string, unknown> | null | undefined;
+      const count = (key: string) => typeof usage?.[key] === 'number' && Number.isSafeInteger(usage[key]) && (usage[key] as number) > 0 ? usage[key] as number : 0;
+      this.total = Math.max(this.total, count('total_tokens') || count('input_tokens') + count('output_tokens'));
+    } catch { /* not a JSON event */ }
+  }
+}
+
 /** Handles the team pool route completely; returns false for every other request. */
 export async function serveTeamModelPoolDispatch(req: Request, res: Response): Promise<boolean> {
   const url = req.originalUrl || req.url;
@@ -205,7 +239,6 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
   const close = () => { if (!res.writableEnded) cancellation.abort(); };
   res.once('close', close);
   let result: Awaited<ReturnType<Awaited<ReturnType<typeof import('../services/provider/user-model-connections').userModelConnections>>['dispatch']>> | undefined;
-  let tail = '';
   try {
     const { prepareSelectedUserModelConnection } = await import('../services/provider/model-connection-broker');
     const { userModelConnections } = await import('../services/provider/user-model-connections');
@@ -216,10 +249,12 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     res.status(result.response.status);
     res.setHeader('Content-Type', result.response.headers.get('content-type') ?? 'application/json');
     res.setHeader('Cache-Control', 'no-store');
-    if (result.response.headers.get('content-type')?.includes('text/event-stream')) res.flushHeaders();
+    const streaming = Boolean(result.response.headers.get('content-type')?.includes('text/event-stream'));
+    if (streaming) res.flushHeaders();
+    const usage = new UsageMeter(!streaming);
     if (!result.response.body) throw Error('Model response missing');
     for await (const bytes of result.response.body as unknown as AsyncIterable<Uint8Array>) {
-      tail = (tail + Buffer.from(bytes).toString('utf8')).slice(-65536);
+      usage.push(bytes);
       if (!res.write(bytes)) await new Promise<void>((resolve, reject) => {
         const done = () => { res.off('drain', drained); res.off('close', closed); };
         const drained = () => { done(); resolve(); }, closed = () => { done(); reject(Error('Model client closed')); };
@@ -227,8 +262,7 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
       });
     }
     res.end();
-    const totals = [...tail.matchAll(/"total_tokens"\s*:\s*(\d+)/g)];
-    if (result.response.ok && totals.length) await recordUsage(storage.userDataPath, teamId, Number(totals[totals.length - 1][1]));
+    if (result.response.ok) await recordUsage(storage.userDataPath, teamId, usage.finish());
   } catch (error) {
     console.warn('[TeamModelPool] Team dispatch failed', { teamId, error: error instanceof Error ? error.message : 'unknown' });
     deny(res, 503, 'team_pool_unavailable', 'The Aglit Account Pool is unavailable.');
