@@ -933,8 +933,8 @@ interface RecentConversationsPanelProps {
   includeActiveSessions?: boolean;
   includeTaskConversations?: boolean;
   hideHeader?: boolean;
-  /** Only the search results (the header search bar's dropdown). */
-  searchOnly?: boolean;
+  /** The header search bar types the query; the panel shows no search field of its own. */
+  externalSearch?: boolean;
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
@@ -961,7 +961,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeActiveSessions = true,
   includeTaskConversations = true,
   hideHeader = false,
-  searchOnly = false,
+  externalSearch = false,
   compact = false,
   selectedEmployeeDeviceId,
   onEmployeeSelect,
@@ -2850,7 +2850,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
       )}
 
-      {isRemoteWorkspaceContext && !searchOnly ? (
+      {isRemoteWorkspaceContext ? (
         <section
           className="flex-none border-b border-neutral-100 px-3 pb-2 pt-2"
           aria-label="Starred chats"
@@ -2922,8 +2922,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       ) : null}
 
       {/* Search Bar */}
-      {searchOnly ? null : (
       <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3">
+        {externalSearch ? (
+          <span className="mr-auto text-xs font-semibold text-neutral-500">
+            {searchQuery.trim() ? 'Results' : 'Recent'}
+          </span>
+        ) : (
         <ChatSearchInput
           className="flex-1"
           value={searchQuery}
@@ -2932,11 +2936,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           placeholder={t('chat.searchPlaceholder')}
           searching={isSearching}
         />
+        )}
         {filterButton}
       </div>
-      )}
 
-      {searchOnly ? null : filterControls}
+      {filterControls}
 
       {/* Search Results */}
       {showSearchResults && filteredSearchResults.length > 0 && (
@@ -3010,43 +3014,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
       )}
 
-      {/* Search dropdown before typing: a few recent chats. */}
-      {searchOnly && !searchQuery.trim() ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-1 py-1">
-          {loading && visibleDisplaySummaries.length === 0 ? (
-            <ConversationListSkeleton label={t('common.status.loading')} />
-          ) : null}
-          {visibleDisplaySummaries.slice(0, 6).map(entry => {
-            const { summary, isActive, isSynthetic, activeEntry, source, customTag, metadata, disabled } = entry;
-            const context: RecentConversationContext = {
-              isActive, isSynthetic, activeEntry, source, customTag, metadata, disabled,
-            };
-            const title =
-              resolveRowTitle(summary) ||
-              (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '') ||
-              t('common.sessionHistory.session');
-            const previewParts = resolveRecentConversationPreviewParts(summary, conversations[summary.id]);
-            const taskPresentation = taskPresentationBySessionId[summary.id];
-            return (
-              <ChatSearchResultRow
-                key={summary.id}
-                title={title}
-                taskLabel={
-                  taskPresentation?.ticketLabel?.trim() ||
-                  ticketLabelFromSession(summary.sessionContext) ||
-                  taskLabelFromConversationTitle(summary.title)
-                }
-                attentionLabel={conversationAttentionLabel(summary, activeEntry)}
-                unread={isUnreadConversation(summary.id)}
-                onClick={event => handleConversationLinkClick(event, summary, context)}
-                trailing={disabled || isSynthetic ? null : renderStar(summary, title)}
-                preview={collapseDisplayText(previewParts.latestMessage ?? previewParts.fallbackText ?? '')}
-              />
-            );
-          })}
-        </div>
-      ) : null}
-
       {/* No Search Results */}
       {showSearchResults && filteredSearchResults.length === 0 && !isSearching && searchQuery && (
         <div className="flex flex-1 items-center justify-center px-4">
@@ -3058,7 +3025,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )}
 
       {/* Conversations List */}
-      {!showSearchResults && !searchOnly && (
+      {!showSearchResults && (
         <div
           ref={conversationListRef}
           tabIndex={0}

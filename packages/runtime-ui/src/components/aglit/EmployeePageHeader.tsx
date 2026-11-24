@@ -84,7 +84,6 @@ export function EmployeePageHeader({
   const chatSearchRef = useRef<HTMLDivElement | null>(null);
   const chatSearchTimer = useRef<number | undefined>(undefined);
   const [chatSearchQuery, setChatSearchQuery] = useState('');
-  const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
       onToggleChats?.();
@@ -150,7 +149,7 @@ export function EmployeePageHeader({
     });
   }
 
-  const recentChats = showChatToggle && onToggleChats ? (
+  const recentChats = showChatToggle && onToggleChats && !React.isValidElement(chatsPanel) ? (
     <div className="relative">
       <button
         ref={chatsMenuRef}
@@ -190,55 +189,55 @@ export function EmployeePageHeader({
     </div>
   ) : null;
 
-  // Wide screens: a chat search bar in the middle of the header. Results drop
-  // down under it, using Recent chats' own search in results-only mode.
+  // The chat search bar is the way into Recent chats: clicking it opens the
+  // panel (stars, filters, list) under it, and typing searches that panel.
   const updateChatSearch = (value: string) => {
     setChatSearchQuery(value);
     window.clearTimeout(chatSearchTimer.current);
+    if (!chatsOpen) onToggleChats?.();
     const query = value.trim();
-    if (chatsOpen) onToggleChats?.();
-    setChatSearchOpen(true);
-    if (!query) {
-      // Back to the recent chats the dropdown shows before typing.
-      requestConversationSearch('');
-      return;
-    }
-    chatSearchTimer.current = window.setTimeout(() => requestConversationSearch(query), 120);
+    chatSearchTimer.current = window.setTimeout(() => requestConversationSearch(query), query ? 120 : 0);
   };
-  const searchResultsPanel = React.isValidElement<{ searchOnly?: boolean }>(chatsPanel)
-    ? React.cloneElement(chatsPanel, { searchOnly: true })
+  const searchPanel = React.isValidElement<{ externalSearch?: boolean }>(chatsPanel)
+    ? React.cloneElement(chatsPanel, { externalSearch: true })
     : null;
-  const chatSearch = showChatToggle && onToggleChats && searchResultsPanel && !reviewSummary ? (
-    <div className="hidden min-w-0 flex-1 justify-center lg:flex">
+  const chatSearch = showChatToggle && onToggleChats && searchPanel ? (
+    <div className="aglit-header-chat-search-slot flex min-w-0 flex-1 justify-center"
+      style={isElectronDesktopContext() ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
       <div ref={chatSearchRef} className="aglit-header-chat-search w-full max-w-[420px]">
         <ChatSearchInput
           value={chatSearchQuery}
           onChange={updateChatSearch}
           onClear={() => updateChatSearch('')}
           onFocus={() => {
-            if (!chatSearchOpen) updateChatSearch(chatSearchQuery);
+            if (chatsOpen) return;
+            onToggleChats();
+            // A reopened panel starts empty; give it the query still in the bar.
+            if (chatSearchQuery.trim()) requestConversationSearch(chatSearchQuery.trim());
           }}
           onKeyDown={event => {
-            if (event.key === 'Escape') setChatSearchOpen(false);
+            if (event.key === 'Escape' && chatsOpen) onToggleChats();
           }}
-          placeholder="Search chats"
+          placeholder={typeof window !== 'undefined' && window.innerWidth < 640 ? 'Search' : 'Search chats'}
+          ariaLabel="Search chats"
           inputClassName="h-9 text-sm"
         />
       </div>
       <AnchoredMenu
-        isOpen={chatSearchOpen}
-        onClose={() => setChatSearchOpen(false)}
+        isOpen={chatsOpen}
+        onClose={closeChatsMenu}
         anchorRef={chatSearchRef}
         side="bottom"
         align="start"
-        widthClassName="w-[420px]"
-        bodyClassName="aglit-header-chat-panel flex max-h-[min(520px,calc(100dvh-7rem))] min-h-[120px] flex-col p-0"
+        mobilePresentation="popover"
+        widthClassName="w-[min(440px,calc(100vw-1.5rem))]"
+        bodyClassName="aglit-header-chat-panel flex h-[min(640px,calc(100dvh-6rem))] min-h-[320px] flex-col p-0"
         hideHeader={true}
-        title="Search chats"
+        title="Recent chats"
         zIndex={100140}
       >
-        <div className="flex min-h-0 flex-1 flex-col" role="dialog" aria-label="Chat search results">
-          {searchResultsPanel}
+        <div className="flex min-h-0 flex-1 flex-col" role="dialog" aria-label="Recent chats">
+          {searchPanel}
         </div>
       </AnchoredMenu>
     </div>

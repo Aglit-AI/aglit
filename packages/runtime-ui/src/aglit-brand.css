@@ -611,6 +611,8 @@ html.dark {
 /* Chat search: matched words are marked in the ink colour, not yellow. */
 .aglit-search-highlight { background-color: rgb(0 0 0 / 0.08); font-weight: 600; }
 html.dark .aglit-search-highlight { background-color: rgb(255 255 255 / 0.14); color: rgb(245 245 245); }
+/* Recent chats is a long list of text over busy pages: nearly solid glass. */
+:root:root:root .aglit-motion-pop > .aglit-overlay-surface:has(> .aglit-header-chat-panel) { background-color: rgb(var(--aglit-color-surface-rgb) / 0.96) !important; }
 /* Minimized chats show Needs input / Approval needed as a pill on the right. */
 html.dark .aglit-chat-attention-pill[data-attention='input'] { background-color: rgb(255 255 255 / 0.12); color: rgb(245 245 245); }
 /* The chat title (task ID, title, employee) opens the chat settings dialog. */
