@@ -9,7 +9,6 @@ export function teamManagementShell(nonce: string): string {
     headingHtml: '<span id="team-title">All Teams</span>',
     descriptionHtml: '',
     refreshHtml: '',
-    initialStatus: 'Loading teams…',
     bodyClass: 'access-page',
     bodyHtml: '<a id="team-back" class="team-back-control" href="#" hidden><span aria-hidden="true">←</span> Back to all teams</a><div id="teams"></div>',
     style: appStyle + navigationStyle + teamLayoutStyle,

@@ -2,6 +2,7 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { executeTool } from '../../hooks/useToolsAPI';
+import { beginTopLoading } from '../ui/top-loading-bar';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 
 type Team = components['schemas']['TeamManagementTeam'];
@@ -44,7 +45,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   host.classList.add('team-account-pool');
   const { element: el, append, confirmDialog, dialogFrame, dialogActions } = managementComponents(host);
   const client = createDesktopPublicApiClient();
-  const status = el('p', 'Loading ' + title + '…');
+  const status = el('p');
   status.setAttribute('role', 'status');
   const list = el('div');
   const pagination = el('div', undefined, 'team-pagination');
@@ -229,8 +230,9 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
 
   async function load() {
     busy = true;
-    status.textContent = 'Loading ' + title + '…';
+    status.textContent = '';
     updateActions();
+    const endLoading = beginTopLoading(signal);
     try {
       const next = await client.invoke('/team/account-pool', { teamId: team.teamId },
         { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
@@ -284,6 +286,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       renderAccounts();
       status.textContent = title + ' unavailable.';
     } finally {
+      endLoading();
       busy = false;
       if (current()) updateActions();
     }

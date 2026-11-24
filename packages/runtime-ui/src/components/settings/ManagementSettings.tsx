@@ -25,6 +25,7 @@ import { getRemoteUserEmail, PUBLIC_CHAT_AUTH_CHANGED_EVENT } from '../../config
 import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
 import type { RemoteHeaderDeviceOption } from '../aglit/RemoteDeviceSelector';
 import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
+import { beginTopLoading } from '../ui/top-loading-bar';
 
 /** The existing administration views share the app's origin, session and device-key store. */
 export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
@@ -103,7 +104,8 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       if (cacheScope !== scope) { clearCounts(); cacheScope = scope; }
       const countsCurrent = () => current() && countScope() === scope;
       let folderRequest: Promise<Map<string, number>> | undefined;
-      status.textContent = 'Loading teams…';
+      status.textContent = '';
+      const endLoading = beginTopLoading(viewSignal);
       root.querySelector('#message')!.textContent = '';
       const origin = resolvePublicAccountOrigin(window.location.origin);
       const accountServer = browserAccountServerOrigin();
@@ -202,9 +204,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
         (previousRow ?? root.querySelector<HTMLElement>('[aria-label="Find access"]'))?.focus();
       }).catch(error => {
         if (current()) root.querySelector('#message')!.textContent = error instanceof Error ? error.message : 'Unable to load teams.';
-      }).finally(() => {
-        if (current()) status.textContent = '';
-      });
+      }).finally(endLoading);
     };
     (root.querySelector('#team-back') as HTMLAnchorElement).onclick = event => {
       event.preventDefault();

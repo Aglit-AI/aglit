@@ -1,6 +1,7 @@
 import type { components, operations } from '@aglit-ai/types/generated/public-api-types';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+import { beginTopLoading } from '../ui/top-loading-bar';
 
 type Team = components['schemas']['TeamManagementTeam'];
 type OwnSession = operations['get_api_users_me_sessions']['responses'][200]['content']['application/json']['sessions'][number];
@@ -131,8 +132,9 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
       entry.button.tabIndex = entry.value === scope ? 0 : -1;
     }
     list.replaceChildren(); actions.replaceChildren();
-    status.textContent = 'Loading sessions…';
+    status.textContent = '';
     refresh.disabled = true;
+    const endLoading = beginTopLoading(signal);
     try {
       await (scope === 'everyone' && team.canManage ? renderEveryone(request) : renderMine(request));
       if (message && request === generation) status.textContent = message + ' ' + status.textContent;
@@ -141,6 +143,7 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
         status.textContent = (scope === 'everyone' ? 'Couldn’t load team sessions' : 'Couldn’t load your sessions') +
           (error instanceof Error && error.message ? `: ${error.message.slice(0, 160)}` : '') + '. Refresh to try again.';
     } finally {
+      endLoading();
       if (request === generation) refresh.disabled = false;
     }
   };
