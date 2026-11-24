@@ -529,9 +529,13 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         });
       }
 
+      const persistedMessageId =
+        typeof event.messageId === 'string' && event.messageId.trim() ? event.messageId.trim() : null;
       const providerMetadata: MessageMetadata = {
         providerEventType: isQuotaExceeded ? 'provider_quota_exceeded' : 'provider_error',
         provider: providerLabel,
+        ...(modelLabel ? { model: modelLabel } : {}),
+        ...(persistedMessageId ? { messageId: persistedMessageId } : {}),
         hiddenFromMainChat: false,
         transportOnlyProviderError: false,
       };
@@ -552,7 +556,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
           : fallbackMessage;
 
       const providerEventMessage: SessionMessage = {
-        id: crypto.randomUUID(),
+        id: persistedMessageId ?? crypto.randomUUID(),
         role: 'assistant',
         content: fallbackMessage,
         timestamp: Number.isFinite(eventTimestamp) ? new Date(eventTimestamp) : new Date(),
