@@ -482,3 +482,11 @@ html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+/* The employee picker is its own panel; give it the same glass as menus. */
+:root:root [data-employee-selector-dialog='true'] {
+  background-color: var(--aglit-glass-fill) !important;
+  -webkit-backdrop-filter: var(--aglit-glass-filter);
+  backdrop-filter: var(--aglit-glass-filter);
+  border-color: var(--aglit-glass-edge);
+}

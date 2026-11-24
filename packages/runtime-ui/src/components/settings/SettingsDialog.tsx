@@ -1848,26 +1848,23 @@ export const SettingsDialog = memo(function SettingsDialog({
             </section> : null}
 
             {hasEffectiveAccount && !companyServerCustom && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-4">
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 bg-white">
-                  <Trash2 size={18} className="text-neutral-950" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-neutral-950">{t('settings.deleteAccount')}</p>
-                  <p className="mt-1 text-[11px] leading-5 text-neutral-700">
-                    {t('settingsDialog.deleteAccountDescription')}
-                  </p>
-                </div>
+            {/* Title and action share the first line; the description uses the full width below. */}
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-xl border border-neutral-200 bg-white p-4">
+              <div className="row-span-2 flex h-10 w-10 items-center justify-center self-start rounded-xl bg-neutral-100 text-neutral-800">
+                <Trash2 size={18} aria-hidden="true" />
               </div>
+              <p className="min-w-0 break-words text-sm font-medium leading-5 text-neutral-950">{t('settings.deleteAccount')}</p>
               <button
                 type="button"
                 onClick={handleDeleteAccount}
                 disabled={isDeletingAccount || !user}
                 className="shrink-0 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-950 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
+                {isDeletingAccount ? t('common.status.deleting') : t('common.action.delete')}
               </button>
+              <p className="col-span-2 col-start-2 text-xs leading-5 text-neutral-600">
+                {t('settingsDialog.deleteAccountDescription')}
+              </p>
             </div>
             <AccountServerSettings signInRequest={accountSignInRequest} onCustomChange={setCompanyServerCustom} onBillingChange={setCompanyBillingEnabled} signedIn={hasEffectiveAccount} onSignOut={async()=>{if(normalizedRemoteAccountLabel&&onRemoteAccountLogout)await onRemoteAccountLogout();else await signOut();}}/>
           </div>
