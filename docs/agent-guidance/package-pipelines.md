@@ -69,7 +69,12 @@ blocks newer commits. A pipeline keeps **open runs** (`openRunIds` in
 newer commits wait and coalesce: when it finishes, only the newest commit starts.
 A run whose remaining steps all wait at a closed gate (manual approval or paused
 stage) is parked: it does not count as working and holds no source lane, so newer
-commits keep running earlier steps and the same step. Steps share a lane (one source directory: the controller checkout or
+commits keep running earlier steps and the same step. In a pipeline whose
+steps all sit in platform lanes (one root `parallel` group, such as Desktop and
+CLI's mac and windows), a lane closes when its steps are all finished or parked
+at a gate. A working run whose lane has closed lets the newest commit start;
+that run's steps in a lane the older run still works in wait ("Waiting for run
+… to close its <lane> lane"). Approvals stay bound to their own run. Steps share a lane (one source directory: the controller checkout or
 a target's package directory) one attempt at a time; a run's later local step
 restores its own commit first.
 

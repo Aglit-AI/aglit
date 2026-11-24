@@ -494,15 +494,17 @@ function createDevicePipelineService(options = {}) {
     // One run at a time per pipeline: while a run is working, newer commits
     // coalesce into pendingSourceCommit and only the newest starts after it.
     // A run waiting only at a gate (approval or pause) is parked and does not
-    // count, so a gate never blocks newer commits.
+    // count, so a gate never blocks newer commits. In a pipeline made only of
+    // platform lanes, a working run whose lane has closed lets the newest commit
+    // start that lane; its other lanes wait in launch() for the older lane.
     if (value.removedSourceCommit || !value.pendingSourceCommit || value.status==='configuration-error') return;
     const wait=reason=>{value.admissionWaitReason=reason;if(!value.activeRunId){value.status='waiting';value.waitReason=reason;}save();};
     const open=openRunIds(value).map(id=>{try{return getRunRecord(value.id,id);}catch{return null;}}).filter(Boolean);
     const parked=run=>openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive});
     if(open.some(run=>run.sourceCommit===value.sourceCommit&&run.configRevision===value.configRevision&&!run.deployment&&!parked(run)))
       return wait('This commit is already running; a repeated request starts after it');
-    const working=open.find(run=>!parked(run));
-    if(working)return wait('Waiting for run '+working.sourceCommit.slice(0,10)+' to finish; the newest commit starts next');
+    const working=open.filter(run=>!parked(run));
+    if(working.length&&!freeLane(value,working))return wait('Waiting for run '+working[0].sourceCommit.slice(0,10)+' to finish; the newest commit starts next');
     if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore)return wait('Preserved original package queue backoff');
     if(value.preparationHold)return wait(value.preparationHold);
     const owner=repo(value.repositoryId);
@@ -552,6 +554,31 @@ function createDevicePipelineService(options = {}) {
   }
   // A lane is one source directory. It is held while any open run has an
   // unclosed local attempt there; remote targets serialize their own lanes.
+  // A platform lane no working run still holds, when every step of this
+  // pipeline belongs to a platform lane.
+  function freeLane(value,working){
+    const lanes=new Set(value.nodes.map(node=>node.branch));
+    if(lanes.has(undefined)||lanes.has(null)||lanes.has(''))return null;
+    const busy=new Set();
+    for(const run of working){
+      const branches=openRuns.busyBranches(value,run,{isRunPromoted,isRepairActive});
+      if(!branches)return null;
+      for(const branch of branches)busy.add(branch);
+    }
+    return [...lanes].find(branch=>!busy.has(branch))||null;
+  }
+  // The older open run that still works in this platform lane, if any.
+  function olderLaneHolder(value,run,branch){
+    const ids=openRunIds(value),position=ids.indexOf(run.id);
+    if(position<0)return null;
+    for(const id of ids.slice(position+1)){
+      let other;try{other=getRunRecord(value.id,id);}catch{continue;}
+      if(other.deployment)continue;
+      const busy=openRuns.busyBranches(value,other,{isRunPromoted,isRepairActive});
+      if(!busy||busy.has(branch))return other;
+    }
+    return null;
+  }
   function laneHeld(directory,exceptRunId){
     const reusable=require('./pipeline-build-source.cjs');
     for(const value of Object.values(state.pipelines))for(const runId of openRunIds(value)){
@@ -1186,6 +1213,8 @@ function createDevicePipelineService(options = {}) {
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
       if((value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key)){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
+      const holder=node.branch&&!run.deployment?olderLaneHolder(value,run,node.branch):null;
+      if(holder){command.waitReason='Waiting for run '+holder.sourceCommit.slice(0,10)+' to close its '+node.branch+' lane';continue;}
       await launch(run,node,command);
     }
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!unsettled(item)&&!item.retryAt)){

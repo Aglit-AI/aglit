@@ -41,12 +41,9 @@ function closeRun(value, run) {
   if (previous < 0 || current < 0 || current < previous) value.lastRunId = run.id;
   syncActiveRun(value);
 }
-/** True when every pending step waits behind a closed gate (manual approval or
- * paused) and nothing is running, retrying or unclosed. Such a run holds no lane. */
-function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
-  if (run.cancelRequestedAt || run.imported || run.historicalOnly) return false;
-  if (run.commands.some(command => command.status === 'running' || command.retryAt ||
-    command.attempts.some(attempt => attempt.closureConfirmed !== true) || isRepairActive(command.repair))) return false;
+// Pending steps that wait only behind a closed gate (manual approval or paused),
+// directly or through such a step.
+function gatedSteps(value, run, isRunPromoted) {
   const commands = new Map(run.commands.map(command => [command.id, command])), held = new Set();
   let changed = true;
   while (changed) {
@@ -59,8 +56,34 @@ function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
       if (gated || behind) { held.add(node.key); changed = true; }
     }
   }
+  return held;
+}
+const activeStep = (command, isRepairActive) => command.status === 'running' || command.retryAt ||
+  command.attempts.some(attempt => attempt.closureConfirmed !== true) || isRepairActive(command.repair);
+/** True when every pending step waits behind a closed gate (manual approval or
+ * paused) and nothing is running, retrying or unclosed. Such a run holds no lane. */
+function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
+  if (run.cancelRequestedAt || run.imported || run.historicalOnly) return false;
+  if (run.commands.some(command => activeStep(command, isRepairActive))) return false;
+  const held = gatedSteps(value, run, isRunPromoted);
   const pending = run.commands.filter(command => command.status === 'pending');
   return pending.length > 0 && pending.every(command => held.has(command.id));
 }
+/** Platform branches (root parallel lanes) a run still works in: a step that is
+ * running, retrying, unclosed or under repair, or pending outside a closed gate.
+ * A lane whose steps are all finished or parked at a gate is closed. Returns
+ * null when the run holds as a whole: a common (branchless) step is active, or
+ * the run is cancelling, imported, historical or a deployment. */
+function busyBranches(value, run, {isRunPromoted, isRepairActive}) {
+  if (run.cancelRequestedAt || run.imported || run.historicalOnly || run.deployment) return null;
+  const nodes = new Map(run.nodes.map(node => [node.key, node])), held = gatedSteps(value, run, isRunPromoted), busy = new Set();
+  for (const command of run.commands) {
+    if (!activeStep(command, isRepairActive) && !(command.status === 'pending' && !held.has(command.id))) continue;
+    const branch = nodes.get(command.id)?.branch;
+    if (!branch) return null;
+    busy.add(branch);
+  }
+  return busy;
+}
 module.exports = {CANDIDATES_PER_STAGE, DEPLOYMENTS_PER_CANDIDATE, CANDIDATE_AUDIT_LIMIT,
-  openRunIds, syncActiveRun, isOpenRun, openRun, closeRun, isParkedRun};
+  openRunIds, syncActiveRun, isOpenRun, openRun, closeRun, isParkedRun, busyBranches};
