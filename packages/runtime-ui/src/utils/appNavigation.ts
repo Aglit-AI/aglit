@@ -49,34 +49,14 @@ export function navigateWithinApp(href: string): boolean {
   return true;
 }
 
-const prefersReducedMotion = () =>
-  typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-
 /**
- * Cross-fade an in-app route change while the header stays fixed. Callers
- * update the URL first (synchronously); `update` notifies the routers, and the
- * transition waits two frames for them to paint the destination.
+ * Apply an in-app route change immediately. Callers update the URL first
+ * (synchronously); `update` notifies the routers. A View Transition cross-fade
+ * used to wrap this, but it ignored input and scrolling until the fade ended,
+ * which made tab switches feel stuck.
  */
 export function runRouteTransition(update: () => void): void {
-  const doc = typeof document === 'undefined' ? null : document as Document & {
-    startViewTransition?: (callback: () => void | Promise<void>) => { finished: Promise<void> };
-  };
-  if (!doc?.startViewTransition || doc.visibilityState === 'hidden' || prefersReducedMotion()) {
-    update();
-    return;
-  }
-  const root = doc.documentElement;
-  root.classList.add('aglit-route-transition');
-  try {
-    const transition = doc.startViewTransition(() => {
-      update();
-      return new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    });
-    void transition.finished.finally(() => root.classList.remove('aglit-route-transition'));
-  } catch {
-    root.classList.remove('aglit-route-transition');
-    update();
-  }
+  update();
 }
 
 /** Last-resort handling for primary app anchors without their own route handler. */

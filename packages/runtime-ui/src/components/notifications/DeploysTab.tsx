@@ -1,37 +1,35 @@
-// Notifications → Deploys: per project, who is working in it, Merge features (a
-// coordinator chat gets every chat into a mergeable state and reports for review)
-// and Release features (the existing Pipelines page, with every gate it enforces),
-// plus the recent Pipeline runs.
-import { useState } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
-import { GitMerge, Rocket } from 'lucide-react';
-import { buildEmployeeChatPath } from '@aglit-ai/types';
+// Notifications → Deploys: pick a project, then Merge features (a coordinator chat
+// gets every chat into a mergeable state and reports for review) or Release features
+// (the existing Pipelines page, with every gate it enforces). Below, each Pipeline
+// step reads like its phone notification: "Pipeline · step succeeded", newest first.
+import { useEffect, useRef, useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { Check, Circle, GitMerge, Loader2, Rocket, X } from 'lucide-react';
 import { p1_systemTools } from '../../generated/tool-client';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import { startMergeCoordinator } from '../chat/new-chat/mergeCoordinator';
-import { navigateToRemoteScopedChatSession } from '../../utils/remoteScopedNavigation';
-import { ChatInputPanel } from '../chat/shared/ChatInputPanel';
-import { useAttachmentStorageKey } from '../../stores/attachmentStore';
-import { notificationComposerClass, notificationComposerProps } from './ChatScreenStage';
+import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
 type Project = Computer & { key: string; projectName: string; path: string };
-type ProjectChat = { employee_id: string; session_id: string; state: string; title?: string; started_at?: string; updated_at?: string; is_current?: boolean };
-type RunRow = { key: string; pipeline: string; status: string; commit?: string; at?: string; deviceId: string };
+type StepRow = { key: string; title: string; outcome: 'succeeded' | 'failed' | 'running' | 'waiting';
+  detail?: string; commit?: string; at?: string; deviceId: string; computer: string };
 
 const hidden = (computer: Computer) => ({ employeeId: computer.employeeId, deviceId: computer.deviceId,
   userInitiated: true, source: 'user' as const, userHidden: true, persistExecution: false });
-const stateLabel: Record<string, string> = { awaiting_input: 'Needs you', running: 'Working', completed: 'Done' };
-const ago = (value?: string) => {
-  const ms = value ? Date.now() - Date.parse(value) : NaN;
-  if (!Number.isFinite(ms)) return '';
-  const minutes = Math.max(0, Math.round(ms / 60_000));
-  return minutes < 60 ? `${minutes}m` : minutes < 2880 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
+const time = (value?: string) => {
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime())
+    ? date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 };
+const outcomeOf = (status: string): StepRow['outcome'] | null =>
+  status === 'succeeded' ? 'succeeded' : status === 'failed' || status === 'interrupted' ? 'failed'
+    : status === 'running' || status === 'preparing' ? 'running' : status === 'blocked' || status === 'queued' ? 'waiting' : null;
+const verb: Record<StepRow['outcome'], string> = { succeeded: 'succeeded', failed: 'failed', running: 'running', waiting: 'waiting' };
 const lastProjectKey = 'aglit.notifications.deploys.project';
-const row = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
+const action = 'inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-4 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50 sm:flex-none';
 
 export function DeploysTab() {
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -69,52 +67,67 @@ export function DeploysTab() {
   const selected = projects.find(project => project.key === selectedKey) ?? projects[0];
 
   const histories = useQueries({ queries: computers.map(computer => ({
-    queryKey: ['deploys-runs', identity.key, computer.deviceId, computer.employeeId],
-    enabled, staleTime: 30_000, retry: false,
-    queryFn: async (): Promise<RunRow[]> => {
+    queryKey: ['deploys-steps', identity.key, computer.deviceId, computer.employeeId],
+    enabled, staleTime: 30_000, refetchInterval: 60_000, retry: false,
+    queryFn: async (): Promise<StepRow[]> => {
       const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list' }, ...hidden(computer),
-        x_aglit_ai_tool_reason: 'Show recent Pipeline runs', x_aglit_ai_risk_score: 0 } as Parameters<typeof executeTool>[0]);
+        x_aglit_ai_tool_reason: 'Show recent Pipeline steps', x_aglit_ai_risk_score: 0 } as Parameters<typeof executeTool>[0]);
       const data = result.data as { pipelines?: unknown } | undefined;
       const pipelines = result.success && Array.isArray(data?.pipelines) ? data.pipelines as Array<Record<string, any>> : [];
       return pipelines.flatMap(pipeline => {
         const run = pipeline.currentRun;
-        return run && typeof run.status === 'string' ? [{ key: `${computer.deviceId}:${pipeline.id}:${run.id}`,
-          pipeline: String(pipeline.name || pipeline.packagePath || pipeline.id), status: run.status,
-          commit: typeof run.sourceCommit === 'string' ? run.sourceCommit.slice(0, 10) : undefined,
-          at: run.updatedAt || run.completedAt || run.createdAt, deviceId: computer.deviceId }] : [];
+        if (!run || !Array.isArray(run.commands)) return [];
+        const name = String(pipeline.name || pipeline.packagePath || pipeline.id);
+        const nodes: Array<{ key?: string; name?: string }> = Array.isArray(run.nodes) ? run.nodes : [];
+        return (run.commands as Array<Record<string, any>>).flatMap(command => {
+          const outcome = typeof command.status === 'string' ? outcomeOf(command.status) : null;
+          const attempt = Array.isArray(command.attempts) ? command.attempts.at(-1) : undefined;
+          if (!outcome || (outcome !== 'waiting' && !attempt)) return [];
+          const step = nodes.find(node => node.key === command.key)?.name || String(command.key);
+          const detail = outcome === 'failed' ? attempt?.error : outcome === 'waiting' ? command.waitReason : undefined;
+          return [{ key: `${computer.deviceId}:${pipeline.id}:${run.id}:${command.key}`, title: `${name} · ${step}`, outcome,
+            detail: typeof detail === 'string' && detail.trim() ? detail.trim() : undefined,
+            commit: typeof run.sourceCommit === 'string' ? run.sourceCommit.slice(0, 10) : undefined,
+            at: attempt?.completedAt || attempt?.startedAt || run.updatedAt || run.createdAt,
+            deviceId: computer.deviceId, computer: computer.name }];
+        });
       });
     },
   })) });
-  const runs = histories.flatMap(query => query.data ?? [])
-    .sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0)).slice(0, 8);
+  const steps = histories.flatMap(query => query.data ?? [])
+    .sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0)).slice(0, 30);
 
   if (!computers.length) return <p className="py-6 text-center text-sm text-[var(--aglit-color-secondary)]">No connected computers.</p>;
-  return <div className="space-y-5 py-2">
-    <section aria-label="Projects" className="space-y-1">
-      {loadingProjects && !projects.length && <p role="status" className="px-3 text-sm text-[var(--aglit-color-secondary)]">Loading projects…</p>}
-      {!loadingProjects && !projects.length && <p className="px-3 text-sm text-[var(--aglit-color-secondary)]">No projects on your computers.</p>}
-      {projects.length > 1 && <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-        {projects.map(project => <button key={project.key} type="button" aria-pressed={project.key === selected?.key}
-          onClick={() => choose(project.key)}
-          className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium ${project.key === selected?.key
-            ? 'border-[var(--aglit-color-text)] text-[var(--aglit-color-text)]' : 'border-[var(--aglit-color-border)] text-[var(--aglit-color-secondary)]'}`}>
-          {project.projectName}{computers.length > 1 ? ` · ${project.name}` : ''}
-        </button>)}
-      </div>}
-      {selected && <ProjectDeploys key={selected.key} project={selected} identityKey={identity.key} />}
-    </section>
-    <section aria-label="Recent Pipeline runs" className="space-y-1">
-      <h3 className="px-3 text-xs font-semibold uppercase tracking-wide text-[var(--aglit-color-secondary)]">Recent runs</h3>
-      {!runs.length && <p className="px-3 text-sm text-[var(--aglit-color-secondary)]">
-        {histories.some(query => query.isPending && query.fetchStatus !== 'idle') ? 'Loading runs…' : 'No Pipeline runs yet.'}</p>}
-      {runs.map(run => <a key={run.key} className={row}
-        href={`/projects?view=pipelines&pipelineDeviceId=${encodeURIComponent(run.deviceId)}`} onClick={event => { event.preventDefault(); openPipelines(run.deviceId); }}>
-        <span className="min-w-0 flex-1 truncate">{run.pipeline}</span>
-        {run.commit && <code className="text-xs text-[var(--aglit-color-secondary)]">{run.commit}</code>}
-        <span className="text-xs text-[var(--aglit-color-secondary)]">{run.status} {ago(run.at)}</span>
+  return <div className="space-y-4 py-2">
+    <ProjectActions projects={projects} selected={selected} loading={loadingProjects}
+      showComputer={computers.length > 1} onChoose={choose} />
+    <section aria-label="Pipeline steps">
+      {!steps.length && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
+        {histories.some(query => query.isPending && query.fetchStatus !== 'idle') ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
+      {steps.map(step => <a key={step.key} href={`/projects?settings=pipelines&deviceId=${encodeURIComponent(step.deviceId)}`}
+        onClick={event => { event.preventDefault(); openPipelines(step.deviceId); }}
+        className="flex gap-3 border-b border-[var(--aglit-color-border)] px-2 py-3 hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
+        <StepIcon outcome={step.outcome} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <h3 className="min-w-0 break-words text-sm font-medium">{step.title} {verb[step.outcome]}</h3>
+            {step.at && <time className="shrink-0 text-xs text-[var(--aglit-color-secondary)]" dateTime={step.at}>{time(step.at)}</time>}
+          </div>
+          {step.detail && <p className="mt-0.5 line-clamp-2 break-words text-xs text-[var(--aglit-color-secondary)]">{step.detail}</p>}
+          <p className="mt-0.5 text-xs text-[var(--aglit-color-secondary)]">
+            {[step.commit, computers.length > 1 ? step.computer : ''].filter(Boolean).join(' · ')}</p>
+        </div>
       </a>)}
     </section>
   </div>;
+}
+
+function StepIcon({ outcome }: { outcome: StepRow['outcome'] }) {
+  const base = 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full';
+  if (outcome === 'succeeded') return <span className={`${base} bg-[var(--aglit-color-success)] text-white`}><Check size={12} aria-label="Succeeded" /></span>;
+  if (outcome === 'failed') return <span className={`${base} bg-[var(--aglit-color-danger)] text-white`}><X size={12} aria-label="Failed" /></span>;
+  if (outcome === 'running') return <span className={`${base} text-[var(--aglit-color-secondary)]`}><Loader2 size={14} className="animate-spin" aria-label="Running" /></span>;
+  return <span className={`${base} text-[var(--aglit-color-secondary)]`}><Circle size={12} aria-label="Waiting" /></span>;
 }
 
 /** Opens the existing Pipelines page, where promotion keeps every gate and approval. */
@@ -126,60 +139,52 @@ function openPipelines(deviceId?: string) {
   window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
 }
 
-function ProjectDeploys({ project, identityKey }: { project: Project; identityKey: string }) {
-  const [note, setNote] = useState('');
+function ProjectActions({ projects, selected, loading, showComputer, onChoose }: {
+  projects: Project[]; selected?: Project; loading: boolean; showComputer: boolean; onChoose(key: string): void;
+}) {
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const attachmentKey = useAttachmentStorageKey(`deploys-${project.key}`, project.deviceId);
-  const roster = useQuery({
-    queryKey: ['deploys-roster', identityKey, project.deviceId, project.employeeId, project.path],
-    staleTime: 20_000, retry: false,
-    queryFn: async (): Promise<ProjectChat[]> => {
-      const result = await p1_systemTools.system({ action: 'list_project_chats', employee_id: project.employeeId, path: project.path } as unknown as
-        Parameters<typeof p1_systemTools.system>[0], 'List project chats', hidden(project));
-      const chats = (result.data as { project_chats?: { chats?: ProjectChat[] } } | undefined)?.project_chats?.chats;
-      if (!result.success || !Array.isArray(chats)) throw Error('Update Aglit on this computer to see its project chats.');
-      return chats.filter(chat => !chat.is_current);
-    },
-  });
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); } };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', escape, true);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape, true); };
+  }, [open]);
   const merge = async () => {
-    if (busy) return;
+    if (busy || !selected) return;
     setBusy(true); setError('');
-    try { await startMergeCoordinator({ employeeId: project.employeeId, deviceId: project.deviceId, path: project.path, note }); setNote(''); }
+    try { await startMergeCoordinator({ employeeId: selected.employeeId, deviceId: selected.deviceId, path: selected.path }); }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'Couldn’t start the merge chat.'); }
     finally { setBusy(false); }
   };
-  const chats = roster.data ?? [];
-  return <div className="space-y-3 rounded-2xl border border-[var(--aglit-color-border)] p-3">
-    <div>
-      {roster.isPending && <p role="status" className="px-1 text-sm text-[var(--aglit-color-secondary)]">Loading chats…</p>}
-      {roster.isError && <p role="alert" className="px-1 text-sm text-[var(--aglit-color-danger)]">{roster.error.message}</p>}
-      {roster.isSuccess && !chats.length && <p className="px-1 text-sm text-[var(--aglit-color-secondary)]">No chats worked in this project today.</p>}
-      {chats.slice(0, 6).map(chat => <a key={chat.session_id} className={row}
-        href={buildEmployeeChatPath(chat.employee_id, { sessionId: chat.session_id, deviceId: project.deviceId })}
-        onClick={event => { event.preventDefault(); navigateToRemoteScopedChatSession(chat.session_id, { mode: 'text', employeeId: chat.employee_id, deviceId: project.deviceId }); }}>
-        <span className="min-w-0 flex-1 truncate">{chat.title || 'Untitled chat'}</span>
-        <span className={`text-xs ${chat.state === 'awaiting_input' ? 'font-medium text-[var(--aglit-color-text)]' : 'text-[var(--aglit-color-secondary)]'}`}>
-          {stateLabel[chat.state] ?? chat.state} {ago(chat.updated_at)}</span>
-      </a>)}
-      {chats.length > 6 && <p className="px-3 text-xs text-[var(--aglit-color-secondary)]">and {chats.length - 6} more</p>}
-    </div>
-    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={`deploys-${project.key}`}
-      attachmentStorageKey={attachmentKey} followUpMessage={note} onMessageChange={setNote}
-      allowAppCapture={false} allowAudioCapture={false} allowVideoCapture={false} allowSketchCapture={false} allowCameraCapture={false}
-      suggestedFollowUps={note.trim() ? undefined : ['Merge features']}
-      onSendClick={() => void merge()} followUpDisabled={busy} isLoadingOverride={busy}
-      placeholder="Merge features — optional note for the coordinator" /></div>
+  const label = (project: Project) => `${project.projectName}${showComputer ? ` · ${project.name}` : ''}`;
+  return <section aria-label="Project" className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">
-      <p className="min-w-0 flex-1 text-xs text-[var(--aglit-color-secondary)]">
-        <GitMerge size={12} className="mr-1 inline -translate-y-px" aria-hidden="true" />
-        Merge asks these chats to commit and push, then reports to you. Nothing pauses.
-      </p>
-      <button type="button" onClick={() => openPipelines()}
-        className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-xs font-medium hover:bg-[var(--aglit-color-raised)]">
-        <Rocket size={13} aria-hidden="true" />Release features
+      <div ref={menu} className="relative min-w-0 basis-full sm:basis-auto">
+        <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : 'No projects'}
+          disabled={projects.length < 2} open={open} onClick={() => setOpen(value => !value)} />
+        {open && <ul role="listbox" aria-label="Projects"
+          className="absolute left-0 top-full z-10 mt-1 max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-1 shadow-lg">
+          {projects.map(project => <li key={project.key} role="option" aria-selected={project.key === selected?.key}>
+            <button type="button" onClick={() => { onChoose(project.key); setOpen(false); }}
+              className={`flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm hover:bg-[var(--aglit-color-raised)] ${project.key === selected?.key ? 'font-medium' : ''}`}>
+              <span className="truncate">{label(project)}</span>
+            </button>
+          </li>)}
+        </ul>}
+      </div>
+      <button type="button" className={action} disabled={!selected || busy} onClick={() => void merge()}>
+        {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <GitMerge size={14} aria-hidden="true" />}
+        {busy ? 'Starting…' : 'Merge features'}
+      </button>
+      <button type="button" className={action} disabled={!selected} onClick={() => openPipelines(selected?.deviceId)}>
+        <Rocket size={14} aria-hidden="true" />Release features
       </button>
     </div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
-  </div>;
+  </section>;
 }
