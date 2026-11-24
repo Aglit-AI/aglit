@@ -781,13 +781,13 @@ function createDevicePipelineService(options = {}) {
           sendCancellation = cancellationAt > 0 && Boolean(canCancel) && !cancellationAcknowledged &&
             (!Number.isFinite(lastObservation) || cancellationAt > lastObservation ||
              observedAt < lastObservation || observedAt - lastObservation >= 60_000);
-          // Once the reference is known, the runner's receipt event drives
-          // observation. A lost admission reply can precede the durable row,
-          // so occasionally repeat the lookup using the original attempt ID.
+          // Receipt events drive prompt observation. Also poll stale references
+          // so a lost completion event cannot retain closed work indefinitely.
+          // Missing admissions use the same bounded recovery interval.
           if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation && !sendCancellation) {
-            const retryMissingReference = !attempt.execution &&
+            const retryStaleObservation =
               (observedAt < lastObservation || observedAt - lastObservation >= 5 * 60_000);
-            if (!attempt.remoteReceiptReady && !retryMissingReference) continue;
+            if (!attempt.remoteReceiptReady && !retryStaleObservation) continue;
             if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < 60_000) continue;
           }
           attempt.lastRemoteObservationAt = observedAt;
