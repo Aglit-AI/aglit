@@ -3,10 +3,15 @@ export type RemoteSessionStatus = 'active' | 'revoked' | 'expired';
 export interface RemoteSessionLocation {
   city?: string | null;
   region?: string | null;
+  /** Short region code, e.g. "CA". */
+  regionCode?: string | null;
+  /** ISO 3166-1 alpha-2 country code. */
   country?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   timezone?: string | null;
+  /** Network operator the request came through, e.g. "Comcast Cable". */
+  network?: string | null;
   accuracyRadiusKm?: number | null;
   lookupSource?: string | null;
   resolvedAt?: string | null;
@@ -70,6 +75,8 @@ export interface RemoteTwoFactorChallenge {
   userAgent?: string | null;
   userAgentSummary?: string | null;
   ipAddress?: string | null;
+  /** Approximate location of the requesting browser (IP geolocation; may be off for VPNs). */
+  location?: RemoteSessionLocation | null;
   code?: string | null;
   createdAt: string;
   expiresAt: string;

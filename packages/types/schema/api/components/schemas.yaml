@@ -450,6 +450,9 @@ components:
             region:
               type: string
               nullable: true
+            regionCode:
+              type: string
+              nullable: true
             country:
               type: string
               nullable: true
@@ -460,6 +463,9 @@ components:
               type: number
               nullable: true
             timezone:
+              type: string
+              nullable: true
+            network:
               type: string
               nullable: true
             accuracyRadiusKm:
@@ -533,6 +539,41 @@ components:
         ipAddress:
           type: string
           nullable: true
+        location:
+          type: object
+          nullable: true
+          description: Approximate location of the requesting browser from IP geolocation.
+          properties:
+            city:
+              type: string
+              nullable: true
+            region:
+              type: string
+              nullable: true
+            regionCode:
+              type: string
+              nullable: true
+            country:
+              type: string
+              nullable: true
+            latitude:
+              type: number
+              nullable: true
+            longitude:
+              type: number
+              nullable: true
+            timezone:
+              type: string
+              nullable: true
+            network:
+              type: string
+              nullable: true
+            accuracyRadiusKm:
+              type: number
+              nullable: true
+            lookupSource:
+              type: string
+              nullable: true
         attempts:
           type: integer
         lastAttemptAt:

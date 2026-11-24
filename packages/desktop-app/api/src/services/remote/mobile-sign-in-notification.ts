@@ -18,6 +18,9 @@ export function subscribeMobileSignInNotifications(
       if (sent.has(challenge.challengeId)) continue;
       sent.add(challenge.challengeId);
       const deviceLabel = Array.from(challenge.deviceLabel || challenge.userAgentSummary || 'New device').slice(0, 96).join('');
+      // Approximate place, only in the encrypted body, like the desktop prompt.
+      const near = [challenge.location?.city, challenge.location?.regionCode || challenge.location?.region]
+        .filter(Boolean).join(', ') || challenge.location?.country || '';
       // Keep the code out of banner text, routing metadata and notification logs.
       void send({
         type: 'sign_in_requested', title: 'Approve sign-in',
@@ -25,7 +28,7 @@ export function subscribeMobileSignInNotifications(
         data: { preferenceCategory: 'approvals' },
       }, {
         title: 'Approve sign-in',
-        body: `${deviceLabel} is trying to sign in as ${challenge.userEmail}. Open Aglit to review the request.`,
+        body: `${deviceLabel}${near ? ` near ${near}` : ''} is trying to sign in as ${challenge.userEmail}. Open Aglit to review the request.`,
         signInChallenge: {
           challengeId: challenge.challengeId, userEmail: challenge.userEmail,
           deviceLabel,

@@ -135,6 +135,7 @@ interface ChallengeContext {
   userAgent?: string | null;
   userAgentSummary?: string | null;
   ipAddress?: string | null;
+  location?: RemoteSessionLocation | null;
 }
 
 interface SessionValidationContext {
@@ -1012,6 +1013,7 @@ export class RemoteSessionService {
       pending.clientInstanceId = clientInstanceId ?? pending.clientInstanceId;
       pending.deviceLabel = label;
       pending.ipAddress = context.ipAddress ?? pending.ipAddress ?? null;
+      pending.location = context.location ?? pending.location ?? null;
       pending.userAgent = sanitizedUA ?? pending.userAgent ?? null;
       pending.userAgentSummary = summary ?? pending.userAgentSummary ?? null;
       this.markDirty();
@@ -1029,6 +1031,7 @@ export class RemoteSessionService {
       userAgent: sanitizedUA ?? null,
       userAgentSummary: summary ?? null,
       ipAddress: context.ipAddress ?? null,
+      location: context.location ?? null,
       code: this.generateChallengeCode(),
       createdAt: nowIso,
       expiresAt: new Date(Date.now() + CHALLENGE_LIFETIME_MS).toISOString(),
