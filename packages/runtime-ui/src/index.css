@@ -39,6 +39,9 @@ html.aglit-chat-view-transition::view-transition-group(*) {
 .aglit-web-mini-chat {
   zoom: 0.9;
   border-radius: 4px !important;
+  /* Off-screen dock cards skip layout and paint; each card has a fixed size. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 360px auto 400px;
 }
 
 .aglit-web-chat-dock {
