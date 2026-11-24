@@ -422,8 +422,18 @@ async function start() {
       waiters = [];
       logHealth('log', previous ? 'replacement_switched' : 'readiness_ready',
         {reason, previousWorkerPid: previous?.child.pid, switchMs: Math.round(performance.now() - startedAt)}, next);
-      // A short grace lets requests already admitted to the old backend finish.
-      if (previous) setTimeout(() => stopBackend(previous, 'replaced'), 2000).unref();
+      // Drain: requests already admitted to the old backend finish before it stops.
+      // Under load Dev requests take several seconds, so a fixed 2 s grace cut them off.
+      // Idle keep-alive sockets are closed at the 30 s cap.
+      if (previous) {
+        const drainStarted = Date.now();
+        const drain = setInterval(() => {
+          if (previous.sockets.size && Date.now() - drainStarted < 30_000) return;
+          clearInterval(drain);
+          stopBackend(previous, 'replaced', 'SIGTERM', {drainMs: Date.now() - drainStarted, openSockets: previous.sockets.size});
+        }, 500);
+        drain.unref();
+      }
     }
   };
   const unavailable = socket => {
