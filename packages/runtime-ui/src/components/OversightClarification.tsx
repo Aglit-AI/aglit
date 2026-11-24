@@ -1,9 +1,11 @@
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
 import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
-import { GlassComposer } from './notifications/ChatScreenStage';
+import { notificationComposerProps, readComposerAttachments } from './notifications/ChatScreenStage';
 import type { OversightItem } from './approvalOversightModel';
-import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
+import { ChatInputPanel } from './chat/shared/ChatInputPanel';
+import { RuntimeAPI } from '../api/runtime-api';
+import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import { submitNativeInputAnswer } from './chat/nativeUserInputReply';
 
 export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
@@ -21,14 +23,16 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
   const inFlight = useRef(false);
-  const submit = async (answers: NativeUserInputAnswers) => {
+  const attachmentKey = useAttachmentStorageKey(`notification-${row.sessionId}`, row.deviceId);
+  /** Answers the question, or (when files are attached) sends a chat message, as the chat does. */
+  const submit = async (work: () => Promise<void>) => {
     if (!action || inFlight.current) return;
     if (onSend) {
       if (action.employeeId !== row.employeeId || action.sessionId !== row.sessionId) {
         setError('The question no longer belongs to this chat.');
         return;
       }
-      onSend(async () => { await submitNativeInputAnswer(action, answers, row.deviceId ?? null); });
+      onSend(work);
       return;
     }
     inFlight.current = true;
@@ -39,7 +43,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       if (action.employeeId !== row.employeeId || action.sessionId !== row.sessionId) {
         throw new Error('The question no longer belongs to this chat.');
       }
-      await submitNativeInputAnswer(action, answers, row.deviceId ?? null);
+      await work();
       setPreviousAnswers({});
       setAnswer('');
       setSent(true);
@@ -56,12 +60,29 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   const questionIndex = Object.keys(previousAnswers).length;
   const question = questions[questionIndex];
   const lastQuestion = questionIndex === questions.length - 1;
-  const submitReply = (text: string) => {
-    const reply = text.trim();
-    if (!question || !reply || inFlight.current) return;
+  const options = (question?.options ?? []).map(option => ({
+    ...option, shown: option.label.replace(/\s*\(recommended\)\s*$/i, ''),
+  }));
+  const submitReply = async (text: string) => {
+    const reply = (options.find(option => option.shown === text)?.label ?? text).trim();
+    if (!question || inFlight.current) return;
+    const files = question.isSecret ? null : await readComposerAttachments(attachmentKey);
+    if (files?.attachments.length) {
+      const { employeeId, sessionId } = row;
+      void submit(async () => {
+        files.clear();
+        const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+        const result = await client.sendMessage(reply, employeeId, sessionId, {
+          deviceId: row.deviceId ?? null, clientMessageId: crypto.randomUUID(), attachments: files.attachments,
+        });
+        if (!result.success || result.sessionId !== sessionId) throw new Error('The answer could not be confirmed.');
+      });
+      return;
+    }
+    if (!reply) return;
     const answers = { ...previousAnswers, [question.id]: { answers: [reply] } };
     if (lastQuestion) {
-      void submit(answers);
+      void submit(() => submitNativeInputAnswer(action, answers, row.deviceId ?? null).then(() => undefined));
     } else {
       setPreviousAnswers(answers);
       setAnswer('');
@@ -72,13 +93,10 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   return <div className="space-y-3">
     <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
-      submitReply(answer);
+      void submitReply(answer);
     }}>
       {questions.length > 1 && <p className="text-xs text-[var(--aglit-color-secondary)]">Question {questionIndex + 1} of {questions.length}</p>}
       <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--aglit-color-text)]">{question.question}</p>
-      {question.options?.length ? <div className="flex min-w-0 gap-2 overflow-x-auto pb-1" role="group" aria-label="Suggested replies">{question.options.map(option =>
-        <SuggestedReplyChip key={option.label} label={option.label.replace(/\s*\(recommended\)\s*$/i, '')}
-          disabled={busy} title={option.description} onClick={() => submitReply(option.label)} />)}</div> : null}
       {question.isSecret ? <label className="block">
         <span className="sr-only">Private answer</span>
         <input type="password" autoComplete="off" value={answer} disabled={busy}
@@ -87,9 +105,11 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       </label> : null}
       {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     </form>
-    {!question.isSecret && <GlassComposer value={answer} onChange={setAnswer} onSubmit={() => submitReply(answer)}
-      placeholder={lastQuestion ? 'Or write an answer…' : 'Answer, then next question…'} disabled={busy} busy={busy}
-      label="Your answer" />}
+    {!question.isSecret && <div data-swipe-ignore><ChatInputPanel {...notificationComposerProps} sessionId={row.sessionId}
+      attachmentStorageKey={attachmentKey} followUpMessage={answer} onMessageChange={setAnswer}
+      suggestedFollowUps={options.map(option => option.shown)} onSendClick={override => void submitReply(override ?? answer)}
+      followUpDisabled={busy} isLoadingOverride={busy}
+      placeholder={options.length ? 'Or write an answer…' : lastQuestion ? 'Answer…' : 'Answer, then next question…'} /></div>}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
 }
