@@ -11,7 +11,7 @@ async function setupBrowser(control, ui, interactive, options = {}) {
     if (!profilePermissionRequired(browser)) return browser;
     ui.info('macOS blocked access to Chrome profile data. In System Settings → Privacy & Security → Files & Folders, enable Google Chrome for the Aglit app or helper named by macOS. This allows access to Chrome profile data, which may include sensitive browsing and sign-in data.');
     if (!interactive)
-      throw Error('Chrome profile access is required. Open System Settings → Privacy & Security → Files & Folders, allow Google Chrome for the named Aglit app/helper, then rerun aglit browser setup.');
+      throw Object.assign(Error('BROWSER_PROFILE_ACCESS_DENIED: Chrome profile access is required. A person must open System Settings → Privacy & Security → Files & Folders, allow Google Chrome for the named Aglit app/helper, then rerun aglit browser setup.'), {code:'BROWSER_PROFILE_ACCESS_DENIED'});
     const owner = await control('status');
     const assertOriginalOwner = async () => {
       const current = await control('status');

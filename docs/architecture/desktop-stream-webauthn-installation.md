@@ -30,6 +30,34 @@ is behind the prepared version. No Store publication, enrollment, private CRX
 server, general browser automation service, or new browser profile is needed for
 an existing installed unpacked extension.
 
+Dev and Staging Computer Use apps do the same for their own profile
+(`refreshManagedComputerUseExtension` in
+`packages/desktop-app/electron/computer-use-browser-setup.ts`). Each startup
+rewrites the `open-browser-use/native-host` launcher for the new runtime. About
+30 s later the app re-prepares `deploy/chrome-extension-managed/unpacked` when the
+bundled extension is newer, and never downgrades. It then asks the live extension
+for its version over the native bridge. When that version is behind, macOS opens
+`managed-update.html` in the connected Chrome and confirms the reload. The result
+is reported as `managedExtension` in `browser-status` and in the employee
+`setup.browser` status:
+
+- `current` or `reloaded`: no action needed.
+- `reload-pending`: Chrome is not connected, or the agent runs Windows. Chrome
+  picks up the managed copy the next time it starts the extension.
+- `stale-copy`: Chrome loaded the same ID from another folder. Load the managed
+  path once in chrome://extensions. Chrome offers no safe programmatic
+  load-unpacked.
+- `skipped`: production, or no managed copy yet (`aglit browser setup` creates
+  it).
+
+The Chrome extension Pipeline's `staging` stage
+(`packages/chrome-extension/scripts/update-staging-agent.cjs`) remains the
+fallback, and it installs extension commits before a runtime ships them. The
+bridge connection itself needs no Chrome profile access. Install detection and
+registration do, so `browser-status` reports `BROWSER_PROFILE_ACCESS_DENIED` and
+`permissionRequired: chrome-profile-access` only while the extension is not
+connected. That Files & Folders consent stays a human step.
+
 A fresh guest without an installed unpacked extension still needs first-time
 setup. The current updater detects that state rather than claiming installation.
 Seamless first-time VM setup remains an acceptance gate; inspect the VM installer's
