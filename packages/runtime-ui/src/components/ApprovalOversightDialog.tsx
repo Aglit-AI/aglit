@@ -16,6 +16,9 @@ import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
+import { OversightOpenScreen } from './OversightOpenScreen';
+import { SwipeDecision } from './SwipeDecision';
+import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
   type OversightApproval,
@@ -131,6 +134,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
   const [pending, setPending] = useState<SessionPausedAction>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [rejectRequestKey, setRejectRequestKey] = useState(0);
 
   useEffect(() => {
     if (kind === 'reply') return;
@@ -173,9 +177,12 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
   );
 
   return (
-    <>
+    <SwipeDecision disabled={!row.canApprove || Boolean(busy)}
+      onApprove={() => void onDecision(row, 'approve')} onReject={() => setRejectRequestKey(key => key + 1)}>
       {!row.canApprove && row.denialReason && <p className="text-sm text-[var(--aglit-color-secondary)]">{row.denialReason}</p>}
       <ToolDetailDialog
+        requireRejectionReason
+        rejectRequestKey={rejectRequestKey}
         inlineApproval
         execution={buildExecutionFromPendingApprovalModel(pending)}
         pendingApproval={pending}
@@ -194,7 +201,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
           return resolveSessionAssetSrc([scoped]) ?? scoped;
         }}
       />
-    </>
+    </SwipeDecision>
   );
 }
 
@@ -279,6 +286,7 @@ export function ApprovalOversightDialog({
       const outcome = await onDecision(row, action, reason);
       if (outcome.id !== row.id) throw new Error('The approval response did not match this request.');
       if (outcome.status === 'approved' || outcome.status === 'rejected' || outcome.status === 'already_resolved') {
+        if (outcome.status !== 'already_resolved') playHaptic(outcome.status === 'approved' ? 'success' : 'warning');
         finish(row);
       } else {
         setError(outcome.message || 'The request could not be resolved.');
@@ -352,16 +360,17 @@ export function ApprovalOversightDialog({
         {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>}
         {selected ? (
           <>
-            <div>
+            <div className="flex min-w-0 items-start justify-between gap-2">
               <NotificationChatLink {...selected.row} href={selected.kind === 'request' ? selected.row.chatPath
                 : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />
+              {selected.kind === 'request' && <OversightOpenScreen row={selected.row} onOpen={close} className="shrink-0" />}
             </div>
             {selected.kind === 'request' ? <>
               <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
                 onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)} />
               {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
             </> : <OversightStuckEmployee key={currentKey}
-              row={selected.row} onResolved={() => onTodoChatChanged?.()} />}
+              row={selected.row} onOpenScreen={close} onResolved={() => onTodoChatChanged?.()} />}
             <NotificationPager index={selectedIndex} total={attention.length}
               disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />
           </>
