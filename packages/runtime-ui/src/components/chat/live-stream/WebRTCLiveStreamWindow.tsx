@@ -301,14 +301,13 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       ? assignedDevices.selectedId
       : null;
   const webrtcStreamId = registeredDeviceId ? `device:${registeredDeviceId}` : streamId;
+  const isDeviceScopedDesktop = isDeviceScopedRemoteDesktopStream({
+    deviceId,
+    sessionId: webRtcSignalingSessionId,
+    streamType,
+  });
   const mediaScopeKey = JSON.stringify([
-    isDeviceScopedRemoteDesktopStream({
-      deviceId,
-      sessionId: webRtcSignalingSessionId,
-      streamType,
-    })
-      ? null
-      : employeeId,
+    isDeviceScopedDesktop ? null : employeeId,
     webRtcSignalingSessionId,
     deviceId,
     registeredDeviceId ?? deviceId,
@@ -1017,7 +1016,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcUnavailableMessage(null);
     setWebRtcBootstrapping(true);
     try {
-      if (isScopedRemoteChat() && webRtcSignalingSessionId) {
+      if (!isDeviceScopedDesktop && isScopedRemoteChat() && webRtcSignalingSessionId) {
         const auth = await getRuntimeAPI().checkAuth(
           webRtcSignalingSessionId,
           { signal: AbortSignal.timeout(12_000) }
@@ -1045,6 +1044,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       }
     }
   }, [
+    isDeviceScopedDesktop,
     mediaScopeKey,
     onRetryConnection,
     setRestartNonce,
