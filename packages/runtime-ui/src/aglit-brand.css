@@ -459,3 +459,26 @@ html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 
   .aglit-motion-dialog, [data-motion-state='closed'] .aglit-motion-dialog,
   .aglit-motion-fade[data-motion-state='closed'] { animation: none; }
 }
+
+/* Glass reaches inside dialogs: header strips are clear and cards/inputs are
+   translucent, so the blurred page shows through the whole panel. */
+:root:root :is([data-dialog-layout='modal'], .aglit-overlay-surface[data-responsive-overlay-layout='desktop']:not([data-dialog-layout]),
+  .aglit-dialog-mobile-page, .aglit-motion-page[data-motion-state]) .bg-white {
+  background-color: rgb(var(--aglit-color-raised-rgb) / 0.42) !important;
+}
+:root:root:root:root:root :is([data-dialog-layout], .aglit-overlay-surface) > :is(.bg-white.flex-shrink-0, .bg-white.flex-none) {
+  background-color: transparent !important;
+}
+/* Full-page phone dialogs and menus are glass sheets too: mostly opaque for
+   legibility, with the app faintly visible through a heavy blur. */
+:root:root [data-dialog-root='true'].aglit-dialog-mobile-page,
+:root:root .aglit-motion-page[data-motion-state] {
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.78) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(1.7);
+  backdrop-filter: blur(36px) saturate(1.7);
+}
+:root:root:root:root:root :is(.aglit-dialog-mobile-page, .aglit-motion-page[data-motion-state]) :is([data-dialog-layout], .aglit-overlay-surface) {
+  background-color: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
