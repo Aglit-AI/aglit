@@ -132,6 +132,7 @@ import { ChatReasoningDialogs } from './ChatReasoningDialogs';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
+import { ApprovalCard } from '../../approvals/ApprovalCard';
 import { MobileApprovalResourceIntent } from './MobileApprovalResourceIntent';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { FilePreviewDialog } from './FilePreviewDialog';
@@ -3520,7 +3521,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     rejectingToolId,
     isVoiceMode,
     autoApproveTools,
-    autoOpenApprovalDialog: !isMiniChatDialog,
+    // Approvals are decided on the card in the chat; the full dialog opens from Details.
+    autoOpenApprovalDialog: false,
 
     liveStreams,
     sessionIdForStreams,
@@ -3546,6 +3548,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ?.approvalResource
     : undefined;
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
+  const inlineApproval = isNativeApprovalPausedAction(effectivePendingApproval) && effectivePendingApproval.status === 'pending'
+    ? effectivePendingApproval : null;
+  const pendingApprovalCard = inlineApproval ? (
+    <ApprovalCard
+      approval={inlineApproval}
+      question={approvalRequestText || resolvePendingApprovalRequest(inlineApproval) || 'Approve this action?'}
+      preview={approvalPreview}
+      header={<p className="flex items-center gap-2 text-xs font-semibold text-neutral-700">
+        <span aria-hidden="true" className="size-2 rounded-full bg-amber-500" />Needs your approval
+      </p>}
+      canDecide
+      busy={approvalLoadingState.isApproving ? 'approve' : approvalLoadingState.isRejecting ? 'reject' : null}
+      onApprove={() => {
+        trackChatInteraction('chat_tool_approved', { approval_id: inlineApproval.id, tool_name: inlineApproval.tool?.name ?? undefined, surface: 'inline_card' });
+        void handleApproveTool(inlineApproval.id, { pendingApproval: inlineApproval });
+      }}
+      onReject={reason => {
+        trackChatInteraction('chat_tool_rejected', { approval_id: inlineApproval.id, surface: 'inline_card' });
+        void handleRejectTool(inlineApproval.id, reason, inlineApproval);
+      }}
+      onDetails={handleAvatarViewApprovalDetails}
+    />
+  ) : null;
 
   const { requestToolRejection, rejectReasonDialog } = useRejectReasonDialog({
     showRejectReasonDialog,
@@ -6913,6 +6938,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         pendingToolApproval={effectivePendingApproval}
         approvingToolId={approvingToolId}
         onReviewPendingApproval={handleAvatarViewApprovalDetails}
+        pendingApprovalCard={pendingApprovalCard}
         todos={queuedMessages}
         agentOverride={agent ?? undefined}
         conversationOnly={props.conversationOnly}

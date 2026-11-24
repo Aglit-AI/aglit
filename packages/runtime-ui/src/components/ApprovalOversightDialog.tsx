@@ -1,4 +1,4 @@
-import { buildEmployeeChatPath, isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
+import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Bell, ChevronLeft, ChevronRight, CircleAlert, ClipboardCheck, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
@@ -19,7 +19,7 @@ import { OversightStuckEmployee } from './OversightStuckEmployee';
 import { OversightOpenScreen } from './OversightOpenScreen';
 import { ChatScreenStage, glassPillClass, type StageChrome, type StageSwipe } from './notifications/ChatScreenStage';
 import { playHaptic } from '../utils/haptics';
-import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
+import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
   type OversightApproval,
   type OpenTodoChat,
@@ -30,6 +30,8 @@ import {
 } from './approvalOversightModel';
 import { ToolDetailDialog } from './chat/ToolDetailDialog';
 import { resolvePendingApprovalRequest } from './chat/utils/toolReason';
+import { resolveApprovalPreview } from './chat/dialog/approvalPreview';
+import { ApprovalCard } from './approvals/ApprovalCard';
 import { resolveSessionAssetSrc } from './shared/SecureMedia';
 import { appendSessionAssetDeviceScope } from './shared/secureMediaRouting';
 
@@ -48,13 +50,13 @@ export interface ApprovalOversightDialogProps {
 
 const button = 'min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 const queueAction = `${secondaryApprovalActionClass} min-w-0 flex-1 basis-0`;
-const bigAction = '!min-h-11 !text-sm';
 
 // One verified read per pending request, shared by the open card and the
 // prefetch of its neighbours, so paging through Notifications does not wait.
 const PREVIEW_REUSE_MS = 60_000;
-const previewReads = new Map<string, { at: number; promise: Promise<SessionPausedAction> }>();
-function readPendingRequest(row: OversightItem, fresh = false): Promise<SessionPausedAction> {
+type PendingRead = { approval: SessionPausedAction; streams: LiveStream[] };
+const previewReads = new Map<string, { at: number; promise: Promise<PendingRead> }>();
+function readPendingRequest(row: OversightItem, fresh = false): Promise<PendingRead> {
   const key = JSON.stringify([oversightKey(row), row.kind]);
   const now = Date.now();
   for (const [entryKey, entry] of previewReads) if (now - entry.at >= PREVIEW_REUSE_MS) previewReads.delete(entryKey);
@@ -72,7 +74,9 @@ function readPendingRequest(row: OversightItem, fresh = false): Promise<SessionP
         .find(item => item.approval.id === id &&
           (kind === 'approval' ? isNativeApprovalPausedAction(item.approval) : item.approval.type === 'manual'));
       if (!action) throw new Error('This request is no longer pending. Reopen Notifications to check for new requests.');
-      return action.approval;
+      const streams = Object.values(chat.liveStreamSnapshots ?? {})
+        .filter((stream): stream is LiveStream => Boolean(stream && typeof stream === 'object'));
+      return { approval: action.approval, streams };
     });
   const entry = { at: now, promise };
   previewReads.set(key, entry);
@@ -173,16 +177,6 @@ function usePagedSelection<T extends { key: string }>(entries: readonly T[]) {
 }
 
 
-/** The approval's subject in one line: the command, address or path it acts on. */
-function approvalDetail(pending: SessionPausedAction): string | null {
-  const args = pending.tool?.arguments ?? {};
-  for (const key of ['command', 'cmd', 'url', 'path', 'file_path', 'query', 'text']) {
-    const value = args[key];
-    if (typeof value === 'string' && value.trim()) return value.trim();
-  }
-  return typeof args.action === 'string' ? `${pending.tool?.name ?? 'Tool'} · ${args.action}` : pending.tool?.name ?? null;
-}
-
 function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, onResolved }: {
   row: OversightItem;
   busy: 'approve' | 'reject' | null;
@@ -194,85 +188,57 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
 }) {
   const { id, deviceId, employeeId, sessionId, kind } = row;
   const scope = { deviceId, employeeId, sessionId };
-  const [pending, setPending] = useState<SessionPausedAction>();
+  const [read, setRead] = useState<PendingRead>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState('');
   const [details, setDetails] = useState(false);
 
   useEffect(() => {
     if (kind === 'reply') return;
     let current = true;
     setError('');
-    setPending(undefined);
+    setRead(undefined);
     // A retry must not reuse the failed or outdated read.
     readPendingRequest(row, retry > 0).then(
-      approval => { if (current) setPending(approval); },
+      value => { if (current) setRead(value); },
       failure => { if (current) setError(failure instanceof Error ? failure.message : 'Unable to load the request.'); },
     );
     return () => { current = false; };
     // row is identified by these fields.
   }, [id, deviceId, employeeId, sessionId, kind, retry]);
 
+  const scopeAsset = (value: string) => {
+    const scoped = appendSessionAssetDeviceScope(value, { deviceId, employeeId });
+    return resolveSessionAssetSrc([scoped]) ?? scoped;
+  };
   const stage = (card: ReactNode, swipe?: StageSwipe) =>
-    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice}
-      swipe={swipe} card={<>{chrome.header}{card}</>} />;
+    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} swipe={swipe} card={card} />;
 
-  if (row.kind === 'reply') return stage(<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} />);
-  if (error) return stage(<div className="space-y-2">
+  if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} /></>);
+  if (error) return stage(<>{chrome.header}<div className="space-y-2">
     <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>
     <button type="button" className={queueAction} onClick={() => setRetry(count => count + 1)}>Retry request</button>
-  </div>);
-  if (!pending) return stage(<p role="status" className="text-sm text-neutral-600">Loading request…</p>);
+  </div></>);
+  if (!read) return stage(<>{chrome.header}<p role="status" className="text-sm text-neutral-600">Loading request…</p></>);
+  const pending = read.approval;
 
-  if (row.kind === 'clarification') return stage(pending.userInputRequest
+  if (row.kind === 'clarification') return stage(<>{chrome.header}{pending.userInputRequest
     ? <OversightClarification row={row} action={pending} onBusyChange={onReplyBusyChange} onAnswered={onResolved} />
-    : <p className="whitespace-pre-wrap break-words text-[15px] font-medium">{row.question}</p>);
+    : <p className="whitespace-pre-wrap break-words text-[15px] font-medium">{row.question}</p>}</>);
 
   const question = resolvePendingApprovalRequest(pending) || pending.message || 'Approve this action?';
-  const detail = approvalDetail(pending);
-  const canDecide = row.canApprove && !busy;
-  const startReject = () => { if (canDecide) setRejecting(true); };
-  return stage(<>
-    <p className="whitespace-pre-wrap break-words text-[15px] font-medium leading-snug">{question}</p>
-    {detail && detail !== question && <p className="line-clamp-3 break-all font-mono text-xs text-neutral-600">{detail}</p>}
-    {typeof pending.riskScore === 'number' && pending.riskScore >= 70 &&
-      <p className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">High risk · {pending.riskScore}</p>}
-    {!row.canApprove && row.denialReason && <p className="text-xs text-neutral-600">{row.denialReason}</p>}
-    {details && <div data-swipe-ignore className="max-h-72 overflow-y-auto rounded-xl border border-neutral-200 bg-white">
-      <ToolDetailDialog inlineApproval renderInline execution={buildExecutionFromPendingApprovalModel(pending)}
-        pendingApproval={pending} approvalRequest={question} sessionId={sessionId} employeeId={employeeId} deviceId={deviceId}
-        onClose={() => setDetails(false)} canDecide={false}
-        resolveAssetUrl={value => {
-          const scoped = appendSessionAssetDeviceScope(value, { deviceId, employeeId });
-          return resolveSessionAssetSrc([scoped]) ?? scoped;
-        }} />
-    </div>}
-    {rejecting ? <form className="space-y-2" onSubmit={event => {
-      event.preventDefault();
-      if (reason.trim() && canDecide) void onDecision(row, 'reject', reason.trim());
-    }}>
-      <textarea rows={2} maxLength={2000} value={reason} autoFocus required disabled={busy === 'reject'}
-        onChange={event => setReason(event.target.value)} placeholder="Why? Tell the employee what to do instead…"
-        className="block w-full resize-none rounded-2xl border border-neutral-200 bg-white/80 px-3 py-2 text-base text-neutral-950 focus:outline-none focus:ring-1 focus:ring-neutral-400" />
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" className={`${secondaryApprovalActionClass} ${bigAction}`} disabled={busy === 'reject'}
-          onClick={() => { setRejecting(false); setReason(''); }}>Cancel</button>
-        <button type="submit" className={`${primaryApprovalActionClass} ${bigAction}`} disabled={!canDecide || !reason.trim()}>
-          {busy === 'reject' ? 'Rejecting…' : 'Reject'}
-        </button>
-      </div>
-    </form> : <div className="grid grid-cols-2 gap-2">
-      <button type="button" className={`${secondaryApprovalActionClass} ${bigAction}`} disabled={!canDecide} onClick={startReject}>Reject</button>
-      <button type="button" className={`${primaryApprovalActionClass} ${bigAction}`} disabled={!canDecide}
-        onClick={() => void onDecision(row, 'approve')}>{busy === 'approve' ? 'Approving…' : 'Approve'}</button>
-    </div>}
-    <button type="button" onClick={() => setDetails(value => !value)}
-      className="mx-auto block text-xs font-medium text-neutral-600 underline-offset-4 hover:underline">
-      {details ? 'Hide details' : 'Details'}
-    </button>
-  </>, rejecting ? undefined : { onApprove: () => void onDecision(row, 'approve'), onReject: startReject, disabled: !canDecide });
+  const preview = resolveApprovalPreview(pending, { sessionIdForStreams: sessionId, liveStreams: read.streams, resolveFrame: scopeAsset });
+  return <>
+    <ApprovalCard approval={pending} question={question} preview={preview} showPreview="click" header={chrome.header}
+      canDecide={row.canApprove} busy={busy} denialReason={row.denialReason}
+      onApprove={() => void onDecision(row, 'approve')} onReject={reason => void onDecision(row, 'reject', reason)}
+      onDetails={() => setDetails(true)}
+      frame={(card, swipe) => stage(card, swipe)} />
+    {details && <ToolDetailDialog execution={buildExecutionFromPendingApprovalModel(pending)}
+      pendingApproval={pending} approvalRequest={question} sessionId={sessionId} employeeId={employeeId} deviceId={deviceId}
+      onClose={() => setDetails(false)} canDecide={false} resolveAssetUrl={scopeAsset}
+      streamPreview={preview ? { ...preview } : null} />}
+  </>;
 }
 
 export function ApprovalOversightDialog({
