@@ -30,17 +30,7 @@ required. A source fix is not live until the installed application and superviso
 have both been verified. Do not treat the checkout revision or a controller-only update as
 evidence that the application worker has changed.
 
-Run the focused behavioral checks serially:
-
-```sh
-node --test --test-concurrency=1 packages/desktop-app/api/src/services/core/sqlite-storage-worker-contention.test.cjs
-```
-
-The tests use disposable databases and actual independent SQLite connections. They exercise a
-writer held past the previous five second timeout, unrelated read availability, ordered puts and
-deletes, atomic task enqueue retries, conditional cursor ordering, exhausted retries and recovery
-after validation errors. The existing `sqlite-storage-backend.unit.test.ts` covers subscriptions,
-cross-generation writes, read coalescing and legacy import/tombstone compatibility.
+On an owned Staging runtime, verify that an enqueued task is claimed once and that reads stay responsive while writes are busy.
 
 For a live incident, compare slow storage operations, generation proxy timeouts and runtime
 event-loop/disk pressure at the same timestamp. Health success alone does not prove sign-in or
@@ -56,14 +46,4 @@ cannot reach the handler when the shared settings read later completes. Other ca
 use that shared read; cancellation does not cancel or invalidate it. Explicit tool approvals and
 long-running tool execution retain their existing execution budgets.
 
-Run the focused admission tests with the repository's TypeScript runner:
-
-```sh
-tsx --test --test-concurrency=1 packages/desktop-app/api/src/utils/route-admission.test.ts
-node --test --test-concurrency=1 packages/desktop-app/api/src/services/core/sqlite-storage-contention.test.cjs
-```
-
-The storage check holds an independent writer beyond five seconds, tests health/settings reads,
-and holds a permanent lock through the real 15-second recovery budget before verifying recovery.
-These checks prevent admission from hanging or executing after abandonment; they do not guarantee
-that storage, disk, native UI automation, or remote services will always be available.
+Compile the affected runtime package. In Staging, verify that a canceled request never starts its tool and that a fresh request can proceed after settings become available.
