@@ -62,11 +62,13 @@ const lastWords = (reply: string) => {
  * its screen to take over; a typed line tells it what to do. Before acting, the
  * chat is checked again so a teammate who already got it going is not doubled.
  */
-export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScreen }: {
+export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScreen, onSend }: {
   row: OpenTodoChat;
   chrome?: StageChrome;
   onResolved: () => void;
   onOpenScreen?: () => void;
+  /** Sends behind the next card instead of waiting here. */
+  onSend?: (task: () => Promise<void>) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState<'send' | 'continue' | 'cancel' | 'reassign' | null>(null);
@@ -162,9 +164,28 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     finally { setBusy(null); inFlight.current = false; }
   };
 
+  /** Sends a message to the chat behind the next card; Continue skips it if a teammate already moved the chat. */
+  const sendBehind = (text: string, onlyIfStill: boolean) => {
+    if (!onSend || transferPending) return false;
+    const id = crypto.randomUUID();
+    const seen = baseline.isSuccess ? baseline.data : undefined;
+    playHaptic('success');
+    onSend(async () => {
+      if (onlyIfStill && seen !== undefined && (await readChatActivity(scope).catch(() => seen)) !== seen) return;
+      const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+      const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id });
+      if (!result.success || result.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
+    });
+    return true;
+  };
+
   // A typed instruction is the person's own words, so it is sent even when a
   // teammate also nudged the employee.
-  const send = () => runAction('send', async () => {
+  const send = () => {
+    if (draft.trim() && sendBehind(draft.trim(), false)) return;
+    return sendNow();
+  };
+  const sendNow = () => runAction('send', async () => {
     const text = draft.trim();
     if (!text || transferPending) return;
     if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
@@ -179,7 +200,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     onResolved();
   });
 
-  const continueWork = () => runAction('continue', async () => {
+  const continueWork = () => {
+    if (sendBehind(continueMessage(openTodos.map(item => item.content.trim()).filter(Boolean)), true)) return;
+    return continueNow();
+  };
+  const continueNow = () => runAction('continue', async () => {
     if (transferPending || !(await stillStuck())) return;
     const text = continueMessage(openTodos.map(item => item.content.trim()).filter(Boolean));
     if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
@@ -225,13 +250,13 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
   const locked = Boolean(busy || transferPending);
   const card = <>
     {chrome.header}
-    <p className="break-words text-[15px] leading-snug text-neutral-950">
+    <p className="break-words text-sm leading-snug text-[var(--aglit-color-text)]">
       {replyText && !latestReply.isError
         ? <>Said <span className="font-medium">“{lastWords(replyText)}”</span> and stopped.</>
         : <>Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.</>}
     </p>
-    {next && <p className="break-words text-xs text-neutral-600">
-      Next to-do: <span className="font-medium text-neutral-800">{next.content}</span> · {left} left
+    {next && <p className="break-words text-xs text-[var(--aglit-color-secondary)]">
+      Next to-do: <span className="font-medium text-[var(--aglit-color-text)]">{next.content}</span> · {left} left
     </p>}
     <div className="grid grid-cols-2 gap-2">
       <OversightOpenScreen row={row} onOpen={onOpenScreen} label="Take over" className={`min-w-0 ${bigAction}`} />
@@ -242,10 +267,10 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     </div>
     <GlassComposer value={draft} onChange={setDraft} onSubmit={() => void send()} disabled={locked}
       busy={busy === 'send'} placeholder="Or tell it what to do…" label="Tell the employee what to do" />
-    {notice && <p role="status" className="text-xs font-medium text-neutral-700">{notice}</p>}
-    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
+    {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
     <button type="button" aria-expanded={more} onClick={() => setMore(value => !value)}
-      className="mx-auto flex items-center gap-1 text-xs font-medium text-neutral-600 underline-offset-4 hover:underline">
+      className="mx-auto flex items-center gap-1 text-xs font-medium text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline">
       {more ? 'Less' : 'All to-dos, cancel or reassign'} <ChevronDown size={12} className={more ? 'rotate-180' : ''} aria-hidden="true" />
     </button>
     {more && <div className="space-y-2">

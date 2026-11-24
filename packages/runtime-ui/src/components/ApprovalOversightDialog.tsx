@@ -270,10 +270,14 @@ export function ApprovalOversightDialog({
   };
 
   const requests = items.filter(item => !resolved.has(oversightKey(item)))
-    .sort((a, b) => Number(undecidable(a)) - Number(undecidable(b)) || a.requestedAt.localeCompare(b.requestedAt));
+    .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+  const [hiddenStuck, setHiddenStuck] = useState<Set<string>>(() => new Set());
+  const request = (row: OversightItem) => ({ kind: 'request' as const, key: oversightKey(row), row });
+  // Requests another person must decide wait at the very end, after stopped employees.
   const attention: AttentionEntry[] = [
-    ...requests.map(row => ({ kind: 'request' as const, key: oversightKey(row), row })),
-    ...todoChats.map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
+    ...requests.filter(row => !undecidable(row)).map(request),
+    ...todoChats.filter(row => !hiddenStuck.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
+    ...requests.filter(undecidable).map(request),
   ];
   const { selected, index: selectedIndex, currentKey, adjacent: adjacentRequest, select: setSelectedKey } =
     usePagedSelection(attention);
@@ -318,7 +322,7 @@ export function ApprovalOversightDialog({
     task().then(() => onResolved(row), failure => {
       handled.current.delete(key);
       setResolved(previous => { const next = new Set(previous); next.delete(key); return next; });
-      attentionNotice.flash(`${failure instanceof Error ? failure.message : 'That did not send.'} It is back in the list.`);
+      attentionNotice.flash(`Not sent (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
     });
   };
 
@@ -382,7 +386,7 @@ export function ApprovalOversightDialog({
             task().then(() => onTodoChatChanged?.(), failure => {
               reviewHandled.current.delete(current.key);
               setHiddenReviews(previous => { const next = new Set(previous); next.delete(current.key); return next; });
-              reviewNotice.flash(`${failure instanceof Error ? failure.message : 'That did not send.'} It is back in the list.`);
+              reviewNotice.flash(`Not sent (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
             });
           };
           return <OversightReviewChat key={review.currentKey} row={current.row}
@@ -424,7 +428,17 @@ export function ApprovalOversightDialog({
           const teammate = attentionNotice.notice || undefined;
           if (selected.kind === 'stuck') {
             const stuck = selected;
-            return <OversightStuckEmployee key={currentKey} row={stuck.row} onOpenScreen={close}
+            const sendStuck = (task: () => Promise<void>) => {
+              handled.current.add(stuck.key);
+              setHiddenStuck(previous => new Set(previous).add(stuck.key));
+              setSelectedKey(adjacentRequest(1)?.key);
+              task().then(() => onTodoChatChanged?.(), failure => {
+                handled.current.delete(stuck.key);
+                setHiddenStuck(previous => { const next = new Set(previous); next.delete(stuck.key); return next; });
+                attentionNotice.flash(`Not sent (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
+              });
+            };
+            return <OversightStuckEmployee key={currentKey} row={stuck.row} onOpenScreen={close} onSend={sendStuck}
               chrome={{ top, notice: teammate, header: <StageHeader kind="stuck" chat={chat} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
