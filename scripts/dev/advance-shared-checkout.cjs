@@ -63,18 +63,21 @@ function entryMode(git, commit, file) {
 
 /**
  * Every version of `file` that a commit in from..to wrote. A local copy that is
- * byte-identical to one of them holds nothing unpublished: it is a stale copy of
+ * identical in content and regular-file mode to one of them holds nothing
+ * unpublished: it is a stale copy of
  * upstream work (for example a change committed on the shared checkout and also
  * published from elsewhere), so the newest upstream version can replace it.
  */
-function publishedBlobs(git, from, to, file) {
+function publishedEntries(git, from, to, file) {
   const out = git.text(['log', '--raw', '--no-renames', '--no-abbrev', '--format=', `${from}..${to}`, '--', file]);
-  const blobs = new Set();
+  const entries = new Set();
   for (const line of out.split('\n')) {
     const fields = line.startsWith(':') ? line.split('\t')[0].split(' ') : null;
-    if (fields && fields[3] !== ZERO) blobs.add(fields[3]);
+    if (fields && ['100644', '100755'].includes(fields[1]) && fields[3] !== ZERO) {
+      entries.add(`${fields[1]}:${fields[3]}`);
+    }
   }
-  return blobs;
+  return entries;
 }
 
 /** Merge `ref` into `head` without touching the checkout. Returns {target, conflicts, autoResolved}. */
@@ -98,7 +101,8 @@ function mergeCommit(git, head, ref, branch, resolutions = {}) {
     for (const file of conflicted) {
       if (Object.hasOwn(resolutions, file)) continue;
       const ours = blobAt(head, file);
-      if (ours && ours.mode !== '160000' && publishedBlobs(git, base, other, file).has(ours.blob)) {
+      if (ours && ['100644', '100755'].includes(ours.mode) &&
+          publishedEntries(git, base, other, file).has(`${ours.mode}:${ours.blob}`)) {
         upstreamEntry.set(file, blobAt(other, file));
         autoResolved.push({ path: file, reason: `${branch.replace(/^refs\/heads\//, '')}'s version was already published in ${ref}` });
       }
@@ -159,7 +163,7 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
         continue;
       }
       const disk = diskState(git, root, entry.path);
-      const atOld = entry.status === 'A' ? disk === null : disk?.blob === entry.oldBlob;
+      const atOld = entry.status === 'A' ? disk === null : disk?.blob === entry.oldBlob && disk.mode === entry.oldMode;
       const atNew = entry.status === 'D' ? disk === null : disk?.blob === entry.newBlob && disk.mode === entry.newMode;
       if (atNew) { plan.push({ ...entry, action: 'index', disk }); continue; }
       if (atOld) { plan.push({ ...entry, action: entry.status === 'D' ? 'delete' : 'write', disk }); continue; }
@@ -169,9 +173,14 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
       }
       // The "edit" on disk is an exact copy of a version the move itself publishes:
       // nothing of anyone's is unpublished, so take the newest version.
-      if (disk && disk.mode !== 'other' && publishedBlobs(git, head, result.target, entry.path).has(disk.blob)) {
+      if (disk && ['100644', '100755'].includes(disk.mode) &&
+          publishedEntries(git, head, result.target, entry.path).has(`${disk.mode}:${disk.blob}`)) {
         plan.push({ ...entry, action: entry.status === 'D' ? 'delete' : 'write', disk });
         result.autoResolved.push({ path: entry.path, reason: 'the file on disk was an already published version' });
+        continue;
+      }
+      if (disk && disk.mode !== entry.oldMode && disk.mode !== entry.newMode) {
+        conflicts.push({ path: entry.path, kind: 'local', reason: 'local file mode differs from both base and incoming modes' });
         continue;
       }
       if (entry.status !== 'M' || !disk || disk.mode === '120000' || entry.newMode === '120000') {
@@ -192,7 +201,8 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
     // that landed while we planned is never overwritten.
     for (const item of plan) {
       const now = diskState(git, root, item.path);
-      if ((now?.blob ?? null) !== (item.disk?.blob ?? null)) throw Error(`${item.path} changed while planning; nothing was written. Run again.`);
+      if ((now?.blob ?? null) !== (item.disk?.blob ?? null) ||
+          (now?.mode ?? null) !== (item.disk?.mode ?? null)) throw Error(`${item.path} changed while planning; nothing was written. Run again.`);
     }
     const indexLines = [];
     for (const item of plan) {
