@@ -1297,7 +1297,7 @@ function createDevicePipelineService(options = {}) {
     if(run.imported||run.historicalOnly)continue;
     for(const command of run.commands){
       const node=run.nodes.find(item=>item.key===command.id),attempt=command.attempts.at(-1);
-      if(node?.command!=='build'||node.agent||command.status!=='interrupted'||attempt?.kind!=='command'||attempt.closureConfirmed===true)continue;
+      if(!require('./device-pipeline-command-recovery.cjs').BUILD_COMMANDS.has(node?.command)||node.agent||command.status!=='interrupted'||attempt?.kind!=='command'||attempt.closureConfirmed===true)continue;
       const key=run.id+'\0'+attempt.id,last=closureInspections.get(key);
       if(last&&Date.now()-last<60000)continue;
       closureInspections.set(key,Date.now());

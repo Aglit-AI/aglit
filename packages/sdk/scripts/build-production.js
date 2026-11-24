@@ -63,6 +63,112 @@ async function obfuscateFile(filePath) {
   }
 }
 
+// Desktop build:deps opts in with --desktop-build-cache: a clean tree builds
+// byte-identical SDK output for the same inputs (the obfuscator is seeded), so a
+// private device-local cache keyed by the content of every input restores dist/.
+// Each entry carries a sha256 manifest checked on restore. The receipt is always
+// rewritten and records the restore; SDK publication builds cold and rejects it.
+const CACHE_ROOT = path.join(require('node:os').homedir(), '.aglit-ai', 'cache', 'sdk-production-build');
+const CACHE_SKIP = new Set(['node_modules', 'dist', '.cache', 'coverage', '.nx', '.turbo']);
+const CACHE_TOOLS = ['esbuild', 'dts-bundle-generator', 'typescript', 'javascript-obfuscator'];
+const sha256 = data => createHash('sha256').update(data).digest('hex');
+function tsconfigChain() {
+  const files = new Set(['tsconfig.base.json', 'tsconfig.json']);
+  let next = path.join(ROOT_DIR, 'tsconfig.publish.json');
+  for (let depth = 0; next && depth < 8; depth++) {
+    files.add(path.relative(path.join(ROOT_DIR, '..', '..'), next).split(path.sep).join('/'));
+    const text = fs.readFileSync(next, 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    const parent = /"extends"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+    next = parent && (parent.startsWith('.') ? path.resolve(path.dirname(next), parent.endsWith('.json') ? parent : parent + '.json') : null);
+  }
+  return [...files];
+}
+function buildCacheKey(skipObfuscation) {
+  const hash = createHash('sha256').update(JSON.stringify({kind: 'aglit-sdk-build-cache-v2', node: process.version, skipObfuscation,
+    tools: CACHE_TOOLS.map(name => {
+      try { return name + '@' + fs.readFileSync(require.resolve(name + '/package.json', {paths: [ROOT_DIR]}), 'utf8'); } catch { return name + '@missing'; }
+    })}));
+  const visit = relative => {
+    const file = path.join(ROOT_DIR, '..', '..', relative);
+    const stat = fs.lstatSync(file, {throwIfNoEntry: false});
+    if (!stat) return hash.update('missing\0' + relative + '\0');
+    if (stat.isSymbolicLink()) return hash.update('link\0' + relative + '\0' + fs.readlinkSync(file) + '\0');
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(file).sort()) if (!CACHE_SKIP.has(name)) visit(relative + '/' + name);
+      return;
+    }
+    hash.update('file\0' + relative + '\0').update(fs.readFileSync(file)).update('\0');
+  };
+  // SOURCE_PATHS covers this script, packages/sdk/package.json and tsconfigs, and pnpm-lock.yaml.
+  for (const name of [...SOURCE_PATHS, ...tsconfigChain()]) visit(name);
+  return hash.digest('hex');
+}
+function listFiles(directory, prefix = '') {
+  const files = [];
+  for (const item of fs.readdirSync(directory, {withFileTypes: true})) {
+    const relative = prefix + item.name;
+    if (item.isDirectory()) files.push(...listFiles(path.join(directory, item.name), relative + '/'));
+    else if (item.isFile()) files.push(relative);
+    else throw new Error('SDK build cache contains an unexpected entry: ' + relative);
+  }
+  return files;
+}
+function restoreBuildCache(key) {
+  const entry = path.join(CACHE_ROOT, key);
+  if (!fs.existsSync(entry)) return false;
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(entry, 'manifest.json'), 'utf8'));
+    const stored = listFiles(path.join(entry, 'files')).sort();
+    const expected = Object.keys(manifest.files || {}).sort();
+    if (manifest.kind !== 'aglit-sdk-build-cache-entry-v1' || manifest.key !== key || !expected.length ||
+      JSON.stringify(stored) !== JSON.stringify(expected)) throw new Error('entry does not match its manifest');
+    const contents = expected.map(name => {
+      const data = fs.readFileSync(path.join(entry, 'files', name));
+      if (sha256(data) !== manifest.files[name]) throw new Error('hash mismatch for ' + name);
+      return [name, data];
+    });
+    for (const [name, data] of contents) {
+      fs.mkdirSync(path.dirname(path.join(DIST_DIR, name)), {recursive: true});
+      fs.writeFileSync(path.join(DIST_DIR, name), data);
+    }
+    fs.utimesSync(entry, new Date(), new Date());
+    return true;
+  } catch (error) {
+    console.warn('   SDK build cache entry rejected (' + error.message + '); rebuilding');
+    fs.rmSync(entry, {recursive: true, force: true});
+    fs.rmSync(DIST_DIR, {recursive: true, force: true});
+    fs.mkdirSync(DIST_DIR, {recursive: true});
+    return false;
+  }
+}
+function storeBuildCache(key) {
+  const staging = path.join(CACHE_ROOT, '.tmp-' + process.pid + '-' + key);
+  try {
+    fs.mkdirSync(CACHE_ROOT, {recursive: true, mode: 0o700});
+    fs.chmodSync(CACHE_ROOT, 0o700);
+    fs.rmSync(staging, {recursive: true, force: true});
+    const files = {};
+    for (const name of listFiles(DIST_DIR)) {
+      if (name === 'release-build.json') continue;
+      const data = fs.readFileSync(path.join(DIST_DIR, name));
+      const target = path.join(staging, 'files', name);
+      fs.mkdirSync(path.dirname(target), {recursive: true, mode: 0o700});
+      fs.writeFileSync(target, data, {mode: 0o600});
+      files[name] = sha256(data);
+    }
+    fs.writeFileSync(path.join(staging, 'manifest.json'), JSON.stringify({kind: 'aglit-sdk-build-cache-entry-v1', key, files}) + '\n', {mode: 0o600});
+    fs.chmodSync(staging, 0o700);
+    fs.rmSync(path.join(CACHE_ROOT, key), {recursive: true, force: true});
+    fs.renameSync(staging, path.join(CACHE_ROOT, key));
+    const entries = fs.readdirSync(CACHE_ROOT).filter(name => /^[a-f0-9]{64}$/.test(name))
+      .map(name => ({name, at: fs.statSync(path.join(CACHE_ROOT, name)).mtimeMs})).sort((a, b) => b.at - a.at);
+    for (const old of entries.slice(4)) fs.rmSync(path.join(CACHE_ROOT, old.name), {recursive: true, force: true});
+  } catch (error) {
+    fs.rmSync(staging, {recursive: true, force: true});
+    console.warn('   SDK build cache not stored: ' + error.message);
+  }
+}
+
 async function main() {
   const skipObfuscation = process.argv.includes('--skip-obfuscation');
   const sourceCommit = git(['rev-parse', 'HEAD']);
@@ -74,6 +180,11 @@ async function main() {
   if (fs.existsSync(DIST_DIR)) {
     fs.rmSync(DIST_DIR, { recursive: true });
   }
+  const cacheKey = process.argv.includes('--desktop-build-cache') && process.env.AGLIT_SDK_BUILD_CACHE !== '0' ? buildCacheKey(skipObfuscation) : null;
+  const cacheRestored = Boolean(cacheKey) && (fs.mkdirSync(DIST_DIR, {recursive: true}), restoreBuildCache(cacheKey));
+  if (cacheRestored) {
+    console.log('2-4. Restored the verified SDK build for unchanged inputs (' + cacheKey.slice(0, 12) + ')');
+  } else {
 
   // Every supported subpath includes its workspace code and declaration closure.
   // Installed consumers need only the public undici dependency, never our repo.
@@ -147,6 +258,8 @@ async function main() {
   } else {
     console.log('4. Skipping obfuscation (--skip-obfuscation flag)');
   }
+  if (cacheKey && buildCacheKey(skipObfuscation) === cacheKey) storeBuildCache(cacheKey);
+  }
 
   if (git(['rev-parse', 'HEAD']) !== sourceCommit) throw new Error('SDK source changed during its build');
   const scopedPaths = SOURCE_PATHS.map(name => '../../' + name);
@@ -160,7 +273,7 @@ async function main() {
     }
   }
   inventory(DIST_DIR);
-  fs.writeFileSync(path.join(DIST_DIR, 'release-build.json'), JSON.stringify({kind: 'aglit-sdk-build-v1', sourceCommit, sourceDirty, obfuscated: !skipObfuscation, files}) + '\n');
+  fs.writeFileSync(path.join(DIST_DIR, 'release-build.json'), JSON.stringify({kind: 'aglit-sdk-build-v1', sourceCommit, sourceDirty, obfuscated: !skipObfuscation, cacheRestored, files}) + '\n');
   console.log('\nSDK production build complete!');
 }
 
