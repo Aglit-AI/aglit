@@ -254,7 +254,7 @@ async function start() {
     uptimeMs: backend ? Math.round(performance.now() - backend.startedAt) : undefined, ...fields,
   }));
   const cleanup = () => cleaning ||= (async () => {
-    clearInterval(healthTimer); clearTimeout(initialHealthTimer);
+    clearInterval(healthTimer); clearTimeout(initialHealthTimer); clearTimeout(sourceTimer);
     if (front?.listening) front.close();
     await watcher?.close();
     await engine.stop();
@@ -362,6 +362,34 @@ async function start() {
     pending = reason;
     if (!replacing && !shuttingDown) replacing = runReplacements().finally(() => { replacing = undefined; });
   };
+  // Many agents edit this shared checkout, and each replacement builds a fresh
+  // ~600 MB worker that runs beside the old one for about a minute. Rebuild for
+  // source edits only once edits go quiet, at most every two minutes, and only
+  // while the API is in use; an idle API rebuilds when its next request arrives.
+  // The old backend keeps serving meanwhile. An edit stream that never pauses
+  // still rebuilds after five minutes of staleness.
+  const envMs = (name, fallback) => { const v = Number(process.env[name]); return Number.isFinite(v) && v >= 0 ? v : fallback; };
+  const SOURCE_QUIET_MS = envMs('AGLIT_DEV_API_SOURCE_QUIET_MS', 20_000);
+  const SOURCE_MIN_INTERVAL_MS = envMs('AGLIT_DEV_API_SOURCE_MIN_INTERVAL_MS', 120_000);
+  const SOURCE_MAX_STALE_MS = 5 * 60_000, SOURCE_IDLE_MS = 10 * 60_000;
+  let sourceStaleSince, lastSourceChangeAt = 0, lastReplaceAt = 0, lastRequestAt = performance.now(), sourceTimer;
+  const scheduleSourceReplace = () => {
+    clearTimeout(sourceTimer);
+    sourceTimer = undefined;
+    if (sourceStaleSince === undefined || shuttingDown) return;
+    const now = performance.now();
+    if (now - lastRequestAt > SOURCE_IDLE_MS) return;
+    const wait = Math.max(0, SOURCE_MIN_INTERVAL_MS - (now - lastReplaceAt),
+      Math.min(SOURCE_QUIET_MS - (now - lastSourceChangeAt), SOURCE_MAX_STALE_MS - (now - sourceStaleSince)));
+    sourceTimer = setTimeout(() => {
+      sourceTimer = undefined;
+      const at = performance.now();
+      if (at - lastSourceChangeAt < SOURCE_QUIET_MS && at - sourceStaleSince < SOURCE_MAX_STALE_MS) { scheduleSourceReplace(); return; }
+      sourceStaleSince = undefined;
+      requestReplace('source_changed');
+    }, wait);
+    sourceTimer.unref();
+  };
   const runReplacements = async () => {
     let failures = 0;
     while (pending && !shuttingDown) {
@@ -369,6 +397,7 @@ async function start() {
       pending = undefined;
       const previous = current;
       const startedAt = performance.now();
+      lastReplaceAt = performance.now();
       logHealth('log', 'replacement_started', {reason}, previous);
       let next;
       try {
@@ -413,6 +442,8 @@ async function start() {
   };
   front = net.createServer({pauseOnConnect: true}, async socket => {
     socket.on('error', () => socket.destroy());
+    lastRequestAt = performance.now();
+    if (sourceStaleSince !== undefined && !sourceTimer) scheduleSourceReplace();
     const backend = current ?? (lastFailure ? undefined : await new Promise(resolve => {
       const wake = () => { clearTimeout(timer); resolve(current); };
       const timer = setTimeout(() => { waiters = waiters.filter(item => item !== wake); resolve(undefined); }, 12_000);
@@ -522,10 +553,10 @@ async function start() {
   watcher = require('chokidar').watch([path.join(packageRoot, 'src'), path.join(root, 'packages/types/src'),
     path.join(root, 'packages/types/schema/public-api.openapi.yaml'),
     path.join(packageRoot, 'wrangler.toml'), path.join(packageRoot, 'wrangler.public-api.dev.toml')], {ignoreInitial: true});
-  let changeTimer;
   watcher.on('all', () => {
-    clearTimeout(changeTimer);
-    changeTimer = setTimeout(() => requestReplace('source_changed'), 500);
+    lastSourceChangeAt = performance.now();
+    sourceStaleSince ??= lastSourceChangeAt;
+    if (!sourceTimer) scheduleSourceReplace();
   });
   engine.closed.then(() => shutdown('engine_exit'));
   email?.onExit(() => shutdown('email_bridge_exit'));
