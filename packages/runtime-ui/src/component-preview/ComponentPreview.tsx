@@ -12,6 +12,7 @@ const TaskStatesPreview = lazy(() => import('./TaskStatesPreview'));
 const PageControlsPreview = lazy(() => import('./PageControlsPreview'));
 const UserActionCardsPreview = lazy(() => import('./UserActionCardsPreview'));
 const ProPlanPreview = lazy(() => import('./ProPlanPreview'));
+const NotificationGesturesPreview = lazy(() => import('./NotificationGesturesPreview'));
 
 export function ComponentPreview() {
   const [active, setActive] = useState('Tasks');
@@ -23,6 +24,7 @@ export function ComponentPreview() {
 
   if (new URLSearchParams(window.location.search).get('surface') === 'storybook') return <Suspense fallback={<p>Opening storybook…</p>}><StorybookPreview /></Suspense>;
 
+  if (new URLSearchParams(window.location.search).get('surface') === 'notification-gestures') return <Suspense fallback={<p>Loading gestures…</p>}><NotificationGesturesPreview /></Suspense>;
   if (new URLSearchParams(window.location.search).get('surface') === 'pro-plan') {
     return <Suspense fallback={<p>Loading Pro plan…</p>}><ProPlanPreview /></Suspense>;
   }

@@ -3,6 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
 import { RuntimeAPI } from '../api/runtime-api';
 import { executeTool } from '../hooks/useToolsAPI';
+import { p1_todoTools } from '../generated/tool-client';
+import { normalizeTodos } from './chat/dialog/useChatTodo';
+import { OversightOpenScreen } from './OversightOpenScreen';
+import { playHaptic } from '../utils/haptics';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { OpenTodoChat } from './approvalOversightModel';
 
@@ -37,12 +41,20 @@ async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: Open
   }
 }
 
-export function OversightStuckEmployee({ row, onResolved }: {
+const continueMessage = (open: string[]) => [
+  'Continue with your remaining to-dos' + (open.length ? ':' : '.'),
+  ...open.slice(0, 8).map(item => `- ${item}`),
+  '',
+  'Work through them now. If something blocks you, ask me with request_user_input (or request an approval) instead of ending your turn, and mark each to-do done with proof once it is verified.',
+].join('\n');
+
+export function OversightStuckEmployee({ row, onResolved, onOpenScreen }: {
   row: OpenTodoChat;
   onResolved: () => void;
+  onOpenScreen?: () => void;
 }) {
   const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState<'send' | 'cancel' | 'reassign' | null>(null);
+  const [busy, setBusy] = useState<'send' | 'continue' | 'cancel' | 'reassign' | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [destination, setDestination] = useState('');
   const [model, setModel] = useState('');
@@ -62,6 +74,21 @@ export function OversightStuckEmployee({ row, onResolved }: {
     gcTime: 0,
     retry: false,
   });
+  const todos = useQuery({
+    queryKey: ['stuck-employee-todos', deviceId, employeeId, sessionId],
+    retry: false, staleTime: 15_000,
+    queryFn: async () => {
+      const result = await p1_todoTools.todo({ action: 'view' }, 'Load open to-dos for a stuck employee', {
+        deviceId, employeeId, sessionId, source: 'user', userInitiated: true, persistExecution: false,
+      });
+      const data = result.success && result.data ? result.data as { todos?: unknown; items?: unknown } : null;
+      const raw = Array.isArray(data?.todos) ? data.todos : data?.items;
+      if (!Array.isArray(raw)) throw new Error('To-dos could not be loaded.');
+      return normalizeTodos(raw).filter(item => (!item.type || item.type === 'todo') &&
+        item.status !== 'completed' && item.status !== 'cancelled');
+    },
+  });
+  const openTodos = todos.data ?? [];
   const directory = useQuery({
     // The destinations depend on the computer and the stuck employee, not on the
     // chat, so every stuck chat of that employee shares one read.
@@ -110,6 +137,20 @@ export function OversightStuckEmployee({ row, onResolved }: {
     });
   };
 
+  const continueWork = () => runAction('continue', async () => {
+    if (transferPending) return;
+    const text = continueMessage(openTodos.map(item => item.content.trim()).filter(Boolean));
+    if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
+    const submission = request.current;
+    const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+    const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
+    if (!result.success || result.sessionId !== sessionId) throw new Error('The employee could not be restarted.');
+    request.current = null;
+    playHaptic('success');
+    setNotice('The employee is continuing.');
+    onResolved();
+  });
+
   const cancelTask = () => runAction('cancel', async () => {
     if (!taskId || transferPending) return;
     const result = await executeTool({ toolName: 'p1_task', args: {
@@ -140,10 +181,27 @@ export function OversightStuckEmployee({ row, onResolved }: {
   });
 
   return <section className="min-w-0 space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-    <h3 className="text-sm font-semibold text-neutral-950">The Employee is stuck</h3>
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-neutral-600">
-      {!row.ticketId && taskId && <span className="break-all font-medium">{taskId}</span>}
-      <span>{row.openTodoCount} open {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}</span>
+    <h3 className="text-sm font-semibold text-neutral-950">
+      Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}
+    </h3>
+    <p className="text-xs text-neutral-600">
+      The employee ended its turn without finishing, asking a question or requesting approval.
+      {!row.ticketId && taskId && <span className="ml-1 break-all font-medium">{taskId}</span>}
+    </p>
+    {openTodos.length > 0 && <ul className="space-y-1 rounded-lg border border-neutral-200 bg-white p-2" aria-label="Unfinished to-dos">
+      {openTodos.slice(0, 5).map(item => <li key={item.id} className="flex items-start gap-2 text-xs text-neutral-800">
+        <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${item.status === 'in_progress' ? 'bg-amber-500' : 'border border-neutral-400'}`} />
+        <span className="min-w-0 break-words">{item.content}</span>
+        {item.status === 'in_progress' && <span className="ml-auto shrink-0 text-[10px] font-medium text-amber-700">in progress</span>}
+      </li>)}
+      {openTodos.length > 5 && <li className="text-[11px] text-neutral-500">+{openTodos.length - 5} more</li>}
+    </ul>}
+    <div className="grid grid-cols-2 gap-2">
+      <button type="button" disabled={Boolean(busy || transferPending)} onClick={() => void continueWork()}
+        className={`min-w-0 ${primaryApprovalActionClass}`}>
+        {busy === 'continue' ? 'Restarting…' : 'Continue'}
+      </button>
+      <OversightOpenScreen row={row} onOpen={onOpenScreen} className="min-w-0" />
     </div>
     {!latestReply.isError && latestReply.data && <div className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
       <p className="mb-1 text-xs font-medium text-neutral-600">Latest employee reply</p>
@@ -162,7 +220,7 @@ export function OversightStuckEmployee({ row, onResolved }: {
           className="block w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-950 focus:border-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-400" />
       </label>
       <div className={`grid gap-2 ${taskId ? 'grid-cols-2' : 'grid-cols-1'}`}>
-        <button type="submit" disabled={Boolean(busy || transferPending || !draft.trim())} className={`min-w-0 ${primaryApprovalActionClass}`}>
+        <button type="submit" disabled={Boolean(busy || transferPending || !draft.trim())} className={`min-w-0 ${secondaryApprovalActionClass}`}>
           {busy === 'send' ? 'Sending…' : 'Send clarification'}
         </button>
         {taskId && <button type="button" disabled={Boolean(busy || transferPending)} onClick={() => void cancelTask()}
