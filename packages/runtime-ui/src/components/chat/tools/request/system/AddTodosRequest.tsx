@@ -27,13 +27,13 @@ export const AddTodosRequest = memo(({ args }: ToolRequestProps) => {
     itemsFromArray.length > 0 ? itemsFromArray : fallbackSingleItem ? [fallbackSingleItem] : [];
 
   return (
-    <div className="space-y-1 rounded border border-black/10 bg-white/55 px-2 py-1.5 text-black">
-      <div className="mb-1 text-[9px] uppercase tracking-wide text-black/55">
+    <div className="space-y-1 rounded border tool-preview-border tool-preview-raised px-2 py-1.5 tool-preview-text">
+      <div className="mb-1 text-[9px] uppercase tracking-wide tool-preview-secondary">
         {t('toolRequest.labels.count')}: {items.length}
       </div>
       <ul className="list-disc space-y-1 pl-4">
         {items.map((item, index) => (
-          <li key={index} className="break-words text-[10px] text-black">
+          <li key={index} className="break-words text-[10px] tool-preview-text">
             {item}
           </li>
         ))}

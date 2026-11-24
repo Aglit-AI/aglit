@@ -104,6 +104,6 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta, proofP
     );
   }
 
-  return <div role="alert" className="flex items-center gap-1.5 text-[10px] text-rose-700"><XCircle size={12} />{t('toolResponse.failedToUpdateTodo')}</div>;
+  return <div role="alert" className="flex items-center gap-1.5 text-[10px] tool-preview-text-danger"><XCircle size={12} />{t('toolResponse.failedToUpdateTodo')}</div>;
 });
 MarkTodoDoneResponse.displayName = 'MarkTodoDoneResponse';

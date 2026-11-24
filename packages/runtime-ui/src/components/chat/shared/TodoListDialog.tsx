@@ -61,12 +61,12 @@ import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX, updatePreviewOverflowMask } from '
 const TODO_BATCH_SIZE = 12;
 const EMPTY_TOOL_EXECUTIONS: ToolExecutionRecord[] = [];
 const glassSurfaceClassName =
-  'relative overflow-hidden rounded-[18px] border border-neutral-200 bg-white shadow-[0_10px_30px_-24px_rgba(15,23,42,0.32)]';
-const glassInsetClassName = 'rounded-[14px] border border-neutral-200 bg-neutral-50 shadow-sm';
+  'relative overflow-hidden rounded-[18px] border tool-preview-border tool-preview-surface shadow-[0_10px_30px_-24px_rgba(15,23,42,0.32)]';
+const glassInsetClassName = 'rounded-[14px] border tool-preview-border tool-preview-raised shadow-sm';
 const glassBadgeClassName =
-  'inline-flex items-center rounded-full border border-neutral-200 bg-neutral-50 px-2 py-1 text-[10px] font-medium text-neutral-600';
+  'inline-flex items-center rounded-full border tool-preview-border tool-preview-raised px-2 py-1 text-[10px] font-medium tool-preview-secondary';
 const glassIconButtonClassName =
-  'inline-flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-500 shadow-sm transition hover:text-neutral-900';
+  'inline-flex h-7 w-7 items-center justify-center rounded-full border tool-preview-border tool-preview-surface tool-preview-secondary shadow-sm transition tool-preview-hover-text';
 
 // Helper functions
 const formatTimestamp = (value: string) => {
@@ -92,7 +92,7 @@ const renderStatusIcon = (status: SessionTodoItem['status']): ReactNode => {
       return <CircleDot className="h-3.5 w-3.5 animate-pulse text-sky-500" />;
     case 'pending':
     default:
-      return <Circle className="h-3.5 w-3.5 text-neutral-400" />;
+      return <Circle className="h-3.5 w-3.5 tool-preview-secondary" />;
   }
 };
 
@@ -283,25 +283,25 @@ const TodoItemCard = memo(function TodoItemCard({
     item.proof?.toolName === 'user_action' ||
     (typeof item.proof?.id === 'string' && item.proof.id.startsWith('user-completed-'));
   const manualCompletionFallback = isManualUserCompletionProof ? (
-    <span className="block bg-emerald-50 px-3 py-2 text-xs text-emerald-900 [overflow-wrap:anywhere]">
+    <span className="block tool-preview-bg-success px-3 py-2 text-xs tool-preview-text [overflow-wrap:anywhere]">
       {item.proof?.description || 'Manually completed by user'}
     </span>
   ) : null;
   const cardToneClassName =
     item.status === 'completed'
-      ? 'border-emerald-200 bg-emerald-50/60'
+      ? 'tool-preview-border-success tool-preview-bg-success'
       : item.status === 'cancelled'
-        ? 'border-rose-200 bg-rose-50/60'
+        ? 'tool-preview-border-danger tool-preview-bg-danger'
         : item.status === 'in_progress' || item.status === 'processing'
-          ? 'border-sky-200 bg-sky-50/60'
-          : 'border-neutral-200 bg-white';
+          ? 'tool-preview-border-info tool-preview-bg-info'
+          : 'tool-preview-border tool-preview-surface';
   const statusBadgeClassName =
     item.status === 'completed'
-      ? `${glassBadgeClassName} border-emerald-200 bg-emerald-100/70 text-emerald-700`
+      ? `${glassBadgeClassName} tool-preview-border-success tool-preview-bg-success tool-preview-text-success`
       : item.status === 'cancelled'
-        ? `${glassBadgeClassName} border-rose-200 bg-rose-100/70 text-rose-700`
+        ? `${glassBadgeClassName} tool-preview-border-danger tool-preview-bg-danger tool-preview-text-danger`
         : item.status === 'in_progress' || item.status === 'processing'
-          ? `${glassBadgeClassName} border-sky-200 bg-sky-100/70 text-sky-700`
+          ? `${glassBadgeClassName} tool-preview-border-info tool-preview-bg-info tool-preview-text-info`
           : glassBadgeClassName;
 
   return (
@@ -326,12 +326,12 @@ const TodoItemCard = memo(function TodoItemCard({
                 title="To-do"
                 className={`text-xs leading-snug ${
                   item.status === 'completed' || item.status === 'cancelled'
-                    ? 'text-neutral-600'
-                    : 'text-neutral-900'
+                    ? 'tool-preview-secondary'
+                    : 'tool-preview-text'
                 }`}
               />
               {item.status === 'cancelled' && (item.cancelledReason || item.reasonNotPossible) && (
-                <ExpandableText text={`${t('chat.reason')} ${item.cancelledReason || item.reasonNotPossible}`} title="To-do cancellation" className="mt-1 text-[11px] italic text-rose-600" />
+                <ExpandableText text={`${t('chat.reason')} ${item.cancelledReason || item.reasonNotPossible}`} title="To-do cancellation" className="mt-1 text-[11px] italic tool-preview-text-danger" />
               )}
               <div className="mt-1.5 flex items-center gap-2 text-[10px]">
                 {item.status === 'completed' ? null : (
@@ -340,7 +340,7 @@ const TodoItemCard = memo(function TodoItemCard({
                   </span>
                 )}
                 {item.createdAt && (
-                  <span className="font-mono text-neutral-400">
+                  <span className="font-mono tool-preview-secondary">
                     {formatTimestamp(item.createdAt)}
                   </span>
                 )}
@@ -353,7 +353,7 @@ const TodoItemCard = memo(function TodoItemCard({
                     type="button"
                     disabled={updating}
                     onClick={() => void updateTodo(onMarkTodoDone)}
-                    className={`${glassIconButtonClassName} hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700`}
+                    className={`${glassIconButtonClassName} tool-preview-hover-border-success tool-preview-hover-bg-success tool-preview-hover-text-success`}
                     aria-label={t('chat.markTodoDone')}
                     title={t('chat.markTodoDone')}
                   >
@@ -365,7 +365,7 @@ const TodoItemCard = memo(function TodoItemCard({
                     type="button"
                     disabled={updating}
                     onClick={() => void updateTodo(onCancelTodo)}
-                    className={`${glassIconButtonClassName} hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700`}
+                    className={`${glassIconButtonClassName} tool-preview-hover-border-danger tool-preview-hover-bg-danger tool-preview-hover-text-danger`}
                     aria-label={t('chat.cancelTask')}
                     title={t('chat.cancelTask')}
                   >
@@ -376,7 +376,7 @@ const TodoItemCard = memo(function TodoItemCard({
             )}
           </div>
           {item.status === 'completed' && item.proof && (
-            <div className="w-full overflow-hidden border-t border-neutral-200 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
+            <div className="w-full overflow-hidden border-t tool-preview-border md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
               <div
                 {...(canExpandProofStream ? { role: 'button', tabIndex: 0 } : {})}
                 onClick={canExpandProofStream ? () => onViewProof?.(item.proof!) : undefined}
@@ -388,7 +388,7 @@ const TodoItemCard = memo(function TodoItemCard({
                 }}
                 className={`${canExpandProofStream ? 'cursor-pointer' : ''} p-2.5`}
               >
-                <div className="mb-1.5 text-[10px] uppercase tracking-wide text-neutral-500">
+                <div className="mb-1.5 text-[10px] uppercase tracking-wide tool-preview-secondary">
                   {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
                 </div>
                 {proofFrameSrc ? (
@@ -420,7 +420,7 @@ const TodoItemCard = memo(function TodoItemCard({
                     />
                   </TimelinePreviewViewport>
                 ) : manualCompletionFallback ?? (
-                  <div className="py-2 text-center text-[11px] text-neutral-500">{proofLabel}</div>
+                  <div className="py-2 text-center text-[11px] tool-preview-secondary">{proofLabel}</div>
                 )}
               </div>
               {streamId && onViewProof && (
@@ -431,7 +431,7 @@ const TodoItemCard = memo(function TodoItemCard({
                       e.stopPropagation();
                       onViewProof(item.proof!);
                     }}
-                    className="inline-flex items-center gap-1.5 text-[11px] text-sky-700 transition hover:text-sky-900"
+                    className="inline-flex items-center gap-1.5 text-[11px] tool-preview-text-info transition tool-preview-hover-text"
                   >
                     <ExternalLink size={12} />
                     {t('chat.viewLiveStream')}
@@ -764,7 +764,7 @@ export const TodoListDialog = memo(function TodoListDialog({
                     onKeyDown={handleAddTodoKeyDown}
                     placeholder={t('chat.addTodoPlaceholder')}
                     disabled={isAddingTodo}
-                    className="min-w-0 flex-1 rounded-full border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-sm placeholder:text-neutral-400 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100 disabled:opacity-50"
+                    className="min-w-0 flex-1 rounded-full border tool-preview-border tool-preview-surface px-3 py-2 text-xs tool-preview-text shadow-sm placeholder:text-[var(--aglit-color-secondary)] focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100 disabled:opacity-50"
                   />
                   <button
                     type="button"
@@ -813,7 +813,7 @@ export const TodoListDialog = memo(function TodoListDialog({
                 </div>
               </div>
             ) : (
-              <div className="px-3 py-8 text-center text-[11px] text-neutral-500">
+              <div className="px-3 py-8 text-center text-[11px] tool-preview-secondary">
                 {t('chat.noTasksYet')}
               </div>
             )}

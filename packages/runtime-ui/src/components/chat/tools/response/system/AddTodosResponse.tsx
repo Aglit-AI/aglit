@@ -39,8 +39,8 @@ export const AddTodosResponse = memo(({ args, result, isError, _meta }: ToolResp
     }));
 
   return (
-    <div className="space-y-1.5 text-black">
-      <div className="flex items-center gap-1.5 text-black">
+    <div className="space-y-1.5 tool-preview-text">
+      <div className="flex items-center gap-1.5 tool-preview-text">
         <ListChecks size={12} />
         <span className="font-medium text-xs">
           {success
@@ -48,22 +48,22 @@ export const AddTodosResponse = memo(({ args, result, isError, _meta }: ToolResp
             : t('toolResponse.failedToAddTodos')}
         </span>
         {summary && (
-          <span className="ml-auto text-[10px] text-black/55">
+          <span className="ml-auto text-[10px] tool-preview-secondary">
             {t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}
           </span>
         )}
       </div>
       {addedItems.length > 0 ? (
-        <div className="rounded border border-black/10 bg-white/55 px-2 py-1.5">
+        <div className="rounded border tool-preview-border tool-preview-raised px-2 py-1.5">
           <ul className="list-disc space-y-1 pl-4">
             {addedItems.slice(0, 10).map(item => (
-              <li key={item.id} className="break-words text-[10px] text-black">
+              <li key={item.id} className="break-words text-[10px] tool-preview-text">
                 <ExpandableText text={item.content || t('toolResponse.noContent')} title="To-do" />
               </li>
             ))}
           </ul>
           {addedItems.length > 10 ? (
-            <div className="mt-1 text-[10px] text-black/55">
+            <div className="mt-1 text-[10px] tool-preview-secondary">
               {t('toolResponse.moreItems', { count: addedItems.length - 10 })}
             </div>
           ) : null}
