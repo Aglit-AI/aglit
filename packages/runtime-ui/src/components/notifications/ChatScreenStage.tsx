@@ -9,6 +9,8 @@ import { fetchTextWithSignedHeaders, resolveSessionAssetSrc, SecureImage } from 
 import { appendSessionAssetDeviceScope } from '../shared/secureMediaRouting';
 import { SwipeDecision } from '../SwipeDecision';
 import { LiquidGlass } from '../glass/LiquidGlass';
+import { buildChatScreenPath } from '../OversightOpenScreen';
+import { navigateWithinApp } from '../../utils/appNavigation';
 
 export type ChatScope = { deviceId: string; employeeId: string; sessionId: string };
 
@@ -87,14 +89,16 @@ export function GlassComposer({ value, onChange, onSubmit, placeholder, disabled
  * by the caller.
  */
 /** What the dialog puts around every card: the pager, the card's header and a passing notice. */
-export type StageChrome = { top?: ReactNode; header?: ReactNode; notice?: ReactNode };
+export type StageChrome = { top?: ReactNode; header?: ReactNode; notice?: ReactNode; onOpenScreen?: () => void };
 
 export type StageSwipe = {
   onApprove: () => void; onReject: () => void; disabled?: boolean; approveLabel?: string; rejectLabel?: string;
 };
 
-export function ChatScreenStage({ scope, top, card, notice, swipe, className = '' }: {
+export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, className = '' }: {
   scope: ChatScope;
+  /** Tapping the screen behind the card opens the live stream full screen; this runs first (e.g. closes the dialog). */
+  onOpenScreen?: () => void;
   /** Swipe the card right/left as a shortcut for its primary decision. */
   swipe?: StageSwipe;
   employeeName?: string;
@@ -112,6 +116,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, className = '
     placeholderData: previous => previous,
   });
   const data = screen.data;
+  const screenHref = buildChatScreenPath(scope);
   // The terminal's last lines sit just above the card instead of behind it.
   const cardBox = useRef<HTMLDivElement>(null);
   const [cardHeight, setCardHeight] = useState(0);
@@ -123,17 +128,24 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, className = '
     return () => observer.disconnect();
   }, []);
   return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-neutral-900 ${className}`}>
-    <div aria-hidden="true" className="absolute inset-0">
+    <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
+      className="absolute inset-0 block cursor-pointer"
+      onClick={event => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        onOpenScreen?.();
+        if (!navigateWithinApp(screenHref)) window.location.assign(screenHref);
+      }}>
       {data?.kind === 'terminal' ? <pre style={{ paddingBottom: cardHeight + 20 }} className="h-full overflow-hidden whitespace-pre-wrap break-all bg-[#111214] px-4 pt-16 font-mono text-[11px] leading-5 text-neutral-300 [display:flex] [flex-direction:column] [justify-content:flex-end]">{data.text}</pre>
         : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
           errorFallback={<div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />} />
           : <div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />}
-    </div>
+    </a>
     <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
-    <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
-      {top}
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
+      <div className="pointer-events-auto">{top}</div>
     </div>
-    {notice && <div role="status" className={`absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
+    {notice && <div role="status" className={`pointer-events-none absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
     <div ref={cardBox} className="absolute inset-x-3 bottom-3 z-10">
       {swipe ? <SwipeDecision {...swipe} disabled={swipe.disabled} className="rounded-[1.4rem]" surfaceClassName="" showHint={false}>
         <CardSurface>{card}</CardSurface>

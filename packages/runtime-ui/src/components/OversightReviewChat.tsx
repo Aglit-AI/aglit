@@ -268,7 +268,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     </Suspense>}
   </>;
 
-  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice}
+  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen}
     card={card} />;
 }
 
@@ -282,7 +282,8 @@ function ProofTile({ label, proof, selected, flagged, onSelect }: {
     className={`relative w-24 shrink-0 text-left focus-visible:outline-none ${selected ? '' : 'opacity-95'}`}>
     <span className={`relative flex h-16 items-center justify-center overflow-hidden rounded-lg border-2 ${flagged ? 'border-red-400'
       : selected ? 'border-neutral-900' : 'border-transparent'} ${kind ? 'bg-neutral-200' : 'bg-amber-50'}`}>
-      {proof?.proofImagePath && <SecureImage src={proof.proofImagePath} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />}
+      {proof?.proofImagePath && <SecureImage src={proof.proofImagePath} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy"
+        errorFallback={<span aria-hidden="true" />} />}
       {Icon && <span className="relative inline-flex size-6 items-center justify-center rounded-full bg-black/55 text-white"><Icon size={12} aria-hidden="true" /></span>}
       {!kind && <AlertTriangle size={14} className="text-amber-600" aria-label="No proof" />}
       <span className={`absolute right-1 top-1 inline-flex size-4 items-center justify-center rounded-full ${flagged ? 'bg-red-600' : 'bg-emerald-600'} text-white`}>

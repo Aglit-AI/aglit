@@ -16,7 +16,6 @@ import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
-import { OversightOpenScreen } from './OversightOpenScreen';
 import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
@@ -41,6 +40,8 @@ export interface ApprovalOversightDialogProps {
   items: readonly OversightItem[];
   reviewChats?: readonly ReviewChat[];
   todoChats?: readonly OpenTodoChat[];
+  /** Computers are still answering, so an empty list is not final yet. */
+  loading?: boolean;
   teamInvitations?: ReturnType<typeof useTeamInvitations>;
   notice?: string;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<OversightResult>;
@@ -112,16 +113,15 @@ const cardKinds = {
   review: { label: 'Ready for review', dot: 'bg-emerald-500' },
 } as const;
 
-/** The card's first line: what kind of card it is, the original chat, and its screen. */
-function StageHeader({ kind, chat, screen, error }: {
-  kind: keyof typeof cardKinds; chat: ReactNode; screen?: ReactNode; error?: string;
+/** The card's first line: what kind of card it is and the original chat. */
+function StageHeader({ kind, chat, error }: {
+  kind: keyof typeof cardKinds; chat: ReactNode; error?: string;
 }) {
   const meta = cardKinds[kind];
   return <div className="space-y-1">
     <div className="flex min-h-8 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
       <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
       <span className="min-w-0 flex-1 font-semibold">{meta.label}</span>
-      {screen}
     </div>
     <div className="min-w-0">{chat}</div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
@@ -216,7 +216,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
     return resolveSessionAssetSrc([scoped]) ?? scoped;
   };
   const stage = (card: ReactNode) =>
-    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} card={card} />;
+    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen} card={card} />;
 
   if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} /></>);
   if (error) return stage(<>{chrome.header}<div className="space-y-2">
@@ -246,7 +246,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
 }
 
 export function ApprovalOversightDialog({
-  isOpen, onClose, items, todoChats = [], reviewChats = [], teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
+  isOpen, onClose, items, todoChats = [], reviewChats = [], loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
 }: ApprovalOversightDialogProps) {
   const [tab, setTab] = useState<'attention' | 'review' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -365,7 +365,7 @@ export function ApprovalOversightDialog({
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length + invitations.length + todoChats.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
-        { id: 'review', label: 'Ready for Review', icon: <ClipboardCheck className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'review', label: <span className="inline-flex items-center gap-2">Ready for Review <CountBadge count={reviews.length} /></span>, icon: <ClipboardCheck className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
@@ -396,13 +396,16 @@ export function ApprovalOversightDialog({
                 onNavigate={offset => review.select(review.adjacent(offset)?.key)} />,
               header: <StageHeader kind="review" chat={<NotificationChatLink compact {...current.row} onOpen={close}
                 href={buildEmployeeChatPath(current.row.employeeId, { deviceId: current.row.deviceId, sessionId: current.row.sessionId })} />}
-                screen={<OversightOpenScreen row={current.row} onOpen={close} label="Screen" className="!min-h-8 shrink-0 !px-2.5 !py-1 !text-[11px]" />} />,
+                />,
+              onOpenScreen: close,
               notice: reviewNotice.notice || undefined,
             }} />;
         })()}
         {notice && <p role="status">{notice}</p>}
         {!review.selected && reviewNotice.notice && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">{reviewNotice.notice}</p>}
-        {!notice && !reviews.length && <p className="text-sm text-[var(--aglit-color-secondary)]">No tasks are ready for review.</p>}
+        {!notice && !reviews.length && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">
+          {loading ? 'Loading tasks ready for review…' : 'No tasks are ready for review.'}
+        </p>}
       </div>}
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}
@@ -424,7 +427,6 @@ export function ApprovalOversightDialog({
             disabled={pagerDisabled} onNavigate={navigateRequest} />;
           const chat = <NotificationChatLink compact {...selected.row} onOpen={close} href={selected.kind === 'request' ? selected.row.chatPath
             : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />;
-          const screen = <OversightOpenScreen row={selected.row} onOpen={close} label="Screen" className="!min-h-8 shrink-0 !px-2.5 !py-1 !text-[11px]" />;
           const teammate = attentionNotice.notice || undefined;
           if (selected.kind === 'stuck') {
             const stuck = selected;
@@ -438,12 +440,12 @@ export function ApprovalOversightDialog({
                 attentionNotice.flash(`Not sent (${failure instanceof Error ? failure.message : 'unknown error'}). It is back in the list.`);
               });
             };
-            return <OversightStuckEmployee key={currentKey} row={stuck.row} onOpenScreen={close} onSend={sendStuck}
-              chrome={{ top, notice: teammate, header: <StageHeader kind="stuck" chat={chat} /> }}
+            return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
+              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind="stuck" chat={chat} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ top, notice: teammate, header: <StageHeader kind={selected.row.kind} chat={chat} screen={screen} error={error} /> }}
+            chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind={selected.row.kind} chat={chat} error={error} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
