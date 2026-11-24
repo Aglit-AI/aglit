@@ -295,6 +295,42 @@ This qualification installation runs without an enterprise reporting-exempt lice
 
 Only staged static renderer assets are served as files. API and upgraded connections pass to the installed server with the staging host preserved. The front overwrites forwarded host/protocol, binds only loopback, closes on owned server failure and stops only its supervised CLI on shutdown. The provenance endpoint reports source and artifact hashes, engine, qualification status, license mode and services without exposing private configuration. Actual authenticated API, UI and pipeline acceptance remain separate gates; a static HTTP200 is insufficient.
 
+## Blue/green release slots (since November 24, 2026)
+
+A Staging deploy never restarts the API that is serving. Each release runs in one of three slots,
+`a`, `b` and `c`. A slot has its own release (`releases/<s>`), installation (`server-install-<s>`),
+server state (`server-slots/<s>`, with byte-identical installation keys) and launchd job
+`ai.aglit.staging.api.<s>`. Its loopback ports are `a` 58977/58978, `b` 58967/58968 and `c` 58957/58958.
+The TLS gateway admits new requests and upgrades to the slots enabled in
+`~/.aglit-ai/staging/upstreams.json`. It reports the pool file it applied in `upstreams.json.state`,
+with per-slot health, open requests and streams. `127.0.0.1:58987` stays the stable local front,
+held by the admitted slot (Stripe test listener, deploy checks).
+
+1. The candidate slot starts beside the serving one and must pass its revision and `/health` checks.
+2. The pool admits both slots. Once the gateway reports the candidate healthy, the pool admits the
+   candidate alone. The installer then checks the TLS revision, flips `current` and closes custody.
+3. The old slot leaves admission and gets a `server-slots/<s>/draining` marker. It keeps every
+   request, SSE stream and WebSocket (desktop signaling, device data channel) until the peer
+   closes it. Then it exits with status 0, which launchd does not restart, after being idle for 5 s.
+   It also exits after 12 hours, however busy.
+4. The next deploy takes a slot that is not running. If none is free, it retires the slot that has
+   drained longest. With three slots, a stream survives at least two deploys.
+
+Any failure before the switch restores the pool, unloads the candidate and leaves the serving slot
+untouched. The candidate lease records its `slot`, so failed-transfer recovery verifies that this slot
+is unloaded and that the prior revision still serves publicly.
+
+Device routing does not depend on the slot. Staging reaches devices directly over Tailscale, using origins
+registered in KV. KV, R2 and Durable Objects live on the shared OpenOrange engine, and every slot is a
+runner in the same pool. A request admitted to any slot reaches every device. A long-lived connection
+stays on the slot it entered until it closes. When a slot stops, Rivet moves the actors it hosted to
+the remaining runner. Only ingress code changes (a new content-addressed `cli-*.cjs`) restart the
+gateway, and that restart still closes the connections the gateway holds.
+
+The first blue/green deploy migrates from the single `ai.aglit.staging.api` service. The gateway adopts
+the pool with one restart, then the single service is retired. The runtime again reclaims a stale
+`server.lock` whose owner no longer runs.
+
 ## November 23, 2026 API continuity incident
 
 Two independent mechanisms contributed to Staging failures. Unrelated source

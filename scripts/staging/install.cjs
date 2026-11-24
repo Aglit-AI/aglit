@@ -4,7 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const https=require('node:https');
 const {manifestAt,privateJson,ORIGIN,digest,
- stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode,descendants}=require('./runtime.cjs');
+ stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode,descendants,
+ SLOTS,SLOT_PORTS,ALIAS_PORT,slotLabel,upstreamsPath,slotStateDirectory,drainingMarker,writePrivateAtomic}=require('./runtime.cjs');
 const {readSharedEngine}=require('./open-orange.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
@@ -13,6 +14,11 @@ const ingressDrainFile=path.join(state,'ingress-maintenance');
 // CLI, not from a release slot, so a release that does not change it leaves
 // the TLS listener and every open device and browser connection in place.
 const ingressRuntime=path.join(state,'ingress');
+const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
+const upstreamsFile=upstreamsPath(state);
+const legacyLabel='ai.aglit.staging.api';
+const agentPlistPath=label=>path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function run(args){return execFileSync('/bin/launchctl',args,{stdio:'pipe',timeout:15000});}
 
@@ -187,7 +193,7 @@ function apiRelease({domain,label,plist,current,lock}) {
  };
 }
 
-function ingressRelease({domain, cli, configFile, lock, install, environment}) {
+function ingressRelease({domain, cli, configFile, lock, install, environment, force=false}) {
  const plist=path.join(os.homedir(), 'Library/LaunchAgents', ingressLabel+'.plist');
  let previous=null;
  try {
@@ -234,8 +240,10 @@ function ingressRelease({domain, cli, configFile, lock, install, environment}) {
 </dict></plist>`;
  let changed=false;
  // Same program, arguments and configuration: keep the running listener.
- const unchanged=wasLoaded&&previous!==null&&previous.toString('utf8')===contents;
+ // A changed gateway configuration file (the first pool adoption) needs a restart too.
+ const unchanged=!force&&wasLoaded&&previous!==null&&previous.toString('utf8')===contents;
  return {
+  restarts: !unchanged,
   async activate() {
    if (unchanged) return;
    changed=true;
@@ -284,7 +292,7 @@ function readIngress(port, hostname, requestPath) {
 }
 
 async function waitForIngress(port, sourceSha, artifactSha256, serverRuntime) {
- const deadline=Date.now()+15000;
+ const deadline=Date.now()+30000;
  while (Date.now() < deadline) {
   try {
    const [revision]=await Promise.all([
@@ -311,6 +319,110 @@ async function completeWhenReady(port,sourceSha,artifactSha256,complete,serverRu
  return false;
 }
 
+// ---- Blue/green release slots ----------------------------------------------------
+// Each slot (releases/<s>, server-install-<s>, server-slots/<s>) runs as launchd job
+// ai.aglit.staging.api.<s> on its own loopback ports. The TLS gateway admits new
+// requests to the slots enabled in upstreams.json and reports what it applied in
+// upstreams.json.state. A slot leaving admission keeps what it carries and retires
+// itself once idle; see runtime.cjs.
+function slotPlist(slot, runAtLoad) {
+ const release=path.join(state,'releases',slot);
+ const programArgs=[process.execPath,path.join(release,'runtime.cjs'),release,'--blue-green']
+  .map(value=>'<string>'+xml(value)+'</string>').join('');
+ // KeepAlive restarts a slot that fails; a slot that retires itself exits 0 and stays down.
+ return '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>'+
+  '<key>Label</key><string>'+slotLabel(slot)+'</string><key>ProgramArguments</key><array>'+programArgs+'</array>'+
+  '<key>RunAtLoad</key>'+(runAtLoad?'<true/>':'<false/>')+'<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>'+
+  '<key>ThrottleInterval</key><integer>10</integer><key>ExitTimeOut</key><integer>15</integer>'+
+  '<key>StandardOutPath</key><string>'+xml(path.join(state,'api.log'))+'</string>'+
+  '<key>StandardErrorPath</key><string>'+xml(path.join(state,'api-error.log'))+'</string></dict></plist>';
+}
+// undefined: not loaded; null: loaded without a running process; otherwise its pid.
+function agentPid(domain,label){
+ if(!agentIsLoaded(domain,label))return undefined;
+ const match=/^\tpid = ([1-9]\d*)$/m.exec(run(['print',domain+'/'+label]).toString('utf8'));
+ return match?Number(match[1]):null;
+}
+function poolText(enabled){
+ return JSON.stringify({version:1,clients:SLOTS.map(id=>({id,enabled:enabled.includes(id),origin:'http://127.0.0.1:'+SLOT_PORTS[id].front}))});
+}
+const textSha=text=>require('node:crypto').createHash('sha256').update(text).digest('hex');
+function readPool(){
+ let bytes;
+ try{bytes=require('./runtime.cjs').privateBytes(upstreamsFile);}catch(error){if(error.code==='ENOENT')return null;throw error;}
+ const pool=JSON.parse(bytes.toString('utf8'));
+ const enabled=(pool?.clients??[]).filter(client=>client.enabled===true).map(client=>client.id);
+ if(pool?.version!==1||!Array.isArray(pool.clients)||pool.clients.length!==SLOTS.length||
+  SLOTS.some(id=>pool.clients.filter(client=>client.id===id&&client.origin==='http://127.0.0.1:'+SLOT_PORTS[id].front&&typeof client.enabled==='boolean').length!==1))
+  throw Error('Staging ingress pool differs from the release slots');
+ return {bytes,enabled};
+}
+function writePool(enabled){const text=poolText(enabled);writePrivateAtomic(upstreamsFile,text);return textSha(text);}
+// Wait until the running gateway applied exactly this pool file and the condition holds.
+async function gatewayApplied(sha,condition=()=>true,timeoutMs=45000){
+ const deadline=Date.now()+timeoutMs;
+ let last=null;
+ while(Date.now()<deadline){
+  try{
+   last=privateJson(upstreamsFile+'.state');
+   if(last.version===1&&last.poolSha256===sha&&Date.now()-last.updatedAt<15000&&condition(last))return last;
+  }catch{/* The gateway may be starting or replacing its report. */}
+  await sleep(250);
+ }
+ throw Error('Staging gateway did not apply the release pool'+(last?.poolSha256===sha?' (candidate not healthy behind the gateway)':''));
+}
+function gatewayClient(report,id){return report?.clients?.find(client=>client.id===id)??null;}
+async function httpJson(url){
+ const response=await fetch(url,{signal:AbortSignal.timeout(3000)});
+ if(!response.ok)throw Error('not ready');
+ return response.json();
+}
+async function slotReady(port,sourceSha,artifactSha256,serverRuntime){
+ const deadline=Date.now()+60000;
+ while(Date.now()<deadline){
+  try{
+   const [revision,health]=await Promise.all([httpJson('http://127.0.0.1:'+port+'/__aglit_staging_revision'),httpJson('http://127.0.0.1:'+port+'/health')]);
+   if(revision.serverRuntime===serverRuntime&&revision.sourceSha===sourceSha&&revision.artifactSha256===artifactSha256&&health?.status==='healthy')return true;
+  }catch{/* The candidate server is still starting. */}
+  await sleep(500);
+ }
+ return false;
+}
+async function unloadSlot(domain,slot){
+ const label=slotLabel(slot),{front,server}=SLOT_PORTS[slot];
+ const portsClosed=()=>[front,server].every(port=>{
+  try{return !execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],{encoding:'utf8',timeout:5000}).trim();}
+  catch(error){if(error.status===1)return true;throw error;}
+ });
+ if(agentIsLoaded(domain,label))await unloadAgent(domain,label,{timeoutMs:30000,closed:portsClosed});
+}
+// The slot for this release: never the serving one (or the legacy release in use).
+// A slot that is not running wins; otherwise the slot draining longest is retired early.
+function chooseSlot(domain,exclude){
+ const options=SLOTS.filter(slot=>!exclude.includes(slot)).map(slot=>{
+  const pid=agentPid(domain,slotLabel(slot));
+  let since=Infinity;
+  try{since=fs.statSync(drainingMarker(state,slot)).mtimeMs;}catch{}
+  return {slot,running:Boolean(pid),since};
+ });
+ const idle=options.find(option=>!option.running);
+ if(idle)return {slot:idle.slot,retiring:false};
+ options.sort((x,y)=>x.since-y.since);
+ if(!options.length||options[0].since===Infinity)throw Error('No Staging release slot is free or draining');
+ return {slot:options[0].slot,retiring:true};
+}
+async function waitForLocalPort(sourceSha,artifactSha256){
+ const deadline=Date.now()+20000;
+ while(Date.now()<deadline){
+  try{
+   const result=await httpJson('http://127.0.0.1:'+ALIAS_PORT+'/__aglit_staging_revision');
+   if(result.sourceSha===sourceSha&&result.artifactSha256===artifactSha256)return true;
+  }catch{/* The previous holder may still be releasing the port. */}
+  await sleep(500);
+ }
+ return false;
+}
+
 // Candidate preparation may install and audit a package while the original still
 // serves traffic. Only the activation stage is allowed to publish its slot.
 function switchSlot(current, expected, destination) {
@@ -329,6 +441,95 @@ function switchSlot(current, expected, destination) {
  fs.symlinkSync(destination,temporary);
  fs.renameSync(temporary,current);
 }
+// Blue/green activation. The candidate starts beside the serving slot and must pass its
+// revision and health checks. It is admitted together with the serving slot, so admission
+// never empties, and then alone. The old slot leaves admission but keeps every request,
+// stream and WebSocket it carries until each closes (runtime.cjs retires it once idle).
+// Any failure before the switch restores the pool and unloads the candidate; the
+// serving slot is never stopped or restarted by a failed release.
+async function activateSlot({domain,gateway,pooled,pool,serving,slot,previous,next,current,artifact,artifactSha256,
+ serverRuntime,custody,args,cli,lock,installRoot,environment}){
+ const label=slotLabel(slot),plist=agentPlistPath(label);
+ // The single-service job (pre-blue/green) is retired once a slot serves.
+ const legacyLoaded=agentIsLoaded(domain,legacyLabel);
+ const ingress=ingressRelease({domain,cli,configFile:gatewayFile,lock,install:installRoot,environment,force:!pooled});
+ const previousGateway=pooled?null:fs.readFileSync(gatewayFile);
+ let started=false,poolWritten=false,gatewayWritten=false,ingressChanged=false,switched=false;
+ try{
+  atomicAgentPlist(plist,slotPlist(slot,true));
+  run(['bootstrap',domain,plist]);started=true;
+  if(!await slotReady(SLOT_PORTS[slot].front,artifact.sourceSha,artifactSha256,serverRuntime))
+   throw Error('Staging candidate slot '+slot+' did not become ready');
+  if(pooled){
+   let sha=writePool([serving,slot]);poolWritten=true;
+   await gatewayApplied(sha,report=>gatewayClient(report,slot)?.healthy===true);
+   sha=writePool([slot]);
+   await gatewayApplied(sha);
+   if(ingress.restarts){
+    // New gateway code: its restart closes the connections it holds (rare; only when
+    // the ingress itself changes).
+    ingressChanged=true;
+    await ingress.activate();
+    await gatewayApplied(sha,report=>gatewayClient(report,slot)?.healthy===true);
+   }
+  }else{
+   // First blue/green release: the gateway adopts the pool with one restart.
+   writePool([slot]);poolWritten=true;
+   writePrivateAtomic(gatewayFile,JSON.stringify({...gateway,upstreamsFile}));gatewayWritten=true;
+   ingressChanged=true;
+   await ingress.activate();
+  }
+  await waitForIngress(gateway.tlsPort,artifact.sourceSha,artifactSha256,serverRuntime);
+  switchSlot(current,previous,next);switched=true;
+  custody.complete(state,args[0],args[1],artifact.sourceSha,artifactSha256);
+ }catch(error){
+  const failures=[];
+  try{
+   if(gatewayWritten)writePrivateAtomic(gatewayFile,previousGateway);
+   if(poolWritten&&pooled){
+    // Re-admit exactly the serving slot again (it never stopped).
+    writePrivateAtomic(upstreamsFile,pool.bytes);
+    if(!ingressChanged)await gatewayApplied(textSha(pool.bytes.toString('utf8')));
+   }else if(poolWritten)fs.rmSync(upstreamsFile,{force:true});
+  }catch{failures.push('ingress pool');}
+  try{if(ingressChanged)await ingress.rollback();}catch{failures.push('TLS ingress');}
+  try{
+   if(switched&&previous)switchSlot(current,next,previous);
+   else if(switched)fs.unlinkSync(current);
+   if(started)await unloadSlot(domain,slot);
+   fs.rmSync(plist,{force:true});
+  }catch{failures.push('candidate slot');}
+  if(previous&&!failures.length){
+   try{
+    const prior=manifestAt(previous);
+    await waitForIngress(gateway.tlsPort,prior.sourceSha,digest(path.join(previous,'manifest.json')),serverRuntime);
+   }catch{failures.push('prior TLS ingress readiness');}
+  }
+  if(failures.length)
+   throw Error(error.message+'; could not restore '+failures.join(', ')+'; preserved the candidate lease for inspection');
+  throw Error(error.message+'; preserved the candidate lease for inspection; the serving release was not interrupted');
+ }
+ // The candidate now takes every new request. From here problems are reported, not
+ // rolled back.
+ if(pooled){
+  try{
+   writePrivateAtomic(drainingMarker(state,serving),JSON.stringify({version:1,since:new Date().toISOString(),replacedBy:slot}));
+   // A host reboot starts only the admitted slot.
+   atomicAgentPlist(agentPlistPath(slotLabel(serving)),slotPlist(serving,false));
+   const report=gatewayClient(privateJson(upstreamsFile+'.state'),serving);
+   console.log('Staging slot '+serving+' left admission'+(report?` and keeps ${report.streams} stream(s) and ${report.finite} request(s) until they close`:''));
+  }catch(error){console.warn('Could not mark Staging slot '+serving+' draining: '+error.message);}
+ }
+ if(legacyLoaded){
+  try{
+   await unloadAgent(domain,legacyLabel,{timeoutMs:30000});
+   fs.rmSync(agentPlistPath(legacyLabel),{force:true});
+  }catch(error){console.warn('Could not retire the single Staging API service: '+error.message);}
+ }
+ if(!await waitForLocalPort(artifact.sourceSha,artifactSha256))
+  console.warn('Staging local port '+ALIAS_PORT+' did not move to slot '+slot);
+}
+
 async function install(){
  if(process.platform!=='darwin')throw Error('Original macOS staging host required');
  const host=privateJson(path.join(state,'host.json'));
@@ -349,22 +550,50 @@ async function install(){
  const apiOnly=args.length===3&&args[2]==='--api-only';
  if(args.length!==2&&!apiOnly)throw Error('Explicit original transfer owner and binding digest required');
  if(apiOnly&&!sharedEngine)throw Error('API-only rolling activation requires the private shared engine');
- const custody=require('./transfer-custody.cjs').createCustody();
- custody.claim(state,args[0],args[1],artifact.sourceSha,digest(path.join(__dirname,'manifest.json')));
  const current=path.join(state,'current'),slots=path.join(state,'releases');
  fs.mkdirSync(slots,{recursive:true,mode:0o700});
+ // Choose the slot before claiming custody: a refusal here leaves no transfer to recover.
+ const previous=fs.existsSync(current)?fs.realpathSync(current):null;
+ const domain=`gui/${process.getuid()}`;
+ const gateway=apiOnly?null:privateJson(gatewayFile);
+ if(gateway&&gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
+ if(gateway&&gateway.upstreamsFile!==undefined&&gateway.upstreamsFile!==upstreamsFile)throw Error('Staging ingress admits a different upstream pool');
+ const pooled=Boolean(gateway&&gateway.upstreamsFile===upstreamsFile);
+ let pool=null,serving=null,retiring=false,nextSlot;
+ if(apiOnly){
+  if(SLOTS.some(slot=>agentIsLoaded(domain,slotLabel(slot))))throw Error('Blue/green Staging host: activate without --api-only');
+  nextSlot=previous===path.join(slots,'a')?'b':'a';
+ }else{
+  if(pooled){
+   pool=readPool();
+   if(!pool)throw Error('Staging ingress pool file is missing');
+   if(pool.enabled.length!==1)throw Error('Staging ingress pool must admit exactly one slot before a release (admits '+pool.enabled.length+')');
+   serving=pool.enabled[0];
+   if(!previous||previous!==path.join(slots,serving))throw Error('Staging current release differs from the admitted slot');
+  }else if(SLOTS.some(slot=>agentPid(domain,slotLabel(slot))))throw Error('Staging slot service runs without its ingress pool');
+  ({slot:nextSlot,retiring}=chooseSlot(domain,previous?[path.basename(previous)]:[]));
+ }
+ const custody=require('./transfer-custody.cjs').createCustody();
+ custody.claim(state,args[0],args[1],artifact.sourceSha,digest(path.join(__dirname,'manifest.json')));
  const lock=path.join(state,'candidate.lock');
+ const next=path.join(slots,nextSlot);
  // Exclusive creation keeps the deployed candidate reserved until acceptance
  // closes its lease. Never archive or replace another candidate implicitly.
  custody.candidate(state,args[0],args[1]);
- fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(__dirname,'manifest.json')),transferOwner:args[0],createdAt:new Date().toISOString()}),{mode:0o600});
- const previous=fs.existsSync(current)?fs.realpathSync(current):null;
- const next=path.join(slots,previous===path.join(slots,'a')?'b':'a');
- const installRoot=path.join(state,'server-install-'+path.basename(next));
- const domain=`gui/${process.getuid()}`;
+ fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(__dirname,'manifest.json')),transferOwner:args[0],createdAt:new Date().toISOString(),slot:nextSlot}),{mode:0o600});
+ const installRoot=path.join(state,'server-install-'+nextSlot);
  if (agentIsLoaded(domain,ingressLabel) &&
      run(['print',domain+'/'+ingressLabel]).includes(installRoot+path.sep))
   throw Error('The expected inactive server slot is still owned by Staging ingress');
+ if(!apiOnly){
+  if(retiring){
+   let carried='';
+   try{const report=gatewayClient(privateJson(upstreamsFile+'.state'),nextSlot);if(report)carried=` (${report.streams} stream(s), ${report.finite} request(s))`;}catch{}
+   console.warn('Retiring draining Staging slot '+nextSlot+' early for this release'+carried);
+  }
+  await unloadSlot(domain,nextSlot);
+  fs.rmSync(drainingMarker(state,nextSlot),{force:true});
+ }
  if(fs.existsSync(next)){
   if(fs.realpathSync(next)!==next||path.dirname(next)!==slots)throw Error('Original inactive staging slot required');
   fs.rmSync(next,{recursive:true});
@@ -412,10 +641,11 @@ async function install(){
  }
  verifyStorageAndSeal(serverRuntime,sharedEngine);
 
- const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
- const gateway=apiOnly?null:privateJson(gatewayFile);
- if(gateway&&gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
- const ingress=apiOnly?null:ingressRelease({domain,cli,configFile:gatewayFile,lock,install:installRoot,environment});
+ if(!apiOnly)await activateSlot({domain,gateway,pooled,pool,serving,slot:nextSlot,previous,next,current,artifact,artifactSha256,
+  serverRuntime,custody,args,cli,lock,installRoot,environment});
+ else{
+ // --api-only: this host is one client of a remote shared ingress that drained it first.
+ const ingress=null;
  const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
  const api=apiRelease({domain,label,plist,current,lock});
  let slotChanged=false;
@@ -455,12 +685,13 @@ async function install(){
    throw Error(error.message+'; could not restore '+failures.join(' and ')+'; preserved the candidate lease for inspection');
   throw Error(error.message+'; preserved the candidate lease for inspection'+(previous?' and restored the prior release':''));
  }
+ }
  const intake=path.join(state,'incoming','transfers',args[0]);
  if(__dirname===path.join(intake,'artifact')){
   try{fs.rmSync(intake,{recursive:true});}
   catch(error){console.warn('Could not retire installed Staging intake: '+error.code);}
  }
- console.log('Staging activated '+artifact.sourceSha+(apiOnly?' as a drained API client; shared ingress preserved':' with its packaged TLS ingress')+'; candidate lease remains held for acceptance');
+ console.log('Staging activated '+artifact.sourceSha+(apiOnly?' as a drained API client; shared ingress preserved':' in slot '+nextSlot+' behind the running TLS ingress')+'; candidate lease remains held for acceptance');
 }
 module.exports={completeWhenReady};
 if(require.main===module)install().catch(e=>{console.error(e.message);process.exitCode=1;});

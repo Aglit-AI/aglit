@@ -13,6 +13,8 @@ function canonical(file){
   if(p===path.dirname(p))break;
  }
 }
+// Release slots: blue/green Staging uses a, b and c; the single service used a and b.
+const releaseSlots=['a','b','c'];
 function read(file,{publishedManifest=false}={}){
  canonical(file);const s=fs.lstatSync(file);
  need(s.isFile()&&s.nlink===1&&s.uid===process.getuid()&&!(s.mode&(publishedManifest?0o022:0o077))&&s.size<=8*1024*1024);
@@ -174,7 +176,7 @@ function createCustody({hardwareUuid,processIdentity}={}){
   const {sourceSha,artifactSha256,transferOwner}=value;
   need(value.version===1&&/^[a-f0-9]{40}$/.test(sourceSha)&&hex.test(artifactSha256)&&Number.isFinite(Date.parse(value.createdAt)));
   const live=fs.realpathSync(path.join(state,'current'));
-  need(['a','b'].some(slot=>live===path.join(state,'releases',slot)),'Original live Staging slot required');
+  need(releaseSlots.some(slot=>live===path.join(state,'releases',slot)),'Original live Staging slot required');
   const manifest=path.join(live,'manifest.json');canonical(manifest);
   const stat=fs.lstatSync(manifest);
   need(stat.isFile()&&stat.size<=8*1024*1024&&sha(fs.readFileSync(manifest))===artifactSha256,'Live Staging artifact differs');
@@ -329,7 +331,7 @@ function createCustody({hardwareUuid,processIdentity}={}){
   need(journal.phases.at(-1)==='public-open-orange-verified','Public OpenOrange cutover must be verified before closing custody');
   const live=fs.realpathSync(path.join(state,'current'));
   const slot=path.basename(live);
-  need(['a','b'].includes(slot)&&path.dirname(live)===path.join(state,'releases'),'Original installed Staging slot required');
+  need(releaseSlots.includes(slot)&&path.dirname(live)===path.join(state,'releases'),'Original installed Staging slot required');
   const manifest=read(path.join(live,'manifest.json'),{publishedManifest:true});
   const receipt=read(path.join(state,'server-install-'+slot,'installation.json')).value;
   need(manifest.sha256===artifactSha256&&manifest.value.sourceSha===sourceSha&&
@@ -366,13 +368,21 @@ function createCustody({hardwareUuid,processIdentity}={}){
    catch(error){if(error.code!=='ENOENT')throw error;}
   }
   const live=fs.realpathSync(path.join(state,'current'));
-  need(['a','b'].some(slot=>live===path.join(state,'releases',slot))&&!fs.existsSync(path.join(state,'current.next')),'Original restored Staging slot required');
+  need(releaseSlots.some(slot=>live===path.join(state,'releases',slot))&&!fs.existsSync(path.join(state,'current.next')),'Original restored Staging slot required');
   const current=read(path.join(live,'manifest.json'),{publishedManifest:true});
   need(current.value.sourceSha!==saved.value.sourceSha&&current.sha256!==saved.value.artifactSha256,'Previous Staging revision must be restored');
   const expected=path.join(state,'candidate.lock'),archived=path.join(root,'candidate-lease');
   const lease=directory(fs.existsSync(archived)?archived:expected);
   const owner=read(path.join(lease,'owner.json')).value;
   need(owner.version===1&&owner.transferOwner===saved.value.owner&&owner.sourceSha===saved.value.sourceSha&&owner.artifactSha256===saved.value.artifactSha256,'Original rolled-back candidate binding differs');
+  // Blue/green installers record the slot they prepared. That slot's service must be
+  // gone (failure unloads it) before the transfer can close.
+  need(owner.slot===undefined||releaseSlots.includes(owner.slot)&&owner.slot!==path.basename(live),'Original rolled-back candidate slot differs');
+  if(owner.slot!==undefined){
+   const label='ai.aglit.staging.api.'+owner.slot;
+   const service=require('node:child_process').spawnSync('/bin/launchctl',['print','gui/'+process.getuid()+'/'+label],{encoding:'utf8',timeout:5000});
+   need(!service.error&&service.status===113&&service.stderr.includes('Could not find service "'+label+'"'),'Failed Staging candidate slot must be unloaded');
+  }
   const previous=path.join(lease,'ingress.previous.plist');
   const plist=path.join(require('node:os').homedir(),'Library/LaunchAgents/ai.aglit.staging.tls-gateway.plist');
   const early=!fs.existsSync(previous);
@@ -384,17 +394,23 @@ function createCustody({hardwareUuid,processIdentity}={}){
   if(early){
    // Package installation can fail in the inactive slot before ingressRelease
    // snapshots its plist. Verify the still-serving original package directly.
-   const slot=path.basename(live), inactive=slot==='a'?'b':'a';
+   const slot=path.basename(live), inactive=owner.slot??(slot==='a'?'b':'a');
    const prior=read(path.join(state,'server-install-'+slot,'installation.json')).value;
-   const candidate=read(path.join(state,'releases',inactive,'manifest.json'),{publishedManifest:true});
    const inactiveInstall=path.join(state,'server-install-'+inactive,'installation.json');
    earlyRuntime=prior.serverRuntime;
    need(prior.sourceSha===current.value.sourceSha&&prior.artifactSha256===current.sha256&&
-     !fs.existsSync(path.join(lease,'primary-activation.json'))&&!fs.existsSync(path.join(state,'ingress-maintenance'))&&
-     candidate.value.sourceSha===saved.value.sourceSha&&candidate.sha256===saved.value.artifactSha256,
+     !fs.existsSync(path.join(lease,'primary-activation.json'))&&!fs.existsSync(path.join(state,'ingress-maintenance')),
      'Original release and unactivated failed package required');
    let ingressInstall=path.join(state,'server-install-'+slot);
-   if(earlyRuntime==='open-orange'){
+   if(owner.slot!==undefined){
+    // A blue/green failure before the ingress snapshot can stop anywhere while
+    // preparing its slot (retiring a draining slot, copying, npm, sealing). Its slot
+    // service is unloaded (checked above); the serving revision is probed below.
+    need(earlyRuntime==='open-orange','Original OpenOrange release required');
+   }else if(earlyRuntime==='open-orange'){
+    const candidate=read(path.join(state,'releases',inactive,'manifest.json'),{publishedManifest:true});
+    need(candidate.value.sourceSha===saved.value.sourceSha&&candidate.sha256===saved.value.artifactSha256,
+     'Original unactivated failed package required');
     const failed=read(inactiveInstall).value;
     need(failed.serverRuntime===earlyRuntime&&failed.sourceSha===candidate.value.sourceSha&&
       failed.artifactSha256===candidate.sha256&&hex.test(prior.sharedEngineSha256)&&
@@ -404,6 +420,9 @@ function createCustody({hardwareUuid,processIdentity}={}){
     need(!service.error&&service.status===113&&service.stderr.includes('Could not find service "'+label+'"'),
       'Failed OpenOrange slot must be unloaded');
    }else{
+    const candidate=read(path.join(state,'releases',inactive,'manifest.json'),{publishedManifest:true});
+    need(candidate.value.sourceSha===saved.value.sourceSha&&candidate.sha256===saved.value.artifactSha256,
+     'Original unactivated failed package required');
     const plan=read(path.join(state,'open-orange-cutover.json')).value;
     need(earlyRuntime==='miniflare'&&plan.previousSourceSha===prior.sourceSha&&
       plan.previousArtifactSha256===prior.artifactSha256&&!fs.existsSync(inactiveInstall),
