@@ -4549,7 +4549,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             <div data-message-sender-row="" className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <ChatParticipantAvatar name={derivedAgentName} compact />
               <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
-              <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
+              <span data-message-timestamp="" className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
             </div>
             <div className="relative break-words">
               <div
