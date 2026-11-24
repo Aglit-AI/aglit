@@ -313,6 +313,22 @@ export function ApprovalOversightDialog({
     setSelectedKey(target.key);
     setError('');
   };
+  // ← and → page through For You, except while typing a reply.
+  const pageRef = useRef(navigateRequest);
+  pageRef.current = navigateRequest;
+  useEffect(() => {
+    if (!isOpen || tab !== 'attention') return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') || event.defaultPrevented ||
+          event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="slider"]'))) return;
+      event.preventDefault();
+      pageRef.current(event.key === 'ArrowRight' ? 1 : -1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, tab]);
 
   const handled = useRef(new Set<string>());
   const attentionNotice = useTeammateNotice(attention.map(entry => entry.key), currentKey, handled);
@@ -436,7 +452,8 @@ export function ApprovalOversightDialog({
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
           {attentionNotice.notice || (loading ? 'Loading…' : 'Nothing needs you right now.')}
         </p>}
-        {notice && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
+        {/* A loading or partial-check notice only matters when the queue looks empty. */}
+        {notice && !selected && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
       </div>
       </DialogTabs>
     </Dialog>
