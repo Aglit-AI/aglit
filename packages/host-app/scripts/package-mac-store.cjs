@@ -12,6 +12,28 @@ const need=value=>{if(!value)throw Error('Pinned Mac App Store release inputs or
 // Use the compiler's existing task-local namespace; keep one release-scoped
 // controller output and bind its cleanup to the original source manifest.
 function controllerOutput(version,build){return path.join(root,'packages/host-app/.build','customer-controller-mac-store-'+version+'-'+build);}
+// Called only by the native child inside the existing heavy-build lease.
+// An interrupted allocation is not a completed build. Preserve its outputs
+// before retrying; never recycle an allocation that reached upload custody.
+function retainIncompleteNativeBuild(work,controller){
+ files.directory(work,true);
+ for(const name of ['build-complete.json','upload-intent.json','uploaded-build.json'])need(!files.read(path.join(work,name)));
+ const outputs=[];
+ for(const [name,file] of [...['runtime','distribution','oauth-proxy'].map(name=>[name,path.join(work,name)]),['controller',controller],['native-build.log',path.join(work,'native-build.log')]]){
+  let stat;try{stat=fs.lstatSync(file);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+  if(name==='native-build.log')need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stat.uid===process.getuid()&&!(stat.mode&0o077));
+  else files.directory(file);
+  outputs.push({name,file});
+ }
+ if(!outputs.length)return;
+ const parent=path.join(work,'incomplete-attempts');
+ if(!fs.existsSync(parent))files.exclusiveDirectory(parent);else files.directory(parent,true);
+ need(fs.readdirSync(parent).length<3);
+ const retained=path.join(parent,randomUUID());files.exclusiveDirectory(retained);
+ files.exclusive(path.join(retained,'retained-inputs.json'),JSON.stringify({outputs,createdAt:new Date().toISOString()})+'\n');
+ for(const {name,file} of outputs)fs.renameSync(file,path.join(retained,name));
+ console.log('Retained incomplete Mac Store native outputs at '+retained);
+}
 function nativeBuild(work){
  need(process.platform==='darwin'&&process.arch==='arm64');
  const {pin,original,value}=readMacStoreRelease(root),version=value.marketingVersion,profile=readProfile(value.profile);
@@ -25,6 +47,7 @@ function nativeBuild(work){
  // creates this release's entry before the controller compiler consumes it.
  for(const name of require('./cd-native-inputs-mac-store.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
  const runtime=path.join(work,'runtime'),controller=controllerOutput(version,value.buildNumber),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
+ retainIncompleteNativeBuild(work,controller);
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
  try{
  // A sync deadline must not wait on a child ignoring TERM. Failure returns to
@@ -86,6 +109,13 @@ async function macAppStore({source,nativeAdmission},buildOnly){
   process.env.CSC_KEYCHAIN=require('../../../scripts/deploy/mac-store-signing-keychain.cjs').prepare().keychainPath;
   files.exclusiveDirectory(work);
   files.exclusive(path.join(work,'build-intent.json'),JSON.stringify({source,descriptorSha256:original.sha256,nativeBuildInputSha256:nativeAdmission.identity,createdAt:Date.now()})+'\n');
+ }
+ if(!files.read(recordFile)){
+  files.directory(work,true);
+  const intent=files.read(path.join(work,'build-intent.json'));need(intent);
+  const savedIntent=JSON.parse(intent.bytes);
+  need(savedIntent.source===source&&savedIntent.descriptorSha256===original.sha256&&savedIntent.nativeBuildInputSha256===nativeAdmission.identity);
+  need(!files.read(path.join(work,'upload-intent.json'))&&!files.read(path.join(work,'uploaded-build.json')));
   const environment=require('./cd-native-inputs.cjs').buildEnvironment(process.env,nativeAdmission);
   const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mac-app-store-distribution','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--native-build',work],{cwd:root,env:environment,stdio:'inherit'});
   need(!result.error&&result.status===0&&!result.signal);await nativeAdmission.verify();
@@ -145,4 +175,4 @@ if(require.main===module){
  try{const args=process.argv.slice(2);need(args.length===2&&args[0]==='--native-build');nativeBuild(args[1]);}
  catch(error){console.error(error?.code==='AGLIT_MAC_STORE_NATIVE_BUILD'&&['runtime','controller','oauth','package'].includes(error.stage)?'Mac App Store native build failed ('+error.stage+'); retain the original private output.':'Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
 }
-module.exports={parseRelease,readProfile,unchangedProfile,nativeBuild,buildMacAppStore,publishMacAppStore};
+module.exports={parseRelease,readProfile,unchangedProfile,retainIncompleteNativeBuild,nativeBuild,buildMacAppStore,publishMacAppStore};
