@@ -1,9 +1,10 @@
 'use strict';
-// A pipeline keeps several open runs (newest first). A run waiting only at a
-// gate holds no source lane and never blocks newer commits from running earlier
-// steps, or the same step, and becoming new candidates. There is no
-// pipeline-wide run limit: each step's lane takes one commit at a time. `activeRunId` stays
-// as a compatibility alias for the newest open run.
+// A pipeline keeps open runs (newest first), but only one of them works at a
+// time: admission waits while any open run is not parked, and then starts only
+// the newest pending commit. A run waiting only at a gate is parked, holds no
+// source lane and never blocks newer commits from running earlier steps, or the
+// same step, and becoming new candidates. `activeRunId` stays as a
+// compatibility alias for the newest open run.
 const CANDIDATES_PER_STAGE = 20, DEPLOYMENTS_PER_CANDIDATE = 10, CANDIDATE_AUDIT_LIMIT = 200;
 // Read-only. A catalog written before openRunIds existed reads its activeRunId
 // alias without being rewritten here: owner snapshots and controller handoff

@@ -470,15 +470,18 @@ function createDevicePipelineService(options = {}) {
     if(state.controllerDrain)return;
     if(closed)return;
     delete value.admissionWaitReason;
-    // Several runs may be open; there is no pipeline-wide run limit. Each step
-    // takes one commit at a time (its lane), the newest waiting commit goes next,
-    // and a run waiting only at a gate holds no lane.
+    // One run at a time per pipeline: while a run is working, newer commits
+    // coalesce into pendingSourceCommit and only the newest starts after it.
+    // A run waiting only at a gate (approval or pause) is parked and does not
+    // count, so a gate never blocks newer commits.
     if (value.removedSourceCommit || !value.pendingSourceCommit || value.status==='configuration-error') return;
     const wait=reason=>{value.admissionWaitReason=reason;if(!value.activeRunId){value.status='waiting';value.waitReason=reason;}save();};
     const open=openRunIds(value).map(id=>{try{return getRunRecord(value.id,id);}catch{return null;}}).filter(Boolean);
     const parked=run=>openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive});
     if(open.some(run=>run.sourceCommit===value.sourceCommit&&run.configRevision===value.configRevision&&!run.deployment&&!parked(run)))
       return wait('This commit is already running; a repeated request starts after it');
+    const working=open.find(run=>!parked(run));
+    if(working)return wait('Waiting for run '+working.sourceCommit.slice(0,10)+' to finish; the newest commit starts next');
     if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore)return wait('Preserved original package queue backoff');
     if(value.preparationHold)return wait(value.preparationHold);
     const owner=repo(value.repositoryId);
