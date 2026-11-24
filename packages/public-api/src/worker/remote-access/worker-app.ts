@@ -1155,6 +1155,18 @@ const ensureRemoteAuthServices = (c: HonoRequestContext): void => {
   if (!c.get('authService')) c.set('authService', createAuthorizationService(env));
 };
 
+// Every device-scoped request (auth, chats, tools, model sync) passed through a
+// full billing read with Durable Object writes and an expiry reschedule. A
+// confirmed entitlement now holds for 30 s, never past its own expiry; denials
+// and verification failures are never remembered.
+const REMOTE_ENTITLEMENT_HOLD_MS = 30_000;
+const remoteEntitlements = new Map<string, number>();
+const rememberRemoteEntitlement = (userId: string, expiresAt: number | null | undefined) => {
+  const now = Date.now();
+  if (remoteEntitlements.size >= 1000) for (const [id, until] of remoteEntitlements) if (until <= now) remoteEntitlements.delete(id);
+  if (remoteEntitlements.size >= 1000) remoteEntitlements.clear();
+  remoteEntitlements.set(userId, Math.min(now + REMOTE_ENTITLEMENT_HOLD_MS, expiresAt ?? Number.POSITIVE_INFINITY));
+};
 /** The only remote identity/target boundary. Every consumer receives approved records. */
 export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuthorizedRemoteMiddleware({
   authenticate: async (c, inputs) => {
@@ -1291,10 +1303,11 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const selectedDevice = deviceId ? devices.get(deviceId) ?? null
         : employeePage ? null : selectPrimaryDevice(visible);
       deviceId = selectedDevice?.deviceId ?? null;
-      if (!pipelineCatalog && deviceId) {
+      if (!pipelineCatalog && deviceId && !((remoteEntitlements.get(userId) ?? 0) > Date.now())) {
         try {
           const billing = await mobileSubscriptionStatus(env as unknown as MobileBillingEnv, { id: userId, email: viewer.email ?? '' });
-          if (!billing.entitled) return c.json({ error: 'subscription_required' }, 402);
+          if (!billing.entitled) { remoteEntitlements.delete(userId); return c.json({ error: 'subscription_required' }, 402); }
+          rememberRemoteEntitlement(userId, billing.expiresAt);
         } catch { return c.json({ error: 'subscription_verification_unavailable' }, 503); }
       }
       const selectedRecord = deviceId ? [...records.entries()].find(([id]) => remoteDeviceIdsMatch(id, deviceId))?.[1] ?? null : null;
