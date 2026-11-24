@@ -168,7 +168,7 @@ async function waitForChat(configPath, request, employeeId, sessionId, timeout) 
       executionStatus = conversation.executionStatus ?? conversation.sessionContext?.executionStatus;
     }
     if (['completed','finished'].includes(executionStatus)) return result('finished');
-    if (['blocked','failed','interrupted'].includes(executionStatus)) return result('blocked_or_failed');
+    if (['blocked','failed','interrupted','unfinished'].includes(executionStatus)) return result('blocked_or_failed');
     if (!['running','queued','resuming'].includes(executionStatus)) throw Error('The runtime did not provide a recognized chat execution status.');
   }
   const refreshEvents = new Set(['connected','session_activity','session_finalized','session_stop','session_provider_released',

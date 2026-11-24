@@ -7,6 +7,7 @@ export interface SessionActivityEntry {
     | 'queued'
     | 'resuming'
     | 'interrupted'
+    | 'unfinished'
     | 'blocked'
     | 'completed'
     | string;
@@ -49,6 +50,7 @@ export const deriveSessionActivityState = (
   const hasDurableUnfinishedStatus =
     hasDurableExecutionActiveStatus ||
     durableExecutionStatus === 'interrupted' ||
+    durableExecutionStatus === 'unfinished' ||
     durableExecutionStatus === 'blocked';
   const hasDurableStatus = hasDurableUnfinishedStatus || durableExecutionStatus === 'completed';
   const hasDurableCompletedStatus = durableExecutionStatus === 'completed';
