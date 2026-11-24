@@ -64,6 +64,12 @@ export async function openComputerUseWeb(
 ) {
   const origin = new URL(deps.origin()).origin;
   if (!origin.startsWith('https://')) throw Error('Aglit Console requires the selected HTTPS account origin');
+  // Hosted Dev and Staging serve the public website on the account host; only
+  // the console. alias of the same backend serves Console pages. Open the
+  // browser there. The handoff stays bound to the account origin, which the
+  // Console's handoff page accepts for its alias.
+  const consoleOrigin = /^https:\/\/(?:dev|staging)\.aglit\.ai$/.test(origin)
+    ? 'https://console.' + new URL(origin).hostname : origin;
   const account = await deps.account(), device = await deps.device();
   if (!device.enabled || device.ownerId !== account.userId || !device.deviceId)
     throw Error('Sign in as this computer owner and enable Anywhere Access before running aglit console');
@@ -127,11 +133,11 @@ export async function openComputerUseWeb(
   }
   // The public homepage can be served by the marketing app in Dev. Start
   // directly on the Console route that owns the browser handoff.
-  const url = new URL(localDeviceUrl);
+  const url = new URL(localDeviceUrl.pathname + localDeviceUrl.search, consoleOrigin);
   url.searchParams.set('desktopWeb', '1');
   url.hash = new URLSearchParams({ ticket: receipt.ticket, key: key.toString('base64url') }).toString();
   key.fill(0);
   try { await deps.open(url.href); }
   catch { clearTimeout(timer); await cleanup(); throw Error('Unable to open authenticated Aglit Console'); }
-  return { opened: true, url: destination.href };
+  return { opened: true, url: new URL(destinationPath, consoleOrigin).href };
 }

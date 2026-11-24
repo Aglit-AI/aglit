@@ -129,6 +129,15 @@ function HardDocumentRedirect({ to }: { to: string }) {
       window.location.replace(nextUrl);
       return;
     }
+    // The website host served this Console route to the website SPA (hosted
+    // Dev/Staging keep the Console on its own host). Reloading it here would
+    // leave a blank page, so open the same route on the Console host.
+    const consoleOrigin = new URL(APP_ORIGIN).origin;
+    if (consoleOrigin !== window.location.origin && /^https:$/.test(new URL(consoleOrigin).protocol)) {
+      const consoleUrl = new URL(window.location.pathname + window.location.search + window.location.hash, consoleOrigin);
+      window.location.replace(consoleUrl.toString());
+      return;
+    }
     console.warn('[web-app] Remote route is already at target URL; leaving document stable.', {
       url: nextUrl,
     });
