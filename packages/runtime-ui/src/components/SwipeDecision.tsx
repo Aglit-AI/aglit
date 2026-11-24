@@ -68,6 +68,7 @@ export function SwipeDecision({ children, onApprove, onReject, disabled = false,
       if (callbacks.current.disabled || event.ctrlKey) return;
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.2) return;
       const target = event.target as Element | null;
+      if (target?.closest(INTERACTIVE)) return;
       let node: Element | null = target;
       while (node && node !== element) {
         if (node instanceof HTMLElement && node.scrollWidth > node.clientWidth + 1 &&
