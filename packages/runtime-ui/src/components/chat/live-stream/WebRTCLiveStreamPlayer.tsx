@@ -1358,7 +1358,21 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const shouldRotateMobileFullscreenLayout =
     mobileClient && shouldUseTinyLandscapeStreamLayout && isFullscreenLike;
   const useDesktopBottomActionRail = !mobileClient && isFullscreenLike;
-  const desktopBottomActionRailHeight = floatingRightContent ? 56 : 0;
+  const [desktopRailVisible, setDesktopRailVisible] = useState(false);
+  const desktopRailIdleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const revealDesktopRail = useCallback(() => {
+    setDesktopRailVisible(true);
+    clearTimeout(desktopRailIdleTimer.current);
+    desktopRailIdleTimer.current = setTimeout(() => setDesktopRailVisible(false), 2000);
+  }, []);
+  useEffect(() => {
+    if (!useDesktopBottomActionRail) {
+      setDesktopRailVisible(false);
+      return;
+    }
+    revealDesktopRail();
+    return () => clearTimeout(desktopRailIdleTimer.current);
+  }, [revealDesktopRail, useDesktopBottomActionRail]);
   const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 0) : 0;
   const mobilePortraitActionRailHeight =
     'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))';
@@ -1392,7 +1406,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 : '100dvw',
             }
           : {
-              height: `calc(100dvh - ${desktopBottomActionRailHeight}px)`,
+              height: '100dvh',
               minHeight: 0,
               width: '100dvw',
             }
@@ -1410,7 +1424,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 : '100%',
             }
           : {
-              height: `calc(100% - ${desktopBottomActionRailHeight}px)`,
+              height: '100%',
               minHeight: 0,
               width: '100%',
               maxWidth: '100%',
@@ -1644,13 +1658,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onMouseDown={stopControlEvent}
             onMouseUp={stopControlEvent}
           >
-            {/* The strip stays reserved so the remote Dock/taskbar is never covered; the
-                controls float in it as the shared translucent capsule from the Console mock. */}
             <div
-              className={`aglit-material-dock pointer-events-auto flex items-center justify-center text-white ${
+              className={`aglit-material-dock flex items-center justify-center text-white ${
                 useDesktopBottomActionRail
-                  ? 'mx-auto mt-1 h-12 w-fit max-w-[calc(100%-1rem)] flex-row rounded-[18px] px-1 [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden'
-                  : 'max-h-[inherit] w-14 flex-col overflow-visible rounded-2xl px-1 py-1'
+                  ? `mx-auto mt-1 h-12 w-fit max-w-[calc(100%-1rem)] flex-row rounded-[18px] px-1 [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden ${desktopRailVisible ? 'pointer-events-auto' : 'pointer-events-none opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'}`
+                  : 'pointer-events-auto max-h-[inherit] w-14 flex-col overflow-visible rounded-2xl px-1 py-1'
               }`}
             >
               {controlsContent}
@@ -1672,6 +1684,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isFullscreenLike,
     usesViewportFullscreen,
     useDesktopBottomActionRail,
+    desktopRailVisible,
     t,
   ]);
 
@@ -1871,6 +1884,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           : {}),
         ...(zIndex !== undefined ? { zIndex } : {}),
       }}
+      onPointerMoveCapture={useDesktopBottomActionRail ? event => {
+        if (event.pointerType !== 'touch' && (
+          desktopRailVisible ||
+          (event.buttons === 0 && event.currentTarget.getBoundingClientRect().bottom - event.clientY <= 56)
+        )) {
+          revealDesktopRail();
+        }
+      } : undefined}
+      onPointerUpCapture={useDesktopBottomActionRail ? event => {
+        if (event.pointerType === 'touch') {
+          revealDesktopRail();
+        }
+      } : undefined}
+      onFocusCapture={useDesktopBottomActionRail ? revealDesktopRail : undefined}
     >
       {floatingDesktopControls}
       {webAuthnPanel}
@@ -1923,8 +1950,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         } ${isInteractive ? 'cursor-none' : 'cursor-default'} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
           ...(alignedFullscreenMediaViewportStyle ?? {}),
-          // Fullscreen reserves a separate action rail. A flex-growing media
-          // box would ignore that height and place the desktop behind its controls.
+          // Preserve the explicit media dimensions, including the mobile rail inset.
           ...(isFullscreenLike
             ? { flex: 'none', minHeight: 0 }
             : {}),
