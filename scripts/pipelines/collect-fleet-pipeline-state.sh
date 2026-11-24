@@ -7,7 +7,7 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 py="$here/summarize-device-pipeline-state.py"
 tn=tailnet.ts.net
-HOSTS=${HOSTS:-"local aglit@mike.$tn miki.$tn brian.$tn milly.$tn aglit@iris.$tn joe.$tn allens-windows.$tn"}
+HOSTS=${HOSTS:-"local aglit@mike.$tn miki.$tn brian.$tn milly.$tn aglit@iris.$tn joe.$tn shiki@eglit.$tn"}
 outdir="$HOME/.aglit-ai/pipelines/fleet-snapshots"; mkdir -p "$outdir"
 out="$outdir/$(date -u +%Y%m%dT%H%M%SZ).txt"
 opts=(-o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new)
