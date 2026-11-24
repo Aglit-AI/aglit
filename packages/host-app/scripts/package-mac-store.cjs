@@ -94,6 +94,37 @@ function retireUnuploadedBuilds(parent,current){
    fs.rmSync(directory,{recursive:true,force:true});
  }
 }
+// Every master commit allocates a new build number, so completed but never
+// uploaded payloads (~545 MB each) piled up on Mike. Like Desktop's
+// retireSuperseded, keep the current build and the two newest completed ones;
+// retire older payloads but keep their receipts and logs. Upload custody
+// (upload-intent.json) is never touched, and retention never fails a build.
+function retireSupersededBuilds(parent,current,keepNewest=2){
+ const result={kept:[],retired:[],deferred:[]};
+ const completed=fs.readdirSync(parent).flatMap(name=>{
+  const match=/^(\d+\.\d+\.\d+)-([1-9][0-9]{0,3})$/.exec(name),work=path.join(parent,name);
+  if(!match||work===current)return [];
+  try{const s=fs.lstatSync(work);if(!s.isDirectory()||s.isSymbolicLink())return [];}catch{return [];}
+  if(!fs.existsSync(path.join(work,'build-complete.json'))||fs.existsSync(path.join(work,'upload-intent.json'))||fs.existsSync(path.join(work,'uploaded-build.json')))return [];
+  return [{name,work,version:match[1],build:Number(match[2])}];
+ }).sort((a,b)=>a.version===b.version?b.build-a.build:b.version.localeCompare(a.version,undefined,{numeric:true}));
+ for(const [index,entry] of completed.entries()){
+  if(index<keepNewest){result.kept.push(entry.name);continue;}
+  const removed=[];
+  try{
+   for(const directory of [path.join(entry.work,'distribution'),path.join(entry.work,'runtime'),path.join(entry.work,'oauth-proxy'),controllerOutput(entry.version,String(entry.build))]){
+    let s;try{s=fs.lstatSync(directory);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+    need(s.isDirectory()&&!s.isSymbolicLink());
+    fs.rmSync(directory,{recursive:true});removed.push(path.basename(directory));
+   }
+   if(removed.length){
+    try{files.exclusive(path.join(entry.work,'payload-retired-'+randomUUID()+'.json'),JSON.stringify({kind:'aglit-mac-store-payload-retired-v1',supersededBy:path.basename(current),removed,retiredAt:new Date().toISOString()})+'\n');}catch{}
+    result.retired.push(entry.name);
+   }
+  }catch{result.deferred.push(entry.name);}
+ }
+ return result;
+}
 async function macAppStore({source,nativeAdmission},buildOnly){
  need(process.platform==='darwin'&&process.arch==='arm64'&&/^[a-f0-9]{64}$/.test(nativeAdmission?.identity||''));
  if(buildOnly&&require('./mac-store-release-allocation.cjs').sourceIdentity(root))await require('./mac-store-release-allocation.cjs').allocate(root,source,nativeAdmission);
@@ -125,6 +156,8 @@ async function macAppStore({source,nativeAdmission},buildOnly){
   artifact.verifyApplication(app,{version:value.marketingVersion,build:value.buildNumber,profile,source});artifact.verifyPackage(pkg,artifact.admitInstallerIdentity(value.installerIdentity));
   const held=await files.holdAssets(path.dirname(pkg),[path.basename(pkg)],4*1024**3);
   try{files.exclusive(recordFile,JSON.stringify({source,descriptorSha256:original.sha256,nativeBuildInputSha256:nativeAdmission.identity,app,candidate:{appId:uploader.appId,bundleId:uploader.bundleId,version:value.marketingVersion,build:value.buildNumber,sourceCommit:source,file:pkg,sha256:held.assets[0].sha256}})+'\n');held.assertUnchanged();}finally{held.close();}
+  try{console.log(JSON.stringify({phase:'mac-app-store-retention',...retireSupersededBuilds(parent,work)}));}
+  catch(error){console.warn('Mac App Store build retention deferred: '+error.message);}
  }
  const record=files.read(recordFile);need(record);const saved=JSON.parse(record.bytes);
  need(saved&&Object.keys(saved).sort().join(',')==='app,candidate,descriptorSha256,nativeBuildInputSha256,source'&&saved.source===source&&saved.descriptorSha256===original.sha256&&saved.nativeBuildInputSha256===nativeAdmission.identity&&saved.candidate?.version===value.marketingVersion&&saved.candidate.build===value.buildNumber&&saved.candidate.sourceCommit===source&&saved.candidate.file===path.join(work,'distribution/mas-arm64','Aglit-'+value.marketingVersion+'-arm64.pkg')&&saved.app===path.join(work,'distribution/mas-arm64/Aglit.app'));
@@ -174,4 +207,4 @@ if(require.main===module){
  try{const args=process.argv.slice(2);need(args.length===2&&args[0]==='--native-build');nativeBuild(args[1]);}
  catch(error){console.error(error?.code==='AGLIT_MAC_STORE_NATIVE_BUILD'&&['runtime','controller','oauth','package'].includes(error.stage)?'Mac App Store native build failed ('+error.stage+'); retain the original private output.':'Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
 }
-module.exports={parseRelease,readProfile,unchangedProfile,retainIncompleteNativeBuild,nativeBuild,buildMacAppStore,publishMacAppStore};
+module.exports={retireSupersededBuilds,parseRelease,readProfile,unchangedProfile,retainIncompleteNativeBuild,nativeBuild,buildMacAppStore,publishMacAppStore};
