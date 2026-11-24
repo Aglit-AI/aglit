@@ -1,3 +1,7 @@
+/** Served by an operator-granted pool host; used only when explicitly selected, never as a default or fallback. */
+const EXPLICIT_ONLY_CONNECTION_IDS = new Set(['local:aglit-account-pool']);
+const explicitOnly = connection => EXPLICIT_ONLY_CONNECTION_IDS.has(connection.source_connection_id ?? connection.id);
+
 /** Connections must come from fresh, authorized discovery; IDs grant no access. */
 function selectModelConnection(connections, preferred, model) {
   const eligible = connection => connection.available && connection.models.length > 0 &&
@@ -7,12 +11,12 @@ function selectModelConnection(connections, preferred, model) {
     if (selected && eligible(selected)) return { status: 'selected', connection_id: selected.id };
     if (preferred.startsWith('local:team-pool:')) {
       const local = connections.filter(connection => connection.kind === 'local' &&
-        !connection.id.startsWith('local:team-pool:') && eligible(connection));
+        !connection.id.startsWith('local:team-pool:') && !explicitOnly(connection) && eligible(connection));
       if (local.length) return selectModelConnection(local, null, model);
     }
     return { status: 'preferred-unavailable', connection_id: null };
   }
-  const available = connections.filter(eligible);
+  const available = connections.filter(connection => eligible(connection) && !explicitOnly(connection));
   const isTeamPool = connection => (connection.source_connection_id ?? connection.id).startsWith('local:team-pool:');
   available.sort((a, b) => Number(!isTeamPool(a)) - Number(!isTeamPool(b)) ||
     Number(a.kind !== 'local') - Number(b.kind !== 'local') || a.id.localeCompare(b.id));
