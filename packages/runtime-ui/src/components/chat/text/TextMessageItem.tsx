@@ -1230,10 +1230,11 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                             ? 'chat-message-user-text font-semibold'
                             : 'text-slate-300 font-semibold'
                       }
+                      title={formatTimestamp(displayTimestamp)}
                     >
                       {labelText}
                     </span>
-                    <span className="text-[11px] text-neutral-400">
+                    <span data-message-timestamp="" className="text-[11px] text-neutral-400">
                       {formatTimestamp(displayTimestamp)}
                     </span>
                   </div>

@@ -552,3 +552,9 @@ html.dark {
 @media (prefers-reduced-motion: reduce) {
   .aglit-stream-tray-root[data-open] .aglit-stream-tray-panel { animation: none; }
 }
+
+/* Mini (docked) chats: less text. Sender names stay because reassigned chats
+   can have several agents and people; the time shows on hovering the name.
+   Small stream tiles drop their title pill; hover or long press shows it. */
+.aglit-web-mini-chat-dialog [data-message-timestamp] { display: none; }
+.aglit-stream-tray-root:not([data-open]) .stream-preview-label { display: none; }
