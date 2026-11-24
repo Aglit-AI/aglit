@@ -400,8 +400,8 @@ async function start() {
   const unavailable = socket => {
     // The marker stays `starting`: the request never reached a Worker either way.
     const body = lastFailure
-      ? 'Aglit Dev API has no working backend. The last replacement failed: ' + lastFailure +
-        '\nFix the source and it restarts by itself; details in the launcher log.\n'
+      ? 'Aglit Dev API has no working backend. The last replacement failed.\n' +
+        'Check the launcher log for details. Fix the source and it restarts by itself.\n'
       : 'Aglit Dev API is starting. Try again shortly.\n';
     socket.resume();
     // Flip contract: this 503 never reached a Worker, so dev clients may retry
