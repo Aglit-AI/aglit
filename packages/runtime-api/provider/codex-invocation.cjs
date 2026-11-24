@@ -53,6 +53,10 @@ class CodexInvocationRuntime {
                 }
                 const reasoning = response.type === 'reasoning';
                 const text = reasoning ? response.text : this.ports.replaceGeneratedImageAttachmentLinks(response.text, this.context, this.invocationStartedAtMs);
+                if (!reasoning && !text.trim()) {
+                    if (response.phase === 'final_answer') this.finalAssistantMessageText = '';
+                    continue;
+                }
                 const metadata = {
                     messageId, providerItemId: response.id,
                     providerThreadId: event.message.params.threadId,
@@ -66,7 +70,7 @@ class CodexInvocationRuntime {
                     messageType: metadata.messageType, ...(reasoning ? { isReasoning: true } : {}), metadata,
                 } });
                 if (!reasoning) {
-                    this.lastAssistantMessageText = text;
+                    if (response.phase == null) this.lastAssistantMessageText = text;
                     if (response.phase === 'final_answer') {
                         this.finalAssistantMessageText = text;
                         const previous = this.context.runtimeState.nativeFinalCompletionQueue ?? Promise.resolve();
@@ -82,9 +86,18 @@ class CodexInvocationRuntime {
             return { handled: true };
         }
         if (event.type === 'turn.completed' && !this.terminalTurnFailure) {
-            const finalize = () => safeWrite({ type: 'session_finalized',
-                finalMessage: this.finalAssistantMessageText ?? this.lastAssistantMessageText ?? undefined,
-                finalMessageSource: 'provider_turn_completed', timestamp: new Date().toISOString() });
+            const finalize = () => {
+                const finalMessage = this.finalAssistantMessageText ?? this.lastAssistantMessageText;
+                if (!finalMessage?.trim()) {
+                    const message = 'Codex ended the turn without a final response.';
+                    this.context.runtimeState.nativeFinalCompletionError = new Error(message);
+                    safeWrite({ type: 'provider_error', provider: 'codex', message });
+                    return;
+                }
+                safeWrite({ type: 'session_finalized',
+                    finalMessage,
+                    finalMessageSource: 'provider_turn_completed', timestamp: new Date().toISOString() });
+            };
             if (this.context.runtimeState.nativeFinalCompletionQueue)
                 this.context.runtimeState.nativeFinalCompletionQueue = this.context.runtimeState.nativeFinalCompletionQueue.then(finalize);
             else finalize();

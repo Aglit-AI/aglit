@@ -354,9 +354,15 @@ export function readSessionSearchChunk(chunkPath: string): SessionTimelineLogEnt
 
 const toolChunkIds = new Map<string, { version: string; ids: Set<string> }>();
 
+export async function countSessionTimelineToolExecutions(sessionPath: string): Promise<number> {
+  const ids = new Set<string>();
+  await readSessionExecutionEntries(sessionPath, null, ids);
+  return ids.size;
+}
+
 /** Exact lookup in the original session. Keep only IDs, never full tool bodies.
  * The cold path indexes index lines once. Warm misses open no transcript bodies. */
-export async function readSessionExecutionEntries(sessionPath: string, executionId: string) {
+export async function readSessionExecutionEntries(sessionPath: string, executionId: string | null, allIds?: Set<string>) {
   const manifest = await loadSessionTimelineManifestAsync(sessionPath);
   const entries: SessionTimelineLogEntry[] = [];
   for (const chunk of manifest.chunks) {
@@ -365,7 +371,10 @@ export async function readSessionExecutionEntries(sessionPath: string, execution
     const stat = await fs.promises.stat(chunkPath, { bigint: true });
     const version = [stat.ino, stat.ctimeNs, stat.size, chunk.lastSequence].join('/');
     const previous = toolChunkIds.get(chunkPath);
-    if (previous?.version === version && !previous.ids.has(executionId)) continue;
+    if (previous?.version === version && (executionId === null || !previous.ids.has(executionId))) {
+      if (allIds) for (const id of previous.ids) allIds.add(id);
+      continue;
+    }
     const ids = new Set<string>();
     for (const line of (await fs.promises.readFile(chunkPath, 'utf8')).split('\n')) {
       let raw;
@@ -380,6 +389,7 @@ export async function readSessionExecutionEntries(sessionPath: string, execution
       }
       if (typeof id !== 'string') continue;
       ids.add(id);
+      allIds?.add(id);
       if (id !== executionId) continue;
       entry ??= parseTimelineLine(line, chunkPath);
       if (entry) entries.push(entry);
