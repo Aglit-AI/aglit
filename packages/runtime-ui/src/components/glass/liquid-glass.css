@@ -1,0 +1,135 @@
+/*
+ * Liquid glass for cards that sit in a chat or float over a live screen: a
+ * translucent fill over a saturated blur, a lit rim painted into the 1px border,
+ * an inner specular line and a soft sheen. Text and controls use the theme
+ * tokens, so the glass follows light and dark mode.
+ */
+.aglit-glass {
+  --glass-fill-top: rgb(255 255 255 / 0.82);
+  --glass-fill-bottom: rgb(246 248 252 / 0.7);
+  --glass-rim: linear-gradient(180deg, rgb(255 255 255 / 0.98) 0%, rgb(255 255 255 / 0.42) 38%,
+    rgb(15 23 42 / 0.12) 72%, rgb(255 255 255 / 0.6) 100%);
+  --glass-sheen: rgb(255 255 255 / 0.55);
+  --glass-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 0 0 0.5px rgb(255 255 255 / 0.35),
+    0 1px 2px rgb(15 23 42 / 0.06), 0 12px 28px -16px rgb(15 23 42 / 0.45);
+  --glass-inset-fill: rgb(255 255 255 / 0.72);
+  --glass-inset-border: rgb(15 23 42 / 0.1);
+  position: relative;
+  isolation: isolate;
+  color: var(--aglit-color-text);
+  border: 1px solid transparent;
+  background: linear-gradient(180deg, var(--glass-fill-top), var(--glass-fill-bottom)) padding-box,
+    var(--glass-rim) border-box;
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.aglit-glass::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 60%;
+  border-radius: inherit;
+  background: radial-gradient(120% 70% at 50% -10%, var(--glass-sheen), transparent 65%);
+}
+
+:root.dark .aglit-glass {
+  --glass-fill-top: rgb(46 46 50 / 0.8);
+  --glass-fill-bottom: rgb(26 26 29 / 0.74);
+  --glass-rim: linear-gradient(180deg, rgb(255 255 255 / 0.2) 0%, rgb(255 255 255 / 0.07) 40%,
+    rgb(255 255 255 / 0.03) 75%, rgb(255 255 255 / 0.1) 100%);
+  --glass-sheen: rgb(255 255 255 / 0.06);
+  --glass-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), 0 1px 2px rgb(0 0 0 / 0.3),
+    0 14px 32px -16px rgb(0 0 0 / 0.75);
+  --glass-inset-fill: rgb(0 0 0 / 0.22);
+  --glass-inset-border: rgb(255 255 255 / 0.1);
+}
+
+/* Buttons: pressed buttons spring back; touch screens get a 44px target. */
+.aglit-glass-button {
+  transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 200ms ease, filter 200ms ease;
+}
+@media (pointer: coarse) {
+  .aglit-glass-button { min-height: 2.75rem; }
+}
+
+.aglit-glass-primary {
+  color: #fff;
+  background: linear-gradient(180deg, #34343a 0%, #0c0c0d 60%, #000 100%);
+  box-shadow: 0 8px 18px -10px rgb(0 0 0 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.24);
+}
+:root.dark .aglit-glass-primary {
+  color: #141416;
+  background: linear-gradient(180deg, #fafafa 0%, #e4e4e7 100%);
+  box-shadow: 0 8px 18px -10px rgb(0 0 0 / 0.8), inset 0 1px 0 rgb(255 255 255 / 0.9);
+}
+
+.aglit-glass-secondary {
+  color: var(--aglit-color-text);
+  border: 1px solid transparent;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.7)) padding-box,
+    linear-gradient(180deg, rgb(255 255 255 / 1), rgb(15 23 42 / 0.14)) border-box;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.95);
+}
+:root.dark .aglit-glass-secondary {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.06)) padding-box,
+    linear-gradient(180deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.06)) border-box;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+
+.aglit-glass-success {
+  color: #fff;
+  background: linear-gradient(180deg, #22a35a 0%, #15803d 60%, #116b33 100%);
+  box-shadow: 0 8px 18px -10px rgb(21 128 61 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.28);
+}
+
+/* Inputs and the reply composer on glass. */
+.aglit-glass-inset {
+  color: var(--aglit-color-text);
+  background: var(--glass-inset-fill, rgb(255 255 255 / 0.72));
+  border: 1px solid var(--glass-inset-border, rgb(15 23 42 / 0.1));
+  box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.08);
+}
+:root.dark .aglit-glass-inset {
+  background: var(--glass-inset-fill, rgb(0 0 0 / 0.22));
+  border-color: var(--glass-inset-border, rgb(255 255 255 / 0.1));
+}
+.aglit-glass-inset::placeholder,
+.aglit-glass-inset ::placeholder {
+  color: var(--aglit-color-secondary);
+}
+
+/* The app also turns dark from the system preference unless it is pinned light. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .aglit-glass {
+    --glass-fill-top: rgb(46 46 50 / 0.8);
+    --glass-fill-bottom: rgb(26 26 29 / 0.74);
+    --glass-rim: linear-gradient(180deg, rgb(255 255 255 / 0.2) 0%, rgb(255 255 255 / 0.07) 40%,
+      rgb(255 255 255 / 0.03) 75%, rgb(255 255 255 / 0.1) 100%);
+    --glass-sheen: rgb(255 255 255 / 0.06);
+    --glass-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), 0 1px 2px rgb(0 0 0 / 0.3),
+      0 14px 32px -16px rgb(0 0 0 / 0.75);
+    --glass-inset-fill: rgb(0 0 0 / 0.22);
+    --glass-inset-border: rgb(255 255 255 / 0.1);
+  }
+
+  :root:not(.light) .aglit-glass-primary {
+    color: #141416;
+    background: linear-gradient(180deg, #fafafa 0%, #e4e4e7 100%);
+    box-shadow: 0 8px 18px -10px rgb(0 0 0 / 0.8), inset 0 1px 0 rgb(255 255 255 / 0.9);
+  }
+
+  :root:not(.light) .aglit-glass-secondary {
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.06)) padding-box,
+      linear-gradient(180deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.06)) border-box;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  }
+
+  :root:not(.light) .aglit-glass-inset {
+    background: var(--glass-inset-fill, rgb(0 0 0 / 0.22));
+    border-color: var(--glass-inset-border, rgb(255 255 255 / 0.1));
+  }
+}

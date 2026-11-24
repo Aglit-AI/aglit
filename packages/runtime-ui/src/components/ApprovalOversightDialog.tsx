@@ -115,13 +115,13 @@ function StageHeader({ kind, chat, screen, error }: {
 }) {
   const meta = cardKinds[kind];
   return <div className="space-y-1">
-    <div className="flex min-h-8 items-center gap-2 text-xs text-neutral-700">
+    <div className="flex min-h-8 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
       <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
       <span className="min-w-0 flex-1 font-semibold">{meta.label}</span>
       {screen}
     </div>
     <div className="min-w-0">{chat}</div>
-    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
 }
 

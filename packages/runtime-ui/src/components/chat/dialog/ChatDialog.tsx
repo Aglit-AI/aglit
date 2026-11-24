@@ -3555,9 +3555,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       approval={inlineApproval}
       question={approvalRequestText || resolvePendingApprovalRequest(inlineApproval) || 'Approve this action?'}
       preview={approvalPreview}
-      header={<p className="flex items-center gap-2 text-xs font-semibold text-neutral-700">
-        <span aria-hidden="true" className="size-2 rounded-full bg-amber-500" />Needs your approval
-      </p>}
       canDecide
       busy={approvalLoadingState.isApproving ? 'approve' : approvalLoadingState.isRejecting ? 'reject' : null}
       onApprove={() => {

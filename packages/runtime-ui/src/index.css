@@ -4091,13 +4091,13 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
   color: var(--aglit-ink) !important;
 }
 
-.aglit-new-chat-embedded-panel [class*='border-sky-'],
-.aglit-remote-chat-light-theme [class*='border-sky-'],
+.aglit-new-chat-embedded-panel [class*='border-sky-']:not(.stream-preview-frame),
+.aglit-remote-chat-light-theme [class*='border-sky-']:not(.stream-preview-frame),
 .aglit-remote-chat-light-theme [class*='border-blue-']:not([data-voice-control]),
 .aglit-remote-chat-light-theme [class*='border-cyan-'],
 .aglit-new-chat-embedded-panel [class*='border-blue-']:not([data-voice-control]),
 .aglit-new-chat-embedded-panel [class*='border-cyan-'] {
-  border-color: rgb(212 212 212 / 0.9) !important;
+  border-color: var(--aglit-color-border) !important;
 }
 
 .aglit-new-chat-embedded-panel [class*='bg-sky-'],

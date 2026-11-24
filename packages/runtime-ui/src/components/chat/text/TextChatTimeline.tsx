@@ -4355,7 +4355,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       ) : null}
     {pendingApprovalCard && isNativeApprovalPausedAction(pendingApproval) ? (
-      <div className={`mt-3 w-full max-w-xl ${timelineMessagePaddingClass}`} data-testid="tool-approval-card">
+      <div className={`mt-2 w-full max-w-md ${timelineMessagePaddingClass}`} data-testid="tool-approval-card">
         {pendingApprovalCard}
       </div>
     ) : null}
