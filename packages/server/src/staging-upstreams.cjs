@@ -3,7 +3,7 @@
 const http = require('node:http');
 const https = require('node:https');
 const fs = require('node:fs');
-const {randomUUID} = require('node:crypto');
+const {randomUUID, createHash} = require('node:crypto');
 const {readPrivate, createPrivate} = require('./private-files.cjs');
 
 function readDrain(file) {
@@ -61,7 +61,11 @@ async function controlDrain(file, ingressPort, client, token) {
 
 // An explicit private pool never falls back to the legacy local database.
 function loadPool(file, ingressPort) {
-  const config = JSON.parse(readPrivate(file, 16 * 1024));
+  return parsePool(readPrivate(file, 16 * 1024), ingressPort);
+}
+
+function parsePool(text, ingressPort) {
+  const config = JSON.parse(text);
   if (!config || config.version !== 1 || Object.keys(config).sort().join() !== 'clients,version' ||
       !Array.isArray(config.clients) || config.clients.length < 2 || config.clients.length > 8) {
     throw Error('invalid_staging_upstreams');
@@ -89,7 +93,6 @@ function loadPool(file, ingressPort) {
 // A slot is removed from admission only after repeated failed probes, so one slow
 // health answer never empties a pool whose only slot is still serving.
 const PROBE_TIMEOUT_MS = 5000, PROBE_FRESH_MS = 15000, FAILED_PROBES = 3;
-
 function readJson(origin, pathname) {
   return new Promise((resolve, reject) => {
     const transport = origin.protocol === 'https:' ? https : http;
@@ -121,14 +124,17 @@ function createPool(file, stagingPort, ingressPort) {
       failed() {}, track: () => () => {}, close() {}};
   }
   let clients = [], stopped = false, refreshing = false, cursor = 0, nextCheck = 0, drain = null;
+  let applied = null, lastState = '', lastStateAt = 0;
   try { drain = readDrain(file); } catch { drain = {invalid: true}; }
+  // Clients removed from the file keep their requests and streams until those end.
   const draining = new Set();
   async function refresh() {
     if (refreshing || stopped || Date.now() < nextCheck) return;
     nextCheck = Date.now() + 2000;
     refreshing = true;
     try {
-      const configured = loadPool(file, ingressPort);
+      const text = readPrivate(file, 16 * 1024);
+      const configured = parsePool(text, ingressPort);
       const next = configured.map(config => {
         const previous = clients.find(client => client.id === config.id && client.origin.href === config.origin.href);
         return previous ? Object.assign(previous, {enabled: config.enabled}) :
@@ -152,37 +158,51 @@ function createPool(file, stagingPort, ingressPort) {
         else if (client.failures >= FAILED_PROBES || !client.checkedAt) client.healthy = false;
         client.checkedAt = Date.now();
       }));
+      // Admission and health now reflect exactly this pool file.
+      applied = createHash('sha256').update(text).digest('hex');
     } catch {
       for (const client of clients) { client.enabled = false; client.healthy = false; }
+      applied = null;
     } finally { refreshing = false; }
   }
-  // Removing a client from admission lets finite requests finish first. Streams
-  // reconnect through another healthy client; mutations are never replayed.
+  // Owner-only report for the installer: which pool file is applied, and what each
+  // client still carries. A release switch waits on it; it never decides admission.
+  function writeState() {
+    const value = JSON.stringify({version: 1, pid: process.pid, poolSha256: applied,
+      clients: [...clients, ...draining].map(client => ({id: client.id, enabled: client.enabled,
+        healthy: client.healthy && Date.now() - client.checkedAt < PROBE_FRESH_MS,
+        finite: client.finite.size, streams: client.streams.size}))});
+    if (value === lastState && Date.now() - lastStateAt < 5000) return;
+    const temporary = file + '.state.' + randomUUID();
+    try {
+      createPrivate(temporary, JSON.stringify({...JSON.parse(value), updatedAt: Date.now()}));
+      fs.renameSync(temporary, file + '.state');
+      lastState = value;
+      lastStateAt = Date.now();
+    } catch { try { fs.unlinkSync(temporary); } catch {} }
+  }
+  // A client leaves admission without losing anything it carries: finite requests
+  // finish, and streams and WebSockets stay open until their peers close them. The
+  // release installer retires the old slot once it is idle (or after its bound).
   const timer = setInterval(() => {
     try { drain = readDrain(file); } catch { drain = {invalid: true}; }
     void refresh();
-    for (const client of clients) if (!client.enabled && !client.finite.size) {
-      for (const close of client.streams) close();
-    }
-    for (const client of draining) {
-      if (!client.finite.size) for (const close of client.streams) close();
-      if (!client.finite.size && !client.streams.size) draining.delete(client);
-    }
+    for (const client of draining) if (!client.finite.size && !client.streams.size) draining.delete(client);
+    writeState();
     if (drain && !drain.invalid) {
+      // Explicit API-client drain (a remote client about to restart): acknowledge once
+      // no finite request remains on it. Its streams end when that client restarts.
       const client = clients.find(value => value.id === drain.client);
       const alternate = clients.some(value => value.id !== drain.client && value.enabled && value.healthy && Date.now() - value.checkedAt < PROBE_FRESH_MS);
       if (client && alternate && !client.finite.size) {
-        for (const close of client.streams) close();
-        if (!client.streams.size) {
-          const temporary = file + '.drain.' + randomUUID();
-          try {
-            if (readPrivate(file + '.drain.ready', 64) === drain.token) return;
-          } catch (error) { if (error.code !== 'ENOENT') return; }
-          try {
-            createPrivate(temporary, drain.token);
-            fs.renameSync(temporary, file + '.drain.ready');
-          } catch { try { fs.unlinkSync(temporary); } catch {} }
-        }
+        const temporary = file + '.drain.' + randomUUID();
+        try {
+          if (readPrivate(file + '.drain.ready', 64) === drain.token) return;
+        } catch (error) { if (error.code !== 'ENOENT') return; }
+        try {
+          createPrivate(temporary, drain.token);
+          fs.renameSync(temporary, file + '.drain.ready');
+        } catch { try { fs.unlinkSync(temporary); } catch {} }
       }
     }
   }, 500);
@@ -207,4 +227,4 @@ function createPool(file, stagingPort, ingressPort) {
   };
 }
 
-module.exports = {loadPool, createPool, controlDrain};
+module.exports = {loadPool, parsePool, createPool, controlDrain};

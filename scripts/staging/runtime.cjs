@@ -7,6 +7,25 @@ const {spawn,execFileSync}=require('node:child_process');
 const {readSharedEngine}=require('./open-orange.cjs');
 const ORIGIN='https://staging.aglit.ai';
 const OPEN_ORANGE_VERSION='1.0.3';
+// Blue/green: each release slot runs as its own launchd job with its own loopback
+// ports and server state. The TLS gateway pool (upstreams.json) admits new requests to
+// one slot; a slot leaving admission keeps every request and stream it carries and
+// retires itself once idle. 58987 stays the stable local front: the admitted slot
+// holds it as an alias for local consumers (Stripe test listener, deploy checks).
+// The legacy single service keeps 58987/58988 and the original server state.
+const SLOTS=['a','b','c'];
+const LEGACY_PORTS={front:58987,server:58988};
+const SLOT_PORTS={a:{front:58977,server:58978},b:{front:58967,server:58968},c:{front:58957,server:58958}};
+const ALIAS_PORT=58987;
+const slotLabel=slot=>'ai.aglit.staging.api.'+slot;
+const upstreamsPath=state=>path.join(state,'upstreams.json');
+const slotStateDirectory=(state,slot)=>path.join(state,'server-slots',slot);
+// Written by the installer when a slot leaves admission; removed when it is reused.
+const drainingMarker=(state,slot)=>path.join(slotStateDirectory(state,slot),'draining');
+// A draining slot exits once it carried nothing for IDLE_RETIRE_MS (but not before
+// DRAIN_SETTLE_MS, so requests the gateway assigned just before the switch arrive),
+// or after MAX_DRAIN_MS however busy it is.
+const DRAIN_SETTLE_MS=10000,IDLE_RETIRE_MS=5000,MAX_DRAIN_MS=12*3600000;
 function stagingServerRuntime(state){
  const directory=path.join(state,'server');
  if(['kv','r2','do'].some(name=>fs.existsSync(path.join(directory,name))))throw Error('Migrate legacy Staging storage before starting OpenOrange');
@@ -27,6 +46,46 @@ function privateJson(file){
  return JSON.parse(fs.readFileSync(file,'utf8'));
 }
 function digest(file){return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
+function privateBytes(file){
+ const s=fs.lstatSync(file);
+ if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Owner-only staging file required: '+path.basename(file));
+ return fs.readFileSync(file);
+}
+function writePrivateAtomic(file,contents){
+ const temporary=file+'.'+process.pid+'.'+crypto.randomUUID();
+ const fd=fs.openSync(temporary,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+ try{
+  try{fs.writeFileSync(fd,contents);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+  fs.renameSync(temporary,file);
+ }finally{try{fs.unlinkSync(temporary);}catch(error){if(error.code!=='ENOENT')throw error;}}
+}
+function ownerDirectory(directory,create=false){
+ if(create){try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}}
+ const s=fs.lstatSync(directory);
+ if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(directory)!==directory)throw Error('Owner-only Staging directory required: '+path.basename(directory));
+ return directory;
+}
+// A slot's server keeps its own lock, engine bundle and cache, but signs sessions and
+// identifies to devices with the original installation keys, so a release switch never
+// invalidates sessions or device trust. Keys are copied owner-only, never regenerated.
+function slotServerState(state,slot,config,port){
+ ownerDirectory(path.join(state,'server-slots'),true);
+ const directory=ownerDirectory(slotStateDirectory(state,slot),true);
+ const original=privateBytes(path.join(state,'server','installation-keys.json'));
+ const keys=path.join(directory,'installation-keys.json');
+ if(fs.existsSync(keys)){if(!privateBytes(keys).equals(original))throw Error('Staging slot installation keys differ from the original installation');}
+ else writePrivateAtomic(keys,original);
+ const configFile=path.join(directory,'serverconfig.json');
+ writePrivateAtomic(configFile,JSON.stringify({...config,port}));
+ return {directory,configFile};
+}
+// Which slots the gateway pool admits. Missing pool: none (legacy topology).
+function admittedSlots(state){
+ let pool;
+ try{pool=JSON.parse(privateBytes(upstreamsPath(state)).toString('utf8'));}catch(error){if(error.code==='ENOENT')return new Set();throw error;}
+ return new Set((Array.isArray(pool?.clients)?pool.clients:[]).filter(client=>client?.enabled===true&&SLOTS.includes(client.id)&&
+  client.origin==='http://127.0.0.1:'+SLOT_PORTS[client.id].front).map(client=>client.id));
+}
 function manifestAt(directory){
  const manifest=JSON.parse(fs.readFileSync(path.join(directory,'manifest.json'),'utf8'));
  if(manifest.version!==2||manifest.engine!=='@aglit-ai/server'||manifest.qualificationOnly!==true||manifest.licenseMode!=='unlicensed-local-login-ledger'||JSON.stringify(manifest.services)!==JSON.stringify(['public-api','notification-capabilities'])||manifest.origin!==ORIGIN||!/^([a-f0-9]{40})$/.test(manifest.sourceSha)||!manifest.files||typeof manifest.files!=='object')throw Error('Source-bound staging manifest required');
@@ -64,8 +123,7 @@ const {createAssetResponder,resolveStaticFile:resolveSharedStaticFile,proxyReque
 
 
 
-function createRetainedAssetResponder(state,slot,mime){
- const previousSlot=slot==='a'?'b':'a';
+function retainedSlot(state,previousSlot,mime){
  const directory=path.join(state,'releases',previousSlot);
  const installation=path.join(state,'server-install-'+previousSlot);
  let artifact;
@@ -79,22 +137,31 @@ function createRetainedAssetResponder(state,slot,mime){
   artifact=JSON.parse(manifest);
   if(artifact.sourceSha!==receipt.sourceSha||!artifact.files)return null;
  }catch{return null;}
- const sendAsset=createAssetResponder(directory,artifact,mime);
+ return {directory,artifact,sendAsset:createAssetResponder(directory,artifact,mime)};
+}
+// Pages loaded from an earlier release still request its content-hashed chunks.
+// Serve them from any other installed slot whose audited manifest names them.
+function createRetainedAssetResponder(state,slot,mime){
+ const retained=SLOTS.filter(other=>other!==slot).map(other=>retainedSlot(state,other,mime)).filter(Boolean);
+ if(!retained.length)return null;
  return async function sendRetained(req,res,pathname){
   if(!['GET','HEAD'].includes(req.method)||!/^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(pathname))return false;
   const file=pathname.replace(/^\/remote-access\//,'assets/');
-  const hash=artifact.files[file];
-  if(!hash)return false;
-  const absolute=path.join(directory,file);
-  let bytes;
-  try{
-   const stat=await fs.promises.lstat(absolute);
-   if(!stat.isFile()||stat.size>8*1024*1024||await fs.promises.realpath(absolute)!==absolute)return false;
-   bytes=await fs.promises.readFile(absolute);
-  }catch{return false;} // The next installation can replace the retired slot.
-  if(bytes.length>8*1024*1024||crypto.createHash('sha256').update(bytes).digest('hex')!==hash)return false;
-  await sendAsset(req,res,file,bytes);
-  return true;
+  for(const {directory,artifact,sendAsset} of retained){
+   const hash=artifact.files[file];
+   if(!hash)continue;
+   const absolute=path.join(directory,file);
+   let bytes;
+   try{
+    const stat=await fs.promises.lstat(absolute);
+    if(!stat.isFile()||stat.size>8*1024*1024||await fs.promises.realpath(absolute)!==absolute)continue;
+    bytes=await fs.promises.readFile(absolute);
+   }catch{continue;} // The next installation can replace a retired slot.
+   if(bytes.length>8*1024*1024||crypto.createHash('sha256').update(bytes).digest('hex')!==hash)continue;
+   await sendAsset(req,res,file,bytes);
+   return true;
+  }
+  return false;
  };
 }
 
@@ -108,6 +175,22 @@ const HEAVY_FOREIGN_MB=512,FOREIGN_TOTAL_MB=4096,SWAP_DEGRADED_MB=4096,MEMORY_FR
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function log(message){console.log(new Date().toISOString()+' '+message);}
 function warn(message){console.error(new Date().toISOString()+' '+message);}
+// The server CLI holds an exclusive state lock and removes it when it exits. A server
+// killed after its stop deadline (memory recycle, launchd timeout) leaves the lock
+// behind, and every later start refuses it. Reclaim it only when its recorded owner no
+// longer runs a server for this state directory.
+function reclaimStaleServerLock(directory){
+ const file=path.join(directory,'server.lock');
+ let bytes;
+ try{bytes=privateBytes(file);}catch(error){if(error.code==='ENOENT')return;throw error;}
+ const owner=JSON.parse(bytes.toString('utf8'));
+ if(!Number.isInteger(owner?.pid)||owner.pid<=0||typeof owner.nonce!=='string')throw Error('Unrecognized Staging server lock');
+ const holder=processTable().find(row=>row.pid===owner.pid);
+ if(holder&&holder.args.includes('--state-dir '+directory))return;
+ if(!fs.readFileSync(file).equals(bytes))return;
+ fs.unlinkSync(file);
+ log('Reclaimed Staging server lock left by exited server '+owner.pid);
+}
 function processTable(){
  const out=execFileSync('/bin/ps',['-axo','pid=,ppid=,uid=,rss=,args='],{encoding:'utf8',timeout:5000,maxBuffer:16<<20});
  const rows=[];
@@ -156,7 +239,7 @@ function hostCensus(servicePid,childPid,limitMb){
 }
 
 function resolveStaticFile(artifact,pathname,req){return resolveSharedStaticFile(artifact,pathname,req,ORIGIN);}
-function proxyStagingRequest(req,res,headers,port=58988){return proxyRequest(req,res,headers,port);}
+function proxyStagingRequest(req,res,headers,port=LEGACY_PORTS.server){return proxyRequest(req,res,headers,port);}
 
 function requireOpenOrangeNode(version=process.versions.node){
  // Older Node24 AbortSignal finalizers scan the entire dependent-signal set,
@@ -167,7 +250,7 @@ function requireOpenOrangeNode(version=process.versions.node){
   throw Error('Staging OpenOrange requires a qualified Node.js 24 LTS runtime at version 24.16.0 or newer');
  return version;
 }
-async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')){
+async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging'),{blueGreen=false}={}){
  if(process.platform!=='darwin')throw Error('Initial staging host requires its original macOS launchd session');
  directory=fs.realpathSync(directory);state=path.resolve(state);
  const s=fs.lstatSync(state);
@@ -176,10 +259,16 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  if(serverRuntime==='open-orange')requireOpenOrangeNode();
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:10000}).match(/"IOPlatformUUID"\s*=\s*"([A-F0-9-]+)"/)?.[1];
- if(host.version!==1||host.hardwareUuid!==uuid||host.port!==58987)throw Error('Original staging host and front loopback port required');
+ if(host.version!==1||host.hardwareUuid!==uuid||host.port!==ALIAS_PORT)throw Error('Original staging host and front loopback port required');
  const artifact=manifestAt(directory),artifactSha256=digest(path.join(directory,'manifest.json'));
  const slot=path.basename(directory);
- if(!['a','b'].includes(slot)||path.dirname(directory)!==path.join(state,'releases'))throw Error('Fixed original staging release slot required');
+ if(!(blueGreen?SLOTS:['a','b']).includes(slot)||path.dirname(directory)!==path.join(state,'releases'))throw Error('Fixed original staging release slot required');
+ const ports=blueGreen?SLOT_PORTS[slot]:LEGACY_PORTS;
+ // A retired slot restarted by launchd after a crash or reboot stays retired.
+ if(blueGreen&&fs.existsSync(drainingMarker(state,slot))&&!admittedSlots(state).has(slot)){
+  log('Staging slot '+slot+' is retired; not starting');
+  return null;
+ }
  const install=path.join(state,'server-install-'+slot);
  const installStat=fs.lstatSync(install);
  if(!installStat.isDirectory()||installStat.isSymbolicLink()||installStat.uid!==process.getuid()||installStat.mode&0o077||fs.realpathSync(install)!==install)throw Error('Canonical owner-only installed server directory required');
@@ -202,30 +291,32 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  const cliStat=fs.lstatSync(cli);
  if(!cliStat.isFile()||cliStat.isSymbolicLink()||fs.realpathSync(cli)!==cli)throw Error('Original regular server CLI required');
  const configFile=path.join(state,'serverconfig.json'),config=privateJson(configFile);
- if(config.publicOrigin!==ORIGIN||config.port!==58988||config.loginReporting!==undefined)throw Error('Private staging server origin/port and local-only unlicensed reporting required');
+ if(config.publicOrigin!==ORIGIN||config.port!==LEGACY_PORTS.server||config.loginReporting!==undefined)throw Error('Private staging server origin/port and local-only unlicensed reporting required');
  const authFile=path.join(state,'auth.env'),authStat=fs.lstatSync(authFile);
  if(!authStat.isFile()||authStat.isSymbolicLink()||authStat.nlink!==1||authStat.uid!==process.getuid()||authStat.mode&0o077||fs.realpathSync(authFile)!==authFile)throw Error('Private installed server secrets required');
  if(receipt.serverRuntime!==serverRuntime)throw Error('Installed Staging runtime differs from its persistent store');
  const sharedEngine=readSharedEngine(state);
  if(sharedEngine&&serverRuntime!=='open-orange')throw Error('Shared Staging requires OpenOrange');
  if((receipt.sharedEngineSha256??null)!==(sharedEngine?.sha256??null))throw Error('Installed Staging shared engine differs from its receipt');
+ const serverState=blueGreen?slotServerState(state,slot,config,ports.server):{directory:path.join(state,'server'),configFile};
  const binPath=path.dirname(installedOpenOrange(install))+':';
- await freePort(58988); // Refuse adoption of an unrelated existing listener.
+ await freePort(ports.server); // Refuse adoption of an unrelated existing listener.
  function spawnServer(){
-  return spawn(process.execPath,[cli,'start','--open-orange','--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
+  reclaimStaleServerLock(serverState.directory);
+  return spawn(process.execPath,[cli,'start','--open-orange','--api-only','--config',serverState.configFile,'--state-dir',serverState.directory,'--secrets-file',authFile],{
    cwd:install,env:{...sharedEngine?.environment,PATH:binPath+path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
      AGLIT_DEVICE_TRANSPORT_PROVIDER:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??'tailscale',
      ...(process.env.AGLIT_TAILSCALE_DOMAIN ? {AGLIT_TAILSCALE_DOMAIN:process.env.AGLIT_TAILSCALE_DOMAIN} : {})},stdio:['ignore','inherit','inherit'],windowsHide:true,
   });
  }
- let stopping=false,recycling=false,server,child,inflight=0,recycles=0,lastRecycleAt=null,overLimitSamples=0;
+ let stopping=false,recycling=false,server,alias=null,draining=null,child,inflight=0,recycles=0,lastRecycleAt=null,overLimitSamples=0;
  let census=null,censusAt=0,lastCensusStatus='healthy',lastDegradedLogAt=0;
  const startedAt=Date.now(),connections=new Set(),upgraded=new Set(),timers=[];
  function watchChild(current){
   current.once('error',()=>{if(current===child&&!recycling)stop();});
   current.once('exit',(code,signal)=>{if(current!==child||stopping||recycling)return;warn(`Staging server exited unexpectedly (${signal||code})`);stop();process.exitCode=1;});
  }
- // Stop the server CLI and anything it started, so port 58988 is free for the next start.
+ // Stop the server CLI and anything it started, so its port is free for the next start.
  async function stopChild(current){
   if(!current||current.exitCode!==null||current.signalCode)return;
   let tree=[];try{tree=[...descendants(processTable(),current.pid)];}catch{}
@@ -237,14 +328,14 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  }
  function stop(){
   if(stopping)return;stopping=true;for(const t of timers)clearInterval(t);
-  server?.close();for(const socket of connections)socket.destroy();child?.kill('SIGTERM');
+  server?.close();alias?.close();for(const socket of connections)socket.destroy();child?.kill('SIGTERM');
  }
  // launchd SIGTERM (deploy kickstart, logout): stop accepting, let in-flight
  // requests finish briefly, then stop the server tree before exiting.
  async function shutdown(signal){
   if(stopping)return;stopping=true;for(const t of timers)clearInterval(t);
   log(`Staging service draining after ${signal} (${inflight} in flight)`);
-  server?.close();server?.closeIdleConnections?.();
+  server?.close();server?.closeIdleConnections?.();alias?.close();alias?.closeIdleConnections?.();
   for(const socket of upgraded)socket.destroy();
   const deadline=Date.now()+DRAIN_MS;
   while(inflight>0&&Date.now()<deadline)await sleep(50);
@@ -264,9 +355,9 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    for(const socket of upgraded)socket.destroy();
    await stopChild(child);
    const deadline=Date.now()+10000;
-   for(;;){try{await freePort(58988);break;}catch(error){if(Date.now()>deadline)throw error;await sleep(200);}}
+   for(;;){try{await freePort(ports.server);break;}catch(error){if(Date.now()>deadline)throw error;await sleep(200);}}
    child=spawnServer();watchChild(child);
-   await readyPort(58988,child);
+   await readyPort(ports.server,child);
    log(`Staging server recycled in ${Date.now()-began}ms`);
   }catch(error){warn('Staging server recycle failed: '+error.message);recycling=false;stop();process.exitCode=1;return;}
   recycling=false;overLimitSamples=0;
@@ -291,13 +382,13 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   if(overLimitSamples>=2)recycle(`server tree ${rss}MB >= ${SERVER_RSS_LIMIT_MB}MB`);
  }
  child=spawnServer();watchChild(child);
- try{await readyPort(58988,child);}catch(error){stop();throw error;}
+ try{await readyPort(ports.server,child);}catch(error){stop();throw error;}
  const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.ico':'image/x-icon','.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf','.wasm':'application/wasm','.mp4':'video/mp4','.webm':'video/webm','.txt':'text/plain; charset=utf-8'};
  function requestPath(req){
   if(typeof req.url!=='string'||!req.url.startsWith('/')||req.url.startsWith('//'))throw Error('Invalid staging request target');
   const raw=decodeURIComponent(req.url.split('?')[0]);
   if(raw.includes('\\')||raw.includes('\0')||raw.split('/').some(p=>p==='.'||p==='..'))throw Error('Invalid staging path');
-  if(!['staging.aglit.ai','staging.aglit.ai:443','127.0.0.1:58987'].includes(String(req.headers.host||'').toLowerCase()))throw Error('Staging request host differs');
+  if(!['staging.aglit.ai','staging.aglit.ai:443','127.0.0.1:'+ALIAS_PORT,'127.0.0.1:'+ports.front].includes(String(req.headers.host||'').toLowerCase()))throw Error('Staging request host differs');
   return new URL(req.url,ORIGIN).pathname;
  }
  function proxyHeaders(req){
@@ -323,11 +414,11 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   log('Staging requests/min '+total+': '+rows.slice(0,20).map(([route,v])=>route+' x'+v.count+' avg'+Math.round(v.ms/v.count)+'ms max'+v.max+'ms'+(v.errors?' err'+v.errors:'')).join(' | '));
   requestStats.clear();
  }
- server=http.createServer(async(req,res)=>{
+ const handleRequest=async(req,res)=>{
   try{
    const pathname=requestPath(req);
    if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
-    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,nodeVersion:process.versions.node,apiOnly:receipt.apiOnly,nativeEnvironmentDefault:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER===undefined&&process.env.AGLIT_TAILSCALE_DOMAIN===undefined,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,serverRuntime,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
+    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,nodeVersion:process.versions.node,apiOnly:receipt.apiOnly,nativeEnvironmentDefault:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER===undefined&&process.env.AGLIT_TAILSCALE_DOMAIN===undefined,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,serverRuntime,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services,...(blueGreen?{slot,draining:draining!==null}:{})}));return;
    }
    if(pathname==='/__aglit_staging_host'&&['GET','HEAD'].includes(req.method)){
     const host=refreshCensus(false)||{status:'unknown',reasons:['census-unavailable']};
@@ -341,17 +432,17 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    if(recycling||stopping){res.writeHead(503,{'cache-control':'no-store','retry-after':'5'});res.end('Staging server restarting');return;}
    inflight++;let counted=true;const began=Date.now();
    res.once('close',()=>{if(counted){counted=false;inflight--;countRequest(req.method,pathname,res.statusCode,Date.now()-began);}});
-   proxyStagingRequest(req,res,proxyHeaders(req));
+   proxyStagingRequest(req,res,proxyHeaders(req),ports.server);
   }catch{res.writeHead(400,{'cache-control':'no-store'});res.end('Invalid staging request');}
- });
- server.on('connection',socket=>{connections.add(socket);socket.once('close',()=>connections.delete(socket));});
- server.on('upgrade',(req,socket,head)=>{
+ };
+ const trackConnection=socket=>{connections.add(socket);socket.once('close',()=>connections.delete(socket));};
+ const handleUpgrade=(req,socket,head)=>{
   socket.on('error',()=>socket.destroy());
   if(recycling||stopping){socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nConnection: close\r\n\r\n');return;}
   upgraded.add(socket);socket.once('close',()=>upgraded.delete(socket));
   try{
    requestPath(req);
-   const upstream=http.request({host:'127.0.0.1',port:58988,path:req.url,method:'GET',headers:proxyHeaders(req)});
+   const upstream=http.request({host:'127.0.0.1',port:ports.server,path:req.url,method:'GET',headers:proxyHeaders(req)});
    upstream.once('upgrade',(response,remote,remoteHead)=>{
     remote.on('error',()=>socket.destroy());
     socket.once('close',()=>remote.destroy());
@@ -364,14 +455,70 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    upstream.once('response',response=>{response.on('error',()=>socket.destroy());response.resume();socket.end(`HTTP/1.1 ${response.statusCode||502} Rejected\r\nConnection: close\r\n\r\n`);});
    upstream.once('error',()=>socket.destroy());socket.once('close',()=>upstream.destroy());upstream.end();
   }catch{socket.destroy();}
- });
- try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(58987,'127.0.0.1',resolve);});}catch(error){stop();throw error;}
+ };
+ const createFront=()=>{const front=http.createServer(handleRequest);front.on('connection',trackConnection);front.on('upgrade',handleUpgrade);return front;};
+ server=createFront();
+ try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(ports.front,'127.0.0.1',resolve);});}catch(error){stop();throw error;}
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{shutdown(signal).catch(error=>{warn('Staging drain failed: '+error.message);process.exit(1);});});
  timers.push(setInterval(logRequestStats,60000),setInterval(sampleMemory,MEMORY_SAMPLE_MS),setInterval(()=>refreshCensus(true),HOST_CENSUS_MS));
+ if(blueGreen){
+  // The admitted slot claims the stable local port once the previous holder released
+  // it; a slot that leaves admission releases it at once. Its open connections stay.
+  let claiming=false,idleSince=null;
+  const claimAlias=()=>{
+   if(alias||claiming||stopping||draining)return;
+   claiming=true;
+   const candidate=createFront();
+   candidate.once('error',()=>{claiming=false;candidate.close();});
+   candidate.listen(ALIAS_PORT,'127.0.0.1',()=>{
+    claiming=false;
+    if(stopping||draining){candidate.close();return;}
+    alias=candidate;log('Staging slot '+slot+' holds local port '+ALIAS_PORT);
+   });
+  };
+  const releaseAlias=()=>{
+   if(!alias)return;
+   const released=alias;alias=null;
+   released.close();released.closeIdleConnections?.();
+   log('Staging slot '+slot+' released local port '+ALIAS_PORT);
+  };
+  const supervise=()=>{
+   if(stopping)return;
+   let marked=false,admitted=false;
+   try{marked=fs.existsSync(drainingMarker(state,slot));admitted=admittedSlots(state).has(slot);}catch(error){warn('Staging slot admission unreadable: '+error.message);return;}
+   if(marked&&!admitted){
+    if(draining===null){
+     draining=Date.now();
+     log(`Staging slot ${slot} left admission; keeping ${inflight} request(s), ${upgraded.size} socket(s) and ${connections.size} connection(s) until they close`);
+    }
+    releaseAlias();
+    const now=Date.now();
+    // Idle means no proxied request, WebSocket or open connection (assets included).
+    idleSince=inflight===0&&upgraded.size===0&&connections.size===0?(idleSince??now):null;
+    const expired=now-draining>=MAX_DRAIN_MS;
+    if(expired||idleSince!==null&&now-idleSince>=IDLE_RETIRE_MS&&now-draining>=DRAIN_SETTLE_MS){
+     log(`Staging slot ${slot} retiring after ${Math.round((now-draining)/1000)}s`+(expired?` (bound reached with ${inflight} request(s) and ${upgraded.size} socket(s))`:' (idle)'));
+     // Exit 0: launchd (KeepAlive SuccessfulExit=false) does not restart a retired slot.
+     process.exitCode=0;
+     shutdown('retirement').catch(error=>{warn('Staging drain failed: '+error.message);process.exit(1);});
+    }
+    return;
+   }
+   if(draining!==null){draining=null;idleSince=null;log('Staging slot '+slot+' re-admitted');}
+   if(admitted)claimAlias();
+  };
+  timers.push(setInterval(supervise,1000));
+  supervise();
+ }
  for(const t of timers)t.unref();
- log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
+ log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha+(blueGreen?' (slot '+slot+' on '+ports.front+')':''));
  refreshCensus(true);
  return {server,get child(){return child;},stop,shutdown,recycle};
 }
-module.exports={start,requireOpenOrangeNode,hostCensus,descendants,treeRssMb,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,ORIGIN};
-if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});
+module.exports={start,requireOpenOrangeNode,hostCensus,descendants,treeRssMb,manifestAt,privateJson,privateBytes,writePrivateAtomic,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,admittedSlots,
+ OPEN_ORANGE_VERSION,ORIGIN,SLOTS,SLOT_PORTS,LEGACY_PORTS,ALIAS_PORT,slotLabel,upstreamsPath,slotStateDirectory,drainingMarker};
+if(require.main===module){
+ const args=process.argv.slice(2),blueGreen=args[1]==='--blue-green';
+ if(args.length>(blueGreen?2:1)||args[1]!==undefined&&!blueGreen){console.error('Usage: runtime.cjs [RELEASE] [--blue-green]');process.exitCode=1;}
+ else start(args[0]||path.join(os.homedir(),'.aglit-ai/staging/current'),undefined,{blueGreen}).catch(error=>{console.error(error.message);process.exitCode=1;});
+}
