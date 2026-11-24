@@ -324,11 +324,9 @@ Mobile Metro/dev-client runs use production-shaped endpoints by default. Use
 `--local-endpoints` only for an explicit local proxy test; it must not be the
 default simulator path.
 
-### Coverage
+### Verification
 
-```bash
-pnpm run test -- --coverage
-```
+Compile the public API package and exercise the changed route with a scoped account in Staging.
 
 ### Local Testing
 

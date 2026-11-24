@@ -87,10 +87,7 @@ transparent GIF encoding of its portrait and the same output-driven animated mou
 Persisted custom avatars/backgrounds/actions remain untouched.
 
 
-AvatarBackdrop is shared by the chat body while the avatar is visible. It spans
-the stream-thumbnail row and the covered timeline, with one bottom-aligned, cover-scaled white-and-blue illustrated office
-image; header and composer keep their standard surfaces. The backdrop wrapper ends before the footer so it cannot tint the standard chat input. The child AvatarScene
-receives a transparent background to avoid a second crop or a seam. Older hosts
+Older hosts
 that return the original unconfigured gray Lucas snapshot are normalized to the
 office default. Explicit configured scenes and custom backgrounds are preserved.
 

@@ -17,13 +17,13 @@ flowchart LR
   Capture --> PNG[Scoped notification or proof PNG]
 ```
 
-Validate the built capture entry with the real-browser `approval-notification-preview.test.ts`, including request/response bodies, long commands, network denial, redaction, and cold/warm deadlines. Verify `preview-capture.html` and its assets are included in managed runtime deltas. After deployment, capture through the active installed generation, inspect the PNG, and separately verify notification delivery. A generated image or push-provider acceptance does not prove that the phone displayed it.
+Verify that `preview-capture.html` and its assets ship with managed runtime deltas. In Staging, trigger a capture through the installed runtime, inspect the PNG for clipping and redaction, and separately verify that the phone displays the notification.
 
 ### Delivered proof recovery
 
 A saved file or accepted push is not evidence that the conversation rendered it. Check the exact saved agent/session URI, destination bytes, authenticated conversation, and decoded image dimensions. Keep physical notification acceptance separate.
 
-Shared secure media caches successful reads and coalesces in-flight requests, but must not cache authorization or missing-file failures across viewer reopen/auth recovery. A failed proof must show an error, the expanded viewer must allow a fresh authenticated retry, and a changed source must never display the previous file as fallback. Run `node --test packages/desktop-app/scripts/secure-media-fetch-recovery.test.js` from the repository root for these recovery regressions.
+Shared secure media caches successful reads and coalesces in-flight requests. In Staging, verify that a failed proof shows an error, reopening the viewer allows an authenticated retry, and switching sources never displays the previous image as fallback.
 
 ### Todo completion evidence
 

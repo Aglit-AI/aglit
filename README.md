@@ -41,10 +41,7 @@ node simple-mcp-server.js
 
 ## 🧪 Testing
 
-- **IPC Harness (fast unit-level checks)**  
-  ```
-  pnpm run test --workspace=@aglit-ai/desktop-app -- --runTestsByPath tests/ipc/tools-provider.test.ts tests/ipc/agent-management.test.ts
-  ```
+- **IPC changes:** Compile the affected package and exercise the changed interaction in Staging.
 
 - **Automation toolchain**
   Use the first-party browser and desktop tools to steer the packaged desktop app:

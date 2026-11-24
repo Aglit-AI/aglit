@@ -311,21 +311,9 @@ pnpm run preview:web
 - Vite provides fast HMR for React components
 - State is preserved during development updates
 
-## Testing Strategy
+## Verification
 
-### Component Testing
-- **Framework**: Jest + React Testing Library
-- **Focus**: Component behavior with mocked dependencies
-- **Coverage**: 80% line coverage target
-
-### Hook Testing
-- **Framework**: React Testing Library hooks
-- **Focus**: Hook logic with mocked external dependencies
-- **Coverage**: 90% line coverage target
-
-### Integration Testing
-- **Focus**: API communication and state management
-- **Tools**: Custom HTTP testing with real API calls
+Compile the web app package and exercise the changed flow in the signed-in Staging app. Check both desktop and narrow layouts for UI changes.
 
 ## Development Server
 
