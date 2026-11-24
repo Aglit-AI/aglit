@@ -32,6 +32,7 @@ The lists below are the working notes: procedures, devices, and credentials.
 - [Workspace and task conventions](agent-guidance/workspace-and-task-conventions.md)
 
 ## Devices, access and SSH
+- [Registered devices and phone streaming](registered-devices.md)
 - [Managed deploy and device identity](agent-guidance/managed-deploy-and-device-identity.md)
 - [Remote device auth](agent-guidance/remote-device-auth.md) · [Remote scope authorization](agent-guidance/remote-scope-authorization.md)
 - [SSH over the private tunnel](development/private-ssh-tunnel.md) · [Private device routing](development/private-device-routing.md)

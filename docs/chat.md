@@ -14,6 +14,8 @@ An open chat owns its agent, session, and device. Page-level employee selection 
 
 Saved dock entries restore layout, not access. Wait for sign-in and check the saved chat's scope before restoring it across devices.
 
+The web and mobile chat dock consumes backend attention events for task chats and chat activity. Deliver events only to their authenticated scope, deduplicate replays by event identity, and open the exact authorized chat rather than inferring it from the current page. Dock visibility does not start or stop a task run.
+
 An explicit follow-up can resume a task chat through its scheduler lease. The composer follows live session state, not historical summaries. Finalization ends the turn; tool completion alone does not. A pending send can start the next turn optimistically, but a newer stop or finalization wins and a failed delivery restores the previous state.
 
 An active turn does not prove a follow-up was delivered. Human follow-ups use [native provider input](provider-runtime.md#complete-human-input-delivery) and remain pending until the provider confirms receipt. The active-session stream follows the authenticated device and workspace; switching agents within that scope does not restart it.

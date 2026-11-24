@@ -340,7 +340,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Agent reasoning and independent execution](agent-reasoning-defaults.md) — Agent and new-task reasoning defaults are medium.
 - [Shared Apple app identity](apple-shared-identity.md) — The App Store iOS and macOS apps use bundle ID ai.aglit.mobile, Apple team JXF6MR68Q8, and App Store Connect record 6754395814.
 - [HTTP approval dependency cancellation](approval-dependency-cancellation.md) — A tool request can wait behind an existing session approval without owning that approval.
-- [Manager and employee task execution](assigned-device-execution.md) — Status: implementation in AGLE-2203.
 - [Generated audio playback](audio-playback.md) — > Readable guide: Voice.
 - [Authorized credential consumption](authorized-credential-consumption.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Background browser ownership and capture](background-browser-ownership.md) — Background browser actions operate only on an explicit Chrome extension tab owned by the current agent session.
@@ -406,7 +405,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Tool approval visual context](tool-approval-visual-context.md) — Approval-gated tools use one deny-by-default visual-context boundary in the desktop API before a pending approval is persisted, rendered, or relayed to notif…
 - [Custom tool runtime dependencies](tool-runtime-dependency-packaging.md) — Tools exported under action-tools/tools must load outside the repository.
 - [Unmanaged local employee setup](unmanaged-local-employee-setup.md) — The responsive UnmanagedEmployeeSetup form in @aglit-ai/shared-ui is intended for the host Electron web shell and web/mobile-sized viewports.
-- [Web chat attention event ownership](web-chat-attention-events.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 
 ## Skills (`skills/`)
 
