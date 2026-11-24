@@ -1754,7 +1754,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       (function() {
         var target = new URL(${JSON.stringify(url)}, location.href);
         if (target.origin !== location.origin) return;
-        history.pushState(null, '', target.pathname + target.search + target.hash);
+        // Employee routes take their device from the history scope, not the query;
+        // without it a root-agent chat resolves to whichever computer the roster picks.
+        var query = target.searchParams;
+        history.pushState({ aglitRemoteRouteScope: {
+          deviceId: query.get('deviceId'), employeeId: query.get('employeeId'), sessionId: query.get('sessionId'),
+        } }, '', target.pathname + target.search + target.hash);
         window.dispatchEvent(new PopStateEvent('popstate'));
         window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
       })(); true;
