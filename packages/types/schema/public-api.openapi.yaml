@@ -39,6 +39,7 @@ x-aglit-public-api-client:
     - /api/team/membership
     - /api/team/setup
     - /api/team/account-pool
+    - /api/team/sessions
     - /api/team/enrollment
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
@@ -674,6 +675,52 @@ paths:
         '401': {description: Authentication required}
         '403': {description: Accepted team membership required}
         '503': {description: Computer identity unavailable}
+  /api/team/sessions:
+    get:
+      operationId: team_sessions
+      summary: List active sign-ins of every accepted team member for an accepted team administrator
+      description: Read-only. Session identifiers and IP addresses are not returned; members sign out their own sessions.
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+      responses:
+        '200':
+          description: Active sign-ins per accepted member
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [members]
+                properties:
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [email, available, sessions]
+                      properties:
+                        email: { type: string }
+                        available: { type: boolean, description: False when this member's sign-ins could not be read }
+                        sessions:
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required: [createdAt, lastActivityAt]
+                            properties:
+                              createdAt: { type: string, format: date-time }
+                              lastActivityAt: { type: string, format: date-time }
+                              app: { type: string, enum: [Desktop, Mobile, Console/web, CLI] }
+                              platform: { type: string }
+                              deviceName: { type: string }
+                              approximateLocation: { type: string }
+        '400': { description: Invalid team selector }
+        '401': { description: Human authentication required }
+        '403': { description: Accepted team administrator required }
+        '503': { description: Team storage unavailable }
   /api/team/account-pool:
     get:
       operationId: team_account_pool

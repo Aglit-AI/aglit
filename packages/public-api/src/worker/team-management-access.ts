@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 
 export function isTeamManagementRequest(_url: URL, path: string): boolean {
-  return ['/api/team/access', '/api/team/membership', '/api/team/retire', '/api/team/retirement', '/api/team/setup', '/api/team/enrollment', '/api/team/account-pool'].includes(path);
+  return ['/api/team/access', '/api/team/membership', '/api/team/retire', '/api/team/retirement', '/api/team/setup', '/api/team/enrollment', '/api/team/account-pool', '/api/team/sessions'].includes(path);
 }
 type TeamManagementActor = { userId: string; email: string };
 /** Reads only server-verified human auth context; request emails, roles and headers are not identities. */

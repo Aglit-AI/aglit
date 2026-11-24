@@ -489,6 +489,25 @@ export interface GeneratedPublicApiRoutes {
   "teamId": string | null;
 };
   };
+  '/team/sessions': {
+    input: {
+  "teamId": string;
+};
+    output: {
+  "members": {
+  "email": string;
+  "available": boolean;
+  "sessions": {
+  "createdAt": string;
+  "lastActivityAt": string;
+  "app"?: "Desktop" | "Mobile" | "Console/web" | "CLI";
+  "platform"?: string;
+  "deviceName"?: string;
+  "approximateLocation"?: string;
+}[];
+}[];
+};
+  };
   '/team/setup': {
     input: components['schemas']['AccountTeamSetup'];
     output: components['schemas']['TeamManagementTeam'];
@@ -1750,6 +1769,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/team/retirement': {
     pathTemplate: '/team/retirement',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/team/sessions': {
+    pathTemplate: '/team/sessions',
     method: 'GET',
     methods: ["GET"],
     target: 'api',

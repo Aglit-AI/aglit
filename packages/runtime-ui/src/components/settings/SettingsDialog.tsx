@@ -1,5 +1,4 @@
 import {AccountServerSettings} from './AccountServerSettings';
-import { AccountSecuritySettings } from './AccountSecuritySettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import './settings-appearance.css';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
@@ -49,7 +48,6 @@ import {
   Mic,
   Monitor,
   Palette,
-  Shield,
   Users,
   Smartphone,
   Speaker,
@@ -83,7 +81,6 @@ interface SettingsDialogProps {
   remoteAccountLabel?: string | null;
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
   onVerifyConnection?: () => void;
-  fleetHealth?: React.ReactNode;
 }
 
 type SettingsSidebarTab =
@@ -325,7 +322,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   remoteAccountLabel,
   onRemoteAccountLogout,
   onVerifyConnection,
-  fleetHealth,
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
   const { defaultTab, defaultSection } = useSettingsStore();
@@ -984,16 +980,9 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: User,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
-          ...(hasEffectiveAccount && !companyServerCustom ? [{
-            id: 'account-security', label: 'Security', description: 'Account access and enrolled devices.', Icon: Shield,
-          }] : []),
           ...(!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function' ? [{
             id: 'devices-overview', label: 'Anywhere Access',
             description: 'Manage access from your other devices.', Icon: Monitor,
-          }] : []),
-          ...(hasEffectiveAccount && fleetHealth ? [{
-            id: 'fleet-health', label: 'Devices',
-            description: 'See the health of your team’s devices.', Icon: Smartphone,
           }] : []),
           { id: 'appearance', label: 'Appearance', description: '', Icon: Palette },
           { id: 'account-teams', label: 'Teams', description: '', Icon: Users },
@@ -1991,15 +1980,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
           </div>
         );
-      case 'account-security':
-        return hasEffectiveAccount && !companyServerCustom
-          ? <AccountSecuritySettings key={effectiveAccountEmail} onSignOut={async () => {
-              if (normalizedRemoteAccountLabel && onRemoteAccountLogout) await onRemoteAccountLogout();
-              else await signOut();
-            }} />
-          : null;
-      case 'fleet-health':
-        return hasEffectiveAccount ? fleetHealth : null;
       case 'devices-overview':
         return (
           <div className="space-y-6">
