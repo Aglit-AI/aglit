@@ -2058,9 +2058,13 @@ export class SystemToolsProvider {
       // Look up the first user message for the notification title
       let initialUserMessage: string | undefined;
       try {
+        // Read one bounded page; reconstruction pins the original user ask onto it.
+        // The default (every message and tool execution) parsed a whole session per
+        // reply, which on long sessions caused GB-scale heap bursts.
         const conversation = await this.chatHistoryService.getConversationById(
           context.sessionId,
-          targetEmployeeId
+          targetEmployeeId,
+          { includeMessages: true, includeToolExecutions: false, includeFullToolData: false, messageLimit: 1 }
         );
         const firstUserMsg = conversation?.messages?.find(m => m.role === 'user');
         if (firstUserMsg?.content) {
