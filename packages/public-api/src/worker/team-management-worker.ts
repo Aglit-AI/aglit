@@ -16,7 +16,6 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
 import { listAccountSessionsForTeamAdmin, type PasskeyEnv } from '../services/passkey-service';
-import type { AuthorizationService } from '../services/authorization-service';
 
 function trustedTeamOrigin(request: Request): boolean {
   const target = new URL(request.url).origin;
@@ -130,7 +129,8 @@ teamManagementApp.get('/api/team/sessions', async c => {
   const { email } = getTeamManagementActor(c)!;
   const policy = await requestTeamPolicy<TeamPolicyView>(c.env, team, { action: 'view', email });
   if (!policy.canManage) return c.json({ error: 'Accepted team administrator required' }, 403);
-  const authService = context.get('authService') as AuthorizationService | undefined;
+  const authService = context.get('authService') as
+    { sessionIsRevoked(sessionId: string, options: { throwOnUnavailable: true }): Promise<boolean> } | undefined;
   const emails = [...new Set(policy.members.filter(member => member.status === 'accepted')
     .map(member => member.email.trim().toLowerCase()))].slice(0, 200);
   const members = await Promise.all(emails.map(async memberEmail => {
