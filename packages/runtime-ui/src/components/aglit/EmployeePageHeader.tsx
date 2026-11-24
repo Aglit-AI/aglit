@@ -20,8 +20,6 @@ import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
 import { ResponsiveOverlayMenuItem } from '../ResponsiveOverlay';
-import { useEmployeeConnectionWarnings } from '@/hooks/useEmployeeConnectionWarnings';
-import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
 import aglitWordmark from './aglit-wordmark.svg?inline';
@@ -74,8 +72,6 @@ export function EmployeePageHeader({
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const connectionWarnings = useEmployeeConnectionWarnings(previewDevices);
-  const accountWarning = connectionWarnings.size ? 'Some computers need attention in Teams.' : undefined;
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const { user } = useAuth();
   const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
@@ -140,7 +136,7 @@ export function EmployeePageHeader({
   };
   const moreItems: { id: string; label: string; icon: React.ReactNode; run: () => void; active?: boolean }[] = [];
   moreItems.push({
-    id: 'account', label: accountWarning ? 'Account (needs attention)' : 'Account',
+    id: 'account', label: 'Account',
     icon: <User className="h-4 w-4" aria-hidden="true" />, run: openAccount,
   });
   if (onNewTask || newTaskHref) {
@@ -291,10 +287,9 @@ export function EmployeePageHeader({
         aria-label="Menu"
         aria-expanded={moreOpen}
         aria-haspopup="menu"
-        title={accountWarning ?? 'Menu'}
+        title="Menu"
       >
         <Menu className="h-4 w-4" aria-hidden="true" />
-        {accountWarning ? <EmployeeConnectionWarning message={accountWarning} className="absolute -right-1 -top-1 rounded-full bg-white p-0.5" /> : null}
       </button>
       <AnchoredMenu
         isOpen={moreOpen}
