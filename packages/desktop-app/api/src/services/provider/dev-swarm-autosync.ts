@@ -269,11 +269,24 @@ function resolveMessage(projectPath: string, problem: Problem) {
 }
 
 async function startResolveChat(projectPath: string, entry: ProjectEntry, problem: Problem, fingerprint: string) {
+  return startProjectTaskChat(storage!, projectPath, { project_id: entry.project_id, team_id: entry.team_id }, {
+    name: problem.kind === 'build_failed' ? 'Dev swarm: fix the master build' : problem.kind === 'merge_conflict' ? 'Dev swarm: fix the master merge' : 'Dev swarm: resolve sync conflicts',
+    message: resolveMessage(projectPath, problem),
+    triggerKey: `dev-swarm-autosync:${fingerprint}`,
+    payload: { devSwarmAutosync: true, kind: problem.kind },
+    label: 'Resolve dev swarm problem',
+  });
+}
+
+/** Opens a task chat on this computer's installed employee, bound to the registered project. */
+export async function startProjectTaskChat(storage: FileStorageManager, projectPath: string,
+  entry: { project_id: string; team_id?: string },
+  chat: { name: string; message: string; triggerKey: string; payload: Record<string, unknown>; label: string }) {
   const [{ TaskService }, { TaskRunEnqueueService }, { DurableTaskRuntimeStore }, { SystemSettingsService }, { resolveReassignmentProject }] = await Promise.all([
     import('../task/task-service'), import('../task/task-run-enqueue-service'), import('../../runtime/desktop-task-runtime'),
     import('../system-settings-service'), import('../devices/task-reassignment-project'),
   ]);
-  const identity = readInstalledEmployeeIdentity(storage!.userDataPath);
+  const identity = readInstalledEmployeeIdentity(storage.userDataPath);
   if (!identity) throw Error('No installed employee on this computer.');
   const configured = (await container.resolve(SystemSettingsService).getSettings()).providerSettings;
   const provider = normalizeProviderInput(configured?.chatProvider);
@@ -281,18 +294,18 @@ async function startResolveChat(projectPath: string, entry: ProjectEntry, proble
   const chatModel = configured?.chatModel?.trim() || PROVIDER_DEFAULT_MODEL_SELECTION;
   const reasoningEffort = normalizeProviderReasoningEffort(configured?.reasoningEffort);
   const binding = { groupId: entry.project_id, ...(entry.team_id ? { teamId: entry.team_id } : {}), directory: '' };
-  const workingDirectory = await resolveReassignmentProject(storage!, identity.employeeId, binding);
+  const workingDirectory = await resolveReassignmentProject(storage, identity.employeeId, binding);
   if (await realpath(workingDirectory).catch(() => '') !== await realpath(projectPath).catch(() => '-')) throw Error('The registered project moved.');
-  const message = resolveMessage(projectPath, problem);
+  const { message } = chat;
   const tasks = container.resolve(TaskService);
   const task = await tasks.createTask({
-    name: problem.kind === 'build_failed' ? 'Dev swarm: fix the master build' : problem.kind === 'merge_conflict' ? 'Dev swarm: fix the master merge' : 'Dev swarm: resolve sync conflicts',
+    name: chat.name,
     description: message,
     status: 'active',
     trigger: [],
     sequence: {
       tool: {
-        id: randomUUID(), type: 'call-tool', label: 'Resolve dev swarm problem',
+        id: randomUUID(), type: 'call-tool', label: chat.label,
         config: {
           toolId: 'p1_chat', employeeId: identity.employeeId,
           arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}',
@@ -304,10 +317,10 @@ async function startResolveChat(projectPath: string, entry: ProjectEntry, proble
   } as any, undefined, undefined, { binding, workingDirectory });
   const sessionId = (await tasks.getTaskForExecution(task.id))?.chatSessionId;
   if (typeof sessionId !== 'string' || !sessionId) throw Error('The task chat was not created.');
-  await new TaskRunEnqueueService(new DurableTaskRuntimeStore(storage!)).enqueue({
+  await new TaskRunEnqueueService(new DurableTaskRuntimeStore(storage)).enqueue({
     taskId: task.id, sessionId, runId: randomUUID(),
-    trigger: { kind: 'manual', key: `dev-swarm-autosync:${fingerprint}`, payload: { devSwarmAutosync: true, kind: problem.kind } },
-    priority: 'p2', resourceKey: `dev-swarm-autosync:${createHash('sha256').update(projectPath).digest('hex').slice(0, 16)}`,
+    trigger: { kind: 'manual', key: chat.triggerKey, payload: chat.payload },
+    priority: 'p2', resourceKey: `${chat.triggerKey.split(':')[0]}:${createHash('sha256').update(projectPath).digest('hex').slice(0, 16)}`,
   });
   return { task_id: task.id, session_id: sessionId };
 }

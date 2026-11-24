@@ -12,7 +12,7 @@ module.exports = function classifyStorageRequest(message) {
         'run.list-recovery', 'run.list-capacity', 'run.list-active',
         'run.get-latest-summaries', 'run.list-summaries', 'run.get-execution', 'run.get-active-session', 'run.get-resumable-session',
         'run.get-active-task', 'run.get-prerequisite-state', 'run.list-owned-providers',
-        'event.get', 'event.list-recent'].includes(message.action)) ||
+        'event.get', 'event.list-recent', 'chat.project.unbound', 'chat.project.active'].includes(message.action)) ||
     (message.operation === 'email-routing' &&
       ['cursor', 'thread', 'reply', 'plans'].includes(message.action));
   const cursorWrite =

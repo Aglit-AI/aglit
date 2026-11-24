@@ -15,6 +15,8 @@ p1_system:
     set_dev_swarm_branches: "Set dev swarm branches"
     set_dev_swarm_automation: "Set dev swarm automation"
     list_credential_files: "List credential files"
+    list_project_chats: "List project chats"
+    start_merge_coordinator: "Start merge coordinator chat"
     rebind_project: "Adopt local project source"
     get_account_server: "View account server"
     inspect_account_server: "Inspect account server"
@@ -48,6 +50,7 @@ p1_system:
     - check_dev_swarm_range
     - inspect_dev_swarm_setup
     - list_credential_files
+    - list_project_chats
     - get_team_projects
     - get_agent_settings
     - get_device_metadata
@@ -136,6 +139,8 @@ p1_system:
         set_dev_swarm_branches: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         set_dev_swarm_automation: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         list_credential_files: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        list_project_chats: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        start_merge_coordinator: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_team_projects: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         initialize_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         rename_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
