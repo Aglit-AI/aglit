@@ -9,17 +9,23 @@ try {
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536 || stat.nlink !== 1 || fs.realpathSync(root) !== root ||
       process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error();
   const updating = path.join(root, 'updating.lock');
-  if (fs.existsSync(updating)) {
-    const lock = fs.lstatSync(updating);
-    if (!lock.isFile() || lock.isSymbolicLink() || lock.size > 65536 || process.platform !== 'win32' && (lock.uid !== process.getuid() || lock.mode & 0o077)) throw Error();
-    const owner = JSON.parse(fs.readFileSync(updating, 'utf8'));
-    if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) throw Error();
+  // The background updater holds this lock for each routine check (every minute on
+  // Staging), so an explicit command waits briefly for it instead of failing.
+  const explicitCommand = process.argv.length > 2;
+  for (const deadline = Date.now() + (explicitCommand ? 120000 : 0); fs.existsSync(updating);) {
+    let owner;
     try {
-      process.kill(owner.pid, 0);
-      const explicitCommand = process.argv.length > 2;
+      const lock = fs.lstatSync(updating);
+      if (!lock.isFile() || lock.isSymbolicLink() || lock.size > 65536 || process.platform !== 'win32' && (lock.uid !== process.getuid() || lock.mode & 0o077)) throw Error();
+      owner = JSON.parse(fs.readFileSync(updating, 'utf8'));
+    } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) throw Error();
+    try { process.kill(owner.pid, 0); } catch (error) { if (error.code !== 'ESRCH') throw error; break; }
+    if (Date.now() >= deadline) {
       fs.writeSync(explicitCommand ? 2 : 1, 'Aglit update is active; startup is deferred.\n');
       process.exit(explicitCommand ? 75 : 0);
-    } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
   }
   const value = JSON.parse(fs.readFileSync(record, 'utf8')), current = value.current;
   if (value.kind !== 'aglit-cli-installation-v1' || !current || typeof current.directory !== 'string' ||
