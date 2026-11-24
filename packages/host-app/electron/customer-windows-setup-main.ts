@@ -7,7 +7,7 @@ import type { CustomerModelAccountView } from '../../host-setup-shared/src/contr
 import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
 import {CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA} from './customer-download-guest-observation';
 import type {CustomerDownloadQualification} from './customer-download-observer';
-import { admitComputerSetupResources, readComputerSetupResources } from './customer-computer-resources';
+import { admitComputerSetupResources, readComputerSetupResources, readHostFreeGB } from './customer-computer-resources';
 import {customerMiniComputerLauncher} from './customer-mini-computer-menu';
 import {customerMiniComputerDeleted,customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
 import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/contracts/customer-host-computers';
@@ -339,7 +339,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       assertWindow();
       const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
-      visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(profile), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, modelAccounts, draft,
+      visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(profile), hostFreeGB: await readHostFreeGB(profile), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, modelAccounts, draft,
         vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
       return visibleState;
       })();

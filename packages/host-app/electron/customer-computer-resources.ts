@@ -20,6 +20,11 @@ export async function readComputerSetupResources(profile: string): Promise<Compu
   };
   return { defaults, minimum, maximum };
 }
+/** Whole GB free where the mini computer is stored, for the setup screen only. */
+export async function readHostFreeGB(profile: string): Promise<number | undefined> {
+  try { const disk = await fs.promises.statfs(profile); return Math.floor(disk.bavail * disk.bsize / 1000000000); }
+  catch { return undefined; }
+}
 export async function admitComputerSetupResources(profile: string, input?: unknown) {
   const offer = await readComputerSetupResources(profile);
   return parseComputerSetupResources(input === undefined ? offer.defaults : input, offer);

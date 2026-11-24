@@ -12,6 +12,7 @@ import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-s
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
 import fs from 'node:fs';
+import { readHostFreeGB } from './customer-computer-resources';
 import {createHash,randomUUID} from 'node:crypto';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
@@ -106,7 +107,11 @@ export function mountCustomerSetup(deps: {
   };
   const profile = deps.profile ?? app.getPath('userData');
   let observedRuntimeFailure: string | undefined;
+  let lastSetupFailure: { error: string; at: number; count: number } | undefined;
   const recordBootstrapFailure = (stage: 'activation' | 'runtime-state' | 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' | 'model-configuration', error: unknown) => {
+    // runtime-state failures already reach the screen through vm.runtime.error.
+    if (stage !== 'runtime-state') lastSetupFailure = { error: error instanceof Error && typeof error.message === 'string' ? error.message : '',
+      at: Date.now(), count: (lastSetupFailure?.count ?? 0) + 1 };
     try {
       const st = fs.lstatSync(profile);
       if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid?.() || st.mode & 0o077 || fs.realpathSync(profile) !== profile) return;
@@ -369,6 +374,7 @@ export function mountCustomerSetup(deps: {
           throw Error('Mini computer enrollment receipt does not match its original identity');
         }
         nativeValidation.set(enrollment.options.vmId, validation);
+        lastSetupFailure = undefined;
         return { ...result, readiness: 'installed' as const };
       }).catch(error => { recordBootstrapFailure('model-configuration',error); throw error; }) };
       } catch (error) { recordBootstrapFailure(stage,error); throw error; }
@@ -523,8 +529,9 @@ export function mountCustomerSetup(deps: {
       const vm = { ...current, runtime, codexAccountCopy, providerAccountCopies, setupComplete,
         ...(bootstrapPhase && deps.status().state === 'starting' ? { phase: bootstrapPhase } : {}),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
-        ...(validation?.status ? { nativeValidation: validation.status } : {}) };
-      return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,
+        ...(validation?.status ? { nativeValidation: validation.status } : {}),
+        ...(lastSetupFailure ? { lastSetupFailure } : {}) };
+      return { localSetupAvailable: true, configurationAvailable: true, hostFreeGB: await readHostFreeGB(profile), requiresConfigurationSave: saved?.requiresSave ?? false,
         detectedAccounts, modelAccounts, draft, vm, platform,setupTerms:current.imageDigest?
           computerSetupTermsForImage(setupPlatform,current.imageDigest,current.tartVersion):computerSetupTerms[setupPlatform] };
     }

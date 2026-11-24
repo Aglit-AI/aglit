@@ -31,6 +31,8 @@ function SetupFailureAlert({ failure, recovery, className = 'text-sm text-red-70
   </div>;
 }
 
+/** Below this, guest setup and model downloads stall on the host volume. */
+const HOST_FREE_GB_NEEDED = 20;
 export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false }: { embedded?: boolean; accountsOnly?: boolean } = {}) {
   const bridge = getCustomerLocalSetupBridge();
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
@@ -316,16 +318,24 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       </div>
     </div>
   </main>;
+  // Low host storage stalls guest setup without a clearer native error.
+  const hostStorageLow = typeof state?.hostFreeGB === 'number' && state.hostFreeGB < HOST_FREE_GB_NEEDED;
+  const hostStorageNotice = hostStorageLow && <p role="alert" className="text-sm leading-6 text-red-700">
+    Your {state?.platform.os === 'windows' ? 'PC' : 'Mac'} has only {state?.hostFreeGB} GB of free storage. Free up space so at least {HOST_FREE_GB_NEEDED} GB is available, then try again.</p>;
+  // A guest setup that keeps retrying in the background shows its latest cause.
+  const retryFailure = state?.vm.lastSetupFailure ? customerSetupFailureDetails(new Error(state.vm.lastSetupFailure.error)) : null;
   const finishingFailed = Boolean(error || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error');
   if (!embedded && (step === 3 || reconnecting) && !busy && finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       {backNavigation}
       <CustomerSetupStateHeader title={reconnecting ? 'Connection paused' : 'Setup paused'} titleClassName="text-[28px] font-semibold tracking-[-0.035em]" className="space-y-6 text-center"
-        description={<><SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" /><p className="mt-6 text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p></>} />
+        description={<><SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" />{hostStorageNotice}<p className="mt-6 text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p></>} />
       {(!draftComplete || requiresConfigurationSave) && !reconnecting
         ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
         : <button className={primaryButton} disabled={!bridge}
             onClick={() => bridge && void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
+      {draftComplete && !requiresConfigurationSave && !reconnecting && (error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))).code === 'SETUP_GUEST_MODEL_UNRESPONSIVE' &&
+        <button className={`${button} ml-3`} onClick={() => setSelectedStep(2)}>Review AI account</button>}
       {!accountsOnly && state?.vm.state === 'enrolled' && <details className="space-y-3 text-left">
         <summary className="cursor-pointer text-sm text-neutral-600">Mini computer settings</summary>
         <CustomerVmControls />
@@ -339,6 +349,14 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         title={!state ? 'Opening Aglit…' : reconnecting ? 'Connecting to your mini computer' : step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}
         description={progressLabel} descriptionRole="status" descriptionClassName="text-sm leading-6 text-neutral-500" />
       {state?.platform.os === 'windows' && (step === 0 || step === 3) && !stopping && <CustomerWindowsSetupProgress phase={nativePhase || progressLabel} activation={step === 3} />}
+      {!stopping && retryFailure && <SetupFailureAlert failure={retryFailure} recovery={busy
+        ? `Setup is retrying${state!.vm.lastSetupFailure!.count > 1 ? ` (${state!.vm.lastSetupFailure!.count} attempts so far)` : ''}. Fix this to let it finish.`
+        : 'Fix this, then try again.'} className="text-sm leading-6 text-neutral-600" />}
+      {!stopping && hostStorageNotice}
+      {!stopping && !busy && bridge && (retryFailure || hostStorageLow) && state?.vm.state === 'enrolled' && <div className="flex justify-center gap-3">
+        <button className={primaryButton} onClick={() => void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>
+        {retryFailure?.code === 'SETUP_GUEST_MODEL_UNRESPONSIVE' && !reconnecting && <button className={button} onClick={() => setSelectedStep(2)}>Review AI account</button>}
+      </div>}
       {state && <button className={button} disabled={!bridge || stopping}
         onClick={() => void stop()}>{stopping ? 'Stopping…' : reconnecting ? 'Stop' : 'Cancel setup'}</button>}
     </div>
@@ -358,6 +376,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
       {state?.platform.os === 'windows' && centeredProgress && !stopping && <CustomerWindowsSetupProgress phase={nativePhase || progressLabel} activation={step === 3} />}
       {!embedded && error && <SetupFailureAlert failure={error} />}
+      {hostStorageNotice}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
         onClick={() => setLoadAttempt(attempt => attempt + 1)}>Retry setup</button>}
@@ -410,14 +429,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           })}>Use downloaded mini computer</button>
           {downloadedFactorySelected && <p role="status">Your download is verified. Choose Set up mini computer to continue.</p>}
         </div>}
-        {state?.vm.state === 'creating' && !state.vm.creationRetryAvailable && !centeredProgress && <p role="status">{state.vm.phase || 'Preparing your mini computer…'}
-          {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
+        {state?.vm.state === 'creating' && !state.vm.creationRetryAvailable && !centeredProgress && (state.vm.phase || typeof state.vm.downloadedBytes === 'number') && <p role="status">{state.vm.phase}
+          {typeof state.vm.downloadedBytes === 'number' ? `${state.vm.phase ? ' · ' : ''}${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && factorySetup && <div className="space-y-3">
           {state.vm.factoryCheckpoint === 'interrupted' ? <p role="alert">Setup stopped before it could finish. Your mini computer has been preserved.</p>
             : state.vm.factoryCheckpoint === 'desktop-verified' ? <p role="alert">Your mini computer is saved. Setup needs to reconnect before you can continue.</p>
-            : <p role="status">{state.vm.factoryCheckpoint === 'account-enrolled'
-              ? 'Your mini computer’s account is ready. Its first desktop sign-in still needs to finish.'
-              : 'Preparing your mini computer and its secure connection…'}</p>}
+            : state.vm.factoryCheckpoint === 'account-enrolled' && <p role="status">Your mini computer’s account is ready. Its first desktop sign-in still needs to finish.</p>}
           {state.vm.factoryCheckpoint === 'account-enrolled' && <button className={button} disabled={busy}
             onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
         </div>}
@@ -444,9 +461,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         {(factorySetup || vendorSetup) && (state?.vm.state === 'creating' || factoryPending) && <div className="flex justify-center"><button className={button}
           disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button></div>}
       </section>
-      {state?.vm.state === 'enrolled' && <section hidden={step !== 3} className="space-y-4" aria-label="Preparing your mini computer">
+      {state?.vm.state === 'enrolled' && <section hidden={step !== 3} className="space-y-4" aria-label="Finish setup">
           {embedded && progressing && <div className="space-y-3 text-center"><CustomerProgressRing /><p role="status" className="text-sm text-neutral-500">{progressLabel}</p></div>}
-          {waitingForWindowsCodex && <p role="status">Preparing your mini computer…</p>}
           {!busy && <button className={button} onClick={() => setSelectedStep(2)}>Review AI account</button>}
           {(!draftComplete || requiresConfigurationSave) && <p role="alert">Review and save your model choices in the previous step before finishing setup.</p>}
           {!busy && (error || waitingForWindowsCodex || state.vm.configuration?.state === 'error' || state.vm.runtime?.state === 'error') &&
