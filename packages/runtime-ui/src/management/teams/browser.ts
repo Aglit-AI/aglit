@@ -16,6 +16,7 @@ type TeamNavigation = {
   mountAccountPool?: TeamMount;
   mountCustomModels?: TeamMount;
   mountFolders?: TeamMount;
+  mountSessions?: TeamMount;
   loadFolderCount?: (team: Team, signal: AbortSignal) => number | Promise<number>;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
@@ -233,7 +234,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return { field, load };
   };
 
-  type DetailTab = 'members' | 'computers' | 'folders' | 'account-pool' | 'custom-models' | 'task-prefix' | 'passwords' | '2fa';
+  type DetailTab = 'members' | 'computers' | 'folders' | 'account-pool' | 'custom-models' | 'task-prefix' | 'passwords' | 'sessions' | '2fa';
   let activeTab: DetailTab = 'members';
   let detailRender: AbortController | undefined;
   const mountPasswords = (team: Team, container: HTMLElement, countLabel?: HTMLElement) => {
@@ -490,6 +491,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       addManagedTab('custom-models', 'Custom Models', navigation?.mountCustomModels);
       const prefixPanel = addTab('task-prefix', 'Task Prefix');
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
+      addManagedTab('sessions', 'Sessions', navigation?.mountSessions);
       const securityPanel = addTab('2fa', '2FA');
       const security = deviceSecurityControl(team);
       const activate = (id: DetailTab, moveFocus = false) => {

@@ -32,7 +32,8 @@ async function request(storage: FileStorageManager, device: Device, employeeId: 
   return value as Record<string, any>;
 }
 /** Device inventory supplies routing; the existing paired, signed private channel supplies authority. */
-export async function privateEmployeeRoster(storage: FileStorageManager, context: ToolExecutionContext, enrolledTeam?: EnrollmentTeam, sourceDeviceId?: string) {
+export async function privateEmployeeRoster(storage: FileStorageManager, context: ToolExecutionContext, enrolledTeam?: EnrollmentTeam, sourceDeviceId?: string,
+  limits: { timeoutMs: number; concurrency: number } = { timeoutMs: 12_000, concurrency: 4 }) {
   if (!context.employeeId) throw Error('Original employee session required');
   const ownDevice = getLocalSessionDeviceId();
   const local = await container.resolve(EmployeeManagementService).getAgent(context.employeeId, { skipProviderHydration: true });
@@ -61,7 +62,7 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   const readDevice = async (device: Device) => {
     try {
       const signal = context.abortSignal
-        ? AbortSignal.any([context.abortSignal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000);
+        ? AbortSignal.any([context.abortSignal, AbortSignal.timeout(limits.timeoutMs)]) : AbortSignal.timeout(limits.timeoutMs);
       const page = await request(storage, device, undefined, 'listAgents', {}, signal, team);
       if (!Array.isArray(page.agents) || page.agents.length > 100) throw Error('Invalid private employee inventory');
       for (const employee of page.agents) if (typeof employee.id === 'string' && typeof employee.name === 'string')
@@ -72,7 +73,7 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
         advisory: error instanceof Error ? error.message.slice(0, 500) : 'Private employee is unavailable' });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(limits.concurrency, queue.length) }, async () => {
     for (let device = queue.shift(); device; device = queue.shift()) await readDevice(device);
   }));
   return { employees, unavailable };

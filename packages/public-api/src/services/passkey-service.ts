@@ -43,6 +43,13 @@ export async function listObservedAccountSessions(env: PasskeyEnv, email: string
   return (await response.json() as { sessions: ObservedAccountSession[] }).sessions;
 }
 
+/** Team administrator view of another account. Callers must verify team administrator authority first. */
+export async function listAccountSessionsForTeamAdmin(env: PasskeyEnv, email: string) {
+  const response = await passkeyRequest(env, accountPasskeyId(email), '/observed-sessions/team-admin', {});
+  if (!response.ok) throw new Error('Account session inventory is unavailable');
+  return (await response.json() as { sessions: ObservedAccountSession[] }).sessions;
+}
+
 export async function accountSessionCutoff(env: PasskeyEnv, email: string, session?: SessionProof) {
   const response = await passkeyRequest(env, accountPasskeyId(email), '/session-cutoff', {
     sessionId: session?.sessionId, generation: session?.sessionGeneration,
