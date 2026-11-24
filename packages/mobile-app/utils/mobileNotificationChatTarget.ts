@@ -42,15 +42,27 @@ const urlReferencesSessionId = (url: string | null | undefined, sessionId: strin
   );
 };
 
+const isSessionHandoffDocument = (url: string | null | undefined): boolean => {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.href === 'about:blank' || parsed.pathname === '/' ||
+      parsed.pathname === ACCOUNT_SESSION_SYNC_PATH;
+  } catch {
+    return true;
+  }
+};
+
 export const matchesNotificationChatScope = (
   target: ActiveChatTarget | null,
   deviceId: string | null | undefined
 ): target is ActiveChatTarget => {
   const normalizedTargetDeviceId = normalizeNonEmptyString(target?.deviceId ?? null);
   const normalizedTargetSessionId = normalizeNonEmptyString(target?.sessionId ?? null);
+  // Pipeline and task targets have no chat session but are still launch targets.
   return Boolean(
     normalizedTargetDeviceId &&
-      normalizedTargetSessionId &&
+      (normalizedTargetSessionId || target?.pipeline || target?.task) &&
       normalizedTargetDeviceId === normalizeNonEmptyString(deviceId)
   );
 };
@@ -65,24 +77,15 @@ export const reconcileNotificationChatTargetForUrl = (
 
   const normalizedSessionId = normalizeNonEmptyString(target.sessionId ?? null);
   if (!normalizedSessionId) {
-    return null;
+    // Keep a Pipeline or task launch through the session handoff; once the
+    // destination document loads, the launch has been applied.
+    return (target.pipeline || target.task) && isSessionHandoffDocument(url) ? target : null;
   }
 
   // A native session handoff loads its form and sync endpoint before the
   // requested chat. These document events are not user navigation away.
-  if (url) {
-    try {
-      const parsed = new URL(url);
-      if (
-        parsed.href === 'about:blank' ||
-        parsed.pathname === '/' ||
-        parsed.pathname === ACCOUNT_SESSION_SYNC_PATH
-      ) {
-        return target;
-      }
-    } catch {
-      return target;
-    }
+  if (isSessionHandoffDocument(url)) {
+    return target;
   }
 
   if (!urlReferencesSessionId(url, normalizedSessionId)) {

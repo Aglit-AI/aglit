@@ -158,8 +158,12 @@ export type MobileChatLaunchIntent = 'attachments' | 'voice_record';
 
 export type PipelineNavigationTarget = { pipelineId: string; runId: string; attemptId: string };
 
+export type TaskNavigationTarget = { taskId: string };
+
 export type ActiveChatTarget = {
   pipeline?: PipelineNavigationTarget;
+  /** Opens the Tasks page focused on this task instead of a chat. */
+  task?: TaskNavigationTarget;
   employeeId: string;
   title: string;
   deviceId: string;

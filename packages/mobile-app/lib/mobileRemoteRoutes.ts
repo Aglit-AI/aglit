@@ -9,7 +9,7 @@ import {
   getRemoteSurfaceHostUrl,
 } from '../config/mobileRuntimeConfig';
 import { parseCompositeEmployeeId } from './mobileAppHelpers';
-import type { PipelineNavigationTarget } from '../types/mobileApp';
+import type { PipelineNavigationTarget, TaskNavigationTarget } from '../types/mobileApp';
 
 const trimNonEmpty = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
@@ -106,6 +106,7 @@ export const buildMobileRemoteSurfaceUrl = (options: {
 
 export type MobileRemoteChatPathOptions = {
   pipeline?: PipelineNavigationTarget;
+  task?: TaskNavigationTarget | null;
   sessionId?: string | null;
   title?: string | null;
   context?: string | null;
@@ -164,6 +165,17 @@ export const buildMobileRemoteChatPath = (
   const normalizedEmployeeId = trimNonEmpty(parsedAgent.employeeId);
   const deviceId = trimNonEmpty(options.deviceId);
   const sessionId = trimNonEmpty(options.sessionId);
+  const taskId = trimNonEmpty(options.task?.taskId);
+  if (taskId && deviceId) {
+    // Task notifications without a chat open the Tasks page focused on the task.
+    const taskUrl = new URL(buildRemoteBrowserRoutePath('tasks', {}), getRemoteSurfaceHostUrl());
+    taskUrl.searchParams.set('deviceId', deviceId);
+    taskUrl.searchParams.set('taskId', taskId);
+    const taskCacheBust = trimNonEmpty(String(options.cacheBust ?? ''));
+    if (taskCacheBust) taskUrl.searchParams.set('_mobileSurface', taskCacheBust);
+    taskUrl.searchParams.set('client', 'mobile');
+    return `${taskUrl.pathname}${taskUrl.search}`;
+  }
   const path = normalizedEmployeeId
     ? buildEmployeeChatPath(normalizedEmployeeId, { sessionId, deviceId })
     : deviceId ? buildCanonicalRemoteDeviceViewPath(deviceId) : '/remote-access';
