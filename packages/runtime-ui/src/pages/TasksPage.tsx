@@ -52,7 +52,6 @@ import {
   type TaskStatusBucket,
   getTaskDependencyIds,
   getTaskStatusBucket,
-  isTerminalTaskBucket,
   isOnDemandTaskSummary,
 } from '../components/tasks/taskStatus';
 import {
@@ -99,7 +98,9 @@ import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   DEFAULT_TASK_FILTER,
+  defaultTaskRange,
   taskFilterScopeKey,
+  taskRangeBoundsMs,
 } from '../stores/taskFilterPreference';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
@@ -710,6 +711,10 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{
   { id: 'paused', label: 'Needs Attention' },
   { id: 'ready_for_review', label: 'Ready for review' },
   { id: 'completed', label: 'Completed' },
+];
+const TASK_FILTER_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
+  ...TASK_STATUS_COLUMN_OPTIONS,
+  { id: 'cancelled', label: 'Cancelled' },
 ];
 
 const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
@@ -2319,9 +2324,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
-  const taskStatusScope = taskFilter.status ?? 'all';
-  const setTaskStatusScope = (status: 'active' | 'completed' | 'all') =>
-    setTaskFilter(filterScopeKey, { status });
+  const taskColumns = taskFilter.columns;
+  const setTaskColumns = (columns: TaskStatusBucket[] | undefined) =>
+    setTaskFilter(filterScopeKey, { columns });
+  const taskRange = taskFilter.range ?? defaultTaskRange(calendarClock);
+  const setTaskRange = (range: { from: string; to: string } | undefined) =>
+    setTaskFilter(filterScopeKey, { range });
+  const { startMs: taskRangeStartMs, endMs: taskRangeEndMs } = taskRangeBoundsMs(taskRange);
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentWeekStart = calendarWeekStart(new Date(calendarClock));
@@ -3036,13 +3045,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
       });
-      if (taskStatusScope !== 'all' &&
-        isTerminalTaskBucket(destination) !== (taskStatusScope === 'completed')) {
-        setTaskFilter(filterScopeKey, { status: 'all' });
-      }
       await handleTasksChanged();
     },
-    [filterScopeKey, handleTasksChanged, setTaskFilter, taskStatusScope, updateTaskMutation]
+    [handleTasksChanged, updateTaskMutation]
   );
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
@@ -3179,8 +3184,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
             selectedTaskTag
           )) &&
-        (taskStatusScope === 'all' ||
-          isTerminalTaskBucket(getTaskStatusBucket(summary)) === (taskStatusScope === 'completed'))
+        (!taskColumns || taskColumns.includes(getTaskStatusBucket(summary))) &&
+        // The calendar has its own week; list and board show work inside the chosen range.
+        (tasksView === 'timeline' || (() => {
+          const activityMs = getSummaryActivityMs(summary);
+          return activityMs >= taskRangeStartMs && activityMs < taskRangeEndMs;
+        })())
     );
   }, [
     creatorScope,
@@ -3188,13 +3197,24 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     selectedTeamId,
     taskTeamId,
     selectedTaskTag,
-    taskStatusScope,
+    taskColumns,
+    taskRangeEndMs,
+    taskRangeStartMs,
+    tasksView,
     visibleTaskSummaries,
   ]);
   const visibleTaskColumnIds = React.useMemo(
-    (): TaskStatusBucket[] => [...TASK_STATUS_COLUMN_OPTIONS.map(option => option.id), 'cancelled'],
-    []
+    (): TaskStatusBucket[] => taskColumns ?? TASK_FILTER_COLUMN_OPTIONS.map(option => option.id),
+    [taskColumns]
   );
+  // Pages arrive newest first; once loaded work reaches back past the range start, stop paging.
+  const oldestLoadedTaskMs = React.useMemo(
+    () => visibleTaskSummaries.reduce(
+      (oldest, summary) => Math.min(oldest, getSummaryActivityMs(summary) || oldest),
+      Number.POSITIVE_INFINITY),
+    [visibleTaskSummaries]
+  );
+  const rangeNeedsOlderTasks = tasksView === 'timeline' || oldestLoadedTaskMs >= taskRangeStartMs;
   const statusFilteredTaskSummaries = React.useMemo(() => {
     const sourceSummaries = filteredTaskSummaries;
     return [...sourceSummaries].sort(
@@ -3211,7 +3231,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     const root = tasksView === 'list' ? taskListScrollRef.current : tasksView === 'board' ? taskBoardScrollRef.current : null;
     const end = tasksView === 'list' ? taskListEndRef.current : tasksView === 'board' ? taskBoardEndRef.current : null;
     if (!active || currentView !== 'tasks' || !root || !end ||
-        !hasNextPage || isFetching || isFetchingNextPage || nextPageError ||
+        !hasNextPage || isFetching || isFetchingNextPage || nextPageError || !rangeNeedsOlderTasks ||
         typeof IntersectionObserver === 'undefined') return;
 
     const observer = new IntersectionObserver(entries => {
@@ -3221,12 +3241,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     }, { root, rootMargin: '0px 0px 320px 0px' });
     observer.observe(end);
     return () => observer.disconnect();
-  }, [active, currentView, tasksView, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError]);
+  }, [active, currentView, tasksView, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError,
+    rangeNeedsOlderTasks]);
   const [taskLookAheadCount, setTaskLookAheadCount] = React.useState(0);
   const shouldLookAheadForTasks =
     statusFilteredTaskSummaries.length === 0 &&
     hasNextPage &&
     !nextPageError &&
+    rangeNeedsOlderTasks &&
     taskLookAheadCount < 3;
   React.useEffect(() => {
     if (currentView === 'tasks' && shouldLookAheadForTasks && !isFetching && !isFetchingNextPage) {
@@ -3413,7 +3435,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 title="Filter tasks"
                 aria-expanded={taskFiltersOpen}
                 aria-controls="task-filters"
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || creatorScope !== 'all' || selectedTeamId !== 'all' || selectedTaskTag !== 'all' || taskStatusScope !== 'all' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || creatorScope !== 'all' || selectedTeamId !== 'all' || selectedTaskTag !== 'all' || taskColumns || taskFilter.range ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -3433,13 +3455,18 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               ) : null}
               <TaskFilterPanel
                 open={taskFiltersOpen}
-                status={taskStatusScope}
+                columns={visibleTaskColumnIds}
+                columnOptions={TASK_FILTER_COLUMN_OPTIONS}
+                from={taskRange.from}
+                to={taskRange.to}
+                rangeIsDefault={!taskFilter.range}
                 participants={creatorScope}
                 teamId={selectedTeamId}
                 tag={selectedTaskTag}
                 teams={availableTaskTeams}
                 tags={availableTaskTags}
-                onStatusChange={setTaskStatusScope}
+                onColumnsChange={setTaskColumns}
+                onRangeChange={setTaskRange}
                 onParticipantsChange={setCreatorScope}
                 onTeamChange={setSelectedTeamId}
                 onTagChange={setSelectedTaskTag}

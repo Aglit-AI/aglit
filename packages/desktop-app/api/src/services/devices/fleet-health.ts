@@ -8,6 +8,8 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { SystemSettingsService } from '../system-settings-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { TaskService } from '../task/task-service';
+import { readTaskListModelUsage } from '../task/task-session-lifecycle';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { customerPhoneScope } from './customer-phone-scope';
 import { resolveEmployeeDeviceInventory } from './registered-device-service';
@@ -28,10 +30,15 @@ type FleetDevice = {
   metrics?: { cpu_percent?: number; memory_used_bytes?: number; memory_total_bytes?: number;
     disk_used_bytes?: number; disk_total_bytes?: number };
   tasks?: { running: number; queued: number };
+  employees?: EmployeeWeek[];
   free_disk_bytes?: number;
   last_error?: string;
   controller_lease?: PipelineHealth['lease'];
   staging_pipelines?: Omit<PipelineHealth, 'lease' | 'lastError'>;
+};
+type EmployeeWeek = {
+  employee_id: string; name: string; completed: number; worked: number;
+  cost_usd?: number; cost_partial?: boolean;
 };
 type Registration = Awaited<ReturnType<typeof privateEmployeeDevices>>[number];
 type FleetSnapshot = {
@@ -82,15 +89,45 @@ function localMetrics(): FleetDevice['metrics'] {
 }
 
 // Same rule as the Tasks page: an active run that is starting or running is In Progress; waiting is Queued.
-async function localTaskCounts(): Promise<FleetDevice['tasks']> {
+const EMPLOYEE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const COMPLETED_RESOLUTIONS = new Set([undefined, 'completed', 'merged']);
+
+async function localTaskStats(): Promise<{ tasks: FleetDevice['tasks']; employees: EmployeeWeek[] }> {
   const tasks = await container.resolve(TaskService).listTasks({ includeLatestRuns: false, includeFastRunState: true });
   let running = 0, queued = 0;
+  const since = Date.now() - EMPLOYEE_WINDOW_MS;
+  const recent: typeof tasks = [];
   for (const task of tasks) {
     const execution = task.latestRunExecution;
     if (execution?.isActive && (execution.state === 'starting' || execution.state === 'running')) running += 1;
     else if (execution?.state === 'waiting') queued += 1;
+    if (task.kind !== 'chat' && !task.isSystemTask && typeof task.employeeId === 'string' && task.employeeId && Date.parse(task.updatedAt) >= since) recent.push(task);
   }
-  return { running, queued };
+  // Past 7 days per virtual employee: tasks completed, tasks worked, and the estimated
+  // model spend on the worked tasks (only models with a known price contribute).
+  const [usage, agents] = await Promise.all([
+    readTaskListModelUsage(recent.map(task => task.id)).catch(() => new Map()),
+    container.resolve(EmployeeManagementService).getAllAgents(true).catch(() => []),
+  ]);
+  const names = new Map(agents.map(agent => [agent.id, agent.name] as const));
+  const byEmployee = new Map<string, EmployeeWeek>();
+  for (const task of recent) {
+    const employeeId = String(task.employeeId);
+    const row: EmployeeWeek = byEmployee.get(employeeId) ?? { employee_id: employeeId,
+      name: names.get(employeeId) || 'Unknown employee', completed: 0, worked: 0 };
+    row.worked += 1;
+    if (task.status === 'completed' && COMPLETED_RESOLUTIONS.has(task.resolution)) row.completed += 1;
+    const taskUsage = usage.get(task.id);
+    if (taskUsage) {
+      if (typeof taskUsage.estimatedCostUsd === 'number') row.cost_usd = (row.cost_usd ?? 0) + taskUsage.estimatedCostUsd;
+      else row.cost_partial = true;
+    }
+    byEmployee.set(employeeId, row);
+  }
+  const employees = [...byEmployee.values()]
+    .map(row => row.cost_usd === undefined ? row : { ...row, cost_usd: Math.round(row.cost_usd * 100) / 100 })
+    .sort((left, right) => right.completed - left.completed || right.worked - left.worked).slice(0, 50);
+  return { tasks: { running, queued }, employees };
 }
 
 async function readLocalFleetHealth(storage: FileStorageManager, context: ToolExecutionContext, name?: string) {
@@ -107,13 +144,13 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     ? path.join(app.getPath('home'), '.aglit-ai', 'pipelines', 'device') : path.join(storage.userDataPath, 'pipelines');
   const stagingHealth = readPipelineHealth(stagingRoot);
   const currentHealth = currentRoot === stagingRoot ? stagingHealth : readPipelineHealth(currentRoot);
-  const [catalog, current, disk, config, scope, accounts, tasks] = await Promise.all([
+  const [catalog, current, disk, config, scope, accounts, taskStats] = await Promise.all([
     stagingHealth, currentHealth,
     statfs(storage.userDataPath).catch(() => undefined),
     container.resolve(SystemSettingsService).getSettings().catch(() => undefined),
     customerPhoneScope(storage, employeeId).catch(() => null),
     signedInAccounts(storage),
-    localTaskCounts().catch(() => undefined),
+    localTaskStats().catch(() => undefined),
   ]);
   if (scope) await scope.scope.assertCurrent();
   context.abortSignal?.throwIfAborted();
@@ -129,7 +166,7 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     device_id: deviceId, name: assigned.find(device => device.deviceId === deviceId)?.displayName ?? name ?? 'This computer',
     availability: 'online', profile, version: app.getVersion(), free_disk_bytes: freeDisk,
     anywhere_access: config ? config.enableAnywhereAccess ? 'enabled' : 'disabled' : 'unknown', signed_in_accounts: accounts,
-    metrics: localMetrics(), tasks,
+    metrics: localMetrics(), tasks: taskStats?.tasks, employees: taskStats?.employees,
     controller_lease: profile === 'staging' ? stagingLease : current.lease, staging_pipelines: stagingPipelines, issues,
     last_error: catalog.catalogStatus === 'unavailable' ? 'Staging Pipeline catalog could not be read' :
       stagingError ?? current.lastError,

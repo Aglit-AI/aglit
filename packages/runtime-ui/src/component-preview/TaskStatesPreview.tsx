@@ -9,9 +9,14 @@ import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { shiftCalendarWeek, timelineDayKey } from '../components/tasks/taskTimelineDate';
-import type { TaskStatusScope } from '../stores/taskFilterPreference';
+import type { TaskStatusBucket } from '../components/tasks/taskStatus';
 
 const previewWeek = '2026-09-28';
+const previewColumns: { id: TaskStatusBucket; label: string }[] = [
+  { id: 'draft', label: 'Backlog' }, { id: 'active', label: 'In Progress' },
+  { id: 'paused', label: 'Needs Attention' }, { id: 'ready_for_review', label: 'Ready for review' },
+  { id: 'completed', label: 'Completed' }, { id: 'cancelled', label: 'Cancelled' },
+];
 const previewQueryClient = new QueryClient();
 previewQueryClient.setQueryData(['stuck-employee-destinations', 'preview-device', 'preview-agent', 'preview-review'],
   [['preview-receiver', { name: 'Preview Employee', deviceId: 'preview-receiver-device' }]]);
@@ -79,7 +84,8 @@ export default function TaskStatesPreview() {
   const [compactRows, setCompactRows] = useState(true);
   const [view, setView] = useState<'list' | 'grid' | 'calendar'>('list');
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [status, setStatus] = useState<TaskStatusScope>('all');
+  const [columns, setColumns] = useState<TaskStatusBucket[] | undefined>();
+  const [range, setRange] = useState<{ from: string; to: string } | undefined>();
   const [participants, setParticipants] = useState<'mine' | 'all'>('all');
   const [teamId, setTeamId] = useState('all');
   const [tag, setTag] = useState('all');
@@ -98,9 +104,11 @@ export default function TaskStatesPreview() {
           aria-expanded={filtersOpen} aria-controls="task-filters" onClick={() => setFiltersOpen(open => !open)}>
           Filter tasks
         </button>
-        <TaskFilterPanel open={filtersOpen} status={status} participants={participants} teamId={teamId} tag={tag}
+        <TaskFilterPanel open={filtersOpen} columns={columns ?? previewColumns.map(option => option.id)}
+          columnOptions={previewColumns} from={range?.from ?? '2026-09-28'} to={range?.to ?? '2026-10-04'}
+          rangeIsDefault={!range} participants={participants} teamId={teamId} tag={tag}
           teams={[{ id: 'delivery', name: 'Delivery QA' }]} tags={['Review', 'Recurring', 'Delivery']}
-          onStatusChange={setStatus} onParticipantsChange={setParticipants} onTeamChange={setTeamId} onTagChange={setTag}
+          onColumnsChange={setColumns} onRangeChange={setRange} onParticipantsChange={setParticipants} onTeamChange={setTeamId} onTagChange={setTag}
           onClose={() => setFiltersOpen(false)} />
         <button
           type="button"

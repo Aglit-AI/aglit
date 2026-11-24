@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import {
   DEFAULT_TASK_FILTER,
-  isTaskStatusScope,
+  isTaskColumnList,
+  isTaskDateRange,
   persistTaskFilterPreferences,
   readTaskFilterPreferences,
   type TaskFilterPreference,
@@ -99,13 +100,16 @@ export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
       !scopeKey ||
       (update.creatorScope !== undefined && !['mine', 'all'].includes(update.creatorScope)) ||
       (update.teamId !== undefined && !update.teamId.trim()) ||
-      (update.status !== undefined && !isTaskStatusScope(update.status))
+      (update.columns !== undefined && !isTaskColumnList(update.columns)) ||
+      (update.range !== undefined && !isTaskDateRange(update.range))
     )
       return;
     set(state => {
       const filtersByScope = {
         ...state.filtersByScope,
-        [scopeKey]: { ...(state.filtersByScope[scopeKey] ?? DEFAULT_TASK_FILTER), ...update },
+        [scopeKey]: Object.fromEntries(Object.entries(
+          { ...(state.filtersByScope[scopeKey] ?? DEFAULT_TASK_FILTER), ...update }
+        ).filter(([, value]) => value !== undefined)) as TaskFilterPreference,
       };
       persistTaskFilterPreferences(filtersByScope);
       return { filtersByScope };

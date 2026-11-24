@@ -1,14 +1,20 @@
-import type { TaskStatusScope } from '../../stores/taskFilterPreference';
+import type { TaskStatusBucket } from './taskStatus';
+import { DEFAULT_TASK_RANGE_DAYS } from '../../stores/taskFilterPreference';
 
 type Props = {
   open: boolean;
-  status: TaskStatusScope;
+  columns: readonly TaskStatusBucket[];
+  columnOptions: readonly { id: TaskStatusBucket; label: string }[];
+  from: string;
+  to: string;
+  rangeIsDefault: boolean;
   participants: 'mine' | 'all';
   teamId: string;
   tag: string;
   teams: readonly { id: string; name: string }[];
   tags: readonly string[];
-  onStatusChange: (status: TaskStatusScope) => void;
+  onColumnsChange: (columns: TaskStatusBucket[] | undefined) => void;
+  onRangeChange: (range: { from: string; to: string } | undefined) => void;
   onParticipantsChange: (participants: 'mine' | 'all') => void;
   onTeamChange: (team: string) => void;
   onTagChange: (tag: string) => void;
@@ -17,8 +23,17 @@ type Props = {
 
 const fieldClass = 'grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 text-sm font-medium text-neutral-700';
 const selectClass = 'h-9 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900';
+const dateClass = 'h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900';
 
 export function TaskFilterPanel(props: Props) {
+  const selected = new Set(props.columns);
+  const toggle = (id: TaskStatusBucket) => {
+    const next = props.columnOptions.map(option => option.id)
+      .filter(column => column === id ? !selected.has(column) : selected.has(column));
+    // Every column selected is the same as no column filter; never leave the board empty.
+    if (next.length === 0) return;
+    props.onColumnsChange(next.length === props.columnOptions.length ? undefined : next);
+  };
   return (
     <div
       className={`${props.open ? 'flex' : 'hidden'} order-last w-full min-w-0 max-h-[70vh] flex-col items-stretch gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-3 shadow-lg lg:absolute lg:left-0 lg:top-full lg:z-30 lg:mt-2 lg:w-[28rem]`}
@@ -26,15 +41,39 @@ export function TaskFilterPanel(props: Props) {
       id="task-filters"
       onKeyDown={event => { if (event.key === 'Escape') props.onClose(); }}
     >
-      <label className={fieldClass}>
-        Status
-        <select aria-label="Filter tasks by status" value={props.status} className={selectClass}
-          onChange={event => props.onStatusChange(event.target.value as TaskStatusScope)}>
-          <option value="active">Active</option>
-          <option value="completed">Completed</option>
-          <option value="all">All statuses</option>
-        </select>
-      </label>
+      <fieldset className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-start gap-2">
+        <legend className="sr-only">Columns to show</legend>
+        <span aria-hidden="true" className="pt-1.5 text-sm font-medium text-neutral-700">Columns</span>
+        <div className="flex min-w-0 flex-wrap gap-1.5">
+          {props.columnOptions.map(option => (
+            <button key={option.id} type="button" role="checkbox" aria-checked={selected.has(option.id)}
+              onClick={() => toggle(option.id)}
+              className={`min-h-9 rounded-full border px-3 text-sm ${selected.has(option.id)
+                ? 'border-neutral-950 bg-neutral-950 text-white'
+                : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}>
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-start gap-2">
+        <legend className="sr-only">Worked between</legend>
+        <span aria-hidden="true" className="pt-1.5 text-sm font-medium text-neutral-700">Worked</span>
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <input type="date" aria-label="Worked from" value={props.from} max={props.to} className={dateClass}
+              onChange={event => event.target.value && props.onRangeChange({ from: event.target.value, to: props.to })} />
+            <span className="text-sm text-neutral-500">to</span>
+            <input type="date" aria-label="Worked to" value={props.to} min={props.from} className={dateClass}
+              onChange={event => event.target.value && props.onRangeChange({ from: props.from, to: event.target.value })} />
+          </div>
+          {props.rangeIsDefault
+            ? <p className="text-xs text-neutral-500">Past {DEFAULT_TASK_RANGE_DAYS} days</p>
+            : <button type="button" className="text-xs font-medium text-neutral-700 underline" onClick={() => props.onRangeChange(undefined)}>
+              Back to past {DEFAULT_TASK_RANGE_DAYS} days
+            </button>}
+        </div>
+      </fieldset>
       <label className={fieldClass}>
         Participants
         <select aria-label="Filter tasks by participant" value={props.participants} className={selectClass}
@@ -65,7 +104,8 @@ export function TaskFilterPanel(props: Props) {
           props.onTeamChange('all');
           props.onTagChange('all');
           props.onParticipantsChange('all');
-          props.onStatusChange('all');
+          props.onColumnsChange(undefined);
+          props.onRangeChange(undefined);
         }}>
         Clear filters
       </button>
