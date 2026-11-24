@@ -183,8 +183,12 @@ async function main() {
     if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID !== undefined)
       throw Error('Paired Desktop packaging requires the device Pipeline build lane');
     // Each environment uses its own receipt and native output allocation.
-    // Both children inherit the same compiler and dependency caches.
-    for (const command of [['build-staging'], ['build', '--channel', 'stable']]) {
+    // Both children inherit the same compiler and dependency caches. On the Mac
+    // the Build step makes only the staging identity so Staging starts ~6 min
+    // sooner; the Staging step's "Build production" workflow (pnpm run
+    // build:production) makes the production identity, and Production needs it.
+    const identities = platform === 'mac' ? [['build-staging']] : [['build-staging'], ['build', '--channel', 'stable']];
+    for (const command of identities) {
       if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
       execFileSync(process.execPath, [__filename, ...command], {
         cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,

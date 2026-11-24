@@ -125,6 +125,8 @@
     "windows:production": "node ../../scripts/windows/pipeline-command.cjs production",
     "windows:verify-production": "node ../../scripts/windows/pipeline-command.cjs verify-production",
     "build:staging": "node scripts/package-commands.cjs build-staging",
+    "prebuild:production": "node scripts/package-commands.cjs prepare-build",
+    "build:production": "node scripts/package-commands.cjs build --channel stable",
     "deploy:staging": "node scripts/package-commands.cjs staging",
     "deploy:staging-verify": "node scripts/package-commands.cjs staging-verify"
   },
