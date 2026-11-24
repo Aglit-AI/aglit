@@ -31,7 +31,11 @@ _ROLE_SOURCE = {
     'sdk-npm-company-publisher-identity': SOURCE_PATHS[4],
 }
 _PACKET_SHA256 = '3cdaf3d48ce1ca97ce1fe23f687bd22307252cc931f668a3120807ac3f7b2e1d'
-_MAX_BYTES = 14789
+# Upper bound on each reviewed SDK source file. It was pinned at deploy.js's
+# size (14789) when the proof was written, so normal growth of that file failed
+# every Windows release scan. Exact-blob equality and the per-role rules still
+# decide admission; this only bounds what is read.
+_MAX_BYTES = 65536
 _MESSAGE = 'public-sdk-source-proof-unavailable'
 # Reviewed license from 50ed14f4376a. The notice is public, and the license
 # itself must match the exact release Git blob before masking its address.
