@@ -4,7 +4,15 @@ The task definition owns task identity. A task chat stores that link, and naviga
 
 A scheduler-generated task can reserve a session ID before the chat exists. The first launch creates that reserved session; later launches resume it once there is persisted conversation history. A reserved ID or launch receipt alone does not prove that a provider is running.
 
+Opening a task chat only restores an authorized existing chat; it does not start a run. Waiting indicators use the exact run and session. Live provider activity takes precedence over a stale wait, and a queued user message is not proof that execution started.
+
 An explicit pause survives provider teardown. A stop event arriving after a pause must not turn the task into a cancelled completion. Lifecycle cards reflect committed task changes and appear in the affected task's own timeline. Preserve the authenticated actor; do not guess missing attribution.
+
+## Scheduling and recovery
+
+The scheduler validates persisted task definitions against their version and tool schemas. It migrates known legacy records before admission and rejects unknown versions. On automatic ticks, it rechecks the current task and due time before enqueuing work.
+
+Durable run records and leases prevent duplicate execution. Recover an interrupted run with the existing task, run, and chat IDs; startup or a generation change alone is not permission to create a replacement. A normal follow-up after a successful run does not reopen that run. Preserve explicit pauses during recovery.
 
 ## Continuation and complexity
 

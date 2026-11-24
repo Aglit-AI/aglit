@@ -367,7 +367,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Electron 43 desktop runtime](desktop-electron-43-runtime.md) — The desktop app uses Electron 43.4.1, electron-builder 26.15.3, and electron-updater 6.8.9.
 - [Desktop recording tool preview routing](desktop-recording-tool-preview-routing.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Cross-device development Squad](development-squad.md) — Run the real manager and employee workflow against isolated development runtimes before releasing it.
-- [Durable task runtime](durable-task-runtime.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Email routing storage and runtime recovery](email-routing-storage.md) — Inbound email routing uses the shared storage worker and storage-v2.sqlite.
 - [Employee communication authentication](employee-communication-auth.md) — Employee discovery, capacity reads, task reads, run inspection, creation, and follow-ups authenticate the registered device key and explicit squad membership…
 - [Employee device registration](employee-device-registration.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
@@ -390,7 +389,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native mobile voice transport ownership](native-mobile-voice-lifecycle.md) — > Readable guide: Voice.
 - [New-chat voice capture](new-chat-voice-capture.md) — > Readable guide: Voice.
 - [Notifications](notifications.md) — The authenticated attention stream is per user, not per device.
-- [Open existing task chats (AGLE-2193)](open-windowed-task-chats.md) — p1_system with action: "open_windowed_chats", explicit workspace_id, and task_ids (1–20 task identifiers) requests opening/restoring existing task chats in t…
 - [Physical Mobile Stream Release Evidence](physical-mobile-stream-release-evidence.md) — Physical mobile stream evidence is an optional QA artifact for release confidence and regression investigation.
 - [Pipeline dashboard](pipeline-dashboard.md) — packages/public-api/src/worker/pipeline-shell.ts serves the authenticated release operations UI.
 - [Provider dispatch resource guard](provider-dispatch-resource-guard.md) — The email relay's diagnostic append path now uses the existing in-place log rotation at 8 MiB.
@@ -408,9 +406,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Shared task data during local development](shared-development-task-data.md) — Status: shared hosted lookup observed on 2026-09-08; full continuity acceptance remains open.
 - [SQLite runtime contention](sqlite-runtime-contention.md) — Task-board pagination uses a connection-local TEMP snapshot index.
 - [Standup project email updates](standup-project-email-updates.md) — Manager standups may send proactive project/task digests under the user's existing notification authorization.
-- [Task definition contract](task-definition-contract.md) — > Readable guide: Tasks.
 - [Task execution and resource recovery](task-runtime-recovery.md) — > Readable guide: Tasks.
-- [Durable task-provider recovery](task-scheduler-durable-recovery.md) — > Readable guide: Tasks.
 - [Task chats and lifecycle](tasks.md) — The task definition owns task identity.
 - [Team invitation web acceptance](team-invitation-web-acceptance.md) — > Readable guide: Invitations.
 - [Terminal input target ownership](terminal-input-target-ownership.md) — Interactive terminal input belongs to the explicit workspace, device, agent, chat, stream, and terminal identity supplied to useTerminalStream.
