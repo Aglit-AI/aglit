@@ -1289,7 +1289,10 @@ function createDevicePipelineService(options = {}) {
       for(const value of Object.values(state.pipelines)){
         if(closed)break;
         try{await recoverInterruptedBuilds(value);}catch{}
-        try{await backfillCandidates(value);await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
+        try{
+          // Existing native completions must remain observable when preparing a newer source fails.
+          try{await backfillCandidates(value);await admit(value);}finally{await advance(value);}
+        }catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
       });
