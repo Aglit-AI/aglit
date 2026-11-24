@@ -193,7 +193,7 @@ async function main() {
   }
   if (!installation.development && ['ui', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
-  const control = (action, fields = {}, sdkRequest) => require('../src/control.cjs').control(configPath, action, fields, sdkRequest);
+  const control = (action, fields = {}, sdkRequest, readTimeoutMs) => require('../src/control.cjs').control(configPath, action, fields, sdkRequest, readTimeoutMs);
   const modelQuestion = interactive ? async text => {
     const prompt = createInterface({ input: process.stdin, output: process.stderr });
     try { return await prompt.question(text); } finally { prompt.close(); }
