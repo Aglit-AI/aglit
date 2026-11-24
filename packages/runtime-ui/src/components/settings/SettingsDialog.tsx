@@ -3,6 +3,7 @@ import { AppearanceSettings } from './AppearanceSettings';
 import './settings-appearance.css';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
+import { FleetHealthSettings } from './FleetHealthSettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
 import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
@@ -2001,6 +2002,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           <div className={settingsWarningCardClassName}>
             <div className="mb-2 flex items-center justify-between">
               <p className="text-sm font-medium text-amber-100">Employee Spoof User</p>
+            <FleetHealthSettings />
               {spoofStatusLoading ? (
                 <span className="text-[10px] text-amber-200/70">Checking...</span>
               ) : spoofActive ? (
