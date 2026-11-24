@@ -12,6 +12,7 @@ import UserNotifications
 import CryptoKit
 import Security
 import ImageIO
+import CoreGraphics
 import os.log
 
 private let logger = OSLog(subsystem: "ai.aglit.mobile.NotificationServiceV2", category: "RichNotification")
@@ -23,24 +24,32 @@ private let encryptionKeyKeychainKey = "ai.aglit.mobile.encryptionPrivateKey"
 // MARK: - Notification Image Format
 // Attachment hints must describe the bytes, not an encrypted URL or filename.
 // Apple supports JPEG, PNG and GIF image attachments up to 10 MB.
-func notificationAttachmentImage(_ data: Data) -> (data: Data, fileExtension: String)? {
+func notificationAttachmentImage(_ data: Data, compactTerminalPreview: Bool = false) -> (data: Data, fileExtension: String)? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
           let sourceType = CGImageSourceGetType(source) else { return nil }
     let supportedExtensions = ["public.jpeg": "jpg", "public.png": "png", "com.compuserve.gif": "gif"]
     let maximumBytes = 10 * 1024 * 1024
-    if let fileExtension = supportedExtensions[sourceType as String], data.count <= maximumBytes {
+    if !compactTerminalPreview,
+       let fileExtension = supportedExtensions[sourceType as String], data.count <= maximumBytes {
         return (data, fileExtension)
     }
-    // Decode only a bounded thumbnail for unsupported formats (including WebP)
-    // or oversized images, inside the extension after any encrypted blob is opened.
     let options: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceThumbnailMaxPixelSize: 1280,
         kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceShouldCacheImmediately: true
     ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+    guard var image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
         return nil
+    }
+    if compactTerminalPreview {
+        let maximumHeight = max(1, image.width * 3 / 4)
+        if image.height > maximumHeight {
+            guard let preview = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: maximumHeight)) else {
+                return nil
+            }
+            image = preview
+        }
     }
     let output = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil) else {
@@ -173,7 +182,9 @@ class NotificationService: UNNotificationServiceExtension {
 
         if let imageUrl = notificationImageUrl(from: bestAttemptContent.userInfo),
            let url = URL(string: imageUrl) {
-            downloadImage(from: url) { attachment in
+            let compactTerminalPreview = (decryptedData["type"] as? String) == "todo_completed"
+                && (decryptedData["toolName"] as? String) == "p1_terminal"
+            downloadImage(from: url, compactTerminalPreview: compactTerminalPreview) { attachment in
                 if let attachment {
                     bestAttemptContent.attachments = [attachment]
                 }
@@ -677,8 +688,8 @@ class NotificationService: UNNotificationServiceExtension {
 
     // MARK: - Image Download
 
-    private func createAttachment(from data: Data, fileExtension: String) -> UNNotificationAttachment? {
-        guard let image = notificationAttachmentImage(data) else {
+    private func createAttachment(from data: Data, fileExtension: String, compactTerminalPreview: Bool) -> UNNotificationAttachment? {
+        guard let image = notificationAttachmentImage(data, compactTerminalPreview: compactTerminalPreview) else {
             os_log("Image cannot be converted to a supported notification attachment", log: logger, type: .error)
             return nil
         }
@@ -703,7 +714,7 @@ class NotificationService: UNNotificationServiceExtension {
         }
     }
 
-    private func createAttachmentFromEncryptedBlob(data: Data, sourceUrl: URL) -> UNNotificationAttachment? {
+    private func createAttachmentFromEncryptedBlob(data: Data, sourceUrl: URL, compactTerminalPreview: Bool) -> UNNotificationAttachment? {
         guard let blobObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let _ = blobObject["_aglitEncryptedBlob"] as? Bool,
               let senderPublicKey = blobObject["senderPublicKey"] as? String,
@@ -728,11 +739,11 @@ class NotificationService: UNNotificationServiceExtension {
         }
 
         NSLog("[NotificationService] Decrypted encrypted image blob (mime=%@, bytes=%lu)", mimeType, decryptedImageData.count)
-        return createAttachment(from: decryptedImageData, fileExtension: fileExtension)
+        return createAttachment(from: decryptedImageData, fileExtension: fileExtension, compactTerminalPreview: compactTerminalPreview)
     }
 
     /// Downloads an image from a URL and creates a notification attachment
-    private func downloadImage(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) {
+    private func downloadImage(from url: URL, compactTerminalPreview: Bool, completion: @escaping (UNNotificationAttachment?) -> Void) {
         NSLog("[NotificationService] Starting image download")
 
         // Configure session for extension (short timeout)
@@ -777,7 +788,7 @@ class NotificationService: UNNotificationServiceExtension {
                 responseMimeType == "application/json"
 
             if isEncryptedBlob {
-                completion(self.createAttachmentFromEncryptedBlob(data: data, sourceUrl: url))
+                completion(self.createAttachmentFromEncryptedBlob(data: data, sourceUrl: url, compactTerminalPreview: compactTerminalPreview))
                 return
             }
 
@@ -794,7 +805,7 @@ class NotificationService: UNNotificationServiceExtension {
                 fileExtension = "jpg" // Default to jpg
             }
 
-            completion(self.createAttachment(from: data, fileExtension: fileExtension))
+            completion(self.createAttachment(from: data, fileExtension: fileExtension, compactTerminalPreview: compactTerminalPreview))
         }
         task.resume()
         NSLog("[NotificationService] Download task started")

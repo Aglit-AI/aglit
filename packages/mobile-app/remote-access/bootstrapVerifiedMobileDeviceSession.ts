@@ -94,9 +94,11 @@ export async function bootstrapVerifiedMobileDeviceSession(
     assertCurrent();
     throw sessionError('Device pairing unavailable', 403);
   }
+  const signingKeyAlgorithm = signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64);
+  if (!signingKeyAlgorithm) throw sessionError('Native client signing algorithm unavailable', 403);
   const enrollment = await prepareMobileClientEnrollment({ account: accountId, targetDeviceId: deviceId,
     clientInstanceId, signingPublicKey: signing.publicKeyBase64, encryptionPublicKey: encryption.publicKeyBase64,
-    privateKey: signing.privateKeyBase64, algorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64) });
+    privateKey: signing.privateKeyBase64, algorithm: signingKeyAlgorithm });
   assertCurrent();
   if (__DEV__) {
     // Correlate a native requester with the computer approval without logging
@@ -142,7 +144,7 @@ export async function bootstrapVerifiedMobileDeviceSession(
   const body = {
     deviceId, deviceLabel: 'Mobile Device', clientInstanceId,
     signingPublicKey: signing.publicKeyBase64,
-    signingKeyAlgorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64),
+    signingKeyAlgorithm,
     encryptionPublicKey: encryption.publicKeyBase64,
     encryptionKeyAlgorithm: 'ECDH-P256',
   };
@@ -258,7 +260,7 @@ export async function bootstrapVerifiedMobileDeviceSession(
       throw sessionError(error.message, 403);
     throw sessionError('Verified device bootstrap decryption failed', 403);
   }
-  if (resume && (payload.sessionId !== previous?.sessionId || payload.sessionToken !== previous.sessionToken))
+  if (resume && (!previous || payload.sessionId !== previous.sessionId || payload.sessionToken !== previous.sessionToken))
     throw sessionError('Native session resume binding changed', 403);
   const proof = payload.deviceIdentityProof as DeviceIdentityProof | undefined;
   if (payload.authenticated !== true || !isNonEmptyString(payload.sessionId) ||

@@ -17,8 +17,9 @@ const options = {
   'approvals-approve':['chat','choice','reason','json'],
   'approvals-reject':['chat','reason','json'],
   'chats-get':['employee','last','json'],
+  'chats-view':['employee','chat','json'],
   'chats-wait':['employee','timeout','json'],
-  'chats-send':['employee','chat','message','file','request-id','model','json'],
+  'chats-send':['employee','chat','message','file','request-id','provider','model','reasoning-effort','json'],
   'tasks-create':['employee','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
   'tasks-list':['employee','search','status','limit','cursor','json'], 'tasks-get':['employee','json'],
@@ -103,10 +104,13 @@ function validate(command, argument, values) {
     throw Error('--timeout must be an integer from 1 to 86400 seconds.');
   if (values.last !== undefined && (!/^[0-9]+$/.test(values.last) || Number(values.last) < 1 || Number(values.last) > 100))
     throw Error('--last must be an integer from 1 to 100.');
-  if (command === 'chats-send' && values.model !== undefined) {
-    if (typeof values.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}$/.test(values.model))
+  if (command === 'chats-send') {
+    if (values.model !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}$/.test(values.model))
       throw Error('Provide an exact --model MODEL_ID.');
-    if (values.chat !== undefined) throw Error('--model selects the model for a new chat; omit --chat.');
+    if (values.provider !== undefined && !/^[a-z0-9._-]{1,64}$/.test(values.provider))
+      throw Error('Provide an exact --provider PROVIDER_ID.');
+    if (values['reasoning-effort'] !== undefined && !['low','medium','high','xhigh'].includes(values['reasoning-effort']))
+      throw Error('Use --reasoning-effort low|medium|high|xhigh.');
   }
   if (values.limit !== undefined && (!/^[0-9]+$/.test(values.limit) || Number(values.limit) < 1 || Number(values.limit) > 100))
     throw Error('--limit must be an integer from 1 to 100.');
@@ -114,8 +118,8 @@ function validate(command, argument, values) {
   if (values.search !== undefined && (!values.search.trim() || values.search.length > 200)) throw Error('--search must contain 1–200 characters.');
   if (values.cursor !== undefined && (!values.cursor || values.cursor.length > 2048)) throw Error('Use the cursor returned by the previous page.');
   if (command === 'soul-set' && !values.file) throw Error('Provide --file UTF8_FILE. An empty file explicitly clears the saved soul.');
-  if (command === 'chats-send' && values.chat !== undefined) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(values.chat) || values.chat === 'hidden')
+  if (command === 'chats-view' || command === 'chats-send' && values.chat !== undefined) {
+    if (!values.chat || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(values.chat) || values.chat === 'hidden')
       throw Error('Provide an exact existing chat ID.');
   }
   if (command === 'tasks-create') {
@@ -247,7 +251,9 @@ async function managementCommand(configPath, control, command, argument, values,
       if (values.last) remote.push('--last',values.last);
       if (values.timeout) remote.push('--timeout',values.timeout);
       if (sending) remote.push('--file','-','--request-id',messageId);
-      if (values.model) remote.push('--model',values.model);
+      for (const key of ['provider','model','reasoning-effort']) {
+        if (values[key]) remote.push('--'+key,values[key]);
+      }
       if (values.chat) remote.push('--chat',values.chat);
       if (values.limit) remote.push('--limit',values.limit);
       if (values.json) remote.push('--json');
@@ -258,6 +264,27 @@ async function managementCommand(configPath, control, command, argument, values,
       return {forwarded:true};
     }
     if (command === 'chats-wait') return waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));
+    if (command === 'chats-view') {
+      const {conversation} = await call('p1_chat',{action:'get',employee_id:employee,session_id:values.chat,
+        include_tool_executions:false,include_full_tool_data:false,message_limit:20});
+      if (conversation?.id !== values.chat || !Array.isArray(conversation.messages))
+        throw Error('The runtime did not return the selected chat.');
+      const context = conversation.sessionContext ?? {};
+      const settings = context.providerSettings ?? {};
+      const {summaries} = await call('p1_chat',{action:'list',employee_id:employee,limit:100});
+      const summary = summaries?.find(row => row.id === values.chat);
+      const executionStatus = summary?.executionStatus ?? conversation.executionStatus ?? context.executionStatus ?? null;
+      const blocked = executionStatus === 'blocked' || executionStatus === 'paused' ||
+        summary?.hasPendingApproval === true || conversation.pausedAction?.status === 'pending' ||
+        conversation.metadata?.hasPendingApproval === true;
+      return {employeeId:employee,sessionId:values.chat,title:conversation.title ?? null,
+        status:blocked ? 'blocked' : ['running','queued','starting','resuming'].includes(executionStatus) ? 'running' : 'idle',
+        executionStatus,provider:settings.chatProvider ?? null,model:settings.chatModel ?? null,
+        reasoningEffort:settings.reasoningEffort ?? null,
+        messages:conversation.messages.filter(message => ['user','assistant'].includes(message.role) &&
+          message.hidden !== true && typeof message.content === 'string' && message.content.trim())
+          .map(({role,content,timestamp}) => ({role,content,timestamp}))};
+    }
     if (command === 'chats-get') {
       const messages = [];
       const count = Number(values.last ?? 1);
@@ -341,8 +368,11 @@ async function managementCommand(configPath, control, command, argument, values,
       }
       return {...result,summaries};
     }
-    let selectedModel;
-    if (values.model) {
+    let provider = values.provider;
+    const model = values.model;
+    const reasoningEffort = values['reasoning-effort'];
+    const configureChat = provider !== undefined || model !== undefined || reasoningEffort !== undefined;
+    if (model && !provider) {
       const catalog = await require('./model-connections.cjs').listModelConnections(control);
       if (catalog.selection.status === 'discovery-unavailable') throw Error('Cannot verify --model: model discovery is unavailable.');
       const connectionId = catalog.selection.connection_id;
@@ -350,19 +380,47 @@ async function managementCommand(configPath, control, command, argument, values,
         (connection.id === connectionId || connection.connection_ids?.includes(connectionId)))
         .flatMap(connection => (connection.models ?? []).filter(model => model.id === values.model).map(model => model.provider)));
       if (providers.size !== 1) throw Error('Model is unavailable or ambiguous on the selected connection. See aglit models list.');
-      selectedModel = {provider:[...providers][0],chat_model:values.model};
+      [provider] = providers;
     }
-    const chatId = values.chat || messageId;
+    let chatId = values.chat || messageId;
+    if (configureChat && !values.chat) {
+      process.stderr.write('Initializing chat for request '+messageId+'\n');
+      const initialized = await request({method:'POST',path:'/chats/init',
+        body:{employeeId:employee,focus:false,clientRequestId:messageId,...(provider ? {provider} : {}),...(model ? {model} : {})}});
+      chatId = id(initialized.sessionId,'initialized chat');
+    }
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
     let accepted;
-    if (values.chat) {
+    let providerSettings;
+    if (configureChat) {
+      let saved = {};
+      if (!provider || !model) {
+        const {conversation} = await call('p1_chat',{action:'get',employee_id:employee,session_id:chatId,
+          include_messages:false,include_tool_executions:false,include_full_tool_data:false});
+        if (conversation?.id !== chatId) throw Error('The runtime did not return the selected chat.');
+        saved = conversation.sessionContext?.providerSettings ?? {};
+      }
+      providerSettings = {
+        chatProvider:provider ?? saved.chatProvider ?? null,
+        chatModel:model ?? (!provider || provider === saved.chatProvider ? saved.chatModel ?? null : null),
+        ...(reasoningEffort !== undefined ? {reasoningEffort} : {}),
+      };
+      await call('p1_chat',{action:'set_provider_settings',employee_id:employee,session_id:chatId,
+        provider_settings:providerSettings},40);
+    }
+    if (values.chat && !configureChat) {
       const reply = await request({method:'POST',path:'/chats/'+chatId+'/pending-message',
         body:{employeeId:employee,clientMessageId:messageId,message}});
       if (reply.success && reply.queued) accepted = reply.sessionId;
     } else {
-      const result = await call('p1_chat',{action:'send_message',employee_id:employee,
-        message,client_message_id:messageId,create_session_id:chatId,
-        model_connection_source:'device',completion_mode:'queued',focus:false,...selectedModel},45);
+      const destination = values.chat ? {session_id:chatId} : {
+        create_session_id:chatId,model_connection_source:'device',
+        ...(providerSettings?.chatProvider ? {provider:providerSettings.chatProvider} : {}),
+        ...(providerSettings?.chatModel ? {chat_model:providerSettings.chatModel} : {}),
+        ...(reasoningEffort ? {reasoning_effort:reasoningEffort} : {}),
+      };
+      const result = await call('p1_chat',{action:'send_message',employee_id:employee,...destination,
+        message,client_message_id:messageId,completion_mode:'queued',focus:false},45);
       accepted = result.sessionId ?? result._meta?.sessionId;
     }
     if (accepted !== chatId) throw Error('The runtime did not confirm the selected chat. Inspect the chat before retrying.');
@@ -539,6 +597,9 @@ function format(command,value) {
     'Todos: '+(value.todoSummary ? JSON.stringify(value.todoSummary) : 'none'),
     ...(value.history?.truncated ? ['History truncated ('+value.history.reason+'); older replies may remain unread.'] : []),
     ...(value.messages.length ? value.messages.map(message => '\n'+message.content) : [value.history?.truncated ? 'No assistant replies read before the history limit.' : 'No assistant messages.'])];
+  else if (command === 'chats-view') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.status),
+    'Provider: '+clean(value.provider ?? 'not set'),'Model: '+clean(value.model ?? 'not set'),
+    ...(value.messages.length ? value.messages.map(message => '\n'+message.role+': '+message.content.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,'')) : ['No recent messages.'])];
   else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
   else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];

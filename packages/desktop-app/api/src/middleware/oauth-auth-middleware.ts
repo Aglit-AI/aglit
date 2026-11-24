@@ -14,6 +14,8 @@ import {
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
 import {
+  accountSessionRefreshHeaders,
+  applyAccountSessionRenewal,
   createDesktopPublicApiClient,
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
@@ -274,6 +276,7 @@ async function refreshTokenViaCloudflare(
       },
       {
         signal: AbortSignal.timeout(10000),
+        headers: accountSessionRefreshHeaders(session),
       }
     );
 
@@ -316,6 +319,7 @@ async function refreshTokenViaCloudflare(
     };
 
     // Persist updated session
+    Object.assign(updatedSession, applyAccountSessionRenewal(updatedSession, tokenData));
     const updatedStorage = OAuthStorageHelper.addSession(storage, updatedSession);
     await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
 
