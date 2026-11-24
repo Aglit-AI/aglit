@@ -17,7 +17,7 @@ A note that describes a retired design is removed. Two of those designs are gone
 | `docs/task-lifecycle-and-proof.md` and the other task notes | [Tasks](../product/tasks.md) |
 | `docs/chat-approval-settings.md` and the other chat notes | [Chat](../product/chat.md) and [Approvals](../product/approvals.md) |
 | `docs/new-chat-voice-capture.md` | [Voice](../product/voice.md) |
-| `docs/notification-event-stream.md` | [Notifications](../product/notifications.md) |
+| `docs/notifications.md` | [Notifications](../product/notifications.md) |
 | `docs/development/folder-sync.md` | [Project files](../product/folder-sync.md) |
 | `docs/development/staging-environment.md` | [Environments](../product/environments.md) |
 | `docs/user-facing-proof-cards.md` and `docs/architecture/todo-visual-proof-completion.md` | [Proof](../product/proof.md) |
@@ -27,8 +27,8 @@ A note that describes a retired design is removed. Two of those designs are gone
 | `docs/architecture/private-device-sites.md` | [Private sites](../product/private-sites.md) |
 | `docs/agent-guidance/package-pipelines.md` | [Pipelines](../product/pipelines.md) |
 | `docs/development/provider-model-selection.md` | [Model proxy](../product/model-proxy.md) |
-| `docs/recent-chat-filters.md`, `docs/chat-timeline-behavior.md`, and `docs/chat-card-rendering.md` | [Chat](../product/chat.md) |
-| `docs/task-pause-lifecycle.md` | [Tasks](../product/tasks.md) |
+| `docs/chat.md` and `docs/recent-chat-filters.md` | [Chat](../product/chat.md) |
+| `docs/tasks.md` | [Tasks](../product/tasks.md) |
 | The public command guide, `packages/cli/README.md` | The feature pages in [Product](../product/index.md). That file stays the command list the public site renders. Do not add an internal pointer to it. |
 
 > [!IMPORTANT]

@@ -139,6 +139,10 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [GA4 Funnel Report](analytics/ga-funnel-report.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 
+## app-review
+
+- [App Review access](app-review/README.md) — > NOT READY FOR APP REVIEW.
+
 ## architecture
 
 - [Agent execution and hourly task auditing](architecture/agent-task-auditing.md) — Replies end the current provider turn.
@@ -170,7 +174,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native terminal, file and search execution](architecture/native-io-backend.md) — Aglit registry tools authorize requests and resolve agent/session/profile and canonical paths before calling the replaceable NativeIoBackend interface.
 - [Office automation retirement](architecture/office-automation-retirement.md) — The first-party p1_office automation surface is retired.
 - [Pipeline build performance TODO](architecture/pipeline-build-performance-todo.md) — - [ ] Scope Worker release dependencies to their actual web/Worker prerequisites instead of the desktop/native installer closure.
-- [Pipelines](architecture/pipeline-control.md) — > Readable guide: Pipelines.
 - [Pipeline host controller updates](architecture/pipeline-host-controller-updates.md) — Pipeline distinguishes the host controller installer from the desktop runtime in its VM.
 - [Pipeline managed VM releases](architecture/pipeline-managed-runtime.md) — The host application owns VM setup, adoption and local display.
 - [Native desktop CD qualification](architecture/pipeline-native-desktop-qualification.md) — Mac desktop CD uses the canonical authenticated native build and command connections.
@@ -221,7 +224,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Dev and staging account-provider registration](development/environment-auth-registration.md) — Keep all existing aglit.app and production registrations.
 - [Shared project files](development/folder-sync.md) — > Readable guide: Project files.
 - [Frontend refresh continuity](development/frontend-hot-refresh.md) — The React root remains mounted for ordinary component edits.
-- [Git on a newly enrolled device](development/git-onboarding.md) — A newly enrolled device should receive the synced project and be able to use ordinary Git in that checkout.
+- [Git on a newly enrolled device](development/git-onboarding.md) — Enrollment can sync project source.
 - [Aglit-managed Headscale for optional SSH](development/headscale-ssh-evaluation.md) — Subsequent decision: use standard SSH over the existing private Cloudflare WebSocket path to avoid an additional coordinator/relay fleet.
 - [Retired navigation and speech services](development/legacy-navigation-retirement.md) — The app uses Account Settings and Agent Settings, including the agent's Skills dialog.
 - [Local employee management](development/local-employee-management.md) — Creation and deletion are native device capabilities.
@@ -276,7 +279,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Managed deployment health diagnostics](operations/managed-deploy-health-diagnostics.md) — The managed deployment sampler records healthStatus and generationHealth alongside HTTP status, timing, and availability.
 - [Managed rollout continuity](operations/managed-rollout-continuity.md) — Iris's ordinary promotion failed before candidate startup because Electron's virtual ASAR filesystem rejected resources/app.asar during the generation copy.
 - [Merged worktree retention on the Dev Box](operations/merged-worktree-retention.md) — scripts/deploy/prune-merged-worktrees.py inventories local Git worktrees.
-- [Mike delegation tracker](operations/mike-delegation-tracker.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Sev-0 coordination: CD, disk, Dev/Staging reliability (2026-11-19)](operations/sev0-coordination.md) — Live ownership board shared by Codex and the Claude sessions.
 
 ## performance
@@ -332,9 +334,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 ## (top level)
 
 - [AGLI-2583 contextual naming correction](AGLI-2583-contextual-naming.md) — Opening settings selects the contextual Chat, Task, or Project tab.
-- [AGLI-50: Manager task update receipts](AGLI-50-manager-task-update-receipts.md) — Reuse the existing task assignment preview for manager update, continue, and pause_until executions carrying backend employeeTask evidence.
-- [AGLI-57: Employee continuation output](AGLI-57-employee-continuation-output.md) — Successful employee continuation uses the existing success-result helper's model-visible structured outcome and metadata without a custom manager-follow-up s…
-- [Employee task chat routing](AGLI-82-employee-chat-target.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Agent reasoning and independent execution](agent-reasoning-defaults.md) — Agent and new-task reasoning defaults are medium.
 - [Shared development verification](agent-verification-resource-policy.md) — Independent tasks may implement and verify concurrently.
 - [Recent chat search preview refresh](agle-2151-card-refresh.md) — Search results and the paginated recent-chat summaries are independent.
@@ -349,26 +348,21 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Browser Action Response Contracts](browser-action-response-contracts.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Browser execution and proof isolation](browser-proof-isolation.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Browser sequence feedback and previews](browser-sequence-interface.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Canonical delegated task identity](canonical-delegated-task-identity.md) — The manager device owns one Task record and public ticket per delegation.
 - [Chat approval settings](chat-approval-settings.md) — > Readable guide: Approvals.
-- [Chat cards and interruptions](chat-card-rendering.md) — > Readable guide: Chat.
 - [Chat completion delivery](chat-completion-delivery.md) — > Readable guide: Chat.
 - [Chat composer activity ownership](chat-composer-activity-ownership.md) — > Readable guide: Chat.
 - [Chat composer routing and user continuation](chat-composer-device-routing.md) — > Readable guide: Chat.
 - [Existing chat session target resolution](chat-existing-session-target-resolution.md) — > Readable guide: Chat.
 - [Follow-up activity and acknowledgment](chat-follow-up-activity.md) — > Readable guide: Chat.
 - [Durable chat follow-up delivery](chat-followup-delivery-design.md) — > Readable guide: Chat.
-- [Chat header attention](chat-header-attention.md) — > Readable guide: Chat.
-- [Chat message palettes and initials](chat-message-palettes.md) — > Readable guide: Chat.
 - [Queue delivery requires an existing local chat](chat-queue-target-validation.md) — > Readable guide: Chat.
 - [Chat reply lifecycle](chat-reply-lifecycle.md) — > Readable guide: Chat.
 - [Chat session UI reconciliation](chat-session-ui-reconciliation.md) — > Readable guide: Chat.
 - [Shared chat settings](chat-settings.md) — > Readable guide: Chat.
 - [Chat stream navigation and audit](chat-stream-navigation-and-audit.md) — > Readable guide: Chat.
-- [Chat timeline behavior](chat-timeline-behavior.md) — > Readable guide: Chat.
 - [Chat timeline motion](chat-timeline-motion.md) — > Readable guide: Chat.
-- [Chat timeline ordering](chat-timeline-ordering.md) — > Readable guide: Chat.
 - [Participant viewed updates](chat-viewed-updates.md) — > Readable guide: Chat.
+- [Chat timeline and presentation](chat.md) — Persisted session events own the timeline.
 - [Cloudflare KV operation budget](cloudflare-kv-operation-budget.md) — The USER_SESSIONS namespace was the dominant hot namespace on 2026-07-22.
 - [Codex native session lifecycle](codex-native-session-lifecycle.md) — Remote and mobile Aglit surfaces dispatch through the original device's admitted native history binding.
 - [Codex OAuth realtime voice investigation](codex-oauth-realtime-voice.md) — > Readable guide: Voice.
@@ -379,9 +373,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Computer Use CLI and host onboarding](computer-use.md) — > Readable guide: Computer Use.
 - [Cross-device tool approval routing](cross-device-tool-approval-routing.md) — Approval decisions belong to the chat that produced the pending tool request, not the employee currently selected in the web UI.
 - [Custom tools](custom-tools-retirement.md) — API-backed integrations and user-authored custom tools remain available when registered and authorized.
-- [Customer fix acceptance audit](customer-fix-acceptance-audit.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Customer Mac guest provisioning (AGLI-2564)](customer-mac-guest-provisioning.md) — Customer restore uses a fresh Apple IPSW and tart create --from-ipsw.
-- [Follow-up delivery through MCP](delegation-follow-up-delivery.md) — On September 12, Eglit's original AGLI-37 continuation started a provider but performed no selector work.
 - [Deploy disk and Git snapshot safety](deploy-disk-snapshot-safety.md) — Managed deploy preflight checks generated workspace outputs and prospective npm, Gradle, and macOS pnpm/CocoaPods/Xcode caches against the nearest enclosing…
 - [Desktop background input and focus ownership](desktop-background-input.md) — Desktop automation treats application activation as an explicit user-visible side effect.
 - [Electron 43 desktop runtime](desktop-electron-43-runtime.md) — The desktop app uses Electron 43.4.1, electron-builder 26.15.3, and electron-updater 6.8.9.
@@ -395,6 +387,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Employee device registration](employee-device-registration.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Employee roster tool preview](employee-roster-tool-preview.md) — The shared chat tool renderer handles p1_employee with action: list (and historical p1_task list_employees rows) using EmployeeRosterPreview.
 - [Employee stream viewer identity](employee-stream-viewer-identity.md) — A viewer start attempt and its target-change effect use the same identity: workspace, agent, owner device, registered target, session, stream, stream type, d…
+- [Employee task routing](employees.md) — One delegation has one canonical task ID.
 - [Existing chat ownership on web and mobile](existing-chat-owner-resolution.md) — The employee selector chooses a destination for a new chat.
 - [Google connector authorization recovery](google-connector-recovery.md) — Google Workspace connector recovery uses the executing device's browser context.
 - [Hourly report tasks](hourly-report-chat.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
@@ -405,10 +398,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Local public-stack ownership and recovery](local-public-stack-lifecycle.md) — The hosted development proxy owns both sides of each forwarded connection.
 - [Managed credentials and native password migration](managed-autologin.md) — The authoritative password schema and adapter expose credential lookup only.
 - [Managed generation cleanup](managed-generation-cleanup.md) — Activation hands new work to a verified candidate.
-- [Manager device recovery](managed-manager-recovery.md) — On September 12, Milly's original accounting session retained a manual login-code question from 01:44 after a later successful response completed the report…
-- [Manager parallel delivery window](manager-parallel-delivery-window.md) — The user explicitly lifted the previous one-engineer quota limit for one hour on September 11, 2026.
-- [Manager task continuation attribution](manager-task-continuation-attribution.md) — An authenticated manager continuing an employee task remains the author of the follow-up.
-- [Manager task run inspection](manager-task-run-inspection.md) — p1_task get_run keeps its existing run and durable-state response and adds a bounded activity projection.
 - [MCP catalog startup](mcp-catalog-startup.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Milly recipient intro email](milly-intro-email.md) — The existing email-trigger task remains the owner of inbound policy, sender authorization, reply dispatch and completion email.
 - [Mobile on-device computer](mobile-on-device-computer.md) — The local computer opens a Linux-like desktop with three apps: Terminal, Files and Browser.
@@ -417,9 +406,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Model proxying and device inference](model-proxy-inference-routing.md) — Current contract, November 2, 2026.
 - [Native mobile voice transport ownership](native-mobile-voice-lifecycle.md) — > Readable guide: Voice.
 - [New-chat voice capture](new-chat-voice-capture.md) — > Readable guide: Voice.
-- [User-global notification attention stream](notification-event-stream.md) — > Readable guide: Notifications.
-- [Notification preview images](notification-preview-capture.md) — > Readable guide: Notifications.
-- [Notification Recipient Authorization](notification-recipient-authorization.md) — > Readable guide: Notifications.
+- [Notifications](notifications.md) — The authenticated attention stream is per user, not per device.
 - [Obsolete tool catalog cleanup](obsolete-tool-catalog-cleanup.md) — AGLE-30, 2026-09-07.
 - [Saved open-chat startup restoration](open-chat-startup-restoration.md) — Saved dock descriptors are layout, not authorization.
 - [Open existing task chats (AGLE-2193)](open-windowed-task-chats.md) — p1_system with action: "open_windowed_chats", explicit workspace_id, and task_ids (1–20 task identifiers) requests opening/restoring existing task chats in t…
@@ -445,23 +432,18 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [SQLite runtime contention](sqlite-runtime-contention.md) — Task-board pagination uses a connection-local TEMP snapshot index.
 - [Standup project email updates](standup-project-email-updates.md) — Manager standups may send proactive project/task digests under the user's existing notification authorization.
 - [Task approval oversight](task-approval-oversight.md) — > Readable guide: Tasks.
-- [Task-linked chat data consistency](task-chat-data-consistency.md) — > Readable guide: Tasks.
-- [Task chat launch and terminal status](task-chat-launch-and-terminal-status.md) — > Readable guide: Tasks.
-- [Task chat routing](task-chat-routing.md) — > Readable guide: Tasks.
 - [Task complexity and bounded delegation](task-complexity.md) — > Readable guide: Tasks.
 - [Task continuation message provenance](task-continuation-message-provenance.md) — > Readable guide: Tasks.
 - [Task definition contract](task-definition-contract.md) — > Readable guide: Tasks.
 - [Task lifecycle and proof](task-lifecycle-and-proof.md) — > Readable guide: Tasks.
-- [Task lifecycle cards](task-lifecycle-cards.md) — > Readable guide: Tasks.
 - [Proposal: Make Task Completion Authoritative and Prevent Quota Exhaustion](task-lifecycle-quota-proposal.md) — > Readable guide: Tasks.
-- [Preserve task pause during provider teardown](task-pause-lifecycle.md) — > Readable guide: Tasks.
 - [Task performance scoring](task-performance-scoring.md) — > Readable guide: Tasks.
 - [Task execution and resource recovery](task-runtime-recovery.md) — > Readable guide: Tasks.
 - [Durable task-provider recovery](task-scheduler-durable-recovery.md) — > Readable guide: Tasks.
 - [Bounded browser and desktop workflows](task-speed.md) — > Readable guide: Tasks.
 - [Task completion and standup reconciliation](task-todo-completion.md) — > Readable guide: Tasks.
 - [Employee filtering on shared Tasks](tasks-employee-filter.md) — Status: implementation in progress; candidate and responsive product gates remain open.
-- [AGLI-2582 remaining Tasks acceptance](tasks-ui-resume-acceptance.md) — Owner: Miki.
+- [Task chats and lifecycle](tasks.md) — The task definition owns task identity.
 - [Team invitation web acceptance](team-invitation-web-acceptance.md) — > Readable guide: Invitations.
 - [Terminal input target ownership](terminal-input-target-ownership.md) — Interactive terminal input belongs to the explicit workspace, device, agent, chat, stream, and terminal identity supplied to useTerminalStream.
 - [Terminal previews on unchanged reads](terminal-previous-read.md) — Each headless terminal retains the bounded text returned by its latest successful view.
