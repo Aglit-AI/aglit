@@ -9,8 +9,8 @@ import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui
 import { getCustomerLocalSetupBridge, type CustomerLocalSetupState } from '../../../../host-setup-shared/src/ui/customerSetupBridge';
 import { customerHostConfiguredEmployeeId } from '../../api/customer-host-transport';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { createDeviceProviderSetupAdapter } from './deviceProviderSetupAdapter';
+import { useEffect, useRef, useState } from 'react';
+import { DeviceProviderAccounts } from './DeviceProviderAccounts';
 import { type Provider } from '@aglit-ai/types';
 import { ProviderModelSelector } from './ProviderModelSelector';
 
@@ -151,13 +151,6 @@ function HostModelSignIn({ employeeId }: { employeeId: string }) {
   </div>;
 }
 
-/** Provider sign-in for a desktop computer, opened on that computer for the person to finish. */
-function DeviceProviderAccountSettings({ employeeId }: { employeeId: string }) {
-  const deviceId = useAgentSettingsDeviceId();
-  const adapter = useMemo(() => createDeviceProviderSetupAdapter(employeeId, deviceId), [employeeId, deviceId]);
-  return <MobileProviderAccountSettings key={`${employeeId}:${deviceId ?? ''}`} employeeId={employeeId} startWithLocalAccounts deviceAdapter={adapter} />;
-}
-
 export function AgentModelsSettings(props: { employeeId: string; providerSettings?: ApiAgent['providerSettings']; startWithLocalAccounts?: boolean;
   /** The target is not the computer this page is routed to, so route-scoped saves (API keys) do not apply. */
   remoteDevice?: boolean }) {
@@ -165,8 +158,12 @@ export function AgentModelsSettings(props: { employeeId: string; providerSetting
     return <MobileProviderAccountSettings employeeId={props.employeeId} startWithLocalAccounts={props.startWithLocalAccounts} />;
   if (props.startWithLocalAccounts) return <div className="space-y-4">
     <HostModelSignIn key={props.employeeId} employeeId={props.employeeId} />
-    {customerHostConfiguredEmployeeId() !== props.employeeId && <DeviceProviderAccountSettings employeeId={props.employeeId} />}
-    {!props.remoteDevice && <AccountApiKeySettings appearance="light" />}
+    {customerHostConfiguredEmployeeId() !== props.employeeId && <DeviceProviderAccounts employeeId={props.employeeId} remote={Boolean(props.remoteDevice)} />}
+    {/* API-key saves are scoped to the routed computer, so they are offered only there. */}
+    {!props.remoteDevice && <details className="rounded-xl border border-[var(--aglit-line-soft)] px-4 py-3">
+      <summary className="cursor-pointer text-sm font-medium">Use an API key instead</summary>
+      <div className="mt-3"><AccountApiKeySettings appearance="light" /></div>
+    </details>}
   </div>;
   return <DesktopAgentModelsSettings {...props} />;
 }
