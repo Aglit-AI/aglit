@@ -215,7 +215,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   };
   const stage = (card: ReactNode) =>
     <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen} card={card}
-      chatOnly={row.kind === 'clarification' || row.kind === 'reply'} />;
+      cardOnly={row.kind === 'clarification' || row.kind === 'reply'} />;
 
   if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} /></>);
   if (error) return stage(<>{chrome.header}<div className="space-y-2">
