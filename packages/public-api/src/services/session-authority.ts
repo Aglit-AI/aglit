@@ -61,3 +61,18 @@ export function readAccountSession(db: D1Database, sessionId: string) {
 export async function revokeAccountSession(db: D1Database, sessionId: string): Promise<void> {
   await db.prepare('UPDATE account_sessions SET revoked = 1 WHERE session_id = ?1').bind(sessionId).run();
 }
+
+/** Unknown legacy sessions stay unknown; known inactive or foreign-account rows never become legacy grants. */
+export async function readKnownAccountSessionValidity(
+  db: D1Database, accountId: string, sessionId: string
+): Promise<boolean | undefined> {
+  if (typeof accountId !== 'string' || !/^[a-f0-9]{64}$/.test(accountId) || typeof sessionId !== 'string' ||
+      !sessionId || sessionId.length > 256) throw new Error('Bounded account session policy required');
+  const row = await db.prepare(`
+    SELECT CASE WHEN s.account_id = ?1 AND s.revoked = 0 AND s.expires_at > ?3
+      AND a.generation = s.generation THEN 1 ELSE 0 END AS active
+    FROM account_sessions s LEFT JOIN session_accounts a ON a.account_id = s.account_id
+    WHERE s.session_id = ?2 LIMIT 1
+  `).bind(accountId, sessionId, Date.now()).first<{ active: number }>();
+  return row ? row.active === 1 : undefined;
+}
