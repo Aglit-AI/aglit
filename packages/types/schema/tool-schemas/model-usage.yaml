@@ -22,3 +22,31 @@ $defs:
         type: array
         items:
           type: string
+      turns:
+        type: integer
+        minimum: 0
+      questions:
+        type: integer
+        minimum: 0
+      failedTurns:
+        type: integer
+        minimum: 0
+      stuckIncidents:
+        type: integer
+        minimum: 0
+        description: Runs affected by failure or provider recovery, counted once per run, plus failed standalone chat turns.
+      toolCalls:
+        type: integer
+        minimum: 0
+      failedToolCalls:
+        type: integer
+        minimum: 0
+      approvalsRequested:
+        type: integer
+        minimum: 0
+      approvalsApproved:
+        type: integer
+        minimum: 0
+      approvalsRejected:
+        type: integer
+        minimum: 0

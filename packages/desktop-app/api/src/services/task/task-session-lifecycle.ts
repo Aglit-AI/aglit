@@ -38,17 +38,12 @@ const USD_PER_MILLION_TOKENS: ReadonlyMap<string, readonly [number, number, numb
   ['gpt-5.2-codex', [1.75, 0.175, 14]],
 ]);
 
-export async function readModelUsage(scope: { employeeId: string; sessionId: string } | { taskId: string } | { runId: string }) {
-  const key = 'sessionId' in scope ? 'session' : 'taskId' in scope ? 'task' : 'run';
-  const rows = await container.resolve<FileStorageManager>('StorageManager').taskRuntime<ModelUsageRow[]>(
-    `session.lifecycle.${key}ModelUsage`, scope,
-  );
-  if (!rows.length) return undefined;
+function summarizeModelUsage(rows: ModelUsageRow[]) {
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens: number | null = null;
   let estimatedCostUsd = 0;
-  let costEstimateComplete = true;
+  let costEstimateComplete = rows.length > 0;
   const models: string[] = [];
   for (const row of rows) {
     inputTokens += row.inputTokens;
@@ -64,4 +59,44 @@ export async function readModelUsage(scope: { employeeId: string; sessionId: str
     estimatedCostUsd += ((row.inputTokens - cached) * rates[0] + cached * rates[1] + row.outputTokens * rates[2]) / 1_000_000;
   }
   return { inputTokens, outputTokens, cachedInputTokens, estimatedCostUsd: costEstimateComplete ? estimatedCostUsd : null, models };
+}
+
+export async function readTaskListModelUsage(taskIds: string[]) {
+  const grouped = new Map<string, ModelUsageRow[]>();
+  if (taskIds.length) {
+    const rows = await container.resolve<FileStorageManager>('StorageManager').taskRuntime<Array<ModelUsageRow & { taskId: string }>>(
+      'session.lifecycle.taskListModelUsage', { taskIds },
+    );
+    for (const row of rows) {
+      const taskRows = grouped.get(row.taskId);
+      if (taskRows) taskRows.push(row);
+      else grouped.set(row.taskId, [row]);
+    }
+  }
+  return new Map(Array.from(grouped, ([taskId, rows]) => [taskId, summarizeModelUsage(rows)] as const));
+}
+
+export async function readModelUsage(scope: { employeeId: string; sessionId: string } | { taskId: string } | { runId: string }) {
+  const key = 'sessionId' in scope ? 'session' : 'taskId' in scope ? 'task' : 'run';
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  const [rows, eventRows] = await Promise.all([
+    storage.taskRuntime<ModelUsageRow[]>(`session.lifecycle.${key}ModelUsage`, scope),
+    storage.taskRuntime<Array<{ kind: string; count: number }>>(`session.lifecycle.${key}EventUsage`, scope),
+  ]);
+  if (!rows.length && !eventRows.length) return undefined;
+  const eventCounts = new Map(eventRows.map(({ kind, count }) => [kind, count]));
+  return {
+    ...summarizeModelUsage(rows),
+    ...(eventRows.length ? {
+      turns: eventCounts.get('turn') ?? 0,
+      questions: eventCounts.get('question') ?? 0,
+      failedTurns: eventCounts.get('failedTurn') ?? 0,
+      stuckIncidents: eventCounts.get('stuckIncidents') ?? 0,
+      toolCalls: eventCounts.get('toolCall') ?? 0,
+      failedToolCalls: eventCounts.get('toolFailure') ?? 0,
+      approvalsRequested: eventCounts.get('approvalRequested') ?? 0,
+      approvalsApproved: eventCounts.get('approvalApproved') ?? 0,
+      approvalsRejected: eventCounts.get('approvalRejected') ?? 0,
+    } : {}),
+  };
 }
