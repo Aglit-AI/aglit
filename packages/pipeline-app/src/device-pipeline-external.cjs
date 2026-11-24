@@ -225,17 +225,6 @@ function createExternalNodeService(deps,options){
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
   async function cancelExternalNode(input,verified){
     const row=bindRequest(input,verified,true);
-    // A command whose generation ended while preparing source never created an
-    // attempt or started native work; it only still holds package custody. Close
-    // it so cancellation releases the package instead of blocking it forever.
-    if(row.kind==='command'&&row.status==='interrupted'&&row.closureConfirmed!==true&&row.executionStarted!==true&&
-      row.attemptDirectory===undefined&&row.token===undefined&&row.task===undefined&&!row.hostExecution&&!row.repair&&
-      !preparing.has(row.id)&&(!row.parentCustodyReference||held.has(row.id))){
-      row.status='failed';row.executionStarted=false;row.closureConfirmed=true;row.completedAt=instant();
-      row.reason='Cancelled before native execution started';saveRow(row);
-      if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}
-      return publicReceipt(row);
-    }
     if(row.kind!=='agent'||row.closureConfirmed===true||row.hostExecution||row.repair)return publicReceipt(row);
     if(row.task){
       if(row.task.runId!==row.id||!options.agentAdapter?.cancelAdmittedWorkflow)return publicReceipt(row);
