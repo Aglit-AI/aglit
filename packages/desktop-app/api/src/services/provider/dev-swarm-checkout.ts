@@ -108,7 +108,7 @@ async function originUrl(projectPath: string) {
   } catch { return undefined; }
 }
 
-async function devRuntime(projectPath: string) {
+export async function devRuntime(projectPath: string) {
   try {
     const status = JSON.parse(await readFile(join(devProfileRoot, 'source-watch-status.json'), 'utf8'));
     if (typeof status?.source !== 'string' || await realpath(status.source) !== await realpath(projectPath)) return undefined;
@@ -266,7 +266,7 @@ export async function mergeDevSwarmRange(projectPath: string, through: string, {
   throw new DevSwarmReviewError('The merge was not published.');
 }
 
-type StressSummary = {
+export type StressSummary = {
   swarm?: { skipped?: string; passed?: boolean; agents?: number; rounds?: number; commits?: number; push_retries?: number;
     advances?: number; advance_retries?: number; commit_p95_ms?: number | null; seconds?: number;
     invariants?: Record<string, boolean>; failures?: string[] };
@@ -274,11 +274,14 @@ type StressSummary = {
   http?: { skipped?: string; passed?: boolean; requests?: number; p95_ms?: number | null; errors?: number };
   host?: { cores?: number; max_load1?: number; min_free_percent?: number; swap_growth_mb?: number | null; stopped_early?: string | null };
 };
-type StressRun = { state: 'running' | 'passed' | 'failed' | 'unavailable'; started?: string; finished?: string; message?: string; report?: StressSummary };
+export type StressRun = { state: 'running' | 'passed' | 'failed' | 'unavailable'; started?: string; finished?: string; message?: string; report?: StressSummary };
 
 // One stress test per computer at a time; the result waits for the next call
 // (the Review tab or p1_repo polls, like the merge check).
 let stressRun: { projectPath: string; run: StressRun; delivered: boolean } | undefined;
+// The Setup tab keeps the last result per checkout (dev-swarm-setup.ts).
+const stressFinished = new Set<(projectPath: string, run: StressRun) => void>();
+export function onDevSwarmStressFinished(listener: (projectPath: string, run: StressRun) => void) { stressFinished.add(listener); }
 
 function summarizeStress(report: any): StressSummary {
   const s = report?.swarm ?? {}, c = report?.checkout ?? {}, h = report?.http ?? {}, l = report?.host_load ?? {};
@@ -329,6 +332,7 @@ export async function stressTestDevSwarm(projectPath: string): Promise<StressRun
       Object.assign(run, { state: 'failed', message: (failed || 'The stress test did not report a result.').slice(0, 500) });
     }
     run.finished = new Date().toISOString();
+    for (const listener of stressFinished) { try { listener(projectPath, run); } catch { /* A listener never fails the run. */ } }
   });
   return run;
 }

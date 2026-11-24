@@ -4,7 +4,7 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, inspect_team_credentials]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
@@ -15,6 +15,10 @@ $defs:
       base_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Pinned review base.'}
       file_path: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative file in the pinned review.'}
       head_line: {type: integer, minimum: 1, description: 'Added line number on the head side of the review.'}
+      base_branch: {type: string, minLength: 1, maxLength: 255, pattern: '^[A-Za-z0-9._/-]{1,255}$', description: 'set_dev_swarm_branches: branch reviewed ranges merge into (branches.base in .aglit/repo.yaml).'}
+      integration_branch: {type: string, minLength: 1, maxLength: 255, pattern: '^[A-Za-z0-9._/-]{1,255}$', description: 'set_dev_swarm_branches: branch agents integrate on (branches.integration).'}
+      auto_sync: {type: boolean, description: 'set_dev_swarm_automation: sync the checkout from its base whenever the preview is conflict-free. Stored on this computer.'}
+      stress_every_hours: {type: integer, enum: [0, 6, 24], description: 'set_dev_swarm_automation: run the dev swarm stress test every N hours (0 = off). Stored on this computer.'}
       name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Initialization with only name creates the folder in this computer''s aglit-ai drive. Renaming preserves the project ID and local directory on every device.'}
     allOf:
       - if:
@@ -39,8 +43,11 @@ $defs:
           properties: {action: {const: record_dev_swarm_publication}}
         then: {required: [path, commit_sha, pull_request]}
       - if:
-          properties: {action: {enum: [inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm]}}
+          properties: {action: {enum: [inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, inspect_team_credentials]}}
         then: {required: [path]}
+      - if:
+          properties: {action: {const: set_dev_swarm_branches}}
+        then: {required: [base_branch, integration_branch]}
       - if:
           properties: {action: {enum: [merge_dev_swarm_range, check_dev_swarm_range]}}
         then: {required: [commit_sha]}
@@ -61,7 +68,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, inspect_team_credentials]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}
@@ -194,6 +201,17 @@ $defs:
         required: [requested]
         properties:
           requested: {type: boolean}
+      swarm_setup:
+        type: object
+        description: >-
+          Dev swarm setup for the project page Setup tab: committed branches, readiness checks
+          (guards, integration branch, Dev runtime, Pipelines, stress test, Git access) and this
+          computer's automation settings. Branch edits return the published commit.
+      team_credentials:
+        type: object
+        description: >-
+          Presence of team-shared developer credentials on this computer and what each enrolled
+          computer shares (metadata only: service, account, source device). Never values.
       dev_stress:
         type: object
         description: >-

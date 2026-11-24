@@ -521,6 +521,10 @@ export class SystemToolsProvider {
           case 'check_dev_swarm_range':
           case 'rebuild_dev_runtime':
           case 'stress_test_dev_swarm':
+          case 'inspect_dev_swarm_setup':
+          case 'set_dev_swarm_branches':
+          case 'set_dev_swarm_automation':
+          case 'inspect_team_credentials':
           case 'rebind_project':
           case 'get_team_projects':
           case 'initialize_project':
