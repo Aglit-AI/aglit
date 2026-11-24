@@ -2632,6 +2632,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let modelConnectionEnv: Record<string, string> | null = null;
       let terminalPolicyFailure: ProviderEventPayload | null = null;
       let attemptProducedAssistantOutput = false;
+      // Unlike the per-attempt flag, these survive route retries for the final failure note.
+      let requestProducedAssistantOutput = false;
+      let lastProviderErrorMessage: string | null = null;
+      let providerFailureNotePersisted = false;
       let providerErrorWithSpecificMessageObserved = false;
       let providerErrorDetailHint: string | null = null;
       let stderrLineBuffer = '';
@@ -2951,7 +2955,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             (messagePayload as Record<string, unknown>).role === 'assistant'
           ) {
             attemptProducedAssistantOutput = true;
+            requestProducedAssistantOutput = true;
           }
+        }
+        if ((eventType === 'provider_error' || eventType === 'provider_quota_exceeded') &&
+            typeof event.message === 'string' && event.message.trim()) {
+          lastProviderErrorMessage = event.message.trim();
         }
         if (
           eventType === 'provider_error' ||
@@ -3172,6 +3181,35 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Keep undelivered input in its original durable mailbox. Converting it into
         // todo-message records loses client identity/agent attribution and replays it as
         // a freshly timestamped message. Native process exit recovery owns this mailbox.
+
+        // Provider errors otherwise reach only the live stream. When nobody holds it
+        // (a remote launch that stopped waiting, a closed tab), the chat would show the
+        // user's message and nothing else. Keep one durable note of why it stopped.
+        if (
+          status === 'failed' &&
+          terminalProviderFailureObserved &&
+          !providerFailureNotePersisted &&
+          !requestProducedAssistantOutput &&
+          !wasSessionUserCancelled(actualSessionId) &&
+          !isDesktopAppQuitting()
+        ) {
+          providerFailureNotePersisted = true;
+          const detail = terminalPolicyFailure?.message ?? lastProviderErrorMessage ??
+            buildProviderFallbackMessage(effectiveProviderForAgent, providerErrorDetailHint);
+          try {
+            const entry = appendSessionTimelineEntry(sessionPath, {
+              id: `provider-failure-${crypto.randomUUID()}`,
+              role: 'assistant',
+              content: `${detail}\n\nNothing was changed. Send your message again to retry.`,
+              timestamp: new Date().toISOString(),
+              metadata: { messageType: 'message', providerEventType: 'provider_error',
+                provider: effectiveProviderForAgent, persistedProviderFailure: true },
+            } as never);
+            emitEventToSession(actualSessionId, { type: 'message_added', message: entry });
+          } catch (error) {
+            console.warn('[ProviderInvocationRouter] Failed to persist the provider failure note:', error);
+          }
+        }
 
         if (
           status === 'failed' &&
