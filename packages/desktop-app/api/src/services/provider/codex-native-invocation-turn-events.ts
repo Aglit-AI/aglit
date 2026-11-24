@@ -20,6 +20,11 @@ import {
   usesCustomerDevelopmentCodexAccount,
 } from './customer-development-codex-account';
 import type { CodexNativeConversation } from './codex-native-invocation-conversation';
+import { recordSessionModelUsage } from '../task/task-session-lifecycle';
+
+function tokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
 
 export type NativeTurnEventMethodsContext = {
   completeTurn: CodexNativeConversation['completeTurn'];
@@ -678,12 +683,25 @@ export const nativeTurnEventMethods = {
         }
       } else if (message.method === 'thread/tokenUsage/updated') {
         const last = params.tokenUsage?.last;
+        const cumulativeTokens = params.tokenUsage?.total?.totalTokens;
         if (last)
           this.usage = {
             input_tokens: last.inputTokens,
             output_tokens: last.outputTokens,
             cached_input_tokens: last.cachedInputTokens,
           };
+        if (this.threadId && this.turnId === params.turnId && typeof params.turnId === 'string' &&
+            this.threadId === params.threadId && tokenCount(cumulativeTokens) &&
+            tokenCount(last?.inputTokens) && tokenCount(last?.outputTokens) &&
+            (last.inputTokens > 0 || last.outputTokens > 0)) {
+          void recordSessionModelUsage({
+            employeeId: this.options.employeeId, sessionId: this.options.sessionId,
+            threadId: this.threadId, turnId: params.turnId, cumulativeTokens,
+            model: this.options.input.turnModel?.model ?? null,
+            inputTokens: last.inputTokens, outputTokens: last.outputTokens,
+            cachedInputTokens: tokenCount(last.cachedInputTokens) ? last.cachedInputTokens : null,
+          }).catch(error => console.warn('[Codex] Could not persist model usage', error));
+        }
       } else if (message.method === 'turn/completed') {
         const completedTurnId = params.turn.id;
         if (typeof completedTurnId !== 'string' || this.completedTurns.has(completedTurnId)) return;
