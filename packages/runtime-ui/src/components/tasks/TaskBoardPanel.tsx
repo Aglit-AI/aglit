@@ -1,6 +1,8 @@
 /* eslint-disable max-lines */
 import React from 'react';
 import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
+import { Dialog } from '../Dialog';
+import { playHaptic } from '../../utils/haptics';
 
 import type {
   P1ChatConversationSummary,
@@ -13,6 +15,7 @@ import {
   ArrowDownWideNarrow,
   ArrowUpWideNarrow,
   Bot,
+  Check,
   CheckCircle2,
   CircleX,
   ChevronLeft,
@@ -96,6 +99,10 @@ type TaskBoardPanelProps = {
 };
 
 type TaskBoardColumnId = TaskStatusBucket;
+
+const PHONE_BOARD_QUERY = '(max-width: 639px)';
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_SLOP_PX = 10;
 
 type TaskBoardColumn = {
   id: TaskBoardColumnId;
@@ -886,6 +893,50 @@ export function TaskBoardPanel({
   const draggedTask = React.useRef<{ summary: P1ChatConversationSummary; source: TaskStatusBucket } | null>(null);
   const movingTask = React.useRef(false);
   const [dropTarget, setDropTarget] = React.useState<TaskBoardColumnId | null>(null);
+  // Phones show one column at a time, picked from a row of column chips.
+  const [isPhone, setIsPhone] = React.useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(PHONE_BOARD_QUERY).matches
+  );
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia(PHONE_BOARD_QUERY);
+    const update = () => setIsPhone(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  const [activeMobileColumnId, setActiveMobileColumnId] = React.useState<TaskBoardColumnId>('active');
+  React.useEffect(() => {
+    if (visibleColumns.length === 0 || visibleColumns.some(column => column.id === activeMobileColumnId)) return;
+    setActiveMobileColumnId(visibleColumns[0].id);
+  }, [activeMobileColumnId, visibleColumns]);
+  const shownColumns = isPhone
+    ? visibleColumns.filter(column => column.id === activeMobileColumnId)
+    : visibleColumns;
+  // Touch: hold a card to pick the column to move it to.
+  const [moveSheet, setMoveSheet] = React.useState<{ summary: P1ChatConversationSummary; source: TaskStatusBucket } | null>(null);
+  const longPress = React.useRef<{ timer: number; x: number; y: number } | null>(null);
+  const suppressClick = React.useRef(false);
+  const cancelLongPress = React.useCallback(() => {
+    if (longPress.current) window.clearTimeout(longPress.current.timer);
+    longPress.current = null;
+  }, []);
+  React.useEffect(() => cancelLongPress, [cancelLongPress]);
+  const moveTask = React.useCallback(
+    (summary: P1ChatConversationSummary, source: TaskStatusBucket, destination: TaskBoardColumnId) => {
+      if (!onMoveTask || movingTask.current || source === destination) return;
+      movingTask.current = true;
+      setPendingMove({ summary, destination });
+      void Promise.resolve()
+        .then(() => onMoveTask(summary, source, destination))
+        .catch(error => showError(error instanceof Error ? error.message : 'Unable to move task.'))
+        .finally(() => {
+          setPendingMove(null);
+          movingTask.current = false;
+        });
+    },
+    [onMoveTask, showError]
+  );
   React.useEffect(() => {
     if (!hydrateConversations) return;
     if (getRemoteRuntime().enabled && !isRemoteAccessAuthReady()) {
@@ -1230,18 +1281,43 @@ export function TaskBoardPanel({
           <span>{refreshStatusLabel}</span>
         </div>
       ) : null}
-      <HorizontalScrollbar target={boardScrollRef} label="Scroll task columns" />
+      {isPhone && visibleColumns.length > 0 ? (
+        <div className="aglit-task-column-chips mb-3 flex shrink-0 gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Task columns">
+          {visibleColumns.map(column => {
+            const selected = column.id === activeMobileColumnId;
+            return (
+              <button
+                key={column.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveMobileColumnId(column.id)}
+                className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-full border px-3 text-xs font-semibold transition ${
+                  selected ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700'
+                }`}
+              >
+                <span>{column.title}</span>
+                <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${selected ? 'bg-white/16 text-white' : 'bg-neutral-100 text-neutral-500'}`}>
+                  {column.items.length}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <HorizontalScrollbar target={boardScrollRef} label="Scroll task columns" />
+      )}
       <div
         ref={boardScrollRef}
-        className={`min-w-0 overflow-x-auto ${compactCards ? '' : 'min-h-0 flex-1'}`}
+        className={`min-w-0 ${isPhone ? '' : 'overflow-x-auto'} ${compactCards ? '' : 'min-h-0 flex-1'}`}
       >
-      <div className={`flex w-max min-w-full gap-5 pb-2 ${compactCards ? '' : 'h-full min-h-[220px]'}`}>
+      <div className={`flex ${isPhone ? 'w-full' : 'w-max min-w-full gap-5'} pb-2 ${compactCards ? '' : 'h-full min-h-[220px]'}`}>
         {visibleColumns.length === 0 ? (
           <div className="flex h-32 flex-1 items-center justify-center rounded-lg border border-dashed border-neutral-200 bg-white text-sm text-neutral-400">
             No columns selected
           </div>
         ) : null}
-        {visibleColumns.map(column => (
+        {shownColumns.map(column => (
           <section
             key={column.id}
             onDragOver={event => {
@@ -1260,19 +1336,10 @@ export function TaskBoardPanel({
               event.preventDefault();
               draggedTask.current = null;
               setDropTarget(null);
-              if (!onMoveTask || movingTask.current || task.source === column.id) return;
-              movingTask.current = true;
-              setPendingMove({ summary: task.summary, destination: column.id });
-              void Promise.resolve()
-                .then(() => onMoveTask(task.summary, task.source, column.id))
-                .catch(error => showError(error instanceof Error ? error.message : 'Unable to move task.'))
-                .finally(() => {
-                  setPendingMove(null);
-                  movingTask.current = false;
-                });
+              moveTask(task.summary, task.source, column.id);
             }}
             data-drop-target={dropTarget === column.id ? 'true' : undefined}
-            className={`flex min-h-0 w-[min(20rem,85vw)] shrink-0 flex-col rounded-lg border ${dropTarget === column.id ? 'border-neutral-500 bg-neutral-100 ring-1 ring-neutral-400' : 'border-neutral-200 bg-white/82'} shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]`}
+            className={`flex min-h-0 ${isPhone ? 'w-full' : 'w-[min(20rem,85vw)]'} shrink-0 flex-col rounded-lg border ${dropTarget === column.id ? 'border-neutral-500 bg-neutral-100 ring-1 ring-neutral-400' : 'border-neutral-200 bg-white/82'} shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]`}
           >
             <div className="relative flex h-14 shrink-0 items-center gap-2 border-b border-neutral-100 px-4 text-sm font-semibold text-neutral-900">
               <span className="text-neutral-500">{column.icon}</span>
@@ -1414,7 +1481,34 @@ export function TaskBoardPanel({
                         key={summary.id}
                         role="button"
                         tabIndex={0}
-                        draggable={canMoveTask}
+                        draggable={canMoveTask && !isPhone}
+                        onPointerDown={event => {
+                          cancelLongPress();
+                          if (!canMoveTask || event.pointerType !== 'touch' || movingTask.current) return;
+                          const target = event.target;
+                          if (target instanceof Element && target.closest('button, a, input') && target.closest('button, a, input') !== event.currentTarget) return;
+                          const source = column.id;
+                          longPress.current = {
+                            x: event.clientX,
+                            y: event.clientY,
+                            timer: window.setTimeout(() => {
+                              longPress.current = null;
+                              suppressClick.current = true;
+                              playHaptic('selection');
+                              setMoveSheet({ summary, source });
+                            }, LONG_PRESS_MS),
+                          };
+                        }}
+                        onPointerMove={event => {
+                          const press = longPress.current;
+                          if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_SLOP_PX) cancelLongPress();
+                        }}
+                        onPointerUp={cancelLongPress}
+                        onPointerCancel={cancelLongPress}
+                        onContextMenu={event => {
+                          if (canMoveTask && (longPress.current || suppressClick.current || moveSheet)) event.preventDefault();
+                        }}
+                        style={canMoveTask ? { WebkitTouchCallout: 'none' } : undefined}
                         onDragStart={event => {
                           const target = event.target;
                           if (!canMoveTask || !taskActionId || movingTask.current ||
@@ -1430,7 +1524,13 @@ export function TaskBoardPanel({
                           draggedTask.current = null;
                           setDropTarget(null);
                         }}
-                        onClick={() => onTaskClick?.(summary)}
+                        onClick={() => {
+                          if (suppressClick.current) {
+                            suppressClick.current = false;
+                            return;
+                          }
+                          onTaskClick?.(summary);
+                        }}
                         onKeyDown={event => {
                           if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                             event.preventDefault();
@@ -1617,6 +1717,45 @@ export function TaskBoardPanel({
         ))}
       </div>
       </div>
+      <Dialog
+        isOpen={Boolean(moveSheet)}
+        onClose={() => {
+          setMoveSheet(null);
+          suppressClick.current = false;
+        }}
+        title="Move task"
+        description={moveSheet ? (issueKeyBySummaryId.get(moveSheet.summary.id) ?? moveSheet.summary.title ?? undefined) : undefined}
+        maxWidth="sm"
+      >
+        <div className="flex flex-col gap-1.5" role="list" aria-label="Move to column">
+          {visibleColumns.map(column => {
+            const current = moveSheet?.source === column.id;
+            return (
+              <button
+                key={column.id}
+                type="button"
+                role="listitem"
+                disabled={current}
+                onClick={() => {
+                  const sheet = moveSheet;
+                  setMoveSheet(null);
+                  suppressClick.current = false;
+                  if (!sheet) return;
+                  playHaptic('success');
+                  moveTask(sheet.summary, sheet.source, column.id);
+                }}
+                className={`flex h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold transition ${
+                  current ? 'cursor-default bg-neutral-900/[0.06] text-neutral-950' : 'text-neutral-800 hover:bg-neutral-900/[0.05] active:bg-neutral-900/[0.08]'
+                }`}
+              >
+                <span className="text-neutral-500">{column.icon}</span>
+                <span className="min-w-0 flex-1 truncate">{column.title}</span>
+                {current ? <Check className="h-4 w-4 text-neutral-500" aria-label="Current column" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      </Dialog>
     </div>
   );
 }
