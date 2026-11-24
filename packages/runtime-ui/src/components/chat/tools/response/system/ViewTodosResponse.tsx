@@ -124,9 +124,9 @@ export const ViewTodosResponse = memo(({ result, _meta, isError }: ToolResponseP
     Array.isArray(typedResult?.items) && typedResult.items.length === 0;
 
   return (
-    <div className="space-y-1.5 text-neutral-700">
+    <div className="space-y-1.5 tool-preview-text">
       <ToolPreviewHeader
-        icon={<ListChecks size={12} className="text-neutral-700" />}
+        icon={<ListChecks size={12} className="tool-preview-text" />}
         title={
           summary
             ? `${t('toolResponse.todoList')} · ${t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}`
@@ -136,9 +136,9 @@ export const ViewTodosResponse = memo(({ result, _meta, isError }: ToolResponseP
       {todos.length > 0 ? (
         <TodoListSnapshot todos={todos} />
       ) : hasDefinitiveEmptyState ? (
-        <div className="text-[10px] text-slate-400 italic">{t('toolResponse.noTodos')}</div>
+        <div className="text-[10px] tool-preview-secondary italic">{t('toolResponse.noTodos')}</div>
       ) : (result != null || isError || _meta?.isExecuting === false) ? (
-        <div className="text-[10px] text-slate-400 italic">{isError ? 'Could not load todos.' : 'No todo list returned.'}</div>
+        <div className="text-[10px] tool-preview-secondary italic">{isError ? 'Could not load todos.' : 'No todo list returned.'}</div>
       ) : (
         <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
           <Loader2 size={11} className="animate-spin" aria-hidden="true" />

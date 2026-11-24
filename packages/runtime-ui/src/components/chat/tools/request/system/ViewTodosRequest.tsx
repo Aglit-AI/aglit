@@ -15,11 +15,11 @@ export const ViewTodosRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-1.5">
       <RequestHeader title={t('toolRequest.viewTodoList')} reason={reason as string | undefined} />
       {statusFilter && (
-        <div className="space-y-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5">
+        <div className="space-y-1 rounded-md border tool-preview-border tool-preview-raised px-2 py-1.5">
           {statusFilter && (
             <div className="flex items-center gap-1.5 text-[10px]">
-              <span className="text-neutral-500">{t('toolRequest.labels.filter')}:</span>
-              <code className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[9px] text-neutral-800">
+              <span className="tool-preview-secondary">{t('toolRequest.labels.filter')}:</span>
+              <code className="rounded tool-preview-code-surface px-1.5 py-0.5 font-mono text-[9px] tool-preview-code-text">
                 {statusFilter}
               </code>
             </div>
