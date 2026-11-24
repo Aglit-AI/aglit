@@ -206,12 +206,19 @@ export class EmployeeTool extends BaseTool {
       }).permissions : undefined;
       const extension = browser.status === 'fulfilled' ? browser.value as {
         installed?: boolean; enabled?: boolean; connected?: boolean; detectionAvailable?: boolean;
+        errorCode?: string; permissionRequired?: string;
+        managedExtension?: { state?: string; bundledVersion?: string; liveVersion?: string; message?: string };
       } : undefined;
+      const managed = extension?.managedExtension;
       return this.createSuccessResult({ ...inventory, employees: inventory.employees.map(employee => employee.employee_id !== installed.id ? employee : {
         ...employee,
         setup: {
           permissions: permissions && { supported: permissions.supported, screenRecording: permissions.screenRecording, accessibility: permissions.accessibility },
-          browser: extension && { installed: extension.installed, enabled: extension.enabled, connected: extension.connected, detectionAvailable: extension.detectionAvailable },
+          browser: extension && { installed: extension.installed, enabled: extension.enabled, connected: extension.connected, detectionAvailable: extension.detectionAvailable,
+            // BROWSER_PROFILE_ACCESS_DENIED: a person must allow Google Chrome in Files & Folders.
+            ...(extension.errorCode ? { errorCode: extension.errorCode, permissionRequired: extension.permissionRequired } : {}),
+            ...(managed ? { managedExtension: { state: managed.state, bundledVersion: managed.bundledVersion,
+              liveVersion: managed.liveVersion, message: managed.message } } : {}) },
         },
       }) });
     }

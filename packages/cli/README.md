@@ -108,9 +108,13 @@ then installs or connects the Chrome extension. The browser connection does not
 need Chrome profile access, so no Files & Folders permission for Google Chrome is
 required. Setup finishes once the extension is installed, enabled, and connected.
 
-Unattended setup reports the missing permission with steps to resume; it does not
-open a permission screen. `aglit browser status --json` distinguishes a blocked
-Chrome profile from a missing extension.
+Detecting an extension that is not connected yet, and first registration, still
+read Chrome's profile. When macOS blocks that read, `aglit browser status --json`
+reports `errorCode: "BROWSER_PROFILE_ACCESS_DENIED"` with
+`permissionRequired: "chrome-profile-access"` instead of a missing extension. A
+person grants it in System Settings → Privacy & Security → Files & Folders
+(Google Chrome, for the Aglit app or helper macOS names). Unattended setup reports
+the missing permission with steps to resume; it does not open a permission screen.
 
 ### Console
 

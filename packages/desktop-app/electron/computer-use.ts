@@ -34,7 +34,7 @@ import { registerComputerUseNativeControl } from '../api/src/services/sdk/comput
 import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
-import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, chromeProfileAccessSettingsUrl } from './computer-use-browser-setup';
+import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension, chromeProfileAccessSettingsUrl } from './computer-use-browser-setup';
 import type { ComputerUseTrayState } from './computer-use-tray';
 import { createComputerUseUpdateControl } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
@@ -93,6 +93,10 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   if (!development) {
     try { refreshComputerUseBrowserRegistration(); }
     catch { console.warn('[Computer Use] Existing browser registration could not be refreshed; browser setup is required.'); }
+    // After startup settles (and Chrome's bridge reconnects), bring the managed
+    // Dev/Staging extension up to this runtime's bundled build.
+    if (scope) setTimeout(() => void refreshManagedComputerUseExtension().then(result =>
+      console.log('[Computer Use] Managed browser extension:', result.state, result.message || '')), 30_000).unref();
   }
   if (!development) {
     try {

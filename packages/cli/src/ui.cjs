@@ -36,7 +36,7 @@ function teamsFromRoles(value) {
   return (value?.teams || []).map(team => ({ id: team.teamId, roles: [team.canManage ? 'Administrator' : 'Member'] }));
 }
 function browserStatus(value) {
-  if (value.permissionRequired === 'chrome-profile-access') return 'Chrome profile access required';
+  if (value.permissionRequired === 'chrome-profile-access') return 'Chrome profile access required (BROWSER_PROFILE_ACCESS_DENIED: allow Google Chrome in Files & Folders)';
   if (value.detectionAvailable === false || typeof value.installed !== 'boolean') return 'status unavailable';
   if (!value.installed) return 'not installed';
   if (!value.enabled) return 'installed, disabled';
