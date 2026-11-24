@@ -1,6 +1,6 @@
 # Current runtime tools and chat continuity
 
-Current as of November 4, 2026. This is the operational contract for prompt and documentation authors. Older investigation reports retain historical tool calls as evidence, not runnable instructions.
+This is the operational contract for prompt and documentation authors.
 
 ## Reuse relevant work
 
@@ -27,6 +27,6 @@ Use inspected images for visual claims and recordings when sequence matters. Evi
 
 ## Maintenance and acceptance
 
-When retiring a capability, update common and platform prompt guidance, the PRD, operational skills and active runbooks together. Preserve dated evidence and historical records with an explicit supersession notice. Check registry/discovery and dispatch rather than inferring availability from source files alone.
+When retiring a capability, update prompt guidance, the PRD, skills and active runbooks together. Keep old acceptance evidence in Git history. Check discovery and dispatch rather than inferring availability from source files alone.
 
 Verify that both prompt compositions include chat continuity, related work reuses the original chat, distinct outcomes can create separate work, and missing tools produce a concrete limitation. Syntax and prompt-composition checks establish source behavior only; actual desktop/mobile agent execution and installed configuration adoption require separate product acceptance.
