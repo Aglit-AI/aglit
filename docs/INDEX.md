@@ -85,7 +85,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Automatic Package CD controller adoption](agent-guidance/package-cd-controller.md) — The canonical Mac LaunchAgent keeps its existing finite invocation of package-cd.cjs --config <original-private-config>.
 - [Retained mobile candidate identity](agent-guidance/package-cd-mobile-candidate.md) — readMobileCandidate(target, sourceCommit, state) is an optional read-only native report projection.
 - [Stable Package CD entry lifetime](agent-guidance/package-cd-stable-entry.md) — The Mac installer registers its actual source root and package-cd.cjs path.
-- [package-cd](agent-guidance/package-cd.md) — > Host GitHub publication/canary stages have been retired in the package-owned > definition.
 - [Package-owned automatic command retry](agent-guidance/package-command-automatic-retry.md) — A package may opt a replay-safe script into automatic retry with aglitPipeline: { retryScripts: ["deploy:verify-production"] } in its committed package.json.
 - [Package command results](agent-guidance/package-command-results.md) — Package CD advances a stage when its configured package command exits zero.
 - [Package pipeline Windows handoff and parity](agent-guidance/package-pipelines-windows-handoff.md) — This is an implementation map, not a deployment or adoption receipt.
@@ -170,7 +169,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native managed Windows VirtualBox adoption](architecture/managed-windows-vbox-adoption.md) — The administrative adoption record uses the separate aglit-managed-windows-vbox-enrollment-v1 schema.
 - [Mobile pipeline caches and timing](architecture/mobile-build-performance.md) — Pipeline jobs share compiler/task caches under the configured artifact cache directory, outside each job's source checkout and immutable release outputs.
 - [Model-visible tool images](architecture/model-visible-tool-images.md) — Tool proof has two consumers with different requirements:
-- [Historical Codex browser runtime and authentication relay](architecture/native-browser-auth-relay.md) — This document records the retired Codex browser integration.
 - [Native terminal, file and search execution](architecture/native-io-backend.md) — Aglit registry tools authorize requests and resolve agent/session/profile and canonical paths before calling the replaceable NativeIoBackend interface.
 - [Office automation retirement](architecture/office-automation-retirement.md) — The first-party p1_office automation surface is retired.
 - [Pipeline build performance TODO](architecture/pipeline-build-performance-todo.md) — - [ ] Scope Worker release dependencies to their actual web/Worker prerequisites instead of the desktop/native installer closure.
@@ -287,7 +285,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 ## performance
 
 - [Desktop stream scaling](performance/desktop-stream-scaling.md) — Desktop streaming uses one persistent publisher and capture per device/stream source.
-- [Focused test harness](performance/focused-test-harness.md) — Use pnpm test:focused -- <test-file> for a single Jest test or a small group of tests from the same package.
 - [Runtime and session loading performance](performance/runtime-session-loading.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 
 ## remote-access
@@ -364,7 +361,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Google connector authorization recovery](google-connector-recovery.md) — Google Workspace connector recovery uses the executing device's browser context.
 - [Hourly report tasks](hourly-report-chat.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Isolated physical Mac setup shell](isolated-local-host-shell.md) — The production customer entry now mounts electron/customer-host-session.ts from the existing electron/main.ts service composition.
-- [Mac host protected account custody](local-account-host-custody.md) — This is an unmounted host-only adapter checkpoint.
 - [Local development resource use](local-development-performance.md) — Keep physical-device mobile tooling enabled.
 - [Unmanaged Mac local guest](local-mac-guest.md) — The physical Mac runs the existing Electron application as a local bridge.
 - [Local public-stack ownership and recovery](local-public-stack-lifecycle.md) — The hosted development proxy owns both sides of each forwarded connection.
