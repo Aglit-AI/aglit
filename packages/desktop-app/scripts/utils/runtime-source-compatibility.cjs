@@ -220,11 +220,18 @@ function retainedWorkspacePackages(baselineRoot) {
   if (!names.size) throw Error('Baseline retained workspace packages are unreadable');
   return names;
 }
+// With an overlay-capable baseline, runtime-api and types ship rebuilt in the
+// update's own workspace scope. Still native: their dependencies (manifest
+// rule), the bundled Python venv requirements, types branding/scripts and
+// schemas (the retained SDK bundles generated schema copies), and native leaves.
+const OVERLAY_NATIVE = /^packages\/runtime-api\/python\/[^/]*requirements[^/]*$|^packages\/types\/(?:assets|scripts|schema)\//;
 function stagingLaneNativeInputs({ repo, from, to, baselineRoot }) {
   const { execFileSync } = require('node:child_process');
   if (![from, to].every(value => /^[a-f0-9]{40}$/.test(value || ''))) throw Error('Exact lane sources required');
   const releaseInput = macDesktopReleaseInputs(repo, to);
   const retained = retainedWorkspacePackages(baselineRoot);
+  const overlay = require('./application-overlay.cjs');
+  let overlaySupported;
   let rootProducers;
   const show = (commit, file) => {
     try { return execFileSync('git', ['show', commit + ':' + file], { cwd: repo, encoding: 'utf8', timeout: 15000, maxBuffer: 2 * 1024 ** 2, stdio: ['ignore', 'pipe', 'ignore'] }); }
@@ -241,7 +248,11 @@ function stagingLaneNativeInputs({ repo, from, to, baselineRoot }) {
     const command = /^packages\/desktop-app\/scripts\/([^/]+)$/.exec(file)?.[1];
     if (command) return !LANE_REPLACED_COMMANDS.has(command);
     const workspace = /^packages\/([^/]+)\//.exec(file)?.[1];
-    if (workspace && retained.has(workspace)) return true;
+    if (workspace && retained.has(workspace)) {
+      if (!overlay.REBUILT.includes(workspace)) return true;
+      overlaySupported ??= process.platform === 'darwin' && overlay.baselineSupportsOverlay(baselineRoot);
+      return !overlaySupported || OVERLAY_NATIVE.test(file) || nativeLeaf(file);
+    }
     if (file === 'packages/desktop-app/electron-bootstrap.js') return true; // app.asar root, kept by updates
     if (DESKTOP_JS_ROOTS.some(root => file.startsWith(root))) return nativeLeaf(file);
     if (workspace && !SHIPPED_ELSEWHERE.has(workspace)) return nativeLeaf(file);

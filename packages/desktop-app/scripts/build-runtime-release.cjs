@@ -46,15 +46,26 @@ async function buildRuntimeRelease(options) {
     console.log(JSON.stringify({ runtimeBuildPhase: args.join(' '), elapsedMs: Date.now() - start }));
   };
   if (options.installDependencies) require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(packageRoot);
+  // Staging lane: a runtime-api or types change ships as a workspace overlay
+  // when the installed shell can verify one. Their output is rebuilt clean.
+  const lane = require('./utils/runtime-source-compatibility.cjs').stagingApplicationLane();
+  const applicationOverlay = require('./utils/application-overlay.cjs');
+  const overlay = lane && process.platform === 'darwin' && applicationOverlay.baselineSupportsOverlay(base) &&
+    applicationOverlay.overlayRequired(repo, baselineInfo.gitCommit, source);
+  if (overlay) applicationOverlay.cleanRebuiltOutput(repo);
   // No prebuild hook: it rebuilds native helpers and installs Electron. This
   // preset only generates contracts, compiles shared code/API/UI and bundles JS.
   // Source generations compile interfaces/dependencies without regenerating native branding.
   run(['run', 'build:deps:source']);
+  if (overlay) run(['run', 'build:node'], path.join(repo, 'packages/runtime-api'));
   run(['run', 'build:ui']);
   run(['run', 'build:api']);
   run(['run', 'build:electron']);
   run(['exec', 'node', 'scripts/build-mcp-stdio-server.js']);
   run(['exec', 'node', 'scripts/write-build-info.js']);
+  if (overlay) console.log(JSON.stringify({ runtimeOverlay: applicationOverlay.writeOverlay({
+    repo, baselineRoot: base, work, from: baselineInfo.gitCommit, to: source,
+    entries: require('./package-runtime-release.cjs').stableFiles.map(name => path.join(work, 'dist-electron/desktop-app', name)) }) }));
   const { version } = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   fs.writeFileSync(path.join(work, 'package.json'), JSON.stringify({ name: '@aglit-ai/desktop-app',
     productName: 'Aglit Mini Computer', version, main: 'dist-electron/desktop-app/electron/main.js' }), { flag: 'wx', mode: 0o444 });
