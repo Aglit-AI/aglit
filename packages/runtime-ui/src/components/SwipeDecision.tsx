@@ -12,8 +12,14 @@ const INTERACTIVE = 'input, textarea, select, button, a, video, audio, [contente
  * (trackpad) right to approve and left to reject. Vertical scrolling inside the
  * card keeps working, and the card's own buttons stay the primary path.
  */
-export function SwipeDecision({ children, onApprove, onReject, disabled = false, approveLabel = 'Approve', rejectLabel = 'Reject' }: {
+export function SwipeDecision({ children, onApprove, onReject, disabled = false, approveLabel = 'Approve', rejectLabel = 'Reject',
+  className = 'rounded-xl', surfaceClassName = 'bg-white', showHint = true }: {
   children: ReactNode;
+  /** Shape of the swipe track (the colored underlay is clipped to it). */
+  className?: string;
+  /** Background of the moving card; pass '' when the child paints its own surface. */
+  surfaceClassName?: string;
+  showHint?: boolean;
   onApprove: () => void;
   onReject: () => void;
   disabled?: boolean;
@@ -89,7 +95,7 @@ export function SwipeDecision({ children, onApprove, onReject, disabled = false,
 
   const progress = Math.min(1, Math.abs(offset) / threshold());
   const side = offset > 0 ? 'approve' : offset < 0 ? 'reject' : null;
-  return <div ref={container} className={`relative min-w-0 overflow-hidden rounded-xl ${dragging ? 'select-none' : ''}`} style={{ touchAction: 'pan-y' }}
+  return <div ref={container} className={`relative min-w-0 overflow-hidden ${className} ${dragging ? 'select-none' : ''}`} style={{ touchAction: 'pan-y' }}
     onDragStart={event => { if (gesture.current) event.preventDefault(); }}
     onPointerDown={event => {
       if (disabled || event.button !== 0 || (event.target as Element).closest(INTERACTIVE)) return;
@@ -131,12 +137,12 @@ export function SwipeDecision({ children, onApprove, onReject, disabled = false,
           : <>{progress >= 1 ? `Release to ${rejectLabel.toLowerCase()}` : rejectLabel} <X size={18} /></>}
       </span>
     </div>}
-    <div className="relative bg-white"
+    <div className={`relative ${surfaceClassName}`}
       style={{ transform: offset ? `translateX(${offset}px) rotate(${offset / 60}deg)` : undefined,
         transition: dragging ? 'none' : 'transform 180ms ease-out' }}>
       {children}
     </div>
-    {!disabled && <p className="mt-1 hidden text-center text-[11px] text-[var(--aglit-color-secondary)] [@media(pointer:coarse)]:block">
+    {!disabled && showHint && <p className="mt-1 hidden text-center text-[11px] text-[var(--aglit-color-secondary)] [@media(pointer:coarse)]:block">
       Swipe right to {approveLabel.toLowerCase()} · left to {rejectLabel.toLowerCase()}
     </p>}
   </div>;

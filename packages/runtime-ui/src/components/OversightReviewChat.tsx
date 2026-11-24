@@ -1,13 +1,15 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, CircleSlash, ThumbsDown } from 'lucide-react';
+import { AlertTriangle, Check, FileText, Mic, Play, ThumbsDown } from 'lucide-react';
 import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
 import { p1_todoTools } from '../generated/tool-client';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
 import MarkdownRenderer from './MarkdownRenderer';
-import { SwipeDecision } from './SwipeDecision';
+import { executeTool } from '../hooks/useToolsAPI';
+import { SecureImage } from './shared/SecureMedia';
+import { ChatScreenStage, type StageChrome } from './notifications/ChatScreenStage';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
@@ -15,6 +17,7 @@ import { TodoChecklistButton } from './chat/shared/TodoChecklistButton';
 import { resolveCompletedTodoProofItemFromTodo } from './chat/text/completedTodoProofItems';
 import { resolveMessageContentText } from './chat/text/TextMessageItem';
 import { TodoProofMedia, proofMediaKind } from './tasks/TodoProofMedia';
+import type { CompletedTodoProofItem } from './chat/text/completedTodoProofItems';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
 
 const TodoListDialog = lazy(() => import('./chat/shared/TodoListDialog').then(module => ({ default: module.TodoListDialog })));
@@ -30,11 +33,13 @@ const changeRequest = (reason: string, flagged: string[]) => [
 
 /**
  * One Ready for Review task as a rubric: the Employee's summary, then each to-do
- * with the proof it was marked done with. Looks Good! completes the task;
+ * with the proof it was marked done with. Looks good completes the task;
  * Request changes sends the reason (and any flagged to-dos) back to the chat.
+ * Both first check the task again, so two reviewers do not both act on it.
  */
-export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
+export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable }: {
   row: ReviewChat;
+  chrome?: StageChrome;
   onCompleted: () => void;
   onUnavailable?: () => void;
 }) {
@@ -47,6 +52,8 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
   const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [openProof, setOpenProof] = useState<string | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
   const reasonInput = useRef<HTMLTextAreaElement>(null);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
@@ -105,9 +112,26 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
   useEffect(() => { if (rejecting) reasonInput.current?.focus(); }, [rejecting]);
 
   const busy = sending || reviewMutation.isPending;
-  const approve = () => {
+  /** False when a teammate already completed or cancelled this task. */
+  const stillInReview = async () => {
+    if (!taskId) return false;
+    const result = await executeTool({ toolName: 'p1_task', args: { action: 'get', taskId }, deviceId, employeeId, sessionId,
+      persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review', x_aglit_ai_risk_score: 5 })
+      .catch(() => null);
+    const data = result?.success && result.data && typeof result.data === 'object' ? result.data as { task?: { status?: string } } : null;
+    const status = data?.task?.status;
+    if (status !== 'completed' && status !== 'cancelled') return true;
+    setNotice('Someone already reviewed this task.');
+    window.setTimeout(onCompleted, 1_200);
+    return false;
+  };
+  const approve = async () => {
     if (!taskId || busy) return;
     setError('');
+    setSending(true);
+    const open = await stillInReview();
+    setSending(false);
+    if (!open) return;
     reviewMutation.mutate({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion }, {
       onSuccess: () => { playHaptic('success'); onCompleted(); },
       onError: failure => setError(failure.message),
@@ -123,6 +147,7 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
     setSending(true);
     setError('');
     try {
+      if (!(await stillInReview())) return;
       const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
       const result = await client.sendMessage(message, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
       if (!result.success || result.sessionId !== sessionId) throw new Error('The change request could not be confirmed.');
@@ -142,93 +167,110 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
     return next;
   });
 
-  return <SwipeDecision disabled={!taskId || !reviewable || busy || rejecting}
-    approveLabel="Looks Good" rejectLabel="Request changes" onApprove={approve} onReject={startRejection}>
-    <section className="min-w-0 space-y-3 rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-3">
-      <div>
-        <h3 className="text-xs font-medium text-[var(--aglit-color-secondary)]">Summary from the Employee</h3>
-        <div className={`mt-1 overflow-hidden rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2 text-sm text-[var(--aglit-color-text)] ${summaryOpen ? '' : 'max-h-40'}`}>
-          {replyPending ? <p role="status" className="text-[var(--aglit-color-secondary)]">Loading message…</p>
-            : replyFailed ? <p role="alert" className="text-[var(--aglit-color-danger)]">The last message could not be loaded.</p>
-              : replyText ? <MarkdownRenderer content={replyText} />
-                : <p className="text-[var(--aglit-color-secondary)]">The Employee did not write a summary.</p>}
-        </div>
-        {replyText && replyText.length > 280 && <button type="button" onClick={() => setSummaryOpen(value => !value)}
-          className="mt-1 text-xs font-medium text-[var(--aglit-color-text)] underline underline-offset-4">
-          {summaryOpen ? 'Show less' : 'Show full summary'}
-        </button>}
-      </div>
+  const proofs = done.map(item => ({ item, proof: resolveCompletedTodoProofItemFromTodo(item) }));
+  const shown = proofs.find(entry => entry.item.id === openProof);
+  const unfinished = checklist.length - done.length;
+  const scope = { deviceId, employeeId, sessionId };
+  const canDecide = Boolean(taskId && reviewable);
 
-      <div>
-        <div className="flex items-center gap-2">
-          <TodoChecklistButton todos={todoItems} sessionId={sessionId} dialogOpen={todosOpen}
-            sizeClass="h-8 w-8 min-h-8 min-w-8 shrink-0 overflow-visible" iconSize={14}
-            onClick={() => { setTodosOpen(true); void todos.refetch(); }} />
-          <h3 className="text-xs font-medium text-[var(--aglit-color-secondary)]">
-            {todosPending ? 'Loading to-dos…' : !todoItems && todos.isError ? 'To-dos could not be loaded.'
-              : checklist.length ? `${done.length} of ${checklist.length} done · ${withProof} with proof` : 'No to-dos'}
-          </h3>
-        </div>
-        {checklist.length > 0 && <ol className="mt-2 space-y-2">
-          {checklist.map(item => {
-            const proof = resolveCompletedTodoProofItemFromTodo(item);
-            const completed = item.status === 'completed';
-            const isFlagged = flagged.has(item.id);
-            return <li key={item.id} className={`min-w-0 rounded-lg border p-2 ${isFlagged
-              ? 'border-red-300 bg-red-50' : 'border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)]'}`}>
-              <div className="flex items-start gap-2">
-                {completed ? <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-600" aria-label="Done" />
-                  : <CircleSlash size={15} className="mt-0.5 shrink-0 text-neutral-400" aria-label={item.status} />}
-                <div className="min-w-0 flex-1">
-                  <p className={`break-words text-sm ${completed ? 'text-[var(--aglit-color-text)]' : 'text-[var(--aglit-color-secondary)] line-through'}`}>{item.content}</p>
-                  {item.completionSummary && <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-[var(--aglit-color-secondary)]">{item.completionSummary}</p>}
-                </div>
-                {completed && <button type="button" aria-pressed={isFlagged} onClick={() => toggleFlag(item.id)} disabled={busy}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium ${isFlagged
-                    ? 'border-red-400 bg-red-100 text-red-800' : 'border-[var(--aglit-color-border)] text-[var(--aglit-color-secondary)] hover:text-red-700'}`}>
-                  <ThumbsDown size={11} aria-hidden="true" /> {isFlagged ? 'Not right' : 'Wrong?'}
-                </button>}
-              </div>
-              {completed && proof && proofMediaKind(proof) ? <TodoProofMedia item={proof} className="mt-2" />
-                : completed ? <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-amber-700">
-                  <AlertTriangle size={11} aria-hidden="true" /> No proof attached
-                </p> : null}
-            </li>;
-          })}
-        </ol>}
-      </div>
+  const card = <>
+    {chrome.header}
+    <div className={`relative overflow-hidden text-[15px] leading-snug text-neutral-950 ${summaryOpen ? '' : 'max-h-24'}`}>
+      {replyPending ? <p role="status" className="text-sm text-neutral-600">Loading summary…</p>
+        : replyFailed ? <p role="alert" className="text-sm text-red-700">The summary could not be loaded.</p>
+          : replyText ? <MarkdownRenderer content={replyText} />
+            : <p className="text-sm text-neutral-600">The employee did not write a summary.</p>}
+      {!summaryOpen && replyText && replyText.length > 90 &&
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-white/90 to-transparent" />}
+    </div>
+    {replyText && replyText.length > 90 && <button type="button" onClick={() => setSummaryOpen(value => !value)}
+      className="text-xs font-medium text-neutral-700 underline underline-offset-4">{summaryOpen ? 'Less' : 'Read all'}</button>}
 
-      {taskId && reviewable && (rejecting ? <form className="space-y-2" onSubmit={event => { event.preventDefault(); void sendChanges(); }}>
-        <label className="block text-sm font-medium text-[var(--aglit-color-text)]">What is wrong?
-          <textarea ref={reasonInput} rows={3} maxLength={4000} required value={reason} disabled={sending}
-            onChange={event => setReason(event.target.value)} placeholder="Describe what to fix…"
-            onKeyDown={event => {
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              event.preventDefault();
-              if (!event.repeat && reason.trim()) event.currentTarget.form?.requestSubmit();
-            }}
-            className="mt-1 block w-full rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2 text-base text-[var(--aglit-color-text)]" />
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className={secondaryApprovalActionClass} disabled={sending}
-            onClick={() => { setRejecting(false); setReason(''); setFlagged(new Set()); }}>Cancel</button>
-          <button type="submit" className={primaryApprovalActionClass} disabled={sending || !reason.trim()}>
-            {sending ? 'Sending…' : 'Send back'}
-          </button>
-        </div>
-      </form> : <div className="grid grid-cols-2 gap-2">
-        <button type="button" className={`min-h-11 ${secondaryApprovalActionClass}`} disabled={busy} onClick={startRejection}>
-          Request changes
+    <div className="flex items-center gap-2">
+      <TodoChecklistButton todos={todoItems} sessionId={sessionId} dialogOpen={todosOpen}
+        sizeClass="h-7 w-7 min-h-7 min-w-7 shrink-0 overflow-visible" iconSize={13}
+        onClick={() => { setTodosOpen(true); void todos.refetch(); }} />
+      <p className="text-xs text-neutral-600">
+        {todosPending ? 'Loading to-dos…' : !todoItems && todos.isError ? 'To-dos could not be loaded.'
+          : checklist.length ? <>{done.length} of {checklist.length} done · {withProof} with proof
+            {unfinished > 0 && <span className="text-amber-700"> · {unfinished} not done</span>}</> : 'No to-dos'}
+      </p>
+    </div>
+    {proofs.length > 0 && <div data-swipe-ignore className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]" aria-label="Proof for each finished to-do">
+      {proofs.map(({ item, proof }) => <ProofTile key={item.id} label={item.content} proof={proof}
+        selected={openProof === item.id} flagged={flagged.has(item.id)}
+        onSelect={() => setOpenProof(value => value === item.id ? null : item.id)} />)}
+    </div>}
+    {shown && <div className="space-y-2 rounded-xl border border-neutral-200 bg-white/80 p-2">
+      <div className="flex items-start gap-2">
+        <p className="min-w-0 flex-1 break-words text-sm font-medium text-neutral-950">{shown.item.content}</p>
+        <button type="button" aria-pressed={flagged.has(shown.item.id)} onClick={() => toggleFlag(shown.item.id)} disabled={busy}
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium ${flagged.has(shown.item.id)
+            ? 'border-red-400 bg-red-100 text-red-800' : 'border-neutral-300 text-neutral-600 hover:text-red-700'}`}>
+          <ThumbsDown size={11} aria-hidden="true" /> {flagged.has(shown.item.id) ? 'Not right' : 'Wrong?'}
         </button>
-        <button type="button" disabled={busy} onClick={approve}
-          className="min-h-11 rounded-full bg-[var(--aglit-color-success)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-on-success)] disabled:opacity-60">
-          {reviewMutation.isPending ? 'Completing…' : 'Looks Good!'}
+      </div>
+      {shown.item.completionSummary && <p className="whitespace-pre-wrap break-words text-xs text-neutral-600">{shown.item.completionSummary}</p>}
+      {shown.proof && proofMediaKind(shown.proof) ? <TodoProofMedia item={shown.proof} />
+        : <p className="inline-flex items-center gap-1 text-[11px] text-amber-700"><AlertTriangle size={11} aria-hidden="true" /> No proof attached</p>}
+    </div>}
+
+    {canDecide && (rejecting ? <form className="space-y-2" onSubmit={event => { event.preventDefault(); void sendChanges(); }}>
+      <textarea ref={reasonInput} rows={2} maxLength={4000} required value={reason} disabled={sending} aria-label="What is wrong?"
+        onChange={event => setReason(event.target.value)}
+        placeholder={flagged.size ? `What is wrong with the ${flagged.size} flagged ${flagged.size === 1 ? 'to-do' : 'to-dos'}?` : 'What is wrong? Tell it what to fix…'}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          event.preventDefault();
+          if (!event.repeat && reason.trim()) event.currentTarget.form?.requestSubmit();
+        }}
+        className="block w-full resize-none rounded-2xl border border-neutral-200 bg-white/80 px-3 py-2 text-base text-neutral-950 focus:outline-none focus:ring-1 focus:ring-neutral-400" />
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className={`${secondaryApprovalActionClass} !min-h-11 !text-sm`} disabled={sending}
+          onClick={() => { setRejecting(false); setReason(''); setFlagged(new Set()); }}>Cancel</button>
+        <button type="submit" className={`${primaryApprovalActionClass} !min-h-11 !text-sm`} disabled={sending || !reason.trim()}>
+          {sending ? 'Sending…' : 'Send back'}
         </button>
-      </div>)}
-      {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
-      {todosOpen && <Suspense fallback={null}>
-        <TodoListDialog isOpen onClose={() => setTodosOpen(false)} todos={todoItems} sessionId={sessionId} />
-      </Suspense>}
-    </section>
-  </SwipeDecision>;
+      </div>
+    </form> : <div className="grid grid-cols-2 gap-2">
+      <button type="button" className={`${secondaryApprovalActionClass} !min-h-11 !text-sm`} disabled={busy} onClick={startRejection}>
+        Request changes
+      </button>
+      <button type="button" disabled={busy} onClick={() => void approve()}
+        className="min-h-11 rounded-full bg-[var(--aglit-color-success)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-on-success)] disabled:opacity-60">
+        {sending ? 'Checking…' : reviewMutation.isPending ? 'Completing…' : 'Looks good'}
+      </button>
+    </div>)}
+    {notice && <p role="status" className="text-xs font-medium text-neutral-700">{notice}</p>}
+    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    {todosOpen && <Suspense fallback={null}>
+      <TodoListDialog isOpen onClose={() => setTodosOpen(false)} todos={todoItems} sessionId={sessionId} />
+    </Suspense>}
+  </>;
+
+  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice}
+    card={card}
+    swipe={{ onApprove: () => void approve(), onReject: startRejection, disabled: !canDecide || busy || rejecting,
+      approveLabel: 'Looks good', rejectLabel: 'Request changes' }} />;
+}
+
+/** A finished to-do's proof as a small tile; tapping it opens the full proof below. */
+function ProofTile({ label, proof, selected, flagged, onSelect }: {
+  label: string; proof: CompletedTodoProofItem | null | undefined; selected: boolean; flagged: boolean; onSelect: () => void;
+}) {
+  const kind = proof ? proofMediaKind(proof) : null;
+  const Icon = kind === 'video' ? Play : kind === 'audio' ? Mic : kind === 'file' ? FileText : null;
+  return <button type="button" onClick={onSelect} aria-pressed={selected} title={label}
+    className={`relative w-24 shrink-0 text-left focus-visible:outline-none ${selected ? '' : 'opacity-95'}`}>
+    <span className={`relative flex h-16 items-center justify-center overflow-hidden rounded-lg border-2 ${flagged ? 'border-red-400'
+      : selected ? 'border-neutral-900' : 'border-transparent'} ${kind ? 'bg-neutral-200' : 'bg-amber-50'}`}>
+      {proof?.proofImagePath && <SecureImage src={proof.proofImagePath} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />}
+      {Icon && <span className="relative inline-flex size-6 items-center justify-center rounded-full bg-black/55 text-white"><Icon size={12} aria-hidden="true" /></span>}
+      {!kind && <AlertTriangle size={14} className="text-amber-600" aria-label="No proof" />}
+      <span className={`absolute right-1 top-1 inline-flex size-4 items-center justify-center rounded-full ${flagged ? 'bg-red-600' : 'bg-emerald-600'} text-white`}>
+        {flagged ? <ThumbsDown size={9} aria-hidden="true" /> : <Check size={10} aria-hidden="true" />}
+      </span>
+    </span>
+    <span className="mt-1 block truncate text-[10px] text-neutral-700">{label}</span>
+  </button>;
 }
