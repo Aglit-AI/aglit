@@ -7050,7 +7050,7 @@ export class TaskExecutionService {
   private isAutomaticRetryFailure(run: TaskRunDetail | null | undefined): boolean {
     const text = this.getTaskRunFailureText(run);
     return (
-      this.isProviderLimitFailure(run) ||
+      this.isTransientProviderFailure(run) ||
       text.includes('no active provider invocation') ||
       text.includes('marked stale after runtime recovery') ||
       text.includes('process was dead') ||
@@ -7061,13 +7061,32 @@ export class TaskExecutionService {
     );
   }
 
+  /**
+   * Model availability failures (a rate limit, or an unavailable account pool or gateway) say
+   * nothing about the task. They typically hit every run that resumes together after an app
+   * restart or crash, so the run must stay recoverable instead of failing permanently.
+   */
+  private isTransientProviderFailure(run: TaskRunDetail | null | undefined): boolean {
+    const text = this.getTaskRunFailureText(run);
+    return (
+      this.isProviderLimitFailure(run) ||
+      text.includes('account pool is unavailable') ||
+      text.includes('502 bad gateway') ||
+      text.includes('503 service unavailable') ||
+      text.includes('504 gateway timeout')
+    );
+  }
+
   private isRuntimeInterruptionFailure(run: TaskRunDetail | null | undefined): boolean {
     const text = this.getTaskRunFailureText(run);
     return (
       text.includes('no active provider invocation') ||
       text.includes('marked stale after runtime recovery') ||
       text.includes('process was dead') ||
-      text.includes('stopped unexpectedly')
+      text.includes('stopped unexpectedly') ||
+      // Durable recovery resumes the same run and chat session once the failure retry backoff
+      // and the shared provider-limit cooldown have passed.
+      this.isTransientProviderFailure(run)
     );
   }
 
