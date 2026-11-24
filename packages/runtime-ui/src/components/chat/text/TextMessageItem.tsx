@@ -74,6 +74,11 @@ import {
   stripCodexBoldWrapper,
 } from './textMessageFormatting';
 import { getToolPillMouseWheelDelta } from './toolPillWheel';
+import {
+  getProviderErrorMetadata,
+  ProviderErrorCard,
+  resolveProviderErrorKind,
+} from '../shared/ProviderErrorCard';
 
 const toTimestampValue = (value: Date | string | number | undefined): number | null => {
   if (!value) return null;
@@ -764,6 +769,22 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   const message = props.item.data;
   const metadata = message.metadata;
   const author = getMessageAuthor(message);
+  const providerError = message.role === 'assistant'
+    ? getProviderErrorMetadata(metadata as Record<string, unknown> | undefined)
+    : null;
+  if (providerError) {
+    const text = resolveMessageContentText(message.content);
+    return (
+      <div className="flex justify-start px-1 sm:px-3" data-provider-error-entry>
+        <ProviderErrorCard
+          provider={providerError.provider}
+          model={providerError.model}
+          kind={resolveProviderErrorKind(providerError.eventType, text)}
+          message={text}
+        />
+      </div>
+    );
+  }
   if (isBackgroundChatFailure(message)) {
     return (
       <div role="status" className="px-1 sm:px-3">
