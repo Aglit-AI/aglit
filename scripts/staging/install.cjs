@@ -5,7 +5,7 @@ const {execFileSync}=require('node:child_process');
 const https=require('node:https');
 const {manifestAt,privateJson,ORIGIN,digest,
  stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode,descendants,
- SLOTS,SLOT_PORTS,ALIAS_PORT,slotLabel,upstreamsPath,slotStateDirectory,drainingMarker,writePrivateAtomic}=require('./runtime.cjs');
+ SLOTS,SLOT_PORTS,ALIAS_PORT,slotLabel,upstreamsPath,slotStateDirectory,drainingMarker,writePrivateAtomic,archiveReleaseAssets}=require('./runtime.cjs');
 const {readSharedEngine}=require('./open-orange.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
@@ -593,6 +593,16 @@ async function install(){
   }
   await unloadSlot(domain,nextSlot);
   fs.rmSync(drainingMarker(state,nextSlot),{force:true});
+ }
+ // Keep every installed release's content-hashed chunks (the slot about to be replaced
+ // included) for pages that loaded them. The archive is additive; it never blocks a release.
+ for(const directory of [...SLOTS.map(slot=>path.join(slots,slot)),__dirname]){
+  if(!fs.existsSync(path.join(directory,'manifest.json')))continue;
+  try{
+   const result=archiveReleaseAssets(state,directory);
+   if(result.added||result.conflicts||result.pruned)
+    console.log('Staging asset archive '+path.basename(directory)+': +'+result.added+' -'+result.pruned+(result.conflicts?' conflicts '+result.conflicts:'')+' ('+result.total+' kept)');
+  }catch(error){console.warn('Could not archive Staging assets from '+path.basename(directory)+': '+error.message);}
  }
  if(fs.existsSync(next)){
   if(fs.realpathSync(next)!==next||path.dirname(next)!==slots)throw Error('Original inactive staging slot required');
