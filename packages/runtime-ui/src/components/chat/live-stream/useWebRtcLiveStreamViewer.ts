@@ -671,6 +671,7 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcConnectedRef,
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
+  lastViewerInputAtRef,
   webRtcInstanceTokenRef,
   webRtcPeerRef,
   webRtcPollTimerRef,
@@ -3748,11 +3749,11 @@ export const useWebRtcLiveStreamViewer = ({
           : null,
       };
       publishWebRtcQualityDebugState('viewer', qualityPayload);
-      const inputActive = Boolean(previous && inputMessagesSent > previous.inputMessagesSent);
+      const inputActive = Boolean(previous && (lastViewerInputAtRef?.current ?? 0) >= previous.sampledAt);
       const screenActive = (decodedFps ?? 0) + (droppedFps ?? 0) >= 2;
       const reasons = {
         lowBitrate: (screenActive || inputActive) && bitrateKbps !== undefined && bitrateKbps < 2_500,
-        lowFps: inputActive && decodedFps !== undefined && decodedFps < 2,
+        lowFps: (screenActive || inputActive) && decodedFps !== undefined && decodedFps < 2,
         highQp: avgQp !== undefined && avgQp >= 38,
         droppingFrames: droppedFps !== undefined && droppedFps > 1,
         browserDownscaled:

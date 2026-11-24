@@ -39,6 +39,7 @@ import { nextWebRtcHttpSignalingPollDelayMs } from './live-stream/webRtcSignalin
 import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
 import { createScreenControlAudioTrack } from './nativeScreenControlAudio';
 import { createScreenControlVideoTrack } from './nativeScreenControlVideo';
+import { isCursorFreeNativeVideoTrack } from './registeredDeviceNativeVideo';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
@@ -1101,8 +1102,10 @@ const startHostCursorMetadataPublisher = (
       const cursorShape = isWebRtcHostCursorShape(result.cursorShape) ? result.cursorShape : null;
       const videoTrack = connection.mediaStream.getVideoTracks()[0];
       const videoCursorFree =
-        (videoTrack?.getSettings() as (MediaTrackSettings & { cursor?: string }) | undefined)
-          ?.cursor === 'never';
+        Boolean(videoTrack && (
+          isCursorFreeNativeVideoTrack(videoTrack) ||
+          (videoTrack.getSettings() as MediaTrackSettings & { cursor?: string }).cursor === 'never'
+        ));
       const moved = !previous || previous.x !== result.x || previous.y !== result.y;
       const shapeChanged = previous?.cursorShape !== cursorShape;
       const videoCursorChanged = previous?.videoCursorFree !== videoCursorFree;

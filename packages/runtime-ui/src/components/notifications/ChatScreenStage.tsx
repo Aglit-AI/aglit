@@ -96,8 +96,10 @@ export type StageSwipe = {
   onApprove: () => void; onReject: () => void; disabled?: boolean; approveLabel?: string; rejectLabel?: string;
 };
 
-export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, className = '' }: {
+export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, background, className = '' }: {
   scope: ChatScope;
+  /** Shown behind the card instead of the chat's screen (e.g. the proof under review). */
+  background?: (insets: { bottom: number }) => ReactNode;
   /** Tapping the screen behind the card opens the live stream full screen; this runs first (e.g. closes the dialog). */
   onOpenScreen?: () => void;
   /** Swipe the card right/left as a shortcut for its primary decision. */
@@ -112,6 +114,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   const screen = useQuery({
     queryKey: ['notification-chat-screen', scope.deviceId, scope.employeeId, scope.sessionId],
     queryFn: ({ signal }) => readChatScreen(scope, signal),
+    enabled: !background,
     refetchInterval: visible ? REFRESH_MS : false,
     staleTime: REFRESH_MS, retry: false,
     placeholderData: previous => previous,
@@ -141,12 +144,13 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   // With no screen to show (none recorded, or it could not load), the chat itself is
   // the background instead of an empty dark panel.
   const [failedSrc, setFailedSrc] = useState<string>();
-  const noScreen = data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError);
+  const noScreen = !background && (data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError));
   // A tall card leaves no room for the arrow under the pager; the card is then most of the view anyway.
   const arrowFits = !stageHeight || cardHeight + 20 + 36 <= stageHeight - 56;
   const chatShown = (showChat && arrowFits) || noScreen;
   return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
-    <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
+    {background ? <div className="absolute inset-0">{background({ bottom: cardHeight + 64 })}</div>
+    : <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
       className="absolute inset-0 block cursor-pointer"
       onClick={event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -158,8 +162,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
         : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
           errorFallback={<ScreenFailed onFail={() => setFailedSrc(data.src)} />} />
           : <div className="h-full w-full" />}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
-    </a>
+    </a>}
     {(chatOpened || noScreen) && <section aria-label="Chat timeline" hidden={!chatShown} className="absolute inset-0 z-[5]">
       <ChatTimelinePane scope={scope} active topInset={56} bottomInset={cardHeight + 60} />
     </section>}

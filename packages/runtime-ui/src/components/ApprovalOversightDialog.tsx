@@ -405,7 +405,7 @@ export function ApprovalOversightDialog({
                 onNavigate={offset => review.select(review.adjacent(offset)?.key)} />,
               header: <StageHeader kind="review" chat={<NotificationChatLink compact {...current.row} onOpen={close}
                 href={buildEmployeeChatPath(current.row.employeeId, { deviceId: current.row.deviceId, sessionId: current.row.sessionId })} />}
-                />,
+                todos={<ChatTodoButton deviceId={current.row.deviceId} employeeId={current.row.employeeId} sessionId={current.row.sessionId} />} />,
               onOpenScreen: close,
               notice: reviewNotice.notice || undefined,
             }} />;
