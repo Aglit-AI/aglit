@@ -1,7 +1,8 @@
 /* eslint-disable max-lines */
 import React from 'react';
 import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
-import { Dialog } from '../Dialog';
+import { AnchoredMenu } from '../AnchoredMenu';
+import { ResponsiveOverlayMenuItem } from '../ResponsiveOverlay';
 import { playHaptic } from '../../utils/haptics';
 
 import type {
@@ -15,7 +16,6 @@ import {
   ArrowDownWideNarrow,
   ArrowUpWideNarrow,
   Bot,
-  Check,
   CheckCircle2,
   CircleX,
   ChevronLeft,
@@ -917,6 +917,7 @@ export function TaskBoardPanel({
   const [moveSheet, setMoveSheet] = React.useState<{ summary: P1ChatConversationSummary; source: TaskStatusBucket } | null>(null);
   const longPress = React.useRef<{ timer: number; x: number; y: number } | null>(null);
   const suppressClick = React.useRef(false);
+  const moveMenuAnchor = React.useRef<HTMLElement | null>(null);
   const cancelLongPress = React.useCallback(() => {
     if (longPress.current) window.clearTimeout(longPress.current.timer);
     longPress.current = null;
@@ -1488,12 +1489,14 @@ export function TaskBoardPanel({
                           const target = event.target;
                           if (target instanceof Element && target.closest('button, a, input') && target.closest('button, a, input') !== event.currentTarget) return;
                           const source = column.id;
+                          const card = event.currentTarget;
                           longPress.current = {
                             x: event.clientX,
                             y: event.clientY,
                             timer: window.setTimeout(() => {
                               longPress.current = null;
                               suppressClick.current = true;
+                              moveMenuAnchor.current = card;
                               playHaptic('selection');
                               setMoveSheet({ summary, source });
                             }, LONG_PRESS_MS),
@@ -1717,45 +1720,41 @@ export function TaskBoardPanel({
         ))}
       </div>
       </div>
-      <Dialog
+      <AnchoredMenu
         isOpen={Boolean(moveSheet)}
         onClose={() => {
           setMoveSheet(null);
           suppressClick.current = false;
         }}
-        title="Move task"
-        description={moveSheet ? (issueKeyBySummaryId.get(moveSheet.summary.id) ?? moveSheet.summary.title ?? undefined) : undefined}
-        maxWidth="sm"
+        anchorRef={moveMenuAnchor}
+        side="bottom"
+        align="start"
+        mobilePresentation="popover"
+        widthClassName="w-[min(260px,calc(100vw-1.5rem))]"
+        bodyClassName="p-1"
+        hideHeader={false}
+        title="Move to"
+        description={moveSheet ? issueKeyBySummaryId.get(moveSheet.summary.id) : undefined}
+        zIndex={100140}
       >
-        <div className="flex flex-col gap-1.5" role="list" aria-label="Move to column">
-          {visibleColumns.map(column => {
-            const current = moveSheet?.source === column.id;
-            return (
-              <button
-                key={column.id}
-                type="button"
-                role="listitem"
-                disabled={current}
-                onClick={() => {
-                  const sheet = moveSheet;
-                  setMoveSheet(null);
-                  suppressClick.current = false;
-                  if (!sheet) return;
-                  playHaptic('success');
-                  moveTask(sheet.summary, sheet.source, column.id);
-                }}
-                className={`flex h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold transition ${
-                  current ? 'cursor-default bg-neutral-900/[0.06] text-neutral-950' : 'text-neutral-800 hover:bg-neutral-900/[0.05] active:bg-neutral-900/[0.08]'
-                }`}
-              >
-                <span className="text-neutral-500">{column.icon}</span>
-                <span className="min-w-0 flex-1 truncate">{column.title}</span>
-                {current ? <Check className="h-4 w-4 text-neutral-500" aria-label="Current column" /> : null}
-              </button>
-            );
-          })}
+        <div role="menu" aria-label="Move to column">
+          {visibleColumns.filter(column => column.id !== moveSheet?.source).map(column => (
+            <ResponsiveOverlayMenuItem
+              key={column.id}
+              icon={column.icon}
+              label={column.title}
+              onClick={() => {
+                const sheet = moveSheet;
+                setMoveSheet(null);
+                suppressClick.current = false;
+                if (!sheet) return;
+                playHaptic('success');
+                moveTask(sheet.summary, sheet.source, column.id);
+              }}
+            />
+          ))}
         </div>
-      </Dialog>
+      </AnchoredMenu>
     </div>
   );
 }

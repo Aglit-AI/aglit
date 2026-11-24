@@ -6,12 +6,12 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { p1_todoTools } from '../generated/tool-client';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { playHaptic } from '../utils/haptics';
-import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
+import { secondaryApprovalActionClass } from './approvalActionStyles';
+import { TaskReassignForm } from './tasks/TaskReassignForm';
 import type { OpenTodoChat } from './approvalOversightModel';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 import { ChatScreenStage, GlassComposer, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
 
-const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
 const bigAction = '!min-h-11 !text-sm';
 
 async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: OpenTodoChat, signal: AbortSignal) {
@@ -72,15 +72,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const [busy, setBusy] = useState<'send' | 'continue' | 'cancel' | 'reassign' | null>(null);
   const [more, setMore] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [destination, setDestination] = useState('');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState<'' | 'low' | 'medium' | 'high' | 'xhigh'>('');
   const [transferPending, setTransferPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const request = useRef<{ text: string; id: string } | null>(null);
   const inFlight = useRef(false);
-  const transfer = useRef<{ fingerprint: string; id: string } | null>(null);
   const reassignPanel = useId();
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
@@ -120,27 +116,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const replyText = latestReply.data ?? (row.lastReply ? row.lastReply : null);
   const next = openTodos.find(item => item.status === 'in_progress') ?? openTodos[0];
   const left = Math.max(openTodos.length, row.openTodoCount);
-  const directory = useQuery({
-    // The destinations depend on the computer and the stuck employee, not on the
-    // chat, so every stuck chat of that employee shares one read.
-    queryKey: ['stuck-employee-destinations', deviceId, employeeId],
-    enabled: expanded, retry: false, staleTime: 5 * 60_000,
-    queryFn: async ({ signal }) => {
-      const result = await executeTool({ toolName: 'p1_employee', args: { action: 'list' }, ...scope,
-        persistExecution: false, signal, x_aglit_ai_tool_reason: 'Read reassignment destinations', x_aglit_ai_risk_score: 5 });
-      if (!result.success || !result.data) throw new Error('Could not load employees.');
-      const candidates = new Map<string, { name: string; deviceId: string }>();
-      const ambiguous = new Set<string>();
-      for (const entry of [...(result.data.teammates ?? []), ...result.data.employees]) {
-        if (!entry.device_id || entry.device_id === deviceId || entry.employee_id === employeeId) continue;
-        const current = candidates.get(entry.employee_id);
-        if (current && current.deviceId !== entry.device_id) ambiguous.add(entry.employee_id);
-        candidates.set(entry.employee_id, { name: entry.name, deviceId: entry.device_id });
-      }
-      return [...candidates].filter(([id]) => !ambiguous.has(id)).sort((left, right) => left[1].name.localeCompare(right[1].name));
-    },
-  });
-
   /** False when a teammate already moved this chat on since the card was shown. */
   const stillStuck = async () => {
     if (!baseline.isSuccess) return true;
@@ -227,24 +202,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     onResolved();
   });
 
-  const reassign = () => runAction('reassign', async () => {
-    if (!taskId || !destination) return;
-    const modelId = model.trim();
-    const fingerprint = JSON.stringify([destination, modelId, effort]);
-    if (transfer.current?.fingerprint !== fingerprint) transfer.current = { fingerprint, id: crypto.randomUUID() };
-    const result = await executeTool({ toolName: 'p1_employee', args: {
-      action: 'reassign_task', task_id: taskId, employee_id: destination, request_id: transfer.current.id,
-      reason: 'Take over the original chat and continue its remaining to-dos.',
-      ...(modelId ? { model: modelId } : {}), ...(effort ? { reasoning_effort: effort } : {}),
-    }, ...scope, x_aglit_ai_tool_reason: 'Reassign the original task', x_aglit_ai_risk_score: 65 });
-    if (!result.success || result.data?.task_id !== taskId || result.data.request_id !== transfer.current.id)
-      throw new Error(result.error || 'Task reassignment could not be confirmed.');
-    const completed = result.data.status === 'completed';
-    setTransferPending(!completed);
-    setNotice(completed ? 'Task reassigned.' : 'Transfer is pending. Check its status here.');
-    if (completed) onResolved();
-  });
-
   const locked = Boolean(busy || transferPending);
   const card = <>
     {chrome.header}
@@ -285,33 +242,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
           <Hand size={13} className="mr-1 inline -translate-y-px" aria-hidden="true" />Reassign
         </button>
       </div>}
-      {taskId && expanded && <form id={reassignPanel} className="space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2"
-        onSubmit={event => { event.preventDefault(); void reassign(); }}>
-        <label className="block text-xs font-medium text-neutral-700">Employee
-          <select className={selectClass} value={destination} disabled={Boolean(busy || transferPending || directory.isPending)}
-            onChange={event => setDestination(event.target.value)} required>
-            <option value="">{directory.isPending ? 'Loading employees…' : 'Choose an employee'}</option>
-            {directory.data?.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
-          </select>
-        </label>
-        {directory.isError && <p role="alert" className="text-xs text-red-700">Could not load employees.</p>}
-        {directory.data?.length === 0 && <p className="text-xs text-neutral-600">No other enrolled employees are available.</p>}
-        <div className="grid grid-cols-2 gap-2">
-          <label className="min-w-0 text-xs font-medium text-neutral-700">Model
-            <input className={selectClass} value={model} maxLength={120} placeholder="Default model"
-              disabled={Boolean(busy || transferPending)} onChange={event => setModel(event.target.value)} />
-          </label>
-          <label className="min-w-0 text-xs font-medium text-neutral-700">Effort
-            <select className={selectClass} value={effort} disabled={Boolean(busy || transferPending)} onChange={event => setEffort(event.target.value as typeof effort)}>
-              <option value="">Default effort</option><option value="low">Low</option><option value="medium">Medium</option>
-              <option value="high">High</option><option value="xhigh">Extra high</option>
-            </select>
-          </label>
-        </div>
-        <button type="submit" disabled={Boolean(busy || !destination)} className={primaryApprovalActionClass}>
-          {busy === 'reassign' ? 'Checking transfer…' : transferPending ? 'Check status' : 'Reassign task'}
-        </button>
-      </form>}
+      {taskId && expanded && <div id={reassignPanel}>
+        <TaskReassignForm scope={scope} taskId={taskId} disabled={Boolean(busy && busy !== 'reassign')}
+          onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
+          onPendingChange={setTransferPending} onCompleted={onResolved} onError={setError} onNotice={setNotice} />
+      </div>}
     </div>}
   </>;
 

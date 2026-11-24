@@ -12,6 +12,7 @@ import { Dialog } from '../../Dialog';
 import { ChatApprovalSettings } from '../ChatApprovalSettings';
 import { SecureImage } from '../../shared/SecureMedia';
 import { SessionSubtasksTab } from '../SessionSubtasksTab';
+import { TaskReassignForm } from '../../tasks/TaskReassignForm';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import type { SessionConfigSummary } from './SessionDetailsTab';
@@ -30,6 +31,7 @@ export type ChatSessionSettingsTab =
   | 'participants'
   | 'approval'
   | 'audit'
+  | 'reassign'
   | 'details'
   | 'models'
   | 'audio'
@@ -234,6 +236,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     [activeTab, onTabChange, trackSettingsEvent]
   );
 
+  const canReassign = Boolean(identity.taskId && sessionId && identity.employeeId && deviceId);
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: 'Name' },
     { id: 'settings', label: 'Settings' },
@@ -241,6 +244,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     { id: 'participants', label: 'Participants' },
     { id: 'audit', label: 'Audit' },
     { id: 'tasks', label: 'Subtasks' },
+    ...(canReassign ? [{ id: 'reassign' as const, label: 'Reassign' }] : []),
   ];
 
   // Legacy callers and persisted selections can still request retired tabs.
@@ -384,6 +388,16 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                   No auditable stream activity has been recorded yet.
                 </div>
               )}
+            </div>
+          ) : null}
+          {selectedTab === 'reassign' && canReassign && identity.taskId && sessionId && identity.employeeId && deviceId ? (
+            <div className="space-y-2">
+              <p className="text-[11px] leading-5 text-neutral-500">
+                Hand this task to another employee. They take over this chat and continue its remaining to-dos.
+              </p>
+              <TaskReassignForm key={identityScope} scope={{ deviceId, employeeId: identity.employeeId, sessionId }}
+                taskId={identity.taskId} reason="Reassigned from chat settings. Take over this chat and continue its remaining to-dos."
+                className="space-y-3 rounded-lg border border-neutral-200 bg-white p-3" />
             </div>
           ) : null}
           {selectedTab === 'tasks' && sessionId && identity.employeeId ? (
