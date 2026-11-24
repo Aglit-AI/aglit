@@ -252,20 +252,27 @@ function removeStaleLease() {
 const headroomWaitMs = Math.max(0, Number(process.env.AGLIT_HEAVY_DEPLOY_HEADROOM_WAIT_MS ?? 30 * 60 * 1000));
 const maxLoadPerCpu = Number(process.env.AGLIT_HEAVY_DEPLOY_MAX_LOAD_PER_CPU || 3);
 const minMemoryLevel = Number(process.env.AGLIT_HEAVY_DEPLOY_MIN_MEMORY_LEVEL || 20);
-function machineSaturation() {
-  if (process.platform !== 'darwin') return '';
+function machineState() {
   const limit = (os.cpus().length || 1) * maxLoadPerCpu;
   const load = os.loadavg()[1];
-  if (load > limit) return `5-minute load ${load.toFixed(1)} above ${limit.toFixed(0)}`;
+  let level = NaN;
   try {
-    const level = Number(execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_level'], { encoding: 'utf8', timeout: 5000 }).trim());
-    if (Number.isFinite(level) && level < minMemoryLevel) return `free memory ${level}% below ${minMemoryLevel}%`;
+    level = Number(execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_level'], { encoding: 'utf8', timeout: 5000 }).trim());
   } catch {}
-  return '';
+  const reason = load > limit ? 'load' : Number.isFinite(level) && level < minMemoryLevel ? 'memory' : '';
+  const detail = `5-minute load ${load.toFixed(1)} (limit ${limit.toFixed(0)}), free memory ${Number.isFinite(level) ? level + '%' : 'unknown'} (floor ${minMemoryLevel}%)`;
+  return { reason, detail };
+}
+function machineSaturation() {
+  if (process.platform !== 'darwin') return '';
+  const state = machineState();
+  return state.reason ? `${state.reason}: ${state.detail}` : '';
 }
 async function waitForMachineHeadroom() {
   if (!ownsLease || headroomWaitMs === 0) return;
-  const deadline = Date.now() + headroomWaitMs;
+  const startedAt = Date.now();
+  const deadline = startedAt + headroomWaitMs;
+  const waitedFor = () => `${Math.round((Date.now() - startedAt) / 1000)} s`;
   let waited = false;
   let settled = false;
   // Builds that waited out the same busy spell re-check after a random delay,
@@ -280,14 +287,14 @@ async function waitForMachineHeadroom() {
     settled = false;
     if (stopping || dispatchDraining || dispatchStopRequested()) return;
     if (Date.now() >= deadline) {
-      console.warn(`[HeavyDeployLease] ${label} starting after ${Math.round(headroomWaitMs / 60000)} min wait despite ${reason}.`);
+      console.log(`[HeavyDeployLease] ${label} starting after waiting ${waitedFor()}, the ${Math.round(headroomWaitMs / 60000)} min cap, despite ${reason}.`);
       return;
     }
     if (!waited) console.log(`[HeavyDeployLease] ${label} holding its lease until this machine has headroom (${reason}).`);
     waited = true;
     await new Promise(resolve => setTimeout(resolve, Math.max(pollMs, 15000)));
   }
-  if (waited) console.log(`[HeavyDeployLease] ${label} has headroom; starting.`);
+  if (waited) console.log(`[HeavyDeployLease] ${label} has headroom after waiting ${waitedFor()}; starting (${machineState().detail}).`);
 }
 
 async function acquire() {
