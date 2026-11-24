@@ -524,7 +524,7 @@ export class SystemToolsProvider {
           case 'inspect_dev_swarm_setup':
           case 'set_dev_swarm_branches':
           case 'set_dev_swarm_automation':
-          case 'inspect_team_credentials':
+          case 'list_credential_files':
           case 'rebind_project':
           case 'get_team_projects':
           case 'initialize_project':

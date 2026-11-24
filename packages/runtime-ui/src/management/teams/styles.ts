@@ -77,7 +77,7 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-pool-account{display:flex;align-items:center;gap:10px;margin:0;padding:7px 0;overflow-wrap:anywhere}
 .team-pool-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid var(--line)}.team-pool-row-action{flex:none}
 .team-pool-account span,.team-pool-account small{display:block;min-width:0}
-.team-pool-actions{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:10px}
+.team-session-scope{display:inline-flex;gap:2px;padding:2px;margin:0 0 10px;border:1px solid var(--line);border-radius:8px}.team-session-scope button{min-height:32px;margin:0;padding:4px 12px;border:0;border-radius:6px;background:transparent;color:var(--muted)}.team-session-scope button[aria-checked=true]{background:var(--aglit-color-raised);color:var(--ink);font-weight:650}.team-session-badge{font-size:11px;padding:1px 6px;border:1px solid var(--line);border-radius:999px;color:var(--muted)}.team-session-member{display:block!important;padding:10px 0 4px!important}.team-session-member>.team-session-list{margin-top:4px;padding-left:12px}.team-pool-actions{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:10px}
 .team-roster .team-folder-list{list-style:none;padding:0;margin:0}
 .team-folder-list li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:8px 0;border-bottom:1px solid var(--line)}
 .team-folder-list small{display:block}

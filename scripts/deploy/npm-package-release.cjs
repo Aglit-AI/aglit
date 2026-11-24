@@ -214,7 +214,19 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable',
           current.aglitDesktopRuntimeEnvironments?.staging?.[peerKey] === pins[peerKey], 'RELEASE_STAGING_ADVANCE_BASELINE_CHANGED');
       };
     }
-    const results = await Promise.allSettled(platforms.map((platform,index) => readiness.qualifiedVersion(platform, selected[index])));
+    // Mac Staging closes on npm's upload acknowledgement, so this CLI can start
+    // while npm still propagates the runtime metadata. Wait for it (15 s polls,
+    // 20 min) only while every failure is unavailability; anything else fails now.
+    const propagation = new Set(['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE', 'NPM_RUNTIME_PART_UNAVAILABLE', 'NPM_RUNTIME_REGISTRY_UNAVAILABLE']);
+    let results;
+    for (const started = Date.now(); ; await new Promise(resolve => setTimeout(resolve, 15000))) {
+      results = await Promise.allSettled(platforms.map((platform,index) => readiness.qualifiedVersion(platform, selected[index])));
+      const failures = results.filter(result => result.status === 'rejected');
+      if (!failures.length || Date.now() - started >= 20 * 60000 ||
+        !failures.every(result => propagation.has(result.reason?.code || result.reason?.message))) break;
+      console.log(JSON.stringify({phase: 'cli-staging-runtime-propagation', waitingMs: Date.now() - started,
+        reasons: failures.map(result => result.reason?.code || result.reason?.message)}));
+    }
     const runtimeFailures = results.flatMap((result,index) => result.status === 'fulfilled' ? [] : [{platform:platforms[index],environment:'staging',reason:/^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE'}]);
     if (runtimeFailures.length) throw Object.assign(Error('RELEASE_STAGING_RUNTIME_NOT_QUALIFIED'), {code:'RELEASE_STAGING_RUNTIME_NOT_QUALIFIED',runtimeFailures});
     const staging = results.map(result => result.value);

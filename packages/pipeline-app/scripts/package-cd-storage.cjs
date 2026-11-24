@@ -19,7 +19,11 @@ function terminalCapacityObserver() {
     // These exact pnpm 11/12 native failure trailers may follow a terminal
     // package error. An unrelated later line can never inherit an earlier wait.
     const footer = /^\[ELIFECYCLE\] Command failed with exit code (1|75)\.$/.exec(text);
-    if (footer) { footerExit = Number(footer[1]); if (++footers > 1) invalid = true; return; }
+    if (footer) {
+      const exit = Number(footer[1]);
+      if (footerExit !== undefined && footerExit !== exit || ++footers > 2) invalid = true;
+      footerExit = exit; return;
+    }
     if (frame || text.includes('heavy-deploy-disk-capacity-v1') && text.includes('"waiting"')) invalid = true;
   };
   const feed = (stream, bytes) => {

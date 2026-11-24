@@ -643,13 +643,26 @@ body,
   color: #171717;
 }
 
+/* A person's message: the neutral bubble the chat page uses, everywhere the
+   timeline is shown (no older sky-blue fallback). */
 .chat-message-user-bubble {
-  border-color: rgb(14 165 233 / 0.25);
-  background: rgb(14 165 233 / 0.1);
+  border-color: rgb(212 212 212 / 0.95);
+  background: #f4f4f5;
+  color: #171717;
 }
 
 .chat-message-user-text {
-  color: rgb(224 242 254);
+  color: #171717;
+}
+
+.dark .chat-message-user-bubble {
+  border-color: var(--appearance-border, rgb(64 64 64));
+  background: var(--appearance-raised, #262626);
+  color: var(--appearance-text, #f5f5f5);
+}
+
+.dark .chat-message-user-text {
+  color: var(--appearance-text, #f5f5f5);
 }
 
 .aglit-remote-chat-light-theme .chat-message-user-bubble,

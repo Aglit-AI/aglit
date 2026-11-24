@@ -4135,7 +4135,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       deviceId: projectDeviceId ?? undefined,
       message,
     });
-    openLaunchedTextChat(sessionId, launchEmployeeId, message);
+    // The chat dock is not rendered on /projects, so a mini chat would open out of sight.
+    openChatViewForSession(sessionId, { mode: 'text', employeeId: launchEmployeeId });
     await dispatch;
   };
   const startLocalCommitChat = async (path: string) => {

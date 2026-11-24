@@ -15,6 +15,7 @@ import { setupAccountTeam } from './account-team-setup';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
+import { listAccountSessionsForTeamAdmin, type PasskeyEnv } from '../services/passkey-service';
 
 function trustedTeamOrigin(request: Request): boolean {
   const target = new URL(request.url).origin;
@@ -46,7 +47,7 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, 
 }
 
 /** Consolidated human authentication; current team administrators manage invitations. */
-export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv & GmailSendEnv & { ENVIRONMENT?: string; USER_TUNNELS?: KVNamespace } }>();
+export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv & GmailSendEnv & PasskeyEnv & { ENVIRONMENT?: string; USER_TUNNELS?: KVNamespace } }>();
 teamManagementApp.use('/api/team/*', async (c, next) => {
   const denied = authorizeTeamManagementActor(c); if (denied) return denied;
   c.header('Cache-Control', 'private, no-store');
@@ -111,6 +112,43 @@ teamManagementApp.get('/api/team/account-pool', async c => {
   if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   const { email } = getTeamManagementActor(c)!;
   return c.json(await requestTeamAccountPool(c.env, team, { action: 'read', email }));
+});
+
+// Accepted team administrators see every accepted member's active sign-ins. Session identifiers stay
+// private: an administrator can see, not revoke, another member's sign-ins.
+teamManagementApp.get('/api/team/sessions', async c => {
+  const params = new URL(c.req.url).searchParams;
+  const teamId = params.get('teamId');
+  if (!validTeamPoolIdentity(teamId) || [...params.keys()].length !== 1)
+    return c.json({ error: 'Invalid team selector' }, 400);
+  const context = c as import('hono').Context;
+  if ((context.get('authContext') as { isImpersonating?: boolean } | undefined)?.isImpersonating)
+    return c.json({ error: 'Use your own team administrator account' }, 403);
+  const team = await teamDefinition(c.env, teamId);
+  if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
+  const { email } = getTeamManagementActor(c)!;
+  const policy = await requestTeamPolicy<TeamPolicyView>(c.env, team, { action: 'view', email });
+  if (!policy.canManage) return c.json({ error: 'Accepted team administrator required' }, 403);
+  const authService = context.get('authService') as
+    { sessionIsRevoked(sessionId: string, options: { throwOnUnavailable: true }): Promise<boolean> } | undefined;
+  const emails = [...new Set(policy.members.filter(member => member.status === 'accepted')
+    .map(member => member.email.trim().toLowerCase()))].slice(0, 200);
+  const members = await Promise.all(emails.map(async memberEmail => {
+    try {
+      const observed = await listAccountSessionsForTeamAdmin(c.env, memberEmail);
+      const live = await Promise.all(observed.map(async entry =>
+        authService && await authService.sessionIsRevoked(entry.sessionId, { throwOnUnavailable: true }) ? null : entry));
+      const sessions = live.filter(entry => entry !== null)
+        // Least privilege: administrators see where and how a member is signed in, never session ids or IP addresses.
+        .map(({ createdAt, lastActivityAt, app, platform, deviceName, approximateLocation }) =>
+          ({ createdAt, lastActivityAt, app, platform, deviceName, approximateLocation }))
+        .sort((left, right) => right.lastActivityAt.localeCompare(left.lastActivityAt));
+      return { email: memberEmail, available: true, sessions };
+    } catch {
+      return { email: memberEmail, available: false, sessions: [] };
+    }
+  }));
+  return c.json({ members });
 });
 
 teamManagementApp.post('/api/team/account-pool', async c => {

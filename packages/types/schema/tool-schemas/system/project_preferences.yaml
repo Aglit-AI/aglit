@@ -4,7 +4,7 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, inspect_team_credentials]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, list_credential_files]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
@@ -43,7 +43,7 @@ $defs:
           properties: {action: {const: record_dev_swarm_publication}}
         then: {required: [path, commit_sha, pull_request]}
       - if:
-          properties: {action: {enum: [inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, inspect_team_credentials]}}
+          properties: {action: {enum: [inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, list_credential_files]}}
         then: {required: [path]}
       - if:
           properties: {action: {const: set_dev_swarm_branches}}
@@ -68,7 +68,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, inspect_team_credentials]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime, stress_test_dev_swarm, inspect_dev_swarm_setup, set_dev_swarm_branches, set_dev_swarm_automation, list_credential_files]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}
@@ -207,11 +207,11 @@ $defs:
           Dev swarm setup for the project page Setup tab: committed branches, readiness checks
           (guards, integration branch, Dev runtime, Pipelines, stress test, Git access) and this
           computer's automation settings. Branch edits return the published commit.
-      team_credentials:
+      credential_files:
         type: object
         description: >-
-          Presence of team-shared developer credentials on this computer and what each enrolled
-          computer shares (metadata only: service, account, source device). Never values.
+          Files in the credentials folders synced on this computer (.aglit-config project kind
+          credentials), per folder: relative path and modification time. Never file contents.
       dev_stress:
         type: object
         description: >-

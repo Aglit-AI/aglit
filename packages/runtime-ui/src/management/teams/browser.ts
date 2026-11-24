@@ -16,6 +16,7 @@ type TeamNavigation = {
   mountAccountPool?: TeamMount;
   mountCustomModels?: TeamMount;
   mountFolders?: TeamMount;
+  mountSessions?: TeamMount;
   loadFolderCount?: (team: Team, signal: AbortSignal) => number | Promise<number>;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
@@ -233,7 +234,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return { field, load };
   };
 
-  type DetailTab = 'members' | 'computers' | 'folders' | 'account-pool' | 'custom-models' | 'task-prefix' | 'passwords' | '2fa';
+  type DetailTab = 'members' | 'computers' | 'folders' | 'account-pool' | 'custom-models' | 'task-prefix' | 'passwords' | 'sessions' | '2fa';
   let activeTab: DetailTab = 'members';
   let detailRender: AbortController | undefined;
   const mountPasswords = (team: Team, container: HTMLElement, countLabel?: HTMLElement) => {
@@ -490,6 +491,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       addManagedTab('custom-models', 'Custom Models', navigation?.mountCustomModels);
       const prefixPanel = addTab('task-prefix', 'Task Prefix');
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
+      addManagedTab('sessions', 'Sessions', navigation?.mountSessions);
       const securityPanel = addTab('2fa', '2FA');
       const security = deviceSecurityControl(team);
       const activate = (id: DetailTab, moveFocus = false) => {
@@ -612,7 +614,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
           if (current()) {
             const updated = result.members.find(member => member.email === recipient);
             message.textContent = result.invitationWarning ?? (!result.emailDeliveryAvailable
-              ? 'Invitation available in Notifications → Needs Attention when ' + recipient + ' signs in.'
+              ? 'Invitation available in Notifications → For You when ' + recipient + ' signs in.'
               : updated?.delivery === 'sent'
               ? 'Invitation sent to ' + recipient + '. They can accept it using that email address.'
               : 'The invitation email could not be confirmed. Refresh before using Resend.');
@@ -651,7 +653,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
           const recipient = email.value.trim().toLowerCase();
           const existing = team.members.find(member => member.email === recipient);
           if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
-          if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Needs Attention after sign-in.'; return; }
+          if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Notifications → For You after sign-in.'; return; }
           if (sending) return;
           save.disabled = true; save.textContent = 'Sending…';
           try {

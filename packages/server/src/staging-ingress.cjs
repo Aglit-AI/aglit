@@ -114,7 +114,7 @@ function incomingHeaders(request, route) {
   return {...headers, host: route.upstream, 'x-forwarded-proto': 'https', 'x-forwarded-host': route.upstream};
 }
 
-function outgoingHeaders(result, request, route, stagingPort) {
+function outgoingHeaders(result, request, route, loopbackPorts) {
   const headers = withoutHopHeaders(result.headers);
   const origin = request.headers.origin;
   if ((origin === 'https://' + route.upstream || route.alias && origin === 'https://' + route.authority) &&
@@ -130,7 +130,7 @@ function outgoingHeaders(result, request, route, stagingPort) {
     let redirect;
     try { redirect = new URL(headers.location); } catch {}
     if (redirect) {
-      const loopback = ['127.0.0.1', 'localhost'].includes(redirect.hostname) && Number(redirect.port) === stagingPort;
+      const loopback = ['127.0.0.1', 'localhost'].includes(redirect.hostname) && loopbackPorts.includes(Number(redirect.port));
       const canonicalAlias = route.alias && redirect.origin === 'https://' + route.upstream;
       const sameHostHttp = redirect.protocol === 'http:' && !redirect.port && redirect.hostname === route.hostname;
       if (loopback || canonicalAlias || sameHostHttp) {
@@ -281,7 +281,8 @@ function startIngress(config) {
               untrackClient = pool.track(client, close, true);
             }
             result.once('error', fail);
-            const headers = outgoingHeaders(result, request, route, stagingPort);
+            // A release slot answers on its own loopback port; 58987 is the stable alias.
+            const headers = outgoingHeaders(result, request, route, [stagingPort, Number(client.origin.port)]);
             if (!headers) {
               result.resume();
               response.writeHead(502, {'cache-control': 'no-store'}).end('Staging redirect refused.');

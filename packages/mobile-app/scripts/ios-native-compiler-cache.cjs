@@ -147,6 +147,37 @@ function requiredNativeComponents(env, compiledResources) {
   return { kind: 'aglit-ios-required-components-v1', xcodebuild, xcodeVersion,
     deviceSdk: { version: sdkVersion, build: sdkBuild }, ...(compiledResources ? { compiledResources } : {}) };
 }
+// A build stopped by the disk reserve or a crash never reaches close(), so its
+// lock outlives it. Reclaim it only when the owner pid is dead, the lock has
+// settled, and lsof/pgrep prove every cache slot idle; otherwise preserve it.
+function reclaimDeadCompilerLock(root, lock, owner) {
+  const held = () => Error('Native compiler cache lock held by another build; preserved');
+  ownedDirectory(lock);
+  const entries = fs.readdirSync(lock);
+  if (entries.some(name => name !== 'owner.json')) throw held();
+  let recorded = null;
+  if (entries.length) {
+    const s = fs.lstatSync(owner);
+    if (!s.isFile() || s.isSymbolicLink() || s.nlink !== 1 || s.uid !== process.getuid() || s.size > 65536) throw held();
+    try { recorded = JSON.parse(fs.readFileSync(owner, 'utf8')); } catch { throw held(); }
+    if (recorded?.kind !== 'ios-native-compiler-cache' || !Number.isInteger(recorded.pid) || recorded.pid <= 0) throw held();
+    if (recorded.pid === process.pid) throw held();
+    try { process.kill(recorded.pid, 0); throw held(); }
+    catch (error) { if (error.code !== 'ESRCH') throw error.code === 'EPERM' ? held() : error; }
+  }
+  // An empty lock may be a live owner between mkdir and its owner write.
+  const settledMs = entries.length ? 5000 : 60000;
+  if (Date.now() - fs.lstatSync(lock).mtimeMs < settledMs) throw held();
+  const deadline = Date.now() + 120000;
+  for (const name of fs.readdirSync(root)) {
+    if (name === '.compiler-lock') continue;
+    if (!/^[a-f0-9]{20}$/.test(name)) throw Error('Unknown native compiler cache content preserved');
+    if (!compilerCacheIdle(path.join(root, name), deadline)) throw held();
+  }
+  if (entries.length) fs.unlinkSync(owner);
+  fs.rmdirSync(lock);
+  console.warn(JSON.stringify({ phase: 'ios-native-compiler-lock-reclaimed', deadPid: recorded?.pid ?? null, startedAt: recorded?.startedAt ?? null }));
+}
 function acquireCompilerCache(iosRoot, env = process.env, compiledResources = null) {
   if (process.platform !== 'darwin') throw Error('Native macOS compiler cache required');
   const source = fs.realpathSync(iosRoot);
@@ -182,9 +213,15 @@ function acquireCompilerCache(iosRoot, env = process.env, compiledResources = nu
     ownedDirectory(current);
   }
   const lock = path.join(root, '.compiler-lock');
-  // Never infer a crashed owner is disposable or allocate another lane to evade it.
-  fs.mkdirSync(lock, { mode: 0o700 });
   const owner = path.join(lock, 'owner.json');
+  // Never allocate another lane to evade a lock. A lock is reclaimed only when
+  // its recorded owner process is gone and no compiler uses any cache slot.
+  try { fs.mkdirSync(lock, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    reclaimDeadCompilerLock(root, lock, owner);
+    fs.mkdirSync(lock, { mode: 0o700 });
+  }
   const bytes = JSON.stringify({ version: 1, kind: 'ios-native-compiler-cache', pid: process.pid, source, directory, startedAt: Date.now() }) + '\n';
   fs.writeFileSync(owner, bytes, { flag: 'wx', mode: 0o600 });
   const lockIdentity = fs.lstatSync(lock), ownerIdentity = fs.lstatSync(owner);

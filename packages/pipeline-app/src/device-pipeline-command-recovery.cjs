@@ -2,15 +2,18 @@
 const path=require('node:path'),crypto=require('node:crypto');
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const need=(value,message)=>{if(!value)throw Error(message);};
+// Local native package builds: the Build node, and the Mac Desktop Staging
+// workflow that builds the production identity (pnpm run build:production).
+const BUILD_COMMANDS=new Set(['build','build:production']);
 // Native closure and the original result are separate facts. Recovery never
 // invents an exit code, successful build, or authority to replay publication.
 async function recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect,now}){
  const command=run.commands.find(value=>value.id===input.commandId),node=run.nodes.find(value=>value.key===input.commandId),attempt=command?.attempts.at(-1);
  need(typeof inspect==='function','Trusted native build closure inspector unavailable');
- need(!run.imported&&!run.historicalOnly&&node?.command==='build'&&!node.agent&&command?.status==='interrupted'&&attempt?.kind==='command'&&attempt.id===input.attemptId&&attempt.closureConfirmed!==true,'Original interrupted local build required');
+ need(!run.imported&&!run.historicalOnly&&BUILD_COMMANDS.has(node?.command)&&!node.agent&&command?.status==='interrupted'&&attempt?.kind==='command'&&attempt.id===input.attemptId&&attempt.closureConfirmed!==true,'Original interrupted local build required');
  const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json');
  const launch=read(launchPath,null),receipt=read(receiptPath,null);
- need(launch&&receipt&&launch.script==='build'&&launch.runId===run.id&&launch.sourceCommit===run.sourceCommit&&launch.token===attempt.token&&receipt.token===attempt.token&&receipt.closureConfirmed!==true&&receipt.supervisorIdentity?.pid===attempt.supervisorPid,'Original build launch and supervisor receipt required');
+ need(launch&&receipt&&launch.script===node.command&&launch.runId===run.id&&launch.sourceCommit===run.sourceCommit&&launch.token===attempt.token&&receipt.token===attempt.token&&receipt.closureConfirmed!==true&&receipt.supervisorIdentity?.pid===attempt.supervisorPid,'Original build launch and supervisor receipt required');
  const binding={launch:hash(launch),receipt:hash(receipt)};
  const proof=await inspect({pipelineId:run.pipelineId,runId:run.id,attemptId:attempt.id,sourceCommit:run.sourceCommit,packagePath:run.packagePath,launchPath,receiptPath});
  need(proof&&Object.keys(proof).sort().join(',')==='closed,evidenceSha256,observedAt'&&proof.closed===true&&/^[a-f0-9]{64}$/.test(proof.evidenceSha256||'')&&Math.abs(Date.now()-Date.parse(proof.observedAt))<60000,'Fresh complete native build closure evidence required');
@@ -23,4 +26,4 @@ async function recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,i
 // now retire/retry this build; they still cannot replay an uncertain deploy.
  return run;
 }
-module.exports={recoverInterruptedBuild};
+module.exports={recoverInterruptedBuild,BUILD_COMMANDS};
