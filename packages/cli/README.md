@@ -437,7 +437,6 @@ commands.
 aglit tasks create --employee EMPLOYEE_ID --name "Review the release" --file task.md
 aglit tasks list --employee EMPLOYEE_ID --status active --limit 20 --json
 aglit tasks get TASK_ID --employee EMPLOYEE_ID --json
-aglit tasks send TASK_ID --employee EMPLOYEE_ID --message "Please review the saved result."
 ```
 
 Tasks default to this computer. Create a draft with `--name` and one of
@@ -510,7 +509,7 @@ text. `soul set` accepts a regular UTF-8 file up to 16,000 characters.
 aglit messages send --employee EMPLOYEE_ID --task TASK_ID --message "Please review the saved result."
 ```
 
-`messages send` and `tasks send` queue a follow-up on an existing task.
+`messages send` queues a follow-up on an existing task.
 Use `--file` in place of `--message` for multiline follow-ups. Agents can
 pass their original `--source-session UUID` for audit context.
 
