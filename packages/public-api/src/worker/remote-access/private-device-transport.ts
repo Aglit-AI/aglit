@@ -111,6 +111,54 @@ function isConfiguredLocalDevelopmentRequest(env: PrivateDeviceTransportEnv, dev
   } catch { return false; }
 }
 
+type RelaySocket = {
+  readyState: number; protocol?: string; binaryType?: string;
+  accept?(): void; send(data: unknown): void; close(code?: number, reason?: string): void;
+  addEventListener(type: string, listener: (event: {data?: unknown; code?: number; reason?: string}) => void): void;
+};
+const UPGRADE_HOP_HEADERS = /^(?:host|connection|upgrade|content-length|sec-websocket-(?:key|version|extensions|protocol))$/i;
+
+/** Self-hosted runtimes send fetch through undici, which refuses Upgrade requests, so a
+ * device WebSocket is opened as a client and handed back as a pair endpoint. Same URL,
+ * signed headers and offered subprotocols as the fetch it replaces; frames pass unchanged. */
+async function fetchSelfHostedWebSocket(request: Request): Promise<Response> {
+  const runtime = globalThis as unknown as {
+    WebSocket: new (url: string, init: {protocols: string[]; headers: Record<string, string>}) => RelaySocket;
+    WebSocketPair: new () => Record<0 | 1, RelaySocket>;
+  };
+  const headers: Record<string, string> = {};
+  request.headers.forEach((value, name) => { if (!UPGRADE_HOP_HEADERS.test(name)) headers[name] = value; });
+  const protocols = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  const url = new URL(request.url);
+  url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
+  const upstream = new runtime.WebSocket(url.toString(), {protocols, headers});
+  upstream.binaryType = 'arraybuffer';
+  const opened = await new Promise<boolean>(resolve => {
+    const timer = setTimeout(() => { resolve(false); try { upstream.close(); } catch { /* already closed */ } }, 15_000);
+    const settle = (value: boolean) => { clearTimeout(timer); resolve(value); };
+    upstream.addEventListener('open', () => settle(true));
+    upstream.addEventListener('error', () => settle(false));
+    upstream.addEventListener('close', () => settle(false));
+  });
+  if (!opened) return new Response('Device WebSocket upgrade failed', {status: 502});
+  const pair = new runtime.WebSocketPair();
+  const client = pair[0], server = pair[1];
+  server.accept?.();
+  const closeCode = (code?: number) => code && code >= 1000 && code < 5000 && code !== 1005 && code !== 1006 ? code : 1011;
+  const closeBoth = (code?: number, reason?: string) => {
+    for (const socket of [server, upstream]) if (socket.readyState < 2) try { socket.close(closeCode(code), reason?.slice(0, 120)); } catch { /* closed */ }
+  };
+  server.addEventListener('message', event => { if (upstream.readyState === 1) upstream.send(event.data); });
+  upstream.addEventListener('message', event => { if (server.readyState === 1) server.send(event.data); });
+  server.addEventListener('close', event => closeBoth(event.code, event.reason));
+  upstream.addEventListener('close', event => closeBoth(event.code, event.reason));
+  server.addEventListener('error', () => closeBoth(1011));
+  upstream.addEventListener('error', () => closeBoth(1011));
+  const responseHeaders = new Headers();
+  if (upstream.protocol) responseHeaders.set('sec-websocket-protocol', upstream.protocol);
+  return new Response(null, {status: 101, webSocket: client, headers: responseHeaders} as ResponseInit);
+}
+
 /** No public fallback or redirects: a private routing failure stays a failure. */
 export const fetchDeviceRequest = async (
   env: PrivateDeviceTransportEnv,
@@ -134,7 +182,10 @@ export const fetchDeviceRequest = async (
     destination.search = original.search;
     const upstream = new Request(destination, new Request(request, options));
     const headers = new Headers(upstream.headers); headers.delete('host');
-    return fetch(new Request(upstream, { headers, redirect: 'manual' }));
+    const proxied = new Request(upstream, { headers, redirect: 'manual' });
+    if (env.AGLIT_DEPLOYMENT_MODE === 'self-hosted' && headers.get('upgrade')?.toLowerCase() === 'websocket')
+      return fetchSelfHostedWebSocket(proxied);
+    return fetch(proxied);
   }
   if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER === 'tailscale') throw Error('Private Tailscale device transport is not registered');
   if (!usesPrivateDeviceTransport(env)) return fetch(request, options);

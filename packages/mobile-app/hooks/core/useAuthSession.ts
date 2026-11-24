@@ -474,8 +474,10 @@ export function useAuthSession(props: any) {
     }
     const providerAtStart = oauthProviderRef.current;
     const userEmailAtStart = userEmail ?? undefined;
+    const sessionIdAtStart = publicSessionIdRef.current;
     const hasMatchingAuthContext = (): boolean =>
-      refreshTokenRef.current === refreshToken && oauthProviderRef.current === providerAtStart;
+      refreshTokenRef.current === refreshToken && oauthProviderRef.current === providerAtStart &&
+      publicSessionIdRef.current === sessionIdAtStart;
 
     setIsRestoringSession(true);
 
@@ -500,6 +502,7 @@ export function useAuthSession(props: any) {
 
       if (!response.ok) {
         if (classifyMobileRefreshFailure(response.status) === 'invalid_credentials') {
+          const failure = await response.json().catch(() => null) as { code?: string } | null;
           if (!hasMatchingAuthContext()) {
             console.warn('[auth] Ignoring stale refresh auth failure after auth context changed', {
               providerAtStart,
@@ -507,6 +510,10 @@ export function useAuthSession(props: any) {
             });
             setIsRestoringSession(false);
             return 'superseded';
+          }
+          if (failure?.code === 'account_session_required') {
+            await clearAuthState('Your session expired. Please sign in again.');
+            return 'invalid_credentials';
           }
           if (publicSessionIdRef.current) {
             console.warn(

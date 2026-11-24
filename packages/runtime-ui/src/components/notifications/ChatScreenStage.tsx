@@ -162,8 +162,8 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
     {notice && <div role="status" className={`pointer-events-none absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
     {!noScreen && <button type="button" onClick={toggleChat} aria-expanded={showChat}
       aria-label={showChat ? 'Back to the screen' : 'Show the chat'} style={{ bottom: cardHeight + 20 }}
-      className={`absolute left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center gap-1 rounded-full px-3.5 text-xs font-medium ${glassPillClass}`}>
-      {showChat ? <><ChevronDown size={14} aria-hidden="true" /> Screen</> : <><ChevronUp size={14} aria-hidden="true" /> Chat</>}
+      className={`absolute left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center rounded-full text-xs font-medium ${showChat ? 'size-9 justify-center' : 'gap-1 px-3.5'} ${glassPillClass}`}>
+      {showChat ? <ChevronDown size={16} aria-hidden="true" /> : <><ChevronUp size={14} aria-hidden="true" /> Chat</>}
     </button>}
     <div ref={cardBox} className="absolute inset-x-3 bottom-3 z-10">
       {swipe ? <SwipeDecision {...swipe} disabled={swipe.disabled} className="rounded-[1.4rem]" surfaceClassName="" showHint={false}>

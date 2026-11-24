@@ -72,7 +72,7 @@ export function SessionTypeTab({
           saved ? <p role="status" className="mt-2 text-xs text-neutral-600">Saved</p> : null}
         {error ? <p role="alert" className="mt-2 text-xs text-red-700">{error}</p> : null}
       </div>
-      {kind !== 'chat' && sessionId ? (
+      {sessionId ? (
         <SessionDetailsTab taskId={taskId} displaySessionId={sessionId} employeeId={employeeId} deviceId={deviceId} />
       ) : null}
     </div>
