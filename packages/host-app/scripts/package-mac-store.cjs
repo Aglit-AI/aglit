@@ -100,28 +100,51 @@ function retireUnuploadedBuilds(parent,current){
 // retire older payloads but keep their receipts and logs, except builds an
 // unfinished run (such as one parked at Production) still references. Upload custody
 // (upload-intent.json) is never touched, and retention never fails a build.
-// Source commits of this pipeline's runs that have not finished, including
-// runs parked at a manual Production gate. A build such a run may still
-// promote is never retired. Read-only; null means the run state is unknown.
-const TERMINAL_RUN_STATES=new Set(['failed','cancelled','canceled','succeeded','completed','superseded','skipped']);
+// Source commits of this pipeline's unfinished runs, including runs parked
+// at a manual Production gate; a build such a run may still promote is never
+// retired. The catalog (state.json openRunIds + retainedRunIds) is the
+// authority, since a record can say cancelled while its run awaits closure.
+// Without a readable catalog, fall back to run.status. Read-only; null means
+// the run state is unknown.
+const FINISHED_RUN_STATES=new Set(['succeeded','failed','cancelled']);
 function openRunSources(buildRoot=root,home=require('node:os').homedir()){
  const pipelineId=/(?:^|\/)(pipeline-[a-f0-9]{32})(?:\/|$)/.exec(buildRoot)?.[1];
  if(!pipelineId)return null;
  const stateRoots=[
   path.join(home,'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines'),
-  path.join(home,'Library/Application Support/Aglit Computer Use/Aglit AI/pipelines'),
   path.join(home,'.aglit-ai/pipelines/device'),
  ];
+ const readRun=(runs,id)=>{
+  const run=JSON.parse(fs.readFileSync(path.join(runs,id+'.json'),'utf8'));
+  if(!/^[a-f0-9]{40}$/.test(run?.sourceCommit||''))throw Error('run source');
+  return run;
+ };
  const sources=new Set();let found=false;
  for(const stateRoot of stateRoots){
   const runs=path.join(stateRoot,'runs',pipelineId);
-  let names;try{names=fs.readdirSync(runs);}catch(error){if(error.code==='ENOENT')continue;return null;}
+  let catalog=null;
+  try{
+   const state=JSON.parse(fs.readFileSync(path.join(stateRoot,'state.json'),'utf8'));
+   const entries=state?.pipelines;
+   catalog=(Array.isArray(entries)?entries.find(entry=>entry?.id===pipelineId):entries?.[pipelineId])??null;
+  }catch(error){if(error.code!=='ENOENT')catalog=undefined;}
+  if(catalog){
+   found=true;
+   const ids=[...(Array.isArray(catalog.openRunIds)?catalog.openRunIds:[]),...(Array.isArray(catalog.retainedRunIds)?catalog.retainedRunIds:[])];
+   if(!Array.isArray(catalog.openRunIds))return null;
+   for(const id of ids){
+    if(!/^[a-f0-9-]{36}$/.test(id))return null;
+    try{sources.add(readRun(runs,id).sourceCommit);}catch{return null;}
+   }
+   continue;
+  }
+  let names;try{names=fs.readdirSync(runs);}catch(error){if(error.code==='ENOENT'&&catalog===null)continue;return null;}
   found=true;
   for(const name of names){
    if(!/^[a-f0-9-]{36}\.json$/.test(name))continue;
-   let run;try{run=JSON.parse(fs.readFileSync(path.join(runs,name),'utf8'));}catch{return null;}
-   if(typeof run?.status!=='string'||!/^[a-f0-9]{40}$/.test(run.sourceCommit||''))return null;
-   if(!TERMINAL_RUN_STATES.has(run.status))sources.add(run.sourceCommit);
+   let run;try{run=readRun(runs,name.slice(0,-5));}catch{return null;}
+   if(typeof run.status!=='string')return null;
+   if(!FINISHED_RUN_STATES.has(run.status))sources.add(run.sourceCommit);
   }
  }
  return found?sources:null;
