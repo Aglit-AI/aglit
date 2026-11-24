@@ -39,6 +39,10 @@
     "pipelines:validate": "node scripts/package-pipeline-config.cjs --validate"
   },
   "exports": {
+    "./device-health": {
+      "types": "./src/device-pipeline-health.d.cts",
+      "default": "./src/device-pipeline-health.cjs"
+    },
     "./local-execution": {
       "types": "./src/device-pipeline-local-execution.d.cts",
       "default": "./src/device-pipeline-local-execution.cjs"

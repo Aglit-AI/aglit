@@ -1,0 +1,87 @@
+$defs:
+  P1EmployeeFleetHealthInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action: {type: string, const: fleet_health}
+      local_only:
+        type: boolean
+        description: Read only the receiving computer and its assigned devices; do not query peer computers.
+  P1EmployeeFleetHealthOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, observed_at, partial, devices]
+    properties:
+      success: {type: boolean, const: true}
+      action: {type: string, const: fleet_health}
+      observed_at: {type: string}
+      partial: {type: boolean}
+      devices:
+        type: array
+        items:
+          $ref: '#/$defs/FleetHealthDevice'
+  FleetHealthDevice:
+    type: object
+    additionalProperties: false
+    required: [device_id, name, availability, issues]
+    properties:
+      device_id: {type: string}
+      name: {type: string}
+      availability: {type: string, enum: [online, offline, unavailable, unknown]}
+      last_heartbeat: {type: string, description: Last authoritative registration heartbeat, when known.}
+      profile: {type: string, enum: [production, staging, dev]}
+      version: {type: string}
+      anywhere_access: {type: string, enum: [enabled, disabled, unknown]}
+      free_disk_bytes: {type: integer, minimum: 0}
+      last_error: {type: string}
+      issues:
+        type: array
+        items:
+          type: string
+          enum: [offline, unavailable, low_disk, stale_lease, stuck_step, version_behind]
+      controller_lease: {type: string, enum: [held, unheld, missing, unknown]}
+      staging_pipelines:
+        $ref: '#/$defs/FleetHealthPipelines'
+  FleetHealthPipelines:
+    type: object
+    additionalProperties: false
+    required: [catalogStatus, incomplete, repositories, pipelines, steps]
+    properties:
+      catalogStatus: {type: string, enum: [available, missing, unavailable]}
+      incomplete: {type: boolean}
+      repositories:
+        type: array
+        items:
+          type: object
+          required: [id, hasError]
+          properties:
+            id: {type: string}
+            branch: {type: [string, 'null']}
+            sourceCommit: {type: [string, 'null']}
+            lastCheckedAt: {type: [string, 'null']}
+            hasError: {type: boolean}
+      pipelines:
+        type: array
+        items:
+          type: object
+          required: [id, hasError]
+          properties:
+            id: {type: string}
+            name: {type: [string, 'null']}
+            packagePath: {type: [string, 'null']}
+            status: {type: [string, 'null']}
+            waitReason: {type: [string, 'null']}
+            hasError: {type: boolean}
+      steps:
+        type: array
+        items:
+          type: object
+          required: [pipelineId, runId, stepId, status]
+          properties:
+            pipelineId: {type: string}
+            runId: {type: string}
+            stepId: {type: string}
+            status: {type: string, enum: [running, pending, interrupted]}
+            waitReason: {type: [string, 'null']}
+            startedAt: {type: [string, 'null']}
