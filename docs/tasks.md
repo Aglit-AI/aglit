@@ -30,4 +30,6 @@ Reconcile task completion from persisted todos and their required proof. A new u
 
 Proof review compares the claimed outcome and attached evidence against the relevant request and later corrections. Request text defines the expected outcome; it is not proof. A subtask can be verified at its own scope without proving the entire parent task.
 
+To complete a todo, provide a summary and use an inspected scoped asset or a successful source execution from this work. Do not use the completion call itself, another todo result, or a status receipt as evidence. If required proof cannot be resolved, leave the todo unfinished. A notification preview does not replace the original evidence in the chat.
+
 See [Tasks in the project wiki](../.aglit/wiki/product/tasks.md).

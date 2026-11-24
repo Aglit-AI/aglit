@@ -401,7 +401,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Task chats and lifecycle](tasks.md) — The task definition owns task identity.
 - [Team invitation web acceptance](team-invitation-web-acceptance.md) — > Readable guide: Invitations.
 - [Terminal sessions](terminal.md) — p1_terminal with action: "type" sends text literally.
-- [Todo mobile image contract](todo-mobile-image-contract.md) — > Readable guide: Tasks.
 - [Tool approval visual context](tool-approval-visual-context.md) — Approval-gated tools use one deny-by-default visual-context boundary in the desktop API before a pending approval is persisted, rendered, or relayed to notif…
 - [Custom tool runtime dependencies](tool-runtime-dependency-packaging.md) — Tools exported under action-tools/tools must load outside the repository.
 - [Unmanaged local employee setup](unmanaged-local-employee-setup.md) — The responsive UnmanagedEmployeeSetup form in @aglit-ai/shared-ui is intended for the host Electron web shell and web/mobile-sized viewports.
