@@ -1647,7 +1647,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             data-aglit-fixed-action-rail="true"
             className={`pointer-events-none z-[70] touch-none max-h-[calc(100%-4.5rem)] ${
               usesViewportFullscreen ? 'fixed' : 'absolute'
-            } ${useDesktopBottomActionRail ? 'bottom-0 left-0 right-0 h-14' : dockPositionClassName}`}
+            } ${useDesktopBottomActionRail
+              ? `top-0 left-0 right-0 h-14 motion-safe:transition-transform motion-safe:duration-200 ${desktopRailVisible ? 'translate-y-0' : '-translate-y-full has-[:focus-visible]:translate-y-0'}`
+              : dockPositionClassName}`}
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
             onClick={stopControlEvent}
@@ -1887,7 +1889,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       onPointerMoveCapture={useDesktopBottomActionRail ? event => {
         if (event.pointerType !== 'touch' && (
           desktopRailVisible ||
-          (event.buttons === 0 && event.currentTarget.getBoundingClientRect().bottom - event.clientY <= 56)
+          (event.buttons === 0 && event.clientY - event.currentTarget.getBoundingClientRect().top <= 16)
         )) {
           revealDesktopRail();
         }
