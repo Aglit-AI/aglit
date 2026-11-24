@@ -624,8 +624,8 @@ html.dark .aglit-search-highlight { background-color: rgb(255 255 255 / 0.14); c
 :root:root:root:root:root .aglit-header-chat-panel > [role="dialog"] > .bg-white {
   background-color: transparent !important;
 }
-/* Minimized chats show Needs input / Approval needed as a pill on the right. */
-html.dark .aglit-chat-attention-pill[data-attention='input'] { background-color: rgb(255 255 255 / 0.12); color: rgb(245 245 245); }
+/* The standard chat status pill (ChatStatusBadge): Needs input, Approval needed, Stuck, Ready for review. */
+html.dark .aglit-chat-attention-pill { background-color: rgb(255 255 255 / 0.12); color: rgb(245 245 245); }
 /* The chat title (task ID, title, employee) opens the chat settings dialog. */
 .aglit-chat-header-title-button { transition: opacity 140ms var(--aglit-ease-out); }
 .aglit-chat-header-title-button:not(:disabled):hover { opacity: 0.75; }

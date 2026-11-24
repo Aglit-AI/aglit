@@ -18,6 +18,7 @@ import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
 import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
 import { ChatTodoButton } from './notifications/ChatTodoButton';
+import { ChatStatusBadge, type ChatStatus } from './shared/ChatStatusBadge';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
@@ -106,13 +107,14 @@ function NotificationPager({ index, total, disabled, onNavigate }: {
   </span>;
 }
 
+/** Each card's status, as the same badge chats show in their header and in recent chats. */
 const cardKinds = {
-  approval: { label: 'Approval', dot: 'bg-amber-500' },
-  clarification: { label: 'Question', dot: 'bg-sky-500' },
-  reply: { label: 'Reply', dot: 'bg-sky-500' },
-  stuck: { label: 'Stuck', dot: 'bg-red-500' },
-  review: { label: 'Review', dot: 'bg-emerald-500' },
-} as const;
+  approval: 'approval',
+  clarification: 'input',
+  reply: 'input',
+  stuck: 'stuck',
+  review: 'review',
+} as const satisfies Record<string, ChatStatus>;
 
 /** The card's first line: what kind of card it is and the original chat. */
 function StageHeader({ kind, chat, error, todos }: {
@@ -120,13 +122,10 @@ function StageHeader({ kind, chat, error, todos }: {
   /** The chat's to-do checklist, to see what was done before answering. */
   todos?: ReactNode;
 }) {
-  const meta = cardKinds[kind];
   return <div className="space-y-1">
     <div className="flex min-h-7 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--aglit-color-raised)] px-2 py-0.5 text-[11px] font-semibold text-[var(--aglit-color-text)]">
-        <span aria-hidden="true" className={`size-1.5 rounded-full ${meta.dot}`} />{meta.label}
-      </span>
       <div className="min-w-0 flex-1">{chat}</div>
+      <ChatStatusBadge status={cardKinds[kind]} />
       {todos}
     </div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
