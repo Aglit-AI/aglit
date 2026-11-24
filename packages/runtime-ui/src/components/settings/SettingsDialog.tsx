@@ -3,7 +3,6 @@ import { AccountSecuritySettings } from './AccountSecuritySettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import './settings-appearance.css';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
-import { FleetHealthSettings } from './FleetHealthSettings';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
@@ -2002,7 +2001,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               setIsLoginDialogOpen(true);
             }} />
             <RemoteAccessDevices />
-            <FleetHealthSettings />
           </div>
         );
       case 'billing-overview':
