@@ -20,31 +20,26 @@ export const MOBILE_APP_SCHEME = process.env.AGLIT_MOBILE_APP_SCHEME || 'aglit-a
 /** Full scheme prefix for session assets (e.g., "aglit-ai://session/") */
 export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;
 
-// Both possible session asset schemes (for parsing URIs that may have been created in different environments)
-const SESSION_ASSET_SCHEME_PROD = 'aglit-ai://session/';
-const SESSION_ASSET_SCHEME_DEV = 'aglit-ai-dev://session/';
+// Every environment's app scheme (aglit-ai, aglit-ai-dev, aglit-ai-staging, …),
+// so URIs created by any environment still parse.
+const ANY_SESSION_ASSET_SCHEME = /^aglit-ai(?:-[a-z]+)?:\/\/session\//;
 
 /**
- * Check if a URI is a session asset URI (either prod or dev scheme).
+ * Check if a URI is a session asset URI in any environment's scheme.
  * This is more permissive than checking against SESSION_ASSET_SCHEME,
  * allowing us to parse URIs created in any environment.
  */
 export function isAnySessionAssetUri(uri: string): boolean {
-  return uri.startsWith(SESSION_ASSET_SCHEME_PROD) || uri.startsWith(SESSION_ASSET_SCHEME_DEV);
+  return ANY_SESSION_ASSET_SCHEME.test(uri);
 }
 
 /**
- * Strip either session asset scheme from a URI.
+ * Strip any environment's session asset scheme from a URI.
  * Returns undefined if the URI doesn't start with a known scheme.
  */
 export function stripAnySessionAssetScheme(uri: string): string | undefined {
-  if (uri.startsWith(SESSION_ASSET_SCHEME_PROD)) {
-    return uri.slice(SESSION_ASSET_SCHEME_PROD.length);
-  }
-  if (uri.startsWith(SESSION_ASSET_SCHEME_DEV)) {
-    return uri.slice(SESSION_ASSET_SCHEME_DEV.length);
-  }
-  return undefined;
+  const scheme = ANY_SESSION_ASSET_SCHEME.exec(uri)?.[0];
+  return scheme ? uri.slice(scheme.length) : undefined;
 }
 
 /** Build a session asset URI */

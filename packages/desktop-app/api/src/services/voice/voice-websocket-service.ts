@@ -3953,7 +3953,7 @@ class VoiceWebSocketService {
       return false;
     }
     if (
-      /\/session-assets\/|aglit-ai(?:-dev)?:\/\/|\.wav\b|\.mp3\b|\.m4a\b|\.flac\b|audioPath\b/.test(
+      /\/session-assets\/|aglit-ai(?:-[a-z]+)?:\/\/|\.wav\b|\.mp3\b|\.m4a\b|\.flac\b|audioPath\b/.test(
         normalized
       )
     ) {

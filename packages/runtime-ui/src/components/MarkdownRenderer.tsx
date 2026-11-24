@@ -40,7 +40,7 @@ import { LocalFileLink, parseLocalFileLink } from './LocalFileLink';
 import { cn } from './layouts/typography';
 import { getSessionMediaIdentity, getSessionMediaLinkKind } from './markdownMediaIdentity';
 import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
-import { SecureAudio } from './shared/SecureMedia';
+import { isAnySessionAssetUri, SecureAudio } from './shared/SecureMedia';
 
 interface MarkdownRendererProps {
   content: string;
@@ -121,8 +121,7 @@ const isSessionAssetLink = (href: string | undefined): boolean => {
   if (!href) return false;
   return (
     href.startsWith('/session-assets/') ||
-    href.startsWith('aglit-ai://session/') ||
-    href.startsWith('aglit-ai-dev://session/') ||
+    isAnySessionAssetUri(href) ||
     href.includes('/session-assets/')
   );
 };
@@ -292,7 +291,7 @@ const preprocessHtmlImageTags = (content: string): string => {
 
 /**
  * Preprocess markdown content to convert bare session asset URIs to markdown image syntax.
- * Converts: aglit-ai://session/... or aglit-ai-dev://session/...
+ * Converts: aglit-ai://session/... (or any environment's scheme, e.g. aglit-ai-staging://session/...)
  * To: ![](aglit-ai://session/...)
  *
  * This allows the markdown parser to recognize them as images.
@@ -312,7 +311,7 @@ const preprocessSessionAssetUris = (content: string): string => {
       }
 
       const trimmed = line.trim();
-      if (!/^aglit-ai(?:-dev)?:\/\/session\/[^\s)>\]]+$/.test(trimmed)) {
+      if (!/^aglit-ai(?:-[a-z]+)?:\/\/session\/[^\s)>\]]+$/.test(trimmed)) {
         return line;
       }
 

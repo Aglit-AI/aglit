@@ -27,7 +27,7 @@ export const hasMarkdown = (content: string): boolean => {
     /^\s*\|?[\s:-]+\|[\s|:-]*$/m,
     /<img\b[^>]*>/i,
     /^>\s/m,
-    /aglit-ai(?:-dev)?:\/\/session\//,
+    /aglit-ai(?:-[a-z]+)?:\/\/session\//,
   ];
   return markdownPatterns.some(pattern => pattern.test(content));
 };

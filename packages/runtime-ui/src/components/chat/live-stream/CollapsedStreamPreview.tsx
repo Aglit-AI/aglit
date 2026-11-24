@@ -30,7 +30,7 @@ import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { selectScopedConversation, useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
-import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
+import { isAnySessionAssetUri, SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { StreamAuditDialog } from '../dialog/StreamAuditDialog';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolIcon } from '../shared/ToolIcon';
@@ -955,8 +955,7 @@ function shouldTrustSecureImageLoader(src: string): boolean {
   }
   return (
     /\/(?:remote-access\/(?:public|workspaces?|user)?(?:\/api)?\/)?session-assets\//i.test(src) ||
-    src.startsWith('aglit-ai://session/') ||
-    src.startsWith('aglit-ai-dev://session/')
+    isAnySessionAssetUri(src)
   );
 }
 

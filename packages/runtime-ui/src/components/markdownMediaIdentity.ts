@@ -1,9 +1,11 @@
+// Every environment's app scheme (aglit-ai, aglit-ai-dev, aglit-ai-staging, …).
+const SESSION_ASSET_SCHEME_PATTERN = /^aglit-ai(?:-[a-z]+)?:\/\/session\//i;
 const SESSION_VIDEO_LINK_PATTERN = /\.(?:m4v|mov|mp4|ogv|webm)(?:[?#]|$)/i;
 const SESSION_AUDIO_LINK_PATTERN = /\.(?:aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i;
 
 export const getSessionMediaIdentity = (href: string): string => {
   const trimmed = href.trim();
-  const schemeTail = trimmed.replace(/^aglit-ai(?:-dev)?:\/\/session\//i, '');
+  const schemeTail = trimmed.replace(SESSION_ASSET_SCHEME_PATTERN, '');
   if (schemeTail !== trimmed) {
     return `/session-assets/${schemeTail.split(/[?#]/, 1)[0]}`;
   }
@@ -19,8 +21,7 @@ export const getSessionMediaIdentity = (href: string): string => {
 export const getSessionMediaLinkKind = (href: string | undefined): 'video' | 'audio' | null => {
   if (
     !href ||
-    (!href.startsWith('aglit-ai://session/') &&
-      !href.startsWith('aglit-ai-dev://session/') &&
+    (!SESSION_ASSET_SCHEME_PATTERN.test(href) &&
       !href.includes('/session-assets/'))
   )
     return null;
