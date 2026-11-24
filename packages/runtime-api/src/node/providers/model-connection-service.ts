@@ -51,7 +51,7 @@ export type ModelConnectionDependencies = {
   };
   syncTeamCatalogs?(): Promise<void>;
   originalEndpoint?(): Promise<RegisteredModelEndpoint>;
-  syncGrants(endpoint: RegisteredModelEndpoint): Promise<ModelEndpointCatalog | undefined>;
+  syncGrants(endpoint: RegisteredModelEndpoint, onEmptyLease?: (expiresAt: number) => void): Promise<ModelEndpointCatalog | undefined>;
   grantModels(endpoint: RegisteredModelEndpoint): Promise<Map<string,string[]>>;
   readGrant(endpoint: RegisteredModelEndpoint, account: string, model: string): Promise<ModelAccessCredential>;
   endpoints?(): Promise<RegisteredModelEndpoint[]>;
@@ -326,8 +326,8 @@ export class ModelConnectionService {
       email: value.credentialInfo?.email ?? null, location: value.credentialInfo?.location ?? null,kind:value.credentialInfo?.kind??'oauth',
     }));
   }
-  async syncPeerCatalogs() {
-    const results = await Promise.allSettled([this.syncOwnerCatalogs(), this.deps.syncTeamCatalogs?.(),
+  async syncPeerCatalogs(emptyLeases?: Map<string, number>) {
+    const results = await Promise.allSettled([this.syncOwnerCatalogs(emptyLeases), this.deps.syncTeamCatalogs?.(),
       this.deps.originalEndpoint && this.deps.originalEndpoint().then(async endpoint => {
         const catalog = await this.catalog(undefined, true);
         await this.deps.assertOwner();
@@ -336,18 +336,32 @@ export class ModelConnectionService {
     const failed = results.find(result => result.status === 'rejected');
     if (failed?.status === 'rejected') throw failed.reason;
   }
-  private async syncOwnerCatalogs() {
+  private async syncOwnerCatalogs(emptyLeases?: Map<string, number>) {
     const state = await this.state();
     const enrolled = await this.deps.endpoints?.() ?? [];
     await this.deps.assertOwner();
     await this.deps.catalogFolder.writePeers(enrolled);
     const endpoints = [...new Map([...enrolled, ...state.endpoints].map(endpoint => [endpoint.id, endpoint])).values()];
+    const leaseKey = (endpoint: RegisteredModelEndpoint) => JSON.stringify([
+      this.deps.ownerId, this.deps.scopeId, endpoint.device_id, endpoint.identity_fingerprint,
+    ]);
+    if (emptyLeases) {
+      const currentKeys = new Set(endpoints.map(leaseKey));
+      for (const key of emptyLeases.keys()) if (!currentKeys.has(key)) emptyLeases.delete(key);
+    }
     // Bound background traffic. One offline peer must not prevent the next peer from syncing.
     for (const endpoint of endpoints) {
       try {
-        const catalog = await this.deps.syncGrants(endpoint);
+        const key = leaseKey(endpoint);
+        if ((emptyLeases?.get(key) ?? 0) > Date.now()) continue;
+        emptyLeases?.delete(key);
+        let emptyUntil = 0;
+        const catalog = await this.deps.syncGrants(endpoint, expiresAt => {
+          emptyUntil = Math.min(expiresAt, Date.now() + 4 * 60_000);
+        });
         await this.deps.assertOwner();
         if (catalog) await this.deps.catalogFolder.write(endpoint,catalog);
+        if (catalog && emptyUntil) emptyLeases?.set(key, emptyUntil);
       } catch { await this.deps.assertOwner(); }
     }
   }

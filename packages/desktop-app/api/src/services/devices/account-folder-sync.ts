@@ -275,10 +275,10 @@ export class AccountFolderSync {
     if(group.team_id&&!registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(scope.deviceId)))throw Error('Computer is not enrolled in the project team');
     return {registry,record};
   }
-  private syncProviderCatalogs() {
+  private syncProviderCatalogs(emptyLeases: Map<string, number>) {
     return currentModelOwner(this.storage)
       .then(owner => userModelConnections(this.storage, owner.email))
-      .then(service => service.syncPeerCatalogs());
+      .then(service => service.syncPeerCatalogs(emptyLeases));
   }
   start() {
     if (this.stopSync) return;
@@ -287,6 +287,7 @@ export class AccountFolderSync {
     let foldersRevision: number | undefined;
     let devicesRevision: number | undefined;
     let providersRevision: number | undefined;
+    let emptyProviderLeases = new Map<string, number>();
     let discoveryTimer: ReturnType<typeof setTimeout> | undefined;
     let convergenceTimer: ReturnType<typeof setTimeout> | undefined;
     let fallback: ReturnType<typeof setInterval> | undefined;
@@ -327,7 +328,7 @@ export class AccountFolderSync {
       return request;
     };
     const refreshFolders = coalesce(() => this.reconcile());
-    const refreshProviders = coalesce(() => this.syncProviderCatalogs());
+    const refreshProviders = coalesce(() => this.syncProviderCatalogs(emptyProviderLeases));
     const startFallback = () => {
       if (fallback) return;
       fallback = setInterval(() => {
@@ -342,6 +343,7 @@ export class AccountFolderSync {
         foldersRevision = undefined;
         devicesRevision = undefined;
         providersRevision = undefined;
+        emptyProviderLeases = new Map();
         clearTimeout(convergenceTimer);
         clearInterval(grantRenewal);
         grantRenewal = undefined;
@@ -355,6 +357,7 @@ export class AccountFolderSync {
       }
       if (notice.revision?.topic === 'devices') {
         if (devicesRevision !== undefined && devicesRevision !== notice.revision.revision) {
+          emptyProviderLeases = new Map();
           refreshFolders();
           refreshProviders();
         }
@@ -370,6 +373,7 @@ export class AccountFolderSync {
       }
       if (notice.revision?.topic === 'providers' &&
           (providersRevision !== notice.revision.revision || notice.revision.phase === 'ready')) {
+        if (providersRevision !== notice.revision.revision) emptyProviderLeases = new Map();
         providersRevision = notice.revision.revision;
         refreshProviders();
         if (!grantRenewal) {
