@@ -1947,8 +1947,11 @@ export class RemoteAccessService extends EventEmitter {
       if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
       return policy.origin + '/remote-access?deviceId=' + encodeURIComponent(deviceId);
     } catch (error) {
-      // Fixed phase names only: never log transport errors, URLs, identity or credentials.
-      console.error('[RemoteAccess] Private route startup failed', {phase});
+      // Phase plus a masked reason: URLs, emails, ids and long tokens are removed.
+      const reason = error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, '<url>')
+        .replace(/\S+@\S+/g, '<email>').replace(/[A-Za-z0-9_-]{20,}/g, '<id>').slice(0, 160) : typeof error;
+      console.error('[RemoteAccess] Private route startup failed', {phase, name: error instanceof Error ? error.name : typeof error,
+        status: (error as {status?: unknown})?.status ?? (error as {statusCode?: unknown})?.statusCode, reason});
       throw error;
     }
   }
@@ -6526,6 +6529,8 @@ export class RemoteAccessService extends EventEmitter {
 
   async hasAnywhereAccessSubscription(userId: string): Promise<boolean> {
     const status = await this.callManagementService<{ userId: string; entitled: boolean }>('subscriptions/access', {}, 0, 'GET');
+    if (status.userId !== userId || !status.entitled) console.warn('[RemoteAccess] Anywhere Access not granted', {
+      entitled: status.entitled, accountMatches: status.userId === userId, hasAccount: Boolean(status.userId), hasExpected: Boolean(userId)});
     return status.userId === userId && status.entitled;
   }
 
