@@ -9,8 +9,9 @@ import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
 import type { OpenTodoChat } from './approvalOversightModel';
-import { ChatScreenStage, notificationComposerProps, readChatActivity, readComposerAttachments, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatScreenStage, notificationComposerClass, notificationComposerProps, notificationMessageClass, readChatActivity, readComposerAttachments, type StageChrome } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
@@ -52,11 +53,6 @@ const continueMessage = (open: string[]) => [
 ].join('\n');
 
 /** The last sentence or two of what the employee said before it stopped. */
-const lastWords = (reply: string) => {
-  const text = reply.replace(/\s+/g, ' ').trim();
-  return text.length > 220 ? `…${text.slice(-220).replace(/^\S*\s/, '')}` : text;
-};
-
 /**
  * An employee that ended its turn with to-dos open. One tap continues it or opens
  * its screen to take over; a typed line tells it what to do. Before acting, the
@@ -210,12 +206,13 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const locked = Boolean(busy || transferPending);
   const card = <>
     {chrome.header}
-    <p className="line-clamp-2 break-words text-sm leading-snug text-[var(--aglit-color-text)]" title={replyText || undefined}>
-      {replyText && !latestReply.isError
-        ? <>Said <span className="font-medium">“{lastWords(replyText)}”</span> and stopped.</>
-        : <>Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.</>}
+    <p className="text-xs font-medium text-[var(--aglit-color-secondary)]">
+      Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}
     </p>
-    <div data-swipe-ignore><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+    {replyText && !latestReply.isError && <div data-swipe-ignore className={notificationMessageClass}>
+      <MarkdownRenderer content={replyText} />
+    </div>}
+    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
       suggestedFollowUps={['Continue']} onSendClick={override => void (override === 'Continue' ? continueWork() : send())}
       followUpDisabled={locked} isLoadingOverride={busy === 'send' || busy === 'continue'} placeholder="Tell it what to do…" /></div>

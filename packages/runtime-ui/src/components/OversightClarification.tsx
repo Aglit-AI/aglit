@@ -1,7 +1,7 @@
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
 import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
-import { notificationComposerProps, readComposerAttachments } from './notifications/ChatScreenStage';
+import { notificationComposerClass, notificationComposerProps, readComposerAttachments } from './notifications/ChatScreenStage';
 import type { OversightItem } from './approvalOversightModel';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { RuntimeAPI } from '../api/runtime-api';
@@ -105,7 +105,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       </label> : null}
       {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     </form>
-    {!question.isSecret && <div data-swipe-ignore><ChatInputPanel {...notificationComposerProps} sessionId={row.sessionId}
+    {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={row.sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={answer} onMessageChange={setAnswer}
       suggestedFollowUps={options.map(option => option.shown)} onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}
