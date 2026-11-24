@@ -75,6 +75,8 @@ export async function startOAuthProxyLibrary(deps: {
   assertCredentialOwner?(): Promise<unknown>;
   persistCredential(bytes: Buffer): Promise<void>;
   credential?: Buffer;
+  /** Native composition only: the signer the running app was published with. */
+  macPublisherRequirement?: string;
 }) {
   await deps.assertOwner(); deps.signal.throwIfAborted();
   if (!Object.hasOwn(providers, deps.provider)) throw failure();
@@ -96,7 +98,7 @@ export async function startOAuthProxyLibrary(deps: {
       }));
   } else if (admission === 'publisher-required') {
     await new Promise<void>((resolve, reject) => execFile('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures',
-      '-R', oauthProxyLibraryRelease.macPublisherRequirement, deps.executable],
+      '-R', deps.macPublisherRequirement ?? oauthProxyLibraryRelease.macPublisherRequirement, deps.executable],
     { signal: deps.signal, timeout: 30000, maxBuffer: 4096 }, error => error ? reject(failure()) : resolve()));
   }
   await deps.assertOwner(); deps.signal.throwIfAborted();
