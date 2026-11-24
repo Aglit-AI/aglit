@@ -102,7 +102,7 @@ import {
 import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
 import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
-import { StreamPreviewTray, type StreamPreviewTrayKind } from '../live-stream/StreamPreviewTray';
+import { StreamPreviewTray } from '../live-stream/StreamPreviewTray';
 import { resolveEmployeeDesktopPreview } from '../../aglit/EmployeeStreamThumbnail';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
@@ -7169,23 +7169,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   const streamTraySummary = useMemo(() => {
-    const kinds = visibleCollapsedStreams.map((stream): StreamPreviewTrayKind => {
-      if (isDesktopStream(stream)) return 'desktop';
-      const kind = `${stream.type ?? ''} ${stream.appId ?? ''}`.toLowerCase();
-      if (/browser|chrome|safari|firefox|edge|brave|opera/.test(kind)) return 'browser';
-      if (/terminal|shell/.test(kind)) return 'terminal';
-      return 'file';
-    });
-    if (props.additionalStreamPreview && kinds.length === 0) kinds.push('desktop');
     const count = visibleCollapsedStreams.length + (props.additionalStreamPreview ? 1 : 0);
     const first = visibleCollapsedStreams[0];
     const name = !first || isDesktopStream(first)
       ? (effectiveRemoteDevice?.deviceName ?? first?.displayName ?? 'Desktop')
       : (first.displayName ?? first.windowName ?? first.appName ?? 'Screen');
     return {
-      kinds,
       live: visibleCollapsedStreams.some(stream => stream.status === 'running'),
-      label: count > 1 ? `${name} · ${count} screens` : name,
+      label: count > 1 ? `${name} +${count - 1}` : name,
     };
   }, [effectiveRemoteDevice?.deviceName, props.additionalStreamPreview, visibleCollapsedStreams]);
 
@@ -7212,7 +7203,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             }
           >
             <StreamPreviewTray
-              kinds={streamTraySummary.kinds}
               label={streamTraySummary.label}
               live={streamTraySummary.live}
             >

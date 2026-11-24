@@ -1,43 +1,57 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { ChevronDown, FileText, Globe, Monitor, SquareTerminal } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { HorizontalScrollbar } from '../../shared/HorizontalScrollbar';
 
-export type StreamPreviewTrayKind = 'desktop' | 'browser' | 'terminal' | 'file';
-
-const KIND_ICONS = { desktop: Monitor, browser: Globe, terminal: SquareTerminal, file: FileText } as const;
+const HOVER_OPEN_DELAY_MS = 260;
 const HOVER_CLOSE_DELAY_MS = 220;
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_SLOP_PX = 10;
 
 /**
- * The chat's live screens as one small stacked pill. Mouse hover opens a tray
- * with the full preview tiles; a tap or click pins it open until a tile is
- * chosen, Escape is pressed, or the user taps elsewhere. The tiles stay
- * mounted while the tray is closed so live previews never reconnect.
+ * The chat's live screens as a row of compact real previews. A tap on a tile
+ * opens that screen. Mouse hover (after a short pause), a long press on touch,
+ * or a tap on the name expands the row in place into a glass tray of
+ * full-size, titled tiles that scrolls sideways; Escape, a tap elsewhere, or choosing a tile collapses it. The
+ * tiles never remount, so live previews stay connected and keep their own
+ * hover actions.
  */
-export function StreamPreviewTray({ kinds, label, live, children }: {
-  kinds: StreamPreviewTrayKind[];
+export function StreamPreviewTray({ label, live, children }: {
   label: string;
   live: boolean;
   children: ReactNode;
 }) {
   const [hoverOpen, setHoverOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [stripWidth, setStripWidth] = useState<number | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
-  const closeTimer = useRef<number | null>(null);
+  const timer = useRef<number | null>(null);
   const open = hoverOpen || pinned;
+  const longPress = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const suppressClick = useRef(false);
 
-  const cancelClose = () => {
-    if (closeTimer.current !== null) {
-      window.clearTimeout(closeTimer.current);
-      closeTimer.current = null;
+  const clearTimer = () => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
     }
   };
   const close = () => {
-    cancelClose();
+    clearTimer();
     setPinned(false);
     setHoverOpen(false);
   };
-  useEffect(() => cancelClose, []);
+  useEffect(() => clearTimer, []);
+
+  // The expanded tray floats; the strip keeps its compact width so the chat
+  // underneath never shifts.
+  useLayoutEffect(() => {
+    if (!open) setStripWidth(null);
+  }, [open]);
+  const rememberStripWidth = () => {
+    if (!open && stripRef.current) setStripWidth(stripRef.current.offsetWidth);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -58,52 +72,82 @@ export function StreamPreviewTray({ kinds, label, live, children }: {
 
   const onPointerEnter = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return;
-    cancelClose();
-    setHoverOpen(true);
+    clearTimer();
+    if (open) return;
+    timer.current = window.setTimeout(() => {
+      rememberStripWidth();
+      setHoverOpen(true);
+    }, HOVER_OPEN_DELAY_MS);
   };
   const onPointerLeave = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return;
-    cancelClose();
-    closeTimer.current = window.setTimeout(() => setHoverOpen(false), HOVER_CLOSE_DELAY_MS);
+    clearTimer();
+    timer.current = window.setTimeout(() => setHoverOpen(false), HOVER_CLOSE_DELAY_MS);
   };
-  // Choosing a tile opens that screen, so the tray gets out of the way.
-  const onTrayClick = (event: MouseEvent<HTMLDivElement>) => {
+  const cancelLongPress = () => {
+    if (longPress.current) window.clearTimeout(longPress.current.timer);
+    longPress.current = null;
+  };
+  useEffect(() => cancelLongPress, []);
+  // Touch and pen: a long press expands instead of opening the tile under it.
+  const onStripPointerDown = (event: PointerEvent) => {
+    suppressClick.current = false;
+    if (event.pointerType === 'mouse' || open) return;
+    cancelLongPress();
+    longPress.current = {
+      x: event.clientX,
+      y: event.clientY,
+      timer: window.setTimeout(() => {
+        longPress.current = null;
+        suppressClick.current = true;
+        rememberStripWidth();
+        setPinned(true);
+      }, LONG_PRESS_MS),
+    };
+  };
+  const onStripPointerMove = (event: PointerEvent) => {
+    const start = longPress.current;
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > LONG_PRESS_SLOP_PX) cancelLongPress();
+  };
+  const onStripClickCapture = (event: MouseEvent) => {
+    if (!suppressClick.current) return;
+    suppressClick.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  // Choosing a tile opens that screen, so the expanded tray gets out of the way.
+  const onRowClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target;
     if (!(target instanceof Element) || target.closest('.aglit-horizontal-scrollbar')) return;
     if (target.closest('[role="button"], button, a')) close();
   };
 
-  const stacked = kinds.slice(0, 3);
   return (
     <div ref={rootRef} className="aglit-stream-tray-root" data-open={open || undefined}
       onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
-      <button
-        type="button"
-        className="aglit-stream-pill"
-        aria-expanded={open}
-        aria-label={`${label}. Show live screens`}
-        onClick={() => {
-          if (pinned) close();
-          else { cancelClose(); setPinned(true); }
-        }}
-      >
-        <span className="flex items-center" aria-hidden="true">
-          {stacked.map((kind, index) => {
-            const Icon = KIND_ICONS[kind];
-            return <span key={`${kind}-${index}`} className="aglit-stream-pill-chip"><Icon size={12} strokeWidth={2} /></span>;
-          })}
-        </span>
-        {live ? <span className="aglit-stream-pill-live" aria-hidden="true" /> : null}
-        <span className="min-w-0 truncate">{label}</span>
-        <ChevronDown size={14} aria-hidden="true" className="aglit-stream-pill-chevron" />
-      </button>
-      <div className="aglit-stream-tray" role="region" aria-label="Live screens"
-        aria-hidden={!open || undefined} inert={!open || undefined} onClick={onTrayClick}>
-        <div className="aglit-stream-tray-panel">
+      <div ref={stripRef} className="aglit-stream-strip" style={stripWidth ? { width: stripWidth } : undefined}
+        onPointerDown={onStripPointerDown} onPointerMove={onStripPointerMove} onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress} onClickCapture={onStripClickCapture}
+        onContextMenu={event => { if (suppressClick.current || longPress.current) event.preventDefault(); }}>
+        <div className="aglit-stream-tray-panel" role="group" aria-label="Live screens" onClick={onRowClick}>
           <div ref={rowRef} className="aglit-stream-tray-row">{children}</div>
           <HorizontalScrollbar target={rowRef} label="Scroll live screens" />
         </div>
       </div>
+      <button
+        type="button"
+        className="aglit-stream-strip-label"
+        aria-expanded={open}
+        aria-label={`${label}. ${open ? 'Collapse' : 'Expand'} live screens`}
+        onClick={() => {
+          if (pinned) close();
+          else { clearTimer(); rememberStripWidth(); setPinned(true); }
+        }}
+      >
+        {live ? <span className="aglit-stream-pill-live" aria-hidden="true" /> : null}
+        <span className="min-w-0 truncate">{label}</span>
+        <ChevronDown size={14} aria-hidden="true" className="aglit-stream-pill-chevron" />
+      </button>
     </div>
   );
 }
