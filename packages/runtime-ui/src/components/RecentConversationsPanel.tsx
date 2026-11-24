@@ -3154,10 +3154,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   metadata,
                   disabled,
                 };
-                const channelType = resolveConversationChannel(
-                  summary.sessionContext as SessionContext | undefined,
-                  activeEntry
-                );
                 const displayTitle =
                   resolveRowTitle(summary) ||
                   (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '');
@@ -3201,7 +3197,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           : { type: 'button' as const, disabled }),
                         onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                           handleConversationLinkClick(event, summary, context),
-                        className: `group relative flex min-h-[80px] min-w-0 flex-1 items-center rounded-lg px-3 py-2.5 text-left no-underline transition-all hover:bg-neutral-100 ${
+                        className: `group relative flex ${previewFrameSrc ? 'min-h-[80px]' : 'min-h-[60px]'} min-w-0 flex-1 items-center rounded-lg px-3 py-2.5 text-left no-underline transition-all hover:bg-neutral-100 ${
                           isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
                         } ${
                           isOpenInDock
@@ -3211,24 +3207,16 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       },
                       <>
                         <div className="flex min-h-0 w-full min-w-0 items-center gap-3 overflow-hidden">
-                          <span
-                            className={`shrink-0 rounded-[10px] ${isSelectedConversation ? 'ring-2 ring-blue-400' : ''}`}
-                          >
-                            {previewFrameSrc ? (
+                          {previewFrameSrc ? (
+                            <span
+                              className={`shrink-0 rounded-[10px] ${isSelectedConversation ? 'ring-2 ring-blue-400' : ''}`}
+                            >
                               <EmployeeStreamThumbnail
                                 src={previewFrameSrc}
                                 className="h-14 w-[74px] rounded-[10px]"
                               />
-                            ) : (
-                              <span className="flex h-14 w-[74px] items-center justify-center rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-600">
-                                {customTag === 'tool-test' ? (
-                                  <FlaskConical size={20} className="text-sky-600" />
-                                ) : (
-                                  renderChannelIcon(channelType, 'text-neutral-600')
-                                )}
-                              </span>
-                            )}
-                          </span>
+                            </span>
+                          ) : null}
                           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden">
                             <div className="flex min-w-0 items-center gap-2">
                               {taskLabel ? (

@@ -557,8 +557,8 @@ html.dark {
    can have several agents and people; the time shows on hovering the name.
    Small stream tiles drop their title pill; hover or long press shows it. */
 .aglit-web-mini-chat-dialog [data-message-timestamp] { display: none; }
-/* Mini chats also drop the avatar and name row above each message. */
-.aglit-web-mini-chat-dialog [data-message-sender-row] { display: none; }
+/* Mini chats keep the sender name above each message but drop its avatar. */
+.aglit-web-mini-chat-dialog [data-message-sender-row] .aglit-participant-avatar { display: none; }
 .aglit-stream-tray-root:not([data-open]) .stream-preview-label { display: none; }
 
 /* Mini chat cards: a little more glass so the page shows through, with text
