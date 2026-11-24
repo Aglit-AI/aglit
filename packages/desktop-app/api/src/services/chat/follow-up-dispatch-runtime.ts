@@ -69,18 +69,21 @@ export async function queueTodoEditFollowUp(options: {
   sessionPath: string;
   messageId: string;
   message: string;
+  /** Why the follow-up exists; defaults to a todo edit hint. */
+  sourceDetail?: 'todo_edit' | 'approved_tool_result';
 }): Promise<void> {
   const { employeeId, sessionId, message, messageId } = options;
+  const sourceDetail = options.sourceDetail ?? 'todo_edit';
   const mailbox = container.resolve(PendingUserMessageService);
   const timestamp = new Date();
   await queueProviderFollowUp({
     ...options,
     attachments: undefined,
-    metadata: { source: 'queued_user_message', sourceDetail: 'todo_edit' },
+    metadata: { source: 'queued_user_message', sourceDetail },
     dispatcher: getFollowUpDispatcher(),
     dispatchInBackground: true,
     deliver: content => mailbox.queue(sessionId, content, {
-      source: 'todo_edit', displayMessage: message, idempotencyKey: messageId,
+      source: sourceDetail, displayMessage: message, idempotencyKey: messageId,
     }),
     logMessage: async metadata => {
       await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
