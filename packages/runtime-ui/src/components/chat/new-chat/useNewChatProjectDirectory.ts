@@ -59,9 +59,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const rememberedChoice = useRef<{scope: string; path: string | null; id?: string; name?: string}>(readChoice(scope, reviewOnly));
   const registrations = useRef(new Map<string, Promise<void>>());
   // Background restores that the runtime refused (for example a project outside this
-  // employee or team). Focus, visibility and phone-sync refreshes must not retry them in
-  // a loop; picking the project again still tries.
-  const refusedRestores = useRef(new Map<string, string>());
+  // employee or team, often while the selected employee's team is still loading).
+  // They clear the choice quietly: an error the user didn't cause would only flash.
+  // Focus, visibility and phone-sync refreshes must not retry them in a loop; picking
+  // the project again still tries.
+  const refusedRestores = useRef(new Set<string>());
   const pending = useRef<{scope: string; next: string; version: number} | null>(null);
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
@@ -146,20 +148,15 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const project = shared.find(item => item.enabled && item.path === selected);
         if (project?.requires_mount) {
           const restoreKey = JSON.stringify([identity, project.id]);
-          const refused = refusedRestores.current.get(restoreKey);
-          if (refused !== undefined) {
-            setSelection({scope, path:null, projects:shared.map(item => item.path), label:project.name});
-            setFailure({scope, error:refused});
+          if (refusedRestores.current.has(restoreKey)) {
+            setSelection({scope, path:null, projects:shared.map(item => item.path)});
             return;
           }
           try { await openShared(project, version); }
-          catch (error) {
-            const message = error instanceof Error ? error.message : 'The shared project is unavailable.';
-            refusedRestores.current.set(restoreKey, message);
-            if (current && version === revision.current && activeIdentity.current === identity) {
-              setSelection({scope, path:null, projects:shared.map(item => item.path), label:project.name});
-              setFailure({scope, error:message});
-            }
+          catch {
+            refusedRestores.current.add(restoreKey);
+            if (current && version === revision.current && activeIdentity.current === identity)
+              setSelection({scope, path:null, projects:shared.map(item => item.path)});
           }
         } else persist(selected, recentProjects(selected, shared, readProjects(scope), true));
       } catch { /* Offline catalog refresh never replaces this UI's remembered choice. */ }
