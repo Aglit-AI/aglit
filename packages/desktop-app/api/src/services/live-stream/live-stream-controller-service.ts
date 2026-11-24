@@ -239,7 +239,6 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   // Stream tracking
   private readonly streamCreatedAt = new Map<string, number>();
-  private readonly ensuredStateManifest = new Set<string>();
 
   // Throttle outgoing visual frame broadcasts to prevent flooding frontend
   private readonly lastFrameBroadcastTime = new Map<string, number>();
@@ -716,7 +715,6 @@ export class LiveStreamControllerService implements LiveStreamController {
             finalEvent.status === 'ended' || finalEvent.status === 'error'
           );
         }
-        this.ensureSessionStateManifest(employeeId, sessionId);
       }
     }
 
@@ -1187,7 +1185,6 @@ export class LiveStreamControllerService implements LiveStreamController {
           frames: [terminalFrame],
         });
 
-        this.ensureSessionStateManifest(employeeId, sessionId);
       }
     } catch (error) {
       console.warn(
@@ -1263,35 +1260,6 @@ export class LiveStreamControllerService implements LiveStreamController {
           error
         );
       }
-    }
-  }
-
-  private ensureSessionStateManifest(employeeId: string, sessionId: string): void {
-    const key = `${employeeId}:${sessionId}`;
-    if (this.ensuredStateManifest.has(key)) {
-      return;
-    }
-
-    const statePath = this.storageManager.getFullFilePath(
-      ['sessions', sessionId, 'live-streams', 'state.json'],
-      { ensureParent: true }
-    );
-
-    if (!fs.existsSync(statePath)) {
-      try {
-        fs.mkdirSync(path.dirname(statePath), { recursive: true });
-        fs.writeFileSync(statePath, '{}');
-      } catch (error) {
-        console.warn(
-          `⚠️ [LiveStreamControllerService] Failed to create initial state manifest for ${employeeId}/${sessionId}:`,
-          error
-        );
-      }
-      this.streamStateRepository.flushPendingStateWrites(employeeId, sessionId);
-    }
-
-    if (fs.existsSync(statePath)) {
-      this.ensuredStateManifest.add(key);
     }
   }
 
