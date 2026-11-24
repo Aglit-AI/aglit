@@ -112,7 +112,9 @@ export const resolveTaskAdmissionBannerState = ({
     ? /[.!?]$/.test(normalizedPauseReason)
       ? normalizedPauseReason
       : `${normalizedPauseReason}.`
-    : 'This task was interrupted.';
+    : normalizedStatus === 'unfinished'
+      ? 'The last turn ended with todos still open.'
+      : 'This task was interrupted.';
   const pausedDescription = `${normalizedPausedBy ? `Paused by ${normalizedPausedBy}. ` : ''}${basePausedDescription} Send a message here to continue.`;
   // A user stop is already acknowledged by the chat controls. Polled task state
   // and the generic interrupted execution status can lag behind that action.
@@ -137,12 +139,12 @@ export const resolveTaskAdmissionBannerState = ({
   if (providerOwnerPresent) return { visible: false, title: '' };
   // Failed admission must not look like unstarted or scheduled work.
   if (
-    (!normalizedStatus || ['queued', 'failed', 'interrupted'].includes(normalizedStatus)) &&
+    (!normalizedStatus || ['queued', 'failed', 'interrupted', 'unfinished'].includes(normalizedStatus)) &&
     (admissionState === 'failed' || (latestRunStatus === 'failed' && !queued))
   ) {
     return { visible: false, title: '' };
   }
-  if (normalizedStatus === 'interrupted') {
+  if (normalizedStatus === 'interrupted' || normalizedStatus === 'unfinished') {
     return {
       visible: true,
       title: 'Task paused',

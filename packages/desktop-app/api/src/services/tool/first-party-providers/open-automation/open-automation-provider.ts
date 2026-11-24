@@ -14,6 +14,7 @@ import { DesktopAppProfileService } from '../../../profile/desktop-app-profile-s
 import { OpenComputerUseService } from '../../../core/open-computer-use-service';
 import { MobileComputerService } from '../../../core/mobile-computer-service';
 import { OpenBrowserUseService } from '../../../core/open-browser-use-service';
+import { PausedToolService } from '../../../../runtime/desktop-approvals';
 import { getCodexNativeControlService, nativeControlContext, recordOpenAutomationNativeCall } from '../../../provider/adapters/codex-native-control-mirror';
 import { PathManager } from '../../../../utils/path-manager';
 import * as path from 'path';
@@ -118,7 +119,10 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
     } });
   private desktop?: DesktopService;
   private mobileService = new MobileComputerService(context => this.authorize('p1_computer_use', context));
-  private browserService = new OpenBrowserUseService({ onNativeCall: recordOpenAutomationNativeCall });
+  private browserService = new OpenBrowserUseService({ onNativeCall: recordOpenAutomationNativeCall,
+    // An approval can outlast the idle window; the approved code still uses this session's bindings.
+    holdIdle: (employeeId, sessionId) => container.resolve(PausedToolService).listPendingApprovalsForSession(sessionId)
+      .some(entry => entry.toolName === 'p1_browser_use' && entry.employeeId === employeeId && entry.status === 'pending') });
   private systemPrompts = new SystemPromptService();
   private knownStreams = new Map<string, Set<string>>();
   private scopes = new Set<string>();

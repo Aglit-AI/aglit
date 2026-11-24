@@ -1662,6 +1662,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           activeExecutionStatus === 'queued' ||
           activeExecutionStatus === 'resuming' ||
           activeExecutionStatus === 'interrupted' ||
+          activeExecutionStatus === 'unfinished' ||
           activeExecutionStatus === 'blocked' ||
           activeExecutionStatus === 'completed'
             ? activeExecutionStatus

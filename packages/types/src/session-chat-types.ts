@@ -827,7 +827,7 @@ export interface ConversationSummary {
   /** Session status: 'active' (running), 'paused' (awaiting approval), 'completed' (finished) */
   status?: 'active' | 'paused' | 'completed';
   /** Durable execution state; unlike status, this survives provider-process interruption. */
-  executionStatus?: 'running' | 'queued' | 'resuming' | 'interrupted' | 'blocked' | 'completed';
+  executionStatus?: 'running' | 'queued' | 'resuming' | 'interrupted' | 'unfinished' | 'blocked' | 'completed';
   /** True while request_clarification is waiting for a user reply. */
   awaitingUserMessage?: boolean;
   sessionContext?: SessionContext;

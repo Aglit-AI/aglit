@@ -189,6 +189,7 @@ type RemoteSummaryLike = {
     | 'queued'
     | 'resuming'
     | 'interrupted'
+    | 'unfinished'
     | 'blocked'
     | 'completed'
     | string;
