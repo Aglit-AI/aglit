@@ -1,6 +1,6 @@
 import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Bell, ChevronLeft, ChevronRight, Inbox, Settings } from 'lucide-react';
+import { Bell, ChevronLeft, ChevronRight, Inbox, Rocket, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
@@ -11,6 +11,7 @@ import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
 import { NotificationUpdates } from './NotificationUpdates';
+import { DeploysTab } from './notifications/DeploysTab';
 import { NotificationPreferencesSettings } from './settings/NotificationPreferencesSettings';
 import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
@@ -249,7 +250,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
 export function ApprovalOversightDialog({
   isOpen, onClose, items, todoChats = [], reviewChats = [], loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
 }: ApprovalOversightDialogProps) {
-  const [tab, setTab] = useState<'attention' | 'updates' | 'settings'>('attention');
+  const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
   // Decisions run behind the next card, so no card waits on a send.
@@ -379,11 +380,15 @@ export function ApprovalOversightDialog({
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">For You <CountBadge count={attention.length + invitations.length} /></span>, icon: <Inbox className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'deploys', label: 'Deploys', icon: <Rocket className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
       <div hidden={tab !== 'settings'}>
         {settingsOpened && <NotificationPreferencesSettings />}
+      </div>
+      <div hidden={tab !== 'deploys'}>
+        {tab === 'deploys' && <DeploysTab />}
       </div>
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}
