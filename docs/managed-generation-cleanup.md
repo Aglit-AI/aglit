@@ -63,9 +63,9 @@ generation directories, and the new runtime's expected revision and health.
 
 Report the exact old-generation allocation removed and observed volume used/free-space delta.
 Do not infer correctness solely from `df`: concurrent build caches, APFS clones, snapshots,
-and delayed block reclamation can hide or offset the free-space gain. A directory that remains
-is a cleanup failure even if unrelated deletions reduce overall disk use. This coding task
-does not authorize deployment or deletion of live production generations.
+and delayed block reclamation can hide or offset the free-space gain. A directory due for
+retirement that remains is a cleanup failure even if unrelated deletions reduce overall disk use.
+
 ## Pipeline rollback retention
 
 Pipeline-capable supervisors retain the selected previous immutable bundle while still

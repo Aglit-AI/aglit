@@ -91,7 +91,7 @@ saturated-core count, memory percentage, guard mode, session ID, and provider. T
 generation-proxy failure directly correlatable with host pressure while preserving the original
 session and provider dispatch records.
 
-For a non-disruptive runtime smoke, temporarily force warning thresholds low while keeping the mode
+For a non-disruptive Staging smoke check, temporarily lower warning thresholds while keeping the mode
 at `warn`, dispatch a message through an existing real agent/session, and verify both:
 
 1. the guard warning is emitted for that session; and
@@ -103,4 +103,4 @@ Restore the environment after the smoke.
 
 The managed/public deployment lease wrapper lowers its own process priority to the platform's below-normal class before spawning the deployment command. Build descendants inherit that priority; an already lower priority is preserved. This keeps CPU-heavy bundling subordinate to interactive browser, desktop-control, and app processes without altering rollout ownership or the existing per-family leases. Unsupported priority changes are reported and do not masquerade as successful throttling.
 
-A September9 real validation spike overlapped a Vite production build (about2.5GiB RSS and several CPU cores) with Metro bundling. Browser inspection timed out during the overlap, then the build exited and Metro returned idle. A focused real-process wrapper probe verifies inherited priority and lease cleanup. This scheduling change does not cap memory or prove that every reported leak is fixed; avoid overlapping heavy builds and initial mobile bundles during visual validation.
+Lower priority does not cap memory. Avoid overlapping heavy builds and initial mobile bundles during visual checks.
