@@ -114,6 +114,8 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
       setCatalog(previous => ({ scope, local: previous?.scope === scope ? previous.local : undefined }));
       setAttempt(count => count + 1);
     },
+    /** Re-reads in the background, keeping the current list until the new one arrives. */
+    refresh: () => setAttempt(count => count + 1),
   };
 }
 
@@ -313,7 +315,12 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
     <button ref={trigger} type="button" aria-expanded={open} aria-label="Chat model and reasoning effort"
       title={modelLabel ? (effortText ? `${modelLabel} · ${effortText}` : modelLabel) : 'Choose model'}
       className={`flex h-10 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-medium text-current hover:bg-neutral-500/10 focus-visible:outline focus-visible:outline-2 aria-expanded:bg-neutral-500/10 max-w-36`}
-      onClick={() => setOpen(!open)}>
+      onClick={() => {
+        // Accounts signed in on that computer since the last read (e.g. after the
+        // desktop hand-off) appear when the picker reopens.
+        if (!open && catalog.data) catalog.refresh();
+        setOpen(!open);
+      }}>
       {modelLabel ? <span className="min-w-0 truncate">{modelLabel}</span> : null}
       {modelLabel && effortText ? <span className="shrink-0 opacity-65">{effortText}</span> : null}
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
@@ -332,7 +339,8 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
             <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts remoteDevice={!setupMatchesRoute || (!isMobileNativeRuntimeView() && !isElectronDesktopContext())}
               onRemoteSignInOpened={() => {
                 // Close this dialog and open that computer's desktop full screen, where the
-                // provider page is waiting. New accounts appear in the picker when it reopens.
+                // provider page is waiting. New accounts appear in the picker when it reopens,
+                // since opening it re-reads the catalog.
                 const deviceId = props.deviceId ?? routeDeviceId;
                 setSetupTarget(null); catalog.retry(); close();
                 if (!deviceId) return;
