@@ -55,16 +55,30 @@ was deleted; the branch and the files simply disagreed.
 | Show the configured branches and local tracking tips | `node scripts/dev/repo.cjs status` |
 | Check a published integration range without pushing | `node scripts/dev/repo.cjs check <sha>` |
 | Check and publish a reviewed range to the base | `node scripts/dev/repo.cjs merge <sha>` |
+| Stress test whether this computer can host a swarm | `node scripts/dev/stress-dev-swarm.cjs [--agents 6] [--rounds 5]`, or **Stress test** on the project page's Checkout panel, or `p1_repo` `stress_test` |
 
 `commit-owned-paths.cjs` compares each path at three points: your base (the
 checkout's `HEAD`), your file on disk, and the remote tip. It takes your version
 when the tip has not touched the path, merges when both changed, and refuses on a
 conflict. It never touches the checkout's branch, index or files.
 
+Two details keep a busy swarm from conflicting with itself:
+- **Publications.** After a push it records, per path, the file content it published
+  from (`.git/aglit-owned-publications.json`). An agent usually edits and publishes
+  the same file again before the checkout advances; HEAD then predates its own first
+  commit, so that recorded content, not HEAD, is the base of the next edit. The
+  advance uses the same record when it merges an agent's newer edit on disk.
+- **Queueing.** Publishes from one checkout take `.git/aglit-publish.lock` in turn
+  instead of racing each other's pushes. Other computers still meet at the push
+  compare-and-swap, which retries with a randomized backoff. Commits made directly
+  on the shared checkout that the branch never got count as part of the edit (the
+  base is where the checkout and the branch last agreed).
+
 `advance-shared-checkout.cjs` takes a lock in the Git directory, plans every
 changed path (untouched → replace; already current → keep; locally edited →
-three-way merge), writes nothing if any path conflicts, re-checks each file just
-before writing, updates the index, and moves the branch last with a
+three-way merge), writes nothing if any path conflicts, re-checks each file right
+before replacing it (an agent saving meanwhile stops the advance; files already
+written hold the new version and the next advance picks them up), updates the index, and moves the branch last with a
 compare-and-swap on its old value. `--merge` builds the merge commit with
 `git merge-tree` first and refuses on conflicts.
 

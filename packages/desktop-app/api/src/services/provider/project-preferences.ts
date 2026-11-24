@@ -1,7 +1,7 @@
 import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
 import { isWikiPagePath, readProjectWiki } from './project-wiki';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
-import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, syncDevSwarmCheckout } from './dev-swarm-checkout';
+import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, stressTestDevSwarm, syncDevSwarmCheckout } from './dev-swarm-checkout';
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { stat, lstat, realpath, mkdir, readFile } from 'node:fs/promises';
@@ -36,7 +36,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const reviewAction = action === 'review_dev_swarm';
   const wikiAction = action === 'read_project_wiki';
   // Project page checkout actions: path-based, on this computer's checkout only.
-  const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','check_dev_swarm_range','rebuild_dev_runtime'].includes(action);
+  const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','check_dev_swarm_range','rebuild_dev_runtime','stress_test_dev_swarm'].includes(action);
   const isReviewAction = reviewAction || publicationAction || feedbackAction || checkoutAction;
   const byProjectId = (reviewAction || feedbackAction || wikiAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
@@ -46,7 +46,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
     args.commit_sha !== undefined && (!isReviewAction || !sha(args.commit_sha) && !(reviewAction && !byProjectId && args.commit_sha === 'local')) ||
-    (action === 'merge_dev_swarm_range' || action === 'check_dev_swarm_range' ? !sha(args.commit_sha) : ['inspect_dev_swarm_checkout','rebuild_dev_runtime'].includes(action) && args.commit_sha !== undefined) ||
+    (action === 'merge_dev_swarm_range' || action === 'check_dev_swarm_range' ? !sha(args.commit_sha) : ['inspect_dev_swarm_checkout','rebuild_dev_runtime','stress_test_dev_swarm'].includes(action) && args.commit_sha !== undefined) ||
     checkoutAction && (typeof args.path !== 'string' || !args.path) ||
     (publicationAction || feedbackAction ? !sha(args.commit_sha) || !Number.isSafeInteger(args.pull_request) || args.pull_request < 1 : args.pull_request !== undefined) ||
     (feedbackAction ? !sha(args.base_sha) || typeof args.file_path !== 'string' || !args.file_path || args.file_path.length > 4096 || /[\u0000\r\n]/.test(args.file_path) || !Number.isSafeInteger(args.head_line) || args.head_line < 1 :
@@ -164,6 +164,10 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
           await assertOwner();
           const range_merge = await mergeDevSwarmRange(projectPath, args.commit_sha, { push: action === 'merge_dev_swarm_range' });
           return { action, success: true, projects: [], range_merge };
+        }
+        if (action === 'stress_test_dev_swarm') {
+          await assertOwner();
+          return { action, success: true, projects: [], dev_stress: await stressTestDevSwarm(projectPath) };
         }
         await assertOwner();
         return { action, success: true, projects: [], dev_rebuild: await rebuildDevRuntime(projectPath) };

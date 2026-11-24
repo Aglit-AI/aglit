@@ -18,6 +18,8 @@
 //   on disk == a version the move publishes along the way
 //                              -> replaced with the new content (a stale copy, not an edit)
 //   on disk has local edits    -> three-way merged in place (old = base, disk = ours, new = theirs);
+//                                 base is the version this checkout last published the file from
+//                                 when that publication is newer than old (commit-owned-paths.cjs)
 //                                 the edits stay uncommitted on top of the new content
 //   merge conflict, a local file where the move adds/deletes one, or a path leased
 //   by someone else            -> nothing is written, the branch does not move, and
@@ -32,7 +34,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ZERO, createGit, repoRoot, changedEntries, diskState, mergeBlobs, writeIndexInfo, acquireLock,
-  leaseConflicts, describeLease } = require('./git-shared-checkout.cjs');
+  leaseConflicts, describeLease, publishedBase } = require('./git-shared-checkout.cjs');
 
 function parseArgs(argv) {
   const opts = { dryRun: false, merge: null, target: null, leaseId: null, resolutions: {}, localResolutions: {} };
@@ -187,7 +189,10 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
         conflicts.push({ path: entry.path, kind: 'local', reason: `local ${disk ? 'file' : 'deletion'} vs incoming ${entry.status === 'D' ? 'deletion' : entry.status === 'A' ? 'addition' : 'change'}` });
         continue;
       }
-      const merged = mergeBlobs(git, { base: entry.oldBlob, oursFile: path.join(root, entry.path), theirs: entry.newBlob, label: entry.path });
+      // An agent that published this file and kept editing it grew the disk copy from
+      // what it published, not from HEAD; merge from that (git-shared-checkout.cjs).
+      const base = publishedBase(git, gitDir, entry.path, head, result.target) ?? entry.oldBlob;
+      const merged = mergeBlobs(git, { base, oursFile: path.join(root, entry.path), theirs: entry.newBlob, label: entry.path });
       if (!merged.clean) { conflicts.push({ path: entry.path, kind: 'local', reason: 'local edits conflict with the incoming change' }); continue; }
       plan.push({ ...entry, action: 'merge', disk, content: merged.content });
     }
@@ -197,16 +202,27 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
     }
     if (conflicts.length || dryRun) return result;
 
-    // Nothing written yet. Re-check every path right before writing so an edit
-    // that landed while we planned is never overwritten.
-    for (const item of plan) {
+    // Nothing written yet. Re-check every path before writing so an edit that
+    // landed while we planned is never overwritten.
+    const unchanged = item => {
       const now = diskState(git, root, item.path);
-      if ((now?.blob ?? null) !== (item.disk?.blob ?? null) ||
-          (now?.mode ?? null) !== (item.disk?.mode ?? null)) throw Error(`${item.path} changed while planning; nothing was written. Run again.`);
+      return (now?.blob ?? null) === (item.disk?.blob ?? null) && (now?.mode ?? null) === (item.disk?.mode ?? null);
+    };
+    for (const item of plan) {
+      if (!unchanged(item)) throw Error(`${item.path} changed while planning; nothing was written. Run again.`);
     }
     const indexLines = [];
+    let written = 0;
     for (const item of plan) {
       const full = path.join(root, item.path);
+      // Agents keep saving while earlier files are written, so check each file again
+      // right before replacing it. Files already written hold exactly their planned
+      // content (the target version, or a clean merge of it), so stopping here is
+      // safe: the branch and index stay put and the next advance picks them up.
+      if (item.action !== 'index' && !unchanged(item)) {
+        throw Error(`${item.path} changed while advancing; ${written} file(s) already hold the new version and the branch did not move. Run again.`);
+      }
+      if (item.action !== 'index') written++;
       if (item.action === 'delete') {
         fs.rmSync(full, { force: true });
       } else if (item.action === 'write' || item.action === 'merge') {
@@ -219,6 +235,11 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
           const content = item.action === 'merge' ? item.content : git.run(['cat-file', 'blob', item.newBlob], { raw: true });
           fs.writeFileSync(temp, content, { mode: item.newMode === '100755' ? 0o755 : 0o644 });
           fs.chmodSync(temp, item.newMode === '100755' ? 0o755 : 0o644);
+          // Last look with the new content ready, so the window is one rename wide.
+          if (!unchanged(item)) {
+            fs.rmSync(temp, { force: true });
+            throw Error(`${item.path} changed while advancing; ${written - 1} file(s) already hold the new version and the branch did not move. Run again.`);
+          }
           fs.renameSync(temp, full);
         }
       }

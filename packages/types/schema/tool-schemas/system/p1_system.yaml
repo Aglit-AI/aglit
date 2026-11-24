@@ -10,6 +10,7 @@ p1_system:
     merge_dev_swarm_range: "Merge reviewed changes into base branch"
     check_dev_swarm_range: "Check a merge into the base branch"
     rebuild_dev_runtime: "Rebuild Dev runtime"
+    stress_test_dev_swarm: "Stress test dev swarm"
     rebind_project: "Adopt local project source"
     get_account_server: "View account server"
     inspect_account_server: "Inspect account server"
@@ -124,6 +125,7 @@ p1_system:
         merge_dev_swarm_range: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         check_dev_swarm_range: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         rebuild_dev_runtime: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        stress_test_dev_swarm: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_team_projects: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         initialize_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         rename_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput

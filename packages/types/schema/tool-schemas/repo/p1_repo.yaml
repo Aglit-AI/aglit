@@ -9,7 +9,11 @@ p1_repo:
     commit_sha into the base and runs the checks from the base's committed
     .aglit/repo.yaml (default: merge guards and package type-checks) without pushing;
     call it again until build_check.state is passed or failed. merge does the same and
-    pushes to the base only after the checks pass. Never force-pushes, rewrites published
+    pushes to the base only after the checks pass. stress_test checks whether this computer
+    can host a dev swarm on the checkout: simulated agents publishing in a throwaway
+    repository, read-only load on the real checkout, a Dev API burst and a memory guard; it
+    writes nothing outside a temp directory. Call it again until dev_stress.state is passed,
+    failed or unavailable. Never force-pushes, rewrites published
     commits, switches branches or touches other agents' files. Use this instead of raw
     git push to the base branch.
   categories:
@@ -20,6 +24,7 @@ p1_repo:
     check: "Check a merge into the base branch"
     merge: "Merge into the base branch"
     rebuild_dev: "Rebuild Dev runtime"
+    stress_test: "Stress test dev swarm"
   x_aglit_ai_autoexecute:
     - status
     - check
@@ -30,7 +35,7 @@ p1_repo:
     properties:
       action:
         type: string
-        enum: [status, sync, check, merge, rebuild_dev]
+        enum: [status, sync, check, merge, rebuild_dev, stress_test]
       path:
         type: string
         minLength: 1
@@ -50,13 +55,13 @@ p1_repo:
           properties: {action: {enum: [check, merge]}}
         then: {required: [commit_sha]}
       - if:
-          properties: {action: {enum: [status, rebuild_dev]}}
+          properties: {action: {enum: [status, rebuild_dev, stress_test]}}
         then: {not: {required: [commit_sha]}}
   outputSchema:
     type: object
     required: [action, success]
     properties:
-      action: {type: string, enum: [status, sync, check, merge, rebuild_dev]}
+      action: {type: string, enum: [status, sync, check, merge, rebuild_dev, stress_test]}
       success: {type: boolean}
       result:
         $ref: ../system/project_preferences.yaml#/$defs/P1SystemProjectPreferencesOutput

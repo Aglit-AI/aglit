@@ -520,6 +520,7 @@ export class SystemToolsProvider {
           case 'merge_dev_swarm_range':
           case 'check_dev_swarm_range':
           case 'rebuild_dev_runtime':
+          case 'stress_test_dev_swarm':
           case 'rebind_project':
           case 'get_team_projects':
           case 'initialize_project':
