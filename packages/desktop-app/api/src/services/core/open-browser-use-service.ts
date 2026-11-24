@@ -83,7 +83,6 @@ export class OpenBrowserUseService {
 
   private create(key: string): Session {
     // Focus needs only a scoped native connection, not a JavaScript runtime.
-    if (this.sessions.size >= 16) throw new Error('Browser connection capacity reached.');
     const session: Session = { id: randomUUID(), closed: false, queue: Promise.resolve(),
       nativeQueue: Promise.resolve(), queued: 0, tabs: new Map() };
     this.sessions.set(key, session);
