@@ -100,8 +100,10 @@ export type StageSwipe = {
   onApprove: () => void; onReject: () => void; disabled?: boolean; approveLabel?: string; rejectLabel?: string;
 };
 
-export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, background, className = '' }: {
+export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, background, chatOnly, className = '' }: {
   scope: ChatScope;
+  /** Show the chat behind the card instead of a screen (questions and replies are about the conversation). */
+  chatOnly?: boolean;
   /** Shown behind the card instead of the chat's screen (e.g. the proof under review). */
   background?: (insets: { bottom: number }) => ReactNode;
   /** Tapping the screen behind the card opens the live stream full screen; this runs first (e.g. closes the dialog). */
@@ -118,7 +120,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   const screen = useQuery({
     queryKey: ['notification-chat-screen', scope.deviceId, scope.employeeId, scope.sessionId],
     queryFn: ({ signal }) => readChatScreen(scope, signal),
-    enabled: !background,
+    enabled: !background && !chatOnly,
     refetchInterval: visible ? REFRESH_MS : false,
     staleTime: REFRESH_MS, retry: false,
     placeholderData: previous => previous,
@@ -148,7 +150,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   // With no screen to show (none recorded, or it could not load), the chat itself is
   // the background instead of an empty dark panel.
   const [failedSrc, setFailedSrc] = useState<string>();
-  const noScreen = !background && (data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError));
+  const noScreen = chatOnly || !background && (data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError));
   // A tall card leaves no room for the arrow under the pager; the card is then most of the view anyway.
   const arrowFits = !stageHeight || cardHeight + 20 + 36 <= stageHeight - 56;
   const chatShown = (showChat && arrowFits) || noScreen;
