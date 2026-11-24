@@ -15,6 +15,8 @@ function loadedSourceEntry(): string | undefined {
   return undefined;
 }
 
+const PROVIDER_UPDATE_RETIREMENT = Symbol.for('aglit.provider-update-retirement.v1');
+
 // Invoked only through the authenticated native control dispatcher. Keep the
 // updater's continuity receipt bound to this exact executable and occurrence.
 export function createComputerUseUpdateControl(deps: {
@@ -60,10 +62,14 @@ export function createComputerUseUpdateControl(deps: {
         // Give the CLI time to receive the acknowledgement. Take the final
         // checkpoint after closing provider admission and before any signals.
         setTimeout(async () => {
+          // Providers stop before quit() sets app.isQuitting. Mark the retirement so
+          // their exits are not recorded as task failures; recovery requeues them.
+          (process as any)[PROVIDER_UPDATE_RETIREMENT] = true;
           try {
             await stopProviders(checkpointChats);
             deps.quit();
           } catch (error) {
+            (process as any)[PROVIDER_UPDATE_RETIREMENT] = false;
             restartScheduled = false;
             console.warn('[ComputerUseUpdate] Could not retire the original provider processes', error);
           }
