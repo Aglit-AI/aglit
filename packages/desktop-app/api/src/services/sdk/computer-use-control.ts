@@ -50,7 +50,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
-  if (input.action.startsWith('devices-') && input.action !== 'devices-list') {
+  if (input.action.startsWith('devices-') && !['devices-list', 'devices-verify'].includes(input.action)) {
     const { deviceRequest } = require('../../../../../cli/src/devices.cjs');
     const { validateGeneratedToolInput } = require('../tool/tool-input-schema-validation');
     if (!validateGeneratedToolInput('p1_employee', deviceRequest(input)).ok)
