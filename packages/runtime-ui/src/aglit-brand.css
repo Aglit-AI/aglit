@@ -571,6 +571,8 @@ html.dark {
 @media (prefers-reduced-transparency: reduce) {
   :root:root .aglit-web-mini-chat.aglit-remote-chat-light-theme { --aglit-chat-glass-opacity: 1; }
 }
+/* Minimized chats show Needs input / Approval needed as a pill on the right. */
+html.dark .aglit-chat-attention-pill[data-attention='input'] { background-color: rgb(255 255 255 / 0.12); color: rgb(245 245 245); }
 /* The chat title (task ID, title, employee) opens the chat settings dialog. */
 .aglit-chat-header-title-button { transition: opacity 140ms var(--aglit-ease-out); }
 .aglit-chat-header-title-button:not(:disabled):hover { opacity: 0.75; }

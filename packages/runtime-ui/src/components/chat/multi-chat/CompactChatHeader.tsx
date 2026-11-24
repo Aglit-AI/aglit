@@ -110,7 +110,7 @@ export function CompactChatHeader({
     >
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
-          {attention === 'approval' || (attention === 'input' && !isMinimizedBar) ? (
+          {!isMinimizedBar && (attention === 'approval' || attention === 'input') ? (
             <CircleAlert
               className={`h-4 w-4 shrink-0 ${showAttention ? 'text-white' : 'text-amber-600'}`}
               role="img"
@@ -118,19 +118,7 @@ export function CompactChatHeader({
             />
           ) : null}
           <div className="min-w-0 flex-1">
-            {showAttention && attention !== 'reply' ? (
-              <>
-                <span className="block truncate text-xs font-semibold leading-tight">
-                  {ATTENTION_LABELS[attention]}
-                </span>
-                <span className={`flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight ${showDarkAttention ? 'text-neutral-300' : 'text-neutral-600'}`}>
-                  {taskIcon ? (
-                    <TaskHeaderIcon icon={taskIcon} />
-                  ) : null}
-                  <HoverScrollTitle>{title}</HoverScrollTitle>
-                </span>
-              </>
-            ) : isMinimizedBar ? (
+            {isMinimizedBar ? (
               <span
                 className={`flex min-w-0 items-center gap-1.5 font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} ${
                   isMini ? 'text-sm leading-tight' : 'text-sm'
@@ -179,6 +167,17 @@ export function CompactChatHeader({
           </span>
         ) : null}
       </div>
+      {showAttention && attention && attention !== 'reply' ? (
+        <span
+          data-attention={attention}
+          className={`aglit-chat-attention-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold leading-none ${
+            showDarkAttention ? 'bg-white/15 text-white' : 'bg-neutral-900/[0.08] text-neutral-900'
+          }`}
+        >
+          {attention === 'approval' ? <CircleAlert className="h-3 w-3" aria-hidden="true" /> : null}
+          {ATTENTION_LABELS[attention]}
+        </span>
+      ) : null}
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
       <div className={isMini ? 'aglit-mini-chat-actions' : 'contents'}>
       {!isMinimizedBar && chat.sessionId ? (
