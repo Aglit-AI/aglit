@@ -3232,6 +3232,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           }
         );
 
+      // Set when this hop's own deadline aborted the device request. That is a
+      // slow (overloaded) computer, not a transport blip: retrying doubles both
+      // the caller's wait and the load on the computer that is already behind.
+      let upstreamDeadlineExceeded = false;
       const executeFetch = async (overrideTargetUrl?: string): Promise<Response> => {
         const requestBuildStartedAt = Date.now();
         const request =
@@ -3299,6 +3303,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             });
           return response;
         } catch (error) {
+          if (abortController.signal.aborted) upstreamDeadlineExceeded = true;
           if (localDevRemoteProxyBaseUrl) {
             const code = (error as { cause?: { code?: unknown }; code?: unknown } | null)?.cause?.code ?? (error as { code?: unknown } | null)?.code;
             console.warn('[RemoteChatProxy] Local upstream transport failure', {
@@ -3344,6 +3349,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           lastFetchError = error;
           if (
             canUseWorkspaceTunnelFallback(forwardedPath) ||
+            upstreamDeadlineExceeded ||
+            c.req.raw.signal.aborted ||
             !isRetryableRemoteProxyFetchError(error)
           ) {
             throw error;
