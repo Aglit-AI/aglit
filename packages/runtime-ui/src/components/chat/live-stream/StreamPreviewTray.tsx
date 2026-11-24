@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
 import { HorizontalScrollbar } from '../../shared/HorizontalScrollbar';
 
 const HOVER_OPEN_DELAY_MS = 260;
@@ -8,18 +7,14 @@ const LONG_PRESS_MS = 450;
 const LONG_PRESS_SLOP_PX = 10;
 
 /**
- * The chat's live screens as a row of compact real previews. A tap on a tile
- * opens that screen. Mouse hover (after a short pause), a long press on touch,
- * or a tap on the name expands the row in place into a glass tray of
- * full-size, titled tiles that scrolls sideways; Escape, a tap elsewhere, or choosing a tile collapses it. The
+ * The chat's live screens as a row of smaller titled previews. A tap on a
+ * tile opens that screen. Mouse hover (after a short pause) or a long press on
+ * touch expands the row in place into a glass tray of full-size tiles that
+ * scrolls sideways; Escape, a tap elsewhere, or choosing a tile collapses it. The
  * tiles never remount, so live previews stay connected and keep their own
  * hover actions.
  */
-export function StreamPreviewTray({ label, live, children }: {
-  label: string;
-  live: boolean;
-  children: ReactNode;
-}) {
+export function StreamPreviewTray({ children }: { children: ReactNode }) {
   const [hoverOpen, setHoverOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [stripWidth, setStripWidth] = useState<number | null>(null);
@@ -134,20 +129,6 @@ export function StreamPreviewTray({ label, live, children }: {
           <HorizontalScrollbar target={rowRef} label="Scroll live screens" />
         </div>
       </div>
-      <button
-        type="button"
-        className="aglit-stream-strip-label"
-        aria-expanded={open}
-        aria-label={`${label}. ${open ? 'Collapse' : 'Expand'} live screens`}
-        onClick={() => {
-          if (pinned) close();
-          else { clearTimer(); rememberStripWidth(); setPinned(true); }
-        }}
-      >
-        {live ? <span className="aglit-stream-pill-live" aria-hidden="true" /> : null}
-        <span className="min-w-0 truncate">{label}</span>
-        <ChevronDown size={14} aria-hidden="true" className="aglit-stream-pill-chevron" />
-      </button>
     </div>
   );
 }
