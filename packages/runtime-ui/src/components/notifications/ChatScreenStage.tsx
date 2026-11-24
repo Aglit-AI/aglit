@@ -133,6 +133,10 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   const [showChat, setShowChat] = useState(false);
   const [chatOpened, setChatOpened] = useState(false);
   const toggleChat = () => { setChatOpened(true); setShowChat(value => !value); };
+  // Scrolling up over the screen (wheel, trackpad or a downward swipe) opens the
+  // chat at its latest message, where scrolling continues up through it.
+  const touchY = useRef<number | null>(null);
+  const openChat = () => { setChatOpened(true); setShowChat(true); };
   // With no screen to show (none recorded, or it could not load), the chat itself is
   // the background instead of an empty dark panel.
   const [failedSrc, setFailedSrc] = useState<string>();
@@ -151,6 +155,12 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
       {background ? <div className="absolute inset-0">{background({ bottom: 12 })}</div>
       : <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
         className="absolute inset-0 block cursor-pointer"
+        onWheel={event => { if (event.deltaY < -2) openChat(); }}
+        onTouchStart={event => { touchY.current = event.touches[0]?.clientY ?? null; }}
+        onTouchMove={event => {
+          const y = event.touches[0]?.clientY;
+          if (y !== undefined && touchY.current !== null && y - touchY.current > 24) { touchY.current = null; openChat(); }
+        }}
         onClick={event => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
           event.preventDefault();
