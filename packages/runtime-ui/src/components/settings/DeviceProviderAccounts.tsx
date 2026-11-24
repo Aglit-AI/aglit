@@ -9,13 +9,13 @@ type Catalog = RuntimeApi.GetAgentModelCatalogOutput;
 type Account = NonNullable<Catalog['accounts']>[number];
 type SignInProvider = 'codex' | 'claude' | 'grok' | 'muse' | 'antigravity';
 
-/** The same providers, order and tiles as the setup page. `signIn` marks those the desktop can open remotely today. */
+/** The same providers, order and tiles as the setup page. */
 const PROVIDERS: { id: SignInProvider; label: string; signIn: boolean }[] = [
   { id: 'codex', label: 'ChatGPT', signIn: true },
   { id: 'claude', label: 'Claude', signIn: true },
   { id: 'grok', label: 'Grok', signIn: true },
-  { id: 'muse', label: 'Muse', signIn: false },
-  { id: 'antigravity', label: 'Antigravity', signIn: false },
+  { id: 'muse', label: 'Muse', signIn: true },
+  { id: 'antigravity', label: 'Antigravity', signIn: true },
 ];
 const READ_TIMEOUT_MS = 25_000;
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
@@ -34,17 +34,21 @@ const localAccounts = (catalog: Catalog | undefined) => (catalog?.accounts ?? []
 // Shared pools are not this computer's own sign-ins.
 const isPool = (account: Account) => (account.source_connection_id ?? account.id) === 'local:aglit-account-pool' ||
   (account.source_connection_id ?? account.id).startsWith('local:team-pool:');
+// Antigravity's own app serves its models (reported as Gemini models), so its account is matched by connection.
+const isAntigravity = (account: Account) => (account.source_connection_id ?? account.id) === 'local:antigravity';
+const servesProvider = (account: Account, model: Account['models'][number], provider: SignInProvider) =>
+  provider === 'antigravity' ? isAntigravity(account) : !isAntigravity(account) && model.provider === provider;
 const providerAccounts = (catalog: Catalog | undefined, provider: SignInProvider) => localAccounts(catalog)
-  .filter(account => !account.id.startsWith('local:custom:') && !isPool(account) && account.models.some(model => model.provider === provider));
+  .filter(account => !account.id.startsWith('local:custom:') && !isPool(account) && account.models.some(model => servesProvider(account, model, provider)));
 const modelCount = (accounts: Account[], provider?: SignInProvider) =>
   new Set(accounts.filter(account => account.available).flatMap(account => account.models
-    .filter(model => !provider || model.provider === provider).map(model => model.id))).size;
+    .filter(model => !provider || servesProvider(account, model, provider)).map(model => model.id))).size;
 const identities = (catalog: Catalog, provider: SignInProvider) => new Set(providerAccounts(catalog, provider)
   .filter(account => account.available).map(account => JSON.stringify([account.id, account.account_key ?? ''])));
 
 /** Turns provider tool failures into a next step the person can take on the target computer. */
 function signInFailure(text: string, label: string, where: string) {
-  if (/model_action must be one of/.test(text)) return `Signing in from here needs the latest Aglit on ${where}. Update Aglit there, then try again.`;
+  if (/model_action must be one of|supports Claude, Codex and Grok|needs the latest Aglit/.test(text)) return `Signing in from here needs the latest Aglit on ${where}. Update Aglit there, then try again.`;
   if (/Grok CLI executable not found/.test(text)) return `Grok sign-in needs Grok Build on ${where}. Install it from x.ai/cli there, then try again.`;
   if (/executable not found|CLI not found/i.test(text)) return `${label} sign-in needs the ${label} app on ${where}. Install it there, then try again.`;
   return text.replace(/\s*\[Tool Execution ID:[^\]]*\]/, '') || `Couldn’t open ${label} sign-in.`;
@@ -201,7 +205,9 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
           <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-spin" />
           <p role="status" className="min-w-0 flex-1">{pending.phase === 'starting'
             ? `Opening ${provider.label} sign-in on ${where}…`
-            : `Finish signing in to ${provider.label} in ${where}’s browser. This updates on its own.`}</p>
+            : provider.id === 'antigravity'
+              ? `Antigravity opened on ${where}. Install it if asked, then sign in there. This updates on its own.`
+              : `Finish signing in to ${provider.label} in ${where}’s browser. This updates on its own.`}</p>
           <button type="button" className={rowButton} onClick={cancel}>Cancel</button>
         </div> : rowMessage && <p role={rowMessage.error ? 'alert' : 'status'} className={rowMessage.error ? 'text-red-500' : 'text-emerald-600'}>
           {!rowMessage.error && <Check size={14} aria-hidden="true" className="mr-1 inline" />}{rowMessage.text}

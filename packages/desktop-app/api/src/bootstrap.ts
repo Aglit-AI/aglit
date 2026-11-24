@@ -409,6 +409,8 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     folderSync(storageManager);
     const { startCodexMemoryBackendLifecycle } = await import('./services/provider/codex-memory-backend-server');
     startCodexMemoryBackendLifecycle(storageManager);
+    const { startDevSwarmAutosync } = await import('./services/provider/dev-swarm-autosync');
+    startDevSwarmAutosync(storageManager);
   }).catch(() => undefined);
 
   const elapsed = Date.now() - startTime;
