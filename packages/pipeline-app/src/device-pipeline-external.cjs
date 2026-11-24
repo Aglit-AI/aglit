@@ -210,7 +210,8 @@ function createExternalNodeService(deps,options){
       if(!cancelBeforeStart)return previous;
       // Never claim closure of a preparation, process, task, host writer or
       // retained lease. Cancellation of those owners needs their own receipt.
-      if(previous.preparationStartedAt||previous.executionStarted||previous.attemptDirectory||previous.task||previous.hostExecution||previous.parentCustodyReference||previous.custodyReleasePending||previous.repair||held.has(previous.id))return previous;
+      const closedCommandBackoff=previous.kind==='command'&&previous.status==='waiting'&&previous.closureConfirmed===true;
+      if(preparing.has(previous.id)||(previous.preparationStartedAt&&!closedCommandBackoff)||previous.executionStarted||previous.attemptDirectory||previous.task||previous.hostExecution||previous.parentCustodyReference||previous.custodyReleasePending||previous.repair||held.has(previous.id))return previous;
       if(previous.closureConfirmed===true&&!index.active.includes(previous.id))return previous;
       previous.status='failed';previous.closureConfirmed=true;previous.completedAt=instant();
       previous.reason='Source attempt cancelled before native preparation';
