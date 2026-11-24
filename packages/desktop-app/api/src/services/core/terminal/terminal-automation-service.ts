@@ -2201,9 +2201,10 @@ export class TerminalService {
     }
 
     const env: NodeJS.ProcessEnv = {
-      // An agent cannot page through output; git would otherwise wait in less
-      // forever. Profiles and session variables can still override this default.
+      // An agent cannot page through output; git and other pagers would otherwise
+      // wait in less forever. Profiles and session variables can still override this default.
       GIT_PAGER: 'cat',
+      PAGER: 'cat',
       ...process.env,
       ...session.environmentVariables,
       TERM: 'xterm-256color',

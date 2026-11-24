@@ -26,6 +26,21 @@ const textProcessor = new PTYTextProcessor();
 const TYPE_PREVIEW_MAX_LINES = 40;
 const TYPE_PREVIEW_MAX_CHARS = 4000;
 
+// While a command runs, a new command is blocked. Two inputs are not new commands:
+// an interrupt (models spell Ctrl+C many ways) and `q` at a pager prompt. Deliver those
+// as keystrokes so an agent can always get out of a pager or a hung command.
+const INTERRUPT_SPELLINGS = new Set(['\u0003', '\\u0003', '\\x03', '^c', 'ctrl+c', 'ctrl-c', 'control+c']);
+const PAGER_PROMPT = /(?:^|\n)(?::|\(END\)|--More--.*|lines \d+-\d+.*|\(press RETURN\))\s*$/i;
+const stripAnsi = (text: string): string =>
+  text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b[()][A-Za-z0-9]/g, '').replace(/\r/g, '');
+
+const runningCommandKeystroke = (rawText: string, backlog: string): string | undefined => {
+  const input = rawText.trim();
+  if (INTERRUPT_SPELLINGS.has(input.toLowerCase())) return '\u0003';
+  if (input === 'q' && PAGER_PROMPT.test(stripAnsi(backlog.slice(-600)).trimEnd())) return 'q';
+  return undefined;
+};
+
 const previewFromTerminalBacklog = (backlog: string, command?: string): string => {
   const sanitized =
     sanitizeTerminalOutput(backlog, command).trim() || sanitizeTerminalPreview(backlog).trim();
@@ -175,11 +190,11 @@ export class TypeTool {
       // (e.g., in ripgrep commands), the shell won't expand ~ and the command fails.
       // Keep absolute paths as-is so shell commands work correctly.
       const rawText = rawTextInput;
-      const submitCommand = this.resolveSubmitCommand(rawArgs, rawText);
+      let submitCommand = this.resolveSubmitCommand(rawArgs, rawText);
       const submitCommandExplicitlyDisabled = rawArgs.submit_command === false;
       // Append \r to execute the command when submit_command is true
       const textToProcess = submitCommand ? `${rawText}\r` : rawText;
-      const processedInput = interpretEscapeSequences
+      let processedInput = interpretEscapeSequences
         ? textProcessor.process(textToProcess)
         : textToProcess;
 
@@ -203,6 +218,19 @@ export class TypeTool {
       const commandHistoryIdsBeforeSend = new Set(
         (session.commandHistory ?? []).map(entry => entry.id)
       );
+
+      if (commandAlreadyRunning && submitCommand && !userInitiated) {
+        const keystroke = runningCommandKeystroke(
+          rawText,
+          typeof terminalService.getTerminalBacklog === 'function'
+            ? terminalService.getTerminalBacklog(resolvedTerminalId) ?? ''
+            : (session.ptyBacklog ?? '')
+        );
+        if (keystroke) {
+          submitCommand = false;
+          processedInput = keystroke;
+        }
+      }
 
       if (commandAlreadyRunning && submitCommand && !userInitiated) {
         const message = `**Terminal Command Blocked**
