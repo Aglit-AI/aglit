@@ -28,6 +28,7 @@ import { NotificationChatTitleLink } from '../NotificationChatLink';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { OverlayLayerContext } from '../overlayLayer';
 import { ApprovalActions } from '../approvals/ApprovalActions';
+import { OnImageFailure } from '../approvals/ApprovalCard';
 import { glassPrimaryClass, glassSecondaryClass } from '../glass/LiquidGlass';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
 import { ApprovalResourceAction, approvalContextActionClass } from './ApprovalResourceAction';
@@ -812,6 +813,7 @@ function ToolDetailDialogComponent({
       </div>
     </div>
   ) : null;
+  const [failedApprovalImage, setFailedApprovalImage] = useState<string>();
   const approvalImageSrc = rawApprovalImage
     ? resolveAssetUrl
       ? resolveAssetUrl(rawApprovalImage)
@@ -836,7 +838,7 @@ function ToolDetailDialogComponent({
         </p>
       ) : null}
       {isApprovalMode ? batchHeaderTabs : null}
-      {isApprovalMode && approvalImageSrc ? (
+      {isApprovalMode && approvalImageSrc && approvalImageSrc !== failedApprovalImage ? (
         <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-black">
           <ExpandableSecureImage
             src={approvalImageSrc}
@@ -844,6 +846,7 @@ function ToolDetailDialogComponent({
             dialogTitle="Approval context"
             className="max-h-[28vh] w-full object-contain"
             loading="eager"
+            errorFallback={<OnImageFailure onFail={() => setFailedApprovalImage(approvalImageSrc)} />}
           />
         </div>
       ) : null}

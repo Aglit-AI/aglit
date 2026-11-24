@@ -49,7 +49,10 @@ export function ApprovalCard({
   const subject = approvalSubject(approval);
   const toolExecution = useApprovalToolExecution(approval);
   const enabled = canDecide && !busy;
-  const target = preview?.frameSrc && (showPreview === 'always' || (showPreview === 'click' && preview.overlay)) ? preview : null;
+  // A screenshot that fails to load is dropped instead of showing an error box.
+  const [failedFrame, setFailedFrame] = useState<string>();
+  const target = preview?.frameSrc && preview.frameSrc !== failedFrame
+    && (showPreview === 'always' || (showPreview === 'click' && preview.overlay)) ? preview : null;
   const details = onDetails && <button type="button" onClick={onDetails}
     className={`mr-auto text-xs font-medium ${muted} underline-offset-4 hover:underline`}>Details</button>;
 
@@ -61,7 +64,8 @@ export function ApprovalCard({
     {target?.frameSrc && <figure data-swipe-ignore className="relative max-w-[11rem] overflow-hidden rounded-lg bg-black shadow-[0_0_0_0.5px_rgba(15,23,42,0.18),0_6px_16px_-10px_rgba(0,0,0,0.45)]">
       <div className="relative">
         <SecureImage src={target.frameSrc} alt={target.streamLabel ? `Screen: ${target.streamLabel}` : 'The screen this acts on'}
-          className="block h-auto w-full" loading="eager" />
+          className="block h-auto w-full" loading="eager"
+          errorFallback={<OnImageFailure onFail={() => setFailedFrame(target.frameSrc ?? undefined)} />} />
         {target.overlay && <span aria-hidden="true" className="absolute size-5 -translate-x-1/2 -translate-y-1/2"
           style={{ left: `${target.overlay.xPercent}%`, top: `${target.overlay.yPercent}%` }}>
           <span className="absolute inset-0 animate-ping rounded-full bg-red-500/60" />
@@ -86,4 +90,10 @@ export function ApprovalCard({
 /** In a chat the card sits on the same surface as the rest of the chat. */
 function defaultFrame(card: ReactNode) {
   return <section className="rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-2.5 text-[var(--aglit-color-text)]">{card}</section>;
+}
+
+/** Rendered as a SecureImage `errorFallback`: reports the failure and shows nothing. */
+export function OnImageFailure({ onFail }: { onFail: () => void }) {
+  useEffect(() => { onFail(); }, []);
+  return null;
 }

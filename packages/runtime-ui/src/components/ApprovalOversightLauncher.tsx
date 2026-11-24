@@ -56,6 +56,7 @@ export function ApprovalOversightLauncher({
         items={items}
         todoChats={todoChats}
         reviewChats={reviewChats}
+        loading={loading}
         teamInvitations={teamInvitations}
         notice={
           !hasDevices

@@ -5,7 +5,6 @@ import { RuntimeAPI } from '../api/runtime-api';
 import { executeTool } from '../hooks/useToolsAPI';
 import { p1_todoTools } from '../generated/tool-client';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
-import { OversightOpenScreen } from './OversightOpenScreen';
 import { playHaptic } from '../utils/haptics';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { OpenTodoChat } from './approvalOversightModel';
@@ -62,11 +61,10 @@ const lastWords = (reply: string) => {
  * its screen to take over; a typed line tells it what to do. Before acting, the
  * chat is checked again so a teammate who already got it going is not doubled.
  */
-export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScreen, onSend }: {
+export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }: {
   row: OpenTodoChat;
   chrome?: StageChrome;
   onResolved: () => void;
-  onOpenScreen?: () => void;
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
@@ -258,13 +256,10 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     {next && <p className="break-words text-xs text-[var(--aglit-color-secondary)]">
       Next to-do: <span className="font-medium text-[var(--aglit-color-text)]">{next.content}</span> · {left} left
     </p>}
-    <div className="grid grid-cols-2 gap-2">
-      <OversightOpenScreen row={row} onOpen={onOpenScreen} label="Take over" className={`min-w-0 ${bigAction}`} />
-      <button type="button" disabled={locked} onClick={() => void continueWork()}
-        className={`${glassButtonClass} ${glassPrimaryClass}`}>
-        {busy === 'continue' ? 'Checking…' : 'Continue'}
-      </button>
-    </div>
+    <button type="button" disabled={locked} onClick={() => void continueWork()}
+      className={`${glassButtonClass} ${glassPrimaryClass} w-full ${bigAction}`}>
+      {busy === 'continue' ? 'Checking…' : 'Continue'}
+    </button>
     <GlassComposer value={draft} onChange={setDraft} onSubmit={() => void send()} disabled={locked}
       busy={busy === 'send'} placeholder="Or tell it what to do…" label="Tell the employee what to do" />
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
@@ -320,6 +315,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     </div>}
   </>;
 
-  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice}
+  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen}
     card={card} />;
 }
