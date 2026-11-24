@@ -124,7 +124,22 @@ export const nativeTurnEventMethods = {
     // lack that evidence and require one conservative migration scan.
     while (!this.stopped) {
       if (!this.rolloutPath) throw new Error('Native thread has no persisted rollout path');
-      const response = await this.readNativeUserHistory(cursor, boundary);
+      let response: any;
+      try {
+        response = await this.readNativeUserHistory(cursor, boundary);
+      } catch (error) {
+        // A crash or reboot can leave Codex with a rewritten rollout, so the saved
+        // before-send boundary no longer matches. Failing here retried the turn forever;
+        // fall back to the conservative full scan used for legacy entries instead.
+        if (!boundary || (error as Error)?.message !== 'Native rollout was replaced or truncated') throw error;
+        console.warn('[Codex] Native rollout changed since submission; rescanning user history', {
+          threadId: this.threadId,
+        });
+        boundary = undefined;
+        cursor = undefined;
+        cursors.clear();
+        continue;
+      }
       if (!Array.isArray(response.data)) throw new Error('Invalid Codex native history page');
       for (const entry of response.data) {
         if (typeof entry?.item?.type !== 'string')
