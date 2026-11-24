@@ -605,9 +605,6 @@ html.dark {
 }
 /* User messages read at regular weight; only the sender name is semibold. */
 :root .chat-message-user-text:not(.font-semibold, .font-bold) { font-weight: 400; }
-/* Your own messages carry your name on the right, so they stand apart. */
-[data-message-sender-row][data-sender-role="user"] { flex-direction: row-reverse; text-align: right; }
-[data-message-sender-row][data-sender-role="user"] .flex-wrap { justify-content: flex-end; }
 /* Chat search: matched words are marked in the ink colour, not yellow. */
 .aglit-search-highlight { background-color: rgb(0 0 0 / 0.08); font-weight: 600; }
 html.dark .aglit-search-highlight { background-color: rgb(255 255 255 / 0.14); color: rgb(245 245 245); }
