@@ -2,7 +2,7 @@ $defs:
   P1EmployeeReassignTaskInput:
     type: object
     additionalProperties: false
-    required: [action, employee_id, task_id, reason, request_id]
+    required: [action, employee_id, reason, request_id]
     properties:
       action:
         type: string
@@ -19,7 +19,11 @@ $defs:
       task_id:
         type: string
         minLength: 1
-        description: Existing local task ID or ticket. Ownership is checked against the executing employee.
+        description: Existing local task ID or ticket. Ownership is checked against the executing employee. Give task_id or session_id, not both.
+      session_id:
+        type: string
+        minLength: 1
+        description: Instead of task_id, the current chat's session ID. A chat without a task is reassigned as its own task, keeping its full history and todos.
       reason:
         type: string
         minLength: 1

@@ -8,12 +8,13 @@ const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-
 export type TaskReassignScope = { deviceId: string; employeeId: string; sessionId: string };
 
 /**
- * Hands a task to another employee: pick who, optionally a model and effort.
- * Shared by the stuck-employee notification and chat settings.
+ * Hands a task, or a plain chat without one, to another employee: pick who,
+ * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
 export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, onError, onNotice, className }: {
   scope: TaskReassignScope;
-  taskId: string;
+  /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
+  taskId?: string;
   disabled?: boolean;
   reason?: string;
   onBusyChange?: (busy: boolean) => void;
@@ -33,6 +34,9 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const transfer = useRef<{ fingerprint: string; id: string } | null>(null);
+  // A plain chat gets its task ID from the first reply; retries then name that task.
+  const adoptedTaskId = useRef('');
+  const noun = taskId ? 'task' : 'chat';
   const directory = useQuery({
     // The destinations depend on the computer and the current employee, not on
     // the chat, so every chat of that employee shares one read.
@@ -57,23 +61,28 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
   const tell = (message: string) => onNotice ? onNotice(message) : setNotice(message);
 
   const reassign = async () => {
-    if (busy || !taskId || !destination) return;
+    if (busy || !destination) return;
     setBusy(true); onBusyChange?.(true);
     report(''); tell('');
     try {
       const modelId = model.trim();
+      const knownTaskId = taskId || adoptedTaskId.current;
       const fingerprint = JSON.stringify([destination, modelId, effort]);
       if (transfer.current?.fingerprint !== fingerprint) transfer.current = { fingerprint, id: crypto.randomUUID() };
       const result = await executeTool({ toolName: 'p1_employee', args: {
-        action: 'reassign_task', task_id: taskId, employee_id: destination, request_id: transfer.current.id,
+        action: 'reassign_task', task_id: knownTaskId || undefined,
+        session_id: knownTaskId ? undefined : scope.sessionId,
+        employee_id: destination, request_id: transfer.current.id,
         reason: reason ?? 'Take over the original chat and continue its remaining to-dos.',
         ...(modelId ? { model: modelId } : {}), ...(effort ? { reasoning_effort: effort } : {}),
-      }, ...scope, x_aglit_ai_tool_reason: 'Reassign the original task', x_aglit_ai_risk_score: 65 });
-      if (!result.success || result.data?.task_id !== taskId || result.data.request_id !== transfer.current.id)
-        throw new Error(result.error || 'Task reassignment could not be confirmed.');
+      }, ...scope, x_aglit_ai_tool_reason: `Reassign the original ${noun}`, x_aglit_ai_risk_score: 65 });
+      if (!result.success || typeof result.data?.task_id !== 'string' || !result.data.task_id ||
+          (knownTaskId && result.data.task_id !== knownTaskId) || result.data.request_id !== transfer.current.id)
+        throw new Error(result.error || `The ${noun} reassignment could not be confirmed.`);
+      adoptedTaskId.current = result.data.task_id;
       const completed = result.data.status === 'completed';
       setPending(!completed); onPendingChange?.(!completed);
-      tell(completed ? 'Task reassigned.' : 'Transfer is pending. Check its status here.');
+      tell(completed ? (taskId ? 'Task reassigned.' : 'Chat reassigned.') : 'Transfer is pending. Check its status here.');
       if (completed) onCompleted?.();
     } catch (failure) {
       report(failure instanceof Error ? failure.message : 'Could not complete the action.');
@@ -107,7 +116,7 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       </label>
     </div>
     <button type="submit" disabled={locked || !destination} className={primaryApprovalActionClass}>
-      {busy ? 'Checking transfer…' : pending ? 'Check status' : 'Reassign task'}
+      {busy ? 'Checking transfer…' : pending ? 'Check status' : `Reassign ${noun}`}
     </button>
     {!onNotice && notice && <p role="status" className="text-xs font-medium text-neutral-600">{notice}</p>}
     {!onError && error && <p role="alert" className="text-xs text-red-700">{error}</p>}

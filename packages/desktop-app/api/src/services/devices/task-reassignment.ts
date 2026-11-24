@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { container } from 'tsyringe';
 import { checkCodexHistoryTransfer, exportCodexHistory } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
-import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { getLocalSessionDeviceId, patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
@@ -96,9 +96,62 @@ async function assertNoPendingApprovals(sessionId: string, employeeId: string) {
   if ((await paused.rehydratePendingApprovalsForSession(sessionId, employeeId)).length)
     throw Error('Resolve the original pending tool approvals before reassigning this task. Approval grants cannot move between computers.');
 }
+const chatAdoptions = new Map<string, Promise<string>>();
+const readSessionTaskId = (file: string): string => {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'))?.taskId;
+    return typeof value === 'string' ? value.trim() : '';
+  } catch { return ''; }
+};
+/** A plain chat has no task record. It becomes a paused p1_chat task bound to the
+ * same session, so the existing transfer moves its full history and todos. */
+async function adoptChatForReassignment(sessionId: string, context: ToolExecutionContext & { employeeId: string; sessionId: string }) {
+  if (sessionId !== context.sessionId) throw Error('Reassign a chat from inside that chat');
+  const storage = container.resolve(FileStorageManager), tasks = container.resolve(TaskService);
+  assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId,
+    authorizedEmployeeId: context.employeeId, requirePersistedScope: true });
+  const key = storage.userDataPath + ':' + sessionId;
+  const pending = chatAdoptions.get(key);
+  if (pending) return pending;
+  const adopt = (async () => {
+    const configFiles = [path.join(storage.userDataPath, 'sessions', sessionId),
+      resolveSessionPath(storage, { employeeId: context.employeeId, sessionId })]
+      .map(directory => path.join(directory, 'session-config.json'));
+    const bound = configFiles.map(readSessionTaskId).find(Boolean);
+    if (bound) return bound;
+    const open = (await tasks.listTasks({ includeLatestRuns: false, includeSessionMetadata: false }))
+      .find(candidate => candidate.chatSessionId === sessionId && candidate.status !== 'completed');
+    if (open) return open.id;
+    let title = '';
+    for (const file of configFiles) {
+      try {
+        const value = JSON.parse(fs.readFileSync(file, 'utf8'))?.title;
+        if (!title && typeof value === 'string') title = value.trim();
+      } catch { /* missing config */ }
+    }
+    const task = await tasks.createTask({
+      name: title || 'Reassigned chat',
+      description: 'A chat handed to another employee. Continue its remaining work.',
+      status: 'paused', trigger: [], chatSessionId: sessionId,
+      sequence: { tool: { id: randomUUID(), type: 'call-tool', label: 'Continue chat',
+        config: { toolId: 'p1_chat', employeeId: context.employeeId,
+          arguments: { action: 'send_message', message: 'Continue this chat\u2019s remaining work.', session_id: sessionId },
+          metadata: { taskExecution: { autoApproveTools: false } } } } },
+    } as never);
+    for (const file of configFiles) await patchSessionConfigFile(file, () => ({ taskId: task.id }));
+    return task.id;
+  })().finally(() => chatAdoptions.delete(key));
+  chatAdoptions.set(key, adopt);
+  return adopt;
+}
 export async function reassignEmployeeTask(args: Record<string, unknown>, context?: ToolExecutionContext) {
   if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation)
     throw Error('An original employee session is required for task reassignment');
+  if (Boolean(args.task_id) === Boolean(args.session_id))
+    throw Error('Give either task_id or session_id to reassign');
+  if (typeof args.session_id === 'string')
+    args = { ...args, task_id: await adoptChatForReassignment(args.session_id,
+      context as ToolExecutionContext & { employeeId: string; sessionId: string }), session_id: undefined };
   const storage = container.resolve(FileStorageManager), tasks = container.resolve(TaskService);
   const task = await tasks.getTaskForExecution(args.task_id as string);
   if (!task || getTaskDefinitionEmployeeId(task) !== context.employeeId ||

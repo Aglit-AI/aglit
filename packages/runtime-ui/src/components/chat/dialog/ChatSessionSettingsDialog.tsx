@@ -236,7 +236,8 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     [activeTab, onTabChange, trackSettingsEvent]
   );
 
-  const canReassign = Boolean(identity.taskId && sessionId && identity.employeeId && deviceId);
+  // A plain chat is reassigned too; the computer turns it into its own task first.
+  const canReassign = Boolean(sessionId && identity.employeeId && deviceId);
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: 'Name' },
     { id: 'settings', label: 'Settings' },
@@ -390,13 +391,13 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
               )}
             </div>
           ) : null}
-          {selectedTab === 'reassign' && canReassign && identity.taskId && sessionId && identity.employeeId && deviceId ? (
+          {selectedTab === 'reassign' && canReassign && sessionId && identity.employeeId && deviceId ? (
             <div className="space-y-2">
               <p className="text-[11px] leading-5 text-neutral-500">
-                Hand this task to another employee. They take over this chat and continue its remaining to-dos.
+                Hand this {identity.label.toLowerCase()} to another employee. They take over this chat with its full history and continue its remaining to-dos.
               </p>
               <TaskReassignForm key={identityScope} scope={{ deviceId, employeeId: identity.employeeId, sessionId }}
-                taskId={identity.taskId} reason="Reassigned from chat settings. Take over this chat and continue its remaining to-dos."
+                taskId={identity.taskId || undefined} reason="Reassigned from chat settings. Take over this chat and continue its remaining to-dos."
                 className="space-y-3 rounded-lg border border-neutral-200 bg-white p-3" />
             </div>
           ) : null}
