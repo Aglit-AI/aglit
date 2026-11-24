@@ -27,8 +27,9 @@ status=0
 updates=$(cat)
 
 # Commits pushed straight from commit-tree (no ref holds them) must carry the
-# chat's session trailer; see scripts/dev/session-trailer.cjs.
-if [ -n "${AGLIT_SESSION_ID:-}${CODEX_THREAD_ID:-}${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$root/scripts/dev/session-trailer.cjs" ]; then
+# chat's session trailer when the shell names a chat or the commit has a Claude
+# co-author; see scripts/dev/session-trailer.cjs.
+if [ -f "$root/scripts/dev/session-trailer.cjs" ]; then
   pushed=$(printf '%s\n' "$updates" | awk '{ print $2 }' | grep -v '^0*$')
   if [ -n "$pushed" ]; then
     # shellcheck disable=SC2086

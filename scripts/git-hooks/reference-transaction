@@ -23,10 +23,10 @@ zero=0000000000000000000000000000000000000000
 updates=$(cat)
 [ -n "$updates" ] || exit 0
 
-# A branch moving to commits that no ref holds yet (a commit-tree commit this
-# chat just made) must carry the chat's session trailer; see
-# scripts/dev/session-trailer.cjs. Only runs in an agent shell.
-if [ -n "${AGLIT_SESSION_ID:-}${CODEX_THREAD_ID:-}${CLAUDE_CODE_SESSION_ID:-}" ] && command -v node >/dev/null 2>&1; then
+# A branch moving to commits that no ref holds yet (a commit-tree commit just
+# made here) must carry the chat's session trailer when the shell names a chat
+# or the commit has a Claude co-author; see scripts/dev/session-trailer.cjs.
+if command -v node >/dev/null 2>&1; then
   trailer_root=$(git rev-parse --show-toplevel 2>/dev/null) || trailer_root=
   if [ -n "$trailer_root" ] && [ -f "$trailer_root/scripts/dev/session-trailer.cjs" ]; then
     new_heads=$(printf '%s\n' "$updates" | awk '$3 ~ /^refs\/heads\// || $3 == "HEAD" { print $2 }' | grep -v '^0*$')
