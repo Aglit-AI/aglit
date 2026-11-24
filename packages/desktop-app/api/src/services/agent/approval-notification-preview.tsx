@@ -63,8 +63,15 @@ export async function closeApprovalNotificationCaptureBrowser(): Promise<void> {
  * network request, user profile or arbitrary local HTML is permitted. */
 let previewQueue: Promise<void> = Promise.resolve();
 let pendingPreviewCaptures = 0;
+const MAX_PENDING_PREVIEW_CAPTURES = 8;
 async function captureToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<Buffer> {
-  if (pendingPreviewCaptures >= 2) throw new Error('Notification preview queue is full.');
+  // Captures are serialized. One todo completion needs two (its proof and its
+  // notification) while other chats queue approval and terminal previews, so a
+  // cap of two rejected ordinary contention. Bound the backlog instead; each
+  // capture keeps its own 25s render deadline.
+  if (pendingPreviewCaptures >= MAX_PENDING_PREVIEW_CAPTURES) {
+    throw new Error(`Notification preview queue is full (${pendingPreviewCaptures} waiting).`);
+  }
   pendingPreviewCaptures++;
   const operation = previewQueue.then(() => renderToolPreviewBuffer(input));
   previewQueue = operation.then(() => {}, () => {});
@@ -215,6 +222,15 @@ export async function captureToolPreviewImage(
   outputPath: string,
   notificationImagePath?: string
 ): Promise<boolean> {
+  return (await captureToolPreviewImageWithReason(input, outputPath, notificationImagePath)) === null;
+}
+
+/** Same capture; returns null on success, otherwise the failure reason (never payload text). */
+export async function captureToolPreviewImageWithReason(
+  input: ToolPreviewCaptureInput,
+  outputPath: string,
+  notificationImagePath?: string
+): Promise<string | null> {
   try {
     const preview = await captureToolPreviewBuffer(input);
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
@@ -235,10 +251,12 @@ export async function captureToolPreviewImage(
         );
       }
     }
-    return true;
+    return null;
   } catch (error) {
-    console.warn('[tool-preview-capture] Failed:', error instanceof Error ? error.message : error);
-    return false;
+    const reason = error instanceof Error ? error.message : String(error);
+    // Desktop logs keep error level only; as a warning every failure was invisible.
+    console.error('[tool-preview-capture] Failed:', reason);
+    return reason;
   }
 }
 

@@ -25,7 +25,7 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import { normalizeProofBoundingBox } from '../../../proof-image-quality';
 import { resolveProofMedia } from '../../../proof-media-service';
-import { captureToolPreviewImage } from '../../../../agent/approval-notification-preview';
+import { captureToolPreviewImageWithReason } from '../../../../agent/approval-notification-preview';
 import { resolveAuditedToolPreviewResult } from '@aglit-ai/runtime-api/provider/conversation-history';
 
 // All valid actions for p1_todo
@@ -1354,15 +1354,14 @@ export class TodoTool extends BaseTool {
     const name = `todo-${todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}-${executionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
     const relative = path.join('proofs', 'tool-executions', name);
     const imagePath = path.join(sessionPath, relative);
-    if (
-      !(await captureToolPreviewImage(
-        { execution: { ...execution, result }, phase: 'response' },
-        imagePath
-      ))
-    ) {
+    const captureFailure = await captureToolPreviewImageWithReason(
+      { execution: { ...execution, result }, phase: 'response' },
+      imagePath
+    );
+    if (captureFailure !== null) {
       return {
         proof: null,
-        error: 'Could not render the source tool result as a notification image.',
+        error: `Could not render the source tool result as a notification image: ${captureFailure}`,
       };
     }
     return this.resolveProof(
