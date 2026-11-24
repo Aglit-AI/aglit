@@ -81,6 +81,53 @@ const readAvailableMemoryBytes = async (): Promise<number | null> => {
   return null;
 };
 
+type MemoryPressureProbe = {
+  level: 'normal' | 'warn' | 'critical' | null;
+  swapUsedBytes: number | null;
+  swapTotalBytes: number | null;
+};
+
+const SWAP_UNIT_BYTES: Record<string, number> = { K: 1024, M: 1024 ** 2, G: 1024 ** 3 };
+
+export const parseMacSwapUsage = (
+  output: string
+): { usedBytes: number; totalBytes: number } | null => {
+  const read = (label: string): number | null => {
+    const match = new RegExp(`${label} = ([0-9.]+)([KMG])`).exec(output);
+    if (!match) return null;
+    const value = Number(match[1]) * (SWAP_UNIT_BYTES[match[2]] ?? 1);
+    return Number.isFinite(value) ? Math.round(value) : null;
+  };
+  const usedBytes = read('used');
+  const totalBytes = read('total');
+  return usedBytes === null || totalBytes === null ? null : { usedBytes, totalBytes };
+};
+
+/** One bounded sysctl for the kernel's own pressure verdict and swap occupancy. */
+const readMemoryPressure = async (): Promise<MemoryPressureProbe> => {
+  const unknown: MemoryPressureProbe = { level: null, swapUsedBytes: null, swapTotalBytes: null };
+  if (process.platform !== 'darwin') return unknown;
+  try {
+    const { stdout } = await execFileAsync(
+      '/usr/sbin/sysctl',
+      ['kern.memorystatus_vm_pressure_level', 'vm.swapusage'],
+      { encoding: 'utf8', timeout: 1500, killSignal: 'SIGKILL' }
+    );
+    const levelMatch = /kern\.memorystatus_vm_pressure_level:\s*(\d+)/.exec(stdout);
+    const raw = levelMatch ? Number(levelMatch[1]) : NaN;
+    // Darwin reports 1 (normal), 2 (warn) and 4 (critical).
+    const level = raw === 1 ? 'normal' : raw === 2 ? 'warn' : raw === 4 ? 'critical' : null;
+    const swap = parseMacSwapUsage(stdout);
+    return {
+      level,
+      swapUsedBytes: swap?.usedBytes ?? null,
+      swapTotalBytes: swap?.totalBytes ?? null,
+    };
+  } catch {
+    return unknown;
+  }
+};
+
 const sampleSystemCpu = (): CpuSnapshot => {
   const cpus = os.cpus();
   let idleMs = 0;
@@ -306,6 +353,7 @@ export class ComputerMetricsService {
   private probesAtMs = 0;
   private probes: {
     memory: number | null;
+    pressure: MemoryPressureProbe;
     disk: Awaited<ReturnType<typeof readDiskUsage>>;
     sockets: Awaited<ReturnType<typeof readSupervisorSocketOccupancy>>;
     socketLimit: number;
@@ -318,12 +366,13 @@ export class ComputerMetricsService {
     // OS processes or filesystem work on the API thread, even on the first request.
     this.probeRefresh = Promise.all([
       readAvailableMemoryBytes(),
+      readMemoryPressure(),
       readDiskUsage(os.homedir()),
       readSupervisorSocketOccupancy(),
       readSocketLimit(),
     ])
-      .then(([memory, disk, sockets, socketLimit]) => {
-        this.probes = { memory, disk, sockets, socketLimit };
+      .then(([memory, pressure, disk, sockets, socketLimit]) => {
+        this.probes = { memory, pressure, disk, sockets, socketLimit };
         this.probesAtMs = Date.now();
         this.cachedMetrics = null;
       })
@@ -449,6 +498,9 @@ export class ComputerMetricsService {
         memoryUsedBytes: usedMemoryBytes,
         memoryTotalBytes: totalMemoryBytes,
         memoryPercent,
+        memoryPressureLevel: probes?.pressure.level ?? null,
+        swapUsedBytes: probes?.pressure.swapUsedBytes ?? null,
+        swapTotalBytes: probes?.pressure.swapTotalBytes ?? null,
         diskUsedBytes: diskUsage?.usedBytes ?? null,
         diskTotalBytes: diskUsage?.totalBytes ?? null,
         diskPercent: diskUsage?.percentUsed ?? null,

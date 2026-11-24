@@ -98,6 +98,16 @@ $defs:
         type:
           - number
           - 'null'
+      memoryPressureLevel:
+        type:
+          - string
+          - 'null'
+        enum:
+          - normal
+          - warn
+          - critical
+          - null
+        description: Kernel memory pressure (macOS); warn or critical marks the device pressured even when memoryPercent is below its threshold.
       thresholds:
         type: object
         additionalProperties: false

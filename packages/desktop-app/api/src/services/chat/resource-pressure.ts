@@ -20,6 +20,7 @@ export interface ProviderDispatchResourceGuardDecision {
   cpuCoreCount: number | null;
   saturatedCpuCoreCount: number | null;
   memoryPercent: number | null;
+  memoryPressureLevel: 'normal' | 'warn' | 'critical' | null;
   thresholds: ProviderDispatchResourceGuardThresholds;
 }
 
@@ -55,6 +56,7 @@ export const evaluateProviderDispatchResourcePressure = (
   const systemCpuPercent = metrics.system.cpuPercent ?? null;
   const cpuCoreCount = metrics.system.cpuCoreCount ?? null;
   const memoryPercent = metrics.system.memoryPercent ?? null;
+  const memoryPressureLevel = metrics.system.memoryPressureLevel ?? null;
   const saturatedCpuCoreCount = Array.isArray(metrics.system.cpuCorePercents)
     ? metrics.system.cpuCorePercents.filter(percent => percent >= thresholds.cpuCorePercent).length
     : (metrics.system.saturatedCpuCoreCount ?? null);
@@ -72,7 +74,12 @@ export const evaluateProviderDispatchResourcePressure = (
     typeof memoryPercent === 'number' &&
     Number.isFinite(memoryPercent) &&
     memoryPercent >= thresholds.memoryPercent;
-  const pressured = (highSystemCpu && highCpuCoreSaturation) || highMemory;
+  // memoryPercent counts inactive/speculative pages as available and ignores the
+  // compressor and swap: a 16 GB Mac with 18 GB swapped out reads ~83%. The kernel's
+  // own pressure level is the authoritative memory overload signal when it is known.
+  const kernelMemoryPressure =
+    memoryPressureLevel === 'warn' || memoryPressureLevel === 'critical';
+  const pressured = (highSystemCpu && highCpuCoreSaturation) || highMemory || kernelMemoryPressure;
   const shouldAlert = mode !== 'off' && pressured;
   const shouldBlock = mode === 'block' && pressured;
   const cpuText =
@@ -82,7 +89,8 @@ export const evaluateProviderDispatchResourcePressure = (
       ? `${saturatedCpuCoreCount}/${cpuCoreCount} CPU cores >= ${thresholds.cpuCorePercent}%`
       : 'CPU core saturation unknown';
   const memoryText =
-    typeof memoryPercent === 'number' ? `memory ${memoryPercent}%` : 'memory unknown';
+    (typeof memoryPercent === 'number' ? `memory ${memoryPercent}%` : 'memory unknown') +
+    (memoryPressureLevel ? ` (kernel pressure ${memoryPressureLevel})` : '');
 
   return {
     mode,
@@ -97,6 +105,7 @@ export const evaluateProviderDispatchResourcePressure = (
     cpuCoreCount,
     saturatedCpuCoreCount,
     memoryPercent,
+    memoryPressureLevel,
     thresholds,
   };
 };
