@@ -245,6 +245,12 @@ const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): 
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
 const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
+// Mount only the newest rows. Older loaded rows are rebuilt synchronously, with
+// the reading position restored before paint, once the reader scrolls within
+// TIMELINE_ROW_REVEAL_TRIGGER_PX of the top, so there is no loading state or
+// flicker. Back at the bottom, the window trims to the newest rows again.
+const TIMELINE_ROW_WINDOW = 12;
+const TIMELINE_ROW_REVEAL_TRIGGER_PX = 1200;
 const TOOL_DETAIL_FULL_DATA_SCAN_LIMIT = 200;
 
 const defaultFormatTimestamp = (value: Date | string): string => {
@@ -2939,6 +2945,60 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const contentResizeFrameRef = useRef<number | null>(null);
   const smoothScrollFrameRef = useRef<number | null>(null);
   const olderHistoryLoadPendingRef = useRef(false);
+  const timelineKeys = useMemo(
+    () => displayItems.map((item, index) => buildTimelineItemKey(session.id, item, index)),
+    [displayItems, session.id]
+  );
+  // Row window (TIMELINE_ROW_WINDOW): the key of the first mounted row. Keyed by
+  // row, so streamed rows append inside the window and fetched pages prepend
+  // above it without moving what is mounted.
+  const rowWindowRef = useRef({
+    sessionKey: null as string | null,
+    startKey: null as string | null,
+    // A restored reading position may sit in older rows: mount every row until
+    // the reader is back at the end.
+    mountAll: false,
+    // Mount the next older rows on the next render (local reveal or a fetched page).
+    reveal: false,
+  });
+  const [rowWindowVersion, setRowWindowVersion] = useState(0);
+  const rowWindowStart = (() => {
+    const state = rowWindowRef.current;
+    const sessionKey = session.id || sessionId || '';
+    if (state.sessionKey !== sessionKey) {
+      state.sessionKey = sessionKey;
+      state.startKey = null;
+      state.reveal = false;
+      state.mountAll = !isAtBottomRef.current;
+    }
+    if (state.mountAll) {
+      state.startKey = null;
+      return 0;
+    }
+    let start = state.startKey === null ? -1 : timelineKeys.indexOf(state.startKey);
+    if (start < 0) start = Math.max(0, timelineKeys.length - TIMELINE_ROW_WINDOW);
+    if (state.reveal && start > 0) {
+      start = Math.max(0, start - TIMELINE_ROW_WINDOW);
+      state.reveal = false;
+    }
+    state.startKey = timelineKeys[start] ?? null;
+    return start;
+  })();
+  const rowWindowStartRef = useRef(rowWindowStart);
+  rowWindowStartRef.current = rowWindowStart;
+  // Returning to the end trims the window back to the newest rows. Trimmed rows
+  // are above the viewport, so the visible rows do not move.
+  useEffect(() => {
+    if (!isAtBottom || olderHistoryRestoreRef.current?.pending) return;
+    const state = rowWindowRef.current;
+    if (!state.mountAll && timelineKeys.length - rowWindowStartRef.current <= TIMELINE_ROW_WINDOW) return;
+    state.mountAll = false;
+    state.reveal = false;
+    state.startKey = null;
+    setRowWindowVersion(version => version + 1);
+    // Only the transition to the end trims; reveals while at the end must not loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAtBottom]);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [subtasksParentMessage, setSubtasksParentMessage] = useState<AssistantChainMessage | null>(
     null
@@ -3850,7 +3910,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       }
     }
     olderHistoryRestoreRef.current = null;
-  }, [displayItems, effectiveLoadingOlderHistory]);
+  }, [displayItems, effectiveLoadingOlderHistory, rowWindowVersion]);
 
   // An explicit send takes the user to the new message even after they scrolled up.
   const previousUserMessageSentCounterRef = useRef(userMessageSentCounter);
@@ -3994,13 +4054,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   };
 
   const handleLoadOlderHistory = useCallback(async () => {
-    if (!effectiveHasOlderHistory || !canRequestOlderHistory ||
-        effectiveLoadingOlderHistory || olderHistoryLoadPendingRef.current) return;
-    olderHistoryLoadPendingRef.current = true;
-    // Loading history expresses reading intent even when the current page fits.
-    // Pause before layout effects can follow the newly loaded page's tail.
-    pauseTimelineFollowing();
-    trackTimelineEvent('chat_history_load_older_clicked');
+    // Rows already loaded but outside the row window are rebuilt locally: no
+    // request, no loading state, and following is left as it is.
+    const revealLoadedRows = rowWindowStartRef.current > 0;
+    if (revealLoadedRows) {
+      if (olderHistoryRestoreRef.current?.pending) return;
+    } else {
+      if (!effectiveHasOlderHistory || !canRequestOlderHistory ||
+          effectiveLoadingOlderHistory || olderHistoryLoadPendingRef.current) return;
+      olderHistoryLoadPendingRef.current = true;
+      // Loading history expresses reading intent even when the current page fits.
+      // Pause before layout effects can follow the newly loaded page's tail.
+      pauseTimelineFollowing();
+      trackTimelineEvent('chat_history_load_older_clicked');
+    }
 
     const container = scrollContainerRef.current;
     if (container) {
@@ -4019,6 +4086,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             .timelineEntryKey ?? null,
         pending: true,
       };
+    }
+    // The fetched page (or the hidden loaded rows) mounts in the same commit
+    // the restore effect anchors, so it never paints at the wrong position.
+    rowWindowRef.current.reveal = true;
+    if (revealLoadedRows) {
+      setRowWindowVersion(version => version + 1);
+      return;
     }
 
     if (onLoadOlderHistory) {
@@ -4054,7 +4128,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   useEffect(() => {
     const root = scrollContainerRef.current;
     const boundary = olderHistoryBoundaryRef.current;
-    if (!root || !boundary || !displayItems.length || !effectiveHasOlderHistory ||
+    const revealsLoadedRows = rowWindowStart > 0;
+    if (!root || !boundary || !displayItems.length || !(effectiveHasOlderHistory || revealsLoadedRows) ||
         typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting) || smoothScrollFrameRef.current !== null) return;
@@ -4062,13 +4137,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       // interpreting a transient top-of-list intersection as a request.
       if (!initialViewportReadyRef.current && root.scrollHeight > root.clientHeight) return;
       requestOlderHistoryRef.current();
-    }, { root, rootMargin: `${TIMELINE_OLDER_HISTORY_TRIGGER_PX}px 0px 0px` });
+    }, { root, rootMargin: `${revealsLoadedRows ? TIMELINE_ROW_REVEAL_TRIGGER_PX : TIMELINE_OLDER_HISTORY_TRIGGER_PX}px 0px 0px` });
     // A page can leave the boundary visible (for example above task receipts).
     // Observe it again when a page advances, including pages containing only
     // hidden/overlapping tools, without requiring another wheel/touch gesture.
     observer.observe(boundary);
     return () => observer.disconnect();
-  }, [effectiveHasOlderHistory, displayItems.length, session.id,
+  }, [effectiveHasOlderHistory, displayItems.length, session.id, rowWindowStart,
     session.sessionContext?.nextMessageCursor, session.sessionContext?.nextMessageOffset,
     session.sessionContext?.nextToolExecutionOffset]);
 
@@ -4175,18 +4250,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     };
   }, []);
 
-  useTimelineEntryMotion(
-    timelineContentRef,
-    session.id,
-    displayItems.map((item, index) => buildTimelineItemKey(session.id, item, index))
-  );
+  useTimelineEntryMotion(timelineContentRef, session.id, timelineKeys);
 
   const renderedItems = useMemo(() => {
-    return displayItems.map((item, index) => ({
-      key: buildTimelineItemKey(session.id, item, index),
-      content: renderTimelineItem(item, index),
-    }));
-  }, [displayItems, renderTimelineItem, session.id]);
+    const rows = [];
+    for (let index = rowWindowStart; index < displayItems.length; index++) {
+      rows.push({ key: timelineKeys[index], content: renderTimelineItem(displayItems[index], index) });
+    }
+    return rows;
+  }, [displayItems, renderTimelineItem, rowWindowStart, timelineKeys]);
 
   const hidePrewarmStreaming =
     !effectiveShowHiddenMessages &&
@@ -4624,7 +4696,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ref={timelineContentRef}
           className={`flex flex-col min-h-full ${timelineConversationPaddingClass}`}
         >
-          {effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
+          {rowWindowStart > 0 ? (
+            // Loaded rows outside the window: an empty boundary, never a loading label.
+            <div ref={olderHistoryBoundaryRef} aria-hidden="true" className="h-px w-full" />
+          ) : effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
             <div ref={olderHistoryBoundaryRef} className="flex w-full justify-center pb-3">
               <button
                 type="button"
