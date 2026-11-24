@@ -406,10 +406,8 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Terminal sessions](terminal.md) — p1_terminal with action: "type" sends text literally.
 - [Todo mobile image contract](todo-mobile-image-contract.md) — > Readable guide: Tasks.
 - [Tool approval visual context](tool-approval-visual-context.md) — Approval-gated tools use one deny-by-default visual-context boundary in the desktop API before a pending approval is persisted, rendered, or relayed to notif…
-- [Tool Preview Proof and Focus Contract](tool-preview-focus-controls.md) — Tool previews are evidence surfaces, not implicit navigation controls.
 - [Custom tool runtime dependencies](tool-runtime-dependency-packaging.md) — Tools exported under action-tools/tools must load outside the repository.
 - [Unmanaged local employee setup](unmanaged-local-employee-setup.md) — The responsive UnmanagedEmployeeSetup form in @aglit-ai/shared-ui is intended for the host Electron web shell and web/mobile-sized viewports.
-- [User-facing proof cards](user-facing-proof-cards.md) — > Readable guide: Proof.
 - [Web chat attention event ownership](web-chat-attention-events.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 
 ## Skills (`skills/`)

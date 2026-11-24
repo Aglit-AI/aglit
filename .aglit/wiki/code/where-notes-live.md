@@ -20,7 +20,7 @@ A note that describes a retired design is removed. Two of those designs are gone
 | `docs/notifications.md` | [Notifications](../product/notifications.md) |
 | `docs/development/folder-sync.md` | [Project files](../product/folder-sync.md) |
 | `docs/development/staging-environment.md` | [Environments](../product/environments.md) |
-| `docs/user-facing-proof-cards.md` and `docs/architecture/todo-visual-proof-completion.md` | [Proof](../product/proof.md) |
+| `docs/architecture/todo-visual-proof-completion.md` | [Proof](../product/proof.md) |
 | `docs/saved-skills-codex.md` and `docs/root-workspace-guidance.md` | [Skills](../product/skills.md) |
 | `docs/team-invitation-web-acceptance.md` | [Invitations](../product/invitations.md) |
 | `docs/development/appearance.md` | [Appearance](../product/appearance.md) |

@@ -32,6 +32,8 @@ Web and mobile share chat settings. Renaming updates the existing chat or linked
 
 The stream rail opens the selected stream in the chat's viewer. Settings → Audit opens recorded frames and actions separately. Thumbnails keep their order by creation time; frame updates do not move them.
 
+Tool previews show saved proof for that execution, not a newer live frame. Opening an image or a tool detail does not focus the source. Offer a separate focus control only when the backend supplies both proof and an exact target; do not infer the target from the title or URL. The tool pill opens details when the timeline preview is clipped.
+
 Animate newly appended messages and transitions between tool previews, not initial or backfilled history. Respect reduced motion.
 
-See [Chat in the project wiki](../.aglit/wiki/product/chat.md) and [current runtime tools](agent-guidance/current-runtime-tools.md).
+See [Chat](../.aglit/wiki/product/chat.md) and [Proof](../.aglit/wiki/product/proof.md) in the project wiki, and [current runtime tools](agent-guidance/current-runtime-tools.md).
