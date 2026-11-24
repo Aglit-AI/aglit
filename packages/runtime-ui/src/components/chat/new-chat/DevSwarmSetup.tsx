@@ -40,7 +40,8 @@ const when = (iso?: string) => iso ? new Date(iso).toLocaleString([], { month: '
 
 type Step = { id: string; title: string; what: string; ok: boolean | null; status: ReactNode; agent?: string; body?: ReactNode; actions?: ReactNode };
 
-function setupBrief(path: string, setup: Setup, steps: Step[]) {
+// whole: the full setup (ends with the load test); otherwise one step's Fix.
+function setupBrief(path: string, setup: Setup, steps: Step[], whole = false) {
   const { base, integration } = setup.branches;
   const todo = steps.filter(step => step.ok === false && step.agent);
   return [
@@ -50,7 +51,9 @@ function setupBrief(path: string, setup: Setup, steps: Step[]) {
     'Steps still open on the project page Setup tab:',
     ...todo.map((step, index) => `${index + 1}. ${step.title}: ${step.agent}`),
     '',
-    'Finish with the stress test (p1_repo action stress_test, call until dev_stress.state is passed, failed or unavailable) and report its numbers, then the state of each step above. Ask me only for a real decision or a human-only action.',
+    whole ? 'Finish with the stress test (p1_repo action stress_test, call until dev_stress.state is passed, failed or unavailable) and report its numbers, then the state of each step above.'
+      : 'Report the state of this step when done. Do not run the stress test.',
+    'Ask me only for a real decision or a human-only action.',
   ].join('\n');
 }
 
@@ -208,7 +211,7 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
         </div>
         <span className="text-sm">{done} of {required.length} ready</span>
         {onStartProjectChat && <button type="button" className={primary} disabled={!!busy || !open.length}
-          onClick={() => void startChat(setupBrief(path, setup, steps))}>
+          onClick={() => void startChat(setupBrief(path, setup, steps, true))}>
           {busy === 'chat' ? 'Starting chat…' : 'Set up dev swarm'}
         </button>}
       </div>
