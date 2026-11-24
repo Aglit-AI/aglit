@@ -114,6 +114,8 @@ if (serial) {
 
 // Electron and provider adapters consume this package's declared dist/node exports.
 // Build it after Types on clean runners, rather than relying on a developer cache.
-run('pnpm --filter @aglit-ai/runtime-api run build:node');
+// `pnpm -C` instead of `--filter`: pnpm 12 writes a filtered run's task state at a path that
+// exceeds MAX_PATH in Windows Pipeline build directories and fails with os error 3.
+run('pnpm -C ../runtime-api run build:node');
 
 run('pnpm run smart-rebuild');
