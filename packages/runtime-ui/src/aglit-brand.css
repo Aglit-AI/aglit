@@ -419,12 +419,13 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge {
    stay opaque. The backdrop only dims, it no longer blurs. */
 :root {
   --aglit-ease-spring: cubic-bezier(0.32, 1.25, 0.6, 1);
-  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.88);
+  /* Mostly opaque so dialog text stays legible over busy pages; the blur still hints at what is behind. */
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.96);
   --aglit-glass-edge: rgb(255 255 255 / 0.55);
   --aglit-glass-filter: blur(28px) saturate(1.8);
 }
 html.dark {
-  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.86);
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.95);
   --aglit-glass-edge: rgb(255 255 255 / 0.09);
 }
 :root:root :is(.aglit-overlay-surface, [data-appearance-surface='dialog'])[data-dialog-layout='modal'],
@@ -440,11 +441,11 @@ html.dark {
   background-color: transparent;
 }
 [data-dialog-root='true'].aglit-motion-fade {
-  background-color: rgb(0 0 0 / 0.28);
+  background-color: rgb(0 0 0 / 0.34);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 0 0 / 0.42); }
+html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 0 0 / 0.5); }
 
 /* Dialog motion: a light spring in, a quick fade and shrink out. */
 @keyframes aglit-dialog-in {
@@ -464,7 +465,7 @@ html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 
    translucent, so the blurred page shows through the whole panel. */
 :root:root :is([data-dialog-layout='modal'], .aglit-overlay-surface[data-responsive-overlay-layout='desktop']:not([data-dialog-layout]),
   .aglit-dialog-mobile-page, .aglit-motion-page[data-motion-state]) .bg-white {
-  background-color: rgb(var(--aglit-color-raised-rgb) / 0.6) !important;
+  background-color: rgb(var(--aglit-color-raised-rgb) / 0.9) !important;
 }
 :root:root:root:root:root :is([data-dialog-layout], .aglit-overlay-surface) > :is(.bg-white.flex-shrink-0, .bg-white.flex-none) {
   background-color: transparent !important;
@@ -473,7 +474,7 @@ html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 
    legibility, with the app faintly visible through a heavy blur. */
 :root:root [data-dialog-root='true'].aglit-dialog-mobile-page,
 :root:root .aglit-motion-page[data-motion-state] {
-  background-color: rgb(var(--aglit-color-surface-rgb) / 0.88) !important;
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.96) !important;
   -webkit-backdrop-filter: blur(36px) saturate(1.7);
   backdrop-filter: blur(36px) saturate(1.7);
 }
@@ -686,5 +687,5 @@ html.dark .aglit-chat-attention-pill { background-color: rgb(255 255 255 / 0.12)
   backdrop-filter: blur(36px) saturate(1.7);
 }
 :root:root [data-dialog-layout="compact-fullscreen"] .bg-white {
-  background-color: rgb(var(--aglit-color-raised-rgb) / 0.6) !important;
+  background-color: rgb(var(--aglit-color-raised-rgb) / 0.9) !important;
 }
