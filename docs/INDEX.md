@@ -51,7 +51,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Filtering diagnostic logs](agent-guidance/logging-context.md) — Desktop API tool execution carries sessionId, taskId, employeeId, and userId through AsyncLocalStorage.
 - [Aglit guidance](agent-guidance/managed-deploy-and-device-identity.md) — Managed Mac startup runs Tart with --no-graphics; the Aglit host app owns the visible device view and input.
 - [Administrative legacy Mac VM config pin recovery](agent-guidance/managed-mac-config-pin-recovery.md) — Normal enrollment still requires the original raw config pin, or an already installed matching canonical pin.
-- [Task-session image loading](agent-guidance/manager-session-image-access.md) — p1_chat get retains message attachment sessionAssetUri values and, when requested, full tool execution proof metadata.
 - [MCP input discovery and validation](agent-guidance/mcp-schema-registration.md) — The local stdio catalog builds permitted first-party action contracts with exactActionSchema; SSE decorates the generated catalog with addFrameworkParamsToSc…
 - [Agent memories (durable facts)](agent-guidance/memories.md) — Short, verified facts that save the next agent time.
 - [Microsoft Store English (US) listing draft](agent-guidance/microsoft-store-listing.md) — Prepared for product 9NXF276M579P, candidate 5.0.16081, source addaf9507e99b44b17be35ff1d143c53fd37af8b.
@@ -343,7 +342,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Cloudflare KV operation budget](cloudflare-kv-operation-budget.md) — The USER_SESSIONS namespace was the dominant hot namespace on 2026-07-22.
 - [Codex native session lifecycle](codex-native-session-lifecycle.md) — Remote and mobile Aglit surfaces dispatch through the original device's admitted native history binding.
 - [Codex OAuth realtime voice investigation](codex-oauth-realtime-voice.md) — > Readable guide: Voice.
-- [Codex quota investigation (AGLE-2166)](codex-quota-overhead.md) — The native log for AGLE-1962 reports the codex limit at 47% used at 11:22:41 UTC, with primary.window_minutes: 10080 (weekly).
 - [Signed Codex proxy upstream lifecycle](codex-signed-proxy-upstream-lifecycle.md) — The local signer snapshots an upstream generation when it accepts an HTTP request.
 - [Codex terminal failure recovery](codex-turn-failure-recovery.md) — AGLI-30 owns terminal turn.failed handling in the Codex adapter and its request-handler exit path.
 - [Aglit Computer Use CLI reference](computer-use-cli-reference.md) — See the quick start and feature guide.
@@ -374,7 +372,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native mobile voice transport ownership](native-mobile-voice-lifecycle.md) — > Readable guide: Voice.
 - [New-chat voice capture](new-chat-voice-capture.md) — > Readable guide: Voice.
 - [Notifications](notifications.md) — The authenticated attention stream is per user, not per device.
-- [Physical Mobile Stream Release Evidence](physical-mobile-stream-release-evidence.md) — Physical mobile stream evidence is an optional QA artifact for release confidence and regression investigation.
 - [Pipeline dashboard](pipeline-dashboard.md) — packages/public-api/src/worker/pipeline-shell.ts serves the authenticated release operations UI.
 - [Provider dispatch resource guard](provider-dispatch-resource-guard.md) — The email relay's diagnostic append path now uses the existing in-place log rotation at 8 MiB.
 - [Provider generation handoff lifecycle](provider-generation-handoff-lifecycle.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
@@ -394,7 +391,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Standup project email updates](standup-project-email-updates.md) — Manager standups may send proactive project/task digests under the user's existing notification authorization.
 - [Task execution and resource recovery](task-runtime-recovery.md) — > Readable guide: Tasks.
 - [Task chats and lifecycle](tasks.md) — The task definition owns task identity.
-- [Team invitation web acceptance](team-invitation-web-acceptance.md) — > Readable guide: Invitations.
 - [Terminal sessions](terminal.md) — p1_terminal with action: "type" sends text literally.
 - [Tool approval visual context](tool-approval-visual-context.md) — Approval-gated tools use one deny-by-default visual-context boundary in the desktop API before a pending approval is persisted, rendered, or relayed to notif…
 - [Custom tool runtime dependencies](tool-runtime-dependency-packaging.md) — Tools exported under action-tools/tools must load outside the repository.
