@@ -9,6 +9,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { TaskService } from '../task/task-service';
 import { readTaskListModelUsage } from '../task/task-session-lifecycle';
+import { readModelBenchmarks, type ModelBenchmark } from './model-benchmarks';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { customerPhoneScope } from './customer-phone-scope';
@@ -31,6 +32,7 @@ type FleetDevice = {
     disk_used_bytes?: number; disk_total_bytes?: number };
   tasks?: { running: number; queued: number };
   employees?: EmployeeWeek[];
+  model_benchmarks?: ModelBenchmark[];
   free_disk_bytes?: number;
   last_error?: string;
   controller_lease?: PipelineHealth['lease'];
@@ -144,13 +146,17 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     ? path.join(app.getPath('home'), '.aglit-ai', 'pipelines', 'device') : path.join(storage.userDataPath, 'pipelines');
   const stagingHealth = readPipelineHealth(stagingRoot);
   const currentHealth = currentRoot === stagingRoot ? stagingHealth : readPipelineHealth(currentRoot);
-  const [catalog, current, disk, config, scope, accounts, taskStats] = await Promise.all([
+  const [catalog, current, disk, config, scope, accounts, taskStats, benchmarks] = await Promise.all([
     stagingHealth, currentHealth,
     statfs(storage.userDataPath).catch(() => undefined),
     container.resolve(SystemSettingsService).getSettings().catch(() => undefined),
     customerPhoneScope(storage, employeeId).catch(() => null),
     signedInAccounts(storage),
     localTaskStats().catch(() => undefined),
+    readModelBenchmarks(storage, Date.now() - EMPLOYEE_WINDOW_MS).catch(error => {
+      console.warn('[FleetHealth] Model benchmarks unavailable', error);
+      return undefined;
+    }),
   ]);
   if (scope) await scope.scope.assertCurrent();
   context.abortSignal?.throwIfAborted();
@@ -166,7 +172,7 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     device_id: deviceId, name: assigned.find(device => device.deviceId === deviceId)?.displayName ?? name ?? 'This computer',
     availability: 'online', profile, version: app.getVersion(), free_disk_bytes: freeDisk,
     anywhere_access: config ? config.enableAnywhereAccess ? 'enabled' : 'disabled' : 'unknown', signed_in_accounts: accounts,
-    metrics: localMetrics(), tasks: taskStats?.tasks, employees: taskStats?.employees,
+    metrics: localMetrics(), tasks: taskStats?.tasks, employees: taskStats?.employees, model_benchmarks: benchmarks,
     controller_lease: profile === 'staging' ? stagingLease : current.lease, staging_pipelines: stagingPipelines, issues,
     last_error: catalog.catalogStatus === 'unavailable' ? 'Staging Pipeline catalog could not be read' :
       stagingError ?? current.lastError,

@@ -26,7 +26,7 @@ export function recordSessionModelUsage(input: {
   );
 }
 
-type ModelUsageRow = {
+export type ModelUsageRow = {
   model: string | null; inputTokens: number; outputTokens: number; cachedInputTokens: number | null;
 };
 
@@ -38,7 +38,7 @@ const USD_PER_MILLION_TOKENS: ReadonlyMap<string, readonly [number, number, numb
   ['gpt-5.2-codex', [1.75, 0.175, 14]],
 ]);
 
-function summarizeModelUsage(rows: ModelUsageRow[]) {
+export function summarizeModelUsage(rows: ModelUsageRow[]) {
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens: number | null = null;

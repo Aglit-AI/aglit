@@ -72,6 +72,45 @@ $defs:
             worked: {type: integer, minimum: 0, description: Tasks updated in the window.}
             cost_usd: {type: number, minimum: 0, description: Estimated model spend on the worked tasks.}
             cost_partial: {type: boolean, description: Some worked tasks used models without a known price.}
+      model_benchmarks:
+        type: array
+        maxItems: 40
+        description: Past 7 days of chats on this computer by model and reasoning effort; raw counters only, no task or message text.
+        items:
+          type: object
+          additionalProperties: false
+          required: [model, effort, sessions, turns, timed_turns, working_ms, waiting_ms, input_tokens, output_tokens, cached_input_tokens, questions, approvals_requested, approvals_approved, approvals_rejected, tool_calls, tool_failures, failed_turns, stuck_sessions, model_stops, user_stops, todos, todos_completed, todos_cancelled, todos_reopened, tasks, tasks_completed, rated_good, rated_bad]
+          properties:
+            model: {type: string}
+            effort: {type: string}
+            sessions: {type: integer, minimum: 0}
+            turns: {type: integer, minimum: 0}
+            timed_turns: {type: integer, minimum: 0}
+            working_ms: {type: integer, minimum: 0}
+            waiting_ms: {type: integer, minimum: 0}
+            input_tokens: {type: integer, minimum: 0}
+            output_tokens: {type: integer, minimum: 0}
+            cached_input_tokens: {type: integer, minimum: 0}
+            questions: {type: integer, minimum: 0}
+            approvals_requested: {type: integer, minimum: 0}
+            approvals_approved: {type: integer, minimum: 0}
+            approvals_rejected: {type: integer, minimum: 0}
+            tool_calls: {type: integer, minimum: 0}
+            tool_failures: {type: integer, minimum: 0}
+            failed_turns: {type: integer, minimum: 0}
+            stuck_sessions: {type: integer, minimum: 0}
+            model_stops: {type: integer, minimum: 0}
+            user_stops: {type: integer, minimum: 0}
+            todos: {type: integer, minimum: 0}
+            todos_completed: {type: integer, minimum: 0}
+            todos_cancelled: {type: integer, minimum: 0}
+            todos_reopened: {type: integer, minimum: 0}
+            tasks: {type: integer, minimum: 0}
+            tasks_completed: {type: integer, minimum: 0}
+            rated_good: {type: integer, minimum: 0}
+            rated_bad: {type: integer, minimum: 0}
+            cost_usd: {type: number, minimum: 0}
+            cost_partial: {type: boolean}
       last_error: {type: string}
       issues:
         type: array

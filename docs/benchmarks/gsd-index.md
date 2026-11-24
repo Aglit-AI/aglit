@@ -49,3 +49,26 @@ Options:
 - **Not randomized:** each model was used in a different period, so differences also include changes in the app and in the work.
 - **Two people:** requests come from two people, one of them about 70%.
 - **One profile per run:** each device keeps its own Staging data.
+
+## In the app: Devices → Benchmarks
+
+The Tasks page health button (Devices dialog) has a **Benchmarks** tab. Each computer
+answering `fleet_health` returns `model_benchmarks`: raw counters for chats active in the
+past 7 days, grouped by the model that produced most output tokens and the effective
+reasoning effort (session override → legacy session setting for unmanaged agents → agent
+default → "Provider default"). The dialog sums groups across computers, then shows rates.
+Groups under 10 chats are hidden by default; green marks the best group per metric.
+
+| Metric | Source |
+| --- | --- |
+| Tasks completed, satisfaction | Linked task status/resolution; 👍/👎 from the review rating in `resolutionNote` |
+| Questions, approvals per chat | `chat_session_usage_events` (`question`, `approvalRequested/Approved/Rejected`) |
+| Quit with open todos | `stoppedOpenTodos`: an ordinary (not failed) turn ended with open todos, raised when the pending-todo reminder is queued |
+| Stopped by a person | `stoppedTurn`: lifecycle set to `stopped` during a running/awaiting-input turn |
+| Working time | `chat_session_turn_time`: turn wall time minus time awaiting a person |
+| Todos given up | `todo-list.json` cancellations except `no_longer_needed`; reopened todos shown alongside |
+| Tokens, cost | `chat_session_model_usage`; cost only for priced models |
+| Tool failures, system failures | usage events; failed turns and failed/recovered/restarted runs (not counted against the model) |
+
+Counters started Nov 23 2026; turn time, model quits and person stops start with the
+release that added this tab, so early numbers cover fewer turns than chats.
