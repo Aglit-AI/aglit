@@ -167,9 +167,9 @@ export const classifyWebRtcCandidatePair = (
 ): 'direct-lan' | 'direct-public' | 'host-relay' | 'tailnet' | 'unknown' => {
   if (!local || !remote) return 'unknown';
   const candidates = [local, remote];
+  if (candidates.some(candidate => candidate.candidateType === 'relay')) return 'host-relay';
   const addresses = candidates.map(getRouteCandidateAddress);
   if (addresses.some(isWebRtcTailnetAddress)) return 'tailnet';
-  if (candidates.some(candidate => candidate.candidateType === 'relay')) return 'host-relay';
   if (addresses.some(address => !address || address.endsWith('.local'))) return 'unknown';
   const isLanAddress = (address: string) =>
     /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|f[cd][\da-f]{2}:|fe[89ab][\da-f]:)/.test(address);

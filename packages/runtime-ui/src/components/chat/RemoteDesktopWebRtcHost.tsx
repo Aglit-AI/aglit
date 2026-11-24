@@ -4123,7 +4123,7 @@ export function RemoteDesktopWebRtcHostProvider({
                   jitter = Math.max(jitter, getFiniteNumber(report.jitter) ?? 0);
                 }
               });
-              const shouldBackOff = route === 'host-relay' || route === 'tailnet' ||
+              const shouldBackOff = route === 'host-relay' ||
                 rttSwing >= 0.04 || jitter >= 0.03;
               stableSamples = shouldBackOff ? 0 : stableSamples + 1;
               if (shouldBackOff === backedOff || (!shouldBackOff && stableSamples < 4)) return;

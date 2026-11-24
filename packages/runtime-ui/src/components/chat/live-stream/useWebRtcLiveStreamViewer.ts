@@ -3636,7 +3636,7 @@ export const useWebRtcLiveStreamViewer = ({
         remoteCandidate = stats.get(selectedCandidatePair.remoteCandidateId) ?? null;
       }
       const route = classifyWebRtcCandidatePair(localCandidate, remoteCandidate);
-      setIsRelayedConnection(route === 'host-relay' || route === 'tailnet');
+      setIsRelayedConnection(route === 'host-relay');
 
       const now = Date.now();
       const sample: ViewerQualityStatsSample = {
