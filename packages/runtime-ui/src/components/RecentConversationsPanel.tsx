@@ -3163,6 +3163,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '');
                 const attentionLabel = conversationAttentionLabel(summary, activeEntry);
                 const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
+                // The latest message or thought, under the title.
+                const previewParts = resolveRecentConversationPreviewParts(
+                  summary,
+                  conversations[summary.id]
+                );
+                const assistantPreviewText = collapseDisplayText(
+                  previewParts.latestMessage ?? previewParts.fallbackText ?? ''
+                );
                 const isHighlightedConversation =
                   isConversationHighlighted?.(summary, context) === true;
                 const isSelectedConversation =
@@ -3253,12 +3261,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                 <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
                               ) : null}
                             </div>
-                            {summary.agentName ? (
+                            {assistantPreviewText ? (
                               <div
-                                className={`min-w-0 truncate text-xs text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
-                                title={collapseDisplayText(summary.agentName)}
+                                className={`min-w-0 truncate text-[13px] ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : 'text-neutral-500'}`}
                               >
-                                {collapseDisplayText(summary.agentName)}
+                                {assistantPreviewText}
                               </div>
                             ) : null}
                           </div>
