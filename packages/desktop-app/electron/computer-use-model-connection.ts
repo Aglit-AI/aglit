@@ -314,12 +314,21 @@ async function prepareComputerUseGrokConnections(storage: FileStorageManager, ow
       python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime });
     const unmount = mountLocalModelConnection(owner.ownerId, account.id, async () => {
       try { return await read(); }
-      catch { await assertOwner(); return { id: account.id, name: 'Grok account', kind: 'local', available: false,
+      catch (error) { reportUnavailable('Grok ' + account.id, error); await assertOwner(); return { id: account.id, name: 'Grok account', kind: 'local', available: false,
         models: [], native_voice: false, credentialInfo: { email: null, location: path.join(account.home, 'auth.json') },
         dispatch: async () => { throw Error('Original Grok account unavailable'); } }; }
     }, stop.signal);
     discovery.accounts.set(account.id, { home: account.home, stop, unmount });
   }
+}
+
+/** Says once per distinct reason why an account reads as unavailable; the fallback otherwise hides it. */
+const reportedUnavailable = new Set<string>();
+function reportUnavailable(label: string, error: unknown) {
+  const reason = `${label}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
+  if (reportedUnavailable.has(reason) || reportedUnavailable.size > 64) return;
+  reportedUnavailable.add(reason);
+  console.error('[ComputerUseModels] Account unavailable', reason);
 }
 
 type ImportedCodexAccount = { home: string; id: string; name: string; accountId: string; email?: string };
@@ -355,13 +364,13 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
     lifetime.signal);
   mountLocalModelConnection(owner.ownerId,'local:codex',async(codexModel)=> {
     try { const connection = await localCodexModelConnection(owner.ownerId,assertOwner,undefined,lifetime.signal,codexModel); if(connection)return connection; }
-    catch { await assertOwner(); }
+    catch (error) { reportUnavailable('Codex local:codex', error); await assertOwner(); }
     return {credentialInfo:await codexCredentialInfo(PathManager.getProviderHomes().codex.configDir,assertOwner),id:'local:codex',name:'Local Codex account',kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Local Codex account unavailable')}};
   },lifetime.signal);
   for (const account of imported) {
     mountLocalModelConnection(owner.ownerId,account.id,async(codexModel)=>{
       try { const connection=await localCodexModelConnection(owner.ownerId,assertOwner,account,lifetime.signal,codexModel);if(connection)return connection; }
-      catch {await assertOwner();}
+      catch (error) {reportUnavailable('Codex '+account.id, error);await assertOwner();}
       return {credentialInfo:await codexCredentialInfo(account.home,assertOwner),id:account.id,name:account.name,kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Codex account unavailable')}};
     },lifetime.signal);
   }
