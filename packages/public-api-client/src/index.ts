@@ -688,6 +688,12 @@ const routeSpecOverrides: RouteSpecOverrides = {
   '/users/me/push/send': {
     buildJsonBody: input => input as PublicApiPushSendInput,
   },
+  '/users/me/push/notifications': {
+    buildQuery: input => {
+      const query = input as PublicApiRouteInput<'/users/me/push/notifications'>;
+      return { limit: query.limit, scope: query.scope, before: query.before };
+    },
+  },
   '/users/oauth/x/request-token': {
     buildQuery: (input: PublicApiRouteInput<'/users/oauth/x/request-token'>) => ({
       callbackUrl: input.callbackUrl,
