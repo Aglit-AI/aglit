@@ -67,10 +67,16 @@ export async function readChatActivity(scope: ChatScope, signal?: AbortSignal): 
 
 /** Props every Notifications card gives the shared chat input: files and camera, no queue, voice or screen capture. */
 export const notificationComposerProps = {
-  showUnsafeWarning: false, layout: 'inline', voiceAvailable: false, voiceModeActiveOverride: false,
+  showUnsafeWarning: false, layout: 'default', voiceAvailable: false, voiceModeActiveOverride: false,
   showEnqueueButtonOverride: false, awaitingSuggestedReply: true,
-  allowAppCapture: false, allowAudioCapture: false, allowVideoCapture: false, allowSketchCapture: false,
 } as const;
+
+/** Wraps the input in the console chat's theme so it looks exactly like the chat's own input. */
+export const notificationComposerClass = 'aglit-remote-chat-light-theme !rounded-none !bg-transparent';
+
+/** The employee's full message on a card, rendered like the chat; long ones scroll inside the card. */
+export const notificationMessageClass =
+  'max-h-[40dvh] overflow-y-auto overscroll-contain break-words text-sm leading-6 text-[var(--aglit-color-text)]';
 
 /** The chat input's attached files, ready to send; `clear` removes them once sent. */
 export async function readComposerAttachments(key: string) {

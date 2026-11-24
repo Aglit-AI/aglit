@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 
 import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
 import { glassButtonClass, glassSecondaryClass } from './glass/LiquidGlass';
-import { notificationComposerProps, readComposerAttachments } from './notifications/ChatScreenStage';
+import { notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments } from './notifications/ChatScreenStage';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { OversightItem } from './approvalOversightModel';
@@ -109,8 +110,8 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
 
   return <div className="space-y-3">
     {!ready && !error && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading reply request…</p>}
-    {prompt && <p className="line-clamp-6 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--aglit-color-text)]">{prompt}</p>}
-    {ready && <div data-swipe-ignore><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+    {prompt && <div data-swipe-ignore className={notificationMessageClass}><MarkdownRenderer content={prompt} /></div>}
+    {ready && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
       onSendClick={() => void send()} followUpDisabled={busy} isLoadingOverride={busy} placeholder="Reply…" /></div>}
     {ready && onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}

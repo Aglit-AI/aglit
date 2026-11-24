@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ThumbsDown } from 'lucide-react';
-import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
+import { RuntimeAPI, runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { p1_todoTools } from '../generated/tool-client';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
 import MarkdownRenderer from './MarkdownRenderer';
 import { executeTool } from '../hooks/useToolsAPI';
-import { glassButtonClass, glassFieldClass, glassPrimaryClass, glassSecondaryClass, glassSuccessClass } from './glass/LiquidGlass';
-import { ChatScreenStage, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatScreenStage, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatInputPanel } from './chat/shared/ChatInputPanel';
+import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { resolveCompletedTodoProofItemFromTodo } from './chat/text/completedTodoProofItems';
@@ -29,8 +30,8 @@ const changeRequest = (reason: string, flagged: string[]) => [
 
 /**
  * One Ready for Review task as a rubric: the Employee's summary, then each to-do
- * with the proof it was marked done with. Looks good completes the task;
- * Request changes sends the reason (and any flagged to-dos) back to the chat.
+ * with the proof it was marked done with. Looks good completes the task; typing in
+ * the chat input sends what should change (and any flagged to-dos) back to the chat.
  * Both first check the task again, so two reviewers do not both act on it.
  */
 export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend }: {
@@ -43,8 +44,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 }) {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const identity = useTaskQueryIdentity(deviceId);
-  const [summaryOpen, setSummaryOpen] = useState(false);
-  const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
   const [sending, setSending] = useState(false);
@@ -52,12 +51,12 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const [notice, setNotice] = useState('');
   const [openProof, setOpenProof] = useState<string | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
-  const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
 
   // The computer sends the summary and to-dos with its inventory; read them only
-  // when it did not (older computer, slow read) or the full summary is asked for.
-  const projectedReply = row.lastReplyTruncated && summaryOpen ? undefined : row.lastReply;
+  // when it did not (older computer, slow read) or cut the summary short.
+  const projectedReply = row.lastReplyTruncated ? undefined : row.lastReply;
   const projectedTodos = useMemo(() => Array.isArray(row.todos) ? normalizeTodos(row.todos) : undefined, [row.todos]);
   const lastMessage = useQuery({
     queryKey: ['notification-review-last-message', identity.key, deviceId, employeeId, sessionId],
@@ -101,7 +100,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   useEffect(() => {
     if (todosKnown && !reviewable) onUnavailable?.();
   }, [todosKnown, reviewable, onUnavailable]);
-  useEffect(() => { if (rejecting) reasonInput.current?.focus(); }, [rejecting]);
 
   const busy = sending || reviewMutation.isPending;
   /** False when a teammate already completed or cancelled this task. */
@@ -140,19 +138,23 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       onError: failure => setError(failure.message),
     });
   };
-  const startRejection = () => { if (!busy) { setRejecting(true); setError(''); } };
   const sendChanges = async () => {
     const text = reason.trim();
-    if (!text || busy) return;
+    if (busy) return;
+    const files = await readComposerAttachments(attachmentKey);
+    if (!text && !files.attachments.length) return;
+    const attachments: SendMessageAttachmentInput[] = files.attachments;
     const message = changeRequest(text, checklist.filter(item => flagged.has(item.id)).map(item => item.content.trim()));
     if (request.current?.text !== message) request.current = { text: message, id: crypto.randomUUID() };
     const submission = request.current;
     if (onSend) {
       playHaptic('warning');
+      files.clear();
+      setReason('');
       onSend(async () => {
         if (!(await reviewOpen())) return;
         const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-        const result = await client.sendMessage(message, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
+        const result = await client.sendMessage(message, employeeId, sessionId, { deviceId, clientMessageId: submission.id, attachments });
         if (!result.success || result.sessionId !== sessionId) throw new Error('The change request could not be confirmed.');
       });
       return;
@@ -162,9 +164,11 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     try {
       if (!(await stillInReview())) return;
       const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-      const result = await client.sendMessage(message, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
+      const result = await client.sendMessage(message, employeeId, sessionId, { deviceId, clientMessageId: submission.id, attachments });
       if (!result.success || result.sessionId !== sessionId) throw new Error('The change request could not be confirmed.');
       request.current = null;
+      files.clear();
+      setReason('');
       playHaptic('warning');
       onCompleted();
     } catch (failure) {
@@ -176,7 +180,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const toggleFlag = (id: string) => setFlagged(previous => {
     const next = new Set(previous);
     if (next.has(id)) next.delete(id); else next.add(id);
-    if (next.size) setRejecting(true);
     return next;
   });
 
@@ -189,49 +192,27 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 
   const card = <>
     {chrome.header}
-    <div role="button" tabIndex={0} aria-expanded={summaryOpen} onClick={() => setSummaryOpen(value => !value)}
-      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSummaryOpen(value => !value); } }}
-      className={`cursor-pointer text-sm leading-snug text-[var(--aglit-color-text)] ${summaryOpen ? '' : 'line-clamp-2'}`}>
+    <div data-swipe-ignore className={notificationMessageClass}>
       {replyPending ? <p role="status" className="text-[var(--aglit-color-secondary)]">Loading summary…</p>
         : replyFailed ? <p role="alert" className="text-[var(--aglit-color-danger)]">The summary could not be loaded.</p>
           : replyText ? <MarkdownRenderer content={replyText} />
             : <p className="text-[var(--aglit-color-secondary)]">The employee did not write a summary.</p>}
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
-
-    {canDecide && (rejecting ? <form className="space-y-2" onSubmit={event => { event.preventDefault(); void sendChanges(); }}>
-      <textarea ref={reasonInput} rows={2} maxLength={4000} required value={reason} disabled={sending} aria-label="What is wrong?"
-        onChange={event => setReason(event.target.value)}
-        placeholder={flagged.size ? `What is wrong with the ${flagged.size} flagged ${flagged.size === 1 ? 'to-do' : 'to-dos'}?` : 'What is wrong? Tell it what to fix…'}
-        onKeyDown={event => {
-          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          event.preventDefault();
-          if (!event.repeat && reason.trim()) event.currentTarget.form?.requestSubmit();
-        }}
-        className={`${glassFieldClass} resize-none`} />
-      <div className="flex items-center justify-end gap-2">
-        <button type="button" className={`${glassButtonClass} ${glassSecondaryClass}`} disabled={sending}
-          onClick={() => { setRejecting(false); setReason(''); setFlagged(new Set()); }}>Cancel</button>
-        <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass}`} disabled={sending || !reason.trim()}>
-          {sending ? 'Sending…' : 'Send back'}
-        </button>
-      </div>
-    </form> : <div className="flex items-center gap-2">
-      {proofs.length > 1 && <div className="mr-auto flex items-center" aria-label="Proofs">
-        {proofs.map(({ item }, position) => <button key={item.id} type="button" onClick={() => setOpenProof(item.id)}
-          aria-pressed={shown?.item.id === item.id} aria-label={`Proof ${position + 1}: ${item.content}`} title={item.content}
-          className="inline-flex size-6 items-center justify-center">
-          <span className={`size-2 rounded-full ${flagged.has(item.id) ? 'bg-red-500'
-            : shown?.item.id === item.id ? 'bg-[var(--aglit-color-text)]' : 'bg-[var(--aglit-color-secondary)] opacity-40'}`} />
-        </button>)}
-      </div>}
-      <button type="button" className={`${proofs.length > 1 ? '' : 'ml-auto'} ${glassButtonClass} ${glassSecondaryClass}`} disabled={busy} onClick={startRejection}>
-        Request changes
-      </button>
-      <button type="button" disabled={busy} onClick={() => void approve()} className={`${glassButtonClass} ${glassSuccessClass}`}>
-        {!onSend && sending ? 'Checking…' : !onSend && reviewMutation.isPending ? 'Completing…' : 'Looks good'}
-      </button>
-    </div>)}
+    {proofs.length > 1 && <div className="flex items-center" aria-label="Proofs">
+      {proofs.map(({ item }, position) => <button key={item.id} type="button" onClick={() => setOpenProof(item.id)}
+        aria-pressed={shown?.item.id === item.id} aria-label={`Proof ${position + 1}: ${item.content}`} title={item.content}
+        className="inline-flex size-6 items-center justify-center">
+        <span className={`size-2 rounded-full ${flagged.has(item.id) ? 'bg-red-500'
+          : shown?.item.id === item.id ? 'bg-[var(--aglit-color-text)]' : 'bg-[var(--aglit-color-secondary)] opacity-40'}`} />
+      </button>)}
+    </div>}
+    {canDecide && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+      attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
+      suggestedFollowUps={reason.trim() || flagged.size ? undefined : ['Looks good']}
+      onSendClick={override => void (override === 'Looks good' ? approve() : sendChanges())}
+      followUpDisabled={busy} isLoadingOverride={busy}
+      placeholder={flagged.size ? `What is wrong with the ${flagged.size} flagged ${flagged.size === 1 ? 'to-do' : 'to-dos'}?` : 'What should change?'} /></div>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </>;
