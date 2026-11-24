@@ -398,7 +398,8 @@ let coldCount = 0;
 const coldWaiters: Array<() => void> = [];
 async function acquireColdSlot(): Promise<() => void> {
   if (coldCount >= 2) {
-    if (coldWaiters.length >= 32) throw Error('Native history reader capacity reached');
+    // Two cold readers bound the spawned processes. Further reads wait their turn:
+    // rejecting them failed every chat open on a busy device without saving work.
     await new Promise<void>(resolve => coldWaiters.push(resolve));
   } else coldCount++;
   let released = false;
@@ -1160,6 +1161,48 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
     hasMore: nativeHasMore || sorted.length > desired, lastScanTime: new Date() };
 }
 
+// Opening a chat that is not running starts a Codex reader process, and only
+// two can start at once. Reuse this device's last page of the same thread
+// while the native index and the thread's rollout file are unchanged. Scope is
+// still re-checked on every read. Pages stay in this process and are never
+// written to disk.
+const NATIVE_PAGE_CACHE_LIMIT = 64;
+const nativePageCache = new Map<string, { home: string; revision: string; read: any }>();
+async function nativePageRevision(home: string, rolloutPath: unknown): Promise<{ revision: string; newestMs: number } | null> {
+  if (typeof rolloutPath !== 'string' || !path.isAbsolute(rolloutPath)) return null;
+  const stamp = async (file: string, optional: boolean) => {
+    try {
+      const stat = await fs.promises.lstat(file, { bigint: true });
+      if (!stat.isFile()) return null;
+      return { id: [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':'),
+        ms: Number(stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs) / 1e6 };
+    } catch (error) {
+      if (optional && (error as NodeJS.ErrnoException).code === 'ENOENT') return { id: '', ms: 0 };
+      return null;
+    }
+  };
+  const parts = await Promise.all([stamp(path.join(home, 'state_5.sqlite'), true),
+    stamp(path.join(home, 'state_5.sqlite-wal'), true), stamp(rolloutPath, false)]);
+  if (parts.some(part => part === null)) return null;
+  return { revision: parts.map(part => part!.id).join('/'), newestMs: Math.max(...parts.map(part => part!.ms)) };
+}
+async function reusableNativePage(key: string): Promise<any | undefined> {
+  const entry = nativePageCache.get(key);
+  if (!entry) return undefined;
+  const current = await nativePageRevision(entry.home, entry.read?.binding?.rolloutPath).catch(() => null);
+  nativePageCache.delete(key);
+  if (current?.revision !== entry.revision) return undefined;
+  nativePageCache.set(key, entry);
+  return structuredClone(entry.read);
+}
+async function rememberNativePage(key: string, home: string, startedAt: number, read: any): Promise<void> {
+  const current = await nativePageRevision(home, read?.binding?.rolloutPath).catch(() => null);
+  // A file that changed during or just before the read may be mid-write: don't keep it.
+  if (!current || current.newestMs >= startedAt - 1000) return;
+  nativePageCache.set(key, { home, revision: current.revision, read: structuredClone(read) });
+  while (nativePageCache.size > NATIVE_PAGE_CACHE_LIMIT) nativePageCache.delete(nativePageCache.keys().next().value!);
+}
+
 async function hydrateNativeConversation(storage: FileStorageManager, conversation: any, selected: { scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | undefined,
   options: { includeMessages: boolean; messageLimit: number; messageOffset?: number; messageCursor?: string; compactHistory?: boolean }): Promise<any> {
   const prepared = selected ?? await prepareNativeSessionHistory(storage, conversation.employeeId, conversation.id);
@@ -1172,20 +1215,32 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
   if (!ownsDelivery) conversation = { id: conversation.id, employeeId: conversation.employeeId,
     agentName: conversation.agentName, title: conversation.title, messages: [], toolExecutions: [],
     sessionContext: { deviceId: scope.originalDeviceId } };
-  const hydrated = await withNativeSessionHistory(scope, async (history, owner) => {
+  const nativeInputReceipts = ownsDelivery && options.includeMessages ? readRecentSessionTimelineEntries(scope.sessionPath, {
+    roles: ['user', 'assistant'],
+    predicate: entry => entry.metadata?.source === 'native_user_input' && entry.metadata.nativeThreadId === binding.threadId,
+  }).map(entry => ({ ...entry, id: entry.metadata?.messageId })) : [];
+  const pageLimit = Math.min(50, options.messageLimit);
+  const pageKey = options.includeMessages ? JSON.stringify([scope.profileRoot, scope.originalCodexHome, scope.accountNamespace,
+    scope.employeeId, binding.threadId, pageLimit, options.messageCursor ?? '',
+    createHash('sha256').update(JSON.stringify(nativeInputReceipts)).digest('hex')]) : undefined;
+  // A running chat has a live owner; always read it fresh.
+  const reused = pageKey && !bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome)
+    ? await reusableNativePage(pageKey) : undefined;
+  const hydrate = async (history: CodexHistory | undefined, owner: CodexHistoryOwner | undefined) => {
     if (!options.includeMessages) {
-      const result = await owner.request('thread/read', { threadId: binding.threadId, includeTurns: false });
+      const result = await owner!.request('thread/read', { threadId: binding.threadId, includeTurns: false });
       if (result?.thread?.id !== binding.threadId) throw Error('Native chat identity changed');
       return { ...conversation, messages: [],
         title: result.thread.name || visibleNativeUserPreview(result.thread.preview) || conversation.title,
         sessionContext: { ...conversation.sessionContext, nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId,
           ...foreignHistoryContext(scope) } };
     }
-    const nativeInputReceipts = ownsDelivery ? readRecentSessionTimelineEntries(scope.sessionPath, {
-      roles: ['user', 'assistant'],
-      predicate: entry => entry.metadata?.source === 'native_user_input' && entry.metadata.nativeThreadId === binding.threadId,
-    }).map(entry => ({ ...entry, id: entry.metadata?.messageId })) : [];
-    const read = await history.read(binding.threadId, { limit: Math.min(50, options.messageLimit), ...(options.messageCursor ? { cursor: options.messageCursor } : {}) }, nativeInputReceipts);
+    let read = reused;
+    if (!read) {
+      const startedAt = Date.now();
+      read = await history!.read(binding.threadId, { limit: pageLimit, ...(options.messageCursor ? { cursor: options.messageCursor } : {}) }, nativeInputReceipts);
+      if (pageKey) await rememberNativePage(pageKey, scope.originalCodexHome, startedAt, read);
+    }
     const all = read.conversation.messages as any[];
     // Native input RPCs can have a call ID distinct from the indexed function
     // item ID. The original delivery journal owns those display-only messages.
@@ -1262,7 +1317,10 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       loadedMessageCount: offset + messages.length, hasOlderMessages: read.hasMore || end > messages.length,
       nextMessageCursor: read.nextCursor,
     } };
-  });
+  };
+  const hydrated = reused
+    ? await scope.assertCurrent().then(() => hydrate(undefined, undefined))
+    : await withNativeSessionHistory(scope, hydrate);
   return withLinkedTaskTitle(hydrated);
 }
 

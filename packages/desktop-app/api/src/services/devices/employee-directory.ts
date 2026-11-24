@@ -19,10 +19,16 @@ export function resolveEmployeeActor(assignments: Assignment[], employeeId: stri
   if (assignments.filter(e => e.employeeId === employeeId).length !== 1) return undefined;
   return hosts.find(e => e.primaryLaptopDeviceId === sourceDeviceId);
 }
+// A load read is advisory. Without its own deadline it inherits the private
+// channel's 5-minute lifetime, so one overloaded teammate computer would hold
+// every roster with capacity (and the chat that asked) for minutes.
+const CAPACITY_READ_TIMEOUT_MS = 10_000;
 async function capacity(storage: FileStorageManager, owner: PrivateEmployee, context: ToolExecutionContext) {
   if (owner.local) return readLocalEmployeeCapacity(owner.employeeId);
+  const deadline = AbortSignal.timeout(CAPACITY_READ_TIMEOUT_MS);
   const result = await executePrivateEmployeeTool(storage,owner,'p1_employee',
-    {action:'computer_load',employee_id:owner.employeeId},context);
+    {action:'computer_load',employee_id:owner.employeeId},
+    {...context, abortSignal: context.abortSignal ? AbortSignal.any([context.abortSignal, deadline]) : deadline});
   if (result.isError) throw Error('Private employee capacity unavailable');
   const data = result._meta?.result ?? result.structuredContent;
   if (!data?.capacity) throw Error('Private employee capacity response unavailable');

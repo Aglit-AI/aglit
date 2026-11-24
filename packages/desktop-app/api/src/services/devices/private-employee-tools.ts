@@ -54,7 +54,11 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
       advisory:error instanceof Error ? error.message.slice(0,500) : 'Private device inventory unavailable'});
     return { employees, unavailable };
   }
-  for (let i = 0; i < devices.length; i += 4) await Promise.all(devices.slice(i, i + 4).map(async device => {
+  // Four reads at a time from a shared queue, not fixed batches: one offline or
+  // overloaded computer holds only its own slot until its timeout, instead of
+  // delaying every later batch of teammates behind it.
+  const queue = [...devices];
+  const readDevice = async (device: Device) => {
     try {
       const signal = context.abortSignal
         ? AbortSignal.any([context.abortSignal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000);
@@ -67,6 +71,9 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
       unavailable.push({ device_id: device.deviceId, employee_id: '', employee_name: null, device_name: device.deviceName, availability: 'unavailable',
         advisory: error instanceof Error ? error.message.slice(0, 500) : 'Private employee is unavailable' });
     }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+    for (let device = queue.shift(); device; device = queue.shift()) await readDevice(device);
   }));
   return { employees, unavailable };
 }

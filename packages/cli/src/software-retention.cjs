@@ -1,6 +1,7 @@
 'use strict';
-// Invoked by the existing update lifecycle, never a timer. Reuse its original
-// updater lock and preserve every selected, recovery, service and native input.
+// Invoked by the existing update lifecycle (including deferred attempts), never a
+// timer. Reuse its original updater lock and preserve every selected, previous,
+// pending, recovery, service and native input.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const npmStagingConfig='registry=https://registry.npmjs.org/\n@aglit-ai:registry=https://registry.npmjs.org/\n';
@@ -9,22 +10,33 @@ const need=(v,m)=>{if(!v)throw Error(m);};
 function read(file){const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&s.nlink===1&&s.size<=1048576,'Original software control unavailable');return {raw:fs.readFileSync(file),stamp:[s.ino,s.size,s.mtimeMs,s.ctimeMs]};}
 function directory(p){const s=fs.lstatSync(p);need(s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&fs.realpathSync(p)===p,'Owned software directory required');return s;}
 function controls(root){
- // Only live installation, CLI and startup selections retain software. Failure
- // reports and old rollback receipts remain history, never generation pins.
- need(!['update-transaction.json','update-activation.json','pending-update.json'].some(n=>fs.existsSync(path.join(root,n))),'Restart handoff in progress');
- const held=['installation.json','cli-installation.json','cli-startup.json'].filter(n=>fs.existsSync(path.join(root,n))).map(n=>{
+ // Only live installation, previous, pending, CLI and startup selections retain
+ // software. Failure reports and old rollback receipts remain history, never pins.
+ // A staged pending update is not a handoff: it can wait for days (for example on a
+ // signed-out Desktop), so it pins its own generations instead of blocking collection.
+ need(!['update-transaction.json','update-activation.json'].some(n=>fs.existsSync(path.join(root,n))),'Restart handoff in progress');
+ const held=['installation.json','installation.previous.json','pending-update.json','cli-installation.json','cli-startup.json'].filter(n=>fs.existsSync(path.join(root,n))).map(n=>{
   const file=path.join(root,n),value=read(file);return {file,raw:value.raw,record:JSON.parse(value.raw)};
  });
  const installed=held.find(v=>path.basename(v.file)==='installation.json')?.record;
  need(installed?.kind==='aglit-computer-use-installation-v1'&&installed.root===root,'Original installation selection required');
  const references=[installed.executable];
+ const runtimes=path.join(root,'runtimes')+path.sep,clis=path.join(root,'cli')+path.sep;
+ const previous=held.find(v=>path.basename(v.file)==='installation.previous.json')?.record;
+ if(previous){need(previous.kind==='aglit-computer-use-installation-v1'&&previous.root===root&&typeof previous.executable==='string','Original previous installation required');references.push(previous.executable);}
+ const pending=held.find(v=>path.basename(v.file)==='pending-update.json')?.record;
+ if(pending){
+  need(pending.kind==='aglit-cli-pending-update-v1'&&typeof pending.runtime?.executable==='string'&&pending.runtime.executable.startsWith(runtimes)&&
+   typeof pending.candidate?.directory==='string'&&pending.candidate.directory.startsWith(clis),'Original pending update required');
+  references.push(pending.runtime.executable,pending.candidate.directory);
+ }
  const cli=held.find(v=>path.basename(v.file)==='cli-installation.json')?.record;
  if(cli){
   need(cli.kind==='aglit-cli-installation-v1','Original CLI selection required');
   // The normal CLI handoff clears previous before collection; retain it until
   // that producer has committed the pointer transition.
   for(const selected of [cli.current,cli.previous])if(selected){
-   need(typeof selected.directory==='string'&&selected.directory.startsWith(path.join(root,'cli')+path.sep),'Original CLI directory required');
+   need(typeof selected.directory==='string'&&selected.directory.startsWith(clis),'Original CLI directory required');
    references.push(selected.directory);
   }
  }

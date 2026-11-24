@@ -221,6 +221,23 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  }
 
  function serialize(operation){const next=transition.then(operation);transition=next.catch(()=>{});return next;}
+ // A drain held across adoption attempts stops new ticks and admissions, so the
+ // operation already in flight can settle. Only a drain that still cannot settle
+ // after STALL_RESTART_MS ends the worker, as an app restart would; adoption then
+ // reopens the selected generation from its durable catalog and retries.
+ const STALL_RESTART_MS=15*60_000;let heldDrain;
+ const parentCalls=new Map();
+ async function restartStalled(message,keepDrain=false){
+  // A kept drain is durable: the restored worker comes back drained, without the
+  // hung operation, so the next attempt can hand off. Restart its window.
+  const old=active;heldDrain=keepDrain&&heldDrain?{drainId:heldDrain.drainId,since:Date.now()}:undefined;
+  if(!old||old.hasExited())throw Error(message);
+  onError(Error('Pipeline controller could not hand off for 15 minutes; restarting it so the installed controller can take over'));
+  old.child.kill('SIGTERM');
+  const ended=await Promise.race([old.exit.then(()=>true),new Promise(resolve=>{const timer=setTimeout(()=>resolve(false),15000);timer.unref?.();})]);
+  if(!ended){old.child.kill('SIGKILL');await old.exit;}
+  throw Error(message+'; restarted the stalled controller');
+ }
  async function adopt(candidate){
   return serialize(async()=>{
    if(stopped)throw error();
@@ -228,14 +245,27 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    if(resident&&!active&&!resident.hasExited())throw error();
    const candidateManifest=require('./pipeline-controller-manifest.cjs').validateManifest(candidate.manifest);
    const candidateSha=require('node:crypto').createHash('sha256').update(JSON.stringify(candidateManifest)).digest('hex');
-   if(active?.verified.manifestSha256===candidateSha)return active.revision;
+   if(active?.verified.manifestSha256===candidateSha){
+    // The target changed back: release a drain this supervisor was holding for it.
+    if(heldDrain&&!active.hasExited())await active.peer.call('cancelControllerDrain',[heldDrain.drainId]).catch(()=>{});
+    heldDrain=undefined;return active.revision;
+   }
    let receipt,previous;
    if(!active&&fs.existsSync(selectionFile)){const selected=await readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
    if(active){
-    if(inFlight)throw Error('Waiting for bounded API operations to settle');
+    // Writes conflict while a drain is held, so in-flight reads need not block it.
+    if(inFlight&&!heldDrain){
+     // A busy parent is not a stuck request. Only the same still-outstanding
+     // facade call may age into the existing guarded process-recovery path.
+     const now=Date.now();
+     if([...parentCalls.values()].some(startedAt=>now-startedAt>=STALL_RESTART_MS))
+      return restartStalled('Waiting for bounded API operations to settle');
+     throw Error('Waiting for bounded API operations to settle');
+    }
     phase='draining';
     let requested;
     try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
+    if(heldDrain&&heldDrain.drainId!==requested.drainId)heldDrain=undefined;
     let drain;
     try{
      // A scheduler poll already in progress retains its real owners. Let that
@@ -249,8 +279,17 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
       await new Promise(resolve=>setTimeout(resolve,100));
      }while(true);
     }
-    catch(error){await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw error;}
-    if(!drain?.ready||drain.operationInFlight||!Array.isArray(drain.owners)){await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw Error('Waiting for positively retained execution owners');}
+    catch(error){heldDrain=undefined;await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw error;}
+    if(!drain?.ready||drain.operationInFlight||!Array.isArray(drain.owners)){
+     if(drain?.operationInFlight&&Array.isArray(drain.owners)){
+      // Keep the drain: the next attempt reuses it and inspects again.
+      heldDrain??={drainId:requested.drainId,since:Date.now()};phase='active';
+      if(Date.now()-heldDrain.since<STALL_RESTART_MS)throw Error('Waiting for the in-flight controller operation to settle under drain');
+      return restartStalled('Controller operation did not settle under drain',true);
+     }
+     heldDrain=undefined;await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw Error('Waiting for positively retained execution owners');
+    }
+    heldDrain=undefined;
     receipt=await active.peer.call('closeControllerForHandoff');
     if(!receipt||receipt.version!==1||!/^[a-f0-9]{64}$/.test(receipt.stateSha256)||typeof receipt.drainId!=='string')throw Error('Controller handoff receipt unavailable');
     const old=active;previous={root:old.verified.root,manifest:old.verified.manifest};active=undefined;
@@ -354,7 +393,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  }
  const readMethods=new Set(['listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','getNativeAuthorization','getNativeBinding','getExternalNodeReceipt','getExternalNodeLog','getCommittedPhysicalHostOwner','getLegacyAdoptionReceipt','getNativeSupervisorCustody']);
  const facade={};
- for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(error());inFlight++;return active.peer.call(method,args).finally(()=>{inFlight--;});};
+ for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(error());const callId=Symbol();parentCalls.set(callId,Date.now());inFlight++;return active.peer.call(method,args).finally(()=>{parentCalls.delete(callId);inFlight--;});};
  // The API's existing synchronous lifecycle start is intentionally passive: the
  // selected immutable worker begins only through readiness-checked adopt().
  facade.start=()=>{};

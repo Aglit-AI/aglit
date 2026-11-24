@@ -115,10 +115,8 @@ class AglitProjectDrive {
         }
       }
       const profiles=path.join(this.stateRoot,'.profiles');await directory(profiles);
-      for(const suffix of ['.json','.sync-budget.json']) {
-        const from=path.join(this.legacyRoot,'.profiles',profile+suffix),to=path.join(profiles,profile+suffix);
-        if(await stat(from) && !await stat(to))await fs.copyFile(from,to,require('node:fs').constants.COPYFILE_EXCL);
-      }
+      const from=path.join(this.legacyRoot,'.profiles',profile+'.json'),to=path.join(profiles,profile+'.json');
+      if(await stat(from) && !await stat(to))await fs.copyFile(from,to,require('node:fs').constants.COPYFILE_EXCL);
       await hide(this.legacyRoot);
     })();
     this.pending.set(profile,opening);opening.catch(()=>this.pending.delete(profile));return opening;

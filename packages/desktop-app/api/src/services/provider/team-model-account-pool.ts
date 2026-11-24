@@ -358,7 +358,10 @@ export async function createTeamPoolConnection(deps: {
           requestPrivateDevice(peer, 'syncProviderAccountFolder', body, AbortSignal.timeout(8000)), teamId)
           .then(catalog => {
             if (!pooledDevices.has(target)) peers.delete(target);
-            else if (catalog?.accounts?.length) refreshes.set(target, { at: Date.now(), revision: snapshot.revision });
+            // An answered sync is fresh for this pool revision even when the peer
+            // grants nothing. Re-syncing empty peers on every refresh fanned out
+            // relay requests and roster reads; a revision change still resyncs.
+            else if (catalog) refreshes.set(target, { at: Date.now(), revision: snapshot.revision });
           }).catch(() => undefined);
         if (pooledDevices.has(target)) {
           peers.set(target, endpoint);

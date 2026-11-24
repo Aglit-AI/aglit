@@ -26,18 +26,8 @@ Measure native action time, proof projection, frame publication, and viewer deli
   - Keep the contract minimal. `ask_meridian` should be the default Meridian path: a query, an optional `windowId`, and a result that includes screenshot evidence plus the AI response.
   - Do not return generic UI inventories such as element lists for Meridian actions unless a debugging-only path explicitly requires them.
   - Prefer one clear audit surface per Meridian action. Do not mix desktop-view and browser-view live streams for the same user-visible step when the browser-backed proof is sufficient.
-- `custom_web_meshy_ai`:
-  - Texturing output must resolve from created task URL or fresh library snapshot only (never source task ID fallback).
-  - Keep `installNoNewTabGuard` as no-op.
-  - Reuse/validate Meshy window safely; normalize string/number tab IDs.
 - Search engines, news sites and other website-only workflows use `p1_browser_use` directly. Treat HTML as a hint; prefer scoped visible text/link extraction. Do not introduce a custom wrapper when no service API is used.
 - `custom_web_gmail`: verify attachments by exact filename evidence and pre-upload baseline.
-- `custom_web_linkedin`: prefer OAuth API reads when token exists; keep browser fallback for unsupported paths.
-- `custom_web_datadog`:
-  - Run browser actions in background mode.
-  - Non-mutating smoke validation path: `packages/root-workspace/src/tools/custom_web_datadog/custom_web_datadog.e2e.test.ts` with `RUN_DATADOG_KEYS_ONLY=1`.
-  - `create_error_rate_dashboard_api` must run 1h provider-error query and return validation metadata.
-  - `create_api_key` and `create_application_key` must persist keys into shell env files with redacted output.
 
 
 ## Web Custom Tool Rules

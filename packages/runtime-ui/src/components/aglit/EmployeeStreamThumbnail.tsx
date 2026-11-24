@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { SecureImage } from '@/components/shared/SecureMedia';
+import { useImageObjectUrl } from '@/components/shared/imageObjectUrl';
 import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import {
@@ -145,6 +146,9 @@ export function EmployeeStreamThumbnail({
   const cachedFrame = previewKey
     ? paintedFrame?.key === previewKey ? paintedFrame.src : lastPaintedFrames.get(previewKey)
     : undefined;
+  // SecureImage paints through a revocable blob URL; remember its data URL instead.
+  const cachedFrameSrc = useImageObjectUrl(cachedFrame);
+  const latestDataFrameRef = useRef<string | undefined>(undefined);
   const frameRef = useRef<HTMLDivElement>(null);
   const [inViewport, setInViewport] = useState(false);
   const [hasEnteredViewport, setHasEnteredViewport] = useState(false);
@@ -202,22 +206,27 @@ export function EmployeeStreamThumbnail({
       <div className="absolute inset-0 flex items-center justify-center">
         <PlatformFallback platform={platform} />
       </div>
-      {cachedFrame ? <img data-device-preview-cache="true" src={cachedFrame} alt="" aria-hidden="true"
-        className="absolute inset-0 h-full w-full object-cover" draggable={false} /> : null}
+      {cachedFrameSrc ? <img data-device-preview-cache="true" src={cachedFrameSrc} alt="" aria-hidden="true"
+        className="aglit-motion-fade absolute inset-0 h-full w-full object-cover" draggable={false} /> : null}
       {src && hasEnteredViewport && refreshedSrc ? (
         <SecureImage
           key={previewKey ?? src}
           src={refreshedSrc}
           loading="eager"
           alt=""
-          className="absolute inset-0 h-full w-full object-cover"
+          className="aglit-motion-thumb absolute inset-0 h-full w-full object-cover"
           draggable={false}
           fallback={<></>}
           onError={onError}
+          onSignedUrlReady={readySrc => {
+            latestDataFrameRef.current = readySrc;
+          }}
           onLoad={event => {
+            event.currentTarget.dataset.painted = 'true';
             if (!previewKey) return;
-            const image=event.currentTarget.currentSrc || event.currentTarget.src;
-            if (!image.startsWith('data:image/') && !image.startsWith('blob:')) return;
+            const loaded = event.currentTarget.currentSrc || event.currentTarget.src;
+            const image = loaded.startsWith('blob:') ? latestDataFrameRef.current ?? '' : loaded;
+            if (!image.startsWith('data:image/')) return;
             rememberPaintedFrame(previewKey,image);
             setPaintedFrame(previous => previous?.key === previewKey && previous.src === image
               ? previous : {key:previewKey,src:image});

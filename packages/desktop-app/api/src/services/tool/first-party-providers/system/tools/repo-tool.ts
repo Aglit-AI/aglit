@@ -15,6 +15,7 @@ const projectActions = {
   check: 'check_dev_swarm_range',
   merge: 'merge_dev_swarm_range',
   rebuild_dev: 'rebuild_dev_runtime',
+  stress_test: 'stress_test_dev_swarm',
 } as const;
 
 /** Safe integration in a shared project checkout. Policy: docs/agent-guidance/shared-checkout-concurrency.md */

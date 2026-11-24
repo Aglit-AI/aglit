@@ -23,7 +23,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ZERO, createGit, repoRoot, diskState, mergeBlobs, writeIndexInfo, leaseConflicts, describeLease } = require('./git-shared-checkout.cjs');
+const { ZERO, createGit, repoRoot, diskState, mergeBlobs, writeIndexInfo, leaseConflicts, describeLease,
+  recordPublications, publishedBase, waitForLock } = require('./git-shared-checkout.cjs');
 const { checkGuide, template } = require('./commit-guide.cjs');
 
 function parseArgs(argv) {
@@ -64,14 +65,18 @@ function modeAt(git, commit, file) {
   return line ? line.split(/\s+/)[0] : null;
 }
 
-function buildCandidate(git, root, opts, tip, base) {
+function buildCandidate(git, root, opts, tip, base, gitDir) {
   const entries = [];
   const conflicts = [];
+  const published = [];
   for (const file of opts.paths) {
     const disk = diskState(git, root, file);
     if (disk?.mode === 'other') { conflicts.push(`${file} (not a regular file)`); continue; }
     const mine = disk?.blob ?? null;
-    const baseBlob = blobAt(git, base, file);
+    // An earlier publication of this path from this checkout that HEAD does not have
+    // yet is what the edit on disk grew from (git-shared-checkout.cjs publishedBase).
+    const baseBlob = publishedBase(git, gitDir, file, base, tip) ?? blobAt(git, base, file);
+    if (disk && disk.mode !== '120000') published.push({ path: file, mine: git.text(['hash-object', '-w', '--path', file, path.join(root, file)]) });
     const tipBlob = blobAt(git, tip, file);
     if (mine === tipBlob && (!disk || disk.mode === modeAt(git, tip, file))) continue;
     if (mine === baseBlob && tipBlob !== baseBlob) {
@@ -96,7 +101,7 @@ function buildCandidate(git, root, opts, tip, base) {
     entries.push(`${disk.mode} ${blob}\t${file}`);
     console.log(`  merged ${file} with newer ${opts.branch} changes`);
   }
-  return { entries, conflicts };
+  return { entries, conflicts, published };
 }
 
 function main() {
@@ -110,11 +115,28 @@ function main() {
   const remoteRef = `refs/remotes/${opts.remote}/${opts.branch}`;
   const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-owned-commit-'));
   const scratch = createGit(root, { GIT_INDEX_FILE: path.join(indexDir, 'index') });
+  // Agents publishing from one checkout queue here instead of racing each other's
+  // pushes; other computers still meet at the push compare-and-swap below.
+  const releasePublish = opts.dryRun ? () => {} : waitForLock(gitDir, 'aglit-publish.lock', 180_000);
   try {
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      git.run(['fetch', '-q', opts.remote, `+refs/heads/${opts.branch}:${remoteRef}`]);
+    const attempts = 12;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const fetched = git.run(['fetch', '-q', opts.remote, `+refs/heads/${opts.branch}:${remoteRef}`], { allowFail: true });
+      if (fetched.status !== 0) {
+        const reason = String(fetched.stderr).trim();
+        // Another agent's fetch updated the same remote-tracking ref at that moment.
+        if (!/cannot lock ref|unable to update local ref|\.lock': File exists/.test(reason) || attempt === attempts) throw Error(`git fetch failed: ${reason}`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 + Math.round(Math.random() * 200));
+        continue;
+      }
       const tip = git.text(['rev-parse', remoteRef]);
-      const { entries, conflicts } = buildCandidate(git, root, opts, tip, base);
+      // Commits on the checkout that the branch never got (someone committed on the
+      // shared checkout) are part of the edit, not of the base: merge from where the
+      // checkout and the branch last agreed.
+      const ancestor = opts.base === 'HEAD' && git.run(['merge-base', '--is-ancestor', base, tip], { allowFail: true }).status !== 0
+        ? git.run(['merge-base', base, tip], { allowFail: true }) : null;
+      const from = ancestor?.status === 0 ? String(ancestor.stdout).trim() : base;
+      const { entries, conflicts, published } = buildCandidate(git, root, opts, tip, from, gitDir);
       if (conflicts.length) throw Error(`Not committing:\n  ${conflicts.join('\n  ')}`);
       if (!entries.length) { console.log(`Nothing to commit: ${opts.branch} already has these paths.`); return; }
       scratch.run(['read-tree', tip]);
@@ -127,14 +149,18 @@ function main() {
       const push = git.run(['push', '-q', opts.remote, `${commit}:refs/heads/${opts.branch}`], { allowFail: true });
       if (push.status === 0) {
         git.run(['update-ref', remoteRef, commit, tip], { allowFail: true });
+        recordPublications(gitDir, published.map(entry => ({ ...entry, commit })));
         console.log(`Pushed ${commit} to ${opts.remote}/${opts.branch}.`);
         console.log('The shared checkout is not moved; its integration owner advances it with advance-shared-checkout.cjs.');
         return;
       }
       console.log(`  push rejected (attempt ${attempt}): ${String(push.stderr).trim().split('\n').pop()}; rebuilding on the new tip`);
+      // Many agents publish to one branch at once; spread the retries out.
+      if (attempt < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.round(Math.random() * 250 * Math.min(attempt, 6)));
     }
     throw Error(`${opts.branch} kept moving; try again shortly`);
   } finally {
+    releasePublish();
     fs.rmSync(indexDir, { recursive: true, force: true });
   }
 }

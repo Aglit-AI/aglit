@@ -4,6 +4,7 @@ import { RETIRED_WEBSITE_TOOL_IDS } from './retired-website-tools';
  * Keep website-only compatibility exports in retired-website-tools unchanged. */
 export const RETIRED_CUSTOM_TOOL_IDS = [
   ...RETIRED_WEBSITE_TOOL_IDS,
+  'custom_blender',
   // The local provider also accepts normalized and legacy-prefixed copies.
   'custom_p1_vm', 'local_p1_vm',
   'p1_code', 'custom_p1_code', 'local_p1_code',
@@ -25,11 +26,14 @@ export function retiredCustomToolMessage(toolId: string): string {
   if (['p1_codex_browser', 'p1_codex_computer'].includes(toolId.trim())) {
     return 'This automation tool is retired. Use p1_browser_use for Chrome or p1_computer_use for native apps.';
   }
+  if (toolId.trim() === 'custom_blender') {
+    return 'This Blender tool is retired. Use p1_computer_use for Blender.';
+  }
   if (['p1_code', 'custom_p1_code', 'local_p1_code'].includes(toolId.trim())) {
     return 'The code launcher is retired. Use the current chat and its platform tools.';
   }
   if ((RETIRED_WEBSITE_TOOL_IDS as readonly string[]).includes(toolId.trim())) {
-    return 'This website wrapper is retired. Use p1_browser_use for website interaction.';
+    return 'This website tool is retired. Use an authorized MCP connector or p1_browser_use for website interaction.';
   }
   return 'This legacy VM tool is retired. Use the Host app controls or p1_system host_vm_control.';
 }

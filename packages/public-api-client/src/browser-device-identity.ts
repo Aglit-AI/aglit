@@ -16,7 +16,7 @@ import { getSigningHeaders, signRequestWithKey } from '@aglit-ai/crypto/request-
 import { isRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 
 import { logRemoteAuthDiagnostic } from './remote-auth-diagnostics';
-export { logRemoteAuthDiagnostic, readRemoteAuthDiagnostics } from './remote-auth-diagnostics';
+export { logRemoteAuthDiagnostic, readRemoteAuthDiagnostics, remoteAuthDiagnosticReason } from './remote-auth-diagnostics';
 
 const MAX_TEAM_ENROLLMENTS = 100;
 const enrollmentKey = (account: string) => 'aglit.client-enrollment.v1:' + encodeURIComponent(account);

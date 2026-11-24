@@ -5861,6 +5861,9 @@ export class TaskExecutionService {
           // even though the canonical task is active and no durable/provider owner exists.
           nextRun = now;
         } else {
+          if (task.status === 'active' && task.latestRunStatus === 'failed') {
+            await this.scheduleOrphanedFailureRetry(task);
+          }
           continue;
         }
       } else {
@@ -7047,7 +7050,7 @@ export class TaskExecutionService {
   private isAutomaticRetryFailure(run: TaskRunDetail | null | undefined): boolean {
     const text = this.getTaskRunFailureText(run);
     return (
-      this.isProviderLimitFailure(run) ||
+      this.isTransientProviderFailure(run) ||
       text.includes('no active provider invocation') ||
       text.includes('marked stale after runtime recovery') ||
       text.includes('process was dead') ||
@@ -7058,13 +7061,32 @@ export class TaskExecutionService {
     );
   }
 
+  /**
+   * Model availability failures (a rate limit, or an unavailable account pool or gateway) say
+   * nothing about the task. They typically hit every run that resumes together after an app
+   * restart or crash, so the run must stay recoverable instead of failing permanently.
+   */
+  private isTransientProviderFailure(run: TaskRunDetail | null | undefined): boolean {
+    const text = this.getTaskRunFailureText(run);
+    return (
+      this.isProviderLimitFailure(run) ||
+      text.includes('account pool is unavailable') ||
+      text.includes('502 bad gateway') ||
+      text.includes('503 service unavailable') ||
+      text.includes('504 gateway timeout')
+    );
+  }
+
   private isRuntimeInterruptionFailure(run: TaskRunDetail | null | undefined): boolean {
     const text = this.getTaskRunFailureText(run);
     return (
       text.includes('no active provider invocation') ||
       text.includes('marked stale after runtime recovery') ||
       text.includes('process was dead') ||
-      text.includes('stopped unexpectedly')
+      text.includes('stopped unexpectedly') ||
+      // Durable recovery resumes the same run and chat session once the failure retry backoff
+      // and the shared provider-limit cooldown have passed.
+      this.isTransientProviderFailure(run)
     );
   }
 
@@ -7169,7 +7191,10 @@ export class TaskExecutionService {
   ): Promise<Date | null> {
     const hold = await this.shouldHoldAutomaticTaskRetry(task, failure);
     if (hold.hold) {
-      await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'paused' });
+      const updated = await this.taskService.updateTaskIfCurrentFailure(
+        task, failure.id, { nextRunAt: null, status: 'paused' }
+      );
+      if (!updated) return null;
       appendTaskSchedulerDebugLog('task.retry.held', {
         taskId: task.id,
         latestRunId: failure.id,
@@ -7189,10 +7214,39 @@ export class TaskExecutionService {
     const retryAt = new Date(
       Math.max(failureRetryMs, Number.isFinite(existingMs) ? existingMs : 0)
     );
-    if (task.nextRunAt !== retryAt.toISOString()) {
-      await this.taskService.updateTask(task.id, { nextRunAt: retryAt.toISOString() });
+    const updated = await this.taskService.updateTaskIfCurrentFailure(
+      task, failure.id, { nextRunAt: retryAt.toISOString() }
+    );
+    return updated ? retryAt : null;
+  }
+
+  /**
+   * A provider failure finalized outside the workflow finish path (for example a 429 after a
+   * follow-up) records the failed run but leaves a triggerless task active with no next run,
+   * which the due scan never admits. Apply the normal retry policy so the task either retries
+   * after the backoff or is visibly paused by a hold.
+   */
+  private async scheduleOrphanedFailureRetry(task: Task): Promise<void> {
+    try {
+      if (await this.durableRuntime.getActiveByTaskId(task.id)) return;
+      const latestRun = await this.getLatestTaskRun(task.id);
+      if (!latestRun || latestRun.status !== 'failed') return;
+      // Unknown failures retain their previous behavior; only recognized recovery
+      // failures or explicit policy holds belong to automatic orphan recovery.
+      if (!this.isAutomaticRetryFailure(latestRun) &&
+          !this.isPermanentProviderAuthenticationFailure(latestRun) &&
+          !this.isUnresolvedTodoFailure(latestRun)) return;
+      const retryAt = await this.getAutomaticFailureRetryAt(task, latestRun, new Date());
+      appendTaskSchedulerDebugLog(retryAt ? 'task.retry.scheduled' : 'task.retry.held', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        latestRunId: latestRun.id,
+        reason: 'orphaned_failed_run',
+        ...(retryAt ? { nextRunAt: retryAt.toISOString() } : {}),
+      });
+    } catch (error) {
+      console.warn(`⚠️ [TaskScheduler] Failed to schedule retry for task ${task.id}:`, error);
     }
-    return retryAt;
   }
 
   private async shouldHoldAutomaticTaskRetry(
@@ -7200,8 +7254,10 @@ export class TaskExecutionService {
     currentFailure?: TaskRunDetail
   ): Promise<{ hold: boolean; reason?: string }> {
     if (currentFailure && this.isProviderLimitFailure(currentFailure)) {
+      // A rate limit is transient. The shared cooldown already gates every start until it
+      // expires, so retry after it instead of holding the task forever; consecutive limit
+      // failures still count toward the retry limit below.
       await this.recordProviderLimitCooldown(currentFailure);
-      return { hold: true, reason: 'provider_limit' };
     }
 
     // Retrying a durable task cannot repair a rejected model-gateway credential. Hold the task

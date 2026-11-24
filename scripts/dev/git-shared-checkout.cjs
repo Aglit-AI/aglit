@@ -108,6 +108,13 @@ function acquireLock(gitDir, name) {
       try { owner = JSON.parse(fs.readFileSync(path.join(lock, 'owner'), 'utf8')); } catch {}
       let alive = false;
       if (owner?.pid) { try { process.kill(owner.pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; } }
+      // The holder creates the directory and then writes its owner file; a lock with
+      // no readable owner yet is being taken right now, not abandoned, unless it is old.
+      else {
+        let age = Infinity;
+        try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; }
+        alive = age < 30_000;
+      }
       if (alive || attempt) throw Error(`${name} is held by pid ${owner?.pid ?? 'unknown'}; retry when it finishes`);
       fs.rmSync(lock, { recursive: true, force: true });
     }
@@ -208,7 +215,68 @@ function staleFiles(git, root, { depth = 40, limit = 2000 } = {}) {
   return stale;
 }
 
+// Publications: what each path's file held when commit-owned-paths last published
+// it from this checkout. An agent often edits and publishes the same file again
+// before the integration owner advances the checkout; HEAD then predates its own
+// earlier commit, and a three-way merge against HEAD conflicts with that commit.
+// The content it published from is the true base of the newer edit on disk.
+const PUBLICATIONS = 'aglit-owned-publications.json';
+const MAX_PUBLICATIONS = 2000;
+
+/** acquireLock, waiting up to `timeoutMs` while another live process holds it. */
+function waitForLock(gitDir, name, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try { return acquireLock(gitDir, name); } catch (error) {
+      if (!/is held by pid|Could not take/.test(error.message) || Date.now() > deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 + Math.round(Math.random() * 50));
+    }
+  }
+}
+
+function withPublicationsLock(gitDir, fn) {
+  const release = waitForLock(gitDir, 'aglit-publications.lock', 10_000);
+  try { return fn(); } finally { release(); }
+}
+
+function readPublications(gitDir) {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(gitDir, PUBLICATIONS), 'utf8'));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch { return {}; }
+}
+
+/** Record [{path, mine, commit}]: `mine` is the blob the file held when `commit` published it. */
+function recordPublications(gitDir, entries) {
+  if (!entries.length) return;
+  withPublicationsLock(gitDir, () => {
+    const data = readPublications(gitDir);
+    for (const { path: file, mine, commit } of entries) {
+      delete data[file];
+      data[file] = { mine, commit, at: new Date().toISOString() };
+    }
+    const keys = Object.keys(data);
+    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_PUBLICATIONS))) delete data[key];
+    const file = path.join(gitDir, PUBLICATIONS);
+    fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(data));
+    fs.renameSync(`${file}.${process.pid}.tmp`, file);
+  });
+}
+
+/**
+ * The blob `file` was last published from in this checkout, when that publication
+ * is newer than `head` and already part of `tip`; otherwise null (HEAD is the base).
+ */
+function publishedBase(git, gitDir, file, head, tip) {
+  const entry = readPublications(gitDir)[file];
+  if (!entry || !/^[a-f0-9]{40}$/.test(entry.commit ?? '') || !/^[a-f0-9]{40}$/.test(entry.mine ?? '')) return null;
+  const ancestor = (a, b) => git.run(['merge-base', '--is-ancestor', a, b], { allowFail: true }).status === 0;
+  if (ancestor(entry.commit, head) || !ancestor(entry.commit, tip)) return null;
+  return git.run(['cat-file', '-e', entry.mine], { allowFail: true }).status === 0 ? entry.mine : null;
+}
+
 module.exports = {
   GIT, ZERO, createGit, repoRoot, changedEntries, diskState, mergeBlobs, writeIndexInfo, acquireLock,
   listLeases, leaseConflicts, describeLease, acquireLease, releaseLease, staleFiles,
+  recordPublications, publishedBase, waitForLock,
 };

@@ -266,6 +266,85 @@ export async function mergeDevSwarmRange(projectPath: string, through: string, {
   throw new DevSwarmReviewError('The merge was not published.');
 }
 
+type StressSummary = {
+  swarm?: { skipped?: string; passed?: boolean; agents?: number; rounds?: number; commits?: number; push_retries?: number;
+    advances?: number; advance_retries?: number; commit_p95_ms?: number | null; seconds?: number;
+    invariants?: Record<string, boolean>; failures?: string[] };
+  checkout?: { skipped?: string; passed?: boolean; git_status_p95_ms?: number | null; advance_preview_p95_ms?: number | null; errors?: string[] };
+  http?: { skipped?: string; passed?: boolean; requests?: number; p95_ms?: number | null; errors?: number };
+  host?: { cores?: number; max_load1?: number; min_free_percent?: number; swap_growth_mb?: number | null; stopped_early?: string | null };
+};
+type StressRun = { state: 'running' | 'passed' | 'failed' | 'unavailable'; started?: string; finished?: string; message?: string; report?: StressSummary };
+
+// One stress test per computer at a time; the result waits for the next call
+// (the Review tab or p1_repo polls, like the merge check).
+let stressRun: { projectPath: string; run: StressRun; delivered: boolean } | undefined;
+
+function summarizeStress(report: any): StressSummary {
+  const s = report?.swarm ?? {}, c = report?.checkout ?? {}, h = report?.http ?? {}, l = report?.host_load ?? {};
+  const text = (value: unknown) => String(value ?? '').slice(0, 300);
+  return {
+    swarm: s.skipped ? { skipped: text(s.skipped) } : { passed: !!s.passed, agents: s.agents, rounds: s.rounds, commits: s.commits,
+      push_retries: s.push_retries, advances: s.advances, advance_retries: s.advance_retries, commit_p95_ms: s.commit_latency?.p95_ms ?? null,
+      seconds: s.seconds, invariants: Object.fromEntries(Object.entries(s.invariants ?? {}).filter(([, v]) => typeof v === 'boolean')) as Record<string, boolean>,
+      failures: [...(s.commit_failures ?? []).map((f: any) => `agent ${f.agent} round ${f.round}: ${text(f.error)}`), ...(s.advance_errors ?? []).map(text)].slice(0, 10) },
+    checkout: c.skipped ? { skipped: text(c.skipped) } : { passed: !!c.passed, git_status_p95_ms: c.git_status?.p95_ms ?? null,
+      advance_preview_p95_ms: c.advance_preview?.p95_ms ?? null, errors: (c.errors ?? []).slice(0, 5).map(text) },
+    http: h.skipped ? { skipped: text(h.skipped) } : { passed: !!h.passed, requests: h.requests, p95_ms: h.p95_ms ?? null, errors: h.errors },
+    host: { cores: l.cores, max_load1: l.max_load1, min_free_percent: l.min_free_percent, swap_growth_mb: l.swap_growth_mb ?? null, stopped_early: l.stopped_early ?? null },
+  };
+}
+
+/**
+ * Stress test whether this computer can host a dev swarm on this checkout
+ * (scripts/dev/stress-dev-swarm.cjs): simulated agents publishing in a temp
+ * repository, read-only load on the real checkout, a Dev API burst, and a memory
+ * guard. The first call starts it; later calls return running, then the result.
+ */
+export async function stressTestDevSwarm(projectPath: string): Promise<StressRun> {
+  if (stressRun?.run.state === 'running') {
+    if (stressRun.projectPath !== projectPath) throw new DevSwarmReviewError('A stress test for another project is running on this computer. Try again when it finishes.');
+    return stressRun.run;
+  }
+  if (stressRun && stressRun.projectPath === projectPath && !stressRun.delivered) {
+    stressRun.delivered = true;
+    return stressRun.run;
+  }
+  // Like the merge check, it runs the checkout's own scripts, so only where this
+  // computer's Dev runtime already builds this checkout from source.
+  const owner = JSON.parse(await readFile(join(devProfileRoot, 'source-watch.json'), 'utf8').catch(() => 'null'));
+  const node = [join(homedir(), '.local/bin/node'), '/opt/homebrew/bin/node', '/usr/local/bin/node'].find(file => existsSync(file));
+  const script = join(projectPath, 'scripts/dev/stress-dev-swarm.cjs');
+  if (!owner || typeof owner.source !== 'string' || await realpath(owner.source).catch(() => '') !== await realpath(projectPath) || !node || !existsSync(script)) {
+    return { state: 'unavailable', message: 'The stress test runs on a computer whose Dev runtime builds this checkout.' };
+  }
+  const run: StressRun = { state: 'running', started: new Date().toISOString() };
+  stressRun = { projectPath, run, delivered: false };
+  void run_(node, script, projectPath).then(({ stdout, failed }) => {
+    try {
+      const report = JSON.parse(stdout);
+      Object.assign(run, { state: report.passed ? 'passed' : 'failed', report: summarizeStress(report),
+        ...(report.host_load?.stopped_early ? { message: `Stopped early: ${report.host_load.stopped_early}` } : {}) });
+    } catch {
+      Object.assign(run, { state: 'failed', message: (failed || 'The stress test did not report a result.').slice(0, 500) });
+    }
+    run.finished = new Date().toISOString();
+  });
+  return run;
+}
+
+async function run_(node: string, script: string, cwd: string): Promise<{ stdout: string; failed?: string }> {
+  try {
+    const { stdout } = await run(node, [script, '--json'], { cwd, timeout: 10 * 60_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    return { stdout };
+  } catch (error) {
+    // Exit 1 = the test ran and failed; its JSON report is still on stdout.
+    const failure = error as { stdout?: string; stderr?: string; message?: string; killed?: boolean };
+    return { stdout: failure.stdout ?? '', failed: failure.killed ? 'The stress test ran longer than 10 minutes and was stopped.' : String(failure.stderr || failure.message || '').trim().split('\n').pop() };
+  }
+}
+
 /** Ask this computer's Dev source watcher to retry the working tree (and its committed fallback). */
 export async function rebuildDevRuntime(projectPath: string) {
   const owner = JSON.parse(await readFile(join(devProfileRoot, 'source-watch.json'), 'utf8').catch(() => 'null'));

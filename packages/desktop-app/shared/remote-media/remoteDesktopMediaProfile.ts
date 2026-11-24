@@ -41,7 +41,7 @@ export const buildRemoteDesktopSendEncodings = (): RTCRtpEncodingParameters[] =>
 
 type CodecWithPayloadType = RTCRtpCodec & { preferredPayloadType?: number };
 
-const WINDOWS_DESKTOP_CODEC_PRIORITY = new Map<string, number>([
+const LOW_LATENCY_DESKTOP_CODEC_PRIORITY = new Map<string, number>([
   ['H264', 0],
   ['VP8', 1],
   ['VP9', 2],
@@ -52,18 +52,19 @@ const codecName = (codec: RTCRtpCodec): string =>
   codec.mimeType.split('/').at(-1)?.toUpperCase() ?? '';
 
 /**
- * Hyper-V guests commonly expose no usable VP9/AV1 hardware encoder. Prefer the codecs that
- * Chromium can encode with the lowest latency there, while leaving macOS and Linux negotiation
- * untouched. RTX stays immediately after the media codec it protects.
+ * Desktop publishers send H.264 first. macOS encodes H.264 in hardware (VideoToolbox), while
+ * VP9/AV1 are software encodes that queue frames on a 1440p+ screen and add hundreds of ms
+ * to every drag. Hyper-V guests commonly expose no usable VP9/AV1 hardware encoder either.
+ * RTX stays immediately after the media codec it protects.
  */
-export const orderWindowsRemoteDesktopPublisherCodecs = (
+export const orderLowLatencyDesktopPublisherCodecs = (
   codecs: RTCRtpCodec[]
 ): RTCRtpCodec[] => {
   const mediaCodecs = codecs.filter(codec => codecName(codec) !== 'RTX');
   const rtxCodecs = codecs.filter(codec => codecName(codec) === 'RTX');
   const sortedMedia = [...mediaCodecs].sort((left, right) => {
-    const leftPriority = WINDOWS_DESKTOP_CODEC_PRIORITY.get(codecName(left)) ?? 10;
-    const rightPriority = WINDOWS_DESKTOP_CODEC_PRIORITY.get(codecName(right)) ?? 10;
+    const leftPriority = LOW_LATENCY_DESKTOP_CODEC_PRIORITY.get(codecName(left)) ?? 10;
+    const rightPriority = LOW_LATENCY_DESKTOP_CODEC_PRIORITY.get(codecName(right)) ?? 10;
     return leftPriority - rightPriority || mediaCodecs.indexOf(left) - mediaCodecs.indexOf(right);
   });
   const result: RTCRtpCodec[] = [];
@@ -83,18 +84,23 @@ export const orderWindowsRemoteDesktopPublisherCodecs = (
   return result;
 };
 
-export const preferLowLatencyWindowsDesktopPublisherCodecs = (
+/**
+ * Reorders the answer's codecs for a desktop video sender. Call after the viewer's offer is
+ * applied and before createAnswer: the answerer's first negotiated codec is what it sends.
+ */
+export const preferLowLatencyDesktopPublisherCodecs = (
   transceiver: RTCRtpTransceiver,
   runtimePlatform: string
-): boolean => {
-  if (!/^win/i.test(runtimePlatform) || typeof transceiver.setCodecPreferences !== 'function') {
-    return false;
+): string | null => {
+  if (!/^(mac|win)/i.test(runtimePlatform) || typeof transceiver.setCodecPreferences !== 'function') {
+    return null;
   }
   const capabilities =
     typeof RTCRtpSender !== 'undefined' && typeof RTCRtpSender.getCapabilities === 'function'
       ? RTCRtpSender.getCapabilities('video')
       : null;
-  if (!capabilities?.codecs?.length) return false;
-  transceiver.setCodecPreferences(orderWindowsRemoteDesktopPublisherCodecs(capabilities.codecs));
-  return true;
+  if (!capabilities?.codecs?.length) return null;
+  const ordered = orderLowLatencyDesktopPublisherCodecs(capabilities.codecs);
+  transceiver.setCodecPreferences(ordered);
+  return ordered[0]?.mimeType ?? null;
 };

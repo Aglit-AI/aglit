@@ -1,4 +1,4 @@
-/** Built-in browser-only wrappers retired in favor of native browser control.
+/** Built-in web integrations retired in favor of MCP or native browser control.
  * Keep this deny list for installed copies and saved agent assignments. API-backed
  * custom integrations and user-authored tools remain available. Historical audit
  * records may still reference these IDs, but they must never execute again. */
@@ -39,6 +39,20 @@ export const RETIRED_WEBSITE_TOOL_IDS = [
   'custom_web_yahoo',
   'custom_web_yelp',
   'custom_web_youtube',
+  'custom_web_confluence',
+  'custom_web_datadog',
+  'custom_web_facebook',
+  'custom_web_facebook_message',
+  'custom_web_github',
+  'custom_web_instagram',
+  'custom_web_jira',
+  'custom_web_linkedin',
+  'custom_web_meshy_ai',
+  'custom_web_microsoft',
+  'custom_web_slack',
+  'custom_web_threads',
+  'custom_web_vercel',
+  'custom_web_wikipedia',
 ] as const;
 const retiredWebsiteTools = new Set<string>(RETIRED_WEBSITE_TOOL_IDS);
 export function isRetiredWebsiteTool(toolId: unknown): boolean {

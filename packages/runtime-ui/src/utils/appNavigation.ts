@@ -43,8 +43,38 @@ export function navigateWithinApp(href: string): boolean {
   // Do not carry the previous chat's route scope into the destination history entry.
   const { aglitRemoteRouteScope: _previousScope, ...state } = window.history.state ?? {};
   window.history.pushState(state, '', next);
-  window.dispatchEvent(new PopStateEvent('popstate', { state }));
+  runRouteTransition(() => window.dispatchEvent(new PopStateEvent('popstate', { state })));
   return true;
+}
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+/**
+ * Cross-fade an in-app route change while the header stays fixed. Callers
+ * update the URL first (synchronously); `update` notifies the routers, and the
+ * transition waits two frames for them to paint the destination.
+ */
+export function runRouteTransition(update: () => void): void {
+  const doc = typeof document === 'undefined' ? null : document as Document & {
+    startViewTransition?: (callback: () => void | Promise<void>) => { finished: Promise<void> };
+  };
+  if (!doc?.startViewTransition || doc.visibilityState === 'hidden' || prefersReducedMotion()) {
+    update();
+    return;
+  }
+  const root = doc.documentElement;
+  root.classList.add('aglit-route-transition');
+  try {
+    const transition = doc.startViewTransition(() => {
+      update();
+      return new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    void transition.finished.finally(() => root.classList.remove('aglit-route-transition'));
+  } catch {
+    root.classList.remove('aglit-route-transition');
+    update();
+  }
 }
 
 /** Last-resort handling for primary app anchors without their own route handler. */

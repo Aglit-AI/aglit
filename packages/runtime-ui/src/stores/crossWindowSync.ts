@@ -226,9 +226,10 @@ export function crossWindowSync<T extends object>(
         }
       };
 
-      // Cleanup on window unload - flush pending sync before closing
+      // Flush pending sync when the page is hidden for unload or back/forward cache.
+      // `pagehide` avoids registering a beforeunload handler on every Console tab.
       if (typeof window !== 'undefined') {
-        window.addEventListener('beforeunload', () => {
+        window.addEventListener('pagehide', () => {
           // Flush any pending state before window closes
           flushSync();
           // Don't close the channel immediately - let the message be delivered first.

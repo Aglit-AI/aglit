@@ -1,3 +1,4 @@
+import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { readDeviceViewLaunchIntent } from '@/utils/deviceViewLaunchIntent';
 import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
@@ -1126,6 +1127,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const completePairing = useRemoteBootstrapStore(state => state.onTwoFactorComplete);
   const bootstrapRetryLabel = useRemoteBootstrapStore(state => state.retryLabel);
   const remoteBootstrapError = useRemoteBootstrapStore(state => state.error);
+  const connectionFailure = useRemoteBootstrapStore(state => state.connectionFailure);
   const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
     state => state.onRefreshRemoteHeaderDevices
   );
@@ -5124,6 +5126,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     ) : remoteBootstrapError ? (
                       <div className="m-auto flex max-w-md flex-col items-center gap-4 p-5 text-center" role="status">
                         <p>{remoteBootstrapError}</p>
+                        <RemoteConnectionFailureDetails value={connectionFailure} />
                         {isRemoteDeviceEnrollmentRequired(remoteBootstrapError) && <p>Reconnect this computer in Aglit, then retry.</p>}
                         {isRemoteClientUpdateRequired(remoteBootstrapError) && (
                           <a className="underline" href={new URL(newChatHref, getPublicAppOrigin()).href} target="_blank" rel="noopener noreferrer">Open web app</a>

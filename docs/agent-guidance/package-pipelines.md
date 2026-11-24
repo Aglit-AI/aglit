@@ -63,12 +63,13 @@ stages:
 The controller keeps a reusable local checkout and coalesces pending source
 revisions. The build command decides what it can reuse on its runner.
 
-Queue rule: pushing never cancels, and a gate never blocks newer commits. A
-pipeline keeps several **open runs** (`openRunIds` in `state.json`, newest first;
-`activeRunId` is the newest). A new commit is admitted at once; there is no
-pipeline-wide run limit. A run whose remaining steps all wait at a closed gate
-(manual approval or paused stage) holds no source lane, so newer commits keep
-running earlier steps and the same step. Steps share a lane (one source directory: the controller checkout or
+Queue rule: pushing never cancels, one run works at a time, and a gate never
+blocks newer commits. A pipeline keeps **open runs** (`openRunIds` in
+`state.json`, newest first; `activeRunId` is the newest). While a run is working,
+newer commits wait and coalesce: when it finishes, only the newest commit starts.
+A run whose remaining steps all wait at a closed gate (manual approval or paused
+stage) is parked: it does not count as working and holds no source lane, so newer
+commits keep running earlier steps and the same step. Steps share a lane (one source directory: the controller checkout or
 a target's package directory) one attempt at a time; a run's later local step
 restores its own commit first.
 

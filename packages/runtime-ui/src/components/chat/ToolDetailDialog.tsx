@@ -88,6 +88,10 @@ interface ToolDetailDialogProps {
   /** Approval handlers */
   onApprove?: () => void;
   onReject?: (reason: string) => void;
+  /** Require a written reason before a rejection can be sent. */
+  requireRejectionReason?: boolean;
+  /** Changing this value opens the rejection form (for example from a swipe). */
+  rejectRequestKey?: number;
   /** Loading states for approval actions */
   isApproving?: boolean;
   isRejecting?: boolean;
@@ -160,6 +164,8 @@ function ToolDetailDialogComponent({
   streamPreview,
   onApprove,
   onReject,
+  requireRejectionReason = false,
+  rejectRequestKey = 0,
   isApproving = false,
   isRejecting = false,
   resolveAssetUrl,
@@ -197,6 +203,9 @@ function ToolDetailDialogComponent({
   const [askingForRejection, setAskingForRejection] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
   const secondaryActionLabel = t('common.toolDetail.approval.reject');
+  useEffect(() => {
+    if (rejectRequestKey > 0) setAskingForRejection(true);
+  }, [rejectRequestKey]);
 
   const buildExecutionFromPendingApproval = useToolPresentationStore(
     (state: {
@@ -840,17 +849,20 @@ function ToolDetailDialogComponent({
     isApprovalMode && onApprove && onReject ? askingForRejection ? (
       <form className="space-y-2" onSubmit={event => {
         event.preventDefault();
+        if (requireRejectionReason && !rejectionReason.trim()) return;
         if (canDecide && !isApproving && !isRejecting) onReject(rejectionReason.trim());
       }}>
-        <label className="block text-sm text-[var(--aglit-color-text)]">Rejection reason (optional)
-          <textarea rows={3} maxLength={2000} value={rejectionReason} autoFocus
+        <label className="block text-sm text-[var(--aglit-color-text)]">{requireRejectionReason ? 'Why are you rejecting this?' : 'Rejection reason (optional)'}
+          <textarea rows={3} maxLength={2000} value={rejectionReason} autoFocus required={requireRejectionReason}
+            placeholder={requireRejectionReason ? 'Tell the employee what to do instead…' : undefined}
             disabled={isRejecting} onChange={event => setRejectionReason(event.target.value)}
             className="mt-1 w-full rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] px-3 py-2 text-base text-[var(--aglit-color-text)]" />
         </label>
         <div className="flex justify-end gap-2">
           <button type="button" className={secondaryApprovalActionClass} disabled={isRejecting}
             onClick={() => { setAskingForRejection(false); setRejectionReason(''); }}>Cancel</button>
-          <button type="submit" className={primaryApprovalActionClass} disabled={!canDecide || isApproving || isRejecting}>
+          <button type="submit" className={primaryApprovalActionClass}
+            disabled={!canDecide || isApproving || isRejecting || (requireRejectionReason && !rejectionReason.trim())}>
             {isRejecting ? 'Rejecting…' : 'Confirm rejection'}
           </button>
         </div>

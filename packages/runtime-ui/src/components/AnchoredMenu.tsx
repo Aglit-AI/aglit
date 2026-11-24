@@ -4,6 +4,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -70,6 +71,28 @@ export function AnchoredMenu({
   mobilePresentation = 'page',
 }: AnchoredMenuProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  // Stay mounted briefly after closing so the menu can animate out.
+  const [present, setPresent] = useState(isOpen);
+  const [closing, setClosing] = useState(false);
+  useEffect(() => {
+    if (isOpen) {
+      setPresent(true);
+      setClosing(false);
+      return;
+    }
+    if (!present) return;
+    if (typeof window === 'undefined' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setPresent(false);
+      return;
+    }
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setPresent(false);
+      setClosing(false);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, present]);
   const [position, setPosition] = useState<MenuPosition | null>(null);
   const [isMobileSheet, setIsMobileSheet] = useState(false);
   const parentZIndex = useContext(OverlayLayerContext);
@@ -77,7 +100,7 @@ export function AnchoredMenu({
   useEscapeToClose(isOpen, onClose, resolvedZIndex);
 
   useLayoutEffect(() => {
-    if (!isOpen || typeof window === 'undefined') {
+    if (!present || typeof window === 'undefined') {
       return;
     }
     const updateLayout = () => {
@@ -99,10 +122,10 @@ export function AnchoredMenu({
       window.removeEventListener('resize', updateLayout);
       window.visualViewport?.removeEventListener('resize', updateLayout);
     };
-  }, [isOpen, mobilePresentation]);
+  }, [present, mobilePresentation]);
 
   useLayoutEffect(() => {
-    if (!isOpen || typeof window === 'undefined' || isMobileSheet) {
+    if (!present || typeof window === 'undefined' || isMobileSheet) {
       setPosition(null);
       return;
     }
@@ -159,9 +182,9 @@ export function AnchoredMenu({
       window.visualViewport?.removeEventListener('resize', updatePosition);
       window.visualViewport?.removeEventListener('scroll', updatePosition);
     };
-  }, [align, anchorRef, isMobileSheet, isOpen, offset, side, viewportPadding]);
+  }, [align, anchorRef, isMobileSheet, present, offset, side, viewportPadding]);
 
-  if (!isOpen || typeof document === 'undefined') {
+  if (!present || typeof document === 'undefined') {
     return null;
   }
 
@@ -219,8 +242,9 @@ export function AnchoredMenu({
 
   return ReactDOM.createPortal(
     <div
-      className={`fixed inset-0 ${isMobileSheet ? 'bg-white' : ''}`}
-      style={{ zIndex: resolvedZIndex }}
+      className={`fixed inset-0 ${isMobileSheet ? 'bg-white aglit-motion-page' : ''}`}
+      data-motion-state={closing ? 'closed' : 'open'}
+      style={{ zIndex: resolvedZIndex, pointerEvents: closing ? 'none' : undefined }}
       onPointerDown={event => event.stopPropagation()}
       onPointerUp={event => event.stopPropagation()}
       onTouchStart={event => event.stopPropagation()}
@@ -260,13 +284,17 @@ export function AnchoredMenu({
         }
       >
         <div
-          className={isMobileSheet ? 'h-full w-full' : widthClassName}
+          className={isMobileSheet ? 'h-full w-full' : `${widthClassName} aglit-motion-pop`}
+          data-motion-state={closing ? 'closed' : 'open'}
           style={
             isMobileSheet
               ? undefined
               : {
                   maxWidth: `calc(100vw - ${viewportPadding * 2}px)`,
                   maxHeight: 'inherit',
+                  // Grow out of the button that opened the menu.
+                  transformOrigin: `${side === 'top' ? 'bottom' : 'top'} ${align === 'start' ? 'left' : 'right'}`,
+                  ['--aglit-pop-y' as string]: side === 'top' ? '4px' : '-4px',
                 }
           }
         >

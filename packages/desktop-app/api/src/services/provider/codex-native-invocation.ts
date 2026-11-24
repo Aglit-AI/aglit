@@ -6,6 +6,7 @@ import { CODEX_LIFECYCLE_HOOK_FILENAME, writeCodexLifecycleHook } from './codex-
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { withWindowsHideSpawn } from '../../utils/subprocess';
 import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
@@ -246,6 +247,13 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     child.kill('SIGTERM');
     void cleanup();
     throw new Error('Codex native protocol requires piped stdio');
+  }
+  // A chat's builds, checks and searches inherit this priority, so they yield to the
+  // app serving the device and its UI instead of competing with them. Idle CPU is
+  // still theirs. AGLIT_CHAT_WORKER_NICE=0 keeps normal priority.
+  const workerNice = Number.parseInt(process.env.AGLIT_CHAT_WORKER_NICE ?? '10', 10);
+  if (child.pid && Number.isInteger(workerNice) && workerNice > 0) {
+    try { os.setPriority(child.pid, Math.min(workerNice, 19)); } catch { /* Priority is advisory. */ }
   }
   const terminate = (signal: NodeJS.Signals = 'SIGTERM') => {
     if (process.platform !== 'win32' && child.pid) {

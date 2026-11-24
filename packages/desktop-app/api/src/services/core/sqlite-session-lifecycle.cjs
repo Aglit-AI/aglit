@@ -14,13 +14,50 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       request_id TEXT NOT NULL,
       PRIMARY KEY(employee_id, session_id, turn_id, request_id)
     );
+    CREATE TABLE IF NOT EXISTS chat_session_model_usage (
+      employee_id TEXT NOT NULL, session_id TEXT NOT NULL, thread_id TEXT NOT NULL,
+      turn_id TEXT NOT NULL, cumulative_tokens INTEGER NOT NULL,
+      run_id TEXT, model TEXT, input_tokens INTEGER NOT NULL,
+      output_tokens INTEGER NOT NULL, cached_input_tokens INTEGER,
+      PRIMARY KEY(employee_id, session_id, thread_id, cumulative_tokens)
+    );
+    CREATE INDEX IF NOT EXISTS chat_session_model_usage_run ON chat_session_model_usage(run_id);
   `);
   const get = database.prepare('SELECT * FROM chat_session_lifecycle WHERE employee_id = ? AND session_id = ?');
+  const modelUsageColumns = `model, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
+    SUM(cached_input_tokens) AS cachedInputTokens`;
+  const modelUsageBySession = database.prepare(`SELECT ${modelUsageColumns} FROM chat_session_model_usage
+    WHERE employee_id = ? AND session_id = ? GROUP BY model`);
+  const putModelUsageSql = `INSERT OR IGNORE INTO chat_session_model_usage
+    (employee_id, session_id, thread_id, turn_id, cumulative_tokens, run_id, model,
+     input_tokens, output_tokens, cached_input_tokens)
+    VALUES (@employeeId, @sessionId, @threadId, @turnId, @cumulativeTokens,
+      (SELECT id FROM task_runtime_runs WHERE session_id = @sessionId AND state IN ('starting', 'running')
+       ORDER BY started_at DESC, id DESC LIMIT 1),
+      @model, @inputTokens, @outputTokens, @cachedInputTokens)`;
+  let putModelUsage;
+  let modelUsageByTask;
+  let modelUsageByRun;
   return function sessionLifecycle(action, input) {
+    if (action === 'session.lifecycle.taskModelUsage') {
+      modelUsageByTask ??= database.prepare(`SELECT ${modelUsageColumns} FROM task_runtime_runs AS runs
+        JOIN chat_session_model_usage AS usage ON usage.run_id = runs.id WHERE runs.task_id = ? GROUP BY model`);
+      return modelUsageByTask.all(input.taskId);
+    }
+    if (action === 'session.lifecycle.runModelUsage') {
+      modelUsageByRun ??= database.prepare(`SELECT ${modelUsageColumns} FROM chat_session_model_usage
+        WHERE run_id = ? GROUP BY model`);
+      return modelUsageByRun.all(input.runId);
+    }
     const { employeeId, sessionId } = input;
     if (typeof employeeId !== 'string' || !employeeId || typeof sessionId !== 'string' || !sessionId)
       throw new Error('Session lifecycle requires its original employee and chat');
     if (action === 'session.lifecycle.get') return get.get(employeeId, sessionId) ?? null;
+    if (action === 'session.lifecycle.sessionModelUsage') return modelUsageBySession.all(employeeId, sessionId);
+    if (action === 'session.lifecycle.modelUsage') {
+      putModelUsage ??= database.prepare(putModelUsageSql);
+      return putModelUsage.run(input).changes > 0;
+    }
     const now = Number(input.now ?? Date.now());
     if (!Number.isSafeInteger(now) || now <= 0) throw new Error('Invalid lifecycle timestamp');
     return runTransaction(() => {

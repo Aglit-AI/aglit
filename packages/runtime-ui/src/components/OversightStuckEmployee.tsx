@@ -1,12 +1,18 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Hand } from 'lucide-react';
 import { RuntimeAPI } from '../api/runtime-api';
 import { executeTool } from '../hooks/useToolsAPI';
+import { p1_todoTools } from '../generated/tool-client';
+import { normalizeTodos } from './chat/dialog/useChatTodo';
+import { OversightOpenScreen } from './OversightOpenScreen';
+import { playHaptic } from '../utils/haptics';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { OpenTodoChat } from './approvalOversightModel';
+import { ChatScreenStage, GlassComposer, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
 
 const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
+const bigAction = '!min-h-11 !text-sm';
 
 async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: OpenTodoChat, signal: AbortSignal) {
   const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
@@ -37,12 +43,33 @@ async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: Open
   }
 }
 
-export function OversightStuckEmployee({ row, onResolved }: {
+const continueMessage = (open: string[]) => [
+  'Continue with your remaining to-dos' + (open.length ? ':' : '.'),
+  ...open.slice(0, 8).map(item => `- ${item}`),
+  '',
+  'Work through them now. If something blocks you, ask me with request_user_input (or request an approval) instead of ending your turn, and mark each to-do done with proof once it is verified.',
+].join('\n');
+
+/** The last sentence or two of what the employee said before it stopped. */
+const lastWords = (reply: string) => {
+  const text = reply.replace(/\s+/g, ' ').trim();
+  return text.length > 220 ? `…${text.slice(-220).replace(/^\S*\s/, '')}` : text;
+};
+
+/**
+ * An employee that ended its turn with to-dos open. One tap continues it or opens
+ * its screen to take over; a typed line tells it what to do. Before acting, the
+ * chat is checked again so a teammate who already got it going is not doubled.
+ */
+export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScreen }: {
   row: OpenTodoChat;
+  chrome?: StageChrome;
   onResolved: () => void;
+  onOpenScreen?: () => void;
 }) {
   const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState<'send' | 'cancel' | 'reassign' | null>(null);
+  const [busy, setBusy] = useState<'send' | 'continue' | 'cancel' | 'reassign' | null>(null);
+  const [more, setMore] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [destination, setDestination] = useState('');
   const [model, setModel] = useState('');
@@ -56,12 +83,42 @@ export function OversightStuckEmployee({ row, onResolved }: {
   const reassignPanel = useId();
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
+  // The computer sends the latest reply and open to-dos with its inventory; read
+  // them only when it did not.
+  const projectedOpen = useMemo(() => Array.isArray(row.openTodos) ? normalizeTodos(row.openTodos)
+    .filter(item => (!item.type || item.type === 'todo') && item.status !== 'completed' && item.status !== 'cancelled')
+    : undefined, [row.openTodos]);
   const latestReply = useQuery({
     queryKey: ['stuck-employee-reply', deviceId, employeeId, sessionId],
+    enabled: row.lastReply === undefined,
     queryFn: ({ signal }) => readLatestEmployeeReply(row, signal),
     gcTime: 0,
     retry: false,
   });
+  const todos = useQuery({
+    queryKey: ['stuck-employee-todos', deviceId, employeeId, sessionId],
+    enabled: !projectedOpen, retry: false, staleTime: 15_000,
+    queryFn: async () => {
+      const result = await p1_todoTools.todo({ action: 'view' }, 'Load open to-dos for a stuck employee', {
+        deviceId, employeeId, sessionId, source: 'user', userInitiated: true, persistExecution: false,
+      });
+      const data = result.success && result.data ? result.data as { todos?: unknown; items?: unknown } : null;
+      const raw = Array.isArray(data?.todos) ? data.todos : data?.items;
+      if (!Array.isArray(raw)) throw new Error('To-dos could not be loaded.');
+      return normalizeTodos(raw).filter(item => (!item.type || item.type === 'todo') &&
+        item.status !== 'completed' && item.status !== 'cancelled');
+    },
+  });
+  // The chat's activity when this card was shown: if it moves, someone else acted.
+  const baseline = useQuery({
+    queryKey: ['stuck-employee-activity', deviceId, employeeId, sessionId],
+    queryFn: ({ signal }) => readChatActivity(scope, signal),
+    gcTime: 0, staleTime: Infinity, retry: false,
+  });
+  const openTodos = todos.data ?? projectedOpen ?? [];
+  const replyText = latestReply.data ?? (row.lastReply ? row.lastReply : null);
+  const next = openTodos.find(item => item.status === 'in_progress') ?? openTodos[0];
+  const left = Math.max(openTodos.length, row.openTodoCount);
   const directory = useQuery({
     // The destinations depend on the computer and the stuck employee, not on the
     // chat, so every stuck chat of that employee shares one read.
@@ -83,6 +140,16 @@ export function OversightStuckEmployee({ row, onResolved }: {
     },
   });
 
+  /** False when a teammate already moved this chat on since the card was shown. */
+  const stillStuck = async () => {
+    if (!baseline.isSuccess) return true;
+    const current = await readChatActivity(scope).catch(() => baseline.data);
+    if (current === baseline.data) return true;
+    setNotice('Someone else already got this employee going again.');
+    onResolved();
+    return false;
+  };
+
   const runAction = async (action: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -94,24 +161,39 @@ export function OversightStuckEmployee({ row, onResolved }: {
     finally { setBusy(null); inFlight.current = false; }
   };
 
-  const send = async () => {
+  // A typed instruction is the person's own words, so it is sent even when a
+  // teammate also nudged the employee.
+  const send = () => runAction('send', async () => {
     const text = draft.trim();
-    if (!text || inFlight.current || transferPending) return;
+    if (!text || transferPending) return;
     if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
     const submission = request.current;
-    await runAction('send', async () => {
-      const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-      const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
-      if (!result.success || result.sessionId !== sessionId) throw new Error('The clarification could not be confirmed.');
-      setDraft('');
-      setNotice('Clarification sent.');
-      request.current = null;
-      onResolved();
-    });
-  };
+    const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+    const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
+    if (!result.success || result.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
+    setDraft('');
+    request.current = null;
+    playHaptic('success');
+    setNotice('Sent. The employee is continuing.');
+    onResolved();
+  });
+
+  const continueWork = () => runAction('continue', async () => {
+    if (transferPending || !(await stillStuck())) return;
+    const text = continueMessage(openTodos.map(item => item.content.trim()).filter(Boolean));
+    if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
+    const submission = request.current;
+    const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+    const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
+    if (!result.success || result.sessionId !== sessionId) throw new Error('The employee could not be restarted.');
+    request.current = null;
+    playHaptic('success');
+    setNotice('The employee is continuing.');
+    onResolved();
+  });
 
   const cancelTask = () => runAction('cancel', async () => {
-    if (!taskId || transferPending) return;
+    if (!taskId || transferPending || !(await stillStuck())) return;
     const result = await executeTool({ toolName: 'p1_task', args: {
       action: 'cancel', taskId, complete_session_id: sessionId,
     }, ...scope, x_aglit_ai_tool_reason: 'Cancel the original task', x_aglit_ai_risk_score: 80,
@@ -139,71 +221,79 @@ export function OversightStuckEmployee({ row, onResolved }: {
     if (completed) onResolved();
   });
 
-  return <section className="min-w-0 space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-    <h3 className="text-sm font-semibold text-neutral-950">The Employee is stuck</h3>
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-neutral-600">
-      {!row.ticketId && taskId && <span className="break-all font-medium">{taskId}</span>}
-      <span>{row.openTodoCount} open {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}</span>
+  const locked = Boolean(busy || transferPending);
+  const card = <>
+    {chrome.header}
+    <p className="break-words text-[15px] leading-snug text-neutral-950">
+      {replyText && !latestReply.isError
+        ? <>Said <span className="font-medium">“{lastWords(replyText)}”</span> and stopped.</>
+        : <>Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.</>}
+    </p>
+    {next && <p className="break-words text-xs text-neutral-600">
+      Next to-do: <span className="font-medium text-neutral-800">{next.content}</span> · {left} left
+    </p>}
+    <div className="grid grid-cols-2 gap-2">
+      <OversightOpenScreen row={row} onOpen={onOpenScreen} label="Take over" className={`min-w-0 ${bigAction}`} />
+      <button type="button" disabled={locked} onClick={() => void continueWork()}
+        className={`min-w-0 ${primaryApprovalActionClass} ${bigAction}`}>
+        {busy === 'continue' ? 'Checking…' : 'Continue'}
+      </button>
     </div>
-    {!latestReply.isError && latestReply.data && <div className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-      <p className="mb-1 text-xs font-medium text-neutral-600">Latest employee reply</p>
-      <p className="line-clamp-5 whitespace-pre-wrap break-words text-sm text-neutral-950">{latestReply.data}</p>
-    </div>}
-    <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>
-      <label className="block">
-        <span className="sr-only">Your clarification</span>
-        <textarea rows={2} value={draft} disabled={Boolean(busy || transferPending)} onChange={event => setDraft(event.target.value)}
-          onKeyDown={event => {
-            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            event.preventDefault();
-            if (!event.repeat && !busy && !transferPending && draft.trim()) event.currentTarget.form?.requestSubmit();
-          }}
-          placeholder="Write a clarification…"
-          className="block w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-950 focus:border-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-400" />
-      </label>
-      <div className={`grid gap-2 ${taskId ? 'grid-cols-2' : 'grid-cols-1'}`}>
-        <button type="submit" disabled={Boolean(busy || transferPending || !draft.trim())} className={`min-w-0 ${primaryApprovalActionClass}`}>
-          {busy === 'send' ? 'Sending…' : 'Send clarification'}
+    <GlassComposer value={draft} onChange={setDraft} onSubmit={() => void send()} disabled={locked}
+      busy={busy === 'send'} placeholder="Or tell it what to do…" label="Tell the employee what to do" />
+    {notice && <p role="status" className="text-xs font-medium text-neutral-700">{notice}</p>}
+    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    <button type="button" aria-expanded={more} onClick={() => setMore(value => !value)}
+      className="mx-auto flex items-center gap-1 text-xs font-medium text-neutral-600 underline-offset-4 hover:underline">
+      {more ? 'Less' : 'All to-dos, cancel or reassign'} <ChevronDown size={12} className={more ? 'rotate-180' : ''} aria-hidden="true" />
+    </button>
+    {more && <div className="space-y-2">
+      {openTodos.length > 0 && <ul className="space-y-1 rounded-xl border border-neutral-200 bg-white/70 p-2" aria-label="Unfinished to-dos">
+        {openTodos.slice(0, 8).map(item => <li key={item.id} className="flex items-start gap-2 text-xs text-neutral-800">
+          <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${item.status === 'in_progress' ? 'bg-amber-500' : 'border border-neutral-400'}`} />
+          <span className="min-w-0 break-words">{item.content}</span>
+        </li>)}
+        {left > 8 && <li className="text-[11px] text-neutral-500">+{left - 8} more</li>}
+      </ul>}
+      {taskId && <div className="grid grid-cols-2 gap-2">
+        <button type="button" disabled={locked} onClick={() => void cancelTask()} className={`min-w-0 ${secondaryApprovalActionClass}`}>
+          {busy === 'cancel' ? 'Cancelling…' : 'Cancel task'}
         </button>
-        {taskId && <button type="button" disabled={Boolean(busy || transferPending)} onClick={() => void cancelTask()}
-          className={`min-w-0 ${secondaryApprovalActionClass}`}>
-          {busy === 'cancel' ? 'Cancelling…' : 'Cancel Task'}
-        </button>}
-      </div>
-    </form>
-    {taskId && <button type="button" aria-expanded={expanded} aria-controls={reassignPanel}
-      disabled={Boolean(busy)} onClick={() => setExpanded(value => !value)}
-      className="inline-flex items-center gap-1 text-xs font-medium text-neutral-950 underline underline-offset-4">
-      Reassign <ChevronDown size={13} className={expanded ? 'rotate-180' : ''} aria-hidden="true" />
-    </button>}
-    {taskId && expanded && <form id={reassignPanel} className="space-y-2 rounded-md border border-neutral-200 bg-neutral-100 p-2"
-      onSubmit={event => { event.preventDefault(); void reassign(); }}>
-      <label className="block text-xs font-medium text-neutral-700">Employee
-        <select className={selectClass} value={destination} disabled={Boolean(busy || transferPending || directory.isPending)}
-          onChange={event => setDestination(event.target.value)} required>
-          <option value="">{directory.isPending ? 'Loading employees…' : 'Choose an employee'}</option>
-          {directory.data?.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
-        </select>
-      </label>
-      {directory.isError && <p role="alert" className="text-xs text-red-700">Could not load employees.</p>}
-      {directory.data?.length === 0 && <p className="text-xs text-neutral-600">No other enrolled employees are available.</p>}
-      <div className="grid grid-cols-2 gap-2">
-        <label className="min-w-0 text-xs font-medium text-neutral-700">Model
-          <input className={selectClass} value={model} maxLength={120} placeholder="Default model"
-            disabled={Boolean(busy || transferPending)} onChange={event => setModel(event.target.value)} />
-        </label>
-        <label className="min-w-0 text-xs font-medium text-neutral-700">Effort
-          <select className={selectClass} value={effort} disabled={Boolean(busy || transferPending)} onChange={event => setEffort(event.target.value as typeof effort)}>
-            <option value="">Default effort</option><option value="low">Low</option><option value="medium">Medium</option>
-            <option value="high">High</option><option value="xhigh">Extra high</option>
+        <button type="button" aria-expanded={expanded} aria-controls={reassignPanel} disabled={Boolean(busy)}
+          onClick={() => setExpanded(value => !value)} className={`min-w-0 ${secondaryApprovalActionClass}`}>
+          <Hand size={13} className="mr-1 inline -translate-y-px" aria-hidden="true" />Reassign
+        </button>
+      </div>}
+      {taskId && expanded && <form id={reassignPanel} className="space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2"
+        onSubmit={event => { event.preventDefault(); void reassign(); }}>
+        <label className="block text-xs font-medium text-neutral-700">Employee
+          <select className={selectClass} value={destination} disabled={Boolean(busy || transferPending || directory.isPending)}
+            onChange={event => setDestination(event.target.value)} required>
+            <option value="">{directory.isPending ? 'Loading employees…' : 'Choose an employee'}</option>
+            {directory.data?.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
           </select>
         </label>
-      </div>
-      <button type="submit" disabled={Boolean(busy || !destination)} className={primaryApprovalActionClass}>
-        {busy === 'reassign' ? 'Checking transfer…' : transferPending ? 'Check status' : 'Reassign task'}
-      </button>
-    </form>}
-    {notice && <p role="status" className="text-xs text-neutral-600">{notice}</p>}
-    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
-  </section>;
+        {directory.isError && <p role="alert" className="text-xs text-red-700">Could not load employees.</p>}
+        {directory.data?.length === 0 && <p className="text-xs text-neutral-600">No other enrolled employees are available.</p>}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="min-w-0 text-xs font-medium text-neutral-700">Model
+            <input className={selectClass} value={model} maxLength={120} placeholder="Default model"
+              disabled={Boolean(busy || transferPending)} onChange={event => setModel(event.target.value)} />
+          </label>
+          <label className="min-w-0 text-xs font-medium text-neutral-700">Effort
+            <select className={selectClass} value={effort} disabled={Boolean(busy || transferPending)} onChange={event => setEffort(event.target.value as typeof effort)}>
+              <option value="">Default effort</option><option value="low">Low</option><option value="medium">Medium</option>
+              <option value="high">High</option><option value="xhigh">Extra high</option>
+            </select>
+          </label>
+        </div>
+        <button type="submit" disabled={Boolean(busy || !destination)} className={primaryApprovalActionClass}>
+          {busy === 'reassign' ? 'Checking transfer…' : transferPending ? 'Check status' : 'Reassign task'}
+        </button>
+      </form>}
+    </div>}
+  </>;
+
+  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice}
+    card={card} />;
 }

@@ -1,5 +1,6 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
+import { readModelUsage } from '../../../../task/task-session-lifecycle';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -2486,12 +2487,14 @@ this.notifyTaskCreated(
       ...(await this.taskService.attachCanonicalProgress([projectResolver.project(task)], latestRun))[0],
       participantEmails: await this.taskService.resolveTaskParticipantEmails(task),
     });
+    const usage = await readModelUsage({ taskId: task.id });
     const chatLink = buildTaskChatRouteLink(outputTask);
     return this.createSuccessResult(
       {
         success: true,
         action: 'get',
         task: outputTask,
+        ...(usage ? { usage } : {}),
         chatLink,
         ...(latestRun
           ? {

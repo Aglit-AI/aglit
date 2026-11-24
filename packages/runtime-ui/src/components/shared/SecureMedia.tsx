@@ -47,6 +47,7 @@ import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { isDeviceLatestFrameRequest } from './deviceLatestFrame';
+import { decodeImageSource, useImageObjectUrl } from './imageObjectUrl';
 import { shouldRetrySecureImageStatus, shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
 import { fetchDeviceScopedMedia } from './secureMediaTransport';
 import {
@@ -2074,9 +2075,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     const publishImage = async (nextSrc: string) => {
       if (retentionScope && lastGoodSrcRef.current) {
         try {
-          const image = new Image();
-          image.src = nextSrc;
-          await image.decode();
+          await decodeImageSource(nextSrc);
         } catch {
           return; // Keep the last decoded frame if its replacement cannot decode.
         }
@@ -2259,6 +2258,8 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
   // Show last good src while loading to prevent flash
   const displaySrc = dataSrc ?? lastGoodSrcRef.current;
+  // Callers and caches keep the data URL; only the <img> element sees a revocable blob URL.
+  const renderedSrc = useImageObjectUrl(displaySrc);
 
   const handleImageError = useCallback(
     (event: SyntheticEvent<HTMLImageElement, Event>) => {
@@ -2341,7 +2342,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   return (
     <img
       ref={ref}
-      src={displaySrc}
+      src={renderedSrc}
       alt={alt}
       loading={loading}
       decoding={decoding}

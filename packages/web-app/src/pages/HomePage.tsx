@@ -1886,7 +1886,7 @@ function MarketingHomePage() {
       </div>
 
       {isSignInPage && !isLoginDialogOpen && !oauthAppRedirectUrl && (
-        <p role="status" className="self-center pt-24 text-sm text-black/60">Completing sign-in…</p>
+        <p role="status" className="home-signin-status self-center pt-24 text-sm text-black/60">Completing sign-in…</p>
       )}
       {oauthAppRedirectUrl && (
         <section className="mx-auto mt-24 w-full max-w-2xl rounded-2xl border border-black/10 bg-white/85 p-4 text-center shadow-[0_24px_70px_rgba(0,0,0,0.12)] backdrop-blur">

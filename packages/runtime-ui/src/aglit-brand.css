@@ -352,3 +352,67 @@ html.aglit-route-transition::view-transition-new(root) { animation: aglit-route-
   html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):active { transform: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* Header capsule, refreshed: a pill with a hairline edge, lighter 20px glyphs,
+   a filled New chat button and a compact notification count. */
+html .aglit-remote-workspace-actions.aglit-header-segment {
+  gap: 4px;
+  height: 46px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--aglit-ink-1, #0a0a0a) 9%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 10px 28px -14px rgb(0 0 0 / 0.35);
+}
+html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+}
+html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75;
+}
+@media (hover: hover) {
+  html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):hover:not(.aglit-header-new-chat-icon) {
+    background: color-mix(in srgb, var(--aglit-ink-1, #0a0a0a) 7%, transparent);
+    color: var(--aglit-ink-1);
+  }
+}
+html .aglit-header-segment .aglit-remote-header-icon-button.aglit-header-new-chat-icon {
+  background: var(--aglit-ink-1, #0a0a0a);
+  color: var(--aglit-color-canvas, #fff);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+}
+html .aglit-header-segment .aglit-remote-header-icon-button.aglit-header-new-chat-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.25;
+}
+@media (hover: hover) {
+  html .aglit-header-segment .aglit-remote-header-icon-button.aglit-header-new-chat-icon:hover { opacity: 0.86; }
+}
+html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge {
+  top: 3px;
+  right: 2px;
+  width: auto !important;
+  min-width: 16px;
+  height: 16px !important;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  box-shadow: 0 0 0 2px var(--aglit-surface, #fff);
+  pointer-events: none;
+}
+
+/* The stream's black backing belongs to the stream, not to the selectors and
+   composer laid over the lower part of the frame. Full screen keeps it. */
+.aglit-new-chat-desktop-frame:not(.is-stream-fullscreen):not(.is-mobile-stream-expanded) {
+  background: var(--aglit-color-canvas, var(--aglit-surface)) !important;
+}
+/* One stream: the Employee selector already names it, so drop the preview label. */
+.aglit-new-chat-stream-stage:is([data-stream-count='0'], [data-stream-count='1']) .stream-preview-label {
+  display: none;
+}

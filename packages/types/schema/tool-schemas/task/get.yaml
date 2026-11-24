@@ -37,6 +37,8 @@ $defs:
       task:
         $ref: '#/$defs/TaskDef'
         description: Task.
+      usage:
+        $ref: '../model-usage.yaml#/$defs/ModelUsage'
       chatLink:
         type: [string, 'null']
         description: Canonical workspace-scoped relative chat URL for the original bound conversation. Null when the binding is missing or incomplete. Use this returned link rather than constructing a URL. Opening it still requires chat authorization.

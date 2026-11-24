@@ -39,8 +39,10 @@ async function main() {
           if (result.runtimePid && result.runtimePid !== expectedPid) { replacement = result.runtimePid; return; }
           if (result.updated) { replacement = expectedPid; return; }
           if (result.deferred) nextCheck = Date.now() + 60000;
-        } catch {
-          process.stderr.write('Aglit automatic update deferred; current runtime and profile preserved.\n');
+        } catch (error) {
+          // Name the reason; a bare "deferred" hid a signed-out runtime for weeks.
+          const reason = String(error?.message || error || 'unknown').replace(/\s+/g, ' ').slice(0, 300);
+          process.stderr.write('Aglit automatic update deferred (' + reason + '); current runtime and profile preserved.\n');
         }
       }
       for (let i = 0; i < 30 && !fs.existsSync(path.join(installation.root, 'updater-stop.json')); i++) await delay(1000);

@@ -9,6 +9,7 @@ import { getRuntimeAPI } from '../../api/runtime-api';
 import { getRemoteDesktopInputMaxAgeMs } from './live-stream/cloudflareRealtimeReconnectPolicy';
 import {
   REMOTE_DESKTOP_MEDIA_PROFILE,
+  preferLowLatencyDesktopPublisherCodecs,
   remoteDesktopScaleResolutionDownBy,
 } from './live-stream/remoteDesktopMediaProfile';
 import {
@@ -4213,6 +4214,24 @@ export function RemoteDesktopWebRtcHostProvider({
                       sdp: String(event.payload.sdp),
                     });
                     await flushPendingViewerIceCandidates();
+                    for (const transceiver of peer.getTransceivers()) {
+                      if (transceiver.sender.track?.kind !== 'video') continue;
+                      try {
+                        const sendCodec = preferLowLatencyDesktopPublisherCodecs(
+                          transceiver,
+                          navigator.platform || ''
+                        );
+                        if (sendCodec) {
+                          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Preferred low-latency send codec', {
+                            streamId: request.streamId,
+                            webrtcSessionId: request.webrtcSessionId,
+                            sendCodec,
+                          });
+                        }
+                      } catch (error) {
+                        console.warn('[RemoteDesktopWebRtcHost] Could not reorder desktop send codecs', error);
+                      }
+                    }
                     const answer = await peer.createAnswer();
                     await peer.setLocalDescription(answer);
                     await waitForIceGatheringComplete(peer, {

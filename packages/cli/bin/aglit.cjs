@@ -199,6 +199,7 @@ async function main() {
     try { return await prompt.question(text); } finally { prompt.close(); }
   } : undefined;
   if (management) {
+    if (command === 'tasks-send') process.stderr.write('Deprecated: use aglit messages send --task TASK_ID instead.\n');
     const result = await require('../src/management.cjs').managementCommand(configPath,control,command,email,values,modelQuestion);
     if (result.forwarded) return;
     if (command === 'soul-get' && !values.json) process.stdout.write(result.systemPrompt);
