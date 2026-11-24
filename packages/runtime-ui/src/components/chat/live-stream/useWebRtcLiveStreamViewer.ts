@@ -48,7 +48,11 @@ import { nextWebRtcHttpSignalingPollDelayMs } from './webRtcSignalingPollDelay';
 import {
   createWebRtcPeerConnectionConfiguration,
   getWebRtcErrorMessage,
+  classifyWebRtcCandidatePair,
+  demoteWebRtcTailnetCandidate,
+  demoteWebRtcTailnetSdp,
   formatWebRtcDebugPayload,
+  getWebRtcSelectedCandidatePairs,
   isHardWebRtcPollingFailure,
   isScopedRemoteChat,
   shouldScheduleWebRtcPollingFailureReconnect,
@@ -2372,6 +2376,8 @@ export const useWebRtcLiveStreamViewer = ({
         }
       };
 
+      const preferDirectDesktop = normalizedStreamType === 'desktop' &&
+        (!registeredDeviceId || registeredDeviceId === deviceId);
       peer.onicecandidate = event => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
@@ -2398,7 +2404,8 @@ export const useWebRtcLiveStreamViewer = ({
           viewerCandidateCount,
           candidate: summarizeWebRtcIceCandidate(event.candidate),
         });
-        const candidate = event.candidate.toJSON();
+        const rawCandidate = event.candidate.toJSON();
+        const candidate = preferDirectDesktop ? demoteWebRtcTailnetCandidate(rawCandidate) : rawCandidate;
         if (!offerSubmitted) {
           pendingViewerIceCandidates.push(candidate);
           return;
@@ -2466,11 +2473,12 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       const localOffer = peer.localDescription;
-      const offerSdp = enhanceScreenContentOfferSdp(
+      const localOfferSdp = enhanceScreenContentOfferSdp(
         localOffer?.sdp ?? enhancedOffer.sdp ?? '',
         normalizedStreamType,
         Boolean(registeredDeviceId && registeredDeviceId !== deviceId)
       );
+      const offerSdp = preferDirectDesktop ? demoteWebRtcTailnetSdp(localOfferSdp) : localOfferSdp;
       if (!offerSdp) {
         throw new Error('Failed to create WebRTC offer SDP');
       }
@@ -2679,7 +2687,7 @@ export const useWebRtcLiveStreamViewer = ({
               );
               await peer.setRemoteDescription({
                 type: 'answer',
-                sdp: sanitizeRemoteAnswerSdp(rawSdp),
+                sdp: sanitizeRemoteAnswerSdp(preferDirectDesktop ? demoteWebRtcTailnetSdp(rawSdp) : rawSdp),
               });
               recordViewerDebugStep('answer-applied', {
                 webrtcSessionId,
@@ -2706,7 +2714,8 @@ export const useWebRtcLiveStreamViewer = ({
               (signalEvent as any)?.payload?.candidate &&
               isCurrentWebRtcInstance(instanceToken, peer)
             ) {
-              const candidate = (signalEvent as any).payload.candidate as RTCIceCandidateInit;
+              const rawCandidate = (signalEvent as any).payload.candidate as RTCIceCandidateInit;
+              const candidate = preferDirectDesktop ? demoteWebRtcTailnetCandidate(rawCandidate) : rawCandidate;
               remoteCandidateCount += 1;
               logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Applying remote ICE candidate', {
                 sessionId,
@@ -3595,7 +3604,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (webRtcPeerRef.current !== peer || peer.signalingState === 'closed') return;
 
       let inboundVideo: any | null = null;
-      let selectedCandidatePair: any | null = null;
+      const [selectedCandidatePair] = getWebRtcSelectedCandidatePairs(stats);
       let inboundVideoCodec: any | null = null;
       let localCandidate: any | null = null;
       let remoteCandidate: any | null = null;
@@ -3611,13 +3620,6 @@ export const useWebRtcLiveStreamViewer = ({
         }
         if (next.type === 'inbound-rtp' && (next.kind === 'video' || next.mediaType === 'video')) {
           inboundVideo = next;
-          return;
-        }
-        if (
-          next.type === 'candidate-pair' &&
-          (next.selected === true || (next.nominated === true && next.state === 'succeeded'))
-        ) {
-          selectedCandidatePair = next;
         }
       });
       if (inboundVideo?.codecId) {
@@ -3731,6 +3733,7 @@ export const useWebRtcLiveStreamViewer = ({
         },
         selectedCandidatePair: selectedCandidatePair
           ? {
+              route: classifyWebRtcCandidatePair(localCandidate, remoteCandidate),
               state: selectedCandidatePair.state,
               currentRoundTripTime: roundNumber(
                 getFiniteNumber(selectedCandidatePair.currentRoundTripTime),

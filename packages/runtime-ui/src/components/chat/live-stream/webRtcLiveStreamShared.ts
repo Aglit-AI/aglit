@@ -133,6 +133,49 @@ export const createWebRtcPeerConnectionConfiguration = (
   iceServers: RTCIceServer[]
 ): RTCConfiguration => ({ iceServers: normalizeWebRtcIceServers(iceServers) });
 
+type RouteCandidate = { candidateType?: string; address?: string; ip?: string };
+
+const getRouteCandidateAddress = (candidate: RouteCandidate): string =>
+  (candidate.address ?? candidate.ip ?? '').toLowerCase().replace(/^::ffff:/, '');
+
+export const isWebRtcTailnetAddress = (address: string): boolean =>
+  /^fd7a:115c:a1e0:/i.test(address) || /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(address);
+
+const demoteWebRtcTailnetCandidateLine = (line: string): string =>
+  line.replace(
+    /^((?:a=)?candidate:\S+[ \t]+)(\d+)([ \t]+\S+[ \t]+)(\d+)([ \t]+)(\S+)/i,
+    (prefix, foundation: string, component: string, protocol: string, priority: string,
+      separator: string, address: string) => {
+      if (!isWebRtcTailnetAddress(address.replace(/^::ffff:/i, ''))) return prefix;
+      const fallbackPriority = Math.max(1, 256 - Number(component));
+      return `${foundation}${component}${protocol}${Math.min(Number(priority), fallbackPriority)}${separator}${address}`;
+    }
+  );
+
+export const demoteWebRtcTailnetCandidate = (candidate: RTCIceCandidateInit): RTCIceCandidateInit => {
+  if (!candidate.candidate) return candidate;
+  const line = demoteWebRtcTailnetCandidateLine(candidate.candidate);
+  return line === candidate.candidate ? candidate : { ...candidate, candidate: line };
+};
+
+export const demoteWebRtcTailnetSdp = (sdp: string): string =>
+  sdp.replace(/^a=candidate:[^\r\n]+/gim, line => demoteWebRtcTailnetCandidateLine(line));
+
+export const classifyWebRtcCandidatePair = (
+  local: RouteCandidate | null,
+  remote: RouteCandidate | null
+): 'direct-lan' | 'direct-public' | 'host-relay' | 'tailnet' | 'unknown' => {
+  if (!local || !remote) return 'unknown';
+  const candidates = [local, remote];
+  const addresses = candidates.map(getRouteCandidateAddress);
+  if (addresses.some(isWebRtcTailnetAddress)) return 'tailnet';
+  if (candidates.some(candidate => candidate.candidateType === 'relay')) return 'host-relay';
+  if (addresses.some(address => !address || address.endsWith('.local'))) return 'unknown';
+  const isLanAddress = (address: string) =>
+    /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|f[cd][\da-f]{2}:|fe[89ab][\da-f]:)/.test(address);
+  return addresses.every(isLanAddress) ? 'direct-lan' : 'direct-public';
+};
+
 export const summarizeWebRtcIceCandidate = (
   candidate: RTCIceCandidate | RTCIceCandidateInit | null | undefined
 ) => {
@@ -174,38 +217,55 @@ export const summarizeWebRtcSdp = (sdp: string): Record<string, unknown> => {
   };
 };
 
-export const summarizeWebRtcSelectedCandidatePairs = async (peer: RTCPeerConnection) => {
-  const stats = await peer.getStats();
-  const candidatesById = new Map<string, RTCStats>();
-  const selectedPairs: Array<Record<string, unknown>> = [];
+type SelectedCandidatePair = RTCStats & {
+  localCandidateId: string;
+  remoteCandidateId: string;
+  selected?: boolean;
+  nominated?: boolean;
+  state?: string;
+  currentRoundTripTime?: number;
+  availableOutgoingBitrate?: number;
+  availableIncomingBitrate?: number;
+  bytesSent?: number;
+  bytesReceived?: number;
+};
 
+export const getWebRtcSelectedCandidatePairs = (stats: RTCStatsReport): SelectedCandidatePair[] => {
+  const transportPairIds = new Set<string>();
+  const candidatePairs: SelectedCandidatePair[] = [];
   stats.forEach(report => {
-    if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
-      candidatesById.set(report.id, report);
+    if (report.type === 'transport' && typeof report.selectedCandidatePairId === 'string') {
+      transportPairIds.add(report.selectedCandidatePairId);
+    } else if (report.type === 'candidate-pair') {
+      candidatePairs.push(report as SelectedCandidatePair);
     }
   });
+  if (transportPairIds.size > 0) return candidatePairs.filter(pair => transportPairIds.has(pair.id));
+  const selected = candidatePairs.filter(pair => pair.selected === true);
+  if (selected.length > 0) return selected;
+  const nominated = candidatePairs.filter(pair => pair.nominated === true && pair.state === 'succeeded');
+  return nominated.length === 1 ? nominated : [];
+};
 
-  stats.forEach(report => {
-    if (report.type !== 'candidate-pair' || !(report as any).selected) {
-      return;
-    }
-    const localCandidate = candidatesById.get((report as any).localCandidateId);
-    const remoteCandidate = candidatesById.get((report as any).remoteCandidateId);
-    selectedPairs.push({
-      state: (report as any).state ?? null,
-      nominated: (report as any).nominated ?? null,
+export const summarizeWebRtcSelectedCandidatePairs = async (peer: RTCPeerConnection) => {
+  const stats = await peer.getStats();
+  return getWebRtcSelectedCandidatePairs(stats).map(report => {
+    const localCandidate = stats.get(report.localCandidateId) ?? null;
+    const remoteCandidate = stats.get(report.remoteCandidateId) ?? null;
+    return {
+      route: classifyWebRtcCandidatePair(localCandidate, remoteCandidate),
+      state: report.state ?? null,
+      nominated: report.nominated ?? null,
       localCandidateType: (localCandidate as any)?.candidateType ?? null,
       localProtocol: (localCandidate as any)?.protocol ?? null,
       localNetworkType: (localCandidate as any)?.networkType ?? null,
       remoteCandidateType: (remoteCandidate as any)?.candidateType ?? null,
       remoteProtocol: (remoteCandidate as any)?.protocol ?? null,
-      currentRoundTripTime: (report as any).currentRoundTripTime ?? null,
-      bytesSent: (report as any).bytesSent ?? null,
-      bytesReceived: (report as any).bytesReceived ?? null,
-    });
+      currentRoundTripTime: report.currentRoundTripTime ?? null,
+      bytesSent: report.bytesSent ?? null,
+      bytesReceived: report.bytesReceived ?? null,
+    };
   });
-
-  return selectedPairs;
 };
 
 export const formatWebRtcDebugPayload = (payload: unknown): string => {

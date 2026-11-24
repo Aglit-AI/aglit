@@ -19,8 +19,12 @@ import {
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   type WebRtcHostCursorMessage,
   type WebRtcInputMessage,
+  classifyWebRtcCandidatePair,
   createWebRtcPeerConnectionConfiguration,
+  demoteWebRtcTailnetCandidate,
+  demoteWebRtcTailnetSdp,
   formatWebRtcDebugPayload,
+  getWebRtcSelectedCandidatePairs,
   isWebRtcHostCursorShape,
   isWebRtcInputMessage,
   normalizeWebRtcIceServers,
@@ -1255,7 +1259,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
   }
 
   let outboundVideo: any | null = null;
-  let selectedCandidatePair: any | null = null;
+  const [selectedCandidatePair] = getWebRtcSelectedCandidatePairs(stats);
   let outboundVideoCodec: any | null = null;
   let localCandidate: any | null = null;
   let remoteCandidate: any | null = null;
@@ -1264,13 +1268,6 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
     const next = report as any;
     if (next.type === 'outbound-rtp' && (next.kind === 'video' || next.mediaType === 'video')) {
       outboundVideo = next;
-      return;
-    }
-    if (
-      next.type === 'candidate-pair' &&
-      (next.selected === true || (next.nominated === true && next.state === 'succeeded'))
-    ) {
-      selectedCandidatePair = next;
     }
   });
   if (outboundVideo?.codecId) {
@@ -1410,6 +1407,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
     },
     selectedCandidatePair: selectedCandidatePair
       ? {
+          route: classifyWebRtcCandidatePair(localCandidate, remoteCandidate),
           state: selectedCandidatePair.state,
           currentRoundTripTime: roundNumber(
             getFiniteNumber(selectedCandidatePair.currentRoundTripTime),
@@ -4055,6 +4053,8 @@ export function RemoteDesktopWebRtcHostProvider({
         }
         applyDesktopVideoSenderQualityProfile(peer);
 
+        const preferDirectDesktop = (request.streamType ?? 'desktop') === 'desktop' &&
+          (!request.registeredDeviceId || request.registeredDeviceId === request.primaryLaptopDeviceId);
         peer.onicecandidate = event => {
           if (!event.candidate) {
             logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Finished emitting host ICE candidates', {
@@ -4064,6 +4064,8 @@ export function RemoteDesktopWebRtcHostProvider({
             });
             return;
           }
+          const rawCandidate = event.candidate.toJSON();
+          const candidate = preferDirectDesktop ? demoteWebRtcTailnetCandidate(rawCandidate) : rawCandidate;
           hostCandidateCount += 1;
           logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Emitting host ICE candidate', {
             streamId: request.streamId,
@@ -4079,7 +4081,7 @@ export function RemoteDesktopWebRtcHostProvider({
             void (
               electronInvoke('remote-desktop:webrtc-add-host-ice-candidate', {
                 sessionId: request.webrtcSessionId,
-                candidate: event.candidate.toJSON(),
+                candidate,
               }) as Promise<{ success?: boolean; error?: string } | null>
             )
               .then((result: { success?: boolean; error?: string } | null) => {
@@ -4103,7 +4105,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 webrtcSessionId: request.webrtcSessionId,
                 employeeId: activeEmployeeId,
                 from: 'host',
-                candidate: event.candidate.toJSON(),
+                candidate,
               },
               query: {
                 employeeId: activeEmployeeId,
@@ -4218,9 +4220,10 @@ export function RemoteDesktopWebRtcHostProvider({
                 const offerReceivedAt = answerStartedAt;
                 const answerSdp = await withHostOperationTimeout(
                   (async () => {
+                    const offerSdp = String(event.payload.sdp);
                     await peer.setRemoteDescription({
                       type: 'offer',
-                      sdp: String(event.payload.sdp),
+                      sdp: preferDirectDesktop ? demoteWebRtcTailnetSdp(offerSdp) : offerSdp,
                     });
                     await flushPendingViewerIceCandidates();
                     for (const transceiver of peer.getTransceivers()) {
@@ -4250,7 +4253,8 @@ export function RemoteDesktopWebRtcHostProvider({
                       streamId: request.streamId,
                       webrtcSessionId: request.webrtcSessionId,
                     });
-                    return peer.localDescription?.sdp ?? answer.sdp ?? '';
+                    const localAnswerSdp = peer.localDescription?.sdp ?? answer.sdp ?? '';
+                    return preferDirectDesktop ? demoteWebRtcTailnetSdp(localAnswerSdp) : localAnswerSdp;
                   })(),
                   WEBRTC_HOST_ANSWER_TIMEOUT_MS,
                   'Timed out creating WebRTC host answer'
@@ -4293,7 +4297,8 @@ export function RemoteDesktopWebRtcHostProvider({
                   startupMs: Date.now() - hostStartRequestedAt,
                 });
               } else if (event?.type === 'ice' && event?.payload?.candidate) {
-                const candidate = event.payload.candidate as RTCIceCandidateInit;
+                const rawCandidate = event.payload.candidate as RTCIceCandidateInit;
+                const candidate = preferDirectDesktop ? demoteWebRtcTailnetCandidate(rawCandidate) : rawCandidate;
                 viewerCandidateCount += 1;
                 logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Applying viewer ICE candidate', {
                   sessionId: currentSessionId,
