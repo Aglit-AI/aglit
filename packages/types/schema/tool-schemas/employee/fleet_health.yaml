@@ -57,6 +57,21 @@ $defs:
         properties:
           running: {type: integer, minimum: 0}
           queued: {type: integer, minimum: 0}
+      employees:
+        type: array
+        maxItems: 50
+        description: Past 7 days per virtual employee on this computer, by task last update.
+        items:
+          type: object
+          additionalProperties: false
+          required: [employee_id, name, completed, worked]
+          properties:
+            employee_id: {type: string}
+            name: {type: string}
+            completed: {type: integer, minimum: 0, description: Tasks completed (not cancelled).}
+            worked: {type: integer, minimum: 0, description: Tasks updated in the window.}
+            cost_usd: {type: number, minimum: 0, description: Estimated model spend on the worked tasks.}
+            cost_partial: {type: boolean, description: Some worked tasks used models without a known price.}
       last_error: {type: string}
       issues:
         type: array

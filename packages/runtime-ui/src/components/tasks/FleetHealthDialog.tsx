@@ -32,6 +32,9 @@ const percent = (used?: number, total?: number) =>
   used !== undefined && total ? `${Math.round((used / total) * 100)}%` : '–';
 const gigabytes = (bytes?: number) => bytes === undefined ? '–' : `${Math.round(bytes / 1e9)} GB`;
 const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Unknown';
+const usd = (value?: number, partial?: boolean) => value === undefined
+  ? partial ? 'Unpriced' : '–'
+  : `${value.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: value < 10 ? 2 : 0 })}${partial ? '+' : ''}`;
 const runningTotal = (snapshot?: Snapshot) => snapshot?.devices.reduce((sum, device) => sum + (device.tasks?.running ?? 0), 0) ?? 0;
 
 type Registered = { deviceId?: string; deviceName?: string; isHealthy?: boolean; enabled?: boolean; registrationType?: string; localOnly?: boolean };
@@ -163,6 +166,14 @@ function FleetHealthPanel({ snapshot, source, loading, error, failures, refresh 
   const devices = useMemo(() => [...snapshot?.devices ?? []].sort((left, right) =>
     Number(right.availability === 'online') - Number(left.availability === 'online') || left.name.localeCompare(right.name)), [snapshot]);
   const online = devices.filter(device => device.availability === 'online').length;
+  const employees = useMemo(() => devices.flatMap(device =>
+    (device.employees ?? []).map(employee => ({ ...employee, deviceName: device.name })))
+    .sort((left, right) => right.completed - left.completed || (right.cost_usd ?? 0) - (left.cost_usd ?? 0)), [devices]);
+  const employeeTotals = useMemo(() => employees.reduce((total, employee) => ({
+    completed: total.completed + employee.completed, worked: total.worked + employee.worked,
+    cost: employee.cost_usd === undefined ? total.cost : (total.cost ?? 0) + employee.cost_usd,
+    partial: total.partial || Boolean(employee.cost_partial),
+  }), { completed: 0, worked: 0, cost: undefined as number | undefined, partial: false }), [employees]);
   const status = loading ? snapshot ? 'Refreshing…' : 'Checking devices… this can take up to a minute.'
     : error ?? (snapshot ? `Checked ${time(snapshot.observed_at)} via ${source ?? 'this computer'}${snapshot.partial ? ' · some details unavailable' : ''}` : '');
   return <div className="min-w-0 space-y-3 text-neutral-900 dark:text-neutral-100">
@@ -192,6 +203,46 @@ function FleetHealthPanel({ snapshot, source, loading, error, failures, refresh 
       </div>
       <ul aria-label="Devices">{devices.map(device => <DeviceRow key={device.device_id} device={device} />)}</ul>
     </div>}
+    {employees.length > 0 && <section aria-labelledby="fleet-employees-heading" className="space-y-1.5">
+      <h3 id="fleet-employees-heading" className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
+        Employees <span className="font-normal text-neutral-500 dark:text-neutral-400">· past 7 days</span>
+      </h3>
+      <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900">
+        <table className="w-full text-sm">
+          <thead className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+            <tr>
+              <th scope="col" className="px-3 py-2 text-left">Employee</th>
+              <th scope="col" className="px-3 py-2 text-right" title="Tasks completed, not cancelled">Completed</th>
+              <th scope="col" className="hidden px-3 py-2 text-right sm:table-cell" title="Tasks updated in the past 7 days">Worked</th>
+              <th scope="col" className="px-3 py-2 text-right" title="Estimated model spend on the tasks worked">Cost</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+            {employees.map(employee => <tr key={`${employee.deviceName}:${employee.employee_id}`}>
+              <td className="max-w-0 px-3 py-2">
+                <span className="block truncate font-medium text-neutral-900 dark:text-neutral-100">{employee.name}</span>
+                <span className="block truncate text-xs text-neutral-500 dark:text-neutral-400">{employee.deviceName}</span>
+              </td>
+              <td className="px-3 py-2 text-right tabular-nums font-semibold">{employee.completed}</td>
+              <td className="hidden px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300 sm:table-cell">{employee.worked}</td>
+              <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300"
+                title={employee.cost_partial ? 'Some tasks used models without a known price; shown cost is a lower bound.' : undefined}>
+                {usd(employee.cost_usd, employee.cost_partial)}
+              </td>
+            </tr>)}
+          </tbody>
+          {employees.length > 1 && <tfoot className="border-t border-neutral-200 text-neutral-800 dark:border-neutral-700 dark:text-neutral-200">
+            <tr>
+              <th scope="row" className="px-3 py-2 text-left font-semibold">Total</th>
+              <td className="px-3 py-2 text-right tabular-nums font-semibold">{employeeTotals.completed}</td>
+              <td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{employeeTotals.worked}</td>
+              <td className="px-3 py-2 text-right tabular-nums font-semibold">{usd(employeeTotals.cost, employeeTotals.partial)}</td>
+            </tr>
+          </tfoot>}
+        </table>
+      </div>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">Cost is the estimated model spend on tasks updated in the window.</p>
+    </section>}
   </div>;
 }
 
