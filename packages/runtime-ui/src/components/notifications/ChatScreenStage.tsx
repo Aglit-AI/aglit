@@ -159,9 +159,9 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
         : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
           errorFallback={<div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />} />
           : <div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
     </a>
     </div>
-    <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
       <div className="pointer-events-auto">{top}</div>
     </div>
