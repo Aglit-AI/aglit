@@ -167,6 +167,7 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
 const LOCAL_POOL_FRESH_MS = 5_000;
 const LOCAL_POOL_OUTAGE_GRACE_MS = 60_000;
 const TEAM_LEASE_REFRESH_MS = 120_000;
+const renewalWarnings = new Map<string, number>();
 type ConfirmedPool = { snapshot: PoolSnapshot; confirmedAt: number };
 const confirmedPools = new WeakMap<FileStorageManager, {
   scope: string;
@@ -346,6 +347,11 @@ export async function createTeamPoolConnection(deps: {
       .map(peer => [peer.device_id, peer]));
     const refreshes = cache.leaseRefresh ??= new Map();
     for (const target of refreshes.keys()) if (!pooledDevices.has(target)) refreshes.delete(target);
+    // Grants last 10 minutes and the periodic renewal runs about every 5. A swallowed
+    // failure waited for the next tick, after the lease had expired, so every chat on
+    // the pool failed with "Preferred model account is unavailable" until then.
+    // Failing the refresh schedules the 30 second retry instead.
+    let renewalFailed = false;
     for (const target of new Set([...pooledDevices, ...peers.keys()])) {
       if (target === deviceId) continue;
       try {
@@ -362,7 +368,14 @@ export async function createTeamPoolConnection(deps: {
             // grants nothing. Re-syncing empty peers on every refresh fanned out
             // relay requests and roster reads; a revision change still resyncs.
             else if (catalog) refreshes.set(target, { at: Date.now(), revision: snapshot.revision });
-          }).catch(() => undefined);
+          }).catch(error => {
+            if (!pooledDevices.has(target)) return;
+            renewalFailed = true;
+            if (Date.now() - (renewalWarnings.get(target) ?? 0) < 10 * 60_000) return;
+            renewalWarnings.set(target, Date.now());
+            console.warn('[TeamModelAccountPool] Grant renewal failed for ' + target.slice(0, 8) + ': ' +
+              (error instanceof Error ? error.message : 'unknown error'));
+          });
         if (pooledDevices.has(target)) {
           peers.set(target, endpoint);
           const results = await Promise.allSettled([projections, (async () => {
@@ -380,6 +393,7 @@ export async function createTeamPoolConnection(deps: {
     }
     await assertOwner();
     await catalogFolder.writePeers([...peers.values()]);
+    if (renewalFailed) throw Error('Model Account Pool grant renewal failed');
     return undefined;
   }
   const members = await Promise.all([...new Set(snapshot.accounts.map(ref => ref.deviceId))].map(async target => {
