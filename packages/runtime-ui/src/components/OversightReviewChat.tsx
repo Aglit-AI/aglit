@@ -9,7 +9,7 @@ import { playHaptic } from '../utils/haptics';
 import MarkdownRenderer from './MarkdownRenderer';
 import { executeTool } from '../hooks/useToolsAPI';
 import { SecureImage } from './shared/SecureMedia';
-import { glassButtonClass, glassFieldClass, glassPrimaryClass, glassSecondaryClass, glassSuccessClass } from './glass/LiquidGlass';
+import { glassButtonClass, glassFieldClass, glassPrimaryClass, glassSecondaryClass } from './glass/LiquidGlass';
 import { ChatScreenStage, type StageChrome } from './notifications/ChatScreenStage';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
@@ -257,7 +257,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       <button type="button" className={`${glassButtonClass} ${glassSecondaryClass}`} disabled={busy} onClick={startRejection}>
         Request changes
       </button>
-      <button type="button" disabled={busy} onClick={() => void approve()} className={`${glassButtonClass} ${glassSuccessClass}`}>
+      <button type="button" disabled={busy} onClick={() => void approve()} className={`${glassButtonClass} ${glassPrimaryClass}`}>
         {!onSend && sending ? 'Checking…' : !onSend && reviewMutation.isPending ? 'Completing…' : 'Looks good'}
       </button>
     </div>)}

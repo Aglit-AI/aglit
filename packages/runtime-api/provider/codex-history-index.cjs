@@ -49,7 +49,7 @@ function createCodexHistoryIndexReader(signal) {
   const abort = () => { void close(); };
   signal?.addEventListener('abort', abort, { once: true });
   return {
-    request(home, method, input, rolloutRoots) {
+    request(home, method, input, rolloutRoots, indexHome) {
       signal?.throwIfAborted();
       if (closed) return Promise.reject(Error('Native index reader closed'));
       const state = sharedIndexWorker();
@@ -59,7 +59,7 @@ function createCodexHistoryIndexReader(signal) {
         const timer = setTimeout(() => state.replace(), 10000); timer.unref();
         state.pending.set(id, { resolve: settle(resolve), reject: settle(reject), timer });
         own.add(request);
-        state.worker.postMessage({ id, home, method, input, rolloutRoots });
+        state.worker.postMessage({ id, home, method, input, rolloutRoots, indexHome });
       });
     }, close,
   };

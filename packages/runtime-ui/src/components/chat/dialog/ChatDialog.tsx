@@ -7168,18 +7168,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     windowed,
   ]);
 
-  const streamTraySummary = useMemo(() => {
-    const count = visibleCollapsedStreams.length + (props.additionalStreamPreview ? 1 : 0);
-    const first = visibleCollapsedStreams[0];
-    const name = !first || isDesktopStream(first)
-      ? (effectiveRemoteDevice?.deviceName ?? first?.displayName ?? 'Desktop')
-      : (first.displayName ?? first.windowName ?? first.appName ?? 'Screen');
-    return {
-      live: visibleCollapsedStreams.some(stream => stream.status === 'running'),
-      label: count > 1 ? `${name} +${count - 1}` : name,
-    };
-  }, [effectiveRemoteDevice?.deviceName, props.additionalStreamPreview, visibleCollapsedStreams]);
-
   const isPersistentLiveStreamExpanded = Boolean(
     !avatarMonitorActive && livePublicPaneStream &&
     !isRemoteScopedWorkspaceFileEditorSurface &&
@@ -7202,10 +7190,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 : 'relative z-30 flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
             }
           >
-            <StreamPreviewTray
-              label={streamTraySummary.label}
-              live={streamTraySummary.live}
-            >
+            <StreamPreviewTray>
                 {visibleCollapsedStreams.map(stream => {
                   const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                   if (!previewSessionId) return null;

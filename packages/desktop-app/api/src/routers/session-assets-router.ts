@@ -1005,30 +1005,6 @@ const loadMergedLiveStreamState = async (
     }
   }
 
-  const statePath = path.join(sessionPath, 'live-streams', 'state.json');
-  {
-    try {
-      const raw = await fs.promises.readFile(statePath, 'utf8');
-      const parsed = JSON.parse(raw) as Record<string, LiveStreamSnapshot>;
-      if (parsed && typeof parsed === 'object') {
-        foundAny = true;
-        for (const [streamId, snapshot] of Object.entries(parsed)) {
-          if (!snapshot || typeof snapshot !== 'object') {
-            continue;
-          }
-          mergeSnapshot(streamId, snapshot);
-        }
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.warn(
-          `⚠️ [SessionAssetsRouter] Failed to parse live stream state for ${sessionId}:`,
-          error
-        );
-      }
-    }
-  }
-
   const eventSnapshots = await readLiveStreamEventSnapshots(sessionId, sessionPath);
   if (eventSnapshots.length > 0) {
     foundAny = true;

@@ -1039,10 +1039,16 @@ export class StreamStateRepository {
 
   private readSessionFromDisk(agent: string, session: string): Record<string, any> {
     const { streamsDir, legacyStatePath } = this.getStatePaths(agent, session, false);
+    // The former whole-session file and its interrupted temp writes are unused;
+    // removal is only cleanup.
     try {
-      fs.rmSync(legacyStatePath, { recursive: true, force: true });
+      const dir = path.dirname(legacyStatePath), name = path.basename(legacyStatePath);
+      for (const entry of fs.readdirSync(dir)) {
+        if (entry === name || (entry.startsWith(name + '.') && entry.endsWith('.tmp')))
+          fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+      }
     } catch {
-      // The former whole-session file is unused; removal is only cleanup.
+      // Missing directory or a concurrent removal.
     }
     let names: string[];
     try {
@@ -1066,7 +1072,13 @@ export class StreamStateRepository {
 
   private async readSessionFromDiskAsync(agent: string, session: string): Promise<Record<string, any>> {
     const { streamsDir, legacyStatePath } = this.getStatePaths(agent, session, false);
-    await fs.promises.rm(legacyStatePath, { recursive: true, force: true }).catch(() => undefined);
+    {
+      const dir = path.dirname(legacyStatePath), name = path.basename(legacyStatePath);
+      const entries = await fs.promises.readdir(dir).catch(() => [] as string[]);
+      await Promise.all(entries
+        .filter(entry => entry === name || (entry.startsWith(name + '.') && entry.endsWith('.tmp')))
+        .map(entry => fs.promises.rm(path.join(dir, entry), { recursive: true, force: true }).catch(() => undefined)));
+    }
     let names: string[];
     try {
       names = (await fs.promises.readdir(streamsDir)).filter(name => this.isStreamRecordFile(name));

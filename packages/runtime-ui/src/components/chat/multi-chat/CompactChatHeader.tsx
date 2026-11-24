@@ -112,10 +112,13 @@ export function CompactChatHeader({
       : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
   }`;
   const iconClassName = isMini ? 'h-3.5 w-3.5' : 'h-4 w-4';
+  // Task ID, title and employee name form one control that opens the chat's
+  // existing settings dialog (rename, participants, and the rest).
+  const showDetailsHeader = !isMinimizedBar && !showAttention;
 
   return (
     <header
-      className={`${isMini ? 'aglit-mini-chat-header' : ''} flex shrink-0 items-center border-b transition-colors ${
+      className={`${isMini ? 'aglit-mini-chat-header' : ''} relative flex shrink-0 items-center border-b transition-colors ${
         isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
         showDarkAttention
@@ -182,7 +185,13 @@ export function CompactChatHeader({
               </span>
             ) : (
               <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
-                className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} hover:underline ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
+                title="Chat settings"
+                className={`aglit-chat-header-title-button flex max-w-full min-w-0 items-center gap-1.5 rounded-md text-left font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
+                {ticketLabel && showDetailsHeader ? (
+                  <span className="aglit-chat-header-task-id shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-neutral-600">
+                    {ticketLabel}
+                  </span>
+                ) : null}
                 {taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
@@ -191,7 +200,12 @@ export function CompactChatHeader({
             )}
           </div>
         </div>
-        {hasMetaLabel && !isMinimizedBar ? (
+        {showDetailsHeader && employeeName ? (
+          <button type="button" tabIndex={-1} disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
+            className={`block max-w-full truncate text-left font-medium text-neutral-500 hover:text-neutral-800 ${isMini ? 'text-[11px] leading-tight' : 'text-[11px]'}`}>
+            {employeeName}
+          </button>
+        ) : hasMetaLabel && !isMinimizedBar && !showDetailsHeader ? (
           <span
             className={`flex min-w-0 items-center font-medium ${showAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'

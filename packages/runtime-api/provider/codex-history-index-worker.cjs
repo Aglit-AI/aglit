@@ -15,9 +15,11 @@ function originalIndex(home) {
   return file;
 }
 
-function readIndex(home, method, input, rolloutRoots = []) {
+// indexHome is the SQLite home when it differs from the rollout home: live Aglit
+// chats write their rows to the OS user's shared Codex index.
+function readIndex(home, method, input, rolloutRoots = [], indexHome = home) {
   const { DatabaseSync } = require('node:sqlite');
-  const db = new DatabaseSync(originalIndex(home), { readOnly: true });
+  const db = new DatabaseSync(originalIndex(indexHome || home), { readOnly: true });
   try {
     db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=100');
     const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row => row.name));
@@ -73,8 +75,8 @@ function readIndex(home, method, input, rolloutRoots = []) {
 }
 
 {
-  parentPort.on('message', ({ id, home, method, input, rolloutRoots }) => {
-    try { parentPort.postMessage({ id, result: readIndex(home, method, input, rolloutRoots) }); }
+  parentPort.on('message', ({ id, home, method, input, rolloutRoots, indexHome }) => {
+    try { parentPort.postMessage({ id, result: readIndex(home, method, input, rolloutRoots, indexHome) }); }
     catch (error) { parentPort.postMessage({ id, error: error.message }); }
   });
 }
