@@ -1,12 +1,13 @@
 version: 1
 name: Public API
 stages:
-  # Agle builds the candidate and stages those same bytes over its configured SSH route to Milly.
+  # Mike builds the candidate and stages those same bytes over its configured SSH route to Milly
+  # (moved off Agle 2026-11-24: Agle is memory-constrained). Production still deploys from Agle.
   - id: build
     name: Build
     command: pnpm run build:pipeline
     retry: automatic
-    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+    employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
   - id: staging
     name: Staging
     text: Deploy one source-bound candidate to the configured OpenOrange clients sharing the private device-hosted engine.
@@ -16,7 +17,7 @@ stages:
         url: https://staging.aglit.ai
       - label: Staging Console
         url: https://console.staging.aglit.ai
-    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+    employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
   - id: default
     enabledByDefault: true
     manualApproval: true

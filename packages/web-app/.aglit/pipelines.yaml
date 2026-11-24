@@ -4,7 +4,8 @@ stages:
   - id: build
     name: Build
     command: pnpm run build
-    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+    # Built on Mike (moved off memory-constrained Agle 2026-11-24).
+    employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
   - id: default
     manualApproval: true
     name: Production
