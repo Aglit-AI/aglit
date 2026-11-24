@@ -1,4 +1,5 @@
 import { createToolPresentation } from '@aglit-ai/types';
+import { isAnySessionAssetUri } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import * as crypto from 'crypto';
 import { execFile } from 'child_process';
 import * as fs from 'fs';
@@ -56,7 +57,7 @@ const parseSessionAssetPath = (
     };
   };
 
-  if (rawPath.startsWith('aglit-ai://') || rawPath.startsWith('aglit-ai-dev://')) {
+  if (isAnySessionAssetUri(rawPath)) {
     const withoutScheme = rawPath.replace(/^aglit-ai(?:-[a-z]+)?:\/\//, '');
     const uriMatch = withoutScheme.match(/^session\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
     if (!uriMatch) {
