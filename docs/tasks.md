@@ -6,4 +6,14 @@ A scheduler-generated task can reserve a session ID before the chat exists. The 
 
 An explicit pause survives provider teardown. A stop event arriving after a pause must not turn the task into a cancelled completion. Lifecycle cards reflect committed task changes and appear in the affected task's own timeline. Preserve the authenticated actor; do not guess missing attribution.
 
+## Continuation and complexity
+
+Continue the existing task and chat. Record the authenticated caller as the message sender, independently of who requested the task or which agent receives it. Internal recovery without a caller identifies the task runtime as sender. Message attribution does not grant permissions or select the target.
+
+Task complexity controls reasoning effort, not priority or service tier. Default to `low`; use `medium` for difficult reasoning and `high` for frontier or novel work. The scheduler applies the stored setting when launching a run.
+
+## Completion and proof
+
+Reconcile task completion from persisted todos and their required proof. A new unfinished todo can reopen completed work, but does not override an explicit pause. Completing the checklist does not stop the provider before it can deliver its final reply.
+
 See [Tasks in the project wiki](../.aglit/wiki/product/tasks.md).

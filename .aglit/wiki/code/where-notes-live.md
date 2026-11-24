@@ -14,7 +14,7 @@ A note that describes a retired design is removed. Two of those designs are gone
 | You might have opened | Read this |
 | --- | --- |
 | `docs/computer-use.md` | [Computer Use](../product/computer-use.md) and [CLI](../product/cli.md) |
-| `docs/task-lifecycle-and-proof.md` and the other task notes | [Tasks](../product/tasks.md) |
+| `docs/tasks.md` | [Tasks](../product/tasks.md) |
 | `docs/chat-approval-settings.md` and the other chat notes | [Chat](../product/chat.md) and [Approvals](../product/approvals.md) |
 | `docs/new-chat-voice-capture.md` | [Voice](../product/voice.md) |
 | `docs/notifications.md` | [Notifications](../product/notifications.md) |
