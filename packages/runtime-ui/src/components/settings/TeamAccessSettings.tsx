@@ -155,8 +155,8 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
           <p className="text-[var(--aglit-color-secondary)]">
             {policy.canManage
               ? (policy.emailDeliveryAvailable
-                ? 'Invitees receive an email and can accept or reject in Notifications → Needs Attention after signing in.'
-                : 'Invitees can accept or reject in Notifications → Needs Attention after signing in. Email delivery is not configured.')
+                ? 'Invitees receive an email and can accept or reject in Notifications → For You after signing in.'
+                : 'Invitees can accept or reject in Notifications → For You after signing in. Email delivery is not configured.')
               : 'Your manager reviews your reason before a welcome invitation is sent or access is granted.'}
           </p>
           <p className="text-[var(--aglit-color-secondary)]">Pending requests and recent decisions appear below.</p>
