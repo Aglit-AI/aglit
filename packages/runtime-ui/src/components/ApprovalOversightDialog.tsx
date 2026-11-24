@@ -156,6 +156,38 @@ type AttentionEntry =
 const stuckKey = (row: OpenTodoChat) => JSON.stringify(['stuck', row.deviceId, row.employeeId, row.sessionId]);
 const reviewKey = (row: ReviewChat) => JSON.stringify(['review', row.deviceId, row.employeeId, row.sessionId, row.taskId]);
 
+/** How long the card on screen stays when it drops out of a refresh, in case it was only a blip. */
+const HOLD_MS = 2_500;
+
+/**
+ * A steady queue: entries keep the order they first arrived in, so new ones join
+ * at the end and a refresh never shuffles the list. If the card on screen drops
+ * out without this person acting, it stays for HOLD_MS: a blip in a computer's
+ * feed comes back in place; one a teammate cleared then disappears.
+ */
+function useSteadyQueue<T extends { key: string }>(entries: readonly T[], handled: { current: Set<string> }) {
+  const arrival = useRef(new Map<string, number>());
+  for (const entry of entries) if (!arrival.current.has(entry.key)) arrival.current.set(entry.key, arrival.current.size);
+  /** The card on screen; the caller records it after choosing. */
+  const shown = useRef<T | undefined>(undefined);
+  const missing = useRef<{ key: string; since: number } | null>(null);
+  const [, recheck] = useState(0);
+  const queue = [...entries];
+  const onScreen = shown.current;
+  if (onScreen && !handled.current.has(onScreen.key) && !entries.some(entry => entry.key === onScreen.key)) {
+    if (missing.current?.key !== onScreen.key) missing.current = { key: onScreen.key, since: Date.now() };
+    if (Date.now() - missing.current.since < HOLD_MS) queue.push(onScreen);
+  } else missing.current = null;
+  queue.sort((a, b) => (arrival.current.get(a.key) ?? 0) - (arrival.current.get(b.key) ?? 0));
+  const missingKey = missing.current?.key;
+  useEffect(() => {
+    if (!missingKey) return;
+    const timer = window.setTimeout(() => recheck(value => value + 1), HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [missingKey]);
+  return { queue, shown };
+}
+
 /**
  * Show the first entry until the person pages or acts, so computers answering
  * late do not move the list under them; after that keep their selection, and
@@ -283,17 +315,20 @@ export function ApprovalOversightDialog({
       return next.size === previous.size ? previous : next;
     });
   }, [reviewChats]);
-  // Everything waiting on you, in one queue: what you can decide, stopped
-  // employees, then finished work to review; requests another person must decide
-  // wait at the very end.
-  const attention: AttentionEntry[] = [
+  // Everything waiting on you, in one queue. The first load is ordered: what you
+  // can decide, stopped employees, finished work to review, then requests another
+  // person must decide; anything arriving later joins the end.
+  const handled = useRef(new Set<string>());
+  const arrived: AttentionEntry[] = [
     ...requests.filter(row => !undecidable(row)).map(request),
     ...todoChats.filter(row => !hiddenStuck.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
     ...reviewChats.filter(row => !hiddenReviews.has(reviewKey(row))).map(row => ({ kind: 'review' as const, key: reviewKey(row), row })),
     ...requests.filter(undecidable).map(request),
   ];
+  const { queue: attention, shown: onScreen } = useSteadyQueue(arrived, handled);
   const { selected, index: selectedIndex, currentKey, adjacent: adjacentRequest, select: setSelectedKey } =
     usePagedSelection(attention);
+  onScreen.current = selected;
 
   // Load the neighbouring requests while this one is read, so Next shows them at once.
   const neighbours = selectedIndex >= 0 && attention.length > 1
@@ -331,7 +366,6 @@ export function ApprovalOversightDialog({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, tab]);
 
-  const handled = useRef(new Set<string>());
   const attentionNotice = useTeammateNotice(attention.map(entry => entry.key), currentKey, handled);
   const finish = (row: OversightItem) => {
     const key = oversightKey(row);
