@@ -145,13 +145,18 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   // With neither a screen nor a readable chat, the card stands alone.
   const [chatFailed, setChatFailed] = useState(false);
   const hidePreview = noScreen && chatFailed;
+  // The preview is context for the card, so it stays quiet until the person
+  // reaches for it (hover, scroll, touch or focus); the card reads first.
+  const [engaged, setEngaged] = useState(false);
+  const engage = () => setEngaged(true);
   return <div className={`flex flex-col gap-2 ${className}`}>
     <div className="relative flex min-h-9 items-center justify-end gap-2">
       {notice && <div role="status" className="mr-auto min-w-0 truncate text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</div>}
       {top}
     </div>
     {/* The screen, chat or proof, contained above the card. */}
-    {!hidePreview && <div className="relative isolate h-[clamp(9rem,34dvh,20rem)] overflow-hidden rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)]">
+    {!hidePreview && <div onPointerDown={engage} onWheel={engage} onTouchStart={engage} onFocus={engage}
+      className={`relative isolate h-[clamp(7rem,24dvh,14rem)] overflow-hidden rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] transition-[opacity,filter] duration-200 ${engaged || showChat ? '' : 'opacity-50 saturate-50 hover:opacity-100 hover:saturate-100'}`}>
       {background ? <div className="absolute inset-0">{background({ bottom: 12 })}</div>
       : <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
         className="absolute inset-0 block cursor-pointer"
