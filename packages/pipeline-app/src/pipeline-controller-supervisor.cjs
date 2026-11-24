@@ -238,6 +238,31 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   if(!ended){old.child.kill('SIGKILL');await old.exit;}
   throw Error(message+'; restarted the stalled controller');
  }
+ // Most builds leave the controller's files byte-identical; only the manifest's
+ // commit and build time differ. Such a build needs no drain or handoff: point
+ // the saved selection at the new build's identical copy, under the original
+ // manifest and activation, so a restart reopens it. The running worker still
+ // launches steps from its own folder, so while that folder is intact it keeps
+ // running; if it changed or disappeared, the normal handoff below takes over.
+ // Windows file custody holds the exact folder, so it keeps the normal handoff.
+ const controllerCode=manifest=>JSON.stringify([manifest.abi,manifest.entry,manifest.files]);
+ async function rebindUnchanged(candidate,candidateManifest){
+  if(process.platform==='win32'||!active||active.hasExited()||phase!=='active'||heldDrain||
+   controllerCode(active.verified.manifest)!==controllerCode(candidateManifest))return false;
+  try{verifyManifest(active.runningRoot||active.verified.root,active.verified.manifest);}catch{return false;}
+  if(path.resolve(candidate.root)===active.verified.root)return true;
+  const selected=await readSelection();
+  if(selected.phase!=='ready'||selected.candidate?.root!==active.verified.root||
+   JSON.stringify(selected.candidate.manifest)!==JSON.stringify(active.verified.manifest))return false;
+  const next=verifyManifest(candidate.root,active.verified.manifest);
+  if(next.manifestSha256!==active.verified.manifestSha256)return false;
+  // A selection that cannot be rewritten exactly falls back to the normal handoff.
+  try{await persist({...selected,candidate:{root:next.root,manifest:selected.candidate.manifest}},Buffer.from(JSON.stringify(selected)));}
+  catch{return false;}
+  try{bridge.registerGeneration(next);}catch{}
+  active.runningRoot??=active.verified.root;active.verified=next;
+  return true;
+ }
  async function adopt(candidate){
   return serialize(async()=>{
    if(stopped)throw error();
@@ -250,6 +275,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
     if(heldDrain&&!active.hasExited())await active.peer.call('cancelControllerDrain',[heldDrain.drainId]).catch(()=>{});
     heldDrain=undefined;return active.revision;
    }
+   if(await rebindUnchanged(candidate,candidateManifest))return active.revision;
    let receipt,previous;
    if(!active&&fs.existsSync(selectionFile)){const selected=await readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
    if(active){
