@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 5
+VERSION = 6
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -36,7 +36,20 @@ RETENTION = [
     ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/*.xcarchive', 2, 'ios-run-archive'),
     ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/export*', 2, 'ios-run-export'),
     ('.aglit-ai/pipelines/mobile-staging-ios-retained/*/output', 2, 'ios-superseded-output'),
+    # Mike needed three manual cleanups on 2026-11-24 (Demo team setup). Closed-run
+    # leftovers untouched for a day, whatever the disk pressure:
+    # quarantined copies of a broken reusable build lane,
+    ('.aglit-ai/pipelines/*/*/builds/*/reusable-v1.broken-*', 0, 'broken-reusable-lane'),
+    ('.aglit-ai/pipelines/*/*/branches/*/builds/*/reusable-v1.broken-*', 0, 'broken-reusable-lane'),
+    # source checkouts of finished release operators (their logs and selection stay),
+    ('.aglit-ai/pipelines/*/operators/*/source', 0, 'operator-source'),
+    # and per-run Android Staging outputs (receipts and logs stay; slots are not matched).
+    ('.aglit-ai/pipelines/mobile-staging-android/pipeline-*', 0, 'android-run-output'),
 ]
+# Families removed only after a day without writes (others use QUIET_SECONDS).
+RETENTION_MIN_AGE = {'broken-reusable-lane': 86400, 'operator-source': 86400, 'android-run-output': 86400}
+# Families whose folder stays: only entries not matching this name pattern go.
+RETENTION_KEEP_NAMES = {'android-run-output': re.compile(r'\.(?:json|log|env|txt)$')}
 # ~/.aglit-ai/pipelines/mobile-native-ios is never collected here: its cohorts
 # are retired only by scripts/mobile/release-native-inputs.py under build.lock
 # (a non-blocking flock, so a collector holding it would fail a real build).
@@ -243,6 +256,10 @@ def candidates(deadline):
         for text in glob.glob(str(home / pattern))[:1000]:
             p = pathlib.Path(text)
             if p.is_dir() and not p.is_symlink() and p.resolve() == p:
+                keep_names = RETENTION_KEEP_NAMES.get(family)
+                # A folder already reduced to its receipts and logs has nothing left to collect.
+                if keep_names and all(keep_names.search(child.name) and child.is_file() for child in p.iterdir()):
+                    continue
                 groups.setdefault((family, keep), []).append(p)
     capped_rows = capped(home, retained)
     found.extend(capped_rows)
@@ -268,7 +285,7 @@ def candidates(deadline):
                 row = measure(p, deadline, remaining, generated=terminal)
                 if terminal:
                     row.update(family=parent, terminal=True, **({'uploadPhase': phase} if phase else {}))
-                if time.time() - row['mtime'] < QUIET_SECONDS and not uploaded:
+                if time.time() - row['mtime'] < RETENTION_MIN_AGE.get(parent, QUIET_SECONDS) and not uploaded:
                     retained.append({'path': str(p), 'reason': 'recent-writer'})
                     continue
                 found.append(row)
@@ -333,10 +350,18 @@ def collect(apply, pressure=False):
                             raise Deferred('owner-changed')
                         if not s.st_mode & stat.S_IWUSR:
                             os.chmod(root, s.st_mode | stat.S_IWUSR)
-                    result = subprocess.run(['/bin/rm', '-rf', '--', str(p)],
-                                            capture_output=True, text=True, timeout=180)
-                    if result.returncode or p.exists():
-                        raise Deferred('removal-incomplete')
+                    keep_names = RETENTION_KEEP_NAMES.get(row.get('family'))
+                    targets = [c for c in p.iterdir() if not (keep_names.search(c.name) and c.is_file())] if keep_names else [p]
+                    for target in targets:
+                        result = subprocess.run(['/bin/rm', '-rf', '--', str(target)],
+                                                capture_output=True, text=True, timeout=180)
+                        if result.returncode or target.exists() or target.is_symlink():
+                            raise Deferred('removal-incomplete')
+                    if row.get('family') == 'operator-source':
+                        # Leave a note beside the operator's retained logs.
+                        (p.parent / 'source-retired.json').write_text(json.dumps({
+                            'retiredAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                            'reason': 'storage budget: operator source checkout unused for a day; logs kept'}) + '\n')
                     outcome['state'] = 'removed'
                 else:
                     outcome['state'] = 'would-remove'
