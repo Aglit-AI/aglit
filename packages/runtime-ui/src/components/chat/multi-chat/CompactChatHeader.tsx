@@ -1,6 +1,6 @@
 import { type KeyboardEvent } from 'react';
 
-import { Maximize2, Minimize2, X } from 'lucide-react';
+import { ChevronLeft, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
@@ -27,6 +27,8 @@ type CompactChatHeaderProps = {
   onMinimize?: (chat: MiniChatDescriptor) => void;
   onRestore?: (chat: MiniChatDescriptor) => void;
   onClose?: (chat: MiniChatDescriptor) => void;
+  /** Phones: a back button before the title that returns to the previous page. */
+  onBack?: (chat: MiniChatDescriptor) => void;
 };
 
 export function CompactChatHeader({
@@ -39,6 +41,7 @@ export function CompactChatHeader({
   onMinimize,
   onRestore,
   onClose,
+  onBack,
 }: CompactChatHeaderProps) {
   const openSettings = useChatSettingsStore(state => state.openSettings);
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
@@ -104,6 +107,12 @@ export function CompactChatHeader({
           }
         : {})}
     >
+      {onBack && !isMinimizedBar ? (
+        <button type="button" onClick={() => onBack(chat)} aria-label="Back" title="Back"
+          className={`aglit-chat-header-back -ml-1.5 -mr-1 ${buttonClassName}`}>
+          <ChevronLeft className={isMini ? 'h-4 w-4' : 'h-5 w-5'} aria-hidden="true" />
+        </button>
+      ) : null}
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">

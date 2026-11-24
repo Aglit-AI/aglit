@@ -1677,6 +1677,10 @@ function ResolvedRemoteChatPage({
   const handleCloseCompactChat = useCallback((chat: MiniChatDescriptor) => {
     leaveMiniChatSession(chat, { close: true });
   }, []);
+  // Phones: back returns to the page the chat was opened from (Tasks or Chats).
+  const handleBackCompactChat = useCallback((chat: MiniChatDescriptor) => {
+    void leaveMiniChatSession(chat);
+  }, []);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
   const [chatModeParam, setChatModeParam] = useState<ChatUIMode>(() =>
     typeof window === 'undefined'
@@ -6635,6 +6639,7 @@ function ResolvedRemoteChatPage({
                     }
                     onMinimize={floatingChatViewport && !isMobileEmbed ? handleMinimizeCompactChat : undefined}
                     onClose={floatingChatViewport && !isMobileEmbed ? handleCloseCompactChat : undefined}
+                    onBack={floatingChatViewport ? undefined : handleBackCompactChat}
                   />
                 </div>
               ) : undefined
