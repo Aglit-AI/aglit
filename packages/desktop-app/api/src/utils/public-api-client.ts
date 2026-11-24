@@ -5,6 +5,7 @@ import {
 } from '@aglit-ai/public-api-client';
 import { spawn } from 'node:child_process';
 import { getPublicApiBaseUrl } from '../config/remote-config';
+import type { UserOAuthSession } from '../services/core/oauth-storage-schema';
 
 export const createDesktopPublicApiClient = (baseUrl = getPublicApiBaseUrl()) =>
   createPublicApiClient({
@@ -26,6 +27,29 @@ export const resolveDesktopPublicApiUrl = <Path extends PublicApiRoutePath>(
 ): string => createDesktopPublicApiClient().resolveUrl(path, input);
 
 type PublicApiRefreshProvider = PublicApiRouteInput<'/users/refresh-token'>['provider'];
+
+export function accountSessionRefreshHeaders(session: UserOAuthSession): Record<string, string> | undefined {
+  const sessionId = session.publicApiSession?.sessionId?.trim();
+  if (!sessionId || !session.session.isActive || !(Date.parse(session.session.expiresAt) > Date.now()) ||
+      (session.publicApiSession?.origin && session.publicApiSession.origin !== new URL(getPublicApiBaseUrl()).origin)) {
+    return undefined;
+  }
+  return { 'x-aglit-public-chat-session': sessionId };
+}
+
+export function applyAccountSessionRenewal(
+  session: UserOAuthSession,
+  response: { sessionId?: string; csrfToken?: string; sessionExpiresAt?: string },
+): Partial<UserOAuthSession> {
+  const { sessionId, csrfToken, sessionExpiresAt } = response;
+  if (!session.publicApiSession || typeof sessionId !== 'string' || !sessionId.trim() ||
+      typeof csrfToken !== 'string' || !csrfToken.trim() || typeof sessionExpiresAt !== 'string' ||
+      !(Date.parse(sessionExpiresAt) > Date.now())) return {};
+  return {
+    publicApiSession: { ...session.publicApiSession, sessionId, csrfToken },
+    session: { ...session.session, expiresAt: new Date(sessionExpiresAt).toISOString() },
+  };
+}
 
 export const normalizePublicApiRefreshProvider = (
   provider?: string | null

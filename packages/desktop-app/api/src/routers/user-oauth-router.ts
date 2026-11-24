@@ -30,6 +30,8 @@ import {
 import {
   createBearerAuthHeaders,
   createDesktopPublicApiClient,
+  accountSessionRefreshHeaders,
+  applyAccountSessionRenewal,
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -1082,7 +1084,7 @@ export class UserOAuthRouter {
           },
           {
             signal: controller.signal,
-            headers: UserOAuthRouter.publicApiSessionRenewalHeaders(session),
+            headers: accountSessionRefreshHeaders(session),
           }
         );
 
@@ -1122,7 +1124,7 @@ export class UserOAuthRouter {
               lastActivity: now.toISOString(),
             },
           };
-          Object.assign(updatedSession, UserOAuthRouter.publicApiSessionRenewal(updatedSession, tokenData));
+          Object.assign(updatedSession, applyAccountSessionRenewal(updatedSession, tokenData));
 
           // Update in unified storage
           if (this.unifiedStorage) {
@@ -3581,7 +3583,7 @@ export class UserOAuthRouter {
           },
           {
             signal: createAbortTimeoutSignal(10000), // 10 second timeout
-            headers: UserOAuthRouter.publicApiSessionRenewalHeaders(sessionToRefresh),
+            headers: accountSessionRefreshHeaders(sessionToRefresh),
           }
         );
 
@@ -3624,7 +3626,7 @@ export class UserOAuthRouter {
             lastActivity: new Date().toISOString(),
           },
         };
-        if (renewal) Object.assign(updatedSession, UserOAuthRouter.publicApiSessionRenewal(updatedSession, renewal));
+        if (renewal) Object.assign(updatedSession, applyAccountSessionRenewal(updatedSession, renewal));
 
         const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
         await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
@@ -3670,7 +3672,7 @@ export class UserOAuthRouter {
       },
       {
         signal: createAbortTimeoutSignal(10000),
-        headers: UserOAuthRouter.publicApiSessionRenewalHeaders(sessionToRefresh),
+        headers: accountSessionRefreshHeaders(sessionToRefresh),
       }
     );
 
@@ -3713,7 +3715,7 @@ export class UserOAuthRouter {
         lastActivity: new Date().toISOString(),
       },
     };
-    if (renewal) Object.assign(updatedSession, UserOAuthRouter.publicApiSessionRenewal(updatedSession, renewal));
+    if (renewal) Object.assign(updatedSession, applyAccountSessionRenewal(updatedSession, renewal));
 
     const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
     await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
@@ -3745,25 +3747,6 @@ export class UserOAuthRouter {
       return undefined;
     }
     return { 'x-aglit-public-chat-session': sessionId };
-  }
-
-  private static publicApiSessionRenewal(
-    session: UserOAuthSession,
-    tokenData: PublicRefreshResponse
-  ): Partial<UserOAuthSession> {
-    const { sessionId, csrfToken, sessionExpiresAt } = tokenData;
-    if (
-      !session.publicApiSession ||
-      typeof sessionId !== 'string' || !sessionId.trim() ||
-      typeof csrfToken !== 'string' || !csrfToken.trim() ||
-      typeof sessionExpiresAt !== 'string' || !(Date.parse(sessionExpiresAt) > Date.now())
-    ) {
-      return {};
-    }
-    return {
-      publicApiSession: { ...session.publicApiSession, sessionId, csrfToken },
-      session: { ...session.session, expiresAt: new Date(Date.parse(sessionExpiresAt)).toISOString() },
-    };
   }
 
   private static renewals = new Map<string, { running?: Promise<void>; attemptedAt: number }>();
