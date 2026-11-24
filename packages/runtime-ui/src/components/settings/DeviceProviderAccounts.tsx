@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, Check, Loader2, Server } from 'lucide-react';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { modelProxyAction } from '../setup/model-proxy-action';
@@ -54,6 +54,13 @@ function ProviderLogo({ provider }: { provider: string }) {
  */
 export function DeviceProviderAccounts({ employeeId, remote, onChanged }: { employeeId: string; remote: boolean; onChanged?(): void }) {
   const deviceId = useAgentSettingsDeviceId();
+  return <DeviceProviderAccountsForTarget key={JSON.stringify([employeeId, deviceId])}
+    employeeId={employeeId} deviceId={deviceId} remote={remote} onChanged={onChanged} />;
+}
+
+function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChanged }: {
+  employeeId: string; deviceId?: string; remote: boolean; onChanged?(): void;
+}) {
   const [catalog, setCatalog] = useState<Catalog>();
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -63,6 +70,11 @@ export function DeviceProviderAccounts({ employeeId, remote, onChanged }: { empl
   const [serverBusy, setServerBusy] = useState(false);
   const [serverMessage, setServerMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const generation = useRef(0);
+  const serverGeneration = useRef(0);
+  useLayoutEffect(() => () => {
+    generation.current += 1;
+    serverGeneration.current += 1;
+  }, []);
   const where = remote ? 'that computer' : 'this computer';
 
   const read = useCallback(async () => {
@@ -98,7 +110,8 @@ export function DeviceProviderAccounts({ employeeId, remote, onChanged }: { empl
         await new Promise(resolve => setTimeout(resolve, SIGN_IN_POLL_MS));
         if (generation.current !== current) return;
         const value = await read().catch(() => null);
-        if (value && generation.current === current) setCatalog(value);
+        if (generation.current !== current) return;
+        if (value) setCatalog(value);
         if (value && [...identities(value, provider)].some(identity => !before.has(identity))) {
           setRowMessage({ provider, text: `${label} account added. Its models are now in the model picker.` });
           onChanged?.();
@@ -117,20 +130,23 @@ export function DeviceProviderAccounts({ employeeId, remote, onChanged }: { empl
 
   const addServer = async () => {
     if (serverBusy || !serverUrl.trim()) return;
+    const current = serverGeneration.current;
     setServerBusy(true); setServerMessage(null);
     try {
       const found = await withTimeout(modelProxyAction({ model_action: 'discover', endpoint_url: serverUrl.trim() }, deviceId, employeeId),
         `Couldn’t reach that server from ${where}.`);
+      if (serverGeneration.current !== current) return;
       const first = found.models?.[0]?.id;
       if (!first) throw new Error('That server didn’t list any models.');
       await withTimeout(modelProxyAction({ model_action: 'save', endpoint_url: serverUrl.trim(), model_id: first } as Parameters<typeof modelProxyAction>[0], deviceId, employeeId),
         `Couldn’t save that server on ${where}.`);
+      if (serverGeneration.current !== current) return;
       setServerMessage({ text: `Added ${found.name || 'the server'} with ${found.models.length} model${found.models.length === 1 ? '' : 's'}.` });
       onChanged?.();
       void load();
     } catch (failure) {
-      setServerMessage({ text: failure instanceof Error ? failure.message : 'Couldn’t add that server.', error: true });
-    } finally { setServerBusy(false); }
+      if (serverGeneration.current === current) setServerMessage({ text: failure instanceof Error ? failure.message : 'Couldn’t add that server.', error: true });
+    } finally { if (serverGeneration.current === current) setServerBusy(false); }
   };
 
   const customServers = localAccounts(catalog).filter(account => account.id.startsWith('local:custom:'));
