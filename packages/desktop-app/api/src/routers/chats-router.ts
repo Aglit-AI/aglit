@@ -1,6 +1,7 @@
 import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
 import { listNativeEmployeeConversations, hydrateNativeConversation, isNativeHistoryDeliveryTarget, NativeHistoryAccessError } from '../services/provider/codex-session-history';
+import { readModelUsage } from '../services/task/task-session-lifecycle';
 import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
@@ -1526,6 +1527,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         messageOffset,
         messageCursor,
       });
+      if (!conversation) {
+        return res.status(404).json({ success: false, error: 'Conversation not found' });
+      }
       if (reassignment && typeof taskId === 'string') {
         const { parseTaskReassignmentHistory, readTaskReassignmentConfig } = reassignment;
         const activity = typeof sessionPath === 'string' && sessionPath
@@ -1570,6 +1574,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
       if (initialCompactHistory && includeMessages && includeToolExecutions) {
         conversation.sessionContext = { ...conversation.sessionContext, compactHistory: true };
+      }
+      if (ownsDelivery) {
+        const usage = await readModelUsage({ sessionId: deliverySessionId, employeeId: conversation.employeeId });
+        if (usage) conversation.sessionContext = { ...conversation.sessionContext, usage };
       }
       return sendTimedChatDetailResponse(
         res, sessionId, startedAtMs,

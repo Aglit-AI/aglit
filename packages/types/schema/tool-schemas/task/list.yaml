@@ -86,7 +86,12 @@ $defs:
         type: array
         items:
           anyOf:
-            - $ref: '#/$defs/TaskDef'
+            - allOf:
+                - $ref: '#/$defs/TaskDef'
+                - type: object
+                  properties:
+                    usage:
+                      $ref: '../model-usage.yaml#/$defs/ModelUsage'
             - $ref: '#/$defs/TaskNavigationSummary'
         description: Tasks.
       total:
@@ -105,6 +110,8 @@ $defs:
     additionalProperties: false
     required: [ id, name, status ]
     properties:
+      usage:
+        $ref: '../model-usage.yaml#/$defs/ModelUsage'
       id: { type: string }
       ticketId: { type: string }
       name: { type: string }
