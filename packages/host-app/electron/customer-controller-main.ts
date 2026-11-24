@@ -739,7 +739,12 @@ async function startController() {
     }
     closing = undefined;startManagedPipelineCustody();throw error;
   });
-  app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { cleanupPhase('cleanup-update-custody');await updateCustody?.dispose(); quitting = true; cleanupPhase('cleanup-quit');app.quit(); })
+  // Updates remain blocked until original guest, relay and custody cleanup completes.
+  // A deadline must never detach that work or claim a safely closed guest.
+  let quitCleanupPending = false;
+  app.on('before-quit', event => { if (quitting) return; event.preventDefault();
+    if (quitCleanupPending) return; quitCleanupPending = true;
+    void cleanup().then(async () => { cleanupPhase('cleanup-update-custody');await updateCustody?.dispose(); quitting = true; cleanupPhase('cleanup-quit');app.quit(); })
     .catch(async(error) => { if(signedMacSource)try{await resumeMacDevelopmentSourceAfterQuitVeto(signedMacSource)}catch{console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:'source-resume',reason:'observer-resume-failed'}))}
       const code=typeof error==='object'&&error!==null&&'code' in error?error.code:undefined;
       const detail=new Map<unknown,string>([
@@ -749,7 +754,7 @@ async function startController() {
         ['AGLIT_GUEST_IDLE_UNAVAILABLE','Mini computer idle state could not be verified. Your work was preserved. Keep Aglit open and retry.'],
         ['AGLIT_GUEST_SUSPEND_UNAVAILABLE','This mini computer does not support saving its running state yet. Use Stop mini computer before quitting. Your connection and controls were preserved.'],
       ]).get(code)??'Keep Aglit open and stop your mini computer before quitting.';
-      void dialog.showErrorBox('Mini computer cleanup could not finish',detail); }); });
+      void dialog.showErrorBox('Mini computer cleanup could not finish',detail); }).finally(() => { quitCleanupPending = false; }); });
   // This controller starts after app.whenReady(). Keep repeat POSIX shutdown
   // requests on the same guarded cleanup path: Electron's native handler
   // restores SIG_DFL after its first signal, which would bypass a prior veto.

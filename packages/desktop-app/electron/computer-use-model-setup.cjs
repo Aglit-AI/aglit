@@ -2,7 +2,8 @@
 /** Explicit native setup of the root assistant's selected model connection. */
 async function setupComputerUseModel(service, settings, connectionId, provider, modelId) {
   const localOnly = connectionId.startsWith('account:') ||
-    connectionId.startsWith('local:') && !connectionId.startsWith('local:team-pool:');
+    connectionId.startsWith('local:') && connectionId !== 'local:aglit-account-pool' &&
+    !connectionId.startsWith('local:team-pool:');
   let view = await service.snapshot(undefined, localOnly ? { connectionId } : undefined, { localOnly });
   const connection = view.connections.find(value => value.id === connectionId && value.available);
   if (!connection?.models.length) throw Error('Choose an available model connection');

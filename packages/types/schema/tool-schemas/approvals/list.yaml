@@ -17,6 +17,26 @@ $defs:
       employeeId:
         type: string
         description: Agent that requested the tool.
+      sessionId:
+        type: string
+        description: Chat the request is waiting in.
+      kind:
+        type: string
+        enum: [approval, question]
+        description: question requests need approve with answer or answers; reject drops the reason.
+      questions:
+        type: array
+        description: The questions to answer, for kind question.
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, header, question]
+          properties:
+            id: {type: string}
+            header: {type: string}
+            question: {type: string}
+            options: {type: array, items: {type: string}}
+            isSecret: {type: boolean}
     required:
       - id
       - toolName

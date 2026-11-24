@@ -526,6 +526,18 @@ function bootAndroidEmulatorIfNeeded() {
     }
   }
 
+  // Never boot past the device's simulator capacity (scripts/mobile/simulator-capacity.cjs).
+  try {
+    const state = require('../../../scripts/mobile/simulator-capacity.cjs').capacity();
+    if (state.available < 1) {
+      console.error(`[mobile-app] ${state.host} is at simulator capacity (${state.running.length}/${state.max}). ` +
+        'Reuse a running emulator or use another device; see docs/operations/device-reservations.md.');
+      return null;
+    }
+  } catch (error) {
+    if (error?.code !== 'MODULE_NOT_FOUND') throw error;
+  }
+
   const avdName = avds[0];
   console.log(`[mobile-app] No Android emulator running, booting AVD: ${avdName}`);
 

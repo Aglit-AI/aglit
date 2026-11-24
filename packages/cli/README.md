@@ -317,6 +317,9 @@ aglit pipelines devices
 aglit pipelines promote PIPELINE_ID --to approval-check --run RUN_ID --source FULL_COMMIT
 aglit pipelines candidates PIPELINE_ID --to production
 aglit pipelines promote PIPELINE_ID --to production --source FULL_COMMIT
+aglit pipelines deploy PIPELINE_ID --to staging --source FULL_COMMIT
+aglit pipelines cancel PIPELINE_ID --to windows/build --source FULL_COMMIT
+aglit pipelines retry PIPELINE_ID --to windows/build --run RUN_ID
 ```
 
 `pipelines init` uses the current Git repository’s `origin` when you omit
@@ -333,6 +336,14 @@ the approval. Add `--rebuild` to rerun the stages before it first. To deploy a
 commit the workflow never reached, add `--bypass --reason TEXT`; the device
 records who did it and why.
 
+Every stage can also be deployed, cancelled or retried by candidate.
+`pipelines deploy` deploys a stage's candidate (the newest one when you
+omit `--source`). `pipelines cancel` stops a stage's running or waiting
+step, and `pipelines retry` reruns its last attempt. Select the run with
+`--source FULL_COMMIT` or `--run RUN_ID`; without either, the active run
+is used. When a stage ID exists in more than one branch, use
+`branch/stage`. Omit `--to` on `cancel` to cancel the whole run.
+
 ### Models
 
 ```sh
@@ -344,7 +355,9 @@ aglit models accounts
 Use `models setup` to choose the provider account and model for this
 computer’s assistant. To add an account or API key, follow the setup
 prompt to Desktop’s AI Models settings. `models list` shows model
-connections, including those available through enrolled devices.
+connections, including those available through enrolled devices, and the local
+employee’s configured `default_chat_model` and `default_vision_model`. A `null`
+value means no model is explicitly configured for that role.
 `models accounts` shows the connected local accounts. On the original computer, use the account’s local connection ID and the enrolled recipient’s device ID and SHA-256 key fingerprint to grant or revoke use on that computer.
 
 ```sh
@@ -437,9 +450,26 @@ with the same filters for the next page.
 
 ```sh
 aglit chats list --employee EMPLOYEE_ID --limit 20
+aglit chats get CHAT_ID --employee EMPLOYEE_ID --last 3 --json
+aglit chats wait CHAT_ID --employee EMPLOYEE_ID --timeout 120 --json
+aglit chats send --employee EMPLOYEE_ID --model MODEL_ID --message "Summarize this week’s activity."
 aglit chats send --employee EMPLOYEE_ID --message "Summarize this week’s activity."
 aglit chats send --employee EMPLOYEE_ID --chat CHAT_ID --file follow-up.md
 ```
+
+`chats list` includes the saved chat model and, when available, the latest tool
+error as a short one-line summary. For a new chat, `--model`
+selects a model from the target employee's active connection. Use `aglit models list`
+on the target to see available models. Follow-ups use the existing chat's model.
+
+`chats get` shows the newest visible assistant replies (one by default), execution
+status, and todo summary. Use `--last N` for up to 100 replies and `--json` for
+structured output. Omit `--employee` to read a chat on the local employee.
+
+`chats wait CHAT_ID [--employee EMPLOYEE_ID] [--timeout SECONDS] [--json]`
+listens for execution status changes without sending a message. The timeout
+defaults to 300 seconds. Exit codes: `0` completed, `2` blocked, interrupted, or
+failed, `124` timed out, and `1` for a CLI or connection error.
 
 Omit `--chat` to create a chat and send its first message. Use an exact chat
 ID to send a follow-up. Chat sends return a queued acknowledgement. Keep the
@@ -447,6 +477,22 @@ printed request ID and use `--request-id UUID` to retry the same message after
 an uncertain response. A chat on another computer requires the latest CLI
 there and an existing authorized private SSH connection. Omit `--employee`
 to use the employee installed on this computer.
+
+### Approvals
+
+```sh
+aglit approvals list --chat CHAT_ID
+aglit approvals approve APPROVAL_ID --chat CHAT_ID
+aglit approvals approve APPROVAL_ID --chat CHAT_ID --choice CHOICE_ID
+aglit approvals reject APPROVAL_ID --chat CHAT_ID --reason "Use the staging branch instead."
+```
+
+`approvals list` shows a chat's pending tool approvals and questions with their
+IDs. CLI approval changes are unavailable: its profile-wide SDK credential does
+not establish the originating agent chat or prove a human decision. Use the
+original Console approval UI, or the native `p1_approvals` tool with its genuine
+caller context. Native self-approval and any required authentication still apply;
+a caller-supplied chat ID or environment variable is not approval authority.
 
 ### Soul
 

@@ -6,6 +6,10 @@ function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTime
   // Host serializes this fixed client for its verified guest Node transport.
   // Keep builtins inside the function so bundling cannot leave free aliases.
   const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
+  const chatEvents = action === 'chat-events';
+  if (chatEvents && ![fields.sessionId,fields.employeeId].every(value =>
+    typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value)))
+    throw Error('Provide exact chat and employee IDs.');
   if (sdkRequest && !(sdkRequest.method === 'GET' && sdkRequest.path === '/agents' ||
       sdkRequest.method === 'POST' && (sdkRequest.path === '/chats/init' || /^\/chats\/[A-Za-z0-9._-]+\/pending-message$/.test(sdkRequest.path) || /^\/agents\/[A-Za-z0-9._-]+\/tools\/execute$/.test(sdkRequest.path))))
     throw Error('Unsupported CLI SDK request');
@@ -23,17 +27,24 @@ function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTime
   }
   // The HTTP SDK route binds the authenticated native operator to the installed
   // employee. Generic socket tool dispatch has no operator receipt.
-  if (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
-      sdkRequest.body?.params?.arguments?.__userInitiated === true) {
+  if (chatEvents || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
+      sdkRequest.body?.params?.arguments?.__userInitiated === true)) {
     const endpoint = new URL(config.httpBaseUrl);
     if (!['http:', 'https:'].includes(endpoint.protocol) ||
         !['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname) ||
         endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash)
       throw Error('The selected Desktop profile must publish a loopback SDK endpoint.');
+    if (chatEvents) {
+      const url = new URL('/chats/'+encodeURIComponent(fields.sessionId)+'/events/stream',endpoint);
+      url.searchParams.set('employeeId',fields.employeeId);
+      return fetch(url,{headers:{accept:'text/event-stream','x-aglit-sdk-authorization':config.token},
+        redirect:'error',signal:fields.signal});
+    }
     const transport = endpoint.protocol === 'https:' ? require('node:https') : require('node:http');
     return new Promise((resolve, reject) => {
       const req = transport.request(new URL(sdkRequest.path, endpoint), {
         method: 'POST',
+        signal: sdkRequest.signal,
         headers: {'content-type': 'application/json', 'x-aglit-sdk-authorization': config.token},
       }, res => {
         const chunks = [];

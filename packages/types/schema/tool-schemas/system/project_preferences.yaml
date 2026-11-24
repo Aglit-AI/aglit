@@ -4,7 +4,7 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
@@ -39,10 +39,10 @@ $defs:
           properties: {action: {const: record_dev_swarm_publication}}
         then: {required: [path, commit_sha, pull_request]}
       - if:
-          properties: {action: {enum: [inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}}
+          properties: {action: {enum: [inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime]}}
         then: {required: [path]}
       - if:
-          properties: {action: {const: merge_dev_swarm_range}}
+          properties: {action: {enum: [merge_dev_swarm_range, check_dev_swarm_range]}}
         then: {required: [commit_sha]}
       - if:
           properties: {action: {const: prepare_dev_swarm_feedback}}
@@ -61,7 +61,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, rebuild_dev_runtime]}
+      action: {type: string, enum: [get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, read_project_wiki, rebind_project, record_dev_swarm_publication, prepare_dev_swarm_feedback, inspect_dev_swarm_checkout, sync_dev_swarm_checkout, merge_dev_swarm_range, check_dev_swarm_range, rebuild_dev_runtime]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}
@@ -178,6 +178,17 @@ $defs:
                   properties:
                     name: {type: string}
                     output: {type: string}
+              checks:
+                type: array
+                items:
+                  type: object
+                  required: [name, ok, seconds]
+                  properties:
+                    name: {type: string}
+                    ok: {type: boolean}
+                    preexisting: {type: boolean}
+                    allowed: {type: boolean}
+                    seconds: {type: integer}
       dev_rebuild:
         type: object
         required: [requested]

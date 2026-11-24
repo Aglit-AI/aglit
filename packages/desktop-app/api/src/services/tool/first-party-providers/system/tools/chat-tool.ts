@@ -827,7 +827,7 @@ export class ChatTool extends ChatInvocationTool {
         (!isEmployeeReportContext(context) || shouldWakeForEmployeeReport(context)) &&
         (context?.metadata?.completionProofFollowUp !== true || explicitInactiveResume === true) &&
         !acceptedEmployeeReport &&
-        this.sessionExists(sessionPath);
+        (explicitInactiveResume === true || this.sessionExists(sessionPath));
       if (!passiveCoordination) await this.persistTaskRuntimeIdentity(sessionPath, context);
       if (
         shouldReleaseManualStopForFollowUp({
@@ -857,10 +857,9 @@ export class ChatTool extends ChatInvocationTool {
         source: queuedMessageSource,
         idempotencyKey: messageId,
       });
-      if (!alreadyLogged)
-        await container
-          .resolve(ChatHistoryService)
-          .logUserMessage(sessionId, employeeId ?? 'unknown', {
+      if (!alreadyLogged) {
+        try {
+          await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
             content: message,
             timestamp: messageTimestamp,
             metadata: {
@@ -869,15 +868,17 @@ export class ChatTool extends ChatInvocationTool {
               clientMessageId: messageId,
             },
           });
-      if (!alreadyLogged) {
-        this.notifyAgentToAgentMessage(
-          employeeId,
-          requestedAgent.name ?? employeeId,
-          sessionId,
-          message,
-          authorMetadata,
-          context
-        );
+          this.notifyAgentToAgentMessage(
+            employeeId,
+            requestedAgent.name ?? employeeId,
+            sessionId,
+            message,
+            authorMetadata,
+            context
+          );
+        } catch (error) {
+          console.warn('[ChatTool] Failed to project accepted follow-up to chat history', error);
+        }
       }
       let resumedInactiveSession = false;
       let deliveredToWaitingClarification = false;
@@ -910,16 +911,17 @@ export class ChatTool extends ChatInvocationTool {
       }
 
       if (dispatchRecord) {
-        if (deliveredToWaitingClarification) {
-          await dispatcher.forget(dispatchRecord);
-        } else {
-          await dispatcher.ready(dispatchRecord);
-          // One attempt for prompt response; lifecycle release and the bounded recovery
-          // sweep own subsequent attempts. No sleeps or restart ladder in ingress.
-          resumedInactiveSession = await dispatcher.dispatch(dispatchRecord).catch(error => {
-            console.warn('[ChatTool] Follow-up remains durably pending', error);
-            return false;
-          });
+        try {
+          if (deliveredToWaitingClarification) {
+            await dispatcher.forget(dispatchRecord);
+          } else {
+            await dispatcher.ready(dispatchRecord);
+            // One attempt for prompt response; lifecycle release and the bounded recovery
+            // sweep own subsequent attempts. No sleeps or restart ladder in ingress.
+            resumedInactiveSession = await dispatcher.dispatch(dispatchRecord);
+          }
+        } catch (error) {
+          console.warn('[ChatTool] Failed to update dispatch for accepted follow-up', error);
         }
       }
 

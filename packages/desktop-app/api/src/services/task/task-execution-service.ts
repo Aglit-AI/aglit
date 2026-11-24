@@ -82,6 +82,7 @@ import { assertMaintenanceChatArguments } from './device-maintenance-chat-policy
 import {
   DurableTaskRuntimeStore,
   type DurableTaskPriority,
+  type DurableTaskPrerequisiteState,
   type DurableTaskRun,
 } from '../../runtime/desktop-task-runtime';
 import { TaskRunEnqueueService } from './task-run-enqueue-service';
@@ -1220,6 +1221,30 @@ function coerceNativeSessionId(value: unknown): string | undefined {
     return undefined;
   }
   return sessionId;
+}
+
+/** How long a prerequisite's failed run may sit idle before its waiters are woken. */
+const STALLED_PREREQUISITE_MS = 30 * 60 * 1000;
+
+/**
+ * Says why a task_completed prerequisite will likely never complete: it is gone,
+ * cancelled, or its latest run failed and nothing has run for it since.
+ */
+export function describeStalledPrerequisite(
+  taskId: string,
+  prerequisite: Pick<Task, 'status' | 'ticketId' | 'name'> | null | undefined,
+  evidence: DurableTaskPrerequisiteState | null,
+  now: number
+): string | null {
+  if (!prerequisite) return `task ${taskId}, which no longer exists`;
+  const label = `task ${prerequisite.ticketId ?? taskId}${prerequisite.name ? ` ("${prerequisite.name}")` : ''}`;
+  if ((prerequisite.status as string) === 'cancelled') return `${label}, which was cancelled`;
+  if (!evidence || evidence.state !== 'failed' || evidence.hasUnfinished !== false ||
+      !Number.isSafeInteger(now) || !Number.isSafeInteger(evidence.updatedAt) ||
+      !Number.isSafeInteger(evidence.lastActivityAt) || evidence.updatedAt <= 0 ||
+      evidence.lastActivityAt < evidence.updatedAt || evidence.lastActivityAt > now ||
+      now - evidence.lastActivityAt < STALLED_PREREQUISITE_MS) return null;
+  return `${label}, whose latest run failed at ${new Date(evidence.updatedAt).toISOString()} and has been idle since ${new Date(evidence.lastActivityAt).toISOString()}`;
 }
 
 export function getConfiguredTaskEmployeeId(task: Pick<Task, 'sequence'>): string | undefined {
@@ -5585,7 +5610,8 @@ export class TaskExecutionService {
   }
 
   private async resumeSatisfiedWaits(): Promise<void> {
-    const pausedRuns = (await this.durableRuntime.list(500)).filter(
+    const durableRuns = await this.durableRuntime.list(500);
+    const pausedRuns = durableRuns.filter(
       run => run.state === 'paused' && run.waitCondition
     );
     const residentSessions = new Set(
@@ -5604,6 +5630,7 @@ export class TaskExecutionService {
         const condition = run.waitCondition!;
         const type = condition.type;
         let satisfied = false;
+        let stalledPrerequisite: string | null = null;
         if (type === 'resource_available') {
           const resourceKey =
             typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
@@ -5615,6 +5642,16 @@ export class TaskExecutionService {
         } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
           const prerequisite = await this.taskService.getTaskForLifecycle(condition.task_id);
           satisfied = prerequisite?.status === 'completed';
+          if (!satisfied) {
+            // A prerequisite that failed and is not running may never complete. Wake the
+            // waiter once with that fact instead of leaving it paused indefinitely.
+            const evidence = prerequisite ? await this.durableRuntime.getPrerequisiteState(prerequisite.id) : null;
+            const stalled = describeStalledPrerequisite(condition.task_id, prerequisite, evidence, Date.now());
+            if (stalled) {
+              satisfied = true;
+              stalledPrerequisite = stalled;
+            }
+          }
         } else if (
           type === 'action_completed' &&
           typeof condition.task_id === 'string' &&
@@ -5642,6 +5679,26 @@ export class TaskExecutionService {
         if (!satisfied) continue;
         const task = await this.taskService.getTaskForExecution(run.taskId);
         if (!task || !(await this.resumeTaskRun(task, run.id, { deferTick: true }))) continue;
+        // Only after a successful resume, so a failed resume never repeats the hint.
+        if (stalledPrerequisite && run.sessionId) {
+          const content =
+            `Hint: You were waiting for ${stalledPrerequisite}, so it may never complete. ` +
+            'Do not wait on it again. Check the condition you actually need yourself ' +
+            '(for Dev or a URL being healthy, use p1_system action="wait" with until url_ok) ' +
+            'and continue with your next open todo.';
+          const messageId = `prerequisite-stalled:${run.id}:${run.updatedAt}`;
+          try {
+            // Canonical queued delivery owns hint identity/history; do not append it twice.
+            this.pendingUserMessageService.queue(run.sessionId, content, {
+              source: 'pending_todo_automation', displayMessage: content, idempotencyKey: messageId,
+            });
+          } catch (error) {
+            appendTaskSchedulerDebugLog('run.prerequisite_hint_queue_failed', {
+              taskId: task.id, runId: run.id,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
         await this.durableRuntime.appendEvent({
           runId: run.id,
           type: 'run.resumed',

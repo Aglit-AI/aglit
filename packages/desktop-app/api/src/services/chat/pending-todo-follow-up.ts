@@ -49,6 +49,18 @@ export function buildPendingTodoFollowUp(input: {
       'Keep blocked todos open; cancel one only if it was abandoned or is impossible. Ending with only a description of the blocker counts as stuck.',
   ].join('\n');
 }
+
+/** The task's waiting reason once a hint got no progress; it names what is open and how to resume. */
+export function buildStalledTodoReason(todos: PendingTodo[], blocker?: string | null): string {
+  const named = todos.slice(0, 2).map(todo => clip(todo.content || todo.id, 120)).join('; ');
+  const more = todos.length > 2 ? ` and ${todos.length - 2} more` : '';
+  return [
+    `Stopped after a reminder with ${todos.length} todo${todos.length === 1 ? '' : 's'} still open and no progress: ${named}${more}.`,
+    blocker?.trim() ? `Blocker: ${clip(blocker, 300)}` : '',
+    'Reply in the task chat with direction to resume it.',
+  ].filter(Boolean).join(' ');
+}
+
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 const MAX_REMINDERS_PER_INPUT = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,6 +71,8 @@ type TodoContinuation = {
   reminderCount: number;
   unresolvedIds: string[];
   sentAt?: number[];
+  /** Set once the turn a hint started ended with no todo progress and the task was escalated. */
+  escalatedAt?: number;
 };
 
 function readContinuation(sessionPath: string): TodoContinuation | null {
@@ -69,7 +83,8 @@ function readContinuation(sessionPath: string): TodoContinuation | null {
       !Number.isSafeInteger(value.reminderCount) || value.reminderCount < 1 ||
       value.reminderCount > MAX_REMINDERS_PER_INPUT || !Array.isArray(value.unresolvedIds) ||
       !value.unresolvedIds.every(id => typeof id === 'string' && id.length > 0) ||
-      (value.sentAt !== undefined && (!Array.isArray(value.sentAt) || !value.sentAt.every(Number.isFinite))))
+      (value.sentAt !== undefined && (!Array.isArray(value.sentAt) || !value.sentAt.every(Number.isFinite))) ||
+      (value.escalatedAt !== undefined && !Number.isFinite(value.escalatedAt)))
     throw new Error('Cannot inspect pending todo continuation');
   return value;
 }
@@ -107,14 +122,7 @@ function sameState(
     JSON.stringify(current.sentAt) === JSON.stringify(expected.sentAt);
 }
 
-/** Read eligibility without publishing input before the current MCP reply finishes. */
-export function readPendingTodoFollowUpState(sessionPath: string, options: { afterFailedTurn?: boolean } = {}): {
-  unresolvedIds: string[];
-  todos: PendingTodo[];
-  latestInputSequence: number;
-  reminderCount: number;
-  sentAt: number[];
-} | null {
+function readOpenTodos(sessionPath: string): PendingTodo[] | null {
   const todoPath = path.join(sessionPath, 'todo-list.json');
   if (!fs.existsSync(todoPath)) return null;
   const list = JSON.parse(fs.readFileSync(todoPath, 'utf8'));
@@ -128,6 +136,19 @@ export function readPendingTodoFollowUpState(sessionPath: string, options: { aft
       if (typeof item.id !== 'string' || !item.id) throw new Error('Todo identity unavailable');
       return { id: item.id, content: typeof item.content === 'string' ? item.content : '', status: item.status };
     });
+  return todos;
+}
+
+/** Read eligibility without publishing input before the current MCP reply finishes. */
+export function readPendingTodoFollowUpState(sessionPath: string, options: { afterFailedTurn?: boolean } = {}): {
+  unresolvedIds: string[];
+  todos: PendingTodo[];
+  latestInputSequence: number;
+  reminderCount: number;
+  sentAt: number[];
+} | null {
+  const todos = readOpenTodos(sessionPath);
+  if (!todos) return null;
   const unresolvedIds = todos.map(todo => todo.id).sort();
   if (!unresolvedIds.length) return null;
 
@@ -149,6 +170,41 @@ export function readPendingTodoFollowUpState(sessionPath: string, options: { aft
   return { unresolvedIds, todos, latestInputSequence, reminderCount, sentAt };
 }
 
+/** The open todos when the last input was a hint and its turn changed none of them. */
+function readStalledAfterHint(sessionPath: string): PendingTodo[] | null {
+  const previous = readContinuation(sessionPath);
+  if (!previous || previous.escalatedAt !== undefined) return null;
+  if (previous.hintSequence !== readLatestSessionUserSequence(sessionPath)) return null;
+  const todos = readOpenTodos(sessionPath);
+  if (!todos?.length) return null;
+  const ids = todos.map(todo => todo.id);
+  const progressed = ids.length < previous.unresolvedIds.length && ids.every(id => previous.unresolvedIds.includes(id));
+  return progressed ? null : todos;
+}
+
+async function escalateStalledTodos(options: Parameters<typeof queuePendingTodoFollowUp>[0]): Promise<void> {
+  const { sessionPath, sessionId, mailbox } = options;
+  const previous = readContinuation(sessionPath), todos = readStalledAfterHint(sessionPath);
+  if (!previous || !todos || mailbox.hasPending(sessionId) || !(await options.canContinue())) return;
+  const continuation = JSON.stringify(previous), openTodos = JSON.stringify(todos);
+  const blocker = await options.readBlocker?.().catch(() => null);
+  await options.escalate!({ todos, reason: buildStalledTodoReason(todos, blocker),
+    // The caller resolves the owning task before claiming, so its async reads
+    // cannot let an obsolete hint pause a task after new input or todo progress.
+    claimEscalation: async () => {
+      if (mailbox.hasPending(sessionId) || !(await options.canContinue())) return false;
+      // Nothing asynchronous may separate these fresh reads from the marker.
+      if (mailbox.hasPending(sessionId) ||
+          JSON.stringify(readContinuation(sessionPath)) !== continuation ||
+          readLatestSessionUserSequence(sessionPath) !== previous.hintSequence ||
+          JSON.stringify(readStalledAfterHint(sessionPath)) !== openTodos) return false;
+      // Record first: a failed escalation is never repeated for the same hint.
+      saveContinuation(sessionPath, { ...previous, escalatedAt: Date.now() });
+      return true;
+    } })
+    .catch(error => console.warn('[PendingTodoFollowUp] Escalation failed', error));
+}
+
 /**
  * Called by the current native turn owner after a successful ordinary turn, or by the
  * failed-turn recovery path (with `failure`) once the failed owner has been released.
@@ -164,13 +220,21 @@ export async function queuePendingTodoFollowUp(options: {
   /** The task's saved attention reason, if any. Failures to read it never block the hint. */
   readBlocker?: () => Promise<string | null | undefined>;
   failure?: string;
+  /**
+   * Called at most once per hint when the turn it started ended with no todo progress.
+   * Without this, the no-progress rule leaves the task silently idle.
+   */
+  escalate?: (input: { todos: PendingTodo[]; reason: string; claimEscalation: () => Promise<boolean> }) => Promise<void>;
 }): Promise<boolean> {
   const { employeeId, sessionId, sessionPath, mailbox } = options;
   const stateOptions = { afterFailedTurn: Boolean(options.failure) };
   // Real input owns the next turn; automation must not overtake it.
   if (mailbox.hasPending(sessionId)) return false;
   const state = readPendingTodoFollowUpState(sessionPath, stateOptions);
-  if (!state) return false;
+  if (!state) {
+    if (!options.failure && options.escalate) await escalateStalledTodos(options);
+    return false;
+  }
   const blocker = await options.readBlocker?.().catch(() => null);
   const content = buildPendingTodoFollowUp({ todos: state.todos, blocker, failure: options.failure });
   const { unresolvedIds, latestInputSequence } = state;

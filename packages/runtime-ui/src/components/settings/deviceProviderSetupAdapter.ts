@@ -16,11 +16,13 @@ const SIGN_IN_POLL_MS = 3000;
 
 const providerAccounts = (catalog: ModelCatalog, provider: MobileOAuthProvider) =>
   (catalog.accounts ?? []).filter(account => account.kind === 'local' && !account.id.startsWith('local:custom:') &&
+    (account.source_connection_id ?? account.id) !== 'local:aglit-account-pool' &&
+    !(account.source_connection_id ?? account.id).startsWith('local:team-pool:') &&
     account.models.some(model => model.provider === provider));
 
-const accountSignature = (catalog: ModelCatalog, provider: MobileOAuthProvider) =>
-  JSON.stringify(providerAccounts(catalog, provider).filter(account => account.available)
-    .map(account => [account.id, account.account_key ?? '', account.models.length]).sort());
+const accountIdentities = (catalog: ModelCatalog, provider: MobileOAuthProvider) =>
+  new Set(providerAccounts(catalog, provider).filter(account => account.available)
+    .map(account => JSON.stringify([account.id, account.account_key ?? ''])));
 
 function stateFor(catalog: ModelCatalog, provider: MobileOAuthProvider): MobileAgentSetupState {
   const supported = DEVICE_SIGN_IN_PROVIDERS.includes(provider);
@@ -68,16 +70,19 @@ export function createDeviceProviderSetupAdapter(employeeId: string, deviceId?: 
     async connectProvider({ provider }) {
       if (!DEVICE_SIGN_IN_PROVIDERS.includes(provider)) throw new Error('This provider can’t sign in on that computer yet.');
       const started = generation;
-      const before = accountSignature(await readLocal(), provider);
+      const before = accountIdentities(await readLocal(), provider);
+      if (generation !== started) throw new Error('Sign-in was closed before it started.');
       await modelProxyAction({ model_action: 'provider_login', provider, mode: 'login' } as Parameters<typeof modelProxyAction>[0], deviceId, employeeId);
+      if (generation !== started) throw new Error('Sign-in was closed before it finished.');
       const deadline = Date.now() + MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS;
       while (Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, SIGN_IN_POLL_MS));
         if (generation !== started) throw new Error('Sign-in was closed before it finished.');
         const current = await readLocal().catch(() => null);
-        if (current && accountSignature(current, provider) !== before) return;
+        if (generation !== started) throw new Error('Sign-in was closed before it finished.');
+        if (current && [...accountIdentities(current, provider)].some(identity => !before.has(identity))) return;
       }
-      throw new Error('Sign-in wasn’t completed on that computer. Finish signing in there, then try again.');
+      throw new Error('A newly available account was not confirmed. Finish signing in on that computer, then refresh accounts; signing in again to the same account may keep its identity unchanged.');
     },
     async saveConfiguration() { throw new Error('Not available for this computer.'); },
     async resetProviderSelection() { generation += 1; },

@@ -1,3 +1,4 @@
+import { createProjectReadCache, projectReadScope, useProjectReadScope } from './project-read-cache';
 // Project page checkout panel: sync the integration branch with its base
 // (preview first), hand conflicts to an agent that leases only those files,
 // flag stale files, and show what the Dev runtime is serving.
@@ -68,16 +69,23 @@ function resolvePrompt(status: Status, conflicts: Conflict[], ref: string) {
 
 // Last status per project computer and path, so returning to the tab (or a
 // brief device reconnect) shows the checkout at once while it refreshes.
-const statusCache = new Map<string, Status>();
+const statusCache = createProjectReadCache<Status>();
+import.meta.hot?.dispose(() => statusCache.dispose());
 
 const pill = 'inline-flex items-center rounded-full bg-[var(--aglit-color-raised)] px-2 py-0.5 text-[11px] text-[var(--aglit-color-secondary)]';
 
-export function ProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStartProjectChat }: Props) {
-  const cacheKey = `${deviceId ?? employeeId}|${path}`;
-  const [cached, setCached] = useState<{ key: string; status: Status | undefined }>(() => ({ key: cacheKey, status: statusCache.get(cacheKey) }));
-  const status = cached.key === cacheKey ? cached.status : statusCache.get(cacheKey);
+export function ProjectCheckoutSync(props: Props) {
+  const scope = useProjectReadScope();
+  return <ScopedProjectCheckoutSync key={scope} {...props} authScope={scope} />;
+}
+
+function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStartProjectChat, authScope }: Props & { authScope: number }) {
+  const cacheKey = JSON.stringify([employeeId, deviceId, teamId, path]);
+  const [cached, setCached] = useState<{ key: string; status: Status | undefined }>(() => ({ key: cacheKey, status: statusCache.get(authScope, cacheKey) }));
+  const status = cached.key === cacheKey ? cached.status : statusCache.get(authScope, cacheKey);
   const setStatus = (value: Status | undefined) => {
-    if (value) statusCache.set(cacheKey, value); else statusCache.delete(cacheKey);
+    if (authScope !== projectReadScope()) return;
+    if (value) statusCache.set(authScope, cacheKey, value); else statusCache.delete(authScope, cacheKey);
     setCached({ key: cacheKey, status: value });
   };
   const [error, setError] = useState('');
@@ -115,19 +123,21 @@ export function ProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStar
     const load = async () => {
       try {
         const data = await call('inspect_dev_swarm_checkout', 'Read project checkout status');
-        if (!current) return;
+        if (!current || authScope !== projectReadScope()) return;
         setStatus(data?.checkout_status as Status | undefined);
         setError('');
       } catch (failure) {
+        if (!current || authScope !== projectReadScope()) return;
+        setStatus(undefined);
         if (current) setError(failure instanceof Error ? failure.message : 'Couldn’t read the checkout.');
       } finally {
-        if (current) timer = setTimeout(() => void load(), 60_000);
+        if (current && authScope === projectReadScope()) timer = setTimeout(() => void load(), 60_000);
       }
     };
     void load();
     return () => { current = false; if (timer) clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employeeId, deviceId, teamId, path, refresh]);
+  }, [authScope, employeeId, deviceId, teamId, path, refresh]);
 
   const run = async (kind: typeof busy, work: () => Promise<void>) => {
     if (inFlight.current) return;

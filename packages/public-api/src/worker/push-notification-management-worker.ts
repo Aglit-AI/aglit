@@ -931,6 +931,16 @@ export const createPushNotificationManagementWorker = (
     }
   });
 
+  app.post('/me/push/notifications/provider-accounts-changed', deps.requireAuth, async c => {
+    const userId = getAuthenticatedUser(c)?.id;
+    if (!userId) return c.json({ error: 'Unauthorized' }, 403);
+    const stub = notificationEventStub(c.env as NotificationEventEnv, userId);
+    if (!stub) return c.json({ error: 'Notification stream unavailable' }, 503);
+    const revision = await stub.fetch('https://notification-events.internal/providers-changed', { method: 'POST' });
+    if (!revision.ok) return c.json({ error: 'Provider revision unavailable' }, 503);
+    return c.body(null, 204);
+  });
+
   app.get('/me/push/notifications/stream', deps.requireAuth, async c => {
     const userId = getAuthenticatedUser(c)?.id;
     if (!userId) return c.json({ error: 'Unauthorized' }, 403);

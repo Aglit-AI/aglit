@@ -150,6 +150,7 @@ import { PasswordsTool } from './tools/passwords-tool';
 import { TaskTool } from './tools/task-tool';
 import { EmployeeTool } from './tools/employee-tool';
 import { PipelineTool } from './tools/pipeline-tool';
+import { RepoTool } from './tools/repo-tool';
 import { openWindowedChats } from './tools/open-windowed-chats';
 import { TodoTool } from './tools/todo-tool';
 import { requireBiometricToolApproval } from './tools/biometric-approval';
@@ -269,6 +270,7 @@ export class SystemToolsProvider {
   private taskTool: TaskTool;
   private employeeTool: EmployeeTool;
   private pipelineTool: PipelineTool;
+  private repoTool: RepoTool;
   private publicChatTool: PublicChatTool;
   private desktopSessionTool: DesktopSessionTool;
 
@@ -374,6 +376,7 @@ export class SystemToolsProvider {
     this.taskTool = new TaskTool(this.taskService, this.taskWebhookService, this.agentService);
     this.employeeTool = new EmployeeTool();
     this.pipelineTool = new PipelineTool();
+    this.repoTool = new RepoTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     // NOTE: AgentTool is registered by AgentBuilderProvider
     this.desktopSessionTool = new DesktopSessionTool(
@@ -411,6 +414,7 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.employeeTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.pipelineTool), categories: ['Builder'] },
+      { ...this.toProviderTool(this.repoTool), categories: ['Builder'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
     ];
@@ -514,6 +518,7 @@ export class SystemToolsProvider {
           case 'inspect_dev_swarm_checkout':
           case 'sync_dev_swarm_checkout':
           case 'merge_dev_swarm_range':
+          case 'check_dev_swarm_range':
           case 'rebuild_dev_runtime':
           case 'rebind_project':
           case 'get_team_projects':
@@ -850,6 +855,8 @@ export class SystemToolsProvider {
         return this.employeeTool.execute(args, context);
       case 'p1_pipeline':
         return this.pipelineTool.execute(args, context);
+      case 'p1_repo':
+        return this.repoTool.execute(args, context);
 
       case 'p1_system_public_chat':
         // Cast to P1ChatInput since PublicChatTool only handles publish/unpublish actions

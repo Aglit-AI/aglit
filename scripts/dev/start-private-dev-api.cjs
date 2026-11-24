@@ -9,6 +9,13 @@ const crypto = require('node:crypto');
 const {spawn} = require('node:child_process');
 const {parse} = require('smol-toml');
 
+/** The meaningful lines of a Worker's stderr: drop blank lines, banners and issue-report links. */
+function backendFailureSummary(text) {
+  return text.split('\n').map(line => line.trim())
+    .filter(line => line && !line.startsWith('Looks like a bug?') && !line.startsWith('! Orange ignores'))
+    .join(' ').slice(-400);
+}
+
 async function start() {
   const root = path.resolve(__dirname, '../..');
   const {privateDevOrigins, privateDevHealthHeaders} = require('./private-dev-origins.cjs');
@@ -275,11 +282,16 @@ async function start() {
   const spawnBackend = () => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [cli, 'serve', '-c', orangeConfig, '--ip', '127.0.0.1', '--port', '0'],
       {cwd: project, env: {...engineEnv, RIVET_NODE_VERSION: String(++nodeVersion)},
-        stdio: ['ignore', 'pipe', 'inherit'], detached: process.platform === 'darwin'});
-    const backend = {child, port: undefined, startedAt: performance.now(), sockets: new Set(), exited: false,
+        stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform === 'darwin'});
+    const backend = {child, port: undefined, startedAt: performance.now(), sockets: new Set(), exited: false, stderrTail: '',
       health: createPrivateDevApiHealthPolicy(), memory: createPrivateDevApiMemoryBudget(), ready: false,
       nextMemorySampleAt: performance.now() + MEMORY_SAMPLE_INTERVAL_MS};
     backends.add(backend);
+    // Still logged as before; the tail names why a replacement exited before listening.
+    child.stderr.on('data', chunk => {
+      process.stderr.write(chunk);
+      backend.stderrTail = (backend.stderrTail + chunk.toString('utf8')).slice(-2048);
+    });
     const lines = createInterface({input: child.stdout});
     lines.on('line', line => {
       process.stdout.write(line + '\n');
@@ -294,7 +306,8 @@ async function start() {
       lines.close();
       for (const socket of backend.sockets) socket.destroy();
       logHealth('log', 'worker_exited', {reason: backend.stopReason ?? stopReason, code, signal}, backend);
-      if (!backend.port) reject(Error('Development API backend exited before listening'));
+      if (!backend.port) reject(Error('Development API backend exited before listening' +
+        (backend.stderrTail.trim() ? ': ' + backendFailureSummary(backend.stderrTail) : '')));
       if (shuttingDown) {
         if (!backends.size) void cleanup().finally(() => process.exit(exitCode));
         return;
@@ -342,6 +355,8 @@ async function start() {
     if (compile.status !== 0) logHealth('error', 'generated_types_build_failed',
       {errorMessage: String(compile.stdout || compile.error?.message || '').slice(-200)}, current);
   };
+  // Set while no backend serves and the last replacement failed; shown in the 503.
+  let lastFailure;
   // One replacement at a time; edits during a replacement coalesce into one more.
   const requestReplace = reason => {
     pending = reason;
@@ -362,7 +377,8 @@ async function start() {
         await waitHealthy(next);
       } catch (error) {
         if (next && !next.exited) stopBackend(next, 'replacement_failed');
-        logHealth('error', 'replacement_failed', {reason, errorMessage: String(error?.message).slice(0, 200)}, previous);
+        lastFailure = String(error?.message ?? error).slice(0, 600);
+        logHealth('error', 'replacement_failed', {reason, errorMessage: lastFailure}, previous);
         // Keep the previous backend serving; a corrective edit retries. With no
         // backend at all, retry with backoff instead of leaving the port dark.
         if (!current) { pending ??= reason; await delay(Math.min(30_000, 2000 * 2 ** failures++)); }
@@ -372,6 +388,7 @@ async function start() {
       current = next;
       next.ready = true;
       failures = 0;
+      lastFailure = undefined;
       for (const wake of waiters) wake();
       waiters = [];
       logHealth('log', previous ? 'replacement_switched' : 'readiness_ready',
@@ -381,7 +398,11 @@ async function start() {
     }
   };
   const unavailable = socket => {
-    const body = 'Aglit Dev API is starting. Try again shortly.\n';
+    // The marker stays `starting`: the request never reached a Worker either way.
+    const body = lastFailure
+      ? 'Aglit Dev API has no working backend. The last replacement failed.\n' +
+        'Check the launcher log for details. Fix the source and it restarts by itself.\n'
+      : 'Aglit Dev API is starting. Try again shortly.\n';
     socket.resume();
     // Flip contract: this 503 never reached a Worker, so dev clients may retry
     // it, writes included (re-signed). Worker-originated 503s never carry it.
@@ -392,11 +413,11 @@ async function start() {
   };
   front = net.createServer({pauseOnConnect: true}, async socket => {
     socket.on('error', () => socket.destroy());
-    const backend = current ?? await new Promise(resolve => {
+    const backend = current ?? (lastFailure ? undefined : await new Promise(resolve => {
       const wake = () => { clearTimeout(timer); resolve(current); };
       const timer = setTimeout(() => { waiters = waiters.filter(item => item !== wake); resolve(undefined); }, 12_000);
       waiters.push(wake);
-    });
+    }));
     if (socket.destroyed) return;
     if (!backend || backend.exited) { unavailable(socket); return; }
     backend.sockets.add(socket);

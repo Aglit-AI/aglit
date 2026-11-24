@@ -6,19 +6,20 @@ import { HorizontalScrollbar } from './shared/HorizontalScrollbar';
  * selected tab. Sized for 4–5 tabs; extra tabs scroll sideways by swipe or
  * trackpad, and mouse users get a hover-revealed, draggable scrollbar.
  */
-export function DialogTabs({ label, value, onChange, items, children }: {
+export function DialogTabs({ label, value, onChange, items, children, scrollPanel = false }: {
   label: string;
   value: string;
   onChange(value: string): void;
   items: { id: string; label: ReactNode; icon?: ReactNode }[];
   children: ReactNode;
   compact?: boolean;
+  scrollPanel?: boolean;
 }) {
   const id = useId();
   const tablistRef = useRef<HTMLElement>(null);
-  return <div className="settings-section-shell grid min-w-0 gap-4">
-    <div className="aglit-dialog-tabs-wrap">
-    <nav ref={tablistRef} role="tablist" aria-label={label} className="aglit-dialog-tabs"
+  return <div className={`settings-section-shell min-w-0 gap-4 ${scrollPanel ? 'flex min-h-0 flex-1 flex-col' : 'grid'}`}>
+    <div className={`aglit-dialog-tabs-wrap${scrollPanel ? ' shrink-0' : ''}`}>
+    <nav ref={tablistRef} role="tablist" aria-label={label} className={`aglit-dialog-tabs${scrollPanel ? ' touch-pan-x overflow-y-hidden' : ''}`}
       onKeyDown={event => {
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
         const current = tabs.findIndex(tab => tab === event.target);
@@ -43,6 +44,7 @@ export function DialogTabs({ label, value, onChange, items, children }: {
     </nav>
     <HorizontalScrollbar target={tablistRef} label={`Scroll ${label}`} />
     </div>
-    <section id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${value}`} className="min-w-0">{children}</section>
+    <section id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${value}`}
+      className={`min-w-0${scrollPanel ? ' min-h-0 flex-1 overflow-y-auto overscroll-y-contain' : ''}`}>{children}</section>
   </div>;
 }

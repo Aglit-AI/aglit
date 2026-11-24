@@ -3,13 +3,21 @@
 const options = {
   'pipelines-promote':['to','run','source','bypass','reason','rebuild','request-id','source-session','json'],
   'pipelines-candidates':['to','json'],
+  'pipelines-deploy':['to','source','bypass','reason','rebuild','request-id','source-session','json'],
+  'pipelines-cancel':['to','run','source','source-session','json'],
+  'pipelines-retry':['to','run','source','source-session','json'],
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
   'devices-list':['employee','json'],
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'chats-list':['employee','limit','json'],
-  'chats-send':['employee','chat','message','file','request-id','json'],
+  'approvals-list':['chat','json'],
+  'approvals-approve':['chat','choice','reason','json'],
+  'approvals-reject':['chat','reason','json'],
+  'chats-get':['employee','last','json'],
+  'chats-wait':['employee','timeout','json'],
+  'chats-send':['employee','chat','message','file','request-id','model','json'],
   'tasks-create':['employee','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
   'tasks-list':['employee','search','status','limit','cursor','json'], 'tasks-get':['employee','json'],
@@ -58,7 +66,20 @@ async function readMessage(values, stdinAllowed = false) {
 }
 
 function validate(command, argument, values) {
-  if(command==='pipelines-promote'){
+  if (command.startsWith('approvals-')) {
+    id(values.chat,'chat');
+    if (command !== 'approvals-list') id(argument,'approval');
+    if (values.choice !== undefined) id(values.choice,'choice');
+    if (values.reason !== undefined && (!values.reason.trim() || values.reason.length > 2000)) throw Error('--reason must contain 1–2000 characters.');
+    if (command === 'approvals-reject' && values.reason === undefined) throw Error('Rejecting needs --reason TEXT; the agent receives it.');
+  }
+  if(['pipelines-cancel','pipelines-retry'].includes(command)){
+    id(argument,'pipeline');
+    if(values.to!==undefined||command==='pipelines-retry')if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
+    if(values.run!==undefined)id(values.run,'run');
+    if(values.source!==undefined&&!/^[a-f0-9]{40}$/.test(values.source))throw Error('Provide --source with the full source commit.');
+  }
+  if(command==='pipelines-promote'||command==='pipelines-deploy'){
     id(argument,'pipeline');
     if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
     if(values.run!==undefined)id(values.run,'run');
@@ -76,6 +97,16 @@ function validate(command, argument, values) {
   if (values['source-session'] !== undefined && !uuid.test(values['source-session']))
     throw Error('Provide the original local source-session UUID.');
   if (command === 'tasks-get') id(argument,'task');
+  if (['chats-get','chats-wait'].includes(command)) id(argument,'chat');
+  if (values.timeout !== undefined && (!/^[0-9]+$/.test(values.timeout) || Number(values.timeout) < 1 || Number(values.timeout) > 86400))
+    throw Error('--timeout must be an integer from 1 to 86400 seconds.');
+  if (values.last !== undefined && (!/^[0-9]+$/.test(values.last) || Number(values.last) < 1 || Number(values.last) > 100))
+    throw Error('--last must be an integer from 1 to 100.');
+  if (command === 'chats-send' && values.model !== undefined) {
+    if (typeof values.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}$/.test(values.model))
+      throw Error('Provide an exact --model MODEL_ID.');
+    if (values.chat !== undefined) throw Error('--model selects the model for a new chat; omit --chat.');
+  }
   if (values.limit !== undefined && (!/^[0-9]+$/.test(values.limit) || Number(values.limit) < 1 || Number(values.limit) > 100))
     throw Error('--limit must be an integer from 1 to 100.');
   if (values.status !== undefined && !['draft','active','paused','ready_for_review','completed'].includes(values.status)) throw Error('Use --status draft|active|paused|ready_for_review|completed.');
@@ -114,6 +145,65 @@ function unwrap(response, requestId) {
   if (value?.success === false || value?.isError === true) throw Error(value.error || text || 'Tool action failed.');
   return value;
 }
+async function callInstalledTool(request, employee, reason, name, args, risk = 1, sessionId = 'hidden') {
+  const requestId = require('node:crypto').randomUUID();
+  return unwrap(await request({method:'POST',path:'/agents/'+employee+'/tools/execute',body:{jsonrpc:'2.0',id:requestId,method:'tools/call',
+    params:{name,arguments:{...args,x_aglit_ai_tool_reason:reason,x_aglit_ai_risk_score:risk,__userInitiated:true}},
+    _meta:{source:'user',stream:false,sessionId,conversationSessionId:sessionId}}}),requestId);
+}
+
+async function waitForChat(configPath, request, employeeId, sessionId, timeout) {
+  const signal = AbortSignal.timeout(timeout * 1000);
+  const call = args => callInstalledTool(input => request({...input,signal}),employeeId,'Read chat execution status','p1_chat',args);
+  let executionStatus;
+  const result = outcome => ({sessionId,employeeId,executionStatus:executionStatus ?? 'unknown',outcome});
+  async function readStatus() {
+    const {summaries} = await call({action:'list',employee_id:employeeId,limit:100});
+    executionStatus = summaries?.find(row => row.id === sessionId)?.executionStatus;
+    if (!executionStatus) {
+      const {conversation} = await call({action:'get',employee_id:employeeId,session_id:sessionId,
+        include_messages:false,include_tool_executions:false});
+      if (conversation?.id !== sessionId) throw Error('The runtime did not return the selected chat.');
+      executionStatus = conversation.executionStatus ?? conversation.sessionContext?.executionStatus;
+    }
+    if (['completed','finished'].includes(executionStatus)) return result('finished');
+    if (['blocked','failed','interrupted'].includes(executionStatus)) return result('blocked_or_failed');
+    if (!['running','queued','resuming'].includes(executionStatus)) throw Error('The runtime did not provide a recognized chat execution status.');
+  }
+  const refreshEvents = new Set(['connected','session_activity','session_finalized','session_stop','session_provider_released',
+    'message_stream_end','history_refresh','approval_required','session_paused','error']);
+  try {
+    const response = await require('./control.cjs').control(configPath,'chat-events',{sessionId,employeeId,signal});
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      await response.body?.cancel();
+      throw Error('Chat event stream unavailable (HTTP '+response.status+').');
+    }
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for await (const chunk of response.body) {
+      buffer += decoder.decode(chunk,{stream:true});
+      let boundary;
+      while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+        const data = buffer.slice(0,boundary.index).split(/\r?\n/)
+          .filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /,'')).join('\n');
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        if (!data) continue;
+        const event = JSON.parse(data);
+        if (!refreshEvents.has(event.type)) continue;
+        const terminal = await readStatus();
+        if (terminal) return terminal;
+      }
+      if (buffer.length > 2 * 1024 * 1024) throw Error('Chat event exceeds the CLI stream limit.');
+    }
+    const terminal = await readStatus();
+    if (terminal) return terminal;
+    throw Error('Chat event stream disconnected before the chat stopped.');
+  } catch (error) {
+    if (signal.aborted) return result('timeout');
+    throw error;
+  }
+}
+
 async function managementCommand(configPath, control, command, argument, values, question) {
   validate(command,argument,values);
   if (command.startsWith('access-')) return control(command === 'access-status' ? 'status' : command.slice(7));
@@ -124,12 +214,7 @@ async function managementCommand(configPath, control, command, argument, values,
   const directory = await request({method:'GET',path:'/agents'});
   const employee = id(directory.installedEmployeeId,'installed employee');
   let sessionId = values['source-session'];
-  const call = async (name,args,risk=1) => {
-    const requestId = require('node:crypto').randomUUID();
-    return unwrap(await request({method:'POST',path:'/agents/'+employee+'/tools/execute',body:{jsonrpc:'2.0',id:requestId,method:'tools/call',
-      params:{name,arguments:{...args,x_aglit_ai_tool_reason:'CLI '+command.replaceAll('-',' '),x_aglit_ai_risk_score:risk,__userInitiated:true}},
-      _meta:{source:'user',stream:false,sessionId:sessionId || 'hidden',conversationSessionId:sessionId || 'hidden'}}}),requestId);
-  };
+  const call = (name,args,risk) => callInstalledTool(request,employee,'CLI '+command.replaceAll('-',' '),name,args,risk,sessionId);
   const target = values.employee || employee;
   async function ensureSourceSession(title) {
     if (sessionId) {
@@ -157,8 +242,11 @@ async function managementCommand(configPath, control, command, argument, values,
         throw Error('No unique authorized device is available for that employee.');
       const {name} = require('./environment.cjs').current();
       const launcher = name === 'production' ? 'aglit' : 'aglit-'+name;
-      const remote = ['chats',sending ? 'send' : 'list','--employee',target];
+      const remote = ['chats',command.slice(6),...(argument ? [argument] : []),'--employee',target];
+      if (values.last) remote.push('--last',values.last);
+      if (values.timeout) remote.push('--timeout',values.timeout);
       if (sending) remote.push('--file','-','--request-id',messageId);
+      if (values.model) remote.push('--model',values.model);
       if (values.chat) remote.push('--chat',values.chat);
       if (values.limit) remote.push('--limit',values.limit);
       if (values.json) remote.push('--json');
@@ -168,7 +256,100 @@ async function managementCommand(configPath, control, command, argument, values,
       await require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
       return {forwarded:true};
     }
-    if (!sending) return call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
+    if (command === 'chats-wait') return waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));
+    if (command === 'chats-get') {
+      const messages = [];
+      const count = Number(values.last ?? 1);
+      const cursors = new Set();
+      const query = {action:'get',employee_id:employee,session_id:argument,include_tool_executions:false,message_limit:50};
+      // Bound history traversal even when many pages contain no visible assistant reply.
+      const signal = AbortSignal.timeout(30000), maxPages = 20;
+      const read = args => callInstalledTool(input => request({...input,signal}),employee,
+        'CLI chats get','p1_chat',args);
+      let detail, pagesRead = 0, truncated = false, truncationReason = null;
+      while (messages.length < count) {
+        if (signal.aborted || pagesRead >= maxPages) {
+          truncated = true; truncationReason = signal.aborted ? 'deadline' : 'page_limit'; break;
+        }
+        let page;
+        try { page = (await read(query)).conversation; }
+        catch (error) {
+          if (!signal.aborted) throw error;
+          truncated = true; truncationReason = 'deadline'; break;
+        }
+        pagesRead++;
+        if (page?.id !== argument || !Array.isArray(page.messages)) throw Error('The runtime did not return the selected chat.');
+        detail ??= page;
+        for (const message of [...page.messages].reverse()) {
+          if (message.role === 'assistant' && message.hidden !== true && typeof message.content === 'string' && message.content.trim())
+            messages.push({content:message.content,timestamp:message.timestamp});
+        }
+        const context = page.sessionContext ?? {};
+        if (messages.length >= count || !(context.hasOlderMessages ?? page.hasOlderMessages)) break;
+        const cursor = context.nextMessageCursor ?? page.nextMessageCursor;
+        const offset = context.nextMessageOffset ?? page.nextMessageOffset;
+        const marker = cursor ? 'cursor:'+cursor : 'offset:'+offset;
+        if ((!cursor && !Number.isSafeInteger(offset)) || cursors.has(marker)) throw Error('The runtime did not advance chat history.');
+        cursors.add(marker);
+        if (cursor) query.message_cursor = cursor;
+        else query.message_offset = offset;
+      }
+      if (!detail) throw Error('Selected chat history could not be verified before the read deadline.');
+      const context = detail?.sessionContext ?? {};
+      let summary;
+      if (!signal.aborted) {
+        try {
+          const listing = await read({action:'list',employee_id:employee,limit:100});
+          summary = listing.summaries?.find(row => row.id === argument);
+        } catch (error) { if (!signal.aborted) throw error; }
+      }
+      // A chat paused on an approval or a question looks stalled from outside; name
+      // the waiting item so a supervisor can answer it with `aglit approvals`.
+      const paused = detail?.pausedAction;
+      const waiting = paused && paused.status === 'pending' && typeof paused.id === 'string' ? {approvalId:paused.id,
+        kind:paused.type === 'manual' ? 'question' : 'approval',tool:paused.tool?.name ?? null,
+        question:String(paused.tool?.arguments?.x_aglit_ai_approval_request || paused.message || '').slice(0,2000) || null,
+        since:paused.createdAt ?? null} : null;
+      return {employeeId:employee,sessionId:argument,title:detail?.title,
+        executionStatus:summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown',
+        waiting,todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count),
+        history:{truncated,reason:truncationReason,pagesRead,requestedAssistantReplies:count}};
+    }
+    if (!sending) {
+      const result = await call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
+      const summaries = [];
+      for (const row of result.summaries ?? []) {
+        let lastError = null;
+        if (row.hasErrors) {
+          try {
+            const {errors} = await call('p1_chat',{action:'errors',employee_id:employee,session_id:row.id});
+            const latest = errors?.reduce((newest, error) => !newest || error.timestamp >= newest.timestamp ? error : newest, null);
+            if (latest) {
+              const result = latest.result;
+              const message = [result?.error?.message,result?.error,result?.message,result?.text,
+                result?.content?.find?.(item => item.type === 'text')?.text].find(value => typeof value === 'string' && value.trim());
+              const line = value => String(value).replace(/[\s\x00-\x1f\x7f-\x9f]+/g,' ').trim();
+              lastError = line(latest.toolName || 'Tool')+': '+line(message || 'Error details unavailable').slice(0,200);
+            }
+          } catch {
+            lastError = 'Error details unavailable';
+          }
+        }
+        summaries.push({...row,model:row.sessionContext?.providerSettings?.chatModel ?? null,lastError});
+      }
+      return {...result,summaries};
+    }
+    let selectedModel;
+    if (values.model) {
+      const catalog = await require('./model-connections.cjs').listModelConnections(control);
+      if (catalog.selection.status === 'discovery-unavailable') throw Error('Cannot verify --model: model discovery is unavailable.');
+      const connectionId = catalog.selection.connection_id;
+      const providers = new Set(catalog.connections.filter(connection => connection.available &&
+        (connection.id === connectionId || connection.connection_ids?.includes(connectionId)))
+        .flatMap(connection => (connection.models ?? []).filter(model => model.id === values.model).map(model => model.provider)));
+      if (providers.size !== 1) throw Error('Model is unavailable or ambiguous on the selected connection. See aglit models list.');
+      selectedModel = {provider:[...providers][0],chat_model:values.model};
+    }
     const chatId = values.chat || messageId;
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
     let accepted;
@@ -179,7 +360,7 @@ async function managementCommand(configPath, control, command, argument, values,
     } else {
       const result = await call('p1_chat',{action:'send_message',employee_id:employee,
         message,client_message_id:messageId,create_session_id:chatId,
-        model_connection_source:'device',completion_mode:'queued',focus:false},45);
+        model_connection_source:'device',completion_mode:'queued',focus:false,...selectedModel},45);
       accepted = result.sessionId ?? result._meta?.sessionId;
     }
     if (accepted !== chatId) throw Error('The runtime did not confirm the selected chat. Inspect the chat before retrying.');
@@ -198,13 +379,49 @@ async function managementCommand(configPath, control, command, argument, values,
   }
   if (command === 'devices-list') return call('p1_employee', {action:'list_devices',employee_id:target});
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
+  if(command==='pipelines-cancel'||command==='pipelines-retry'){
+    // A step is addressed by stage plus candidate: --source FULL_COMMIT (or --run RUN_ID).
+    // Without either, the active run is used. The device rechecks the exact attempt.
+    const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
+    const pipeline=selected.pipeline||selected;
+    const fits=run=>run&&(values.run===undefined||run.id===values.run)&&(values.source===undefined||run.sourceCommit===values.source);
+    let run=pipeline.currentRun;
+    if(values.run===undefined&&values.source===undefined&&(!run||pipeline.activeRunId!==run.id))throw Error('No active Pipeline run; pass --source FULL_COMMIT or --run RUN_ID.');
+    if(!fits(run)){
+      const page=await call('p1_pipeline',{action:'list_runs',pipelineId:argument});
+      const runs=Array.isArray(page)?page:page.runs||page.items||[];
+      run=runs.find(fits);
+      if(run&&!Array.isArray(run.commands)){const read=await call('p1_pipeline',{action:'get_run',pipelineId:argument,runId:run.id});run=read.run||read;}
+    }
+    if(!fits(run))throw Error('No Pipeline run for that candidate. Check pipelines candidates, or pass --run RUN_ID.');
+    if (sessionId) await ensureSourceSession(command==='pipelines-cancel'?'CLI Pipeline cancel':'CLI Pipeline retry');
+    if(command==='pipelines-cancel'&&values.to===undefined){
+      process.stderr.write('Cancel run '+run.id+' ('+String(run.sourceCommit).slice(0,12)+')\n');
+      const result=await call('p1_pipeline',{action:'cancel_run',pipelineId:argument,runId:run.id},40);
+      return {pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
+    }
+    const steps=(run.commands||[]).filter(item=>item.key===values.to||item.id===values.to||String(item.key).endsWith('/'+values.to));
+    if(steps.length!==1)throw Error(steps.length?'Stage '+values.to+' is ambiguous; use branch/stage: '+steps.map(item=>item.key).join(', ')+'.'
+      :'Stage '+values.to+' is not in run '+run.id+'. Stages: '+(run.commands||[]).map(item=>item.key).join(', ')+'.');
+    const step=steps[0],attempt=step.attempts?.at(-1)?.id;
+    if(command==='pipelines-cancel'){
+      process.stderr.write('Cancel '+step.key+' in run '+run.id+' ('+String(run.sourceCommit).slice(0,12)+')\n');
+      const result=await call('p1_pipeline',{action:'cancel_command',pipelineId:argument,runId:run.id,commandId:step.id,expectedAttemptId:attempt??null},40);
+      return {pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,stage:step.key,attempt_id:attempt??null,result};
+    }
+    if(!attempt)throw Error('Stage '+step.key+' has not run yet; nothing to retry.');
+    process.stderr.write('Retry '+step.key+' in run '+run.id+' ('+String(run.sourceCommit).slice(0,12)+')\n');
+    const result=await call('p1_pipeline',{action:'retry_command',pipelineId:argument,runId:run.id,commandId:step.id,attemptId:attempt,
+      ...(pipeline.activeRunId?{expectedCurrentRunId:pipeline.activeRunId}:{})},40);
+    return {pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,stage:step.key,attempt_id:attempt,result};
+  }
   if(command==='pipelines-candidates'){
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
     const pipeline=selected.pipeline||selected,stages=pipeline.stageCandidates||{};
     return {pipeline_id:argument,stages:Object.fromEntries(Object.entries(stages).filter(([stage])=>values.to===undefined||stage===values.to)
       .map(([stage,list])=>[stage,{deployed:pipeline.stageDeployed?.[stage]||null,candidates:list}]))};
   }
-  if(command==='pipelines-promote'&&(values.bypass||values.rebuild||values.source!==undefined&&values.run===undefined)){
+  if(command==='pipelines-deploy'||command==='pipelines-promote'&&(values.bypass||values.rebuild||values.source!==undefined&&values.run===undefined)){
     // Deploy or redeploy one stage's candidate (or bypass the workflow for a commit).
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
     const pipeline=selected.pipeline||selected,requestId=values['request-id']||require('node:crypto').randomUUID();
@@ -234,6 +451,16 @@ async function managementCommand(configPath, control, command, argument, values,
       environment:values.to,expected_revision:expectedRevision,request_id:requestId,
       x_aglit_ai_approval_request:'Promote this run to the selected stage?'},85);
     return {request_id:requestId,pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
+  }
+  if (command.startsWith('approvals-')) {
+    // Agents may answer other chats' approvals and questions (Allen, 2026-11-23).
+    // The tool still refuses an agent approving its own chat.
+    if (command === 'approvals-list') return call('p1_approvals',{action:'list',sessionId:values.chat});
+    const action = command.slice('approvals-'.length);
+    process.stderr.write((action === 'approve' ? 'Approve ' : 'Reject ')+argument+' in chat '+values.chat+'\n');
+    return call('p1_approvals',{action,sessionId:values.chat,toolExecutionId:argument,
+      ...(values.reason !== undefined ? {reason:values.reason} : {}),
+      ...(values.choice !== undefined ? {manualActionId:values.choice} : {})},20);
   }
   if (command.startsWith('soul-')) {
     const args = {employee_id:values.employee || employee,section:'prompt'};
@@ -299,8 +526,16 @@ function format(command,value) {
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
   else if (command === 'tasks-create') lines = ['Task: '+clean(value.task?.ticketId || value.taskId),
     'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status)];
-  else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE',...(value.summaries || []).map(row =>
-    [row.id,row.title,row.lastActivity].map(clean).join('\t'))];
+  else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE\tMODEL\tLAST ERROR',...(value.summaries || []).map(row =>
+    [row.id,row.title,row.lastActivity,row.model,row.lastError].map(clean).join('\t'))];
+  else if (command === 'chats-wait') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),'Outcome: '+clean(value.outcome)];
+  else if (command === 'chats-get') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),
+    ...(value.waiting ? ['Waiting on '+value.waiting.kind+' '+clean(value.waiting.approvalId)+(value.waiting.tool ? ' ('+clean(value.waiting.tool)+')' : '')+
+      (value.waiting.question ? ': '+clean(value.waiting.question) : ''),
+      '  Details: aglit approvals list --chat '+clean(value.sessionId)] : []),
+    'Todos: '+(value.todoSummary ? JSON.stringify(value.todoSummary) : 'none'),
+    ...(value.history?.truncated ? ['History truncated ('+value.history.reason+'); older replies may remain unread.'] : []),
+    ...(value.messages.length ? value.messages.map(message => '\n'+message.content) : [value.history?.truncated ? 'No assistant replies read before the history limit.' : 'No assistant messages.'])];
   else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
   else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
@@ -310,4 +545,4 @@ function format(command,value) {
   else return JSON.stringify(value,null,2)+'\n';
   return [...lines,...notes].join('\n')+'\n';
 }
-module.exports = {options,validate,managementCommand,format};
+module.exports = {options,validate,managementCommand,format,callInstalledTool};

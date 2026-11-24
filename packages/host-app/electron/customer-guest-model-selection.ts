@@ -1,7 +1,16 @@
 import { spawn } from 'node:child_process';
+import { readCustomerCliGuestBuildInfo } from './customer-cli-guest-build-info';
+import { control } from '../../cli/src/control.cjs';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { configureCustomerGuest, customerGuestConfigurationFailure, type CustomerGuestConfigurationFailure, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
 import {customerGuestAccountRotationIntentMaxBytes,parseCustomerGuestAccountRotationIntent} from '../../host-setup-shared/src/contracts/customer-guest-account-rotation-intent.cjs';
+
+const packagedPublisherRequirement = '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"';
+// Legacy signing is accepted only after the exact original installed receipt is verified below.
+const cliPublisherRequirement = '=anchor apple generic and identifier "ai.aglit.desktop" and (certificate leaf[subject.OU] = "JXF6MR68Q8" or certificate leaf[subject.OU] = "8DVJD3J343")';
+const publisherFailureReasons = ['bundle-missing','bundle-invalid','codesign-failed','module-missing','module-invalid','admission-failed'] as const;
+export const isCustomerGuestPublisherFailureReason = (value: unknown): value is typeof publisherFailureReasons[number] =>
+  publisherFailureReasons.some(reason => reason === value);
 
 const selectionProgram = String.raw`
 const cp=require('child_process'),crypto=require('crypto');
@@ -14,9 +23,33 @@ modelPhase='owner';const owner=readJson(path.join(root,'native-local-owner.json'
 if(owner.kind!=='customer-local-guest-owner-v1'||Object.keys(owner).sort().join(',')!=='enrollmentRevision,guestUid,hostBinding,installationId,kind,vmId'||owner.guestUid!==process.getuid()||!/^VirtualMac[0-9,]+$/.test(cp.execFileSync('/usr/sbin/sysctl',['-n','hw.model'],{encoding:'utf8',timeout:5000,maxBuffer:256}).trim())||['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data[k]))throw Error();
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(x);
 if(!['codex','grok','claude','muse','antigravity'].includes(data.provider)||!uuid(data.accountId)||(data.browserAccountId&&!uuid(data.browserAccountId))||typeof data.model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(data.model))throw Error();
-modelPhase='publisher';const bundle=path.join(path.dirname(root),'Aglit AI.app');cp.execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',bundle],{stdio:'ignore',timeout:30000});
+modelPhase='publisher';
+const guestBase=path.dirname(root);let bundle,installationFile,installationBytes;
+if(publisher.cli){
+// The existing reader proves the original receipt, clean build and current native generation.
+const installed=await (${readCustomerCliGuestBuildInfo.toString()})(root,(${control.toString()}));
+if(!installed)throw Error();
+installationFile=path.join(guestBase,'cli-installation/installation.json');
+installationBytes=privateRead(installationFile,65536);
+if(crypto.createHash('sha256').update(installationBytes).digest('hex')!==installed.receiptSha256||
+JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.stringify(owner))throw Error();
+const installation=JSON.parse(installationBytes.toString('utf8'));
+bundle=path.resolve(installation.executable,'../../..');
+if(path.join(bundle,'Contents/MacOS/Aglit AI')!==installation.executable)throw Error();
+}else bundle=path.join(guestBase,publisher.bundle);
+const publisherStat=(entry,missing,invalid)=>{publisherReason=invalid;try{return fs.lstatSync(entry)}catch(error){if(error.code==='ENOENT')publisherReason=missing;throw error}};
+const bundleStat=publisherStat(bundle,'bundle-missing','bundle-invalid');
+if(publisher.cli){for(let entry=bundle;entry!==guestBase;entry=path.dirname(entry)){
+const stat=entry===bundle?bundleStat:fs.lstatSync(entry);
+if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==owner.guestUid||(stat.mode&18)||fs.realpathSync(entry)!==entry)throw Error();
+}}
+publisherReason='codesign-failed';
+cp.execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R',publisher.requirement,bundle],{stdio:'pipe',timeout:30000,maxBuffer:16384});
 const admission=path.join(bundle,'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js');
-const code=fs.lstatSync(admission);if(!code.isFile()||code.isSymbolicLink()||fs.realpathSync(admission)!==admission)throw Error();
+const code=publisherStat(admission,'module-missing','module-invalid');
+if(!code.isFile()||code.isSymbolicLink()||fs.realpathSync(admission)!==admission||(publisher.cli&&(code.uid!==owner.guestUid||(code.mode&18))))throw Error();
+publisherReason='admission-failed';
+if(publisher.cli&&!privateRead(installationFile,65536).equals(installationBytes))throw Error();
 require(admission).parseCustomerMacModelSelection({kind:'customer-mac-model-selection-v1',...data,guestUid:owner.guestUid},owner);
 const selectedAccounts=[[data.provider,data.accountId],...(data.browserAccountId?[['codex',data.browserAccountId]]:[])];
 const requestedSelection={kind:'customer-mac-model-selection-v1',...data,guestUid:owner.guestUid},selectionFile=path.join(root,'mac-model-selection.json');
@@ -71,16 +104,24 @@ export async function startCustomerGuestModelSelection(deps: {
       const child = spawn('/usr/bin/ssh', [...deps.sshArgs, deps.destination, guestProgram(source)], { stdio: ['pipe', 'pipe', 'pipe'] });
       children.add(child); let output = '', failed = false, kill: ReturnType<typeof setTimeout> | undefined;
       let modelPhase=initialPhase,diagnostic='';let configurationFailure:CustomerGuestConfigurationFailure|undefined;
+      let publisherReason:typeof publisherFailureReasons[number]|undefined;
       child.stderr.on('data',bytes=>{diagnostic+=bytes.toString();if(diagnostic.length>4096){diagnostic='';return;}
         let end:number;while((end=diagnostic.indexOf('\n'))>=0){const line=diagnostic.slice(0,end);diagnostic=diagnostic.slice(end+1);
-          try{const value=JSON.parse(line);configurationFailure=customerGuestConfigurationFailure(value)??configurationFailure;if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-guest-model-failure-v1'&&
-            ['admission','owner','publisher','account','selection','health'].includes(value.phase))modelPhase=value.phase;}catch{ /* Never retain raw guest output. */ }
+          try{const value=JSON.parse(line);configurationFailure=customerGuestConfigurationFailure(value)??configurationFailure;
+            const keys=Object.keys(value).sort().join(',');
+            if(value.kind!=='aglit-guest-model-failure-v1')continue;
+            if(keys==='kind,phase,reason'&&value.phase==='publisher'&&isCustomerGuestPublisherFailureReason(value.reason)){
+              modelPhase=value.phase;publisherReason=value.reason;
+            }else if(keys==='kind,phase'&&['admission','owner','publisher','account','selection','health'].includes(value.phase)){
+              modelPhase=value.phase;publisherReason=undefined;
+            }
+          }catch{ /* Never retain raw guest output. */ }
         }});
       const stop = () => { failed = true; child.kill('SIGTERM'); kill ??= setTimeout(() => child.kill('SIGKILL'), 2000); };
       lifetime.signal.addEventListener('abort', stop, { once: true }); if (lifetime.signal.aborted) stop();
       child.on('error', stop); child.stdin.on('error', stop); child.stdout.on('data', b => { output += b; if (output.length > 4096) stop(); });
       child.once('close', code => { if (kill) clearTimeout(kill); lifetime.signal.removeEventListener('abort', stop); children.delete(child);
-        failed || code !== 0 || lifetime.signal.aborted ? reject(Object.assign(new Error(configurationFailure?(configurationFailure.action==='browser-readiness'?'Guest browser setup verification failed: ':'Guest employee configuration failed: ')+configurationFailure.code:'Guest model setup unavailable'),{modelFailure:{phase:modelPhase,status:code},...(configurationFailure?{configurationFailure}:{})})) : resolve(output); });
+        failed || code !== 0 || lifetime.signal.aborted ? reject(Object.assign(new Error(configurationFailure?(configurationFailure.action==='browser-readiness'?'Guest browser setup verification failed: ':'Guest employee configuration failed: ')+configurationFailure.code:'Guest model setup unavailable'),{modelFailure:{phase:modelPhase,status:code,...(publisherReason?{reason:publisherReason}:{})},...(configurationFailure?{configurationFailure}:{})})) : resolve(output); });
       child.stdin.end(JSON.stringify(data));
     });
   };
@@ -93,9 +134,12 @@ export async function startCustomerGuestModelSelection(deps: {
     })));
   })();
   lifetime.signal.addEventListener('abort', () => { void close().catch(() => undefined); }, { once: true });
-  const owner = deps.enrollment.owner;
+  const {owner,artifact} = deps.enrollment;
+  const publisher = artifact.cliBootstrap && !artifact.nativeBaseline
+    ? {cli:true,requirement:cliPublisherRequirement}
+    : {cli:false,bundle:'Aglit AI.app',requirement:packagedPublisherRequirement};
   const configuration = (async () => {
-    const response = await modelRpc(guestPrelude + "let modelPhase='admission';const resumeExistingSelection="+JSON.stringify(deps.existingEmployeeId!==undefined)+";try{" + selectionProgram + "}catch{process.stderr.write(JSON.stringify({kind:'aglit-guest-model-failure-v1',phase:modelPhase})+'\\n');throw Error()}" + guestEnd, {
+    const response = await modelRpc(guestPrelude + `let modelPhase='admission',publisherReason;const publisher=${JSON.stringify(publisher)},resumeExistingSelection=${deps.existingEmployeeId!==undefined};try{` + selectionProgram + "}catch{process.stderr.write(JSON.stringify({kind:'aglit-guest-model-failure-v1',phase:modelPhase,reason:modelPhase==='publisher'?publisherReason:undefined})+'\\n');throw Error()}" + guestEnd, {
       installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: deps.enrollment.options.vmId,
       enrollmentRevision: deps.enrollment.revision, provider: deps.provider, accountId: deps.selectedAccountId,
       model: deps.model, ...(deps.browserAccountId ? { browserAccountId: deps.browserAccountId } : {}),

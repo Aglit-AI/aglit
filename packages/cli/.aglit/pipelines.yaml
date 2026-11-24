@@ -1,5 +1,37 @@
 version: 1
 name: Desktop and CLI
+# Only commits that touch what Desktop and the CLI build from start a run:
+# their workspace packages (packages/desktop-app and packages/cli dependency
+# closure), root scripts, bundled skills/assets/patches and root build inputs.
+# Docs, wiki notes and other apps no longer cost a ~45 min Mac and multi-hour
+# Windows build. Add a path here when the Desktop build starts reading it.
+watch:
+  - /packages/cli
+  - /packages/crypto
+  - /packages/desktop-app
+  - /packages/host-setup-shared
+  - /packages/pipeline-app
+  - /packages/public-api-client
+  - /packages/root-workspace
+  - /packages/runtime-api
+  - /packages/runtime-ui
+  - /packages/sdk
+  - /packages/shared-ui
+  - /packages/types
+  - /scripts
+  - /skills
+  - /assets
+  - /patches
+  - /package.json
+  - /pnpm-lock.yaml
+  - /pnpm-workspace.yaml
+  - /.npmrc
+  - /tsconfig.base.json
+  - /.env
+  - /.env.shared
+  - /.env.example
+  - /.env.development.macos
+  - /.gitattributes
 # Mac and Windows release independently. Each lane builds its Desktop app,
 # deploys Staging and publishes its own Staging CLI (staging-<platform> tag).
 # After Promote it deploys Desktop production and publishes its own production

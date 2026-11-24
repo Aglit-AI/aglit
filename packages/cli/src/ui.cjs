@@ -117,15 +117,33 @@ async function createUi(interactive, prompts) {
       message: 'Company sign-in provider',
       options: providers.map(provider => ({value:provider.id, label:clean(provider.displayName)})),
     })),
-    account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'local',
+    account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'login',
       options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
-        [{value:'local',label:'Continue locally'},{value:'login',label:'Sign in to Aglit',hint:'Access your teams and other computers'}] })),
+        [{value:'login',label:'Sign in to Aglit',hint:'Recommended: use your teams and other computers'},{value:'local',label:'Continue locally',hint:'This computer only'}] })),
     registrationTeam: (teams, initialValue) => answer(p.select({
       message: 'Team for this computer',
       initialValue,
       options: teams.map(({ id, label }) => ({ value: id, label: clean(label) })),
     })),
-    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:false,active:'Yes',inactive:'Not now'})),
+    async enrollmentCode(computers) {
+      activeSpinner?.stop('Requested Anywhere Access verification');
+      try {
+        const computer = await answer(p.select({
+          message: 'Verify Anywhere Access or continue with on-device models',
+          options: [
+            ...computers.map(computer => ({ value: computer, label: clean(computer.name), hint: clean(computer.deviceId) })),
+            { value: null, label: 'Use on-device models for now' },
+          ],
+        }));
+        if (!computer) return undefined;
+        const code = await answer(p.password({
+          message: `Approve sign-in on ${clean(computer.name)}, then enter its six-digit security code`,
+          validate: value => /^\d{6}$/.test(value.trim()) ? undefined : 'Enter a six-digit security code.',
+        }));
+        return { deviceId: computer.deviceId, code: code.trim() };
+      } finally { activeSpinner?.start('Verify Anywhere Access connection'); }
+    },
+    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:true,active:'Yes',inactive:'Not now'})),
     async unsignedWindows({version}) {
       activeSpinner?.stop('Desktop release selected');
       try {

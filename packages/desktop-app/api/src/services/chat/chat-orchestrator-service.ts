@@ -129,6 +129,7 @@ import {
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp, readPendingTodoFollowUpState } from './pending-todo-follow-up';
+import type { PendingTodo } from './pending-todo-follow-up';
 import { recoverFailedTurn } from './failed-turn-recovery';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
@@ -4543,6 +4544,24 @@ export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: strin
   return hasRecentCodexFailure(sessionPath ?? resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { sessionId }), 'auth', CODEX_QUOTA_RECOVERY_COOLDOWN_MS);
 }
 
+/**
+ * A hint's turn ended with no todo progress: park the task as paused with a reason (the
+ * same state a clarification request leaves), so it shows under attention and a reply resumes it.
+ */
+async function escalateStalledTaskTodos(employeeId: string, sessionId: string, input: {
+  todos: PendingTodo[]; reason: string; claimEscalation: () => Promise<boolean>;
+}): Promise<void> {
+  const { TaskService } = await import('../task/task-service');
+  const tasks = container.resolve(TaskService);
+  const task = await tasks.resolveTaskBySessionId(sessionId);
+  if (!task || task.status !== 'active' || !(await input.claimEscalation())) return;
+  await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: input.reason });
+  console.warn(`[PendingTodoFollowUp] ${task.ticketId ?? task.id}: no progress after a reminder (${input.todos.length} open); paused for direction`);
+  const { EmployeeManagementService } = await import('../agent/employee-management-service');
+  await container.resolve(EmployeeManagementService)
+    .sendTaskClarificationRequiredPushNotification(employeeId, '', sessionId, input.reason);
+}
+
 /** The owning task's saved blocker, named in pending-todo hints. */
 async function readSessionTaskAttentionReason(sessionId: string): Promise<string | null> {
   const { TaskService } = await import('../task/task-service');
@@ -5399,6 +5418,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                   mailbox: container.resolve(PendingUserMessageService),
                   dispatcher: getFollowUpDispatcher(),
                   readBlocker: () => readSessionTaskAttentionReason(sessionId),
+                  escalate: input => escalateStalledTaskTodos(employeeId, sessionId, input),
                   canContinue: async () => {
                     const { PausedToolService } = await import('../../runtime/desktop-approvals');
                     // Re-read stop/pause state after asynchronous inspection, immediately before queueing.

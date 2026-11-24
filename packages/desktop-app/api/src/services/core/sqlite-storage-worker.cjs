@@ -1819,6 +1819,18 @@ function executeTaskRuntime(action, payload) {
       )
       .get(String(payload.sessionId));
   }
+  if (action === 'run.get-prerequisite-state') {
+    if (typeof payload.taskId !== 'string' || !payload.taskId || payload.taskId.length > 256 ||
+        Object.keys(payload).some(key => key !== 'taskId')) throw Error('Exact prerequisite task required');
+    // Latest execution and unfinished/activity evidence share one SQLite snapshot.
+    const row = database.prepare(`SELECT r.state, r.updated_at AS updatedAt,
+      (SELECT MAX(a.updated_at) FROM task_runtime_runs a WHERE a.task_id = r.task_id) AS lastActivityAt,
+      EXISTS(SELECT 1 FROM task_runtime_runs u WHERE u.task_id = r.task_id
+        AND u.state IN ('waiting', 'starting', 'running', 'paused')) AS hasUnfinished
+      FROM task_runtime_runs r WHERE r.task_id = ?
+      ORDER BY r.enqueued_at DESC, r.id DESC LIMIT 1`).get(payload.taskId);
+    return row ? { ...row, hasUnfinished: row.hasUnfinished === 1 } : null;
+  }
   if (action === 'run.get-active-task') {
     return database
       .prepare(
@@ -1974,8 +1986,7 @@ function providerAccountRecord(db, action, p) {
     if (typeof p.account !== 'string' || !/^local:[A-Za-z0-9._:-]{1,180}$/.test(p.account)) throw Error('Invalid provider account');
     if (action === 'provider-revoke') return db.prepare('DELETE FROM provider_account_grants WHERE scope=? AND account=?').run(p.scope,p.account).changes;
     if (!valid(p.identity)) throw Error('Invalid provider account identity');
-    db.prepare('INSERT INTO provider_account_grants VALUES(?,?,?) ON CONFLICT(scope,account) DO UPDATE SET identity=excluded.identity').run(p.scope,p.account,p.identity);
-    return true;
+    return db.prepare('INSERT INTO provider_account_grants VALUES(?,?,?) ON CONFLICT(scope,account) DO UPDATE SET identity=excluded.identity WHERE identity<>excluded.identity').run(p.scope,p.account,p.identity).changes;
   }
   db.exec('CREATE TABLE IF NOT EXISTS provider_account_receipts(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT)');
   if (action === 'provider-next-revision')

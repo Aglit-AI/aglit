@@ -108,7 +108,8 @@ const credentialUsername = (record: CredentialRecord): string | null =>
 const resolveDeviceId = (): string => getLocalSessionDeviceId();
 
 const sharedCredentialReasons = new Set(['Original employee session required', 'Authenticated credential owner required',
-  'Current enrolled team required', 'Credential sharing account or enrollment changed', 'Model account owner sign-in required',
+  'Current enrolled team required', 'Credential owner sign-in changed', 'Credential device identity changed',
+  'Credential team changed', 'Credential team computers changed', 'Model account owner sign-in required',
   'Original enrolled computer identity changed', 'Personal enrollment team unavailable', 'Enrolled private device identity changed',
   'Invalid personal enrollment roster', 'Configured local credential required', 'Shared credential limit reached',
   'Credential sharing grant changed', 'Private credential file unavailable; check its ownership, permissions and format']);

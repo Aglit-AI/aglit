@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import type { PublicApiSchemaRequestBody, PublicApiSchemaResponseBody } from '@aglit-ai/types/generated/public-api-types';
 import { enrolledComputerIdentity } from './computer-identity';
 import { accountTeams } from './team-access-catalog';
+import { publishAccountRevision } from './notification-event-state';
 export type AccountFolderGroupInput = PublicApiSchemaRequestBody<'/api/users/me/folder-sync/groups/{groupId}', 'put'>;
 export type AccountFolderRegistry = PublicApiSchemaResponseBody<'/api/users/me/folder-sync/groups', 'get'>;
 export type AccountFolderGroup = AccountFolderRegistry['groups'][number];
@@ -71,6 +72,9 @@ export async function saveAccountFolder(c: Context, ownerId: string, ids: string
   const key=accountFolderKey(ownerId,groupId),previous=await c.env.USER_TUNNELS.get(key,'json');
   if(previous&&(JSON.stringify(previous.source)!==JSON.stringify(input.source)||previous.employee_id!==input.employee_id||previous.team_id!==input.team_id))return c.json({error:'create_new_group_for_new_source'},409);
   const group:AccountFolderGroup={...input,id:groupId,name:input.name.trim(),updated_at:new Date().toISOString()};
+  if(previous?.id===groupId&&previous.name===group.name&&previous.enabled===group.enabled&&previous.deleted===group.deleted&&
+    JSON.stringify(previous.excludes)===JSON.stringify(group.excludes))return c.json(previous);
   await c.env.USER_TUNNELS.put(key,JSON.stringify(group));
+  await publishAccountRevision(c.env,ownerId,'folders');
   return c.json(group);
 }

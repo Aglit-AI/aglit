@@ -1,0 +1,62 @@
+p1_repo:
+  displayName: Repository
+  description: >-
+    Safely integrate work in a shared project checkout on this computer. status shows the
+    checkout against its base and integration branches. sync merges origin's integration
+    branch and then the base into the checkout (pass commit_sha = the base tip from status
+    so it refuses if the base moved) and pushes the integration branch, creating it from
+    the base if missing. check builds the exact merge of the integration branch through
+    commit_sha into the base and runs the checks from the base's committed
+    .aglit/repo.yaml (default: merge guards and package type-checks) without pushing;
+    call it again until build_check.state is passed or failed. merge does the same and
+    pushes to the base only after the checks pass. Never force-pushes, rewrites published
+    commits, switches branches or touches other agents' files. Use this instead of raw
+    git push to the base branch.
+  categories:
+    - Builder
+  x_aglit_ai_action_display_names:
+    status: "View project checkout"
+    sync: "Sync project checkout"
+    check: "Check a merge into the base branch"
+    merge: "Merge into the base branch"
+    rebuild_dev: "Rebuild Dev runtime"
+  x_aglit_ai_autoexecute:
+    - status
+    - check
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [action, path]
+    properties:
+      action:
+        type: string
+        enum: [status, sync, check, merge, rebuild_dev]
+      path:
+        type: string
+        minLength: 1
+        maxLength: 4096
+        description: Absolute path of the registered project checkout on this computer.
+      commit_sha:
+        type: string
+        pattern: '^[a-f0-9]{40}$'
+        description: >-
+          check and merge (required): the last integration-branch commit to include. sync
+          (optional): the base tip status reported, so sync refuses if the base moved.
+      team_id:
+        type: string
+        description: Team that owns the project, when it is a team project.
+    allOf:
+      - if:
+          properties: {action: {enum: [check, merge]}}
+        then: {required: [commit_sha]}
+      - if:
+          properties: {action: {enum: [status, rebuild_dev]}}
+        then: {not: {required: [commit_sha]}}
+  outputSchema:
+    type: object
+    required: [action, success]
+    properties:
+      action: {type: string, enum: [status, sync, check, merge, rebuild_dev]}
+      success: {type: boolean}
+      result:
+        $ref: ../system/project_preferences.yaml#/$defs/P1SystemProjectPreferencesOutput

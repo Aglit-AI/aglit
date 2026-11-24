@@ -35,19 +35,26 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
   return ui.step('Verify Anywhere Access connection', async () => {
     // An existing registration can use local models while its route recovers.
     // First-time enabling retains the full local approval window.
-    const deadline = Date.now() + (state.enabled === true ? 15000 : interactive ? 5 * 60000 : 30000);
+    let deadline = Date.now() + (state.enabled === true ? 15000 : interactive ? 5 * 60000 : 30000);
+    const readStatus = async () => {
+      const current = await control('status');
+      if (current.email !== ownerEmail || deviceId && current.deviceId !== deviceId)
+        throw Object.assign(Error('The setup account or device changed. Existing access was preserved; rerun aglit init.'), { setupIdentityChanged: true });
+      return current;
+    };
     let latest = state;
     while (Date.now() < deadline) {
-      const current = latest = await control('status');
-      if (current.email !== ownerEmail || deviceId && current.deviceId !== deviceId)
-        throw Error('The setup account or device changed. Existing access was preserved; rerun aglit init.');
+      const current = latest = await readStatus();
+      // Pool discovery uses native Anywhere Access readiness. Each connection keeps
+      // its own authority; private-peer pairing is not a universal pool prerequisite.
       if (current.enabled === true && current.connected === true && current.deviceId) {
         if (interactive && current.requireTwoFactor !== false)
-          ui.info('When a new viewer needs verification, approve it on this computer to get the six-digit security code.');
+          await require('./access-codes.cjs').showAccessCodes(control, ui);
         return current;
       }
       await delay(1500);
     }
+    if (interactive && latest.enabled === true) await require('./access-codes.cjs').showAccessCodes(control, ui);
     return {...latest, requiresLocalApproval: latest.enabled !== true, setup: {complete: false, scope: 'anywhere-access',
       nextAction: latest.enabled !== true ? 'approve-anywhere-access-in-local-settings' : 'finish-anywhere-access-setup'}};
   });

@@ -921,6 +921,15 @@ export interface ProviderRequestHandlerDependencies {
   browserProfileService?: BrowserProfileService;
 }
 
+const isDesktopAppQuitting = (): boolean => {
+  try {
+    const { app } = require('electron') as typeof import('electron');
+    return Boolean((app as any)?.isQuitting);
+  } catch {
+    return false;
+  }
+};
+
 export const createProviderRequestHandler = (deps: ProviderRequestHandlerDependencies) => {
   const {
     employeeManagementService,
@@ -3187,7 +3196,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           sessionConfigTaskId &&
           sessionConfigTaskRunId &&
           sessionConfigTaskRunOwnerId &&
-          !wasSessionUserCancelled(actualSessionId)
+          !wasSessionUserCancelled(actualSessionId) &&
+          // A provider killed by an app quit or update is not a task failure:
+          // leave the run active so the next app's dead-provider recovery
+          // requeues it instead of failing it permanently.
+          !isDesktopAppQuitting()
         ) {
           durableTaskProviderFailureFinalized = true;
           const failureMessage =

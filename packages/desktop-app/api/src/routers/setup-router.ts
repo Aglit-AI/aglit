@@ -573,6 +573,7 @@ async function startSetupTerminalSession(params: {
   /** Local SDK setup requests; owner tool calls pass `operator: 'owner-tool'` instead. */
   request?: Request;
   operator?: 'owner-tool';
+  assertOwner?: () => Promise<void>;
   terminalService?: TerminalService;
   command?: string;
   workingDirectory?: string;
@@ -583,7 +584,10 @@ async function startSetupTerminalSession(params: {
 }): Promise<{ sessionId: string; windowId: string; streamId: string }> {
   const { command, workingDirectory, environment, prefaceLines, shellBinary, shellArgs } = params;
   const localSdkOperator = Boolean(params.request && isAuthenticatedLocalSdkRequest(params.request));
-  if (!localSdkOperator && params.operator !== 'owner-tool') throw new Error('Authenticated setup operator required');
+  if (!localSdkOperator && (params.operator !== 'owner-tool' || typeof params.assertOwner !== 'function'))
+    throw new Error('Authenticated setup operator required');
+  const assertOperator = async () => { if (!localSdkOperator) await params.assertOwner!(); };
+  await assertOperator();
   let activeTerminalService = params.terminalService;
   if (!activeTerminalService) {
     try {
@@ -611,6 +615,7 @@ async function startSetupTerminalSession(params: {
   if (!teamId) throw new Error('Configured team is required for a setup terminal');
   const employeeId = await resolveInitSessionEmployeeId(employeeManagementService, null);
   if (!employeeId || !(await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true }))) throw new Error('Installed employee is required for setup');
+  await assertOperator();
   const initialized = await initializeAgentSession({ employeeId, purpose: 'setup-terminal',
     context: 'setup-terminal', userInitiated: true }, {
     employeeManagementService, storageManager,
@@ -625,8 +630,10 @@ async function startSetupTerminalSession(params: {
   const sessionId = initialized.body.sessionId;
   const context = { id: 'setup-terminal', employeeId, sessionId, persistExecution: true,
     source: 'setup_ui', metadata: { userInitiated: true, ...(localSdkOperator ? { localSdkOperator: true } : {}) } };
+  await assertOperator();
   const admission = await activeTerminalService.admitRegistryTerminal(context);
   const windowId = activeTerminalService.generateTerminalId();
+  await assertOperator();
   await activeTerminalService.getOrCreateSession(sessionId, {
     ...admission.securitySettings, profileId: admission.profileId,
     nativeRegistryAdmission: admission.receipt, windowId, workingDirectory: cwd,
@@ -634,6 +641,8 @@ async function startSetupTerminalSession(params: {
     ...(shellArgs ? { shellArgs } : {}), autoRunCommand: command,
     displayName: 'Setup terminal', privacyMode: 'private', headless: true,
   }, employeeId);
+  try { await assertOperator(); }
+  catch (error) { await activeTerminalService.closeTerminal(windowId); throw error; }
   const streamId = windowId;
 
   if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
@@ -670,6 +679,7 @@ export async function launchProviderLoginTerminal(options: {
   requestedMode: 'login' | 'relogin' | null;
   request?: Request;
   operator?: 'owner-tool';
+  assertOwner?: () => Promise<void>;
   terminalService?: TerminalService;
   testCliPath?: string;
   sendAuthSequence?: boolean;
@@ -831,12 +841,23 @@ export async function launchProviderLoginTerminal(options: {
   const { sessionId, windowId, streamId } = await startSetupTerminalSession({
     request: options.request,
     operator: options.operator,
+    assertOwner: options.assertOwner,
     terminalService: activeTerminalService,
     workingDirectory: os.homedir(),
     environment: environmentVars,
     shellBinary: shouldStartCliDirectly ? directShellBinary || undefined : undefined,
     shellArgs: shouldStartCliDirectly ? directLaunchArgs : undefined,
   });
+  const assertLoginOwner = async () => {
+    if (options.operator !== 'owner-tool') return;
+    try { await options.assertOwner!(); }
+    catch (error) {
+      // This exact terminal was created by this sign-in operation, never another user's session.
+      await activeTerminalService!.closeTerminal(windowId);
+      throw error;
+    }
+  };
+  await assertLoginOwner();
   const detectedShellFlavor = detectShellFlavor(
     shouldStartCliDirectly
       ? directShellBinary || undefined
@@ -879,6 +900,7 @@ export async function launchProviderLoginTerminal(options: {
     try {
       const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
       if (!shouldStartCliDirectly) {
+        await assertLoginOwner();
         await activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
       }
     } catch (writeError) {
@@ -892,7 +914,8 @@ export async function launchProviderLoginTerminal(options: {
     const sequenceLineBreak = process.platform === 'win32' ? '\r\n' : '\r';
     sequence.forEach((command, index) => {
       setTimeout(() => {
-        void activeTerminalService!.writeToTerminal(windowId, `${command}${sequenceLineBreak}`).catch(() => {});
+        void assertLoginOwner().then(() =>
+          activeTerminalService!.writeToTerminal(windowId, `${command}${sequenceLineBreak}`)).catch(() => {});
       }, PROVIDER_LOGIN_SEQUENCE_START_MS + index * PROVIDER_LOGIN_SEQUENCE_STEP_MS);
     });
   }

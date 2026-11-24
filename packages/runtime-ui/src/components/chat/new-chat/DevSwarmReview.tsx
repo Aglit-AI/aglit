@@ -1,3 +1,4 @@
+import { createProjectReadCache, projectReadScope, useProjectReadScope } from './project-read-cache';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
 import { MarkdownRenderer } from '../../MarkdownRenderer';
@@ -31,6 +32,7 @@ type ReviewTarget = Pick<Props, 'employeeId' | 'deviceId' | 'teamId'> & (
 );
 
 async function requestReview({ employeeId, deviceId, teamId, path, projectId }: ReviewTarget, commit?: string) {
+  const scope = projectReadScope();
   const result = await p1_systemTools.system({
     action: 'review_dev_swarm',
     employee_id: employeeId,
@@ -40,6 +42,7 @@ async function requestReview({ employeeId, deviceId, teamId, path, projectId }: 
   }, 'Read dev swarm changes from Console', {
     employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
   });
+  if (scope !== projectReadScope()) throw new ReviewLoadError('The account changed. Reload the review.');
   if (!result.success) {
     const details = result.error ?? '';
     if (/agent unavailable|employee unavailable/i.test(details)) throw new ReviewLoadError('The selected project’s computer has no available Code review agent.');
@@ -71,7 +74,8 @@ async function loadReview(localTarget: ReviewTarget, commit?: string) {
 // Last loaded review per computer, project and endpoint: revisiting the tab or
 // switching endpoints back shows it at once while a fresh copy loads.
 type LoadedReview = { employeeId: string; deviceId?: string; teamId?: string; path: string; revision: string; review: Review; target: ReviewTarget };
-const reviewCache = new Map<string, LoadedReview>();
+const reviewCache = createProjectReadCache<LoadedReview>();
+import.meta.hot?.dispose(() => reviewCache.dispose());
 const reviewKey = (value: { employeeId: string; deviceId?: string; teamId?: string; path: string; revision: string }) =>
   JSON.stringify([value.employeeId, value.deviceId ?? '', value.teamId ?? '', value.path, value.revision]);
 
@@ -268,7 +272,7 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
     <style>{plannotatorTheme}</style>
     <GuideHostProvider value={host}>
       <Suspense fallback={<p className="text-sm text-[var(--aglit-color-secondary)]">Loading review…</p>}>
-        <GuideView bare guide={guide} reviewed={reviewed}
+        <GuideView bare guide={{ ...guide, reviewed }} reviewed={reviewed}
           onToggleReviewed={index => setReviewed(previous => guide.sections.map((_, position) => position === index ? !previous[position] : !!previous[position]))}
           focusedFile={focusedFile} onFocusFile={setFocusedFile} fitFileHeights
           unplacedAction={<div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -281,6 +285,12 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
 }
 
 export function DevSwarmReview(props: Props) {
+  const scope = useProjectReadScope();
+  return <ScopedDevSwarmReview key={scope} {...props} authScope={scope} />;
+}
+
+function ScopedDevSwarmReview(props: Props & { authScope: number }) {
+  const { authScope } = props;
   const { employeeId, deviceId, teamId, path, onClose, embedded = false, collapseLocalChanges = false } = props;
   const [revision, setRevision] = useState('');
   const [loaded, setLoaded] = useState<LoadedReview>();
@@ -318,29 +328,32 @@ export function DevSwarmReview(props: Props) {
     setError('');
     setUnavailable(false);
     const key = reviewKey({ employeeId, deviceId, teamId, path, revision });
-    const hit = reviewCache.get(key);
+    const hit = reviewCache.get(authScope, key);
     if (hit) setLoaded(hit);
     const refresh = async () => {
       try {
         const result = await loadReview({ employeeId, deviceId, teamId, path }, revision || undefined);
-        if (!current) return;
+        if (!current || authScope !== projectReadScope()) return;
         setError('');
         setUnavailable(!result);
         const next = result ? { employeeId, deviceId, teamId, path, revision, ...result } : undefined;
-        if (next) reviewCache.set(key, next); else reviewCache.delete(key);
+        if (next) reviewCache.set(authScope, key, next); else reviewCache.delete(authScope, key);
         setLoaded(next);
       } catch (failure) {
+        if (!current || authScope !== projectReadScope()) return;
+        reviewCache.delete(authScope, key);
+        setLoaded(undefined);
         if (current) setError(revision === 'local'
           ? 'Couldn’t read Local changes. Select the employee computer with this project’s Git checkout.'
           : failure instanceof ReviewLoadError ? failure.message : 'Couldn’t load dev swarm changes.');
       } finally {
         // Schedule after completion so slow GitHub requests never overlap.
-        if (current && (!revision || revision === 'local')) timer = setTimeout(() => void refresh(), 30_000);
+        if (current && authScope === projectReadScope() && (!revision || revision === 'local')) timer = setTimeout(() => void refresh(), 30_000);
       }
     };
     void refresh();
     return () => { current = false; if (timer) clearTimeout(timer); };
-  }, [employeeId, deviceId, teamId, path, revision, retry]);
+  }, [authScope, employeeId, deviceId, teamId, path, revision, retry]);
 
   const current = loaded?.employeeId === employeeId && loaded?.deviceId === deviceId && loaded?.teamId === teamId && loaded?.path === path ? loaded : undefined;
   const review = current?.revision === revision ? current.review : undefined;

@@ -8,6 +8,14 @@ export interface ComputerMetricsSystemUsage {
   memoryUsedBytes: number | null;
   memoryTotalBytes: number | null;
   memoryPercent: number | null;
+  /**
+   * Kernel memory pressure (macOS kern.memorystatus_vm_pressure_level). `memoryPercent`
+   * excludes reclaimable pages and ignores the compressor and swap, so a host can read
+   * ~80% while swapping heavily; this is the authoritative overload signal where known.
+   */
+  memoryPressureLevel?: 'normal' | 'warn' | 'critical' | null;
+  swapUsedBytes?: number | null;
+  swapTotalBytes?: number | null;
   diskUsedBytes: number | null;
   diskTotalBytes: number | null;
   diskPercent: number | null;

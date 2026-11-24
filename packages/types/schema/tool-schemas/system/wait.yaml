@@ -16,7 +16,7 @@ $defs:
         description: >-
           Wait for a tool_execution_id or task_id (up to 300 seconds, inside the turn), or
           durably wait `until` a condition: the turn ends, the task shows as waiting (not stuck),
-          and the runtime wakes it when the condition is met or deadline_hours passes.
+          and the runtime wakes it when the condition is met, a release wait fails or stalls, or deadline_hours passes.
       seconds:
         type: number
         description: 'Max seconds (1-300) for a tool execution or message wait. Not used with until.'
@@ -54,7 +54,7 @@ $defs:
           Durable wait condition for this task. Use it instead of re-checking a blocker that
           clears on its own: Dev or a URL becoming healthy, a release or Pipeline commit landing,
           a user reply, or a time. Requires a running task. Waiting again on the same condition
-          without todo progress is refused; ask the user once instead.
+          without todo progress is refused unless the previous wait stalled.
         additionalProperties: false
         required:
           - type
@@ -68,8 +68,10 @@ $defs:
               - time
             description: >-
               url_ok: url returns expect_status (default any 2xx/3xx), and contains expect_text if set,
-              on two checks at least 30 seconds apart. release_landed: the device Pipeline for package
-              (or pipeline name) has succeeded on a source commit that contains commit. user_reply: a
+              on two checks at least 30 seconds apart. release_landed: wakes when a device Pipeline run for package
+              (or pipeline name) containing commit succeeds, fails without a queued retry, or has no recorded event
+              for stall_minutes since the wait began or the last event, whichever is later. Check the owning device
+              before acting on a stall. user_reply: a
               user message arrives in this chat. time: the time `at` is reached.
           label:
             type: string
@@ -88,7 +90,13 @@ $defs:
             description: 'release_landed: Pipeline name (e.g. Desktop and CLI) or its full package name.'
           commit:
             type: string
-            description: 'release_landed: commit (7-40 hex) that must be contained in the succeeded run.'
+            description: 'release_landed: commit (7-40 hex) that must be contained in the run source.'
+          stall_minutes:
+            type: integer
+            minimum: 15
+            maximum: 720
+            default: 90
+            description: 'release_landed: minutes without a recorded run event before reporting a possible stall.'
           question:
             type: string
             description: 'user_reply: the one concrete question or action you asked the user for.'

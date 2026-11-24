@@ -298,8 +298,9 @@ export function ApprovalOversightDialog({
   const close = () => { if (!inFlight.current) onClose(); };
   return (
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
-      showHeaderIcon={false} maxWidth="xl" zIndex={100140} fullScreenOnCompact contentClassName="px-4 pb-5 sm:px-6">
-      <DialogTabs compact label="Notifications" value={tab} onChange={value => {
+      showHeaderIcon={false} maxWidth="xl" zIndex={100140} fullScreenOnCompact
+      contentScrollable={false} contentClassName="flex flex-col px-4 pb-5 sm:px-6">
+      <DialogTabs compact scrollPanel label="Notifications" value={tab} onChange={value => {
         setTab(value as typeof tab);
         if (value === 'settings') setSettingsOpened(true);
       }} items={[

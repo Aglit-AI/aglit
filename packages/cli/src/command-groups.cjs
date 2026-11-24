@@ -1,11 +1,18 @@
 'use strict';
 function commandGroups(positionals) {
   const [group, action, argument] = positionals;
-  const management = {access:['status','enable','disable'], employees:['list'], soul:['get','set'], messages:['send'], tasks:['list','get','create','send'], chats:['list','send']};
+  const management = {access:['status','enable','disable'], employees:['list'], soul:['get','set'], messages:['send'], tasks:['list','get','create','send'], chats:['list','get','wait','send']};
+  if (group === 'access' && action === 'codes' && positionals.length === 2) return ['access-codes'];
   if (Object.hasOwn(management, group)) {
-    if (management[group].includes(action) && positionals.length === (group === 'tasks' && ['get','send'].includes(action) ? 3 : 2))
+    const needsId = group === 'tasks' && ['get','send'].includes(action) || group === 'chats' && ['get','wait'].includes(action);
+    if (management[group].includes(action) && positionals.length === (needsId ? 3 : 2))
       return [group+'-'+action, ...(argument ? [argument] : [])];
-    throw Error('Use aglit '+group+' '+management[group].join('|')+(group === 'tasks' ? ' [TASK_ID]' : '')+'. Run aglit --help.');
+    throw Error('Use aglit '+group+' '+(group === 'access' ? [...management[group], 'codes'] : management[group]).join('|')+(group === 'tasks' ? ' [TASK_ID]' : '')+'. Run aglit --help.');
+  }
+  if (group === 'approvals') {
+    if (action === 'list' && positionals.length === 2) return ['approvals-list'];
+    if (['approve','reject'].includes(action) && argument && positionals.length === 3) return ['approvals-'+action, argument];
+    throw Error('Use aglit approvals list --chat CHAT_ID, approvals approve APPROVAL_ID --chat CHAT_ID [--choice CHOICE_ID] [--reason TEXT], or approvals reject APPROVAL_ID --chat CHAT_ID --reason TEXT.');
   }
   if (group === 'desktop') {
     if (['status','setup','capture'].includes(action) && positionals.length === 2) return ['desktop-'+action];
@@ -37,8 +44,9 @@ function commandGroups(positionals) {
   if (group === 'pipelines') {
     if(action==='promote'&&argument&&positionals.length===3)return ['pipelines-promote',argument];
     if(action==='candidates'&&argument&&positionals.length===3)return ['pipelines-candidates',argument];
+    if(['deploy','cancel','retry'].includes(action)&&argument&&positionals.length===3)return ['pipelines-'+action,argument];
     if (positionals.length === 2 && ['list','init','devices'].includes(action)) return [action === 'devices' ? 'pipelines' : 'pipelines-'+action];
-    throw Error('Use aglit pipelines list, pipelines init, pipelines devices, pipelines candidates PIPELINE_ID [--to STAGE], or pipelines promote PIPELINE_ID --to STAGE [--source COMMIT] [--bypass --reason TEXT] [--rebuild].');
+    throw Error('Use aglit pipelines list, pipelines init, pipelines devices, pipelines candidates PIPELINE_ID [--to STAGE], pipelines deploy PIPELINE_ID --to STAGE [--source COMMIT], pipelines cancel PIPELINE_ID [--to STAGE] [--source COMMIT | --run RUN_ID], pipelines retry PIPELINE_ID --to STAGE [--source COMMIT | --run RUN_ID], or pipelines promote PIPELINE_ID --to STAGE [--source COMMIT] [--bypass --reason TEXT] [--rebuild].');
   }
   if (group === 'models' && action === 'accounts' && positionals.length === 2) return ['models-accounts'];
   return positionals;

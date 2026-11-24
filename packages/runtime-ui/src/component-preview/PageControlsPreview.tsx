@@ -53,9 +53,9 @@ export default function PageControlsPreview() {
           <NewTaskDialog
             open
             creating={false}
-            projects={[]}
+            parentTasks={[]}
             agentName="Preview Agent"
-            workspaceName="Preview Workspace"
+            employeeName="Preview Agent"
             currentUserEmail="team@example.com"
             notificationRecipientOptions={[]}
             notificationRecipientsLoading={false}

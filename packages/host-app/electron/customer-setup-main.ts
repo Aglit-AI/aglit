@@ -1,5 +1,6 @@
 import {parseCustomerVmDiskResize,parseCustomerVmDiskResizeResourceWrite} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 import {customerGuestConfigurationFailure} from './customer-guest-configuration';
+import {isCustomerGuestPublisherFailureReason} from './customer-guest-model-selection';
 import {computerSetupTermsForImage} from '../../host-setup-shared/src/contracts/customer-computer-setup-image-terms';
 import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
@@ -131,7 +132,10 @@ export function mountCustomerSetup(deps: {
       const modelFailure=error instanceof Error?Object.getOwnPropertyDescriptor(error,'modelFailure')?.value:undefined;
       const model=modelFailure&&typeof modelFailure==='object'&&
         ['admission','owner','publisher','account','selection','health','configuration'].includes(modelFailure.phase)&&
-        (modelFailure.status===null||Number.isInteger(modelFailure.status)&&modelFailure.status>=0&&modelFailure.status<=255)?{phase:modelFailure.phase,status:modelFailure.status}:undefined;
+        (modelFailure.status===null||Number.isInteger(modelFailure.status)&&modelFailure.status>=0&&modelFailure.status<=255)?{
+          phase:modelFailure.phase,status:modelFailure.status,
+          ...(modelFailure.phase==='publisher'&&isCustomerGuestPublisherFailureReason(modelFailure.reason)?{reason:modelFailure.reason}:{}),
+        }:undefined;
       const configuration=customerGuestConfigurationFailure(error instanceof Error?Object.getOwnPropertyDescriptor(error,'configurationFailure')?.value:undefined);
       const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex'),...(native?{native}: {}),...(command?{command}: {}),...(model?{model}: {}),...(configuration?{configuration}: {})};
       fs.writeFileSync(path.join(profile,'guest-setup-failure-'+randomUUID()+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600});

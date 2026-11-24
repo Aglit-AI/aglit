@@ -5,6 +5,7 @@ import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
 import { fetchDeviceRequest } from './private-device-transport';
+import { recordWebRtcSignalingUpstreamStatus } from './webrtc-signaling-diagnostics';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from '../mobile-subscription-service';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { requestKvMiddleware } from '../request-kv';
@@ -3282,6 +3283,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         if (admittedAt !== undefined) deviceStartedAt = fetchStartedAt;
         try {
           const response = await fetchDeviceRequest(env, requestedDeviceId ?? '', request, fetchOptions);
+          recordWebRtcSignalingUpstreamStatus(c.req.raw, response.status);
           if (admittedAt !== undefined) deviceHeadersAt = Date.now();
           if (!localDevRemoteProxyBaseUrl)
             infoLog('[RemoteChatProxy] Upstream fetch timing', {

@@ -1,5 +1,5 @@
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
-import { localGrantModels, localGrantedCredential, syncProviderGrants } from './provider-account-grants';
+import { localGrantModels, localGrantedCredential, publishProviderAccountsChanged, syncProviderGrants } from './provider-account-grants';
 import { providerCatalogFolder } from './provider-catalog-folder';
 import { restoreConsumerVoiceAccounts, selectedConsumerVoiceConnection, prepareConsumerVoiceConnection } from './consumer-voice-connections';
 import { container } from 'tsyringe';
@@ -61,15 +61,18 @@ export async function userModelConnections(storage: FileStorageManager, expected
       await system.updateSettings({ providerSettings: { ...settings.providerSettings, chatEndpointId: poolId, useModelProxy: true } });
     }
   });
-  const local = async (connectionIds?: readonly string[], codexModel?: string) => {
+  const local = async (connectionIds?: readonly string[], codexModel?: string, options?: { deviceOnly?: boolean }) => {
     await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
     const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
     const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
       readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
-    const aglitPool = await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
+    const aglitPool = options?.deviceOnly ? [] : await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
     return [...accounts, ...endpoints, ...aglitPool];
   };
-  const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId);
+  const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, undefined, {
+    deviceId: getLocalSessionDeviceId(),
+    changed: async () => publishProviderAccountsChanged((await identity()).token),
+  });
   const dispatchCredential = async (body: RuntimeApi.ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>) => {
     const binding = await readBinding();
     const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: binding.accountId,

@@ -382,9 +382,8 @@ const buildDefaultChatTaskSequence = (
     throw new Error('Task creation requires an authenticated employee.');
   const name = parseOptionalNonEmptyString(args.name) ?? 'Task';
   const description = parseOptionalNonEmptyString(args.description);
-  const message =
-    parseOptionalNonEmptyString(args.delegation_message) ??
-    (description ? `${name}\n\n${description}` : name);
+  const delegationMessage = parseOptionalNonEmptyString(args.delegation_message);
+  const message = delegationMessage ?? (description ? `${name}\n\n${description}` : name);
 
   return {
     tool: {
@@ -404,6 +403,8 @@ const buildDefaultChatTaskSequence = (
         metadata: {
           taskExecution: {
             autoApproveTools,
+            // Explicit handoff constraints are independent of the task display text.
+            ...(delegationMessage ? { objectiveSource: 'delegation' } : {}),
           },
         },
       },
@@ -430,6 +431,8 @@ const isGeneratedDefaultChatTaskSequence = (task: Task): boolean => {
   const toolNode = readRecord(root?.tool);
   const config = readRecord(toolNode?.config);
   const args = readRecord(config?.arguments);
+  if (readRecord(readRecord(config?.metadata)?.taskExecution)?.objectiveSource === 'delegation')
+    return false;
   const expectedMessage = [task.name, task.description]
     .map(value => parseOptionalNonEmptyString(value))
     .filter((value): value is string => Boolean(value))

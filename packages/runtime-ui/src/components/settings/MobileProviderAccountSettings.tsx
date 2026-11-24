@@ -160,7 +160,7 @@ export function MobileProviderAccountSettings({ employeeId, startWithLocalAccoun
         try { await adapter.connectProvider({ provider: state.account.provider, source: 'new-login' }); }
         finally { if (alive.current) setSigningIn(false); }
         setModel(''); await loadLocal(state.account.provider);
-        if (alive.current && deviceAdapter) setMessage('Account added on that computer.');
+        if (alive.current && deviceAdapter) setMessage('Account available on that computer.');
       })}>{busy && signingIn ? (deviceAdapter ? 'Waiting for sign-in…' : 'Opening sign-in…') : busy ? 'Opening sign-in…' : connected ? 'Add Account' : 'Log in'}</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={busy || !valid} onClick={() => void run(async () => {
       const provider = useModelProxy ? 'codex' : localProvider as MobileOAuthProvider;

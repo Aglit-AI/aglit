@@ -457,6 +457,16 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         }, { employeeId: input.employee_id, deviceId: input.device_id });
       }
       case 'status': return status(input.repair_activity === 'true');
+      // Same pending codes Settings > Anywhere Access shows, for this computer's own terminal.
+      case 'remote-codes': {
+        const summary = await container.resolve(RemoteSessionService).getSummary({ includeCodes: true });
+        const now = Date.now();
+        return { twoFactorRequired: await container.resolve(SystemSettingsService).isAnywhereAccessTwoFactorRequired(),
+          codes: summary.challenges.filter(challenge => challenge.status === 'pending' && typeof challenge.code === 'string' &&
+            /^[0-9]{4,12}$/.test(challenge.code) && Date.parse(challenge.expiresAt) > now)
+            .map(({ challengeId, code, deviceLabel, userEmail, userAgentSummary, expiresAt }) =>
+              ({ challengeId, code, deviceLabel, userEmail, userAgentSummary: userAgentSummary ?? null, expiresAt })) };
+      }
       case 'window': {
         const previous = headed;
         headed = input.mode === 'headed';
@@ -655,7 +665,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       }
       case 'models-prefer': {
         if(input.connection_id?.startsWith('local:copilot:'))await restoreComputerUseCopilot(storage);
-        const service = await modelService(), view = await service.snapshot();
+        const service = await modelService(), view = await service.snapshot(undefined,
+          input.connection_id ? { connectionId: input.connection_id } : undefined);
         const request = { connection_id: input.connection_id || null, expected_revision: view.revision };
         validateModelOperation('setModelConnectionPreference', request); const result = await service.prefer(request.connection_id, request.expected_revision); await prepareUserModelConnectionBroker(storage); return result;
       }

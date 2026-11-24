@@ -19,6 +19,13 @@ export type DurableTaskRunState =
   | 'failed'
   | 'cancelled';
 
+export type DurableTaskPrerequisiteState = {
+  state: DurableTaskRunState;
+  updatedAt: number;
+  lastActivityAt: number;
+  hasUnfinished: boolean;
+};
+
 export type DurableTaskRun = {
   id: string;
   taskId: string;
@@ -522,6 +529,12 @@ export class DurableTaskRuntimeStore {
       sessionId,
     });
     return mapRun(row);
+  }
+
+  /** One consistent scalar read across all durable runs of this exact task. */
+  async getPrerequisiteState(taskId: string): Promise<DurableTaskPrerequisiteState | null> {
+    return this.storage.taskRuntime<DurableTaskPrerequisiteState | null>(
+      'run.get-prerequisite-state', { taskId });
   }
 
   async getActiveByTaskId(taskId: string): Promise<DurableTaskRun | null> {

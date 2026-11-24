@@ -20,8 +20,14 @@ function replaceFileSync(temporary,file){
   }
  }
 }
+// Shared record set read by the runtime generation guard (controllerParentRetainsGeneration).
+// It is also the production Computer Use profile's own state root.
 const root=()=>path.join(os.homedir(),'.aglit-ai','pipelines','device','controller-parents');
-function filename(identity){return path.join(root(),identity.pid+'-'+crypto.createHash('sha256').update(identity.birth).digest('hex')+'.json');}
+// Each profile's activation recovery proves its prior parents closed from
+// <stateRoot>/controller-parents. For production that is the shared root above.
+const profileRoot=stateRoot=>stateRoot?path.join(path.resolve(stateRoot),'controller-parents'):root();
+const recordName=identity=>identity.pid+'-'+crypto.createHash('sha256').update(identity.birth).digest('hex')+'.json';
+function filename(identity,directory=root()){return path.join(directory,recordName(identity));}
 async function read(file){
  const stat=fs.lstatSync(file);
  if(process.platform==='win32'){
@@ -32,20 +38,28 @@ async function read(file){
  typeof process.getuid==='function'&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Private controller parent retention record required');
  return JSON.parse(fs.readFileSync(file,'utf8'));
 }
-function createControllerParentRetention(){
- const identity=nativeProcessIdentity(process.pid),file=filename(identity);
+async function writeRecord(directory,identity,value){
+ if(process.platform==='win32')await windows.ensurePrivateDirectory(directory);
+ else fs.mkdirSync(directory,{recursive:true,mode:0o700});
+ const stat=fs.lstatSync(directory);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==directory||
+  typeof process.getuid==='function'&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Private controller retention directory required');
+ const file=filename(identity,directory),temporary=file+'.'+crypto.randomUUID()+'.tmp',bytes=Buffer.from(JSON.stringify({version:1,parent:identity,...value}));
+ if(process.platform==='win32')await windowsCustody.writePrivateWindowsFileAsync(temporary,bytes);
+ else {const fd=fs.openSync(temporary,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+ replaceFileSync(temporary,file);
+ if(process.platform==='win32'&&!(await windowsCustody.heldPrivateWindowsBytesAsync(file,32768)).equals(bytes))throw Error('Native retention record differs');
+}
+/** Writes this parent's record under the profile it serves AND the shared root.
+ * Held reaches the shared generation guard first; closed reaches it last, so a
+ * partial write always leaves the more conservative record visible there. */
+function createControllerParentRetention({stateRoot}={}){
+ const identity=nativeProcessIdentity(process.pid),shared=root(),own=profileRoot(stateRoot);
+ const directories=own===shared?[shared]:[shared,own];
  async function record(value){
-  if(process.platform==='win32')await windows.ensurePrivateDirectory(root());
-  else fs.mkdirSync(root(),{recursive:true,mode:0o700});
-  const stat=fs.lstatSync(root());if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(root())!==root()||
-   typeof process.getuid==='function'&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Private controller retention directory required');
-  const temporary=file+'.'+crypto.randomUUID()+'.tmp',bytes=Buffer.from(JSON.stringify({version:1,parent:identity,...value}));
-  if(process.platform==='win32')await windowsCustody.writePrivateWindowsFileAsync(temporary,bytes);
-  else {const fd=fs.openSync(temporary,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
-  replaceFileSync(temporary,file);
-  if(process.platform==='win32'&&!(await windowsCustody.heldPrivateWindowsBytesAsync(file,32768)).equals(bytes))throw Error('Native retention record differs');
+  for(const directory of value.phase==='closed'?[...directories].reverse():directories)await writeRecord(directory,identity,value);
  }
  return {
+  directory:own,
   retain(worker){return record({phase:'held',worker:worker||null});},
   close(){return record({phase:'closed'});}
  };
@@ -109,4 +123,4 @@ async function controllerParentRetainsGeneration(pid){
  // close. An absent/crashed child does not independently prove command closure.
  return value.phase!=='closed';
 }
-module.exports={createControllerParentRetention,controllerParentRetainsGeneration};
+module.exports={createControllerParentRetention,controllerParentRetainsGeneration,sharedControllerParentRoot:root,profileControllerParentRoot:profileRoot};
