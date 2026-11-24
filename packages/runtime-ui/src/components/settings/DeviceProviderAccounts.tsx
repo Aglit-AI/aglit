@@ -91,14 +91,18 @@ function signInFailure(text: string, label: string, where: string) {
  * Sign-in opens in that computer's browser through its own model tool; credentials never
  * pass through this page. The dialog only reads the target computer's own accounts.
  */
-export function DeviceProviderAccounts({ employeeId, remote, onChanged }: { employeeId: string; remote: boolean; onChanged?(): void }) {
+export function DeviceProviderAccounts({ employeeId, remote, onChanged, onRemoteSignInOpened }: {
+  employeeId: string; remote: boolean; onChanged?(): void;
+  /** The provider page is open on the remote computer; the host can now show that computer's desktop. */
+  onRemoteSignInOpened?(provider: string): void;
+}) {
   const deviceId = useAgentSettingsDeviceId();
   return <DeviceProviderAccountsForTarget key={JSON.stringify([employeeId, deviceId])}
-    employeeId={employeeId} deviceId={deviceId} remote={remote} onChanged={onChanged} />;
+    employeeId={employeeId} deviceId={deviceId} remote={remote} onChanged={onChanged} onRemoteSignInOpened={onRemoteSignInOpened} />;
 }
 
-function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChanged }: {
-  employeeId: string; deviceId?: string; remote: boolean; onChanged?(): void;
+function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChanged, onRemoteSignInOpened }: {
+  employeeId: string; deviceId?: string; remote: boolean; onChanged?(): void; onRemoteSignInOpened?(provider: string): void;
 }) {
   const [catalog, setCatalog] = useState<Catalog>();
   const [loadError, setLoadError] = useState('');
@@ -158,6 +162,8 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
         `Couldn’t open ${label} sign-in on ${where}.`);
       if (generation.current !== current) return;
       setPending({ provider, phase: 'waiting' });
+      // Hand off to that computer's desktop, where the provider page is now open.
+      if (remote && onRemoteSignInOpened) { onRemoteSignInOpened(provider); return; }
       const deadline = Date.now() + SIGN_IN_TIMEOUT_MS;
       while (Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, SIGN_IN_POLL_MS));

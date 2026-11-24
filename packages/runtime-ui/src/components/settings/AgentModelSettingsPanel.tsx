@@ -153,12 +153,15 @@ function HostModelSignIn({ employeeId }: { employeeId: string }) {
 
 export function AgentModelsSettings(props: { employeeId: string; providerSettings?: ApiAgent['providerSettings']; startWithLocalAccounts?: boolean;
   /** The target is not the computer this page is routed to, so route-scoped saves (API keys) do not apply. */
-  remoteDevice?: boolean }) {
+  remoteDevice?: boolean;
+  /** Called once a remote computer has opened a provider sign-in page. */
+  onRemoteSignInOpened?(provider: string): void }) {
   if (isMobileNativeRuntimeView() && mobileNativeRuntimeEmployeeId() === props.employeeId && !props.remoteDevice)
     return <MobileProviderAccountSettings employeeId={props.employeeId} startWithLocalAccounts={props.startWithLocalAccounts} />;
   if (props.startWithLocalAccounts) return <div className="space-y-4">
     <HostModelSignIn key={props.employeeId} employeeId={props.employeeId} />
-    {customerHostConfiguredEmployeeId() !== props.employeeId && <DeviceProviderAccounts employeeId={props.employeeId} remote={Boolean(props.remoteDevice)} />}
+    {customerHostConfiguredEmployeeId() !== props.employeeId && <DeviceProviderAccounts employeeId={props.employeeId} remote={Boolean(props.remoteDevice)}
+      onRemoteSignInOpened={props.onRemoteSignInOpened} />}
     {/* API-key saves are scoped to the routed computer, so they are offered only there. */}
     {!props.remoteDevice && <details className="rounded-xl border border-[var(--aglit-line-soft)] px-4 py-3">
       <summary className="cursor-pointer text-sm font-medium">Use an API key instead</summary>
