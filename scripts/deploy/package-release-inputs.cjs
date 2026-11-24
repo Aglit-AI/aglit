@@ -288,6 +288,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/runtime-ui/src/components/CompanyEmailLoginDialog.tsx',
  'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
  'packages/runtime-ui/src/components/settings/AccountSecuritySettings.tsx',
+ 'packages/runtime-ui/src/lib/publicApiClient.ts',
  'packages/runtime-ui/src/components/settings/SettingsDialog.tsx',
  'packages/shared-ui/src/components/UnmanagedEmployeeSetup.tsx',
  'packages/runtime-ui/src/components/aglit/RemoteEmployeeSelector.model.ts',
