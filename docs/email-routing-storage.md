@@ -2,6 +2,12 @@
 
 Inbound email routing uses the shared storage worker and storage-v2.sqlite. Routes are operational records; tool-use files are audit evidence and are never read to find a routing destination or a pending approval.
 
+## Recipient introductions
+
+An introduction uses the existing email-trigger task's recipient policy. The sender alias must be verified on the owning mailbox; there is no fallback to the shared mailbox address. A supplied chat must already belong to that recipient in the same agent and workspace. The outbound introduction does not count as an inbound reply.
+
+A repeat request returns the saved receipt. If a send may have happened but the receipt is missing, check Sent by Internet Message-ID before recovery; do not resend on a timeout alone.
+
 ## Access paths and authority
 
 - email_relay_routes records the owned session, agent, Gmail thread, normalized subject, relay target and update time. Thread and subject indexes narrow candidates.

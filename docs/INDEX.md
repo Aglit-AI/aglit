@@ -357,7 +357,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Aglit Computer Use CLI reference](computer-use-cli-reference.md) — See the quick start and feature guide.
 - [Computer Use CLI and host onboarding](computer-use.md) — > Readable guide: Computer Use.
 - [Cross-device tool approval routing](cross-device-tool-approval-routing.md) — Approval decisions belong to the chat that produced the pending tool request, not the employee currently selected in the web UI.
-- [Custom tools](custom-tools-retirement.md) — API-backed integrations and user-authored custom tools remain available when registered and authorized.
+- [Custom tools](custom-tools-retirement.md) — Retained API-backed integrations and user-authored custom tools remain available when registered and authorized.
 - [Customer Mac guest provisioning (AGLI-2564)](customer-mac-guest-provisioning.md) — Customer restore uses a fresh Apple IPSW and tart create --from-ipsw.
 - [Deploy disk and Git snapshot safety](deploy-disk-snapshot-safety.md) — Managed deploy preflight checks generated workspace outputs and prospective npm, Gradle, and macOS pnpm/CocoaPods/Xcode caches against the nearest enclosing…
 - [Desktop background input and focus ownership](desktop-background-input.md) — Desktop automation treats application activation as an explicit user-visible side effect.
@@ -378,7 +378,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Managed credentials and native password migration](managed-autologin.md) — The authoritative password schema and adapter expose credential lookup only.
 - [Managed generation cleanup](managed-generation-cleanup.md) — Activation hands new work to a verified candidate.
 - [MCP catalog startup](mcp-catalog-startup.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Milly recipient intro email](milly-intro-email.md) — The existing email-trigger task remains the owner of inbound policy, sender authorization, reply dispatch and completion email.
 - [Mobile on-device computer](mobile-on-device-computer.md) — The local computer opens a Linux-like desktop with three apps: Terminal, Files and Browser.
 - [Shared Aglit subscriptions](mobile-store-billing.md) — Store in-app purchases are disabled by the bundled purchasesEnabled: false policy.
 - [Mobile WebView recovery](mobile-webview-recovery.md) — The authenticated mobile shell mounts the shared web application as its primary WebView (isRemoteSurface: false).
