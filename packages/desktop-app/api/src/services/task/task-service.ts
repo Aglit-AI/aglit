@@ -279,7 +279,9 @@ const synchronizeGeneratedChatTaskObjective = (task: Task): Task => {
   const tool = asRecord(root?.tool);
   const config = asRecord(tool?.config);
   const args = asRecord(config?.arguments);
+  const execution = asRecord(asRecord(config?.metadata)?.taskExecution);
   if (
+    execution?.objectiveSource === 'delegation' ||
     tool?.type !== 'call-tool' ||
     tool.label !== 'Continue task' ||
     tool.description !== 'Send the task objective to the owning agent.' ||
