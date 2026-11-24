@@ -490,3 +490,22 @@ html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 
   backdrop-filter: var(--aglit-glass-filter);
   border-color: var(--aglit-glass-edge);
 }
+
+/* Menus hold short text over busy content (desktop streams), so they use a
+   denser glass than dialogs: still frosted, but readable at a glance. */
+:root {
+  --aglit-menu-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.92);
+}
+html.dark {
+  --aglit-menu-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.9);
+}
+:root:root:root .aglit-motion-pop > .aglit-overlay-surface,
+:root:root:root [data-employee-selector-dialog="true"] {
+  background-color: var(--aglit-menu-glass-fill) !important;
+}
+:root:root:root .aglit-motion-pop > .aglit-overlay-surface .bg-white {
+  background-color: transparent !important;
+}
+:root:root:root .aglit-motion-page[data-motion-state] {
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.9) !important;
+}

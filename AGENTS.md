@@ -55,7 +55,7 @@ Verify identity and original host before acting — see
 | Agle | Allen's interactive Mac (`Agle-2.local`): coordination, canonical source (`/Users/allen/Projects/monorepo`), shared QA iPhone | `allen@TAILNET_IP` (`agle.tailnet.ts.net`; host key changed 2026-11-18 — verify before re-trusting); guest VM user `admin` |
 | Allen's MacBook Air | Allen's laptop (`Allens-Air`); has its own checkout that merges from Agle. **Not Agle.** | local |
 | Brian | iOS/TestFlight builds & signing; Android emulator QA on request | `allen@aglit.ai` |
-| Mike | Mac + Android/Google Play builds, Mac Store, model proxy | `allen@aglit.ai` |
+| Mike | **Staging pipeline controller** (since 2026-11-24); Mac + Android/Google Play builds, Mac Store, model proxy | `allen@aglit.ai` |
 | Miki | Mac installer canary (device `9ebc83c5d85d7b0e`) | `allen@aglit.ai` |
 | Joe | Windows Demo Host, installer canary and default Windows release runner (device `ac89116073c26299`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-JH9TKFV`; no Python) |
 | Eglit | Windows dev + native Pipeline builds (device `ecc0ab8810cb1ebf`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-M7SSBMQ`) |
@@ -71,7 +71,9 @@ SSH addresses verified 2026-11-23 from Agle; Windows hosts need PowerShell, not 
 *Aglit Computer Use (Staging)* app; console `https://staging.aglit.ai/?settings=pipelines`).
 Each package commits `.aglit/pipelines.yaml`. The device Pipeline service
 (`packages/pipeline-app`) polls the repo, admits runs, and hands steps to the eligible
-device; the device that finishes a step owns its successors' offers
+device. **The controller is Mike** (moved from Agle on 2026-11-24, when chat load stalled
+Agle); Agle keeps its old catalog under an admission hold, so never release that hold
+while Mike controls the repository. The controller refuses work below 10 GB free disk. The device that finishes a step owns its successors' offers
 ([handoffs](docs/development/device-owned-pipeline-handoffs.md)).
 State per app profile: **Staging** `<userData>/pipelines` (Mac
 `~/Library/Application Support/Aglit AI (Staging)/pipelines`, Windows

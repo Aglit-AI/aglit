@@ -212,6 +212,8 @@ function start(filename) {
   let diagnosticUntil = Date.now() + 10 * 60_000;
   let diagnosticRemaining = 100;
   let moduleErrorRemaining = 30;
+  // Always-on, rate-limited log of module upstream failures and retries.
+  const moduleUpstreamLog = {minute: 0, logged: 0, dropped: 0};
   let pendingRemaining = 20;
   const lastDevApiIssueByRoute = new Map();
   const requestBudget = {phone: 500, metro: 100, other: 150};
@@ -270,6 +272,7 @@ function start(filename) {
     const metroManifest = metro && metroPath === '/' && request.headers['expo-platform'] === 'ios';
     const started = performance.now();
     let upstreamMs = null, sentBytes = 0, logged = false;
+    let errorBody = '';
     let socketMs = null, connectedMs = null, reusedSocket = false, upstreamError;
     const phone = /iphone|aglit-mobile/i.test(request.headers['user-agent'] || '');
     const client = phone ? 'phone' : metroBundle || metroManifest ? 'metro' : 'other';
@@ -290,7 +293,12 @@ function start(filename) {
     for (const name of ['write', 'end']) {
       const original = response[name].bind(response);
       response[name] = (chunk, ...args) => {
-        if (typeof chunk === 'string' || ArrayBuffer.isView(chunk)) sentBytes += Buffer.byteLength(chunk, typeof args[0] === 'string' ? args[0] : undefined);
+        if (typeof chunk === 'string' || ArrayBuffer.isView(chunk)) {
+          sentBytes += Buffer.byteLength(chunk, typeof args[0] === 'string' ? args[0] : undefined);
+          // Keep the start of an uncompressed 5xx body: Dev API errors are short JSON codes.
+          if (response.statusCode >= 400 && errorBody.length < 300 && !response.getHeader('content-encoding'))
+            errorBody += Buffer.from(chunk).toString('utf8', 0, 300);
+        }
         return original(chunk, ...args);
       };
     }
@@ -300,14 +308,21 @@ function start(filename) {
       const ms = Math.round(performance.now() - started);
       if (!stagingRequest && destination.port === config.apiPort && !events &&
           !String(response.getHeader('content-type') || '').includes('event-stream') &&
-          (upstreamError || response.statusCode >= 500 || ms >= 1000)) {
-        const route = health ? 'health' : requestPath.startsWith('/remote-access/') ? 'remote_access' : 'other';
+          (upstreamError || response.statusCode >= 500 || ms >= 1000 ||
+            [401, 402, 403].includes(response.statusCode))) {
+        // Throttle per route and status class so a steady 401 can't hide a 503.
+        const route = (health ? 'health' : requestPath.startsWith('/remote-access/') ? 'remote_access' : 'other') +
+          (response.statusCode >= 400 && response.statusCode < 500 ? '_' + response.statusCode : '');
         const now = performance.now();
         if (now - (lastDevApiIssueByRoute.get(route) ?? -Infinity) >= 10_000) {
           lastDevApiIssueByRoute.set(route, now);
           console.warn(JSON.stringify({event: 'private-dev-api-proxy-issue', at: new Date().toISOString(),
             gatewayPid: process.pid, route, client, complete, ms, socketMs, connectedMs, reusedSocket, upstreamMs,
-            upstreamError, status: response.headersSent ? response.statusCode : null, sentBytes}));
+            upstreamError, status: response.headersSent ? response.statusCode : null, sentBytes,
+            // Which route and which error code: ids are masked, only a JSON `error` code is kept.
+            method: request.method, path: requestPath.replace(/[0-9a-f]{8,}(?:-[0-9a-f]{4,})*/gi, ':id').slice(0, 120),
+            error: (() => { try { return String(JSON.parse(errorBody).error ?? '').slice(0, 80) || undefined; } catch { return undefined; } })(),
+            unavailable: response.getHeader('x-aglit-dev-unavailable') || undefined}));
         }
       }
       const moduleFailure = /^\/remote-access\/(?:@|src\/|node_modules\/)/.test(request.url.split('?')[0]) &&
@@ -338,7 +353,8 @@ function start(filename) {
     const events = /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
     const stagingKind = health ? 'health' : rendererAsset ? 'assets' : events ? 'events' : 'finite';
     let release;
-    const moduleRequest = /^\/remote-access\/(?:@|src\/|node_modules\/|assets\/)/.test(requestPath);
+    // Vite module/asset GETs (Console under /remote-access, website at the root).
+    const moduleRequest = /^(?:\/remote-access)?\/(?:@|src\/|node_modules\/|assets\/)/.test(requestPath);
     // The Dev Worker can close idle sockets before the gateway reuses them.
     // Start handoff requests on fresh sockets instead of replaying a POST
     // whose ticket may already have been issued or redeemed.
@@ -347,10 +363,21 @@ function start(filename) {
       '/remote-access/api/auth/session'].includes(requestPath);
     const providerDiscovery = destination.port === config.apiPort && request.method === 'GET' &&
       (requestPath === '/auth/providers' || requestPath === '/auth/providers/');
-    const forward = (retry = false) => {
+    const forward = (retry = 0) => {
     const current = http.request({...destination, agent: stagingRequest || retry || browserHandoff || providerDiscovery ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
+      // The web supervisor's flip 503 never reached a backend; retry it like a refused connection.
+      if (moduleRequest && !stagingRequest && ['GET', 'HEAD'].includes(request.method) && result.statusCode === 503 &&
+          result.headers['x-aglit-dev-unavailable'] && upstreamMs < 8_000) {
+        result.resume();
+        logModuleUpstream({outcome: 'retrying', attempts: retry + 1, status: 503, code: 'dev_unavailable_' + result.headers['x-aglit-dev-unavailable']});
+        setTimeout(() => {
+          if (!request.aborted && !response.destroyed && !response.headersSent) forward(retry + 1);
+        }, Math.min(2_000, 250 * 2 ** retry));
+        return;
+      }
+      if (retry) logModuleUpstream({outcome: 'recovered', attempts: retry + 1, status: result.statusCode});
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
       // WebKit does not consistently include WebSockets in CSP 'self'. Keep
       // private Vite HMR on this same validated origin without adding hosts.
@@ -452,6 +479,19 @@ function start(filename) {
       if (responseBody !== result) responseBody.on('error', () => response.destroy());
     });
     upstream = current;
+    function logModuleUpstream(details) {
+      if (!moduleRequest) return;
+      const minute = Math.floor(Date.now() / 60_000);
+      if (moduleUpstreamLog.minute !== minute) {
+        if (moduleUpstreamLog.dropped) console.error(JSON.stringify({event: 'private-dev-module-upstream-dropped',
+          at: new Date().toISOString(), count: moduleUpstreamLog.dropped}));
+        Object.assign(moduleUpstreamLog, {minute, logged: 0, dropped: 0});
+      }
+      if (moduleUpstreamLog.logged++ >= 60) {moduleUpstreamLog.dropped++; return;}
+      console.error(JSON.stringify({event: 'private-dev-module-upstream', at: new Date().toISOString(),
+        host: forwardedHost, path: requestPath, upstreamPort: destination.port,
+        ms: Math.round(performance.now() - started), load: os.loadavg()[0].toFixed(1), ...details}));
+    }
     if (!stagingRequest && destination.port === config.apiPort) current.once('socket', socket => {
       socketMs = Math.round(performance.now() - started);
       reusedSocket = current.reusedSocket === true;
@@ -461,12 +501,19 @@ function start(filename) {
     if (release) current.once('close', release);
     current.on('error', error => {
       if (request.aborted || response.destroyed) return;
-      // Vite can close an idle keep-alive socket just as the gateway reuses it.
-      // Retry only an unread module GET/HEAD, once, on a fresh connection.
-      if (!stagingRequest && !retry && moduleRequest && ['GET', 'HEAD'].includes(request.method) &&
-          current.reusedSocket && error.code === 'ECONNRESET' && !response.headersSent &&
-          !request.aborted && !response.destroyed) {
-        forward(true);
+      // Vite can drop or refuse connections while it restarts, swaps backends or
+      // Agle is overloaded. An unanswered module GET/HEAD is safe to repeat, so
+      // retry on a fresh connection for up to ~8s instead of a 503 that leaves
+      // the page blank (browsers never retry failed module imports).
+      const elapsed = Math.round(performance.now() - started);
+      const retryable = !stagingRequest && moduleRequest && ['GET', 'HEAD'].includes(request.method) &&
+        !response.headersSent && elapsed < 8_000;
+      logModuleUpstream({outcome: retryable ? 'retrying' : 'failed', attempts: retry + 1, code: error.code || error.name,
+        message: String(error.message || '').slice(0, 120), reusedSocket: current.reusedSocket === true});
+      if (retryable) {
+        setTimeout(() => {
+          if (!request.aborted && !response.destroyed && !response.headersSent) forward(retry + 1);
+        }, retry === 0 && current.reusedSocket ? 0 : Math.min(2_000, 250 * 2 ** retry));
         return;
       }
       upstreamError = error.code || error.name;

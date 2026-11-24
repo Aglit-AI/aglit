@@ -1940,7 +1940,7 @@ def inspect_nsis_outer_entry(name, stream, length):
 def inspect_windows(installer, zipped, allow_unsigned=False):
     need(sys.platform == 'win32', 'native-windows-inspection-required')
     # No installer execution or installation. Native Authenticode is read-only.
-    script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){exit 1};[Console]::Out.Write((@{subject=$s.SignerCertificate.Subject;certificateThumbprint=$s.SignerCertificate.Thumbprint.ToUpperInvariant()}|ConvertTo-Json -Compress))"
+    script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=\\x22?Aglit AI(?:[,\\x22]|$)'){exit 1};[Console]::Out.Write((@{subject=$s.SignerCertificate.Subject;certificateThumbprint=$s.SignerCertificate.Thumbprint.ToUpperInvariant()}|ConvertTo-Json -Compress))"
     if allow_unsigned:
         script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'NotSigned'){exit 1};[Console]::Out.Write('null')"
     publisher = json.loads(run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], input_bytes=str(installer).encode('utf8')))

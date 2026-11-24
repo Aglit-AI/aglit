@@ -212,7 +212,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
         </button>
       </div>
       {shown.item.completionSummary && <p className="whitespace-pre-wrap break-words text-xs text-neutral-600">{shown.item.completionSummary}</p>}
-      {shown.proof && proofMediaKind(shown.proof) ? <TodoProofMedia item={shown.proof} />
+      {shown.proof && proofMediaKind(shown.proof) ? <TodoProofMedia item={shown.proof} scope={scope} />
         : <p className="inline-flex items-center gap-1 text-[11px] text-amber-700"><AlertTriangle size={11} aria-hidden="true" /> No proof attached</p>}
     </div>}
 
