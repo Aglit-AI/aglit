@@ -204,8 +204,8 @@ export function createAccountAuthRoutes() {
 }
 
 const BROWSER_ACCOUNT_COOKIE = '__Host-aglit_account_server';
-const BROWSER_COOKIE_AGE_SECONDS = 30 * 24 * 60 * 60;
-const BROWSER_REQUEST_AGE_MS = 24 * 60 * 60 * 1000;
+// Browser sessions last until sign-out; 400 days is the browser cookie ceiling.
+const BROWSER_COOKIE_AGE_SECONDS = 400 * 24 * 60 * 60;
 
 
 
@@ -258,7 +258,7 @@ export function createNativeAccountAuthRoutes(){
   setCookie(c, BROWSER_ACCOUNT_COOKIE, auth.toSessionCookieValue(session),
     { secure:true, httpOnly:true, sameSite:'Strict', path:'/', maxAge:BROWSER_COOKIE_AGE_SECONDS });
   return c.json({ sessionId:auth.toBrowserTransferSessionCookieValue(session), csrfToken:session.csrfToken,
-    user:pending.approved.user, expiresAt:new Date(Math.min(Date.parse(session.expiresAt), Date.now() + BROWSER_REQUEST_AGE_MS)).toISOString() });
+    user:pending.approved.user, expiresAt:session.expiresAt });
  });
  app.post('/browser-session', async c => {
   if (!isAccountBrowserOrigin(installation(c.env).origin, c.req.header('Origin')))
@@ -275,7 +275,7 @@ export function createNativeAccountAuthRoutes(){
     { secure:true, httpOnly:true, sameSite:'Strict', path:'/', maxAge:BROWSER_COOKIE_AGE_SECONDS });
   return c.json({ sessionId:auth.toBrowserTransferSessionCookieValue(session), csrfToken:session.csrfToken,
     user:{ id:session.userId,email:session.email },
-    expiresAt:new Date(Math.min(Date.parse(session.expiresAt), Date.now() + BROWSER_REQUEST_AGE_MS)).toISOString() });
+    expiresAt:session.expiresAt });
  });
  return app;
 }

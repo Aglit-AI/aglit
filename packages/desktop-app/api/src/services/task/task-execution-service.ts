@@ -7172,7 +7172,10 @@ export class TaskExecutionService {
   ): Promise<Date | null> {
     const hold = await this.shouldHoldAutomaticTaskRetry(task, failure);
     if (hold.hold) {
-      await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'paused' });
+      const updated = await this.taskService.updateTaskIfCurrentFailure(
+        task, failure.id, { nextRunAt: null, status: 'paused' }
+      );
+      if (!updated) return null;
       appendTaskSchedulerDebugLog('task.retry.held', {
         taskId: task.id,
         latestRunId: failure.id,
@@ -7192,10 +7195,10 @@ export class TaskExecutionService {
     const retryAt = new Date(
       Math.max(failureRetryMs, Number.isFinite(existingMs) ? existingMs : 0)
     );
-    if (task.nextRunAt !== retryAt.toISOString()) {
-      await this.taskService.updateTask(task.id, { nextRunAt: retryAt.toISOString() });
-    }
-    return retryAt;
+    const updated = await this.taskService.updateTaskIfCurrentFailure(
+      task, failure.id, { nextRunAt: retryAt.toISOString() }
+    );
+    return updated ? retryAt : null;
   }
 
   /**
@@ -7209,6 +7212,11 @@ export class TaskExecutionService {
       if (await this.durableRuntime.getActiveByTaskId(task.id)) return;
       const latestRun = await this.getLatestTaskRun(task.id);
       if (!latestRun || latestRun.status !== 'failed') return;
+      // Unknown failures retain their previous behavior; only recognized recovery
+      // failures or explicit policy holds belong to automatic orphan recovery.
+      if (!this.isAutomaticRetryFailure(latestRun) &&
+          !this.isPermanentProviderAuthenticationFailure(latestRun) &&
+          !this.isUnresolvedTodoFailure(latestRun)) return;
       const retryAt = await this.getAutomaticFailureRetryAt(task, latestRun, new Date());
       appendTaskSchedulerDebugLog(retryAt ? 'task.retry.scheduled' : 'task.retry.held', {
         taskId: task.id,

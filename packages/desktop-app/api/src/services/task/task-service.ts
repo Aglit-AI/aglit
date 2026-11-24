@@ -3554,6 +3554,25 @@ export class TaskService {
     }
   }
 
+  /** Apply scheduler retry state only while the original active failure still owns it. */
+  async updateTaskIfCurrentFailure(
+    expectedTask: Task,
+    expectedRunId: string,
+    updates: { nextRunAt: string | null; status?: 'paused' }
+  ): Promise<Task | null> {
+    const taskId = await this.resolveCanonicalTaskId(expectedTask.id);
+    return this.serializeTaskWrite(taskId, async () => {
+      const current = await this.getTaskForLifecycle(taskId);
+      if (!current || current.status !== 'active' ||
+          typeof expectedTask.updatedAt !== 'string' ||
+          current.updatedAt !== expectedTask.updatedAt) return null;
+      const latestRun = (await this.listTaskRuns(taskId))[0];
+      if (latestRun?.id !== expectedRunId || latestRun.status !== 'failed') return null;
+      if (current.nextRunAt === updates.nextRunAt && updates.status === undefined) return current;
+      return this.updateCanonicalTask(taskId, updates, undefined, undefined, { preserveCompleted: true });
+    });
+  }
+
   async updateTask(
     taskId: string,
     updates: UpdateTaskRequest,
@@ -4029,15 +4048,6 @@ export class TaskService {
       return compactExistingRun;
     }
 
-    await this.storageManager.put(runsDb, this.getRunKey(runId), run);
-
-    if (run.status === 'succeeded') {
-      // Keep the durable scheduler row aligned with the accepted task-run projection. This is a
-      // narrow terminal correction: the storage action repairs only legacy failed/cancelled rows
-      // and intentionally leaves waiting, running, and clarification-paused rows untouched.
-      await this.storageManager.taskRuntime<boolean>('run.converge-success', { runId });
-    }
-
     const shouldRecordLastRunAt =
       run.status === 'running' ||
       run.status === 'succeeded' ||
@@ -4050,6 +4060,16 @@ export class TaskService {
         })
       : [];
     const updatedTask = await this.serializeTaskWrite(canonicalTaskId, async () => {
+      // A retry hold must not interleave between the authoritative run row and its task projection.
+      await this.storageManager.put(runsDb, this.getRunKey(runId), run);
+
+      if (run.status === 'succeeded') {
+        // Keep the durable scheduler row aligned with the accepted task-run projection. This is a
+        // narrow terminal correction: the storage action repairs only legacy failed/cancelled rows
+        // and intentionally leaves waiting, running, and clarification-paused rows untouched.
+        await this.storageManager.taskRuntime<boolean>('run.converge-success', { runId });
+      }
+
       const current = await this.getTaskForLifecycle(canonicalTaskId);
       if (!current) throw new Error(`Task not found: ${taskId}`);
       const nextTask: Task = {

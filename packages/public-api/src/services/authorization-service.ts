@@ -79,6 +79,9 @@ const NATIVE_SESSION_REGISTRATION_PREFIX = 'native-session:';
 // Native session validity is governed by its server-side registration.
 const NATIVE_SESSION_COMPATIBILITY_EXPIRY = '9999-12-31T23:59:59.999Z';
 const SESSION_REVOKE_CACHE_TTL_SECONDS = 60;
+// Sessions stay valid until explicit sign-out. Browsers cap cookie lifetime at
+// 400 days, so session cookies use that ceiling instead of a session expiry.
+const PERSISTENT_SESSION_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 const SHARED_REVOKE_CACHE_TTL_SECONDS = Math.ceil(SESSION_VALIDATION_CACHE_TTL_MS / 1000);
 const SESSION_VALIDATION_CACHE_MAX_ENTRIES = 256;
 const AUTHORIZATION_KV_METRIC_SAMPLE_RATE = 0.01;
@@ -1532,7 +1535,9 @@ export class AuthorizationService {
    * Create a new session for a user
    */
   async createSession(user: User, options: { persistentNative?: boolean } = {}): Promise<AuthSession> {
-    const persistentNative = options.persistentNative === true;
+    // Every session, browser or native, lasts until sign-out. Only callers that
+    // must bound a session to an external identity token opt out explicitly.
+    const persistentNative = options.persistentNative !== false;
     const sessionId = (persistentNative ? NATIVE_SESSION_ID_PREFIX : '') + this.generateSessionId();
     const csrfToken = this.generateCsrfToken();
     const now = new Date();
@@ -1581,9 +1586,7 @@ export class AuthorizationService {
   }
 
   toBrowserTransferSessionCookieValue(session: AuthSession): string {
-    if (!session.sessionId.startsWith(NATIVE_SESSION_ID_PREFIX)) return this.signSession(session);
-    const expiresAt = new Date(Math.min(Date.parse(session.expiresAt), Date.now() + this.SESSION_DURATION));
-    return this.signSession({ ...session, expiresAt: expiresAt.toISOString() });
+    return this.signSession(session);
   }
 
   /**
@@ -1634,7 +1637,11 @@ export class AuthorizationService {
       return !(await readAccountSession(this.passkeyEnv.SESSION_AUTHORITY, this.canonicalSessionId(sessionId)));
     const canonicalSessionId = this.canonicalSessionId(sessionId);
     if (canonicalSessionId.startsWith(NATIVE_SESSION_ID_PREFIX)) {
-      return !(await this.sessions.get(NATIVE_SESSION_REGISTRATION_PREFIX + canonicalSessionId, 'text'))
+      // Sign-out writes the revoke marker checked below, so a short edge cache
+      // here cannot keep a signed-out session alive.
+      return !(await this.sessions.get(NATIVE_SESSION_REGISTRATION_PREFIX + canonicalSessionId, {
+        type: 'text', cacheTtl: SESSION_REVOKE_CACHE_TTL_SECONDS,
+      } as any))
         || await this.isSessionRevoked(canonicalSessionId, { throwOnUnavailable: true });
     }
     return this.isSessionRevoked(canonicalSessionId, options);
@@ -1699,7 +1706,7 @@ export class AuthorizationService {
   ): string {
     const { domain, secure = true, sameSite = 'Lax', maxAgeSeconds, httpOnly = true } = options;
     const maxAge =
-      typeof maxAgeSeconds === 'number' ? maxAgeSeconds : Math.floor(this.SESSION_DURATION / 1000);
+      typeof maxAgeSeconds === 'number' ? maxAgeSeconds : PERSISTENT_SESSION_COOKIE_MAX_AGE_SECONDS;
 
     const parts: string[] = [];
     if (httpOnly) {
