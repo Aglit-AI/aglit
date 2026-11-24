@@ -233,10 +233,13 @@ export async function executeTool<
     terminalSessionId,
     persistExecution = true,
     profiles,
-    x_aglit_ai_risk_score = 20,
+    x_aglit_ai_risk_score,
     x_aglit_ai_approval_request,
   } = options;
-  const normalizedRiskScore = Math.max(0, Math.min(100, Math.round(x_aglit_ai_risk_score)));
+  // A person's own click needs no risk score: the runtime runs it without a second approval.
+  // Only a caller that deliberately asks for native confirmation passes a score.
+  const normalizedRiskScore = typeof x_aglit_ai_risk_score === 'number' && Number.isFinite(x_aglit_ai_risk_score)
+    ? Math.max(0, Math.min(100, Math.round(x_aglit_ai_risk_score))) : undefined;
 
   const isRemoteChatMode =
     typeof window !== 'undefined' &&
@@ -301,7 +304,7 @@ export async function executeTool<
       arguments: {
         ...((args as Record<string, unknown>) || {}),
         x_aglit_ai_tool_reason,
-        x_aglit_ai_risk_score: normalizedRiskScore,
+        ...(normalizedRiskScore !== undefined ? { x_aglit_ai_risk_score: normalizedRiskScore } : {}),
         ...(x_aglit_ai_approval_request ? { x_aglit_ai_approval_request } : {}),
         __userInitiated: userInitiated,
       } as unknown as TypedToolExecutionArguments<TToolId, TArgs>,

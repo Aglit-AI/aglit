@@ -53,7 +53,7 @@ async function loadCatalog(): Promise<Catalog> {
   const expectedEpoch = epoch, identity = client.scopeIdentity();
   const signal = AbortSignal.timeout(20000);
   const result = await waitForRefresh(client.executeTool({ toolName: 'p1_employee', args: { action: 'list' },
-    persistExecution: false, signal, x_aglit_ai_tool_reason: 'Load pipeline employees', x_aglit_ai_risk_score: 0 }), signal);
+    persistExecution: false, signal, x_aglit_ai_tool_reason: 'Load pipeline employees' }), signal);
   if (!result.success || result.isError || result.deferred || !result.data || result.data.action !== 'list')
     throw Error(result.error || 'Employee directory unavailable.');
   if (epoch !== expectedEpoch || identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
@@ -86,7 +86,7 @@ async function pipeline<T>(device: Device, action: string, args: Json = {}, sign
     // deviceId selects the remote transport. The exact native owner uses its
     // existing authenticated tool bridge, with the employee selector preserved.
     ...(nativeSelf ? {} : { deviceId: device.deviceId }), employeeId: device.employeeId, persistExecution: false, signal,
-    x_aglit_ai_tool_reason: 'Operate employee pipeline', x_aglit_ai_risk_score: 0 } as Parameters<typeof executeTool>[0]);
+    x_aglit_ai_tool_reason: 'Operate employee pipeline' } as Parameters<typeof executeTool>[0]);
   signal?.throwIfAborted(); assertScope(device.deviceId, expectedEpoch);
   if (identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
   if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Pipeline operation could not be confirmed. Inspect saved state.');
@@ -420,7 +420,6 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       deviceId: device.deviceId,
       employeeId: device.employeeId,
       x_aglit_ai_tool_reason: 'Cancel the selected Pipeline task from Console',
-      x_aglit_ai_risk_score: 45,
     });
     assertScope(device.deviceId, requestEpoch);
     if (!result.success || result.isError || result.deferred || result.data?.cancelled !== true)

@@ -35,7 +35,6 @@ export function SessionTypeTab({
         employeeId,
         ...(deviceId ? { deviceId } : {}),
         x_aglit_ai_tool_reason: 'Save conversation type from Settings',
-        x_aglit_ai_risk_score: 35,
       });
       if (!result.success) throw new Error(result.error || 'Unable to save type.');
       const data = result.data as { task_id?: string } | undefined;

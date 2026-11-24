@@ -20,6 +20,7 @@ import { container } from 'tsyringe';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { csrfMiddleware } from '../middleware/csrf-middleware';
 import { RouteDefinition, RouteRegistry } from './route-registry';
+import { markDesktopRendererRequest } from './desktop-renderer-request';
 import { NativeExecutionAdmissionError, SystemSettingsService } from '../services/system-settings-service';
 import {
   readHttpRouteAdmission,
@@ -379,7 +380,9 @@ export class BaseRouter {
               review = await prepareNativeAccessReview(event.sender, () => ownsSettingsFrame(event.sender, frame),
                 employeeId, sessionId, args.action === 'enable_anywhere_access');
             }
-            const result = await BaseRouter.handleApiRequest(request, { isIpc: true, review });
+            // Only the app window's own top frame speaks for the person at the keyboard.
+            const renderer = Boolean(event.senderFrame) && event.senderFrame === event.sender.mainFrame;
+            const result = await BaseRouter.handleApiRequest(request, { isIpc: true, review, renderer });
             if (request.path.includes('tools/execute')) {
               console.log(`✅ [IPC] Tool execution completed for path: ${request.path}`);
             }
@@ -425,7 +428,7 @@ export class BaseRouter {
       params?: Record<string, string>;
       headers?: Record<string, string>;
     },
-    options?: { isIpc?: boolean; allowError?: boolean; signal?: AbortSignal;
+    options?: { isIpc?: boolean; allowError?: boolean; signal?: AbortSignal; renderer?: boolean;
       review?: Awaited<ReturnType<typeof import('../services/sdk/native-access-review').prepareNativeAccessReview>> }
   ): Promise<any> {
     if (!canUseCustomerVmHostRoute(request.method, request.path))
@@ -486,6 +489,7 @@ export class BaseRouter {
     );
     const mockRes = BaseRouter.createStaticMockResponse(undefined, route.streaming || false);
     if (options?.isIpc) bindNativeHistoryIpcRequest(mockReq);
+    if (options?.isIpc && options.renderer) markDesktopRendererRequest(mockReq);
     if (options?.review) {
       const { nativeAccessReviews } = await import('../services/sdk/native-access-review');
       nativeAccessReviews.set(mockReq, options.review);

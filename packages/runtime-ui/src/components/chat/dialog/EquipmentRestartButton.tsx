@@ -71,7 +71,6 @@ export function EquipmentRestartButton({
         userInitiated: true,
         source: "user",
         x_aglit_ai_tool_reason: "Restart employee VM",
-        x_aglit_ai_risk_score: 65,
       });
       if (result.deferred) {
         setQueued(true);

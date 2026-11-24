@@ -144,16 +144,19 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     onResolved();
   });
 
-  const cancelTask = () => runAction('cancel', async () => {
-    if (!taskId || transferPending || !(await stillStuck())) return;
+  // The click is the decision: no extra confirmation, and with a queue the card moves on at once.
+  const cancel = async () => {
+    if (!taskId || !(await stillStuck())) return;
     const result = await executeTool({ toolName: 'p1_task', args: {
       action: 'cancel', taskId, complete_session_id: sessionId,
-    }, ...scope, x_aglit_ai_tool_reason: 'Cancel the original task', x_aglit_ai_risk_score: 80,
-      x_aglit_ai_approval_request: 'Complete this task and cancel its remaining to-dos?' });
+    }, ...scope, x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' });
     if (!result.success || result.data?.taskId !== taskId) throw new Error(result.error || 'Task cancellation could not be confirmed.');
-    setNotice('Task completed; remaining to-dos cancelled.');
-    onResolved();
-  });
+  };
+  const cancelTask = () => {
+    if (!taskId || transferPending || inFlight.current) return;
+    if (onSend) { playHaptic('success'); onSend(cancel); return; }
+    void runAction('cancel', async () => { await cancel(); setNotice('Task completed; remaining to-dos cancelled.'); onResolved(); });
+  };
 
   const locked = Boolean(busy || transferPending);
   const card = <>

@@ -134,7 +134,6 @@ const usePersistedTaskPresentationQuery = ({
             taskId: lookupId,
           },
           x_aglit_ai_tool_reason: 'Resolve task chat title from Console',
-          x_aglit_ai_risk_score: 10,
           ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
           ...(normalizedDeviceId ? { deviceId: normalizedDeviceId } : {}),
           ...(normalizedSessionId ? { sessionId: normalizedSessionId } : {}),

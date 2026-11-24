@@ -69,7 +69,7 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     enabled, staleTime: 30_000, refetchInterval: 60_000, retry: false,
     queryFn: async (): Promise<StepRow[]> => {
       const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list' }, ...hidden(computer),
-        x_aglit_ai_tool_reason: 'Show recent Pipeline steps', x_aglit_ai_risk_score: 0 } as Parameters<typeof executeTool>[0]);
+        x_aglit_ai_tool_reason: 'Show recent Pipeline steps' } as Parameters<typeof executeTool>[0]);
       const data = result.data as { pipelines?: unknown } | undefined;
       const pipelines = result.success && Array.isArray(data?.pipelines) ? data.pipelines as Array<Record<string, any>> : [];
       return pipelines.flatMap(pipeline => {

@@ -271,7 +271,6 @@ const resolveTaskRunLaunchContext = async (
       },
       ...scope,
       x_aglit_ai_tool_reason: 'Resolve launched task chat session from Console',
-      x_aglit_ai_risk_score: 10,
     });
 
     if (!runResult.success || !runResult.data?.run) {
@@ -462,7 +461,6 @@ export function useTasks(options?: {
             ...executionScope(scope),
             persistExecution: false,
             x_aglit_ai_tool_reason: 'Read the original device task-list filter schema',
-            x_aglit_ai_risk_score: 0,
           });
           if (!schema.success) throw taskLoadError(schema, 'Task filter schema unavailable');
           const input = schema.data?.toolName === 'p1_task' ? schema.data.inputSchema : undefined;
@@ -497,7 +495,6 @@ export function useTasks(options?: {
       },
       persistExecution: false,
       x_aglit_ai_tool_reason: 'List tasks from Console',
-      x_aglit_ai_risk_score: 10,
       ...executionScope(scope),
       ...(originSessionId ? { sessionId: originSessionId } : {}),
       signal,
@@ -744,7 +741,6 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
         },
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'Create task from Console',
-        x_aglit_ai_risk_score: 35,
       });
       if (!result.success || !result.data?.task) {
         throw new Error(result.error || 'Failed to create task');
@@ -807,7 +803,6 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         } as P1TaskInput,
         ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'Update task from Console',
-        x_aglit_ai_risk_score: 40,
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
       });
@@ -833,7 +828,6 @@ export function useDeleteTask() {
         toolName: 'p1_task',
         args: { action: 'delete', taskId },
         x_aglit_ai_tool_reason: 'Delete task from Console',
-        x_aglit_ai_risk_score: 80,
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete task');
@@ -863,7 +857,6 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
         ...(typeof target !== 'string' && target.deviceId ? { deviceId: target.deviceId } : {}),
         ...(typeof target !== 'string' && target.employeeId ? { employeeId: target.employeeId } : {}),
         x_aglit_ai_tool_reason: 'Cancel task from Console',
-        x_aglit_ai_risk_score: 45,
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to cancel task');
@@ -909,7 +902,6 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
         },
         ...mutationScope,
         x_aglit_ai_tool_reason: 'Run task now from Console',
-        x_aglit_ai_risk_score: 45,
       });
       if (!result.success || !result.data?.runId) {
         throw new Error(result.error || 'Failed to run task');
@@ -978,7 +970,6 @@ export function useTaskRuns(taskId: string | null) {
         toolName: 'p1_task',
         args: { action: 'list_runs', taskId },
         x_aglit_ai_tool_reason: 'List task runs from Console',
-        x_aglit_ai_risk_score: 10,
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load task runs');

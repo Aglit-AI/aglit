@@ -104,21 +104,18 @@ export function TaskAdmissionBanner({
           args: { action: 'get', taskId },
           ...scope,
           x_aglit_ai_tool_reason: 'Read queued task status from Console',
-          x_aglit_ai_risk_score: 10,
         }),
         executeTool({
           toolName: 'p1_task',
           args: { action: 'list_runs', taskId },
           ...scope,
           x_aglit_ai_tool_reason: 'Read queued task runs from Console',
-          x_aglit_ai_risk_score: 10,
         }),
         executeTool({
           toolName: 'p1_task',
           args: { action: 'get_active_count' },
           ...scope,
           x_aglit_ai_tool_reason: 'Read employee capacity blockers from Console',
-          x_aglit_ai_risk_score: 10,
         }),
       ]);
       if (!taskResult.success) throw new Error(taskResult.error || 'Unable to read task admission');
@@ -146,7 +143,6 @@ export function TaskAdmissionBanner({
           args: { action: 'get_run', taskId, runId: String(latestRun.id) },
           ...scope,
           x_aglit_ai_tool_reason: 'Read queued task admission state from Console',
-          x_aglit_ai_risk_score: 10,
         });
         if (!detail.success) throw new Error(detail.error || 'Unable to read task run');
         durableState = record(record(detail.data).durable_state);
@@ -256,7 +252,6 @@ export function TaskAdmissionBanner({
         sessionId: delegation.originSessionId,
         userInitiated: true,
         x_aglit_ai_tool_reason: 'Move queued employee task to the front from Console',
-        x_aglit_ai_risk_score: 40,
       });
       if (!result.success) throw new Error(result.error || 'Failed to prioritize task');
     },
@@ -284,7 +279,6 @@ export function TaskAdmissionBanner({
         userInitiated: true,
         persistExecution: true,
         x_aglit_ai_tool_reason: 'Resume the paused task from Console',
-        x_aglit_ai_risk_score: 40,
       });
       if (!result.success) throw new Error(result.error || 'Failed to resume task');
     },

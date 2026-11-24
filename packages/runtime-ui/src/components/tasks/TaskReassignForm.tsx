@@ -44,7 +44,7 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
     retry: false, staleTime: 5 * 60_000,
     queryFn: async ({ signal }) => {
       const result = await executeTool({ toolName: 'p1_employee', args: { action: 'list' }, ...scope,
-        persistExecution: false, signal, x_aglit_ai_tool_reason: 'Read reassignment destinations', x_aglit_ai_risk_score: 5 });
+        persistExecution: false, signal, x_aglit_ai_tool_reason: 'Read reassignment destinations' });
       if (!result.success || !result.data) throw new Error('Could not load employees.');
       const candidates = new Map<string, { name: string; deviceId: string }>();
       const ambiguous = new Set<string>();
@@ -75,7 +75,7 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
         employee_id: destination, request_id: transfer.current.id,
         reason: reason ?? 'Take over the original chat and continue its remaining to-dos.',
         ...(modelId ? { model: modelId } : {}), ...(effort ? { reasoning_effort: effort } : {}),
-      }, ...scope, x_aglit_ai_tool_reason: `Reassign the original ${noun}`, x_aglit_ai_risk_score: 65 });
+      }, ...scope, x_aglit_ai_tool_reason: `Reassign the original ${noun}` });
       if (!result.success || typeof result.data?.task_id !== 'string' || !result.data.task_id ||
           (knownTaskId && result.data.task_id !== knownTaskId) || result.data.request_id !== transfer.current.id)
         throw new Error(result.error || `The ${noun} reassignment could not be confirmed.`);

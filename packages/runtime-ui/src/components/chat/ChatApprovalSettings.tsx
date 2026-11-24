@@ -80,7 +80,6 @@ export function ChatApprovalSettings({
           tool_approval_mode: nextMode,
         },
         x_aglit_ai_tool_reason: 'Save approval method from Console',
-        x_aglit_ai_risk_score: 40,
       });
       if (!result.success) throw new Error(result.error || 'Could not save approval method.');
       const store = useSessionConversationStore.getState();

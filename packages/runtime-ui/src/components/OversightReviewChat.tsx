@@ -112,7 +112,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const reviewOpen = async () => {
     if (!taskId) return false;
     const result = await executeTool({ toolName: 'p1_task', args: { action: 'get', taskId }, deviceId, employeeId, sessionId,
-      persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review', x_aglit_ai_risk_score: 5 })
+      persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review' })
       .catch(() => null);
     const data = result?.success && result.data && typeof result.data === 'object' ? result.data as { task?: { status?: string } } : null;
     const status = data?.task?.status;

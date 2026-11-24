@@ -1,5 +1,8 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
+import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
+import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
+import { isDesktopRendererRequest } from '../../utils/desktop-renderer-request';
 import type { RemoteAccessRequest } from '../../middleware/remote-api-access-security-middleware';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
@@ -666,6 +669,20 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
             sensitive: actionPolicy === true,
             policyRequiresApproval: actionPolicy,
           });
+      }
+
+      // A person's own click in the Console or app is the decision; it carries no risk score.
+      // Model calls never reach this: they are not an authenticated viewer, guest Console or
+      // app window request. A UI caller that wants native confirmation passes a score.
+      if (
+        normalizedToolRiskScore === null &&
+        args.__userInitiated === true &&
+        _meta?.source === 'user' &&
+        (isDesktopRendererRequest(req) ||
+          (!isAuthenticatedLocalSdkRequest(req) &&
+            (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req)))))
+      ) {
+        requiresApproval = false;
       }
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)

@@ -49,7 +49,6 @@ export function LocalFileLink({ href, scope, children, className }: {
         userInitiated: true,
         source: 'user',
         x_aglit_ai_tool_reason: 'Read linked file from chat',
-        x_aglit_ai_risk_score: 1,
       });
       if (!result.success || result.isError) throw new Error(result.error || 'Unable to read this file.');
       const raw = result.raw as { content?: Array<{ type: string; text?: string }> } | undefined;

@@ -52,7 +52,6 @@ async function loadDirectory(scope: TaskCollectionScope) {
     ...scope,
     persistExecution: false,
     x_aglit_ai_tool_reason: 'Load task employees',
-    x_aglit_ai_risk_score: 0,
   });
   if (!result.success || !result.data || result.data.action !== 'list') {
     throw taskLoadError(result, 'Could not load task employees');

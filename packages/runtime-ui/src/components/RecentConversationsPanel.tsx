@@ -1203,7 +1203,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           args: { action: 'get', taskId },
           persistExecution: false,
           x_aglit_ai_tool_reason: 'Resolve recent task title from Console',
-          x_aglit_ai_risk_score: 10,
           ...(summary.employeeId ? { employeeId: summary.employeeId } : {}),
           ...(deviceId ? { deviceId } : {}),
         }).then(result => result.success ? {

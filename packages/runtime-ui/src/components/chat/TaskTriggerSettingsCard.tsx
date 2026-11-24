@@ -93,7 +93,6 @@ export function TaskTriggerSettingsCard({
         ...(deviceId ? { deviceId } : {}),
         persistExecution: false,
         x_aglit_ai_tool_reason: 'Read task triggers from Console',
-        x_aglit_ai_risk_score: 10,
       });
       if (!result.success) throw new Error(result.error || 'Unable to read task triggers');
       const task = asRecord(asRecord(result.data).task);
@@ -133,7 +132,6 @@ export function TaskTriggerSettingsCard({
           sessionId,
           ...(deviceId ? { deviceId } : {}),
           x_aglit_ai_tool_reason: 'Disable task triggers from Console',
-          x_aglit_ai_risk_score: 10,
         });
         if (!result.success || asRecord(result.data).success === false) {
           throw new Error(result.error || 'Unable to disable task triggers');

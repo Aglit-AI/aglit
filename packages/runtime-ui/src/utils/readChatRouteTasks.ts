@@ -13,7 +13,6 @@ export async function readChatRouteTasks(
     ...(scope.employeeId ? { employeeId: scope.employeeId } : {}),
     persistExecution: false,
     x_aglit_ai_tool_reason: 'Resolve task chat from Console',
-    x_aglit_ai_risk_score: 10,
   });
   if (!result.success) {
     if (/^Task not found:/i.test(result.error ?? '')) return [];
