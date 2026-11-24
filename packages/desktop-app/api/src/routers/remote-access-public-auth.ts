@@ -1062,7 +1062,10 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         res.status(503).json({ authenticated: false, requiresTwoFactor: false, reason: 'enrollment_unavailable',
           message: 'The existing device enrollment could not be checked. Retry the connection.' });
       } else {
+        // `enrollmentRevoked` tells a native client to stop presenting this key; the
+        // reason stays the same so existing viewers keep their pairing prompt.
         res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
+          ...(revoked ? { enrollmentRevoked: true } : {}),
           message: 'Pair this computer using its local code.' });
       }
     }
