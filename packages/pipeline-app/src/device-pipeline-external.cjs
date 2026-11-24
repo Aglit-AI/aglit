@@ -18,7 +18,7 @@ function validScope(value){return value.scopeKind==='owner-account'&&value.works
 function createExternalNodeService(deps,options){
   const root=path.join(deps.stateRoot,'external'),indexFile=path.join(root,'index.json');
   const commandsAwaitingReceipt = new Set();
-  let index, activeAtSave, receiptDelivery;const held=new Map(), receiptRetries=new Map();
+  let index, activeAtSave, receiptDelivery;const held=new Map(), receiptRetries=new Map(), preparing=new Set();
   let receiptDeliveryStopped=false;
   function init(){
     if(index)return;
@@ -225,6 +225,17 @@ function createExternalNodeService(deps,options){
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
   async function cancelExternalNode(input,verified){
     const row=bindRequest(input,verified,true);
+    // A command whose generation ended while preparing source never created an
+    // attempt or started native work; it only still holds package custody. Close
+    // it so cancellation releases the package instead of blocking it forever.
+    if(row.kind==='command'&&row.status==='interrupted'&&row.closureConfirmed!==true&&row.executionStarted!==true&&
+      row.attemptDirectory===undefined&&row.token===undefined&&row.task===undefined&&!row.hostExecution&&!row.repair&&
+      !preparing.has(row.id)&&(!row.parentCustodyReference||held.has(row.id))){
+      row.status='failed';row.executionStarted=false;row.closureConfirmed=true;row.completedAt=instant();
+      row.reason='Cancelled before native execution started';saveRow(row);
+      if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}
+      return publicReceipt(row);
+    }
     if(row.kind!=='agent'||row.closureConfirmed===true||row.hostExecution||row.repair)return publicReceipt(row);
     if(row.task){
       if(row.task.runId!==row.id||!options.agentAdapter?.cancelAdmittedWorkflow)return publicReceipt(row);
@@ -436,7 +447,7 @@ function createExternalNodeService(deps,options){
     if(!deps.isDraining()&&(row.status==='preparing'&&!row.preparationStartedAt||row.status==='waiting'&&row.closureConfirmed===true&&(!row.notBefore||Date.now()>=row.notBefore))){
       // Persist before slow source work. A generation lost mid-preparation must
       // hold this immutable attempt rather than replay an uncertain mutation.
-      row.status='preparing';row.preparationStartedAt=instant();saveRow(row);await prepare(row);
+      row.status='preparing';row.preparationStartedAt=instant();saveRow(row);preparing.add(id);try{await prepare(row);}finally{preparing.delete(id);}
     }else if(row.status==='preparing'&&row.preparationStartedAt){row.status='interrupted';row.reason='Native preparation generation ended without a positive closure receipt';row.closureConfirmed=false;saveRow(row);}
   }}
   function close(){// Native commands and uncertain rows survive an API generation.
