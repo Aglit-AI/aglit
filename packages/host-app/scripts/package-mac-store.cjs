@@ -84,13 +84,12 @@ function cleanupUploadedWork(work,candidate,observed){
  try{files.exclusive(path.join(work,'upload-cleanup-'+randomUUID()+'.json'),JSON.stringify({...result,checkedAt:new Date().toISOString()})+'\n');}catch{}
  return result;
 }
-// Each run allocates a new build number, so an older build that never reached
-// Apple is never uploaded later. Free its producer outputs before the next build;
-// keep its small intents and log. A build with an upload intent stays as evidence.
+// Preserve completed builds awaiting promotion and existing upload custody;
+// retire only incomplete, unsubmitted producer outputs.
 function retireUnuploadedBuilds(parent,current){
  for(const name of fs.readdirSync(parent)){
   const work=path.join(parent,name),match=/^(\d+\.\d+\.\d+)-([1-9][0-9]{0,3})$/.exec(name);
-  if(!match||work===current||fs.existsSync(path.join(work,'upload-intent.json')))continue;
+  if(!match||work===current||fs.existsSync(path.join(work,'build-complete.json'))||fs.existsSync(path.join(work,'upload-intent.json')))continue;
   for(const directory of [path.join(work,'distribution'),path.join(work,'runtime'),path.join(work,'oauth-proxy'),controllerOutput(match[1],match[2])])
    fs.rmSync(directory,{recursive:true,force:true});
  }
