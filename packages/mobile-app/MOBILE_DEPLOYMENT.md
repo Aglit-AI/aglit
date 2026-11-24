@@ -243,10 +243,7 @@ EXPO_TOKEN=your-expo-token-here
 ## Deployment Commands
 
 > [!NOTE]
-> For stream-related releases, capture the optional physical iPhone and Android QA evidence
-> described in
-> [`docs/physical-mobile-stream-release-evidence.md`](../../docs/physical-mobile-stream-release-evidence.md)
-> when release timing permits. Missing evidence does not block an emergency deployment.
+> For stream-related releases, capture optional physical iPhone and Android QA evidence using the [registered-device checklist](../../docs/registered-devices.md) when timing permits. Missing evidence does not block an emergency deployment.
 
 ### iOS Deployment (Local Xcode Build)
 
