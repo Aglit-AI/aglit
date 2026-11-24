@@ -50,12 +50,65 @@ function stopOtherVoiceSessions(sessions: Record<string, VoiceSessionState>, ses
   );
 }
 
+const sameField = (a: unknown, b: unknown) =>
+  Object.is(a, b) ||
+  (Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+    a.every((value, index) => Object.is(value, b[index])));
+
+const sameSession = (a: VoiceSessionState | undefined, b: VoiceSessionState) => {
+  if (a === b) return true;
+  if (!a) return false;
+  const keys = Object.keys(b) as (keyof VoiceSessionState)[];
+  return keys.length === Object.keys(a).length && keys.every(key => sameField(a[key], b[key]));
+};
+
+/**
+ * ChatDialog mirrors its local voice state into this store from effects on
+ * every render. A write that changes no field must keep the existing session
+ * objects and leave the store untouched; otherwise every card subscribed to a
+ * session re-renders, re-runs those effects and writes again (about 60 render
+ * waves across the chat dock per chat open on Staging).
+ */
+const keepUnchangedSessions = (
+  previous: Record<string, VoiceSessionState>,
+  next: Record<string, VoiceSessionState>
+) => {
+  let changed = Object.keys(previous).length !== Object.keys(next).length;
+  const kept: Record<string, VoiceSessionState> = {};
+  for (const [sessionId, state] of Object.entries(next)) {
+    const prior = previous[sessionId];
+    if (prior && sameSession(prior, state)) {
+      kept[sessionId] = prior;
+    } else {
+      kept[sessionId] = state;
+      changed = true;
+    }
+  }
+  return changed ? kept : previous;
+};
+
 export const useVoiceSessionStore = create<VoiceSessionStore>()(
   crossWindowSync<VoiceSessionStore>('voice-session-store', {
+    // Only native Desktop overlay windows share voice state. Browser tabs each
+    // own their chats: a snapshot from another tab replaced every session
+    // object here, re-rendering every chat and echoing writes between tabs.
+    desktopOnly: true,
     // Only sync sessions data, not functions
     include: ['sessions'],
     debounceMs: 16, // 60fps for audio levels
-  })((set, get) => ({
+  })((rawSet, get) => {
+    const set: typeof rawSet = ((partial: unknown, replace?: boolean) => {
+      rawSet((store: VoiceSessionStore) => {
+        const next = (typeof partial === 'function'
+          ? (partial as (state: VoiceSessionStore) => Partial<VoiceSessionStore>)(store)
+          : partial) as Partial<VoiceSessionStore> | null | undefined;
+        if (!next || replace === true || !next.sessions) return next as VoiceSessionStore;
+        const sessions = keepUnchangedSessions(store.sessions, next.sessions);
+        if (sessions === store.sessions && Object.keys(next).length === 1) return store;
+        return { ...next, sessions } as VoiceSessionStore;
+      }, replace as false | undefined);
+    }) as typeof rawSet;
+    return {
     sessions: {},
 
     getSessionState: (sessionId: string) => {
@@ -620,7 +673,8 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
         return { sessions: remaining };
       });
     },
-  }))
+    };
+  })
 );
 
 // Convenience hook to get state for a specific session
