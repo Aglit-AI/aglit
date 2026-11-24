@@ -111,7 +111,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
       opening.add(identity);
       let created: BrowserWindow;
       try {
-        created = new BrowserWindow({ width: 480, height: 520, frame: false, resizable: false, minimizable: false, maximizable: false,
+        created = new BrowserWindow({ width: 480, height: 600, frame: false, resizable: false, minimizable: false, maximizable: false,
           title: `${app.getName()} — Approve remote device`, show: false, autoHideMenuBar: true,
           backgroundColor: nativeTheme.shouldUseDarkColors ? appearancePalette.dark.canvas : appearancePalette.light.canvas,
           webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true } });
