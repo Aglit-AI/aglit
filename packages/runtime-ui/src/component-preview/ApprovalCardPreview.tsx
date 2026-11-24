@@ -21,7 +21,7 @@ const approval = {
 
 function Message({ from, children }: { from: 'you' | 'employee'; children: string }) {
   return <div className={`flex ${from === 'you' ? 'justify-end' : 'justify-start'}`}>
-    <p className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm ${from === 'you' ? 'bg-neutral-900 text-white' : 'bg-white text-neutral-900 shadow-sm'}`}>{children}</p>
+    <p className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm ${from === 'you' ? 'bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)]' : `bg-[var(--aglit-color-raised)] text-[var(--aglit-color-text)]`}`}>{children}</p>
   </div>;
 }
 
@@ -32,18 +32,18 @@ export default function ApprovalCardPreview() {
     setBusy(action);
     window.setTimeout(() => { setBusy(null); setState(action === 'approve' ? 'approved' : 'rejected'); }, 700);
   };
-  return <main className="flex min-h-screen justify-center bg-[radial-gradient(120%_80%_at_20%_0%,#dbeafe,transparent_60%),radial-gradient(120%_80%_at_100%_100%,#fce7f3,transparent_55%),#f4f4f5] p-4">
-    <section className="flex w-full max-w-md flex-col gap-3 rounded-3xl border border-white/70 bg-white/40 p-4 shadow-xl backdrop-blur" aria-label="Chat window">
-      <header className="text-sm font-semibold text-neutral-800">Mike · Downgrade the test account</header>
+  return <main className="flex min-h-screen justify-center bg-[var(--aglit-color-canvas)] p-4">
+    <section className="flex w-full max-w-md flex-col gap-3 rounded-3xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-4 shadow-xl" aria-label="Chat window">
+      <header className="text-sm font-semibold text-[var(--aglit-color-text)]">Mike · Downgrade the test account</header>
       <Message from="you">Downgrade the QA account to the free plan.</Message>
       <Message from="employee">Opening Billing. The plan is cancelled from the red button, so I need your OK first.</Message>
       {state === 'pending' ? <ApprovalCard approval={approval} question="Click “Cancel plan” on the QA account?"
         preview={{ frameSrc: screen, overlay: { xPercent: 78.9, yPercent: 79 }, streamLabel: 'Chrome\nBilling', streamIcon: null, streamId: null, streamSessionId: null, terminalSessionId: null }}
-        header={<p className="flex items-center gap-2 text-xs font-semibold text-neutral-700"><span className="size-2 rounded-full bg-amber-500" />Needs your approval</p>}
+        header={<p className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--aglit-color-secondary)]"><span className="size-1.5 rounded-full bg-amber-500" />Needs your approval</p>}
         canDecide busy={busy} onApprove={() => decide('approve')} onReject={() => decide('reject')} onDetails={() => undefined} />
-        : <p role="status" className="text-center text-xs text-neutral-600">{state === 'approved' ? 'Approved. The employee is continuing.' : 'Rejected with your reason.'}
+        : <p role="status" className="text-center text-xs text-[var(--aglit-color-secondary)]">{state === 'approved' ? 'Approved. The employee is continuing.' : 'Rejected with your reason.'}
           <button type="button" className="ml-2 underline" onClick={() => setState('pending')}>Show again</button></p>}
-      <div className="mt-auto rounded-full border border-neutral-200 bg-white px-4 py-2 text-sm text-neutral-400">Message Mike…</div>
+      <div className="mt-auto rounded-full border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] px-4 py-2 text-sm text-[var(--aglit-color-secondary)]">Message Mike…</div>
     </section>
   </main>;
 }

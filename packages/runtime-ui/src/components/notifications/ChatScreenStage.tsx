@@ -68,11 +68,11 @@ export function GlassComposer({ value, onChange, onSubmit, placeholder, disabled
   value: string; onChange: (value: string) => void; onSubmit: () => void;
   placeholder: string; disabled?: boolean; busy?: boolean; label: string;
 }) {
-  return <form data-swipe-ignore className="flex items-center gap-2 rounded-full border border-neutral-200 bg-white/80 py-1 pl-4 pr-1"
+  return <form data-swipe-ignore className="aglit-glass-inset flex items-center gap-2 rounded-full py-1 pl-4 pr-1"
     onSubmit={event => { event.preventDefault(); if (value.trim() && !disabled) onSubmit(); }}>
     <input value={value} disabled={disabled} aria-label={label} placeholder={placeholder} maxLength={4000}
       enterKeyHint="send" onChange={event => onChange(event.target.value)}
-      className="min-w-0 flex-1 bg-transparent py-1.5 text-base text-neutral-950 placeholder:text-neutral-500 focus:outline-none sm:text-sm" />
+      className="min-w-0 flex-1 bg-transparent py-1.5 text-base text-[var(--aglit-color-text)] placeholder:text-[var(--aglit-color-secondary)] focus:outline-none sm:text-sm" />
     <button type="submit" aria-label="Send" disabled={disabled || !value.trim()}
       className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-neutral-950 text-white disabled:opacity-30">
       {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Send size={15} aria-hidden="true" />}
