@@ -20,7 +20,6 @@ import { container } from 'tsyringe';
 import { resolveAssignedDeviceConnection } from '../services/devices/registered-device-service';
 import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
 import { EmployeeManagementService } from '../services/agent/employee-management-service';
-import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { SystemSettingsService } from '../services/system-settings-service';
@@ -795,9 +794,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     }
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
     const middlewareStartedAt = Date.now();
-    const requireApiKey = false;
-    const allowNoApiKey = true;
-    const allowBearerToken = true;
     const allowRemoteUser = mode === 'remote';
     const requireRemoteUser = false;
 
@@ -828,7 +824,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const allowRemoteBootstrapWithoutAuth =
       mode === 'remote' &&
       (isRemoteAuthBootstrapRoute || isRemoteDeviceShellRequest || isRemoteShellBootstrapRoute);
-    const clearRequestApiKey = () => {
+    // Agent API keys are retired: never let one reach downstream handlers.
+    {
       delete req.headers['x-api-key'];
       delete req.headers['X-Api-Key'];
       const queryRecord = req.query as Record<string, unknown> | undefined;
@@ -836,7 +833,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         delete queryRecord.apiKey;
         delete queryRecord.api_key;
       }
-    };
+    }
     const allowRemoteWithoutAgent =
       mode === 'remote' &&
       (isRemoteAccessAgentOptionalPath(normalizedUserChatPath) ||
@@ -1099,8 +1096,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             `ℹ️ [RemoteAccessSec] [${requestId}] Ignoring passive remote user email header for non-user endpoint`
           );
         } else if (
-          isRemoteShellBootstrapRoute &&
-          !normalizeHeaderValue(req.headers?.['x-api-key'] as string | string[] | undefined)
+          isRemoteShellBootstrapRoute
         ) {
           req.remoteUser = { email: remoteUserEmail };
           (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
@@ -1109,8 +1105,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           );
         } else if (
           allowRemoteBootstrapWithoutAuth &&
-          !hasRemoteUserAuthArtifacts &&
-          !normalizeHeaderValue(req.headers?.['x-api-key'] as string | string[] | undefined)
+          !hasRemoteUserAuthArtifacts
         ) {
           req.remoteUser = { email: remoteUserEmail };
           (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
@@ -1118,8 +1113,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             `ℹ️ [RemoteAccessSec] [${requestId}] Allowing remote bootstrap without established auth for ${normalizedSecurityPath}`
           );
         } else if (
-          isRemoteAuthBootstrapRoute &&
-          !normalizeHeaderValue(req.headers?.['x-api-key'] as string | string[] | undefined)
+          isRemoteAuthBootstrapRoute
         ) {
           req.remoteUser = { email: remoteUserEmail };
           (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
@@ -1422,131 +1416,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           error: 'Unauthorized',
           message: 'Remote user authentication is required for this endpoint',
           code: 'REMOTE_USER_REQUIRED',
-        });
-      }
-
-      // Step 4: API key authentication (if required)
-      const apiKey = normalizeHeaderValue(
-        req.headers?.['x-api-key'] as string | string[] | undefined
-      );
-
-      const authHeader = normalizeHeaderValue(
-        req.headers?.authorization as string | string[] | undefined
-      );
-      const hasBearerToken =
-        typeof authHeader === 'string' && authHeader.toLowerCase().startsWith(BEARER_PREFIX);
-      const hasAllowedBearerToken = hasBearerToken && allowBearerToken;
-
-      const validateApiKeyForRequest = async (
-        resolvedEmployeeId: string,
-        providedApiKey: string
-      ): Promise<boolean> => {
-        const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-        return apiKeyService.validateApiKey(resolvedEmployeeId, providedApiKey);
-      };
-
-      if (requireApiKey) {
-        if (!apiKey) {
-          if (hasAllowedBearerToken) {
-            console.log(
-              `🔑 [RemoteAccessSec] [${requestId}] Bearer token accepted for agent: ${employeeId}`
-            );
-          } else if (allowNoApiKey) {
-            console.log(
-              `🔓 [RemoteAccessSec] [${requestId}] Proceeding without API key (allowNoApiKey=true)`
-            );
-          } else {
-            console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Missing API key for agent: ${employeeId}`
-            );
-            return res.status(401).json({
-              error: 'Unauthorized',
-              message: 'API key is required. Please provide an x-api-key header.',
-              code: 'API_KEY_REQUIRED',
-            });
-          }
-        } else {
-          if (!employeeId) {
-            return res.status(400).json({
-              error: 'Bad Request',
-              message: 'Agent context is required for API key validation.',
-              code: 'AGENT_RESOLUTION_FAILED',
-            });
-          }
-          if (hasBearerToken && !allowBearerToken) {
-            console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${employeeId}`
-            );
-            return res.status(401).json({
-              error: 'Unauthorized',
-              message: 'Bearer tokens are not accepted for this endpoint.',
-              code: 'BEARER_TOKEN_NOT_ALLOWED',
-            });
-          }
-
-          const isValid = await validateApiKeyForRequest(employeeId, apiKey);
-
-          if (!isValid) {
-            console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${employeeId}`
-            );
-            return res.status(401).json({
-              error: 'Unauthorized',
-              message: 'Invalid API key',
-              code: 'INVALID_API_KEY',
-            });
-          }
-
-          console.log(
-            `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${employeeId}`
-          );
-        }
-      } else {
-        if (!allowNoApiKey && !apiKey && !hasAllowedBearerToken) {
-          console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Missing OAuth token for agent: ${employeeId}`
-          );
-          return res.status(401).json({
-            error: 'Unauthorized',
-            message: 'OAuth access token required. Complete the MCP OAuth flow for this agent.',
-            code: 'MCP_OAUTH_TOKEN_REQUIRED',
-          });
-        }
-
-        if (apiKey) {
-          if (!employeeId) {
-            console.warn(
-              `⚠️ [RemoteAccessSec] [${requestId}] API key provided without agent context`
-            );
-          } else {
-            const isValid = await validateApiKeyForRequest(employeeId, apiKey);
-
-            if (!isValid) {
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${employeeId}`
-              );
-              return res.status(401).json({
-                error: 'Unauthorized',
-                message: 'Invalid API key',
-                code: 'INVALID_API_KEY',
-              });
-            }
-
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${employeeId}`
-            );
-          }
-        }
-      }
-
-      if (hasBearerToken && !allowBearerToken) {
-        console.warn(
-          `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${employeeId}`
-        );
-        return res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Bearer tokens are not accepted for this endpoint.',
-          code: 'BEARER_TOKEN_NOT_ALLOWED',
         });
       }
 

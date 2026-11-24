@@ -16,7 +16,6 @@ import {
 } from '../config/api';
 import { invalidateRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { deleteApiKey } from './symmetricCrypto';
 
 export async function logoutRemoteAuthSession(params: {
   sessionId?: string | null;
@@ -84,7 +83,6 @@ export async function logoutRemoteAuthSession(params: {
 
     if (sessionId) {
       clearPublicChatSessionOwnerToken(sessionId);
-      await deleteApiKey(sessionId).catch(() => undefined);
     }
     clearPublicChatAuthSessionId();
     clearPublicRuntimeApiKey();

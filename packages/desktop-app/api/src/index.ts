@@ -56,7 +56,6 @@ export { createUserToolsRouter as createUserRouter } from './routers/user-tools-
 
 // Export core services
 export { EmployeeManagementService } from './services/agent/employee-management-service';
-export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { WindowRecordingService } from './services/core/window';
 export { DesktopService } from './services/core/desktop-automation-service';

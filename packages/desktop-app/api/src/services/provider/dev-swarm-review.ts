@@ -266,7 +266,7 @@ async function readGuide(projectPath: string, root: string, base: string, head: 
     const body = commit.commit.message.replace(/\r\n/g, '\n').split('\n').slice(1).join('\n');
     const guide = /^Guide: ([^\n]{1,93})\n?([\s\S]*)/m.exec(body);
     if (!guide) continue;
-    const content = guide[2].split(/^(?:Codex-Thread-Id: |Chat-Session-Id: )/m, 1)[0];
+    const content = guide[2].split(/^(?:Codex-Thread-Id: |Chat-Session-Id: |Claude-Session-Id: )/m, 1)[0];
     const sections = content.split(/^## ([^\n]{1,100})[ \t]*\n?/m);
     const entries = [];
     for (let index = 0; index < sections.length; index += 2) {

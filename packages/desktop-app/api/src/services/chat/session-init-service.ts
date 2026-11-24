@@ -122,20 +122,8 @@ const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth
   const record = value as Record<string, unknown>;
   const authModeRaw = typeof record.authMode === 'string' ? record.authMode.trim() : '';
   const authMode =
-    authModeRaw === 'api_key' || authModeRaw === 'email' || authModeRaw === 'user'
+    authModeRaw === 'email' || authModeRaw === 'user'
       ? authModeRaw
-      : undefined;
-  const apiKeyId =
-    typeof record.apiKeyId === 'string' && record.apiKeyId.trim().length > 0
-      ? record.apiKeyId.trim()
-      : undefined;
-  const apiKeyName =
-    typeof record.apiKeyName === 'string' && record.apiKeyName.trim().length > 0
-      ? record.apiKeyName.trim()
-      : undefined;
-  const apiKeyHint =
-    typeof record.apiKeyHint === 'string' && record.apiKeyHint.trim().length > 0
-      ? record.apiKeyHint.trim()
       : undefined;
   const userEmail =
     typeof record.userEmail === 'string' && record.userEmail.trim().length > 0
@@ -143,22 +131,12 @@ const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth
       : undefined;
   const emailNotificationsEnabled = record.emailNotificationsEnabled === true;
 
-  if (
-    !authMode &&
-    !apiKeyId &&
-    !apiKeyName &&
-    !apiKeyHint &&
-    !userEmail &&
-    !emailNotificationsEnabled
-  ) {
+  if (!authMode && !userEmail && !emailNotificationsEnabled) {
     return undefined;
   }
 
   return {
     ...(authMode ? { authMode } : {}),
-    ...(apiKeyId ? { apiKeyId } : {}),
-    ...(apiKeyName ? { apiKeyName } : {}),
-    ...(apiKeyHint ? { apiKeyHint } : {}),
     ...(userEmail ? { userEmail } : {}),
     ...(emailNotificationsEnabled ? { emailNotificationsEnabled: true } : {}),
   };

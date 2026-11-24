@@ -706,7 +706,6 @@ const buildRecentConversationCacheKey = (query: SessionHistoryQuery = {}): strin
     sortBy: query.sortBy ?? 'lastActivity',
     sortOrder: query.sortOrder ?? 'desc',
     includeHidden: query.includeHidden === true,
-    remoteAuthApiKey: query.remoteAuthApiKey ?? null,
     remoteAuthUserEmail: query.remoteAuthUserEmail ?? null,
   });
 
@@ -752,24 +751,18 @@ const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth
   const record = value as Record<string, unknown>;
   const authModeRaw = pickNonEmptyString(record.authMode);
   const authMode =
-    authModeRaw === 'api_key' || authModeRaw === 'email' || authModeRaw === 'user'
+    authModeRaw === 'email' || authModeRaw === 'user'
       ? authModeRaw
       : undefined;
-  const apiKeyId = pickNonEmptyString(record.apiKeyId);
-  const apiKeyName = pickNonEmptyString(record.apiKeyName);
-  const apiKeyHint = pickNonEmptyString(record.apiKeyHint);
   const userEmailRaw = pickNonEmptyString(record.userEmail);
   const userEmail = userEmailRaw ? userEmailRaw.toLowerCase() : undefined;
 
-  if (!authMode && !apiKeyId && !apiKeyName && !apiKeyHint && !userEmail) {
+  if (!authMode && !userEmail) {
     return undefined;
   }
 
   return {
     ...(authMode ? { authMode } : {}),
-    ...(apiKeyId ? { apiKeyId } : {}),
-    ...(apiKeyName ? { apiKeyName } : {}),
-    ...(apiKeyHint ? { apiKeyHint } : {}),
     ...(userEmail ? { userEmail } : {}),
   };
 };
@@ -1258,21 +1251,15 @@ export class ChatHistoryService {
       includeMessages = false,
       includeToolExecutions = false,
       includeHidden = false,
-      remoteAuthApiKey,
       remoteAuthUserEmail,
     } = query;
-    const normalizedRemoteAuthApiKey =
-      typeof remoteAuthApiKey === 'string' && remoteAuthApiKey.trim().length > 0
-        ? remoteAuthApiKey.trim().toLowerCase()
-        : '';
     const normalizedRemoteAuthUserEmail =
       typeof remoteAuthUserEmail === 'string' && remoteAuthUserEmail.trim().length > 0
         ? remoteAuthUserEmail.trim().toLowerCase()
         : '';
     // Identity filtering is opt-in. The default workspace history query omits these values so
     // local and task-created sessions without remoteAuth metadata remain visible.
-    const hasRemoteAuthFilter =
-      normalizedRemoteAuthApiKey.length > 0 || normalizedRemoteAuthUserEmail.length > 0;
+    const hasRemoteAuthFilter = normalizedRemoteAuthUserEmail.length > 0;
 
     // List each owner’s sessions independently. Legacy reused ids do not combine chats.
     const startScan = Date.now();
@@ -1284,7 +1271,6 @@ export class ChatHistoryService {
       await this.collectRecentSessionMetadataGroups(employeeId, includeHidden, recentCandidateLimit)
     ).filter(metadataGroup =>
       this.matchesRecentMetadataFilters(metadataGroup, {
-        apiKeyFilter: normalizedRemoteAuthApiKey,
         userEmailFilter: normalizedRemoteAuthUserEmail,
       })
     );
@@ -1398,7 +1384,6 @@ export class ChatHistoryService {
         if (
           hasRemoteAuthFilter &&
           !this.matchesRemoteAuthFilters(conversation, {
-            apiKeyFilter: normalizedRemoteAuthApiKey,
             userEmailFilter: normalizedRemoteAuthUserEmail,
           })
         ) {
@@ -1436,7 +1421,6 @@ export class ChatHistoryService {
           this.isHiddenSessionConversation(conversation) ||
           (hasRemoteAuthFilter &&
             !this.matchesRemoteAuthFilters(conversation, {
-              apiKeyFilter: normalizedRemoteAuthApiKey,
               userEmailFilter: normalizedRemoteAuthUserEmail,
             }))
         )
@@ -1711,7 +1695,6 @@ export class ChatHistoryService {
   private matchesRemoteAuthFilters(
     conversation: SessionConversation,
     filters: {
-      apiKeyFilter: string;
       userEmailFilter: string;
     }
   ): boolean {
@@ -1737,52 +1720,17 @@ export class ChatHistoryService {
       return false;
     }
 
-    const hasApiKeyFilter = filters.apiKeyFilter.length > 0;
-    const hasUserEmailFilter = filters.userEmailFilter.length > 0;
-
-    let apiKeyMatches = false;
-    let userEmailMatches = false;
-
-    if (filters.apiKeyFilter) {
-      const apiKeyCandidates = [
-        pickNonEmptyString(remoteAuth.apiKeyId),
-        pickNonEmptyString(remoteAuth.apiKeyName),
-        pickNonEmptyString(remoteAuth.apiKeyHint),
-      ]
-        .filter((value): value is string => Boolean(value))
-        .map(value => value.toLowerCase());
-      apiKeyMatches = apiKeyCandidates.some(value => value.includes(filters.apiKeyFilter));
-    }
-
-    if (filters.userEmailFilter) {
-      const remoteAuthUserEmail = pickNonEmptyString(remoteAuth.userEmail)?.toLowerCase() ?? '';
-      userEmailMatches =
-        remoteAuthUserEmail.length > 0 && remoteAuthUserEmail === filters.userEmailFilter;
-    }
-
-    if (hasApiKeyFilter && hasUserEmailFilter) {
-      return apiKeyMatches || userEmailMatches;
-    }
-
-    if (hasApiKeyFilter) {
-      return apiKeyMatches;
-    }
-
-    if (hasUserEmailFilter) {
-      return userEmailMatches;
-    }
-
-    return true;
+    const remoteAuthUserEmail = pickNonEmptyString(remoteAuth.userEmail)?.toLowerCase() ?? '';
+    return remoteAuthUserEmail.length > 0 && remoteAuthUserEmail === filters.userEmailFilter;
   }
 
   private matchesRecentMetadataFilters(
     metadataGroup: RecentSessionMetadata[],
     filters: {
-      apiKeyFilter: string;
       userEmailFilter: string;
     }
   ): boolean {
-    if (!filters.apiKeyFilter && !filters.userEmailFilter) {
+    if (!filters.userEmailFilter) {
       return true;
     }
 
@@ -1794,30 +1742,8 @@ export class ChatHistoryService {
       if (!remoteAuth) {
         return false;
       }
-
-      let apiKeyMatches = false;
-      let userEmailMatches = false;
-      if (filters.apiKeyFilter) {
-        const apiKeyCandidates = [
-          pickNonEmptyString(remoteAuth.apiKeyId),
-          pickNonEmptyString(remoteAuth.apiKeyName),
-          pickNonEmptyString(remoteAuth.apiKeyHint),
-        ]
-          .filter((value): value is string => Boolean(value))
-          .map(value => value.toLowerCase());
-        apiKeyMatches = apiKeyCandidates.some(value => value.includes(filters.apiKeyFilter));
-      }
-
-      if (filters.userEmailFilter) {
-        const remoteAuthUserEmail = pickNonEmptyString(remoteAuth.userEmail)?.toLowerCase() ?? '';
-        userEmailMatches =
-          remoteAuthUserEmail.length > 0 && remoteAuthUserEmail === filters.userEmailFilter;
-      }
-
-      if (filters.apiKeyFilter && filters.userEmailFilter) {
-        return apiKeyMatches || userEmailMatches;
-      }
-      return filters.apiKeyFilter ? apiKeyMatches : userEmailMatches;
+      const remoteAuthUserEmail = pickNonEmptyString(remoteAuth.userEmail)?.toLowerCase() ?? '';
+      return remoteAuthUserEmail.length > 0 && remoteAuthUserEmail === filters.userEmailFilter;
     });
   }
 

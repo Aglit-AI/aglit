@@ -311,10 +311,6 @@ import {
 } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
-import {
-  decryptBody as decryptSymmetricBody,
-  isEncryptedPayload as isSymmetricEncryptedPayload,
-} from '../utils/symmetricCrypto';
 
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { devFlipRetryableResponse, devFlipRetryDelay, isIdempotentRead, sleepForDevFlipRetry } from './dev-flip-retry';
@@ -582,8 +578,6 @@ export interface AuthCheckResponse {
   authMode?: 'email';
   authenticatedEmail?: string;
   sessionId?: string;
-  cryptoEnabled?: boolean;
-  keyHint?: string;
   sessionOwnerSessionId?: string;
   sessionOwnerToken?: string;
   deviceId?: string;
@@ -1208,7 +1202,6 @@ const buildUrlForContext = (
 
 const parseResponsePayload = async (
   response: Response,
-  publicAuthSessionId: string | null,
   remoteSessionAesKeyBase64?: string | null
 ): Promise<any> => {
   // The response belongs to the credential snapshot captured for this request.
@@ -1248,17 +1241,6 @@ const parseResponsePayload = async (
       const decrypted = await decryptRemoteEnvelope(parsed as EncryptedPayloadEnvelope);
       return decrypted;
     } catch (decryptError) {
-      if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
-        try {
-          const decrypted = await decryptSymmetricBody(publicAuthSessionId, parsed);
-          return decrypted;
-        } catch (symmetricDecryptError) {
-          console.warn(
-            '[RuntimeAPI] Failed to decrypt response with both device and public chat keys:',
-            symmetricDecryptError
-          );
-        }
-      }
       // Avoid scary decrypt warnings for auth error responses (401/403) — these are
       // expected during remote session repair when the server returns a plain or
       // differently-keyed error body for 'invalid_session' / 'no_encryption_key' etc.
@@ -1273,18 +1255,6 @@ const parseResponsePayload = async (
       }
       const error = new Error('Failed to decrypt encrypted response');
       (error as any).code = 'encrypted_response_decrypt_failed';
-      throw error;
-    }
-  }
-
-  if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
-    try {
-      const decrypted = await decryptSymmetricBody(publicAuthSessionId, parsed);
-      return decrypted;
-    } catch (decryptError) {
-      console.warn('[RuntimeAPI] Failed to decrypt public chat response:', decryptError);
-      const error = new Error('Failed to decrypt public chat response');
-      (error as any).code = 'public_encrypted_response_decrypt_failed';
       throw error;
     }
   }
@@ -2429,7 +2399,6 @@ const makeRequest = async <T>(
       requestSessionId,
     });
   }
-  const requestPublicAuthSessionId = null;
   const url = buildUrlForContext(context, path, options);
   // Public pairing/bootstrap creates the session and cannot depend on its AES key.
   const remoteSessionAesKeyBase64 = isRemoteSessionContext && !isPublicAuthPath(path)
@@ -2547,7 +2516,7 @@ const makeRequest = async <T>(
           isEnvelope: isEncryptedEnvelope,
           decrypt: envelope => decryptInRemoteScope(assertRequestScope, envelope, remoteSessionAesKeyBase64),
         })).json()
-      : await parseResponsePayload(response, requestPublicAuthSessionId, remoteSessionAesKeyBase64);
+      : await parseResponsePayload(response, remoteSessionAesKeyBase64);
     assertRequestScope();
   } catch (parseError) {
     const parseErrorCode =

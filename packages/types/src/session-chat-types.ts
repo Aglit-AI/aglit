@@ -329,10 +329,7 @@ export interface SessionContext {
     desktopAppProfileId?: string;
   };
   remoteAuth?: {
-    authMode?: 'api_key' | 'email' | 'user';
-    apiKeyId?: string;
-    apiKeyName?: string;
-    apiKeyHint?: string;
+    authMode?: 'email' | 'user';
     userEmail?: string;
     /** Explicit user preference for email copies of non-email-originated responses. */
     emailNotificationsEnabled?: boolean;
@@ -757,10 +754,7 @@ export interface SanitizedSessionContext {
   hasPendingApproval?: boolean;
   hasError?: boolean;
   remoteAuth?: {
-    authMode?: 'api_key' | 'email' | 'user';
-    apiKeyId?: string;
-    apiKeyName?: string;
-    apiKeyHint?: string;
+    authMode?: 'email' | 'user';
     userEmail?: string;
     emailNotificationsEnabled?: boolean;
   };
@@ -932,7 +926,6 @@ export interface SessionHistoryQuery {
   includeToolExecutions?: boolean; // Whether to include tool execution details
   includeHidden?: boolean; // Include hidden/ephemeral sessions and agents
   workspaceId?: string; // Filter by workspace/reference id
-  remoteAuthApiKey?: string; // Filter by remote auth API key id/name/hint
   remoteAuthUserEmail?: string; // Filter by remote auth user email
 }
 

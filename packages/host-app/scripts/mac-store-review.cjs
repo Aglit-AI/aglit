@@ -193,7 +193,14 @@ async function main({source,preview=false}={}){
   need(!files.read(file),'Host review operation already attempted; reconcile its original Apple status and intent');
   files.exclusive(file,JSON.stringify({candidate,buildId:uploaded.buildId,operation,createdAt:Date.now()})+'\n');
  };
+ let reviewAdmission;
  const authorize=async()=>{
+  if(process.env.AGLIT_PIPELINE_RUN_ID&&!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION){
+   const authority=require('../../../scripts/deploy/pipeline-publication-source-admission.cjs');
+   reviewAdmission??=authority.admitHostStoreReview({root,packageName:'host-app',platform:'mac',source});
+   reviewAdmission.assertUnchanged();
+   return {authorized:true,submitForReview:true,compileOnly:false,automaticPublication:true};
+  }
   if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)throw Error('Pipeline review authorization required');
   return require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
  };

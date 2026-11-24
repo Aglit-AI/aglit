@@ -342,9 +342,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
             ...(typeof req.headers.authorization === 'string'
               ? { Authorization: req.headers.authorization }
               : {}),
-            ...(typeof req.headers['x-api-key'] === 'string'
-              ? { 'x-api-key': req.headers['x-api-key'] }
-              : {}),
             ...(typeof req.headers.cookie === 'string' ? { cookie: req.headers.cookie } : {}),
           },
           body: JSON.stringify(req.body ?? {}),
@@ -376,9 +373,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
             ...(typeof req.headers.authorization === 'string'
               ? { Authorization: req.headers.authorization }
               : {}),
-            ...(typeof req.headers['x-api-key'] === 'string'
-              ? { 'x-api-key': req.headers['x-api-key'] }
-              : {}),
             ...(typeof req.headers.cookie === 'string' ? { cookie: req.headers.cookie } : {}),
           },
           body: JSON.stringify(req.body ?? {}),
@@ -409,9 +403,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
             'Content-Type': 'application/json',
             ...(typeof req.headers.authorization === 'string'
               ? { Authorization: req.headers.authorization }
-              : {}),
-            ...(typeof req.headers['x-api-key'] === 'string'
-              ? { 'x-api-key': req.headers['x-api-key'] }
               : {}),
             ...(typeof req.headers.cookie === 'string' ? { cookie: req.headers.cookie } : {}),
           },

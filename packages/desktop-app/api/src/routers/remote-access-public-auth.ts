@@ -135,13 +135,9 @@ const resolveDeviceAuthEmployeeId = async (req: RemoteAccessRequest): Promise<st
 
 interface ResolvedSession {
   authMode: PublicChatAuthMode | null;
-  apiKey: string | null;
   authenticatedEmail: string | null;
   sessionId: string | null;
   deviceId?: string | null;
-  cryptoEnabled: boolean;
-  keyHint?: string;
-  
 }
 
 interface ResolvedPublicEmailAccess {
@@ -170,11 +166,9 @@ type RemoteResolvedContextPayload = {
 };
 
 export interface PublicAuthRequestBody {
-  apiKey?: string;
   email?: string;
   code?: string;
   requestCode?: boolean;
-  cryptoEnabled?: boolean;
   challengeId?: string;
   pairing?: DevicePairingRequest;
   enrollment?: RemoteClientEnrollmentRequest;
@@ -192,15 +186,13 @@ export interface PublicAuthRequestBody {
 
 export interface PublicRouteAuthResult {
   authMode: PublicChatAuthMode;
-  apiKey: string | null;
   authenticatedEmail: string | null;
   sessionId: string | null;
-  keyHint?: string;
-  
 }
 
 export interface PublicRouteResolvedAuthState extends PublicRouteAuthResult {
   authenticated: boolean;
+  /** Always false: API-key access is retired. Kept for API compatibility. */
   requiresApiKey: boolean;
   requiresEmail: boolean;
 }
@@ -790,7 +782,7 @@ const handleRemoteDevicePairing = async (
       pairing.version !== 1 || !['start', 'finish'].includes(pairing.stage) ||
       typeof pairing.message !== 'string' || !/^[A-Za-z0-9_-]{1,2048}$/.test(pairing.message) ||
       (pairing.stage === 'start' ? pairing.exchangeId !== undefined : typeof pairing.exchangeId !== 'string' || !/^[a-f0-9-]{36}$/.test(pairing.exchangeId)) ||
-      body.code !== undefined || body.apiKey !== undefined || body.requestCode === true ||
+      body.code !== undefined || body.requestCode === true ||
       body.deviceLabel !== undefined && (typeof body.deviceLabel !== 'string' || body.deviceLabel.length > 256) ||
       body.deviceId !== undefined && (typeof body.deviceId !== 'string' || !body.deviceId.trim()) ||
       typeof body.challengeId !== 'string' || !body.challengeId.trim() ||
@@ -1295,37 +1287,6 @@ const readRemoteAuthSessionIdFromQuery = (req: RemoteAccessRequest): string | un
   return getTrimmedQueryParam(req, PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM);
 };
 
-const readRequestApiKey = (req: RemoteAccessRequest, body?: unknown): string | null => {
-  const headerApiKey =
-    typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
-  if (headerApiKey.length > 0) {
-    return headerApiKey;
-  }
-
-  const queryApiKey = getTrimmedQueryParam(req, 'apiKey') ?? getTrimmedQueryParam(req, 'api_key');
-  if (queryApiKey) {
-    req.headers['x-api-key'] = queryApiKey;
-    return queryApiKey;
-  }
-
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
-    const bodyRecord = body as Record<string, unknown>;
-    const bodyApiKey =
-      (typeof bodyRecord.apiKey === 'string' && bodyRecord.apiKey.trim().length > 0
-        ? bodyRecord.apiKey.trim()
-        : '') ||
-      (typeof bodyRecord.api_key === 'string' && bodyRecord.api_key.trim().length > 0
-        ? bodyRecord.api_key.trim()
-        : '');
-    if (bodyApiKey.length > 0) {
-      req.headers['x-api-key'] = bodyApiKey;
-      return bodyApiKey;
-    }
-  }
-
-  return null;
-};
-
 
 
 const extractExpectedDeviceId = (req: RemoteAccessRequest, body?: unknown): string | undefined => {
@@ -1557,13 +1518,9 @@ const validatePublicRouteSession = (
 ): {
   employeeId: string;
   authMode: PublicChatAuthMode;
-  apiKey: string | null;
   authenticatedEmail: string | null;
   deviceId?: string | null;
   expiresAt: number;
-  cryptoEnabled: boolean;
-  keyHint?: string;
-  
 } | null => {
   const remoteAccessService = getRemoteAccessService();
   const directSession = remoteAccessService.validatePublicChatSession(employeeId, sessionId);
@@ -1606,7 +1563,7 @@ const getSingleAllowedEmailDomain = (patterns: string[]): string | null => {
   return pattern.slice(2).trim().toLowerCase();
 };
 
-async function resolveSessionApiKey(
+async function resolvePublicChatSession(
   req: RemoteAccessRequest,
   res: Response
 ): Promise<ResolvedSession> {
@@ -1614,7 +1571,6 @@ async function resolveSessionApiKey(
   const employeeId = req.employeeId!;
   let authMode: PublicChatAuthMode | null = null;
 
-  let apiKey: string | null = readRequestApiKey(req);
   let authenticatedEmail: string | null =
     typeof req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] === 'string'
       ? (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string).trim().toLowerCase()
@@ -1622,26 +1578,17 @@ async function resolveSessionApiKey(
 
   const cookieSessionId = getPublicChatSessionIdFromRequest(req);
   const host = req.get('Host') ?? undefined;
-  let cryptoEnabled = false;
-  let keyHint: string | undefined;
-  
   const isRemoteScopedRequest = isRemoteScopedAuthRequest(req);
 
   if (isRemoteScopedRequest) {
     if (req.cookies?.[PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE]) {
       RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
     }
-    if (!authMode && apiKey) {
-      authMode = 'api_key';
-    }
     return {
       authMode,
-      apiKey,
       authenticatedEmail,
       sessionId: null,
       deviceId: extractExpectedDeviceId(req),
-      cryptoEnabled,
-      keyHint,
     };
   }
 
@@ -1649,19 +1596,11 @@ async function resolveSessionApiKey(
     const session = validatePublicRouteSession(req, employeeId, cookieSessionId);
     if (session) {
       authMode = session.authMode;
-      apiKey = session.authMode === 'api_key' ? session.apiKey : null;
       authenticatedEmail = session.authenticatedEmail;
       if (session.deviceId?.trim()) {
         writeResolvedDeviceId(req, session.deviceId);
       }
-      cryptoEnabled = session.cryptoEnabled;
-      keyHint = session.keyHint;
-      
-      if (session.authMode === 'api_key' && apiKey) {
-        req.headers['x-api-key'] = apiKey;
-      } else {
-        delete req.headers['x-api-key'];
-      }
+      delete req.headers['x-api-key'];
       if (authenticatedEmail) {
         req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] = authenticatedEmail;
       }
@@ -1671,17 +1610,11 @@ async function resolveSessionApiKey(
     }
   }
 
-  if (!authMode && apiKey) {
-    authMode = 'api_key';
-  }
   return {
     authMode,
-    apiKey,
     authenticatedEmail,
     sessionId: cookieSessionId,
     deviceId: extractExpectedDeviceId(req),
-    cryptoEnabled,
-    keyHint,
   };
 }
 
@@ -1760,7 +1693,6 @@ export const resolvePublicRouteAuthState = async (
   const host = req.get('Host') ?? undefined;
   
   const expectedDeviceId = extractExpectedDeviceId(req, requestBody ?? req.body);
-  const requestApiKey = readRequestApiKey(req);
 
   const { authMode, allowedEmailPatterns } = await resolvePublicEmailAccess(
     req,
@@ -1770,12 +1702,10 @@ export const resolvePublicRouteAuthState = async (
   const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
   const {
     authMode: sessionAuthMode,
-    apiKey: initialApiKey,
     authenticatedEmail,
     sessionId,
     deviceId: sessionDeviceId,
-    keyHint,
-  } = await resolveSessionApiKey(req, res);
+  } = await resolvePublicChatSession(req, res);
   
   const resolvedEmployeeId = req.employeeId!;
   
@@ -1794,7 +1724,6 @@ export const resolvePublicRouteAuthState = async (
       return {
         authenticated: true,
         authMode: 'email',
-        apiKey: null,
         authenticatedEmail: workspaceAuthenticatedEmail,
         sessionId: null,
         requiresApiKey: false,
@@ -1813,7 +1742,6 @@ export const resolvePublicRouteAuthState = async (
       return {
         authenticated: true,
         authMode: 'email',
-        apiKey: null,
         authenticatedEmail: trustedOAuthEmail,
         sessionId: null,
         requiresApiKey: false,
@@ -1842,7 +1770,6 @@ export const resolvePublicRouteAuthState = async (
       return {
         authenticated: true,
         authMode: 'email',
-        apiKey: null,
         authenticatedEmail: restoredLoginSession.authenticatedEmail,
         sessionId: restoredLoginSession.sessionId,
         requiresApiKey: false,
@@ -1853,7 +1780,6 @@ export const resolvePublicRouteAuthState = async (
     return {
       authenticated: false,
       authMode: 'email',
-      apiKey: null,
       authenticatedEmail: null,
       sessionId: null,
       requiresApiKey: false,
@@ -1868,7 +1794,6 @@ export const resolvePublicRouteAuthState = async (
     return {
       authenticated: true,
       authMode: 'email',
-      apiKey: null,
       authenticatedEmail,
       sessionId,
       requiresApiKey: false,
@@ -1899,7 +1824,6 @@ export const resolvePublicRouteAuthState = async (
       return {
         authenticated: true,
         authMode,
-        apiKey: null,
         authenticatedEmail: trustedOAuthEmail,
         sessionId: created.sessionId,
         requiresApiKey: false,
@@ -1921,7 +1845,6 @@ export const resolvePublicRouteAuthState = async (
       return {
         authenticated: true,
         authMode,
-        apiKey: null,
         authenticatedEmail: restoredLoginSession.authenticatedEmail,
         sessionId: restoredLoginSession.sessionId,
         requiresApiKey: false,
@@ -1937,7 +1860,6 @@ export const resolvePublicRouteAuthState = async (
       return {
         authenticated: false,
         authMode: 'email',
-        apiKey: null,
         authenticatedEmail: null,
         sessionId: null,
         requiresApiKey: false,
@@ -1952,7 +1874,6 @@ export const resolvePublicRouteAuthState = async (
     return {
       authenticated: false,
       authMode,
-      apiKey: null,
       authenticatedEmail: null,
       sessionId: null,
       requiresApiKey: false,
@@ -1966,7 +1887,6 @@ export const resolvePublicRouteAuthState = async (
   return {
     authenticated: true,
     authMode,
-    apiKey: null,
     authenticatedEmail,
     sessionId,
     requiresApiKey: false,
@@ -1994,10 +1914,8 @@ const ensurePublicRouteAuth = async (
 
   return {
     authMode: authState.authMode,
-    apiKey: authState.apiKey,
     authenticatedEmail: authState.authenticatedEmail,
     sessionId: authState.sessionId,
-    ...(authState.keyHint ? { keyHint: authState.keyHint } : {}),
   };
 };
 
@@ -2516,7 +2434,7 @@ export const handleGetPublicRouteAuthState = async (
     res.json({
       authenticated: true,
       authMode: authResult.authMode,
-      requiresApiKey: authResult.authMode === 'api_key',
+      requiresApiKey: false,
       requiresEmail: false,
       ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: authResult.authenticatedEmail,
@@ -2533,14 +2451,6 @@ export const handleGetPublicRouteAuthState = async (
       ...(session?.expiresAt ? { expiresAt: session.expiresAt } : {}),
       ...(authResult.authenticatedEmail
         ? { authenticatedEmail: authResult.authenticatedEmail }
-        : {}),
-      ...(authResult.authMode === 'api_key'
-        ? {
-            cryptoEnabled: session?.cryptoEnabled === true,
-            ...(session?.cryptoEnabled === true && session?.keyHint
-              ? { keyHint: session.keyHint }
-              : {}),
-          }
         : {}),
     });
   } catch (error) {

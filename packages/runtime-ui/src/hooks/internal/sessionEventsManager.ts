@@ -12,10 +12,6 @@ import analyticsService from '../../analytics';
 import { getPublicChatAuthSessionId, isRemoteAccessPagePath } from '../../config/api';
 import { isRemoteDeviceOnlySurfaceRoutePath } from '../../config/remote-route-paths';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../../config/remote-runtime';
-import {
-  decryptBody as decryptSymmetricBody,
-  isEncryptedPayload as isSymmetricEncryptedPayload,
-} from '../../utils/symmetricCrypto';
 import { AsyncSubscriptionClaims } from './asyncSubscriptionClaims';
 import { scheduleSessionNotification } from './sessionNotificationThrottle';
 import { invalidateChatReads } from '../../api/chatReadCache';
@@ -984,11 +980,11 @@ class SessionEventsManager {
 
             try {
               let event = JSON.parse(payload);
-              if (isEncryptedStream && isPublicRemoteContext && publicAuthSessionId) {
-                if (isSymmetricEncryptedPayload(event)) {
-                  event = await decryptSymmetricBody(publicAuthSessionId, event);
-                }
-              } else if (isEncryptedStream && runtimeAPI.isSecurityEncryptedEnvelope(event)) {
+              if (
+                isEncryptedStream &&
+                !(isPublicRemoteContext && publicAuthSessionId) &&
+                runtimeAPI.isSecurityEncryptedEnvelope(event)
+              ) {
                 event = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
                   event as RuntimeEncryptedPayloadEnvelope,
                   remoteSessionAesKeyBase64

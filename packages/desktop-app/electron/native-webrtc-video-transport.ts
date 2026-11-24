@@ -6,22 +6,23 @@ import type { NativeWebRtcFrameTarget } from './native-webrtc-frame-target';
 type Request = NativeWebRtcFrameTarget & {
   operation: 'start' | 'read' | 'stop';
   captureId?: string;
+  excludeCursor?: boolean;
 };
 
 function captureTarget(payload: Request) {
+  const excludeCursor = payload.excludeCursor === true;
   if ((payload.streamType ?? 'desktop') === 'desktop') {
-    return { displayId: payload.displayId };
+    return { displayId: payload.displayId, excludeCursor };
   }
   const match = /^(?:window:)?([1-9]\d*)(?::\d+)?$/.exec(payload.windowId ?? '');
   const windowNumber = Number(match?.[1]);
   if (!Number.isInteger(windowNumber) || windowNumber > 0xffffffff) {
     throw Error('Exact Screen Control video window required');
   }
-  return { windowNumber };
+  return { windowNumber, excludeCursor };
 }
 
-function startCapture(executable: string, payload: Request) {
-  const target = captureTarget(payload);
+function startCapture(executable: string, target: ReturnType<typeof captureTarget>) {
   const child = spawn(executable, ['--capture-connect', 'video'], {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -142,7 +143,7 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
   const scope = (p: Request) => JSON.stringify([
     p.sessionId, p.chatSessionId, p.employeeId, p.streamId, p.streamType ?? 'desktop',
     p.registeredDeviceId, p.primaryLaptopDeviceId, p.displayId, p.windowId, p.appId,
-    p.captureSpeakerAudio === true,
+    p.captureSpeakerAudio === true, p.excludeCursor === true,
   ]);
   return async (payload: Request, event: IpcMainInvokeEvent, assertAuthorized: () => void) => {
     const requestTarget = scope(payload);
@@ -154,8 +155,8 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
       let source = sources.get(sourceKey);
       if (!source || source.ended) {
         if ([...sources.values()].filter(value => !value.ended).length >= 4)
-          throw Error('Screen Control can capture up to four different displays or windows at once');
-        source = shareCapture(startCapture(resolveExecutable(), payload));
+          throw Error('Screen Control can run up to four video captures at once');
+        source = shareCapture(startCapture(resolveExecutable(), target));
         sources.set(sourceKey, source);
       }
       const shared = source;

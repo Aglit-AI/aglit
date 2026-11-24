@@ -220,7 +220,6 @@ async function managementCommand(configPath, control, command, argument, values,
   async function ensureSourceSession(title) {
     if (sessionId) {
       const origin = await call('p1_chat',{action:'get',employee_id:employee,session_id:sessionId,
-  if (command === 'devices-health') return call('p1_employee', { action: 'fleet_health' }, 0);
         include_messages:false,include_tool_executions:false,include_full_tool_data:false});
       if (origin.success !== true || !origin.conversation) throw Error('Original caller-owned source chat is unavailable.');
       return;
@@ -381,6 +380,7 @@ async function managementCommand(configPath, control, command, argument, values,
   }
   if (command === 'devices-list') return call('p1_employee', {action:'list_devices',employee_id:target});
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
+  if (command === 'devices-health') return call('p1_employee', { action: 'fleet_health' }, 0);
   if(command==='pipelines-cancel'||command==='pipelines-retry'){
     // A step is addressed by stage plus candidate: --source FULL_COMMIT (or --run RUN_ID).
     // Without either, the active run is used. The device rechecks the exact attempt.

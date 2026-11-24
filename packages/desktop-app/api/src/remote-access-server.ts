@@ -798,19 +798,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   const hasRemoteOwnerContext = (req: any): boolean => {
-    const apiKeyHeader = req.headers?.['x-api-key'];
-    if (typeof apiKeyHeader === 'string' && apiKeyHeader.trim().length > 0) {
-      return false;
-    }
-    if (Array.isArray(apiKeyHeader)) {
-      const hasValue = apiKeyHeader.some(
-        value => typeof value === 'string' && value.trim().length > 0
-      );
-      if (hasValue) {
-        return false;
-      }
-    }
-
     const email = getRemoteUserEmail(req);
     if (!email) {
       const hasRemoteSessionBindingHeader =
@@ -947,8 +934,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     verifyIncomingRemoteWorkerRequest
   );
 
-  // API Key authentication middleware for published agents
-  const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
+  // Public-agent and owner access gate for published agents
+  const requirePublicAgentAccess = async (req: any, res: Response, next: NextFunction) => {
     // The consolidated remote-worker gate runs before this middleware for every
     // canonical remote API route. A request that reached this point with its
     // verified marker has already passed the deny-by-default cryptographic
@@ -1379,7 +1366,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         ...(req.headers['x-aglit-user-token']
           ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
           : {}),
-        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
       if (typeof req.headers['x-aglit-user-email'] === 'string') {
         headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
@@ -1769,7 +1755,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   );
 
   // Canonical remote runtime API
-  app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, remoteRuntimeApiRouter);
+  app.use(REMOTE_ACCESS_API_PREFIX, requirePublicAgentAccess, remoteRuntimeApiRouter);
   // Static remote chat pages should render before auth so the login UI can be shown.
   app.use(REMOTE_ACCESS_SHELL_PREFIX, chatStaticRouter);
   app.use('/devices', chatStaticRouter);
@@ -1922,7 +1908,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
   // These endpoints are required before the unified router so API routes short-circuit correctly
-  const remoteApiMiddlewares = [requireRemoteWorkerIdentity, requireApiKey] as const;
+  const remoteApiMiddlewares = [requireRemoteWorkerIdentity, requirePublicAgentAccess] as const;
 
   const proxyRequestToMainServer = async (
     req: any,
@@ -2304,8 +2290,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Proxy tool execution for live stream interact mode (file editing, terminal typing, etc.)
   //
   // Auth differs by access type:
-  // - Public chat: requireApiKey middleware (API key or public access)
-  // - Canonical remote chat: requireApiKey middleware
+  // - Public chat and canonical remote chat: requirePublicAgentAccess middleware
   //
   // Route pattern:
   // - /agents/:employeeId/tools/execute - explicit agent ID (validated against subdomain)
@@ -2378,7 +2363,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         const url = `${getMainServerUrl()}${targetPath}`;
         const headers: Record<string, string> = {
           ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
           Accept: 'application/json',
         };
 

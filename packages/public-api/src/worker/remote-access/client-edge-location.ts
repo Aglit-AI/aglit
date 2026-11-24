@@ -11,7 +11,13 @@ export const CLIENT_LOCATION_SIGNATURE_HEADER = 'x-aglit-worker-client-location-
 type EdgeCf = {
   city?: unknown; region?: unknown; regionCode?: unknown; country?: unknown;
   latitude?: unknown; longitude?: unknown; timezone?: unknown; asOrganization?: unknown;
+  asn?: unknown; colo?: unknown; postalCode?: unknown;
 };
+
+// Miniflare (the device-hosted Staging engine, wrangler dev) has no edge geolocation and fills
+// request.cf with a fixed sample: Austin, Texas (AS395747, DFW, 78701). It is not the client.
+const isLocalRuntimePlaceholder = (cf: EdgeCf): boolean =>
+  cf.asn === 395747 && cf.colo === 'DFW' && cf.postalCode === '78701';
 
 // Requests the device channel rebuilds have no `cf`; they inherit the socket's location.
 const carried = new WeakMap<Request, string>();
@@ -36,8 +42,12 @@ const toBase64Url = (value: string): string => {
 
 /** The request's edge location as compact base64url JSON, or null when Cloudflare has none. */
 export const encodeClientEdgeLocation = (request: Request): string | null => {
-  const cf = (request as Request & { cf?: EdgeCf }).cf;
-  if (!cf) return carried.get(request) ?? null;
+  const edgeCf = (request as Request & { cf?: EdgeCf }).cf;
+  if (!edgeCf) return carried.get(request) ?? null;
+  // Behind the Cloudflare tunnel, the edge still sets the real country header for Miniflare.
+  const cf: EdgeCf = isLocalRuntimePlaceholder(edgeCf)
+    ? { country: request.headers.get('cf-ipcountry') ?? undefined }
+    : edgeCf;
   const country = text(cf.country, 2)?.toUpperCase();
   const location = {
     city: text(cf.city, 80),

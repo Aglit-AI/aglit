@@ -189,6 +189,8 @@ function pairedDesktopFromFrozenGraph(input, projection) {
   .isPairedDesktopRun({packagePath: 'packages/cli', config, nodes});
 }
 function remotePublication(input,assertSource,production=false){
+ const hostReview=production==='host-store-review';
+ need(production===false||production===true||hostReview);
  const config=process.env.AGLIT_SDK_IPC_CONFIG_PATH;
  need(typeof config==='string'&&path.isAbsolute(config)&&path.basename(config)==='sdk-ipc.json'&&path.basename(path.dirname(config))==='ipc');
  const heldConfig=files.read(config);need(heldConfig);
@@ -214,7 +216,7 @@ function remotePublication(input,assertSource,production=false){
   need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot'&&value.sourceRoot===input.root&&typeof value.launchPath==='string');
   const held=files.read(value.launchPath);need(held);const plan=JSON.parse(held.bytes),projection=value.projection;
   require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').validatePublication(projection,projection.workflow);
-  need(projection.workflow.runId===process.env.AGLIT_PIPELINE_RUN_ID&&projection.workflow.sourceCommit===input.source&&projection.workflow.configRevision===process.env.AGLIT_PIPELINE_CONFIG_REVISION&&projection.packagePath==='packages/'+input.packageName&&projection.platform===process.platform&&projection.branch==='master'&&(production?projection.command==='deploy'&&projection.pairedDesktop===true:stagingStages.has(projection.command)));
+  need(projection.workflow.runId===process.env.AGLIT_PIPELINE_RUN_ID&&projection.workflow.sourceCommit===input.source&&projection.workflow.configRevision===process.env.AGLIT_PIPELINE_CONFIG_REVISION&&projection.packagePath==='packages/'+input.packageName&&projection.platform===process.platform&&projection.branch==='master'&&(production?projection.command==='deploy'&&(hostReview?projection.packagePath==='packages/host-app'&&projection.graphBranch==='mac-store':projection.pairedDesktop===true):stagingStages.has(projection.command)));
   need(plan.cliAcceptanceControlPath===config&&plan.runId===projection.workflow.runId&&plan.sourceCommit===input.source&&plan.configRevision===projection.workflow.configRevision&&plan.script===projection.command&&plan.buildDirectory===input.root&&plan.cwd===path.join(input.root,projection.packagePath)&&JSON.stringify(plan.originPublication)===JSON.stringify(projection)&&plan.commandContext?.branch===projection.graphBranch);
   const manifest=record(path.join(plan.cwd,'package.json'),1024*1024,false);need(require('node:crypto').createHash('sha256').update(manifest.scripts[plan.script]).digest('hex')===projection.scriptSha256);
   const resolved=local.resolveLocalPipelineContext(plan.commandContext,plan.nativeEnvironment);need(fs.realpathSync(process.execPath)===resolved.executable);
@@ -227,7 +229,7 @@ function remotePublication(input,assertSource,production=false){
   files.unchanged(config,heldConfig);files.unchanged(value.launchPath,held);return value.projection;
  };
  read();
- const pairedDesktop = pairedDesktopFromFrozenGraph(input, original);
+ const pairedDesktop = hostReview?false:pairedDesktopFromFrozenGraph(input, original);
  const capability=Object.freeze({branch:original.graphBranch,pairedDesktop,assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
 }
 async function readNativePublication(){
@@ -280,6 +282,15 @@ function assertCleanPublicationSource(input){
   const git=args=>execFileSync('git',args,{cwd:input.root,encoding:'utf8',timeout:15000,maxBuffer:1024**2,stdio:['ignore','pipe','ignore']}).trim();
   need(git(['rev-parse','HEAD'])===input.source&&!git(['status','--porcelain','--untracked-files=normal']));
 }
+function admitHostStoreReview(input){
+ // Reuse the enrolled origin projection, not a legacy grant inferred from
+ // environment markers. Every mutation rechecks its live command and approval.
+ need(input&&Object.keys(input).sort().join(',')==='packageName,platform,root,source'&&input.packageName==='host-app'&&input.platform==='mac'&&typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source));
+ need(process.platform==='darwin'&&process.arch==='arm64'&&(typeof process.getuid!=='function'||process.getuid()!==0)&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||'')&&process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID===undefined&&process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION===undefined);
+ const assertSource=()=>assertCleanPublicationSource(input);
+ assertSource();
+ return remotePublication(input,assertSource,'host-store-review');
+}
 function supervisedStaging(input){
   need(input&&Object.keys(input).sort().join(',')==='packageName,platform,root,source'&&typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source)&&['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
   need(hasPipelineContext()&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||'')&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===input.source);
@@ -292,7 +303,7 @@ function supervisedStaging(input){
   const binding=capabilities.get(capability);binding.assertSource=assertSource;
   capability.assertUnchanged();return capability;
 }
-module.exports={hasPipelineContext,supervisedStaging,admitPipelinePublication,isAdmittedPipelinePublication,assertClosedPublisherAttempts};
+module.exports={hasPipelineContext,supervisedStaging,admitPipelinePublication,isAdmittedPipelinePublication,assertClosedPublisherAttempts,admitHostStoreReview};
 
 if(require.main===module&&process.argv[2]==='--read-native-publication')readNativePublication().catch(error=>{
  if(nativePublicationReadFailures.has(error.message))process.stderr.write(error.message+'\n'+(error.detail?'detail: '+error.detail+'\n':''));
