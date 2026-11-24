@@ -1,5 +1,5 @@
 import { ChevronDown, Plus, Search } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { buildEmployeeChatPath, PROVIDER_REASONING_EFFORTS, normalizeProviderReasoningEffort, providerDisplayLabel, type Provider, type ProviderModelSettings, type RuntimeApi } from '@aglit-ai/types';
 import { modelProxyAction } from '../../setup/model-proxy-action';
 import { AnchoredMenu } from '../../AnchoredMenu';
@@ -11,8 +11,33 @@ import { p1_chatTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
 import { navigateWithinApp } from '../../../utils/appNavigation';
 import { AgentSettingsDeviceContext } from '../../settings/agent-settings-action';
+import { retryTransientModuleLoad } from '../../../config/stale-chunk-recovery';
+import { reportMobileWebViewRenderError } from '../../../utils/mobileWebViewRenderError';
 
-const AgentModelsSettings = lazy(() => import('../../settings/AgentModelSettingsPanel').then(module => ({ default: module.AgentModelsSettings })));
+const loadAgentModelsSettings = () => retryTransientModuleLoad(() => import('../../settings/AgentModelSettingsPanel'))
+  .then(module => ({ default: module.AgentModelsSettings }));
+
+/** A loading or rendering failure stays inside the setup dialog instead of replacing the app. */
+class ModelSetupBoundary extends Component<{ children: ReactNode; onRetry(): void }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[ModelSetup] Add accounts or models failed', error, info.componentStack);
+    reportMobileWebViewRenderError(error, info);
+  }
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    // After an in-place update the previous build's files are gone; only a reload loads the new ones.
+    const updated = error.name === 'ChunkLoadError' || /dynamically imported module|importing a module script failed|loading chunk/i.test(error.message);
+    return <div className="space-y-3 text-sm">
+      <p role="alert">{updated ? 'Aglit was updated. Reload to open account setup.' : 'Couldn’t open account setup. Please try again.'}</p>
+      {!updated && error.message ? <p className="break-words text-xs text-[var(--aglit-color-secondary)]">{error.message}</p> : null}
+      <button type="button" onClick={updated ? () => window.location.reload() : this.props.onRetry}
+        className="rounded-xl bg-[var(--aglit-color-primary)] px-4 py-2 font-semibold text-[var(--aglit-color-on-primary)]">{updated ? 'Reload' : 'Try again'}</button>
+    </div>;
+  }
+}
 
 export interface ChatModelPickerProps {
   employeeId: string;
@@ -266,6 +291,9 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
 export function ChatModelPicker(props: ChatModelPickerProps) {
   const [open, setOpen] = useState(false);
   const [setupTarget, setSetupTarget] = useState<string | null>(null);
+  const [setupAttempt, setSetupAttempt] = useState(0);
+  // A failed lazy import is cached by React, so each retry needs its own loader.
+  const AgentModelsSettings = useMemo(() => lazy(loadAgentModelsSettings), [setupAttempt]);
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const setupScope = JSON.stringify([props.employeeId, props.deviceId, routeDeviceId, epoch]);
@@ -298,6 +326,7 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
       onClose={() => { setSetupTarget(null); catalog.retry(); close(); }}>
       <div className="p-5">
         {setupTarget === setupScope ? <AgentSettingsDeviceContext.Provider value={props.deviceId ?? routeDeviceId ?? undefined}>
+          <ModelSetupBoundary key={setupAttempt} onRetry={() => setSetupAttempt(value => value + 1)}>
           <Suspense fallback={<p role="status">Loading model settings…</p>}>
             <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts remoteDevice={!setupMatchesRoute || (!isMobileNativeRuntimeView() && !isElectronDesktopContext())}
               onRemoteSignInOpened={() => {
@@ -313,6 +342,7 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
                 window.setTimeout(() => { if (!navigateWithinApp(path)) window.location.assign(path); }, 180);
               }} />
           </Suspense>
+          </ModelSetupBoundary>
         </AgentSettingsDeviceContext.Provider> : <p role="status">The selected computer changed. Reopen this to add accounts or models.</p>}
       </div>
     </Dialog> : null}
