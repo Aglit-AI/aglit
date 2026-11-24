@@ -18,6 +18,7 @@ import { resolveMessageContentText } from './chat/text/TextMessageItem';
 import { TodoProofMedia, proofMediaKind } from './tasks/TodoProofMedia';
 import type { CompletedTodoProofItem } from './chat/text/completedTodoProofItems';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
+import { ReviewVerdict, focusNearbyComposer } from './tasks/TaskReviewCompletion';
 
 const changeRequest = (reason: string, flagged: string[]) => [
   'I reviewed your results and they are not right yet.',
@@ -30,7 +31,7 @@ const changeRequest = (reason: string, flagged: string[]) => [
 
 /**
  * One Ready for Review task as a rubric: the Employee's summary, then each to-do
- * with the proof it was marked done with. Looks good completes the task; typing in
+ * with the proof it was marked done with. Thumbs up completes the task; typing in
  * the chat input sends what should change (and any flagged to-dos) back to the chat.
  * Both first check the task again, so two reviewers do not both act on it.
  */
@@ -51,6 +52,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const [notice, setNotice] = useState('');
   const [openProof, setOpenProof] = useState<string | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
+  const verdictRoot = useRef<HTMLDivElement>(null);
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
 
@@ -207,12 +209,15 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
           : shown?.item.id === item.id ? 'bg-[var(--aglit-color-text)]' : 'bg-[var(--aglit-color-secondary)] opacity-40'}`} />
       </button>)}
     </div>}
-    {canDecide && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+    {canDecide && <div data-review-scope className="space-y-2">
+      <ReviewVerdict busy={busy} onDone={() => void approve()}
+        onNotDone={() => { setReason(current => current.trim() ? current : 'Not done yet: '); focusNearbyComposer(verdictRoot.current); }} />
+      <div ref={verdictRoot} data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
-      suggestedFollowUps={reason.trim() || flagged.size ? undefined : ['Looks good']}
-      onSendClick={override => void (override === 'Looks good' ? approve() : sendChanges())}
+      onSendClick={() => void sendChanges()}
       followUpDisabled={busy} isLoadingOverride={busy}
-      placeholder={flagged.size ? `What is wrong with the ${flagged.size} flagged ${flagged.size === 1 ? 'to-do' : 'to-dos'}?` : 'What should change?'} /></div>}
+      placeholder={flagged.size ? `What is wrong with the ${flagged.size} flagged ${flagged.size === 1 ? 'to-do' : 'to-dos'}?` : 'What should change?'} /></div>
+    </div>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </>;
