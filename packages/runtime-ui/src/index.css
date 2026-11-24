@@ -2611,6 +2611,15 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-ope
     border-radius: 20px;
   }
 
+/* The chat panel's stream-facing edge is square; square the stream's matching edge so
+   the split panes join without black rounded wedges at the seam. */
+html[data-aglit-mobile-layout='false']
+    .aglit-new-chat-desktop-frame.is-chat-open:not(.is-chat-only):not(.is-stream-fullscreen)
+    :is(.aglit-new-chat-stream-stage.is-chat-open, .aglit-new-chat-stream-primary) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 .aglit-new-chat-desktop-frame.is-stream-fullscreen {
   min-height: 100% !important;
   height: 100% !important;
@@ -2785,9 +2794,9 @@ html[data-aglit-mobile-layout='false']:has(.aglit-web-chat-dock :is(.aglit-web-m
   bottom: 0;
 }
 
+/* An expanded chat is the focus: its own composer takes input, so hide the new-chat one. */
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-open > .aglit-new-chat-composer-dock {
-  right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
-  width: auto;
+  display: none;
 }
 
 .aglit-new-chat-composer,
