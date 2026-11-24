@@ -398,7 +398,8 @@ let coldCount = 0;
 const coldWaiters: Array<() => void> = [];
 async function acquireColdSlot(): Promise<() => void> {
   if (coldCount >= 2) {
-    if (coldWaiters.length >= 32) throw Error('Native history reader capacity reached');
+    // Two cold readers bound the spawned processes. Further reads wait their turn:
+    // rejecting them failed every chat open on a busy device without saving work.
     await new Promise<void>(resolve => coldWaiters.push(resolve));
   } else coldCount++;
   let released = false;
