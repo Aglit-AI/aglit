@@ -12,6 +12,10 @@ export interface RemoteSessionLocation {
   timezone?: string | null;
   /** Network operator the request came through, e.g. "Comcast Cable". */
   network?: string | null;
+  /** Tailscale address of the requester (Staging over the tailnet). */
+  tailnetAddress?: string | null;
+  /** The requesting device, resolved on the approving device with `tailscale whois`. */
+  tailnetDevice?: { name: string; os?: string | null; owner?: string | null } | null;
   accuracyRadiusKm?: number | null;
   lookupSource?: string | null;
   resolvedAt?: string | null;

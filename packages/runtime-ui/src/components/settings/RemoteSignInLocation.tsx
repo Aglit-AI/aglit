@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MapPin } from 'lucide-react';
+import { MapPin, Network } from 'lucide-react';
 import type { RemoteSessionLocation } from '@aglit-ai/types';
 
 const TILE = 256;
@@ -66,15 +66,32 @@ export function SignInLocationMap({ location }: { location?: RemoteSessionLocati
 
 export function SignInLocationLine({ location }: { location?: RemoteSessionLocation | null }) {
   const label = formatSignInLocation(location);
-  if (!label) return null;
+  const device = location?.tailnetDevice;
+  if (!label && !device) return null;
   return (
-    <p className="mt-2 flex items-start gap-1.5 text-sm text-[var(--aglit-color-text)]"
-      title="Approximate location based on the network address. A VPN or private relay can show a different place.">
-      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--aglit-color-secondary)]" />
-      <span className="min-w-0 break-words">
-        {label}
-        {location?.network && <span className="text-[var(--aglit-color-secondary)]"> · {location.network}</span>}
-      </span>
-    </p>
+    <>
+      {device && (
+        <p className="mt-2 flex items-start gap-1.5 text-sm text-[var(--aglit-color-text)]"
+          title="Named by Tailscale on this computer from the address the request came from.">
+          <Network className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--aglit-color-secondary)]" />
+          <span className="min-w-0 break-words">
+            On {device.name}
+            <span className="text-[var(--aglit-color-secondary)]">
+              {' · Tailscale'}{device.owner ? ` · ${device.owner}` : ''}
+            </span>
+          </span>
+        </p>
+      )}
+      {label && (
+        <p className="mt-2 flex items-start gap-1.5 text-sm text-[var(--aglit-color-text)]"
+          title="Approximate location based on the network address. A VPN or private relay can show a different place.">
+          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--aglit-color-secondary)]" />
+          <span className="min-w-0 break-words">
+            {label}
+            {location?.network && <span className="text-[var(--aglit-color-secondary)]"> · {location.network}</span>}
+          </span>
+        </p>
+      )}
+    </>
   );
 }
