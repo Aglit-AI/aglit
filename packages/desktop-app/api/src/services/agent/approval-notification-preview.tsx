@@ -332,9 +332,25 @@ export async function createApprovalNotificationPreview(input: {
   toolExecutionId: string;
   execution: ToolExecutionRecord;
   approvalRequest: string;
+  riskScore?: number;
   sourceImageAssetUri?: string | null;
   sensitiveText?: boolean;
 }): Promise<string | null> {
+  const approvalDirectory = path.join(input.sessionPath, 'approval-notifications');
+  const baseName = `approval-${input.toolExecutionId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const question = input.sensitiveText ? 'Approval required' : input.approvalRequest;
+  try {
+    await fs.promises.mkdir(approvalDirectory, { recursive: true });
+    await fs.promises.writeFile(path.join(approvalDirectory, `${baseName}.json`), `${JSON.stringify({
+      tool: input.execution.toolName,
+      summary: input.sensitiveText ? 'Sensitive request details redacted' :
+        normalizeText(input.execution.metadata?.toolReason) || input.execution.presentation.displayName,
+      risk: input.riskScore ?? null,
+      question,
+    }, null, 2)}\n`, { mode: 0o600 });
+  } catch (error) {
+    console.warn('[tool-preview-capture] Could not persist approval text:', error instanceof Error ? error.name : 'Error');
+  }
   try {
     const sourcePath = input.sensitiveText
       ? null
@@ -367,21 +383,17 @@ export async function createApprovalNotificationPreview(input: {
           },
         } as ToolExecutionRecord)
       : input.execution;
-    const name = `approval-${input.toolExecutionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
-    const notificationName = name.replace(/\.png$/, '-notification.png');
-    const notificationPath = path.join(
-      input.sessionPath,
-      'approval-notifications',
-      notificationName
-    );
+    const name = `${baseName}.png`;
+    const notificationName = `${baseName}-notification.png`;
+    const notificationPath = path.join(approvalDirectory, notificationName);
     const ok = await captureToolPreviewImage(
       {
         execution,
         phase: 'request',
-        approvalRequest: input.sensitiveText ? 'Approval required' : input.approvalRequest,
+        approvalRequest: question,
         sourceImage,
       },
-      path.join(input.sessionPath, 'approval-notifications', name),
+      path.join(approvalDirectory, name),
       notificationPath
     );
     return ok
