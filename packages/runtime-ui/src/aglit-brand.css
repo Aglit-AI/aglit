@@ -310,6 +310,16 @@ html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat
 .aglit-motion-page[data-motion-state='closed'] { animation: aglit-page-out 160ms ease-in both; }
 .aglit-motion-fade { animation: aglit-fade-in 200ms ease-out both; }
 .aglit-motion-dialog { animation: aglit-pop-in 200ms var(--aglit-ease-out) both; --aglit-pop-y: 6px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-aglit-motion-card] {
+    animation: aglit-route-in var(--aglit-motion-slow) var(--aglit-ease-out)
+      var(--aglit-dock-card-delay, 0ms) backwards;
+  }
+  [data-aglit-motion-card]:nth-child(2) { --aglit-dock-card-delay: 24ms; }
+  [data-aglit-motion-card]:nth-child(3) { --aglit-dock-card-delay: 48ms; }
+  [data-aglit-motion-card]:nth-child(n+4) { --aglit-dock-card-delay: 72ms; }
+}
 /* Desktop previews fade over the device icon once a frame has painted. */
 .aglit-motion-thumb { opacity: 0; transition: opacity 220ms ease-out; }
 .aglit-motion-thumb[data-painted='true'] { opacity: 1; }
