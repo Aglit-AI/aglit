@@ -236,14 +236,17 @@ export function createLiteLLMAccountTransport(deps: {
         stage = 'account-binding';
         await live();
         let admitted = connection(await deps.readBinding(), deps);
-        let model = admitted.models.get(payload.model);
+        // The watchdog below lives as long as the stream; give it the model id, not the
+        // parsed request, so the conversation copy is collectable once sent to the worker.
+        const requestedModel = payload.model as string;
+        let model = admitted.models.get(requestedModel);
         if (!model) throw denied();
         if (deps.prepare) {
           stage = 'runtime-preparation';
           await deps.prepare();
           await live();
           admitted = connection(await deps.readBinding(), deps);
-          model = admitted.models.get(payload.model);
+          model = admitted.models.get(requestedModel);
           if (!model) throw denied();
         }
         await live();
@@ -273,7 +276,7 @@ export function createLiteLLMAccountTransport(deps: {
           // supplies the next request's bearer while the current response drains.
           if (latest.url !== admitted.url || latest.credentialKind !== admitted.credentialKind ||
               latest.upstreamAccountId !== admitted.upstreamAccountId ||
-              latest.models.get(payload.model as string) !== model || controller.signal.aborted) throw denied();
+              latest.models.get(requestedModel) !== model || controller.signal.aborted) throw denied();
           verifiedAt = Date.now();
         };
         // Streams emit many chunks per second; re-reading protected credentials for

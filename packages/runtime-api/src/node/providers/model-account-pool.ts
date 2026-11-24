@@ -20,6 +20,11 @@ export type ModelAccountPoolPolicyState = {
 };
 export const createModelAccountPoolPolicyState = (): ModelAccountPoolPolicyState => ({ failures: new Map(), sticky: new Map(), responses: new Map(), cursor: 0 });
 
+function routingFields(body: Buffer): { model: unknown; previousResponseId: unknown; affinity: string | undefined } {
+  const request = JSON.parse(body.toString('utf8'));
+  return { model: request?.model, previousResponseId: request?.previous_response_id, affinity: accountAffinity(request) ?? undefined };
+}
+
 /** A pool is an explicit native-owned set of accounts for one owner. It never
  * falls back to another model, owner, pool or ambient credential. */
 export function createModelAccountPool(deps: {
@@ -56,19 +61,21 @@ export function createModelAccountPool(deps: {
     async dispatch(body: Buffer, signal: AbortSignal, affinityKey?: string) {
       if (!Buffer.isBuffer(body) || !body.length) throw unavailable();
       body = Buffer.from(body);
-      const request = JSON.parse(body.toString('utf8'));
-      affinityKey ??= accountAffinity(request) ?? undefined;
-      if (typeof request?.model !== 'string' || !request.model || affinityKey !== undefined && (!affinityKey || affinityKey.length > 512)) throw unavailable();
+      // Keep only the routing fields. The stream closures below share this scope,
+      // so holding the parsed request kept a full conversation copy alive per stream.
+      const { model: requestedModel, previousResponseId, affinity: requestAffinity } = routingFields(body);
+      affinityKey ??= requestAffinity;
+      if (typeof requestedModel !== 'string' || !requestedModel || affinityKey !== undefined && (!affinityKey || affinityKey.length > 512)) throw unavailable();
       const attempted = new Set<string>();
       const affinity = affinityKey ? createHash('sha256').update(deps.poolId + '\n' + affinityKey).digest('hex') : undefined;
       // Stateful Responses continuations cannot migrate between accounts. Full
       // input/tool-result histories can be retried before the stream is exposed.
-      const priorAccount = typeof request.previous_response_id === 'string' ? responses.get(request.previous_response_id) : undefined;
+      const priorAccount = typeof previousResponseId === 'string' ? responses.get(previousResponseId) : undefined;
       const affinityAccount = affinity ? sticky.get(affinity) : undefined;
       if (priorAccount && affinityAccount && priorAccount !== affinityAccount) throw unavailable();
       const initial = await read();
-      const pinned = priorAccount ?? affinityAccount ?? (request.previous_response_id && initial.length === 1 ? initial[0].id : undefined);
-      if (request.previous_response_id && !pinned) throw unavailable();
+      const pinned = priorAccount ?? affinityAccount ?? (previousResponseId && initial.length === 1 ? initial[0].id : undefined);
+      if (previousResponseId && !pinned) throw unavailable();
       const hash = affinity ? Number.parseInt(affinity.slice(0, 8), 16) : policy.cursor++ >>> 0;
       for (let attempt = 0; attempt < 128; attempt++) {
         signal.throwIfAborted();
@@ -77,8 +84,8 @@ export function createModelAccountPool(deps: {
           sticky: pinned ? accounts.findIndex(value => value.id === pinned) : undefined,
           available: index => {
             const account = accounts[index], failure = failures.get(account.id);
-            return account.available && account.models.includes(request.model) && (account.expiresAt ?? Infinity) > now() &&
-              !attempted.has(account.id) && (!request.previous_response_id || account.id === pinned) &&
+            return account.available && account.models.includes(requestedModel) && (account.expiresAt ?? Infinity) > now() &&
+              !attempted.has(account.id) && (!previousResponseId || account.id === pinned) &&
               (!failure || failure.revision !== account.revision || failure.retryAt <= now());
           } });
         if (index < 0) throw unavailable();
@@ -89,10 +96,10 @@ export function createModelAccountPool(deps: {
         catch (error) { transport.close(); throw error; } // Unknown failures/owner revocation never authorize a retry.
         try {
           const current = (await read()).find(value => value.id === account.id);
-          if (!current || current.revision !== account.revision || !current.models.includes(request.model) ||
+          if (!current || current.revision !== account.revision || !current.models.includes(requestedModel) ||
               (current.expiresAt ?? Infinity) <= now() || signal.aborted) throw unavailable();
           const status = result.response.status;
-          if ([401, 403, 429, 500, 502, 503, 504].includes(status) && !request.previous_response_id) {
+          if ([401, 403, 429, 500, 502, 503, 504].includes(status) && !previousResponseId) {
             failures.set(account.id, { revision: account.revision,
               retryAt: status === 401 || status === 403 ? Infinity : accountRetryAt(result.response.headers.get('retry-after'), now(), 60000, status === 429) });
             await result.release(); transport.close(); continue;
@@ -103,6 +110,8 @@ export function createModelAccountPool(deps: {
             sticky.set(affinity, account.id);
           }
           // No retry is possible after returning a response body to the harness.
+          // Nor is the request needed again; release its copy before the stream drains.
+          body = Buffer.alloc(0);
           let released = false;
           const release = async () => { if (released) return; released = true; try { await result.release(); } finally { transport.close(); } };
           if (!result.response.ok || !result.response.body) return { response: result.response, release };
