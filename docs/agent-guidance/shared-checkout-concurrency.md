@@ -30,7 +30,13 @@ was deleted; the branch and the files simply disagreed.
    updates every file the move changes and three-way merges files that carry
    someone's uncommitted edits.
 4. **Conflicts stop the operation and name the paths.** No tool resolves a
-   conflict by picking a side. The path's owner merges it.
+   conflict by picking a side. The path's owner merges it. One exception holds
+   nothing anyone wrote: when the local version of a file (a commit made on the
+   shared checkout, or the file on disk) is byte-identical to a version the
+   incoming history already published, the advance takes the newest incoming
+   version and prints `took the published version: <path>`. This is what
+   unsticks a checkout where a change was committed locally and also published
+   from elsewhere.
 
 ## Commands
 

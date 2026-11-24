@@ -15,11 +15,16 @@
 // For every file the move changes:
 //   on disk == old commit      -> replaced with the new content (it was nobody's edit)
 //   on disk == new commit      -> left alone
+//   on disk == a version the move publishes along the way
+//                              -> replaced with the new content (a stale copy, not an edit)
 //   on disk has local edits    -> three-way merged in place (old = base, disk = ours, new = theirs);
 //                                 the edits stay uncommitted on top of the new content
 //   merge conflict, a local file where the move adds/deletes one, or a path leased
 //   by someone else            -> nothing is written, the branch does not move, and
 //                                 the paths are listed for their owners
+// With --merge, a path both sides changed resolves to the incoming version when the
+// branch's own version of it already appears in the incoming history (the same change
+// was committed here and published elsewhere); any other both-changed path still stops.
 // The branch moves last, with a compare-and-swap on its old value.
 // The desktop app uses advanceSharedCheckout() for the project page's Sync.
 // Policy: docs/agent-guidance/shared-checkout-concurrency.md
@@ -56,24 +61,61 @@ function entryMode(git, commit, file) {
   return line ? line.split(/\s+/)[0] : null;
 }
 
-/** Merge `ref` into `head` without touching the checkout. Returns {target, conflicts}. */
+/**
+ * Every version of `file` that a commit in from..to wrote. A local copy that is
+ * byte-identical to one of them holds nothing unpublished: it is a stale copy of
+ * upstream work (for example a change committed on the shared checkout and also
+ * published from elsewhere), so the newest upstream version can replace it.
+ */
+function publishedBlobs(git, from, to, file) {
+  const out = git.text(['log', '--raw', '--no-renames', '--no-abbrev', '--format=', `${from}..${to}`, '--', file]);
+  const blobs = new Set();
+  for (const line of out.split('\n')) {
+    const fields = line.startsWith(':') ? line.split('\t')[0].split(' ') : null;
+    if (fields && fields[3] !== ZERO) blobs.add(fields[3]);
+  }
+  return blobs;
+}
+
+/** Merge `ref` into `head` without touching the checkout. Returns {target, conflicts, autoResolved}. */
 function mergeCommit(git, head, ref, branch, resolutions = {}) {
   const other = git.text(['rev-parse', '--verify', `${ref}^{commit}`]);
-  if (git.run(['merge-base', '--is-ancestor', other, head], { allowFail: true }).status === 0) return { target: head, conflicts: [] };
-  if (git.run(['merge-base', '--is-ancestor', head, other], { allowFail: true }).status === 0) return { target: other, conflicts: [] };
+  if (git.run(['merge-base', '--is-ancestor', other, head], { allowFail: true }).status === 0) return { target: head, conflicts: [], autoResolved: [] };
+  if (git.run(['merge-base', '--is-ancestor', head, other], { allowFail: true }).status === 0) return { target: other, conflicts: [], autoResolved: [] };
   const result = git.run(['merge-tree', '--write-tree', '--name-only', '--no-messages', head, other], { allowFail: true });
   const lines = String(result.stdout).trim().split('\n');
   let tree = lines[0];
+  const autoResolved = [];
   if (result.status !== 0) {
     if (result.status !== 1 || !/^[a-f0-9]{40}$/.test(tree)) throw Error(`git merge-tree failed: ${String(result.stderr).trim()}`);
     const conflicted = [...new Set(lines.slice(1).filter(Boolean))];
-    const unresolved = conflicted.filter(file => !Object.hasOwn(resolutions, file));
-    if (unresolved.length) return { target: null, conflicts: unresolved.map(file => ({ path: file, reason: `${ref} and ${branch.replace(/^refs\/heads\//, '')} both changed it`, kind: 'merge' })) };
+    const base = git.text(['merge-base', head, other]);
+    const blobAt = (commit, file) => {
+      const line = git.text(['ls-tree', commit, '--', file]);
+      return line ? { mode: line.split(/\s+/)[0], blob: line.split(/\s+/)[2] } : null;
+    };
+    const upstreamEntry = new Map();
+    for (const file of conflicted) {
+      if (Object.hasOwn(resolutions, file)) continue;
+      const ours = blobAt(head, file);
+      if (ours && ours.mode !== '160000' && publishedBlobs(git, base, other, file).has(ours.blob)) {
+        upstreamEntry.set(file, blobAt(other, file));
+        autoResolved.push({ path: file, reason: `${branch.replace(/^refs\/heads\//, '')}'s version was already published in ${ref}` });
+      }
+    }
+    const unresolved = conflicted.filter(file => !Object.hasOwn(resolutions, file) && !upstreamEntry.has(file));
+    if (unresolved.length) return { target: null, autoResolved, conflicts: unresolved.map(file => ({ path: file, reason: `${ref} and ${branch.replace(/^refs\/heads\//, '')} both changed it`, kind: 'merge' })) };
     const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-resolve-'));
     try {
       const scratch = createGit(git.cwd, { GIT_INDEX_FILE: path.join(indexDir, 'index') }, { hooks: false });
       scratch.run(['read-tree', tree]);
       for (const file of conflicted) {
+        if (upstreamEntry.has(file)) {
+          const entry = upstreamEntry.get(file);
+          if (!entry) scratch.run(['update-index', '--force-remove', '--', file]);
+          else writeIndexInfo(scratch, [`${entry.mode} ${entry.blob}\t${file}`]);
+          continue;
+        }
         const source = resolutions[file];
         if (source === null) { scratch.run(['update-index', '--force-remove', '--', file]); continue; }
         const blob = git.text(['hash-object', '-w', '--path', file, source]);
@@ -84,7 +126,7 @@ function mergeCommit(git, head, ref, branch, resolutions = {}) {
     } finally { fs.rmSync(indexDir, { recursive: true, force: true }); }
   }
   const message = `Merge ${ref} into ${branch.replace(/^refs\/heads\//, '')}`;
-  return { target: git.text(['commit-tree', tree, '-p', head, '-p', other, '-m', message]), conflicts: [] };
+  return { target: git.text(['commit-tree', tree, '-p', head, '-p', other, '-m', message]), conflicts: [], autoResolved };
 }
 
 /** Plan (and unless dryRun, apply) an advance. Never throws for conflicts: they are returned. */
@@ -96,9 +138,10 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
   const release = dryRun ? () => {} : acquireLock(gitDir, 'aglit-advance.lock');
   try {
     const head = git.text(['rev-parse', 'HEAD']);
-    const result = { branch, head, target: head, plan: [], conflicts: [], advanced: false };
+    const result = { branch, head, target: head, plan: [], conflicts: [], autoResolved: [], advanced: false };
     if (merge) {
       const merged = mergeCommit(git, head, merge, branch, resolutions);
+      result.autoResolved.push(...merged.autoResolved);
       if (merged.conflicts.length) return { ...result, target: null, conflicts: merged.conflicts };
       result.target = merged.target;
     } else {
@@ -122,6 +165,13 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
       if (atOld) { plan.push({ ...entry, action: entry.status === 'D' ? 'delete' : 'write', disk }); continue; }
       if (Object.hasOwn(localResolutions, entry.path) && localResolutions[entry.path] !== null && entry.newMode !== '120000') {
         plan.push({ ...entry, action: 'merge', disk, content: fs.readFileSync(localResolutions[entry.path]) });
+        continue;
+      }
+      // The "edit" on disk is an exact copy of a version the move itself publishes:
+      // nothing of anyone's is unpublished, so take the newest version.
+      if (disk && disk.mode !== 'other' && publishedBlobs(git, head, result.target, entry.path).has(disk.blob)) {
+        plan.push({ ...entry, action: entry.status === 'D' ? 'delete' : 'write', disk });
+        result.autoResolved.push({ path: entry.path, reason: 'the file on disk was an already published version' });
         continue;
       }
       if (entry.status !== 'M' || !disk || disk.mode === '120000' || entry.newMode === '120000') {
@@ -180,6 +230,7 @@ if (require.main === module) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const result = advanceSharedCheckout({ ...opts, root: repoRoot() });
+    for (const item of result.autoResolved) console.log(`  took the published version: ${item.path} (${item.reason})`);
     if (result.conflicts.length) {
       console.error(`Not advancing ${result.branch}; ${result.conflicts.length} path(s) need their owner first:\n  ${result.conflicts.map(item => `${item.path} (${item.reason})`).join('\n  ')}`);
       if (result.conflicts.some(item => item.kind === 'merge')) console.error('Resolve them with --resolve <path>=<file> (committed content), under a path lease.');
