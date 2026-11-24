@@ -18,7 +18,7 @@ export function useApprovalToolExecution(approval: SessionPausedAction): ToolExe
 
 /** Scrolls on its own, so long previews stay readable. */
 export function ApprovalToolPreview({ execution, sessionId }: { execution: ToolExecutionRecord; sessionId?: string | null }) {
-  return <div className="max-h-56 overflow-y-auto overscroll-contain rounded-xl text-xs">
+  return <div className="max-h-40 overflow-y-auto overscroll-contain rounded-xl text-xs">
     <ToolPreviewBodyProvider value={true}>
       <FormattedToolRequestAndResponse execution={execution} showHeader={false} showResponse={false}
         sessionId={sessionId} showApprovalFallback />

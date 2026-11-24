@@ -3,7 +3,6 @@ import type { SessionPausedAction } from '@aglit-ai/types';
 import { MousePointerClick } from 'lucide-react';
 import { SecureImage } from '../shared/SecureMedia';
 import type { ApprovalPreview } from '../chat/dialog/approvalPreview';
-import { LiquidGlass } from '../glass/LiquidGlass';
 import { ApprovalActions } from './ApprovalActions';
 import { ApprovalToolPreview, useApprovalToolExecution } from './ApprovalToolPreview';
 
@@ -54,12 +53,12 @@ export function ApprovalCard({
   const details = onDetails && <button type="button" onClick={onDetails}
     className={`mr-auto text-xs font-medium ${muted} underline-offset-4 hover:underline`}>Details</button>;
 
-  const card = <div className="space-y-2">
+  const card = <div className="space-y-1.5">
     {header}
     <p className={`whitespace-pre-wrap break-words text-sm font-semibold leading-snug ${ink}`}>{question}</p>
     {!target && toolExecution ? <ApprovalToolPreview execution={toolExecution} sessionId={approval.sessionId} />
       : subject && subject !== question && <p className={`line-clamp-2 break-all font-mono text-xs ${muted}`}>{subject}</p>}
-    {target?.frameSrc && <figure data-swipe-ignore className="relative max-w-[13rem] overflow-hidden rounded-lg bg-black shadow-[0_0_0_0.5px_rgba(15,23,42,0.18),0_6px_16px_-10px_rgba(0,0,0,0.45)]">
+    {target?.frameSrc && <figure data-swipe-ignore className="relative max-w-[11rem] overflow-hidden rounded-lg bg-black shadow-[0_0_0_0.5px_rgba(15,23,42,0.18),0_6px_16px_-10px_rgba(0,0,0,0.45)]">
       <div className="relative">
         <SecureImage src={target.frameSrc} alt={target.streamLabel ? `Screen: ${target.streamLabel}` : 'The screen this acts on'}
           className="block h-auto w-full" loading="eager" />
@@ -75,7 +74,7 @@ export function ApprovalCard({
       </figcaption>}
     </figure>}
     {!canDecide && denialReason && <p className={`text-xs ${muted}`}>{denialReason}</p>}
-    <div className="pt-0.5">
+    <div>
       <ApprovalActions rejecting={rejecting} onRejectingChange={next => { if (!next || enabled) setRejecting(next); }}
         canDecide={canDecide} busy={busy} onApprove={onApprove} onReject={onReject} leading={details} />
     </div>
@@ -84,7 +83,7 @@ export function ApprovalCard({
   return <>{frame(card)}</>;
 }
 
-/** A glass card. */
+/** In a chat the card sits on the same surface as the rest of the chat. */
 function defaultFrame(card: ReactNode) {
-  return <LiquidGlass className="rounded-2xl p-3">{card}</LiquidGlass>;
+  return <section className="rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-2.5 text-[var(--aglit-color-text)]">{card}</section>;
 }
