@@ -185,7 +185,9 @@ export const Dialog = memo(function Dialog({
   const isNarrow = isMobileLayoutViewport({ innerWidth: viewportSize.width, innerHeight: viewportSize.height });
   const mobileEmbed = isMobileWebViewEmbed();
   const mobilePage = (isNarrow && compactNavigation) || mobileEmbed;
-  const compactFullscreen = fullScreen || mobilePage || (isCompact && fullScreenOnCompact);
+  // Full page at the phone-layout width, like everything else; wider windows
+  // keep the glass modal.
+  const compactFullscreen = fullScreen || mobilePage || (isNarrow && fullScreenOnCompact);
   const mobileSheet = false;
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
     () => ({ isCompact, isMobilePage: mobilePage }),
@@ -328,7 +330,7 @@ export const Dialog = memo(function Dialog({
           <ResponsiveOverlaySurface
             mobileSheet={mobileSheet}
             unstyled={variant !== 'default'}
-            className={`relative w-full flex flex-col overflow-hidden ${!mobilePage && !compactFullscreen ? 'aglit-motion-dialog' : ''} ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
+            className={`relative w-full flex flex-col overflow-hidden ${mobilePage ? '' : compactFullscreen ? 'aglit-motion-page' : 'aglit-motion-dialog'} ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
               compactFullscreen
                 ? 'h-full max-w-none rounded-none'
                 : mobileSheet

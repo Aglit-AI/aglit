@@ -559,10 +559,27 @@ html.dark {
 .aglit-web-mini-chat-dialog [data-message-timestamp] { display: none; }
 .aglit-stream-tray-root:not([data-open]) .stream-preview-label { display: none; }
 
-/* Chat header details dropdown uses the menu glass. */
-:root:root .aglit-chat-header-details {
-  background-color: var(--aglit-menu-glass-fill) !important;
-  -webkit-backdrop-filter: var(--aglit-glass-filter);
-  backdrop-filter: var(--aglit-glass-filter);
-  border-color: var(--aglit-glass-edge);
+/* Mini chat cards: a little more glass so the page shows through, with text
+   kept on a dense enough fill to read. */
+:root:root .aglit-web-mini-chat.aglit-remote-chat-light-theme {
+  --aglit-chat-glass-opacity: 0.84;
+  -webkit-backdrop-filter: blur(30px) saturate(1.7);
+  backdrop-filter: blur(30px) saturate(1.7);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:root .aglit-web-mini-chat.aglit-remote-chat-light-theme { --aglit-chat-glass-opacity: 1; }
+}
+/* The chat title (task ID, title, employee) opens the chat settings dialog. */
+.aglit-chat-header-title-button { transition: opacity 140ms var(--aglit-ease-out); }
+.aglit-chat-header-title-button:not(:disabled):hover { opacity: 0.75; }
+.aglit-chat-header-title-button:focus-visible { outline: 2px solid rgb(var(--aglit-color-focus-rgb)); outline-offset: 2px; }
+/* Full-page dialogs (phone width or explicit full screen) are glass sheets
+   too, matching the phone pages: dense enough to read, page faintly visible. */
+:root:root :is(.aglit-overlay-surface, [data-appearance-surface="dialog"])[data-dialog-layout="compact-fullscreen"] {
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.86) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(1.7);
+  backdrop-filter: blur(36px) saturate(1.7);
+}
+:root:root [data-dialog-layout="compact-fullscreen"] .bg-white {
+  background-color: rgb(var(--aglit-color-raised-rgb) / 0.42) !important;
 }
