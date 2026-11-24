@@ -365,7 +365,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/runtime-api/provider/codex-release.json');
   // Windows process identity module; the dispatcher and publication owner listed here import it.
   paths.add('packages/pipeline-app/src/windows-process-native.cjs');
-  for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs'])paths.add(relative);
+  for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs','packages/desktop-app/scripts/utils/pe-authenticode.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.ps1'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){
    // Host bundles the same fixed clone source even when the Windows branch never executes it.

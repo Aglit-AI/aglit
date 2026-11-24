@@ -58,7 +58,8 @@ if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
   const signerNames = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_KEY_PASSWORD',
     'WIN_CERT_SUBJECT', 'WIN_CERT_SHA1',
     'WIN_CERTIFICATE_SUBJECT', 'WIN_CERTIFICATE_SHA1', 'AGLIT_WIN_CERT_SUBJECT', 'AGLIT_WIN_CERT_SHA1',
-    'AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT', 'AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
+    'AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT', 'AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT',
+    ...require('./scripts/utils/windows-artifact-signing.cjs').ENVIRONMENT_NAMES];
   if (!unsignedGithubWindows || process.platform !== 'win32' || process.arch !== 'x64' ||
       process.env.AGLIT_GITHUB_RELEASE !== '1' || process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app' ||
       process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' || process.env.SKIP_CODE_SIGNING !== '1' ||
@@ -603,6 +604,16 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
       })) throw Error('Non-target native dependency was packaged');
     }
   };
+}
+
+// Azure Artifact Signing for signed Windows builds: electron-builder's own
+// pass plus an afterSign pass over every PE file. It runs inside the pinned
+// resource verifiers below, which then admit only Authenticode-only changes.
+const windowsArtifactSigning = process.platform === 'win32' && !process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY &&
+  require('./scripts/utils/windows-artifact-signing.cjs').configure(config, __dirname);
+if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app' &&
+    !process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY && !windowsArtifactSigning && !winCertSubject && !winCertSha1) {
+  throw new Error('Signed Windows Desktop release needs Artifact Signing settings or a certificate-store signer');
 }
 
 if (['darwin','win32'].includes(process.platform) && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
