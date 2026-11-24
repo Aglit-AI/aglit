@@ -80,6 +80,8 @@ export class StreamStateRepository {
   private readonly diskHydratedStateKeys = new Set<string>();
   private readonly stateSubscribers = new Map<string, Set<(state: Record<string, any>) => void>>();
   private readonly dirtyKeys = new Set<string>();
+  // Keep failed or superseded writes resident until this exact write generation persists.
+  private readonly unpersistedStateWrites = new Map<string, symbol>();
   private flushTimer: NodeJS.Timeout | null = null;
 
   // Deprecated: Use inMemoryState instead
@@ -1982,6 +1984,9 @@ export class StreamStateRepository {
   }
 
   private writeStateToDisk(agent: string, session: string, state: Record<string, any>): void {
+    const cacheKey = this.cacheKey(agent, session);
+    const generation = Symbol();
+    this.unpersistedStateWrites.set(cacheKey, generation);
     const safeStringify = (value: any): string => {
       const seen = new WeakSet();
       return JSON.stringify(
@@ -2018,6 +2023,9 @@ export class StreamStateRepository {
         const serialized = safeStringify(state);
         await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
         await fs.promises.rename(tmpPath, statePath);
+        if (this.unpersistedStateWrites.get(cacheKey) === generation) {
+          this.unpersistedStateWrites.delete(cacheKey);
+        }
       },
       error => {
         console.warn(
@@ -2418,6 +2426,7 @@ export class StreamStateRepository {
   /** Only fully persisted sessions with no live stream, reader, writer or subscriber. */
   private isSessionStateEvictable(key: string): boolean {
     if (
+      this.unpersistedStateWrites.has(key) ||
       this.dirtyKeys.has(key) ||
       this.pendingStateWrites.has(key) ||
       (this.stateSubscribers.get(key)?.size ?? 0) > 0 ||
