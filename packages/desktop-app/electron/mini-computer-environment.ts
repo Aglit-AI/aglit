@@ -12,9 +12,7 @@ if (miniComputerCliRuntime) {
     throw Error('Mini computer, managed employee and physical Computer Use launches must remain separate');
   const profile = miniComputerCliRuntime.profile;
   Object.assign(process.env, {
-    // Permit the existing authenticated, OS-approved Anywhere Access flow.
-    // Installation initializes its setting off; account IDs never enable it.
-    AGLIT_LOCAL_GUEST:'1', AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED:'1',
+    AGLIT_LOCAL_GUEST:'1', AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED:process.platform==='darwin'?'0':'1',
     AGLIT_REMOTE_ACCESS_ENABLED:'1', AGLIT_REMOTE_ACCESS_DEVICE_ID:'', AGLIT_MANAGED_DEVICE_ID:'',
     AGLIT_MANAGED_DEVICE:'0', AGLIT_MANAGED_RUNTIME:'0', AGLIT_RUNTIME_MODE:'production', NODE_ENV:'production',
     AGLIT_USER_DATA_PATH:profile, AGLIT_ELECTRON_USER_DATA_PATH:profile,
