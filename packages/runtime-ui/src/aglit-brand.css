@@ -556,13 +556,14 @@ html.dark {
 /* Mini (docked) chats: less text. Sender names stay because reassigned chats
    can have several agents and people; the time shows on hovering the name.
    Small stream tiles drop their title pill; hover or long press shows it. */
-.aglit-web-mini-chat-dialog [data-message-timestamp] { display: none; }
-/* Mini chats: a small darkened letter circle before each sender name. */
-.aglit-web-mini-chat-dialog [data-message-sender-row] .aglit-participant-avatar {
+/* Chat timelines: no time beside sender names; hovering the name shows it. */
+[data-message-sender-row] [data-message-timestamp] { display: none; }
+/* Chat timelines: a small darkened letter circle before each sender name. */
+:root [data-message-sender-row] .aglit-participant-avatar {
   width: 1rem; height: 1rem; font-size: 8px; border-width: 0;
   background-color: rgb(23 23 23 / 0.1); color: rgb(38 38 38);
 }
-html.dark .aglit-web-mini-chat-dialog [data-message-sender-row] .aglit-participant-avatar {
+html.dark [data-message-sender-row] .aglit-participant-avatar {
   background-color: rgb(255 255 255 / 0.14); color: rgb(229 229 229);
 }
 .aglit-stream-tray-root:not([data-open]) .stream-preview-label { display: none; }
