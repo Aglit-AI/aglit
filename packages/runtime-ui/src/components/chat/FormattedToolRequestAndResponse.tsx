@@ -48,6 +48,7 @@ import { readTerminalCloseResult } from './tool-previews/terminal-action-preview
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { PipelinePreview } from './tool-previews/PipelinePreview';
+import { ProjectActionPreview, projectActionOf } from './tool-previews/ProjectActionPreview';
 import { toolResultImage } from './tool-previews/toolResultImage';
 import {
   StandardVisualActionPreview,
@@ -964,6 +965,10 @@ function FormattedToolRequestAndResponseComponent({
   if (typedToolId === 'p1_employee' && argsRecord.action === 'list_devices') {
     return showResponse ? execution.isError ? fallbackResponse : <DeviceDiscoveryPreview result={result} />
       : <p className="text-[10px] text-muted-foreground">Find registered devices and their available controls.</p>;
+  }
+  const projectAction = projectActionOf(normalizedToolId, argsRecord.action);
+  if (projectAction) {
+    return <ProjectActionPreview action={projectAction} args={argsRecord} result={result} response={showResponse} isError={execution.isError} />;
   }
   if (normalizedToolId === 'p1_pipeline') {
     return <PipelinePreview args={argsRecord} result={result} response={showResponse} isError={execution.isError} />;
