@@ -9,10 +9,8 @@ import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
 import type { OpenTodoChat } from './approvalOversightModel';
-import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 import { ChatScreenStage, GlassComposer, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
 
-const bigAction = '!min-h-11 !text-sm';
 
 async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: OpenTodoChat, signal: AbortSignal) {
   const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
@@ -208,12 +206,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
         ? <>Said <span className="font-medium">“{lastWords(replyText)}”</span> and stopped.</>
         : <>Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.</>}
     </p>
-    <button type="button" disabled={locked} onClick={() => void continueWork()}
-      className={`${glassButtonClass} ${glassPrimaryClass} w-full ${bigAction}`}>
-      {busy === 'continue' ? 'Checking…' : 'Continue'}
-    </button>
-    <GlassComposer value={draft} onChange={setDraft} onSubmit={() => void send()} disabled={locked}
-      busy={busy === 'send'} placeholder="Or tell it what to do…" label="Tell the employee what to do" />
+    <GlassComposer value={draft} onChange={setDraft} disabled={locked}
+      onSubmit={() => void (draft.trim() ? send() : continueWork())} emptySubmitLabel="Continue"
+      busy={busy === 'send' || busy === 'continue'} placeholder="Tell it what to do, or send to continue" label="Tell the employee what to do" />
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
     <button type="button" aria-expanded={more} onClick={() => setMore(value => !value)}
