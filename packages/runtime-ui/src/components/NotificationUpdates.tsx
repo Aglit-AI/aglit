@@ -121,7 +121,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
     gcTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     retry: false,
-    retryOnMount: false,
+    retryOnMount: true,
     queryFn: async ({ signal }): Promise<RuntimeApi.GetChatNotificationPresentationOutput | null> =>
       (await loadPresentation(row, signal)) ?? null,
   });
@@ -140,9 +140,11 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
             : !redacted && typeof image === 'string' && image.startsWith('https://') ? image : undefined;
           const content = <>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h3 className="min-w-0 break-words text-xs font-medium text-neutral-500">{target ? notificationTitle[row.type] : title || 'Notification'}</h3>
+              <h3 className="min-w-0 break-words text-xs font-medium text-neutral-500">{title || 'Notification'}</h3>
               <time className="shrink-0 text-xs text-neutral-400" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
             </div>
+            {presentation.isError && <button type="button" className={`${button} mt-2`} disabled={presentation.isFetching}
+              onClick={() => void presentation.refetch()}>Try loading details again</button>}
             {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-neutral-600">
 
             </ExpandableText>}
