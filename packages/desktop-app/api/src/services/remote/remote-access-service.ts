@@ -610,6 +610,7 @@ export class RemoteAccessService extends EventEmitter {
   private privateRouteStartup: Promise<string> | null = null;
   private localTailscaleOrigin: string | null = null;
   private privateRouteVerifiedAt = 0;
+  private privateRouteFailedPhase: string | null = null;
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessRegistrationSignature: string | null = null;
@@ -1944,9 +1945,18 @@ export class RemoteAccessService extends EventEmitter {
         throw Error('The configured device route could not be reached from the Aglit server');
       this.privateDevelopmentReachable = true;
       this.privateRouteVerifiedAt = Date.now();
+      if (this.privateRouteFailedPhase) console.info('[RemoteAccess] Private route restored', {after: this.privateRouteFailedPhase});
+      this.privateRouteFailedPhase = null;
       if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
       return policy.origin + '/remote-access?deviceId=' + encodeURIComponent(deviceId);
     } catch (error) {
+      // The heartbeat is the retry loop (every 15 s): keep it running after a failed start,
+      // otherwise one failure at app launch leaves the device unreachable until restart.
+      this.privateRouteFailedPhase = phase;
+      if (phase !== 'access-setting') {
+        this.userRemoteAccessUserId ??= userId;
+        if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
+      }
       // Phase plus a masked reason: URLs, emails, ids and long tokens are removed.
       const reason = error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, '<url>')
         .replace(/\S+@\S+/g, '<email>').replace(/[A-Za-z0-9_-]{20,}/g, '<id>').slice(0, 160) : typeof error;
