@@ -1,3 +1,4 @@
+import { withNextHistoryDepth } from './appHistoryDepth';
 import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { isLocalDesktopRoute, matchRemoteRoute } from '../config/remote-route-paths';
 
@@ -41,7 +42,8 @@ export function navigateWithinApp(href: string): boolean {
   const next = target.pathname + target.search + target.hash;
   if (next === window.location.pathname + window.location.search + window.location.hash) return true;
   // Do not carry the previous chat's route scope into the destination history entry.
-  const { aglitRemoteRouteScope: _previousScope, ...state } = window.history.state ?? {};
+  const { aglitRemoteRouteScope: _previousScope, ...previousState } = window.history.state ?? {};
+  const state = withNextHistoryDepth(previousState);
   window.history.pushState(state, '', next);
   runRouteTransition(() => window.dispatchEvent(new PopStateEvent('popstate', { state })));
   return true;

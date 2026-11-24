@@ -1,3 +1,4 @@
+import { withNextHistoryDepth } from '../utils/appHistoryDepth';
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import {
   buildEmployeeChatPath,
@@ -478,7 +479,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   if (replace) {
     window.history.replaceState(currentHistoryState, '', nextUrl);
   } else {
-    window.history.pushState(currentHistoryState, '', nextUrl);
+    window.history.pushState(withNextHistoryDepth(currentHistoryState), '', nextUrl);
   }
 };
 
