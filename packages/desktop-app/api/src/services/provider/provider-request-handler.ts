@@ -31,6 +31,7 @@ import { getVerifiedRemoteWorkerEmail } from '../../routers/remote-worker-api-ga
 import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
+import { appendProxyDebugLog } from '../../utils/proxy-debug-log';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
@@ -772,15 +773,7 @@ const normalizeRequestedProviderModel = (
   model: string | null | undefined
 ): string | null => typeof model === 'string' ? model.trim() || null : model ?? null;
 
-const appendModelConnectionDebugLog = (event: string, payload: Record<string, unknown>) => {
-  try {
-    fs.appendFileSync(
-      '/tmp/aglit-proxy-debug.log',
-      `${new Date().toISOString()} ${event} ${JSON.stringify(payload)}\n`,
-      'utf8'
-    );
-  } catch {}
-};
+const appendModelConnectionDebugLog = appendProxyDebugLog;
 
 const buildNativeModelConnectionEnvironment = async (): Promise<Record<string, string>> => {
   if (!hasUserModelConnectionBroker()) throw new Error('Native model connection unavailable');

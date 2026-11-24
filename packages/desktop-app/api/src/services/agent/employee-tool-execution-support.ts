@@ -6,6 +6,7 @@ import { currentModelOwner } from '../provider/user-model-connections';
 import { personalDeviceEnrollmentTeam } from '../remote/personal-device-enrollment';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import { appendProxyDebugLog } from '../../utils/proxy-debug-log';
 import { AgentConfig } from '@aglit-ai/types';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
@@ -197,15 +198,7 @@ export class ToolExecutionCancelledError extends Error {
   }
 }
 
-export const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
-  try {
-    fs.appendFileSync(
-      '/tmp/aglit-proxy-debug.log',
-      `${new Date().toISOString()} ${event} ${JSON.stringify(payload)}\n`,
-      'utf8'
-    );
-  } catch {}
-};
+export const appendAglitProxyDebugLog = appendProxyDebugLog;
 
 export interface EmployeeToolExecutionPorts {
   annotateLiveStreamToolStart: EmployeeToolHistory['annotateLiveStreamToolStart'];
