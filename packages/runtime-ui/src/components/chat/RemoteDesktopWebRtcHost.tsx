@@ -1429,6 +1429,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
         }
       : null,
   };
+  connection.volatileMotionGaps = { count: 0, atMost2Ms: 0, atLeast200Ms: 0, maxMs: 0 };
   connection.lastHostQualityPayload = qualityPayload;
   publishWebRtcQualityDebugState('host', qualityPayload);
 
@@ -4075,8 +4076,7 @@ export function RemoteDesktopWebRtcHostProvider({
         }
         applyDesktopVideoSenderQualityProfile(peer);
 
-        const preferDirectDesktop = (request.streamType ?? 'desktop') === 'desktop' &&
-          (!request.registeredDeviceId || request.registeredDeviceId === request.primaryLaptopDeviceId);
+        const preferDirectDesktop = (request.streamType ?? 'desktop') === 'desktop';
         peer.onicecandidate = event => {
           if (!event.candidate) {
             logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Finished emitting host ICE candidates', {

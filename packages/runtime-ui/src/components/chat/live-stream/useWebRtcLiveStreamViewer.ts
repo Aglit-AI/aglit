@@ -2376,8 +2376,7 @@ export const useWebRtcLiveStreamViewer = ({
         }
       };
 
-      const preferDirectDesktop = normalizedStreamType === 'desktop' &&
-        (!registeredDeviceId || registeredDeviceId === deviceId);
+      const preferDirectDesktop = normalizedStreamType === 'desktop';
       peer.onicecandidate = event => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
