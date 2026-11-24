@@ -7,6 +7,9 @@ const APPLICATION_ROOTS = [
   'packages/desktop-app/electron/', 'packages/types/schema/', 'packages/types/src/',
   'packages/sdk/src/', 'packages/crypto/src/', 'packages/public-api-client/src/',
   'packages/shared-ui/src/', 'packages/root-workspace/src/', 'packages/default-workspace/src/',
+  // Bundled into the replaceable dist-electron runtime (e.g. codex-history-index-worker.js).
+  // Native-named leaves still match IMMUTABLE_BOUNDARY below.
+  'packages/runtime-api/src/', 'packages/runtime-api/provider/',
 ];
 // Measured in the 17471 compiled native supervisor/entry closure. These are
 // application-looking leaves, but changing them changes retained native bytes.
@@ -63,4 +66,15 @@ function changedSourceNeedsNativeRelease(name) {
 function sourceChangesSupportRuntimeRelease(names) {
   return Array.isArray(names) && names.every(name => !changedSourceNeedsNativeRelease(name));
 }
-module.exports = { changedSourceNeedsNativeRelease, sourceChangesSupportRuntimeRelease };
+// Mac Desktop release-input coverage at an exact source. A changed path the
+// release never reads (docs, wiki, other apps' files, README/PRD) is not an
+// input at all. Covered paths keep the classification above.
+function macDesktopReleaseInputs(repo, source) {
+  const { execFileSync } = require('node:child_process');
+  const { releaseInputs, affectsRelease } = require('../../../../scripts/deploy/package-release-inputs.cjs');
+  const inputs = releaseInputs('desktop-app', 'mac', relative => JSON.parse(execFileSync('git', ['show', source + ':' + relative],
+    { cwd: repo, encoding: 'utf8', timeout: 15000, maxBuffer: 2 * 1024 ** 2 })));
+  // packages/cli is covered as a whole; its README is product documentation (Allen, 2026-11-24).
+  return name => name !== 'packages/cli/README.md' && !name.startsWith('.aglit/wiki/') && affectsRelease(inputs, name);
+}
+module.exports = { changedSourceNeedsNativeRelease, sourceChangesSupportRuntimeRelease, macDesktopReleaseInputs };

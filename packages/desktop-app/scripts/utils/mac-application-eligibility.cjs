@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createPublicKey, createHash } = require('node:crypto');
 const { spawnSync, execFileSync } = require('node:child_process');
-const { changedSourceNeedsNativeRelease } = require('./runtime-source-compatibility.cjs');
+const { changedSourceNeedsNativeRelease, macDesktopReleaseInputs } = require('./runtime-source-compatibility.cjs');
 const { readOperatorFile } = require('../../../../scripts/deploy/pipeline-operator-config.cjs');
 
 const buildInfoPath = 'dist-electron/desktop-app/build-info.json';
@@ -50,7 +50,8 @@ function inspectBaseline({repo, source, environment, bundle, installed}) {
       return native('baseline-source-unavailable-or-unrelated');
     const changed = git(['diff', '--no-renames', '--name-only', '-z', baseline.gitCommit, source]).split('\0').filter(Boolean);
     const baselineFields = {baselineSource: baseline.gitCommit, baselineVersion: baseline.version};
-    const blockers = changed.filter(needsNativePackage);
+    const releaseInput = macDesktopReleaseInputs(repo, source);
+    const blockers = changed.filter(file => releaseInput(file) && needsNativePackage(file));
     if (blockers.length) return native('native-or-unclassified-input-changed', {...baselineFields, changedInputs: blockers.slice(0, 8)});
     const keyPath = path.join(os.homedir(), '.aglit-ai/pipelines/operator-credentials/desktop-runtime-signing.pem');
     const keyBytes = readOperatorFile(keyPath, {bound: true, maximumBytes: 8192});

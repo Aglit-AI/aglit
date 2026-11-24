@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+'use strict';
+
+// Staging-only JavaScript fast lane for Mac Desktop (Allen approved, 2026-11-24).
+//   build (Miki, the Mac signer): when the commit changes only application code
+//     relative to the installed Staging baseline, compile and sign
+//     application.runtime.gz with the pinned runtime key. Otherwise skip; the
+//     native build and npm publication behind it are unchanged and remain the
+//     release of record.
+//   apply (Agle): when Agle's installed Staging baseline is the one the archive
+//     was built against, pull it from Miki over the tailnet and run
+//     `aglit-staging update --application` in a detached process. The app's own
+//     signature, baseline, restart and acceptance checks decide; activation
+//     waits while the runtime is busy.
+// Production, npm, promotion and gates are not touched by this lane.
+if (process.env.AGLIT_DESKTOP_ENVIRONMENT && process.env.AGLIT_DESKTOP_ENVIRONMENT !== 'staging')
+  throw Error('The application fast lane is Staging only');
+process.env.AGLIT_DESKTOP_ENVIRONMENT = 'staging';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
+
+const root = path.resolve(__dirname, '../../..');
+const BUILDER = 'allen@aglit.ai';
+const ARTIFACTS = '.aglit-ai/pipelines/artifacts/mac-application';
+const INBOUND = path.join(os.homedir(), '.aglit-ai/pipelines/artifacts/mac-application-inbound');
+const STAGING_ROOT = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)');
+const MAX_ARCHIVE = 128 * 1024 ** 2;
+const APPLY_WINDOW_MS = 20 * 60 * 1000;
+const log = fields => console.log(JSON.stringify({kind: 'aglit-staging-application-lane-v1', at: new Date().toISOString(), ...fields}));
+const DELIBERATE_SKIPS = new Set(['native-or-unclassified-input-changed', 'baseline-source-unavailable-or-unrelated']);
+// Agle applies only after the update path was validated on this host (an operator creates this file).
+const ENABLED = path.join(INBOUND, 'enabled');
+const hex40 = value => /^[a-f0-9]{40}$/.test(value || '');
+
+function pipelineSource() {
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
+  const source = process.env.AGLIT_PIPELINE_SOURCE_COMMIT;
+  if (!hex40(source) || source !== head) throw Error('The application fast lane runs only as a Pipeline step at its exact source');
+  return source;
+}
+
+async function build() {
+  if (process.platform !== 'darwin') throw Error('The application fast lane builds on the Mac signer');
+  const source = pipelineSource();
+  const {installedMacEligibility} = require('./utils/mac-application-eligibility.cjs');
+  const eligibility = installedMacEligibility(root, source, 'staging');
+  const {baselineRoot, baselineFingerprint, ...decision} = eligibility;
+  if (eligibility.decision !== 'application-candidate') {
+    // Native inputs changed (or the baseline is newer than this source): a deliberate skip.
+    // Anything else means the baseline or signer could not be verified, which is a lane failure.
+    if (!DELIBERATE_SKIPS.has(eligibility.reason)) throw Error('Staging baseline or signer unverified: ' + eligibility.reason);
+    return log({phase: 'skipped', source, ...decision});
+  }
+  const started = Date.now();
+  require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
+  const {buildMacApplication} = require('./utils/build-mac-application.cjs');
+  const result = await buildMacApplication({source, environment: 'staging', eligibility});
+  if (!result) return log({phase: 'skipped', source, reason: 'compiled-native-comparison-changed', ...decision});
+  const sha256 = crypto.createHash('sha256').update(fs.readFileSync(result.artifact)).digest('hex');
+  log({phase: 'built', source, baselineSource: eligibility.baselineSource, baselineFingerprint, sha256,
+    bytes: fs.statSync(result.artifact).size, reused: result.reused, buildMs: Date.now() - started});
+}
+
+// Agle's installed Staging baseline, read the same way eligibility reads it.
+function installedBaseline() {
+  const installed = JSON.parse(fs.readFileSync(path.join(STAGING_ROOT, 'installation.json'), 'utf8'));
+  if (installed.kind !== 'aglit-computer-use-installation-v1' || installed.environment !== 'staging' ||
+      typeof installed.executable !== 'string' || !installed.executable.startsWith(STAGING_ROOT + path.sep))
+    throw Error('Installed Staging baseline identity is unverified');
+  const info = path.join(path.resolve(installed.executable, '../..'), 'Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json');
+  const baseline = JSON.parse(fs.readFileSync(info, 'utf8'));
+  if (baseline.gitCommit !== installed.sourceCommit || !/^[a-f0-9]{64}$/.test(baseline.fingerprint || ''))
+    throw Error('Installed Staging baseline metadata is unverified');
+  return {source: installed.sourceCommit, version: installed.version, fingerprint: baseline.fingerprint};
+}
+
+function ssh(command) {
+  return spawnSync('/usr/bin/ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', BUILDER, command],
+    {encoding: 'utf8', timeout: 60000});
+}
+
+async function apply() {
+  if (process.platform !== 'darwin') throw Error('The application fast lane applies on the Mac Staging host');
+  const source = pipelineSource();
+  reportPreviousApply(source);
+  const baseline = installedBaseline();
+  if (!fs.existsSync(ENABLED)) return log({phase: 'skipped', source, reason: 'lane-not-enabled-on-this-host', enable: ENABLED});
+  if (baseline.source === source) return log({phase: 'skipped', source, reason: 'already-running'});
+  const remote = ARTIFACTS + '/staging-' + source + '-' + baseline.fingerprint + '/application.runtime.gz';
+  // The builder prints the archive hash only when it built this exact source against this baseline.
+  const probe = ssh('test -f ' + remote + ' && /usr/bin/shasum -a 256 ' + remote + ' && /usr/bin/stat -f %z ' + remote);
+  if (probe.status === 1) return log({phase: 'skipped', source, reason: 'no-archive-for-installed-baseline', baseline});
+  const [hashLine, sizeLine] = (probe.stdout || '').trim().split('\n');
+  const sha256 = (hashLine || '').split(/\s+/)[0], size = Number(sizeLine);
+  if (probe.status !== 0 || !/^[a-f0-9]{64}$/.test(sha256) || !Number.isSafeInteger(size) || size < 1 || size > MAX_ARCHIVE)
+    throw Error('Could not read the signed application archive from the builder: ' + (probe.stderr || '').trim().slice(0, 300));
+
+  fs.mkdirSync(INBOUND, {recursive: true, mode: 0o700});
+  fs.chmodSync(INBOUND, 0o700);
+  const target = path.join(fs.realpathSync(INBOUND), source + '-' + baseline.fingerprint + '.runtime.gz');
+  const partial = target + '.' + process.pid + '.partial';
+  const started = Date.now();
+  try {
+    const copied = spawnSync('/usr/bin/scp', ['-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', BUILDER + ':' + remote, partial],
+      {encoding: 'utf8', timeout: 5 * 60000});
+    if (copied.status !== 0) throw Error('Archive transfer failed: ' + (copied.stderr || '').trim().slice(0, 300));
+    fs.chmodSync(partial, 0o600);
+    if (crypto.createHash('sha256').update(fs.readFileSync(partial)).digest('hex') !== sha256) throw Error('Transferred archive hash differs');
+    fs.rmSync(target, {force: true});
+    fs.renameSync(partial, target);
+  } finally {
+    fs.rmSync(partial, {force: true});
+  }
+  log({phase: 'delivered', source, baseline, sha256, bytes: size, transferMs: Date.now() - started});
+
+  // The update restarts the Staging app that runs this step, so apply after the
+  // step has reported, from a process outside the step's process group.
+  const output = fs.openSync(path.join(INBOUND, source + '.apply.log'), 'a', 0o600);
+  const child = spawn(process.execPath, [__filename, 'apply-detached', target, source], {
+    cwd: INBOUND, detached: true, stdio: ['ignore', output, output], env: process.env,
+  });
+  child.unref();
+  log({phase: 'apply-scheduled', source, pid: child.pid, log: path.join(INBOUND, source + '.apply.log')});
+}
+
+// The detached apply outlives its step, so the next lane run reports how it ended.
+function reportPreviousApply(source) {
+  try {
+    const logs = fs.readdirSync(INBOUND).filter(name => name.endsWith('.apply.log') && name !== source + '.apply.log')
+      .map(name => ({name, mtime: fs.statSync(path.join(INBOUND, name)).mtimeMs})).sort((a, b) => b.mtime - a.mtime);
+    if (!logs.length) return;
+    const lines = fs.readFileSync(path.join(INBOUND, logs[0].name), 'utf8').trim().split('\n');
+    let last = null;
+    try { last = JSON.parse(lines.at(-1)); } catch { last = {unparsed: lines.at(-1)?.slice(0, 300)}; }
+    log({phase: 'previous-apply', log: logs[0].name, at: new Date(logs[0].mtime).toISOString(), result: last});
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+async function applyDetached(archive, source) {
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const cli = path.join(os.homedir(), '.local/bin/aglit-staging');
+  const deadline = Date.now() + APPLY_WINDOW_MS;
+  await delay(15000);
+  for (let attempt = 1; Date.now() < deadline; attempt++) {
+    if (installedBaseline().source === source) return log({phase: 'skipped', source, reason: 'already-running'});
+    const run = spawnSync(cli, ['update', '--application', archive, '--json'], {encoding: 'utf8', timeout: 5 * 60000});
+    let result = null;
+    try { result = JSON.parse(run.stdout); } catch { /* reported below */ }
+    if (run.status === 0 && result?.updated === true) return log({phase: 'running', source, attempt, result});
+    if (run.status === 0 && (result?.deferred || result?.updating)) {
+      log({phase: 'apply-deferred', source, attempt, reason: result.reason || 'updating'});
+      await delay(30000);
+      continue;
+    }
+    // Not retried: an activation error may need recovery and the native lane is still coming.
+    return log({phase: 'apply-failed', source, attempt, status: run.status,
+      stdout: (run.stdout || '').slice(-600), stderr: (run.stderr || '').slice(-600)});
+  }
+  log({phase: 'apply-expired', source, windowMs: APPLY_WINDOW_MS});
+}
+
+const [command, ...rest] = process.argv.slice(2);
+const actions = {build, apply, 'apply-detached': () => applyDetached(...rest)};
+if (!actions[command] || (command === 'apply-detached' ? rest.length !== 2 || !hex40(rest[1]) || !path.isAbsolute(rest[0]) : rest.length))
+  throw Error('Use build or apply');
+// Deliberate skips exit 0; errors fail this separate pipeline visibly. It blocks
+// nothing: the Desktop and CLI pipeline remains the release of record.
+actions[command]().catch(error => {
+  log({phase: 'failed', command, error: String(error?.message || error).slice(0, 600)});
+  process.exitCode = 1;
+});

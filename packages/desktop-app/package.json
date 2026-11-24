@@ -126,7 +126,9 @@
     "windows:verify-production": "node ../../scripts/windows/pipeline-command.cjs verify-production",
     "build:staging": "node scripts/package-commands.cjs build-staging",
     "deploy:staging": "node scripts/package-commands.cjs staging",
-    "deploy:staging-verify": "node scripts/package-commands.cjs staging-verify"
+    "deploy:staging-verify": "node scripts/package-commands.cjs staging-verify",
+    "deploy:staging-application": "node scripts/staging-application-lane.cjs build",
+    "deploy:staging-application-apply": "node scripts/staging-application-lane.cjs apply"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
