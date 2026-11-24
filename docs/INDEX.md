@@ -168,7 +168,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Mobile pipeline caches and timing](architecture/mobile-build-performance.md) — Pipeline jobs share compiler/task caches under the configured artifact cache directory, outside each job's source checkout and immutable release outputs.
 - [Model-visible tool images](architecture/model-visible-tool-images.md) — Tool proof has two consumers with different requirements:
 - [Native terminal, file and search execution](architecture/native-io-backend.md) — Aglit registry tools authorize requests and resolve agent/session/profile and canonical paths before calling the replaceable NativeIoBackend interface.
-- [Office automation retirement](architecture/office-automation-retirement.md) — The first-party p1_office automation surface is retired.
 - [Pipeline build performance TODO](architecture/pipeline-build-performance-todo.md) — - [ ] Scope Worker release dependencies to their actual web/Worker prerequisites instead of the desktop/native installer closure.
 - [Pipeline host controller updates](architecture/pipeline-host-controller-updates.md) — Pipeline distinguishes the host controller installer from the desktop runtime in its VM.
 - [Pipeline managed VM releases](architecture/pipeline-managed-runtime.md) — The host application owns VM setup, adoption and local display.
@@ -222,7 +221,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Frontend refresh continuity](development/frontend-hot-refresh.md) — The React root remains mounted for ordinary component edits.
 - [Git on a newly enrolled device](development/git-onboarding.md) — Enrollment can sync project source.
 - [Aglit-managed Headscale for optional SSH](development/headscale-ssh-evaluation.md) — Subsequent decision: use standard SSH over the existing private Cloudflare WebSocket path to avoid an additional coordinator/relay fleet.
-- [Retired navigation and speech services](development/legacy-navigation-retirement.md) — The app uses Account Settings and Agent Settings, including the agent's Skills dialog.
 - [Local employee management](development/local-employee-management.md) — Creation and deletion are native device capabilities.
 - [Mobile browser execution lifetime](development/mobile-background-browser.md) — Browser visibility and permission to execute are separate.
 - [On-device browser debugging](development/mobile-browser-debugging.md) — The mobile mini computer uses the existing in-process Vitre transport on iOS (WebKit) and Android (System WebView).
@@ -275,6 +273,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Managed rollout continuity](operations/managed-rollout-continuity.md) — Iris's ordinary promotion failed before candidate startup because Electron's virtual ASAR filesystem rejected resources/app.asar during the generation copy.
 - [Merged worktree retention on the Dev Box](operations/merged-worktree-retention.md) — scripts/deploy/prune-merged-worktrees.py inventories local Git worktrees.
 - [Sev-0 coordination: CD, disk, Dev/Staging reliability (2026-11-19)](operations/sev0-coordination.md) — Live ownership board shared by Codex and the Claude sessions.
+- [Windows Artifact Signing (Smart App Control)](operations/windows-artifact-signing.md) — Windows Smart App Control (SAC) and WDAC check every PE image Windows loads (exe, dll, .node, .pyd), whenever and however it reached the disk.
 
 ## performance
 
@@ -283,7 +282,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 ## remote-access
 
-- [Browser recovery and audited reply finalization](remote-access/browser-extension-recovery-and-audited-replies.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
+- [Managed browser extension recovery](remote-access/browser-extension-recovery-and-audited-replies.md) — Reuse the existing authenticated native-host connection when it is available.
 - [Chat errors and follow-up delivery](remote-access/chat-error-and-follow-up-lifecycle.md) — > Readable guide: Chat.
 - [Chat events across managed generation promotion](remote-access/chat-event-generation-handoff.md) — > Readable guide: Chat.
 - [Remote Client Cache Architecture](remote-access/client-cache-architecture.md) — Remote web UI data is cached by authorization and routing scope.
@@ -340,7 +339,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Aglit Computer Use CLI reference](computer-use-cli-reference.md) — See the quick start and feature guide.
 - [Computer Use CLI and host onboarding](computer-use.md) — > Readable guide: Computer Use.
 - [Cross-device tool approval routing](cross-device-tool-approval-routing.md) — Approval decisions belong to the chat that produced the pending tool request, not the employee currently selected in the web UI.
-- [Custom tools](custom-tools-retirement.md) — Retained API-backed integrations and user-authored custom tools remain available when registered and authorized.
 - [Customer Mac guest provisioning (AGLI-2564)](customer-mac-guest-provisioning.md) — Customer restore uses a fresh Apple IPSW and tart create --from-ipsw.
 - [Deploy disk and Git snapshot safety](deploy-disk-snapshot-safety.md) — Managed deploy preflight checks generated workspace outputs and prospective npm, Gradle, and macOS pnpm/CocoaPods/Xcode caches against the nearest enclosing…
 - [Desktop background input and focus ownership](desktop-background-input.md) — Desktop automation treats application activation as an explicit user-visible side effect.
