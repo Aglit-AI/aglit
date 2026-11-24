@@ -181,6 +181,8 @@ that session. Complete Remote Access verification when prompted.
 aglit devices list
 aglit devices list --employee EMPLOYEE_ID --json
 aglit devices health --json
+aglit devices verify DEVICE_ID
+aglit devices verify DEVICE_ID --challenge CHALLENGE_ID --code CODE
 aglit devices discover
 aglit devices attached
 aglit devices interfaces
@@ -194,6 +196,10 @@ aglit devices detach DEVICE_ID
 assigned to one employee, including peripherals. Add `--json` for structured
 output. `devices health` reads fleet health through the installed runtime's
 signed device connections and reports unavailable devices without dropping them.
+`devices verify` re-verifies this computer's connection to one enrolled computer.
+Use it when that computer revoked this computer's earlier access: the first run
+shows the code on the target computer, and the second run with `--challenge`
+and `--code` pairs a fresh connection key that later sessions reuse.
 `devices discover` finds local phones and virtual devices. Register from a
 device descriptor or attach an existing device by its ID.
 

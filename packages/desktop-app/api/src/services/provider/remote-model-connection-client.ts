@@ -65,9 +65,12 @@ export async function requestPrivateDevice(deps: {
   assertDevice(deviceId: string): Promise<void>;
   approvedClient?(ownerId: string): Promise<{ identity: NativeTeamClientIdentity; certificate: RemoteClientEnrollment } | null>;
   enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
+  recoveryClient?(ownerId: string): Promise<{ identity: NativeTeamClientIdentity; certificate?: RemoteClientEnrollment } | null>;
+  startRecovery?(ownerId: string, revokedClientInstanceId: string): Promise<unknown>;
+  rememberRecoveryCertificate?(ownerId: string, certificate: RemoteClientEnrollment): Promise<void>;
   routeParameters?: { employeeId: string };
   nativeRuntimeOperation?: unknown;
-}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
     ? prepareNativeRuntimeOperation(deps.nativeRuntimeOperation, deps.endpoint.device_id) : undefined;
   if (nativeOperation) body = nativeOperation.body;
@@ -103,24 +106,31 @@ export async function requestPrivateDevice(deps: {
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
   const cacheKey = JSON.stringify([original.origin,deps.endpoint.device_id,deps.endpoint.identity_fingerprint]);
   const approved = await deps.approvedClient?.(owner.ownerId);
+  // Once this computer revoked the shared key, only its own per-computer client is presented.
+  const recovery = await deps.recoveryClient?.(owner.ownerId) ?? undefined;
+  const chosen = recovery ?? approved ?? undefined;
+  const grantSignature = recovery
+    ? 'recovery:' + recovery.identity.clientInstanceId + ':' + (recovery.certificate?.signature ?? '')
+    : approved?.certificate.signature;
   let client = clients.get(cacheKey);
-  if (client?.grantSignature !== approved?.certificate.signature) client = undefined;
+  if (client?.grantSignature !== grantSignature) client = undefined;
   if (client && Date.now()-client.usedAt > 12*60*60*1000) { clients.delete(cacheKey); client=undefined; }
   // Lists/settings poll this path. Discovery must never start a security-code
   // challenge. Only explicit registration or a foreground response may connect.
   if (!client) {
     const ecdh = createECDH('prime256v1');
-    if (approved) {
-      const key = createPrivateKey(approved.identity.encryptionPrivateKey).export({ format: 'jwk' });
+    if (chosen) {
+      const key = createPrivateKey(chosen.identity.encryptionPrivateKey).export({ format: 'jwk' });
       if (key.crv !== 'P-256' || !key.d) throw Error('Invalid approved client encryption key');
       ecdh.setPrivateKey(Buffer.from(key.d, 'base64url'));
     } else ecdh.generateKeys();
     const raw = ecdh.getPublicKey();
     const encryptionPublicKey = createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1,33).toString('base64url'), y: raw.subarray(33).toString('base64url') } }).export({type:'spki',format:'der'}).toString('base64');
-    const privateKey = approved && approved.certificate.signingPublicKey !== deviceIdentity.publicKey
-      ? createPrivateKey(approved.identity.privateKey) : deviceIdentity.key;
+    const privateKey = recovery ? createPrivateKey(recovery.identity.privateKey)
+      : approved && approved.certificate.signingPublicKey !== deviceIdentity.publicKey
+        ? createPrivateKey(approved.identity.privateKey) : deviceIdentity.key;
     const signing = { privateKey, publicKey: createPublicKey(privateKey) };
-    client = { ecdh, encryptionPublicKey, signing, signingPublicKey: signing.publicKey.export({type:'spki',format:'der'}).toString('base64'), clientId: approved?.identity.clientInstanceId ?? randomUUID(), grantSignature: approved?.certificate.signature, usedAt:Date.now() };
+    client = { ecdh, encryptionPublicKey, signing, signingPublicKey: signing.publicKey.export({type:'spki',format:'der'}).toString('base64'), clientId: chosen?.identity.clientInstanceId ?? randomUUID(), grantSignature, usedAt:Date.now() };
     if (clients.size >= 32) clients.delete(clients.keys().next().value!);
     clients.set(cacheKey,client);
   }
@@ -130,11 +140,11 @@ export async function requestPrivateDevice(deps: {
   const lifetime = signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
   if (!held.auth) {
     waitingPhase = 'enrollment';
-    const enrollment = approved?.certificate ?? (!authentication && deps.enrollment
+    const enrollment = recovery ? recovery.certificate ?? null : approved?.certificate ?? (!authentication && deps.enrollment
       ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null);
     completePhase('enrollment'); waitingPhase = 'bootstrap';
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
-    if (['listAgents','syncProviderAccountFolder','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment','nativeRuntimeRequest'].includes(operation) && !authentication && !enrollment)
+    if (['listAgents','syncProviderAccountFolder','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment','nativeRuntimeRequest'].includes(operation) && !authentication && !enrollment && !options?.foreground)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
     if (held.challenge && !authentication && !enrollment) {
       if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;
@@ -157,6 +167,13 @@ export async function requestPrivateDevice(deps: {
         finally {await reader.cancel().catch(()=>undefined);reader.releaseLock()}
         const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!bootstrap.ok) {
+          if (raw?.enrollmentRevoked === true && verification?.enrollment && deps.startRecovery) {
+            // The computer revoked the key just presented. Never present it again:
+            // switch this computer to a fresh client that only its local code approves.
+            clients.delete(cacheKey);
+            await deps.startRecovery(owner.ownerId, held.clientId);
+            throw new RemoteModelAuthenticationRequired(undefined, consoleUrl);
+          }
           const reason = raw?.reason ?? raw?.code ?? raw?.error;
           const detail = typeof reason === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,95}$/.test(reason) ? ': '+reason : '';
           throw Error('Private device authentication denied (HTTP '+bootstrap.status+detail+')');
@@ -213,6 +230,13 @@ export async function requestPrivateDevice(deps: {
       held.auth={sessionToken:auth.sessionToken,serverEncryptionPublicKey:auth.serverEncryptionPublicKey};
       held.challenge=undefined;
       held.challengeExpiresAt=undefined;
+      // Keep the certificate the computer itself issued at code pairing, so a restart
+      // restores this recovery client without another code. Only an exact match is kept.
+      const issued = auth.clientEnrollment as RemoteClientEnrollment | undefined;
+      if (recovery && challengeId && code && issued && issued.issuerDeviceId === deps.endpoint.device_id &&
+          issued.clientInstanceId === held.clientId && issued.signingPublicKey === signingPublicKey &&
+          issued.encryptionPublicKey === encryptionPublicKey && issued.account === owner.email.trim().toLowerCase())
+        await deps.rememberRecoveryCertificate?.(owner.ownerId, issued).catch(() => undefined);
     })().finally(()=>{held.pending=undefined});
     await held.pending; completePhase('bootstrap');
   }
@@ -276,6 +300,15 @@ export async function requestPrivateDevice(deps: {
   } finally {
     if (timing) { reportPrivateTransferPhase(timingOperation, waitingPhase, phaseStarted); reportPrivateTransferPhase(timingOperation, 'total', started); }
   }
+}
+
+/** Foreground verification of one computer. Unlike passive discovery it may start the
+ * computer's local-code challenge; the code itself always comes from the user. */
+export async function verifyPrivateDevice(deps: Parameters<typeof requestPrivateDevice>[0],
+  authentication?: { challenge_id: string; code: string }): Promise<{ verified: boolean; status: number }> {
+  const response = await requestPrivateDevice(deps, 'listAgents', {}, AbortSignal.timeout(60000), authentication, { foreground: true });
+  await response.body?.cancel().catch(() => undefined);
+  return { verified: response.ok, status: response.status };
 }
 
 /** Models and SSH share the same verified viewer bootstrap and encrypted channel. */

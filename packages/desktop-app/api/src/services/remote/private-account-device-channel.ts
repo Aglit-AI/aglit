@@ -6,6 +6,7 @@ import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam, type Enrolled
 import { currentEnrollmentTeam } from './team-enrollment-trust';
 import { issueClientEnrollment, type EnrollmentTeam } from './remote-client-enrollment';
 import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
+import { readPeerRecoveryClient, rememberPeerRecoveryCertificate, startPeerRecoveryClient } from './peer-recovery-client';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 
 export type NativeTeamClientIdentity = {
@@ -45,6 +46,11 @@ export function privateAccountDeviceChannel(storage: FileStorageManager,
         throw Error('The approved team client does not cover this computer');
       return { identity, certificate };
     },
+    recoveryClient: (ownerId: string) => readPeerRecoveryClient(storage, ownerId, endpoint.device_id),
+    startRecovery: (ownerId: string, revokedClientInstanceId: string) =>
+      startPeerRecoveryClient(storage, ownerId, endpoint.device_id, revokedClientInstanceId),
+    rememberRecoveryCertificate: (ownerId: string, certificate: RemoteClientEnrollment) =>
+      rememberPeerRecoveryCertificate(storage, ownerId, endpoint.device_id, certificate),
     enrollment: async (client: {clientInstanceId:string;signingPublicKey:string;encryptionPublicKey:string}) => {
       const owner = await currentModelOwner(storage), deviceId = getLocalSessionDeviceId();
       const team = approvedTeam ? await approvedTeam() : await personalDeviceEnrollmentTeam(storage, deviceId, await roster());
