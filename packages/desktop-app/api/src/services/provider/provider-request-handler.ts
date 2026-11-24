@@ -921,6 +921,8 @@ export interface ProviderRequestHandlerDependencies {
   browserProfileService?: BrowserProfileService;
 }
 
+const NATIVE_TIMING_DIAGNOSTIC = /^\s*\{"type":"native\.[a-z_]+_timing"/;
+
 const isDesktopAppQuitting = (): boolean => {
   try {
     const { app } = require('electron') as typeof import('electron');
@@ -2655,7 +2657,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let stderrLineBuffer = '';
       let stderrLineOmitted = false;
       const recordProviderErrorDetailHint = (candidate: string | null) => {
-        if (!candidate) {
+        // Native timing diagnostics share stderr with real errors; keep them
+        // from becoming a task's recorded failure reason.
+        if (!candidate || NATIVE_TIMING_DIAGNOSTIC.test(candidate)) {
           return;
         }
         providerErrorDetailHint = candidate;
