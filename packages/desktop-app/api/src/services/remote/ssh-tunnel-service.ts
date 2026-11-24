@@ -75,7 +75,9 @@ export class SshTunnelService {
       return current;
     };
     const readInventory = async (token: string, allowRetry: boolean) => {
-      const signal = AbortSignal.timeout(5000);
+      // Live tunnels re-read this every few seconds. On a loaded computer a 5s
+      // limit timed out twice and tore down working project mounts (Mike, 2026-11-24).
+      const signal = AbortSignal.timeout(15000);
       try {
         const response = await fetch(client.resolveUrl('/users/me/devices', {}), {
           headers: createBearerAuthHeaders(token), redirect: 'error', cache: 'no-store', signal,
