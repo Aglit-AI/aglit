@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Check, Circle, RefreshCw, X } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { StressResult, type StressRun } from './DevSwarmStressResult';
+import { ProjectCredentials } from './ProjectCredentials';
 
 type ReadyCheck = { ok: boolean; detail?: string };
 type Setup = {
@@ -28,7 +29,7 @@ type Props = {
   teamId?: string;
   path: string;
   onStartProjectChat?(path: string, message: string): Promise<void>;
-  onOpenView?(view: 'Pipelines' | 'Credentials' | 'Review'): void;
+  onOpenView?(view: 'Pipelines' | 'Review'): void;
 };
 
 const small = 'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-[var(--aglit-color-border)] px-3 text-xs font-medium hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
@@ -232,6 +233,7 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
         </div>
       </li>)}
     </ol>
+    <ProjectCredentials employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />
   </div>;
 }
 
