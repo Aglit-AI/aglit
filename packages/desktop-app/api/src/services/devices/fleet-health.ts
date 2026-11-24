@@ -33,6 +33,7 @@ type FleetDevice = {
   tasks?: { running: number; queued: number };
   employees?: EmployeeWeek[];
   model_benchmarks?: ModelBenchmark[];
+  benchmark_history?: 'running' | 'done';
   free_disk_bytes?: number;
   last_error?: string;
   controller_lease?: PipelineHealth['lease'];
@@ -172,7 +173,7 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     device_id: deviceId, name: assigned.find(device => device.deviceId === deviceId)?.displayName ?? name ?? 'This computer',
     availability: 'online', profile, version: app.getVersion(), free_disk_bytes: freeDisk,
     anywhere_access: config ? config.enableAnywhereAccess ? 'enabled' : 'disabled' : 'unknown', signed_in_accounts: accounts,
-    metrics: localMetrics(), tasks: taskStats?.tasks, employees: taskStats?.employees, model_benchmarks: benchmarks,
+    metrics: localMetrics(), tasks: taskStats?.tasks, employees: taskStats?.employees, model_benchmarks: benchmarks?.rows, benchmark_history: benchmarks?.history,
     controller_lease: profile === 'staging' ? stagingLease : current.lease, staging_pipelines: stagingPipelines, issues,
     last_error: catalog.catalogStatus === 'unavailable' ? 'Staging Pipeline catalog could not be read' :
       stagingError ?? current.lastError,

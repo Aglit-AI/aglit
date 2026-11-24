@@ -6,6 +6,7 @@ import { readSessionConfig } from '@aglit-ai/runtime-api/node/conversations/chat
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
 import { EmployeeManagementService } from '../agent/employee-management-service';
+import { ensureBenchmarkHistory } from './benchmark-history-backfill';
 import { summarizeModelUsage, type ModelUsageRow } from '../task/task-session-lifecycle';
 
 // GSD benchmark per model + reasoning effort, computed on this computer only from counters
@@ -74,7 +75,8 @@ function emptyGroup(model: string, effort: string, employee_id: string, employee
   };
 }
 
-export async function readModelBenchmarks(storage: FileStorageManager, since: number): Promise<ModelBenchmark[]> {
+export async function readModelBenchmarks(storage: FileStorageManager, since: number): Promise<{ rows: ModelBenchmark[]; history: 'running' | 'done' }> {
+  const history = ensureBenchmarkHistory(storage);
   const rows = await storage.taskRuntime<BenchmarkRows>('session.lifecycle.benchmarkRows', { since });
   const id = (row: Key) => `${row.employeeId}\u0000${row.sessionId}`;
   const group = <T extends Key>(list: T[]) => {
@@ -153,7 +155,7 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
       else if (note.includes('Rating: could be better.')) row.rated_bad += 1;
     }
   }
-  return [...groups.values()]
+  return { history, rows: [...groups.values()]
     .map(row => row.cost_usd === undefined ? row : { ...row, cost_usd: Math.round(row.cost_usd * 100) / 100 })
-    .sort((left, right) => right.sessions - left.sessions).slice(0, MAX_GROUPS);
+    .sort((left, right) => right.sessions - left.sessions).slice(0, MAX_GROUPS) };
 }

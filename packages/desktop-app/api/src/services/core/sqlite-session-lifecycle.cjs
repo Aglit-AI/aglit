@@ -35,6 +35,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       PRIMARY KEY(employee_id, session_id, turn_id)
     );
     CREATE INDEX IF NOT EXISTS chat_session_turn_time_started ON chat_session_turn_time(started_at);
+    CREATE TABLE IF NOT EXISTS chat_session_benchmark_backfill (version INTEGER PRIMARY KEY, completed_at INTEGER NOT NULL);
   `);
   const get = database.prepare('SELECT * FROM chat_session_lifecycle WHERE employee_id = ? AND session_id = ?');
   const modelUsageColumns = `model, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
@@ -135,6 +136,37 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       stuck: benchmarkQueries.stuck.all(scope),
     };
   };
+  // History rebuilt from timelines for counters that predate the live ones. Rows that end at or
+  // after this computer's first live turn are dropped so nothing is counted twice.
+  const benchmarkBackfill = input => {
+    const version = Number(input?.version);
+    if (!Number.isSafeInteger(version) || version < 1) throw new Error('Benchmark backfill requires a version');
+    const done = () => Boolean(database.prepare('SELECT 1 FROM chat_session_benchmark_backfill WHERE version = ?').get(version));
+    if (done() || (!input.turns && !input.quits && !input.final)) return { done: done() };
+    const cutoff = database.prepare(`SELECT MIN(started_at) AS at FROM chat_session_turn_time WHERE turn_id NOT LIKE 'backfill:%'`).get()?.at
+      ?? Number.MAX_SAFE_INTEGER;
+    const valid = value => typeof value === 'string' && value.length > 0 && value.length < 300;
+    const number = value => Number.isSafeInteger(value) && value >= 0;
+    const putTurn = database.prepare(`INSERT OR IGNORE INTO chat_session_turn_time
+      (employee_id, session_id, turn_id, started_at, ended_at, state, waiting_ms) VALUES (?, ?, ?, ?, ?, 'completed', ?)`);
+    const putQuit = database.prepare(`INSERT OR IGNORE INTO chat_session_usage_events
+      (employee_id, session_id, turn_id, kind, event_id) VALUES (?, ?, 'backfill', 'stoppedOpenTodos', ?)`);
+    runTransaction(() => {
+      for (const turn of Array.isArray(input.turns) ? input.turns.slice(0, 20000) : []) {
+        if (!valid(turn?.employeeId) || !valid(turn.sessionId) || !number(turn.startedAt) || !number(turn.endedAt) ||
+            !number(turn.waitingMs) || turn.endedAt < turn.startedAt || turn.endedAt >= cutoff) continue;
+        putTurn.run(turn.employeeId, turn.sessionId, `backfill:${turn.startedAt}`, turn.startedAt, turn.endedAt,
+          Math.min(turn.waitingMs, turn.endedAt - turn.startedAt));
+      }
+      for (const quit of Array.isArray(input.quits) ? input.quits.slice(0, 20000) : []) {
+        if (!valid(quit?.employeeId) || !valid(quit.sessionId) || !valid(quit.eventId) || !number(quit.at) || quit.at >= cutoff) continue;
+        putQuit.run(quit.employeeId, quit.sessionId, quit.eventId);
+      }
+      if (input.final === true) database.prepare('INSERT OR IGNORE INTO chat_session_benchmark_backfill (version, completed_at) VALUES (?, ?)')
+        .run(version, Date.now());
+    })();
+    return { done: done() };
+  };
   return function sessionLifecycle(action, input) {
     const eventScope = usageEventScopes.get(action);
     if (eventScope) {
@@ -180,6 +212,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       return modelUsageByRun.all(input.runId);
     }
     if (action === 'session.lifecycle.benchmarkRows') return readBenchmarkRows(input);
+    if (action === 'session.lifecycle.benchmarkBackfill') return benchmarkBackfill(input);
     const { employeeId, sessionId } = input;
     if (typeof employeeId !== 'string' || !employeeId || typeof sessionId !== 'string' || !sessionId)
       throw new Error('Session lifecycle requires its original employee and chat');
