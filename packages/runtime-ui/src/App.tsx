@@ -201,7 +201,14 @@ export default function App(props: AppProps = {}) {
         if (pipelineDeviceId && url.searchParams.has('pipelineId')) url.searchParams.set('pipelineDeviceId', pipelineDeviceId);
         url.searchParams.delete('deviceId');
         url.searchParams.set('view', 'pipelines');
-        window.location.replace(url.href);
+        // A retained mobile WebView turns document replacement into in-app routing,
+        // which rejects Pipeline keys, so a notification tap never reached its run.
+        // Route in place and keep the device in the history scope /projects reads.
+        window.history.replaceState({
+          ...window.history.state,
+          aglitRemoteRouteScope: { deviceId: pipelineDeviceId, employeeId: null, sessionId: null },
+        }, '', url.pathname + url.search + url.hash);
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
       } else if (requested === 'teams') {
         useSettingsStore.getState().openSettings('account', 'account-teams');
       }
