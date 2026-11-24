@@ -32,8 +32,23 @@ for (const [sessionId, screen] of Object.entries(screens)) {
 }
 
 const requestedAt = new Date(Date.now() - 4 * 60_000).toISOString();
+const said = (sessionId: string, lines: Array<['user' | 'assistant', string]>) => lines.map(([role, content], index) => ({
+  id: `${sessionId}-m${index}`, role, content, timestamp: new Date(Date.now() - (lines.length - index) * 90_000).toISOString(),
+}));
+const transcripts: Record<string, Array<['user' | 'assistant', string]>> = {
+  'preview-approval': [['user', 'Ship the motion changes to dev-swarm once the type-check passes.'],
+    ['assistant', 'Type-check passed with no errors. Two files changed: motion.css and Dialog.tsx.'],
+    ['assistant', 'Ready to push them to dev-swarm.']],
+  'preview-question': [['user', 'Sign in to Staging and check the folders page.'],
+    ['assistant', 'The Staging sign-in page is open. There are two saved accounts on this computer.'],
+    ['assistant', 'Which account should I sign in with?']],
+  'preview-stuck': [['user', 'Polish the UI motion and publish it.'],
+    ['assistant', 'The motion tokens are in and the dialog uses them. I’ll verify the commit scope now.']],
+  'preview-review': [['user', 'Find the largest folders and clear old caches.'],
+    ['assistant', '**Done.** Listed the 10 largest folders and cleared 6 GB of caches.']],
+};
 const chat = (sessionId: string, extra: Record<string, unknown>) => ({
-  id: sessionId, employeeId: employee, messages: [], lastActivity: requestedAt,
+  id: sessionId, employeeId: employee, messages: said(sessionId, transcripts[sessionId] ?? []), lastActivity: requestedAt,
   sessionContext: { deviceId: device }, ...extra,
 });
 const conversations: Record<string, unknown> = {
@@ -53,10 +68,12 @@ const conversations: Record<string, unknown> = {
 };
 const realGetChat = RuntimeAPI.prototype.getChat;
 RuntimeAPI.prototype.getChat = async function previewGetChat(this: RuntimeAPI, sessionId: string, ...rest: unknown[]) {
+  const read = rest[1] as { includeMessages?: boolean } | undefined;
   const options = rest[3] as { silentReconnect?: boolean; revalidateAuthorization?: boolean } | undefined;
   const conversation = conversations[sessionId];
   if (!conversation) return realGetChat.call(this, sessionId, ...(rest as [never]));
-  if (options?.silentReconnect && !options.revalidateAuthorization) throw new Error('Preview keeps the seeded screen.');
+  // Screen refreshes are refused so the seeded screen stays; the chat timeline is answered.
+  if (options?.silentReconnect && !options.revalidateAuthorization && !read?.includeMessages) throw new Error('Preview keeps the seeded screen.');
   return { success: true, conversation } as never;
 } as typeof realGetChat;
 
