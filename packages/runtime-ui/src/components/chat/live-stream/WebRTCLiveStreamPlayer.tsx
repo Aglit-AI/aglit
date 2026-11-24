@@ -24,7 +24,7 @@ import { createPortal } from 'react-dom';
 import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Loader2, Maximize, Minimize } from 'lucide-react';
+import { Ellipsis, Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
@@ -1360,6 +1360,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const shouldRotateMobileFullscreenLayout =
     mobileClient && shouldUseTinyLandscapeStreamLayout && isFullscreenLike;
   const useDesktopBottomActionRail = !mobileClient && isFullscreenLike;
+  const [minimizedActionsOpen, setMinimizedActionsOpen] = useState(false);
+  const showMinimizedActions = !isFullscreenLike && !isPreview && showControls && Boolean(floatingRightContent);
+  useEffect(() => {
+    if (!showMinimizedActions) {
+      setMinimizedActionsOpen(false);
+    }
+  }, [showMinimizedActions]);
   const [desktopRailVisible, setDesktopRailVisible] = useState(false);
   const desktopRailPointerHeld = useRef(false);
   const desktopRailIdleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -1860,7 +1867,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           ? 'true'
           : undefined
       }
-      className={`${resolvedContainerClassName} ${isFullscreenLike ? 'bg-black' : ''}`}
+      className={`${resolvedContainerClassName} ${isFullscreenLike ? 'bg-black' : ''} ${showMinimizedActions ? 'group/minimized-stream' : ''}`}
       style={{
         ...(isFullscreenLike
           ? usesViewportFullscreen || shouldRotateMobileFullscreenLayout
@@ -1923,6 +1930,34 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     >
       {floatingDesktopControls}
       {webAuthnPanel}
+      {showMinimizedActions ? (
+        <>
+          <button
+            type="button"
+            data-dock-action="true"
+            data-testid="webrtc-live-stream-more-actions"
+            aria-label="More stream controls"
+            aria-expanded={minimizedActionsOpen}
+            onClick={() => setMinimizedActionsOpen(open => !open)}
+            className={`aglit-material-dock absolute right-14 top-2 z-[60] flex h-11 w-11 items-center justify-center rounded-lg text-white focus-visible:ring-2 focus-visible:ring-white/80 ${mobileClient ? '' : '[@media(hover:hover)_and_(pointer:fine)]:hidden'}`}
+          >
+            <Ellipsis size={20} aria-hidden="true" />
+          </button>
+          <div
+            data-dock-action="true"
+            data-testid="webrtc-live-stream-minimized-actions"
+            className={`aglit-material-dock absolute bottom-2 left-1/2 z-[60] h-11 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 rounded-[18px] px-1 text-white [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden ${
+              minimizedActionsOpen
+                ? ''
+                : mobileClient
+                  ? 'hidden'
+                  : 'hidden [@media(hover:hover)_and_(pointer:fine)]:block pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/minimized-stream:pointer-events-auto group-hover/minimized-stream:opacity-100'
+            }`}
+          >
+            {floatingRightContent}
+          </div>
+        </>
+      ) : null}
       {!isPreview && (!floatingDesktopControls || !onToggleFullscreen) && (
         <button
           type="button"
