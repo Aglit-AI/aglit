@@ -1,0 +1,144 @@
+import { useMemo, useState } from 'react';
+import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
+
+type Device = P1EmployeeFleetHealthOutput['devices'][number];
+type Group = NonNullable<Device['model_benchmarks']>[number];
+type Counter = Exclude<keyof Group, 'model' | 'effort' | 'cost_usd' | 'cost_partial'>;
+
+// A group needs this many chats before it is compared with the others.
+const MIN_SESSIONS = 10;
+
+type Metric = {
+  id: string; label: string; hint: string;
+  // Higher is better (1), lower is better (-1); undefined is not ranked.
+  better?: 1 | -1;
+  value(group: Group): number | undefined;
+  format(value: number): string;
+  detail?(group: Group): string;
+};
+
+const ratio = (top: number, bottom: number) => bottom > 0 ? top / bottom : undefined;
+const pct = (value: number) => `${Math.round(value * 100)}%`;
+const per = (value: number) => value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString();
+const tokens = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(Math.round(value));
+const minutes = (ms: number) => ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)} h` : ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${Math.round(ms / 1000)} s`;
+const effortLabel = (effort: string) => effort === 'default' ? 'Provider default' : effort.replace(/^\w/, letter => letter.toUpperCase());
+
+const METRICS: Metric[] = [
+  { id: 'done', label: 'Tasks completed', hint: 'Linked tasks completed (not cancelled) out of tasks worked.', better: 1,
+    value: g => ratio(g.tasks_completed, g.tasks), format: pct, detail: g => `${g.tasks_completed} of ${g.tasks}` },
+  { id: 'rating', label: 'Satisfaction', hint: 'Thumbs up out of rated reviews.', better: 1,
+    value: g => ratio(g.rated_good, g.rated_good + g.rated_bad), format: pct, detail: g => `${g.rated_good} 👍 · ${g.rated_bad} 👎` },
+  { id: 'input', label: 'Questions per chat', hint: 'Times the model stopped to ask a person for input.', better: -1,
+    value: g => ratio(g.questions, g.sessions), format: per, detail: g => `${g.questions} questions` },
+  { id: 'approvals', label: 'Approvals per chat', hint: 'Tool approvals the model asked a person for.', better: -1,
+    value: g => ratio(g.approvals_requested, g.sessions), format: per,
+    detail: g => `${g.approvals_rejected} rejected of ${g.approvals_requested}` },
+  { id: 'touches', label: 'Human touches per task done', hint: 'Questions plus approvals for each completed task.', better: -1,
+    value: g => ratio(g.questions + g.approvals_requested, g.tasks_completed), format: per },
+  { id: 'stops', label: 'Quit with open todos', hint: 'Ordinary turns (not system errors) the model ended while todos were still open, per 100 turns.', better: -1,
+    value: g => ratio(g.model_stops * 100, g.turns), format: per, detail: g => `${g.model_stops} of ${g.turns} turns` },
+  { id: 'gaveup', label: 'Todos given up', hint: 'Todos cancelled as not possible, an error or other; dropping a todo that is no longer needed does not count.', better: -1,
+    value: g => ratio(g.todos_cancelled, g.todos), format: pct, detail: g => `${g.todos_cancelled} of ${g.todos} · ${g.todos_reopened} reopened` },
+  { id: 'userstop', label: 'Stopped by a person', hint: 'Turns a person stopped while the model was working, per 100 turns.', better: -1,
+    value: g => ratio(g.user_stops * 100, g.turns), format: per },
+  { id: 'work', label: 'Working time per turn', hint: 'Turn time minus time waiting on a person. Counted from this update onward.', better: -1,
+    value: g => ratio(g.working_ms, g.timed_turns), format: minutes, detail: g => `${minutes(g.working_ms)} over ${g.timed_turns} turns` },
+  { id: 'throughput', label: 'Tasks done per work hour', hint: 'Completed tasks per hour of model working time.', better: 1,
+    value: g => g.working_ms >= 600_000 ? ratio(g.tasks_completed, g.working_ms / 3_600_000) : undefined, format: per },
+  { id: 'in', label: 'Input tokens per chat', hint: 'All input tokens, including cached.', better: -1,
+    value: g => ratio(g.input_tokens, g.sessions), format: tokens,
+    detail: g => g.input_tokens ? `${pct(g.cached_input_tokens / g.input_tokens)} cached` : '' },
+  { id: 'out', label: 'Output tokens per chat', hint: 'Model output tokens, including reasoning.', better: -1,
+    value: g => ratio(g.output_tokens, g.sessions), format: tokens },
+  { id: 'tools', label: 'Tool calls failed', hint: 'Failed tool calls out of all tool calls.', better: -1,
+    value: g => ratio(g.tool_failures, g.tool_calls), format: pct, detail: g => `${g.tool_calls.toLocaleString()} calls` },
+  { id: 'system', label: 'System failures', hint: 'Failed turns per 100 turns, and chats with a failed, recovered or restarted run. Not the model\'s fault.',
+    value: g => ratio(g.failed_turns * 100, g.turns), format: per, detail: g => `${g.stuck_sessions} chats interrupted` },
+  { id: 'cost', label: 'Cost per task done', hint: 'Estimated model spend for each completed task; only priced models count.', better: -1,
+    value: g => g.cost_usd !== undefined && !g.cost_partial ? ratio(g.cost_usd, g.tasks_completed) : undefined,
+    format: value => `$${value.toFixed(2)}` },
+];
+
+function combine(devices: Device[]): Group[] {
+  const groups = new Map<string, Group>();
+  for (const device of devices) for (const row of device.model_benchmarks ?? []) {
+    const key = `${row.model}\u0000${row.effort}`;
+    const total = groups.get(key);
+    if (!total) { groups.set(key, { ...row }); continue; }
+    for (const [field, value] of Object.entries(row) as Array<[keyof Group, unknown]>)
+      if (typeof value === 'number' && field !== 'cost_usd') (total[field as Counter] as number) += value;
+    if (row.cost_usd !== undefined) total.cost_usd = (total.cost_usd ?? 0) + row.cost_usd;
+    total.cost_partial ||= row.cost_partial;
+  }
+  return [...groups.values()].sort((left, right) => right.sessions - left.sessions);
+}
+
+/** Benchmarks tab: the GSD index per model + reasoning effort, summed across every computer that answered. */
+export function FleetBenchmarks({ devices }: { devices: Device[] }) {
+  const [showSmall, setShowSmall] = useState(false);
+  const groups = useMemo(() => combine(devices), [devices]);
+  const compared = groups.filter(group => group.sessions >= MIN_SESSIONS);
+  const shown = showSmall ? groups : compared;
+  // Best value per metric among groups large enough to compare.
+  const best = useMemo(() => new Map(METRICS.filter(metric => metric.better).map(metric => {
+    const values = compared.map(group => metric.value(group)).filter((value): value is number => value !== undefined);
+    return [metric.id, values.length > 1 ? (metric.better === 1 ? Math.max(...values) : Math.min(...values)) : undefined] as const;
+  })), [compared]);
+  const reporting = devices.filter(device => device.model_benchmarks).length;
+
+  if (!groups.length) return <p className="text-sm text-neutral-600 dark:text-neutral-400">
+    No benchmark counters yet. Computers report them once they run this version.
+  </p>;
+  return <div className="min-w-0 space-y-3">
+    <p className="text-sm text-neutral-600 dark:text-neutral-400">
+      Chats active in the past 7 days on {reporting} {reporting === 1 ? 'computer' : 'computers'}, grouped by the model that did most of the work and
+      its reasoning effort. Counters only, never task content. <span className="font-medium text-emerald-700 dark:text-emerald-400">Green</span> marks
+      the best group for a metric.
+    </p>
+    {groups.length > compared.length && <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+      <input type="checkbox" checked={showSmall} onChange={event => setShowSmall(event.target.checked)} className="h-4 w-4" />
+      Show {groups.length - compared.length} groups with fewer than {MIN_SESSIONS} chats
+    </label>}
+    {!shown.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">No group has {MIN_SESSIONS} chats yet.</p>}
+    <ul className="space-y-3" aria-label="Benchmarks by model and reasoning effort">
+      {shown.map(group => <li key={`${group.model}:${group.effort}`}
+        className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-neutral-900">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <h3 className="min-w-0 text-sm font-semibold text-neutral-900 [overflow-wrap:anywhere] dark:text-neutral-100">
+            {group.model} <span className="font-normal text-neutral-500 dark:text-neutral-400">· {effortLabel(group.effort)}</span>
+          </h3>
+          <span className="text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
+            {group.sessions} chats · {group.turns} turns{group.sessions < MIN_SESSIONS ? ' · too few to compare' : ''}
+          </span>
+        </div>
+        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 md:grid-cols-5">
+          {METRICS.map(metric => {
+            const value = metric.value(group);
+            const top = value !== undefined && group.sessions >= MIN_SESSIONS && best.get(metric.id) === value;
+            const detail = value !== undefined ? metric.detail?.(group) : undefined;
+            return <div key={metric.id} className="min-w-0" title={metric.hint}>
+              <dt className="truncate text-xs text-neutral-600 dark:text-neutral-400">{metric.label}</dt>
+              <dd className={`text-sm font-semibold tabular-nums ${top ? 'text-emerald-700 dark:text-emerald-400' : 'text-neutral-900 dark:text-neutral-100'}`}>
+                {value === undefined ? <span className="font-normal text-neutral-400">–</span> : metric.format(value)}
+              </dd>
+              {detail && <dd className="truncate text-xs tabular-nums text-neutral-500 dark:text-neutral-400">{detail}</dd>}
+            </div>;
+          })}
+        </dl>
+      </li>)}
+    </ul>
+    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+      Questions, approvals and tokens are counted from Nov 23; working time, quits with open todos and person stops from this update.
+    </p>
+    <details className="text-sm text-neutral-700 dark:text-neutral-300">
+      <summary className="cursor-pointer">What each metric means</summary>
+      <dl className="mt-1 space-y-1 pl-4">
+        {METRICS.map(metric => <div key={metric.id}>
+          <dt className="inline font-medium text-neutral-800 dark:text-neutral-200">{metric.label}: </dt>
+          <dd className="inline">{metric.hint}</dd>
+        </div>)}
+      </dl>
+    </details>
+  </div>;
+}
