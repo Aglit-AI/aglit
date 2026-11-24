@@ -4546,7 +4546,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
         <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
           <div className="relative z-10">
-            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+            <div data-message-sender-row="" className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <ChatParticipantAvatar name={derivedAgentName} compact />
               <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
               <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
