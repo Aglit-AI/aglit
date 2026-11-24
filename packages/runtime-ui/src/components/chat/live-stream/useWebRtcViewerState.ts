@@ -16,9 +16,13 @@ type UseWebRtcViewerStateOptions = {
   registeredDeviceId?: string | null;
 };
 
-// Keep quick tab switches warm, then release background capture and encoding.
-// The shared visibility helper honors browser automation and native lifecycle.
-const INACTIVE_VIEWER_GRACE_MS = 30_000;
+// A hidden browser tab (another tab, a minimized window, or a window macOS reports
+// as fully covered) keeps its stream for 30 minutes, so glancing at other work
+// never drops the desktop. A 30 s grace turned every such glance into a teardown
+// and reconnect. Surfaces concealed by the layout release sooner. The shared
+// visibility helper honors browser automation and native lifecycle.
+const HIDDEN_VIEWER_GRACE_MS = 30 * 60 * 1_000;
+const CONCEALED_SURFACE_GRACE_MS = 30_000;
 const isNativeMobileViewer = (): boolean =>
   typeof window !== 'undefined' && (window as any).__AGLIT_MOBILE_CLIENT__ === true;
 
@@ -130,7 +134,7 @@ export const useWebRtcViewerState = ({
       } else if (hiddenTimer === undefined) {
         hiddenTimer = setTimeout(() => {
           setWebRtcClientActive(false);
-        }, INACTIVE_VIEWER_GRACE_MS);
+        }, surfaceVisible ? HIDDEN_VIEWER_GRACE_MS : CONCEALED_SURFACE_GRACE_MS);
       }
     };
     const unsubscribeVisibility = subscribeToDocumentVisibility(updateActiveState);
