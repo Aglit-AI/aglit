@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
+import { FleetScoreboard, scoreRows, type ScoreColumn } from './FleetScoreboard';
 
 type Device = P1EmployeeFleetHealthOutput['devices'][number];
 type Group = NonNullable<Device['model_benchmarks']>[number];
@@ -21,7 +22,7 @@ const ratio = (top: number, bottom: number) => bottom > 0 ? top / bottom : undef
 const pct = (value: number) => `${Math.round(value * 100)}%`;
 const per = (value: number) => value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString();
 const tokens = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(Math.round(value));
-const minutes = (ms: number) => ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)} h` : ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${Math.round(ms / 1000)} s`;
+const minutes = (ms: number) => ms >= 360_000_000 ? `${Math.round(ms / 3_600_000).toLocaleString()} h` : ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)} h` : ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${Math.round(ms / 1000)} s`;
 const effortLabel = (effort: string) => effort === 'default' ? 'Provider default' : effort.replace(/^\w/, letter => letter.toUpperCase());
 
 const METRICS: Metric[] = [
@@ -129,6 +130,25 @@ function combine(devices: Device[], by: Dimension, includeInterrupted: boolean):
   return [...groups.values()].sort((left, right) => right.sessions - left.sessions);
 }
 
+// The scoreboard's shaded columns: the metrics that say most about getting work done.
+const BOARD: Array<{ id: string; short: string; mobile?: boolean }> = [
+  { id: 'done', short: 'Done', mobile: true }, { id: 'rating', short: 'Liked' },
+  { id: 'touches', short: 'Asks/task', mobile: true }, { id: 'stops', short: 'Quits', mobile: true },
+  { id: 'gaveup', short: 'Gave up' }, { id: 'throughput', short: 'Done/h' }, { id: 'tools', short: 'Tool fails' },
+];
+const BOARD_COLUMNS: ScoreColumn<Row>[] = BOARD.map(column => {
+  const metric = METRICS.find(candidate => candidate.id === column.id)!;
+  return { ...column, label: metric.label, hint: metric.hint, better: metric.better ?? 1, value: metric.value, format: metric.format };
+});
+
+function Tile({ label, value, detail, tone }: { label: string; value: string; detail?: string; tone?: 'warn' }) {
+  return <div className="min-w-0 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 dark:border-neutral-700 dark:bg-neutral-900">
+    <div className="truncate text-xs font-medium text-neutral-600 dark:text-neutral-400">{label}</div>
+    <div className={`truncate text-xl font-semibold tabular-nums ${tone === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-neutral-900 dark:text-neutral-100'}`} title={value}>{value}</div>
+    {detail && <div className="truncate text-xs text-neutral-500 dark:text-neutral-400" title={detail}>{detail}</div>}
+  </div>;
+}
+
 /** Evaluation tab: the GSD index, summed across every computer that answered, broken down by a chosen dimension. */
 export function FleetBenchmarks({ devices }: { devices: Device[] }) {
   const [showSmall, setShowSmall] = useState(false);
@@ -153,6 +173,8 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     return [metric.id, values.length > 1 ? (metric.better === 1 ? Math.max(...values) : Math.min(...values)) : undefined] as const;
   })), [compared]);
   const reporting = devices.filter(device => device.model_benchmarks).length;
+  const scored = useMemo(() => scoreRows(shown, BOARD_COLUMNS, group => group.sessions >= MIN_SESSIONS), [shown]);
+  const leader = scored[0]?.score !== undefined ? scored[0] : undefined;
   const filling = devices.filter(device => device.benchmark_history === 'running').map(device => device.name);
   const work = useMemo(() => {
     let working = 0, waiting = 0;
@@ -167,15 +189,14 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     No evaluation counters yet. Computers report them once they run this version.
   </p>;
   return <div className="min-w-0 space-y-3">
-    <p className="text-sm text-neutral-600 dark:text-neutral-400">
-      <span className="font-semibold text-neutral-900 dark:text-neutral-100">{totals.chats.toLocaleString()}</span> chats active in the past 7 days
-      on {reporting} {reporting === 1 ? 'computer' : 'computers'} ·{' '}
-      <span className={totals.interrupted / totals.chats > 0.2 ? 'font-semibold text-amber-700 dark:text-amber-400' : 'font-semibold text-neutral-900 dark:text-neutral-100'}>
-        {pct(totals.interrupted / totals.chats)}</span> hit a system failure ·{' '}
-      <span className="font-semibold text-neutral-900 dark:text-neutral-100">{minutes(work.working)}</span> of model work,{' '}
-      {minutes(work.waiting)} waiting on people. Counters only, never task content.{' '}
-      <span className="font-medium text-emerald-700 dark:text-emerald-400">Green</span> marks the best group for a metric.
-    </p>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Tile label="Top score" value={leader ? leader.row.title : '–'}
+        detail={leader ? `${leader.score} of 100${leader.row.subtitle ? ` · ${leader.row.subtitle}` : ''}` : `Needs ${MIN_SESSIONS}+ chats per group`} />
+      <Tile label="Chats, past 7 days" value={totals.chats.toLocaleString()} detail={`${reporting} ${reporting === 1 ? 'computer' : 'computers'} reporting`} />
+      <Tile label="Model working time" value={minutes(work.working)} detail={`+ ${minutes(work.waiting)} waiting on people`} />
+      <Tile label="Hit a system failure" value={pct(totals.interrupted / totals.chats)} tone={totals.interrupted / totals.chats > 0.2 ? 'warn' : undefined}
+        detail={`${totals.interrupted.toLocaleString()} chats${includeInterrupted ? ', included below' : ', left out below'}`} />
+    </div>
     {filling.length > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
       Filling in history from chat timelines on {filling.join(', ')}. Refresh in a minute for working time and quits before this update.
     </p>}
@@ -201,7 +222,12 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
       </label>}
     </div>
     {!shown.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">No group has {MIN_SESSIONS} chats yet.</p>}
-    <ul className="space-y-3" aria-label={`Evaluation by ${DIMENSIONS.find(dimension => dimension.id === by)?.label}`}>
+    {shown.length > 0 && <FleetScoreboard scored={scored} columns={BOARD_COLUMNS} />}
+    {shown.length > 0 && <details>
+      <summary className="cursor-pointer text-sm font-medium text-neutral-800 dark:text-neutral-200">
+        Details per group <span className="font-normal text-neutral-500 dark:text-neutral-400">· every metric and tool mix; green is the best group</span>
+      </summary>
+    <ul className="mt-2 space-y-3" aria-label={`Evaluation by ${DIMENSIONS.find(dimension => dimension.id === by)?.label}`}>
       {shown.map(group => <li key={`${group.title}:${group.subtitle ?? ''}`}
         className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-neutral-900">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
@@ -229,6 +255,7 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
         <ToolBreakdown group={group} />
       </li>)}
     </ul>
+    </details>}
     <p className="text-xs text-neutral-500 dark:text-neutral-400">
       Questions, approvals and tokens are counted from Nov 23. Working time and quits with open todos before this update are rebuilt from chat timelines (approval waits are estimated); person stops count from this update.
       Compare by Computer or Employee to see whether a gap comes from the model or from where it ran.
