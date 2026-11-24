@@ -80,8 +80,12 @@ const archiveLimit = 2 * 1024 ** 2;
 const dependencyNames = /^(?:@[a-z0-9-]+\/)?[a-z0-9][a-z0-9._-]*$/;
 
 
-const registryCacheBytes = 4 * 1024 ** 3;
-const registryCacheEntries = 128;
+// The cache only serves update retries of recent releases (each Staging build is a
+// new ~67 MB archive), so keep a small window: 1 GiB, 32 archives, and nothing
+// unused for a day. A 4 GiB budget filled tight release hosts such as Mike daily.
+const registryCacheBytes = 1024 ** 3;
+const registryCacheEntries = 32;
+const registryCacheMaxAgeMs = 24 * 60 * 60 * 1000;
 
 function registryCacheDirectory() {
   const configured = process.env.npm_config_cache || process.env.NPM_CONFIG_CACHE ||
@@ -134,8 +138,10 @@ function pruneRegistryCache(directory, incomingBytes = 0) {
     if (name.endsWith('.tgz')) archives.push({file, stat});
   }
   archives.sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs);
+  const staleBefore = Date.now() - registryCacheMaxAgeMs;
   for (const archive of archives) {
-    if (total + incomingBytes <= registryCacheBytes && count + (incomingBytes ? 1 : 0) <= registryCacheEntries) break;
+    if (archive.stat.mtimeMs >= staleBefore &&
+        total + incomingBytes <= registryCacheBytes && count + (incomingBytes ? 1 : 0) <= registryCacheEntries) break;
     try { fs.unlinkSync(archive.file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     total -= archive.stat.size; count--;
   }
