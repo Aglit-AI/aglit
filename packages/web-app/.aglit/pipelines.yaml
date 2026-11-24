@@ -9,7 +9,8 @@ stages:
   - id: default
     manualApproval: true
     name: Production
-    command: pnpm run deploy
+    # Production uses this computer's protected Cloudflare configuration and local output.
+    command: pnpm run build && pnpm run deploy
     metadata:
       - label: Website
         url: https://aglit.ai
