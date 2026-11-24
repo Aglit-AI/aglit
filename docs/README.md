@@ -71,6 +71,7 @@ The lists below are the working notes: procedures, devices, and credentials.
 - Remote access / streaming: [remote-access/](remote-access/) (worker architecture, reconnect, stream audio/input)
 - [Direct device connections and team-removal audit](remote-access/direct-device-connections.md) — WebRTC DataChannel design, key revocation gaps
 - Heap snapshots: `scripts/diagnostics/analyze-heap-snapshot.cjs`
+- Model GSD index (minutes per intervention, ghost rate): [benchmarks/gsd-index.md](benchmarks/gsd-index.md) · `scripts/diagnostics/gsd-index.py`
 
 ## Cloud and cost
 - [Cloudflare cost controls](agent-guidance/cloudflare-cost-controls.md) — new resources need explicit approval
