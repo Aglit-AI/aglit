@@ -42,12 +42,13 @@ async function boundedJson(response: globalThis.Response) {
 // Native Pipeline authorizations, admissions, receipts and logs, and the
 // target's channel check, each re-read both inventories (about four Public API
 // reads per observation of every active native step, ~260 requests/min on
-// Staging). Overlapping reads for the same owner session share one result, and
-// a completed result is reused for 5 s, the roster window accepted by Allen on
-// 2026-11-23: a removed or disabled computer may stay eligible that long.
-// Failures are never reused. The target still verifies both device keys.
-const OWNER_INVENTORY_REUSE_MS = 5_000;
-type SharedOwnerInventory = { scope: string; expiresAt: number; value: Promise<[any, any]> };
+// Staging). By Allen's decision (2026-11-24) the inventory is read once per
+// signed-in owner session and kept until the app restarts or the account
+// changes: a removed or disabled computer stays eligible here until then, and
+// the target still verifies both device keys. A read that would deny a device
+// reads again first, so a newly enrolled computer is never refused. Failures
+// are never kept.
+type SharedOwnerInventory = { scope: string; settled: boolean; value: Promise<[any, any]> };
 let sharedOwnerInventory: SharedOwnerInventory | undefined;
 export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager, deviceIds: string[]) {
   if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
@@ -79,14 +80,13 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
   const scope = JSON.stringify([owner.ownerId, owner.sessionId, owner.email, membershipUrl, catalogUrl]);
   const read = (fresh: boolean) => {
     const current = sharedOwnerInventory;
-    if (current?.scope === scope && current.expiresAt > Date.now() &&
-        !(fresh && current.expiresAt !== Number.POSITIVE_INFINITY))
-      return { value: current.value, reused: current.expiresAt !== Number.POSITIVE_INFINITY };
+    // A read still in flight is already fresh, so a fresh request shares it.
+    if (current?.scope === scope && !(fresh && current.settled))
+      return { value: current.value, reused: current.settled };
     const value = Promise.all([request(membershipUrl), request(catalogUrl)]) as Promise<[any, any]>;
-    const admitted: SharedOwnerInventory = { scope, expiresAt: Number.POSITIVE_INFINITY, value };
+    const admitted: SharedOwnerInventory = { scope, settled: false, value };
     sharedOwnerInventory = admitted;
-    // Reuse starts when both reads complete; a failed read leaves at once.
-    value.then(() => { admitted.expiresAt = Date.now() + OWNER_INVENTORY_REUSE_MS; },
+    value.then(() => { admitted.settled = true; },
       () => { if (sharedOwnerInventory === admitted) sharedOwnerInventory = undefined; });
     return { value, reused: false };
   };
@@ -96,8 +96,8 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
   try {
     keys = ownerPipelineKeys(membership, catalog, owner.email, deviceIds);
   } catch (error) {
-    // A device enrolled or re-keyed within the reuse window must not be denied
-    // from a reused inventory: check a fresh read before refusing.
+    // A device enrolled or re-keyed since the kept read must not be denied
+    // from it: check a fresh read before refusing.
     if (!first.reused) throw error;
     [membership, catalog] = await read(true).value;
     keys = ownerPipelineKeys(membership, catalog, owner.email, deviceIds);
