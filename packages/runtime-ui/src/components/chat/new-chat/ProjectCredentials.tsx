@@ -1,4 +1,4 @@
-// Project page Credentials tab: the files in the credentials folders synced on the
+// Project page Setup tab, Credentials section: the files in the credentials folders synced on the
 // project computer (deploy tooling reads them in place). Names and times only;
 // file contents never reach this page.
 // Backend: services/devices/credential-folder-files.ts.
@@ -39,14 +39,19 @@ export function ProjectCredentials({ employeeId, deviceId, teamId, path }: Props
     return () => { current = false; };
   }, [employeeId, deviceId, teamId, path, refresh]);
 
-  if (!folders) return error ? <p role="alert" className="py-4 text-sm text-[var(--aglit-color-danger)]">Credentials unavailable: {error}</p>
-    : <div aria-hidden="true" className="my-4 h-48 animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;
+  const heading = <h2 className="text-base font-semibold">Credentials</h2>;
+  if (!folders) return <section aria-label="Credentials" className="space-y-2 pt-2 text-xs">{heading}{error
+    ? <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">Credentials unavailable: {error}</p>
+    : <div aria-hidden="true" className="h-24 animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />}</section>;
 
-  return <div className="space-y-3 py-4 text-xs">
+  return <section aria-label="Credentials" className="space-y-3 pt-2 text-xs">
     <div className="flex flex-wrap items-start gap-3">
-      <p className="min-w-0 flex-1 text-sm text-[var(--aglit-color-secondary)]">
-        Credential files synced to this computer. Deploy commands read them in place. Only names and times are shown here.
-      </p>
+      <div className="min-w-0 flex-1 space-y-1">
+        {heading}
+        <p className="text-sm text-[var(--aglit-color-secondary)]">
+          Credential files synced to this computer. Deploy commands read them in place. Only names and times are shown here.
+        </p>
+      </div>
       <button type="button" className={small} disabled={loading} onClick={() => setRefresh(value => value + 1)}>
         <RefreshCw size={13} aria-hidden="true" className={loading ? 'animate-spin' : ''} />{loading ? 'Refreshing…' : 'Refresh'}
       </button>
@@ -73,5 +78,5 @@ export function ProjectCredentials({ employeeId, deviceId, teamId, path }: Props
             </li>)}
           </ul>}
     </section>)}
-  </div>;
+  </section>;
 }
