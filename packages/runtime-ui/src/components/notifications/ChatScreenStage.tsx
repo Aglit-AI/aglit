@@ -152,7 +152,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   // A tall card leaves no room for the arrow under the pager; the card is then most of the view anyway.
   const arrowFits = !stageHeight || cardHeight + 20 + 36 <= stageHeight - 56;
   const chatShown = (showChat && arrowFits) || noScreen;
-  return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
+  return <div className={`relative isolate h-[min(46rem,calc(100dvh-12.75rem))] min-h-[26rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
     {background ? <div className="absolute inset-0">{background({ bottom: cardHeight + 64 })}</div>
     : <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
       className="absolute inset-0 block cursor-pointer"
