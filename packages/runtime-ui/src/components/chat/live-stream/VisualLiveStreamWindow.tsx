@@ -1946,7 +1946,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       {/* Frame timeline (full variant only, with multiple frames) */}
       {showTimeline && (
-        <div className="flex-shrink-0 border-t border-neutral-200 bg-white">
+        <div className="flex-shrink-0 border-t tool-preview-border tool-preview-surface">
           {/* Frame thumbnails */}
           <div
             ref={frameStripRef}
@@ -1988,7 +1988,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   </div>
                   <div
                     className={`relative rounded border bg-black ${
-                      isActive ? 'border-neutral-950 ring-1 ring-neutral-950' : 'border-neutral-300'
+                      isActive ? 'stream-window-frame-tile-active' : 'tool-preview-border'
                     }`}
                     style={{ width: 56, height: 35 }}
                     data-frame-index={originalFrameIndex}
@@ -2087,10 +2087,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               >
                 <div className="mb-0.5 text-center font-mono text-[7px] text-neutral-500">LIVE</div>
                 <div
-                  className={`flex h-[35px] w-[56px] items-center justify-center rounded border bg-white text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-950 ${
+                  className={`flex h-[35px] w-[56px] items-center justify-center rounded border tool-preview-raised tool-preview-text text-[10px] font-semibold uppercase tracking-[0.14em] ${
                     pinnedFrameTimestamp === null
-                      ? 'border-neutral-950 ring-1 ring-neutral-950'
-                      : 'border-neutral-300 ring-1 ring-black/5'
+                      ? 'stream-window-frame-tile-active'
+                      : 'tool-preview-border'
                   }`}
                 >
                   {openingLiveDesktop ? 'Opening…' : 'Live'}
