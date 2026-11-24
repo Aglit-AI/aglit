@@ -28,12 +28,35 @@ function previousBoot(parent){
   return Number.isFinite(birth)&&Number.isSafeInteger(boot)&&boot<=Date.now()&&birth+1000<boot;
  }catch{return false;}
 }
+// Parents record themselves under <stateRoot>/controller-parents (the
+// production state root is the shared custody root itself). A parent from
+// before per-profile records wrote only the shared root, so a non-production
+// profile also proves every shared held record that names a worker inside
+// this profile, or names no worker at all, exactly as its own records.
 function priorParentsClosed(stateRoot,current){
- const root=path.join(stateRoot,'controller-parents');files.directory(root,true);
- const names=fs.readdirSync(root),deadline=performance.now()+5000;need(names.length<=512);
- for(const name of names){
+ const custody=require('./pipeline-controller-custody.cjs');
+ const own=custody.profileControllerParentRoot(stateRoot),shared=custody.sharedControllerParentRoot();
+ const deadline=performance.now()+5000;
+ const records=[];
+ const scan=(root,select)=>{
+  files.directory(root,true);const names=fs.readdirSync(root);need(names.length<=(root===own?512:4096));
+  for(const name of names){
+   need(performance.now()<=deadline);
+   need(/^\d+-[a-f0-9]{64}\.json$/.test(name));const record=held(path.join(root,name),32768).value;
+   if(!select||select(record))records.push({name,record});
+  }
+ };
+ if(own===shared)scan(own);
+ else{
+  // An absent own directory only means no parent of this profile has written
+  // one yet; the shared pass below still covers parents from before the split.
+  let present=true;try{fs.lstatSync(own);}catch(error){if(error.code!=='ENOENT')throw error;present=false;}
+  if(present)scan(own);
+  const profile=path.resolve(stateRoot,'..','..')+path.sep;
+  scan(shared,record=>record?.phase!=='closed'&&(!record?.worker||typeof record.worker.entry!=='string'||path.resolve(record.worker.entry).startsWith(profile)));
+ }
+ for(const {name,record} of records){
   need(performance.now()<=deadline);
-  need(/^\d+-[a-f0-9]{64}\.json$/.test(name));const record=held(path.join(root,name),32768).value;
   need(record.version===1&&closed(record.parent,['pid','birth'])&&Number.isSafeInteger(record.parent.pid)&&record.parent.pid>1&&typeof record.parent.birth==='string'&&record.parent.birth.length>0&&record.parent.birth.length<=96&&!/[\x00-\x1f\x7f]/.test(record.parent.birth)&&name===record.parent.pid+'-'+sha(record.parent.birth)+'.json');
   need(record.phase==='closed'?closed(record,['version','parent','phase']):record.phase==='held'&&closed(record,['version','parent','phase','worker']));
   if(same(record.parent,current))continue;
