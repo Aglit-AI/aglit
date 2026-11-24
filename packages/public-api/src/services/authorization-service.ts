@@ -1564,7 +1564,10 @@ export class AuthorizationService {
         sessionId, expiresAt: expiresAt.getTime(),
       });
       if (!result.ok) throw new Error('Session registration is unavailable');
-    } else if (persistentNative) {
+    }
+    // Older workers still require the durable registration. Do not return a
+    // persistent session unless both authoritative and legacy admission succeed.
+    if (persistentNative) {
       await this.sessions.put(NATIVE_SESSION_REGISTRATION_PREFIX + sessionId, '1');
     }
 
@@ -1660,8 +1663,8 @@ export class AuthorizationService {
       evictSessionValidation(this.sessions, canonicalSessionId);
       if (this.passkeyEnv?.SESSION_AUTHORITY) {
         await revokeAccountSession(this.passkeyEnv.SESSION_AUTHORITY, canonicalSessionId);
-        await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`);
-        return true;
+        // Complete the existing legacy revoke/cache path too; older workers
+        // must reject this session, and a failed mirror cannot report success.
       }
       rememberIsolateRevokeCheck(canonicalSessionId, {
         revoked: true,
