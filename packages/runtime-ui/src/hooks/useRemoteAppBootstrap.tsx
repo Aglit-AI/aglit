@@ -609,6 +609,7 @@ const normalizeRemoteHeaderDevices = (
         typeof (entry as { isHealthy?: unknown }).isHealthy === 'boolean'
           ? (entry as { isHealthy: boolean }).isHealthy
           : undefined;
+      const appVersion = readTrimmedString((entry as { appVersion?: unknown }).appVersion);
       const platform =
         (entry as { platform?: unknown }).platform === 'mac' ||
         (entry as { platform?: unknown }).platform === 'win' ||
@@ -703,6 +704,7 @@ const normalizeRemoteHeaderDevices = (
       return {
         deviceId,
         deviceName,
+        ...(appVersion ? { appVersion } : {}),
         desktopLabel: readTrimmedString((entry as { desktopLabel?: unknown }).desktopLabel),
         ...((entry as { isDemoComputer?: unknown }).isDemoComputer === true
           ? { isDemoComputer: true }
@@ -799,6 +801,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
           deviceId,
           employeeId: device.employeeId,
           deviceName,
+          appVersion: readTrimmedString((device as { appVersion?: unknown }).appVersion) ?? undefined,
           desktopLabel: readTrimmedString(device.desktopLabel) ?? undefined,
           ...(device.isDemoComputer === true ? { isDemoComputer: true } : {}),
           ...(device.employeeTeam ? { employeeTeam: device.employeeTeam } : {}),
