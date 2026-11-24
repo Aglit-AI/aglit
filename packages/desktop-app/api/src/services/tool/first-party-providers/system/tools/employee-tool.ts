@@ -3,6 +3,7 @@ import { listEmployeeDevices } from '../../../../devices/employee-device-invento
 import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import { employeeDeviceSettings } from '../../../../devices/employee-device-settings';
+import { readFleetHealth } from '../../../../devices/fleet-health';
 import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -77,6 +78,12 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args.action === 'fleet_health') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
+        (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
+        return this.createErrorResult('Original enrolled computer and valid fleet health inputs required');
+      return this.createSuccessResult(await readFleetHealth(args.local_only === true, context));
+    }
     if (args.action === 'team_task_ids') {
       if (!validateGeneratedToolInput('p1_employee', args).ok ||
         (args.prefix !== undefined) !== (args.expected_revision !== undefined) ||
