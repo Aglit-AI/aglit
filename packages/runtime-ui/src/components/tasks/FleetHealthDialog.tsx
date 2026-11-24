@@ -11,7 +11,6 @@ type Issue = Device['issues'][number];
 type Tone = 'good' | 'warn' | 'bad' | 'idle';
 
 const LOAD_TIMEOUT_MS = 60_000;
-const FRESH_MS = 60_000;
 const issueLabels: Record<Issue, string> = {
   offline: 'Offline', unavailable: 'No health', low_disk: 'Low disk',
   stale_lease: 'Stale lease', stuck_step: 'Stuck step', version_behind: 'Behind',
@@ -28,11 +27,6 @@ function deviceTone(device: Device): Tone {
   if (device.availability === 'offline' || device.availability === 'unknown') return 'idle';
   if (device.issues.includes('stuck_step') || device.issues.includes('stale_lease')) return 'bad';
   return device.issues.length ? 'warn' : 'good';
-}
-function fleetTone(snapshot?: Snapshot): Tone {
-  if (!snapshot) return 'idle';
-  const tones = snapshot.devices.map(deviceTone);
-  return tones.includes('bad') ? 'bad' : tones.includes('warn') ? 'warn' : tones.includes('good') ? 'good' : 'idle';
 }
 const percent = (used?: number, total?: number) =>
   used !== undefined && total ? `${Math.round((used / total) * 100)}%` : '–';
@@ -92,8 +86,8 @@ function useFleetHealth(deviceId: string | undefined, active: boolean) {
   const [state, setState] = useState<{ loading: boolean; error?: string; failures?: string[] }>({ loading: false });
   const [request, setRequest] = useState(0);
   useEffect(() => {
-    const last = cached;
-    if (!active && last && last.deviceId === deviceId && Date.now() - last.at < FRESH_MS) return;
+    // Load only while the dialog is open; a reopen shows the last result while it refreshes.
+    if (!active) return;
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, LOAD_TIMEOUT_MS);
@@ -205,15 +199,10 @@ function FleetHealthPanel({ snapshot, source, loading, error, failures, refresh 
 export function FleetHealthButton({ deviceId }: { deviceId?: string }) {
   const [open, setOpen] = useState(false);
   const fleet = useFleetHealth(deviceId, open);
-  const tone = fleet.error && !fleet.snapshot ? 'idle' : fleetTone(fleet.snapshot);
-  const running = runningTotal(fleet.snapshot);
-  const label = fleet.snapshot ? `Device health: ${tone === 'good' ? 'all healthy' : tone === 'idle' ? 'no devices online' : 'needs attention'}, ${running} tasks running` : 'Device health';
   return <>
-    <button type="button" onClick={() => setOpen(true)} aria-label={label} title={label} aria-haspopup="dialog"
-      className="relative inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 sm:h-10">
+    <button type="button" onClick={() => setOpen(true)} aria-label="Device health" title="Device health" aria-haspopup="dialog"
+      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm hover:bg-neutral-50 sm:h-10 sm:w-10">
       <Activity className="h-4 w-4" aria-hidden="true" />
-      {fleet.snapshot ? <span className="tabular-nums">{running}</span> : null}
-      <span aria-hidden="true" className={`absolute right-1 top-1 h-2 w-2 rounded-full ring-2 ring-white ${toneDot[tone]} ${fleet.loading && !fleet.snapshot ? 'animate-pulse' : ''}`} />
     </button>
     <Dialog isOpen={open} onClose={() => setOpen(false)} title="Devices" maxWidth="3xl">
       <FleetHealthPanel {...fleet} />
