@@ -443,6 +443,11 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     for (const key of pipelineKeys) url.searchParams.set(key, sourceUrl.searchParams.get(key)!);
   }
 
+  // The mobile app's document marker selects the Console on hosts that also
+  // serve the website (hosted Dev/Staging). Dropping it here makes the next
+  // reload of this document open the website home page instead.
+  if (sourceUrl.searchParams.get('client') === 'mobile') url.searchParams.set('client', 'mobile');
+
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   const destinationRoute = matchRemoteRoute(url.pathname, url.search);
