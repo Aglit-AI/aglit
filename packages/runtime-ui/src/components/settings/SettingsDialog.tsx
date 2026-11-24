@@ -991,6 +991,10 @@ export const SettingsDialog = memo(function SettingsDialog({
             id: 'devices-overview', label: 'Anywhere Access',
             description: 'Manage access from your other devices.', Icon: Monitor,
           }] : []),
+          ...(hasEffectiveAccount && fleetHealth ? [{
+            id: 'fleet-health', label: 'Devices',
+            description: 'See the health of your team’s devices.', Icon: Smartphone,
+          }] : []),
           { id: 'appearance', label: 'Appearance', description: '', Icon: Palette },
           { id: 'account-teams', label: 'Teams', description: '', Icon: Users },
           ...(billingPresentationEnabled && (!companyServerCustom || companyBillingEnabled) ? [{
@@ -1994,6 +1998,8 @@ export const SettingsDialog = memo(function SettingsDialog({
               else await signOut();
             }} />
           : null;
+      case 'fleet-health':
+        return hasEffectiveAccount ? fleetHealth : null;
       case 'devices-overview':
         return (
           <div className="space-y-6">
@@ -2003,7 +2009,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               setIsLoginDialogOpen(true);
             }} />
             <RemoteAccessDevices />
-            {fleetHealth}
           </div>
         );
       case 'billing-overview':

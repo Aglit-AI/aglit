@@ -48,6 +48,9 @@ export interface ApprovalOversightDialogProps {
   onTodoChatChanged?: () => void;
 }
 
+/** Requests the viewer cannot decide (another person must) wait at the end of the list. */
+const undecidable = (row: OversightItem) => 'canApprove' in row && row.canApprove === false;
+
 const button = 'min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 const queueAction = `${secondaryApprovalActionClass} min-w-0 flex-1 basis-0`;
 
@@ -177,8 +180,9 @@ function usePagedSelection<T extends { key: string }>(entries: readonly T[]) {
 }
 
 
-function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, onResolved }: {
+function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, onResolved, onSend }: {
   row: OversightItem;
+  onSend: (task: () => Promise<void>) => void;
   busy: 'approve' | 'reject' | null;
   chrome: StageChrome;
   onClose: () => void;
@@ -214,7 +218,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   const stage = (card: ReactNode) =>
     <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} card={card} />;
 
-  if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} /></>);
+  if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} /></>);
   if (error) return stage(<>{chrome.header}<div className="space-y-2">
     <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>
     <button type="button" className={queueAction} onClick={() => setRetry(count => count + 1)}>Retry request</button>
@@ -223,7 +227,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   const pending = read.approval;
 
   if (row.kind === 'clarification') return stage(<>{chrome.header}{pending.userInputRequest
-    ? <OversightClarification row={row} action={pending} onBusyChange={onReplyBusyChange} onAnswered={onResolved} />
+    ? <OversightClarification row={row} action={pending} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} />
     : <p className="whitespace-pre-wrap break-words text-[15px] font-medium">{row.question}</p>}</>);
 
   const question = resolvePendingApprovalRequest(pending) || pending.message || 'Approve this action?';
@@ -247,7 +251,8 @@ export function ApprovalOversightDialog({
   const [tab, setTab] = useState<'attention' | 'review' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
-  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
+  // Decisions run behind the next card, so no card waits on a send.
+  const busy: 'approve' | 'reject' | null = null;
   const [error, setError] = useState('');
   const inFlight = useRef(false);
   const [sendingReply, setSendingReply] = useState(false);
@@ -265,7 +270,7 @@ export function ApprovalOversightDialog({
   };
 
   const requests = items.filter(item => !resolved.has(oversightKey(item)))
-    .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+    .sort((a, b) => Number(undecidable(a)) - Number(undecidable(b)) || a.requestedAt.localeCompare(b.requestedAt));
   const attention: AttentionEntry[] = [
     ...requests.map(row => ({ kind: 'request' as const, key: oversightKey(row), row })),
     ...todoChats.map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
@@ -303,6 +308,19 @@ export function ApprovalOversightDialog({
     setError('');
     onResolved(row);
   };
+  /** Moves to the next card at once and sends behind it; a failure puts the card back. */
+  const sendInBackground = (row: OversightItem, task: () => Promise<void>) => {
+    const key = oversightKey(row);
+    handled.current.add(key);
+    setResolved(previous => new Set(previous).add(key));
+    if (key === currentKey) setSelectedKey(adjacentRequest(1)?.key);
+    setError('');
+    task().then(() => onResolved(row), failure => {
+      handled.current.delete(key);
+      setResolved(previous => { const next = new Set(previous); next.delete(key); return next; });
+      attentionNotice.flash(`${failure instanceof Error ? failure.message : 'That did not send.'} It is back in the list.`);
+    });
+  };
 
   const [hiddenReviews, setHiddenReviews] = useState<Set<string>>(() => new Set());
   const reviews = reviewChats.filter(row => !hiddenReviews.has(reviewKey(row)))
@@ -320,25 +338,13 @@ export function ApprovalOversightDialog({
 
   const decide = async (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => {
     if (inFlight.current || oversightKey(row) !== currentKey || !row.canApprove) return;
-    inFlight.current = true;
-    setBusy(action);
-    setError('');
-    try {
+    playHaptic(action === 'approve' ? 'success' : 'warning');
+    sendInBackground(row, async () => {
       const outcome = await onDecision(row, action, reason);
       if (outcome.id !== row.id) throw new Error('The approval response did not match this request.');
-      if (outcome.status === 'approved' || outcome.status === 'rejected' || outcome.status === 'already_resolved') {
-        if (outcome.status === 'already_resolved') attentionNotice.flash('Someone else already handled this request.');
-        else playHaptic(outcome.status === 'approved' ? 'success' : 'warning');
-        finish(row);
-      } else {
-        setError(outcome.message || 'The request could not be resolved.');
-      }
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'The request could not be resolved.');
-    } finally {
-      inFlight.current = false;
-      setBusy(null);
-    }
+      if (outcome.status === 'already_resolved' || outcome.status === 'approved' || outcome.status === 'rejected') return;
+      throw new Error(outcome.message || 'The request could not be resolved.');
+    });
   };
 
   const markReplyBusy = (value: boolean) => {
@@ -371,8 +377,16 @@ export function ApprovalOversightDialog({
             setHiddenReviews(previous => new Set(previous).add(current.key));
             if (completed) onTodoChatChanged?.();
           };
+          const sendReview = (task: () => Promise<void>) => {
+            hide(false);
+            task().then(() => onTodoChatChanged?.(), failure => {
+              reviewHandled.current.delete(current.key);
+              setHiddenReviews(previous => { const next = new Set(previous); next.delete(current.key); return next; });
+              reviewNotice.flash(`${failure instanceof Error ? failure.message : 'That did not send.'} It is back in the list.`);
+            });
+          };
           return <OversightReviewChat key={review.currentKey} row={current.row}
-            onUnavailable={() => hide(false)} onCompleted={() => hide(true)}
+            onUnavailable={() => hide(false)} onCompleted={() => hide(true)} onSend={sendReview}
             chrome={{
               top: <NotificationPager index={review.index} total={reviews.length} disabled={false}
                 onNavigate={offset => review.select(review.adjacent(offset)?.key)} />,
@@ -416,7 +430,8 @@ export function ApprovalOversightDialog({
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
             chrome={{ top, notice: teammate, header: <StageHeader kind={selected.row.kind} chat={chat} screen={screen} error={error} /> }}
-            onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)} />;
+            onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
+            onSend={task => sendInBackground(selected.row, task)} />;
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
           {attentionNotice.notice || 'No requests to show.'}
         </p>}

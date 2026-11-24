@@ -12,6 +12,7 @@ export interface RemoteHeaderDeviceOption {
   vmRecovery?: components['schemas']['PublicApiRemoteDesktopDevice']['vmRecovery'];
   attachedDevices?: components['schemas']['PublicApiRemoteDesktopDevice']['attachedDevices'];
   deviceName: string;
+  appVersion?: string;
   desktopLabel?: components['schemas']['PublicApiRemoteDesktopDevice']['desktopLabel'];
   isDemoComputer?: boolean;
   agentEmailBoxes?: Array<{

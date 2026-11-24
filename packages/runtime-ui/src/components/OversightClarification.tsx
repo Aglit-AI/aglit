@@ -1,16 +1,19 @@
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
-import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
+import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
+import { GlassComposer } from './notifications/ChatScreenStage';
 import type { OversightItem } from './approvalOversightModel';
 import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
 import { submitNativeInputAnswer } from './chat/nativeUserInputReply';
 
-export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip }: {
+export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip, onSend }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
   action: SessionPausedAction;
   onBusyChange: (value: boolean) => void;
   onAnswered: () => void;
   onSkip?: () => void;
+  /** Sends behind the next card instead of waiting here. */
+  onSend?: (task: () => Promise<void>) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState('');
@@ -20,6 +23,14 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   const inFlight = useRef(false);
   const submit = async (answers: NativeUserInputAnswers) => {
     if (!action || inFlight.current) return;
+    if (onSend) {
+      if (action.employeeId !== row.employeeId || action.sessionId !== row.sessionId) {
+        setError('The question no longer belongs to this chat.');
+        return;
+      }
+      onSend(async () => { await submitNativeInputAnswer(action, answers, row.deviceId ?? null); });
+      return;
+    }
     inFlight.current = true;
     setBusy(true);
     onBusyChange(true);
@@ -56,40 +67,29 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       setAnswer('');
     }
   };
-  if (sent) return <p role="status" className="text-sm text-emerald-700">Answer sent to the original chat.</p>;
+  if (sent) return null;
   if (!question) return null;
   return <div className="space-y-3">
     <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
       submitReply(answer);
     }}>
-      {questions.length > 1 && <p className="text-xs text-neutral-500">Question {questionIndex + 1} of {questions.length}</p>}
-      <p className="whitespace-pre-wrap break-words text-sm leading-5">{question.question}</p>
+      {questions.length > 1 && <p className="text-xs text-[var(--aglit-color-secondary)]">Question {questionIndex + 1} of {questions.length}</p>}
+      <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--aglit-color-text)]">{question.question}</p>
       {question.options?.length ? <div className="flex min-w-0 gap-2 overflow-x-auto pb-1" role="group" aria-label="Suggested replies">{question.options.map(option =>
         <SuggestedReplyChip key={option.label} label={option.label.replace(/\s*\(recommended\)\s*$/i, '')}
           disabled={busy} title={option.description} onClick={() => submitReply(option.label)} />)}</div> : null}
-      <label className="block">
-        <span className="sr-only">{question.isSecret ? 'Private answer' : 'Your clarification'}</span>
-        {question.isSecret ? <input type="password" autoComplete="off" value={answer} disabled={busy}
-          onChange={event => setAnswer(event.target.value)} placeholder="Write your private answer…"
-          className="block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-950 focus:border-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-400" /> :
-        <textarea value={answer} onChange={event => setAnswer(event.target.value)} disabled={busy}
-          onKeyDown={event => {
-            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            event.preventDefault();
-            if (!event.repeat && !busy && answer.trim()) event.currentTarget.form?.requestSubmit();
-          }}
-          rows={2} className="block w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-950 focus:border-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-400"
-          placeholder="Write your answer…" />}
-      </label>
-      <div className="flex items-center gap-2">
-        {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={secondaryApprovalActionClass}>Skip</button>}
-        <button type="submit" disabled={busy || !answer.trim()}
-          className={`flex-1 ${primaryApprovalActionClass}`}>
-          {busy ? 'Sending…' : lastQuestion ? 'Send clarification' : 'Next question'}
-        </button>
-      </div>
+      {question.isSecret ? <label className="block">
+        <span className="sr-only">Private answer</span>
+        <input type="password" autoComplete="off" value={answer} disabled={busy}
+          onChange={event => setAnswer(event.target.value)} placeholder="Private answer, then Enter"
+          className={glassFieldClass} />
+      </label> : null}
+      {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     </form>
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {!question.isSecret && <GlassComposer value={answer} onChange={setAnswer} onSubmit={() => submitReply(answer)}
+      placeholder={lastQuestion ? 'Or write an answer…' : 'Answer, then next question…'} disabled={busy} busy={busy}
+      label="Your answer" />}
+    {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
 }

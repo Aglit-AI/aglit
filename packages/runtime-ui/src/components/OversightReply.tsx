@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
-import { secondaryApprovalActionClass } from './approvalActionStyles';
+import { glassButtonClass, glassSecondaryClass } from './glass/LiquidGlass';
+import { GlassComposer } from './notifications/ChatScreenStage';
 import type { OversightItem } from './approvalOversightModel';
 
 type Reply = Extract<OversightItem, { kind: 'reply' }>;
@@ -23,11 +24,13 @@ async function readWaitingChat(row: Pick<Reply, 'deviceId' | 'employeeId' | 'ses
   return chat;
 }
 
-export function OversightReply({ row, onBusyChange, onAnswered, onSkip }: {
+export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }: {
   row: Reply;
   onBusyChange: (value: boolean) => void;
   onAnswered: () => void;
   onSkip?: () => void;
+  /** Sends behind the next card instead of waiting here. */
+  onSend?: (task: () => Promise<void>) => void;
 }) {
   const [ready, setReady] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -56,6 +59,20 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip }: {
   const send = async () => {
     const text = draft.trim();
     if (!ready || !text || sending.current) return;
+    if (onSend) {
+      const id = crypto.randomUUID();
+      onSend(async () => {
+        const inventory = await runtimeAPI.listApprovalOversight(sessionId, employeeId, { deviceId });
+        if (!inventory.items?.some(item => item.kind === 'reply' && item.id === row.id &&
+            item.deviceId === deviceId && item.employeeId === employeeId && item.sessionId === sessionId)) {
+          throw new Error('This reply request has changed.');
+        }
+        const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+        const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id });
+        if (!result.success || result.sessionId !== sessionId) throw new Error('The reply could not be confirmed.');
+      });
+      return;
+    }
     sending.current = true;
     setBusy(true);
     setError('');
@@ -83,18 +100,11 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip }: {
   };
 
   return <div className="space-y-3">
-    {!ready && !error && <p role="status" className="text-sm text-neutral-600">Loading reply request…</p>}
-    {prompt && <p className="whitespace-pre-wrap break-words text-sm leading-6">{prompt}</p>}
-    {ready && <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>
-      <label className="block text-sm font-medium text-neutral-900">Your reply
-        <textarea rows={3} value={draft} disabled={busy} onChange={event => setDraft(event.target.value)}
-          className="mt-1 w-full rounded-lg border border-neutral-300 bg-white p-3 text-base text-neutral-950" />
-      </label>
-      <div className="flex items-center gap-2"><button type="submit" disabled={busy || !draft.trim()}
-        className="min-h-10 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white disabled:opacity-50">
-        {busy ? 'Sending…' : 'Send reply'}
-      </button>{onSkip && <button type="button" disabled={busy} onClick={onSkip} className={secondaryApprovalActionClass}>Skip</button>}</div>
-    </form>}
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {!ready && !error && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading reply request…</p>}
+    {prompt && <p className="line-clamp-6 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--aglit-color-text)]">{prompt}</p>}
+    {ready && <GlassComposer value={draft} onChange={setDraft} onSubmit={() => void send()}
+      placeholder="Reply…" disabled={busy} busy={busy} label="Your reply" />}
+    {ready && onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
+    {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
 }

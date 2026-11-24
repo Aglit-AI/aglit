@@ -532,9 +532,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               <span className="truncate">{option.label}</span>
                               {localEmployee?.employeeId === option.employeeId ? <span className="shrink-0 text-[11px] font-normal text-[var(--aglit-color-secondary)]">(This Employee)</span> : null}
                             </span>
-                            {metaLine ? (
+                            {metaLine || device.appVersion ? (
                               <span className="mt-0.5 block truncate text-[11px] text-[var(--aglit-color-secondary)]">
-                                {metaLine}
+                                {[device.appVersion && `Runtime ${device.appVersion}`, metaLine].filter(Boolean).join(' • ')}
                               </span>
                             ) : null}
                             {deviceTypeLine ? (

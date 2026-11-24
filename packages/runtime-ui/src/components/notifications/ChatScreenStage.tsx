@@ -125,7 +125,8 @@ export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe,
   return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-neutral-900 ${className}`}>
     <div aria-hidden="true" className="absolute inset-0">
       {data?.kind === 'terminal' ? <pre style={{ paddingBottom: cardHeight + 20 }} className="h-full overflow-hidden whitespace-pre-wrap break-all bg-[#111214] px-4 pt-16 font-mono text-[11px] leading-5 text-neutral-300 [display:flex] [flex-direction:column] [justify-content:flex-end]">{data.text}</pre>
-        : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager" />
+        : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
+          errorFallback={<div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />} />
           : <div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />}
     </div>
     <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
@@ -146,7 +147,7 @@ export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe,
 }
 
 function CardSurface({ children }: { children: ReactNode }) {
-  return <LiquidGlass className="max-h-[min(70vh,34rem)] space-y-3 overflow-y-auto overscroll-contain rounded-[1.4rem] p-4">
+  return <LiquidGlass className="aglit-card-enter max-h-[min(70vh,34rem)] space-y-3 overflow-y-auto overscroll-contain rounded-[1.4rem] p-4">
     {children}
   </LiquidGlass>;
 }
