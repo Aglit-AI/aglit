@@ -75,7 +75,7 @@ async function runStaging(verifyOnly) {
   if (platform === 'win') {
     const native = require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
     const admission = await native.admit({sourceRoot: root, source, packageName: 'desktop-app'});
-    if (admission.policy !== 'unsigned-build-only') throw Error('Windows Staging build needs the Desktop native input of this runner at ~/.aglit-ai/pipelines/native-inputs/desktop-app/windows.json; the Staging runner writes it with its execution configuration');
+    if (!['unsigned-build-only', 'signed'].includes(admission.policy)) throw Error('Windows Staging build needs the Desktop native input of this runner at ~/.aglit-ai/pipelines/native-inputs/desktop-app/windows.json; the Staging runner writes it with its execution configuration');
     await admission.verify();
   }
   const defaultEnvironment = {...process.env};
@@ -221,7 +221,9 @@ async function main() {
       for(const key of Object.keys(process.env))if(!Object.hasOwn(environment,key))delete process.env[key];
       Object.assign(process.env,environment);
     }
-    if (platform === 'win' && scopedStagingBuild && nativeAdmission?.policy !== 'unsigned-build-only')
+    // Staging builds use only the runner's native input: unsigned-build-only by
+    // default, or signed once that input selects Artifact Signing.
+    if (platform === 'win' && scopedStagingBuild && !['unsigned-build-only', 'signed'].includes(nativeAdmission?.policy))
       throw Error('Windows Staging build needs the Desktop native input of this runner at ~/.aglit-ai/pipelines/native-inputs/desktop-app/windows.json; the Staging runner writes it with its execution configuration');
     if (platform === 'win') {
       require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));

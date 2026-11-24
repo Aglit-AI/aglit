@@ -9,6 +9,11 @@ function parseWindowsPublisher(value){
    typeof value.certificateThumbprint!=='string'||!/^[A-F0-9]{40}$/.test(value.certificateThumbprint))throw Error('Exact public Windows publisher pin required');
  return value;
 }
+function parseArtifactSigning(value,packageName){
+ if(packageName!=='desktop-app')fail();
+ object(value,['endpoint','accountName','certificateProfileName'],['endpoint','accountName','certificateProfileName','publisherSubject','credentialTarget']);
+ return require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').parseSettings(value);
+}
 function object(value,required,allowed=required){if(!value||typeof value!=='object'||Array.isArray(value)||required.some(k=>!Object.hasOwn(value,k))||Object.keys(value).some(k=>!allowed.includes(k)))fail();}
 function parse(raw){
  const text=raw.toString('utf8'),stack=[],tokens=text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g)||[];if(!Buffer.from(text).equals(raw))fail();
@@ -18,9 +23,13 @@ function parse(raw){
  const required=[...(v.package==='host-app'?['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS','AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX','AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE']:[])];
  object(v.inputs,required);const seen=new Set();
  for(const pin of Object.values(v.inputs)){object(pin,['path','sha256']);if(typeof pin.path!=='string'||pin.path.length>4096||!/^[A-Za-z]:\\/.test(pin.path)||/[\x00-\x1f\x7f]/.test(pin.path)||path.win32.resolve(pin.path).toLowerCase()!==pin.path.toLowerCase()||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256)||seen.has(pin.path.toLowerCase()))fail();seen.add(pin.path.toLowerCase());}
- if(v.windowsSigningPolicy==='signed')parseWindowsPublisher(v.publisher);
- else if(Object.hasOwn(v,'publisher'))fail();
+ if(v.windowsSigningPolicy==='signed'){
+  // Exactly one signer: a certificate-store thumbprint pin, or Artifact Signing
+  // (whose short-lived certificates rotate, so it pins the publisher, not a thumbprint).
+  if(Object.hasOwn(v,'publisher')===Object.hasOwn(v,'artifactSigning'))fail();
+  if(v.publisher)parseWindowsPublisher(v.publisher);else parseArtifactSigning(v.artifactSigning,v.package);
+ }else if(Object.hasOwn(v,'publisher')||Object.hasOwn(v,'artifactSigning'))fail();
  return v;
 }
 
-module.exports={parse,parseWindowsPublisher};
+module.exports={parse,parseWindowsPublisher,parseArtifactSigning};

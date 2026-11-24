@@ -7,10 +7,12 @@ const files=require('./package-receipt-files.cjs');
 const fail=()=>{throw Error('Frozen Windows package inputs or local build policy changed');};
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const signerNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
+const artifactSigningNames=require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').NAMES;
+signerNames.push(...Object.values(artifactSigningNames));
 function environment(base,admission){
  if(admission.policy==='unsigned-build-only'&&signerNames.some(k=>Boolean(base[k])))fail();
  if(['AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE','SKIP_CODE_SIGNING'].some(k=>Boolean(base[k])))fail();
- const env={...base};for(const k of Object.keys(env))if(k.startsWith('AGLIT_CUSTOMER_')||['AGLIT_GITHUB_WINDOWS_SIGNING_POLICY','APPLE_NOTARY_PROFILE','CSC_NAME','NODE_OPTIONS','NODE_PATH'].includes(k))delete env[k];
+ const env={...base};for(const k of Object.keys(env))if(k.startsWith('AGLIT_CUSTOMER_')||['AGLIT_GITHUB_WINDOWS_SIGNING_POLICY','APPLE_NOTARY_PROFILE','CSC_NAME','NODE_OPTIONS','NODE_PATH',...Object.values(artifactSigningNames)].includes(k))delete env[k];
  return {...env,...admission.environment,AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:admission.policy,AGLIT_LOW_RESOURCE_NICE:'19'};
 }
 // A completed staging build keeps its original input seal when separately reviewed
@@ -66,6 +68,8 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
  }
  files.unchanged(selector,original);sourceUnchanged?.();
  const env=Object.fromEntries(inputs.map(([key,pin])=>[key,pin.path]));
+ // Only the runner's native input selects Artifact Signing; its secret is read at signing time.
+ if(value.artifactSigning)for(const [key,name] of Object.entries(artifactSigningNames))if(value.artifactSigning[key]!==undefined)env[name]=value.artifactSigning[key];
  if(value.publisher)Object.assign(env,{WIN_CERT_SHA1:value.publisher.certificateThumbprint,AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT:value.publisher.subject,AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT:value.publisher.certificateThumbprint});
  return {identity:original.sha256,policy:value.windowsSigningPolicy,environment:env,async verify(){sourceUnchanged?.();const current=await admit({sourceRoot,source,packageName,selector});if(current.identity!==original.sha256)fail();sourceUnchanged?.();}};
 }
