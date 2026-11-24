@@ -48,7 +48,7 @@ function prepare(directory, {check = false} = {}) {
   need(receipt.kind === 'aglit-sdk-build-v1' && /^[a-f0-9]{40}$/.test(receipt.sourceCommit) && receipt.files && typeof receipt.files === 'object', 'SDK source-bound build receipt required');
   if (!check) {
     const revision = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8', timeout: 15000});
-    need(revision.status === 0 && revision.stdout.trim() === receipt.sourceCommit && receipt.sourceDirty === false && receipt.obfuscated === true, 'SDK release requires its current clean production source build');
+    need(revision.status === 0 && revision.stdout.trim() === receipt.sourceCommit && receipt.sourceDirty === false && receipt.obfuscated === true && receipt.cacheRestored !== true, 'SDK release requires its current clean production source build');
     const scope = ['packages/sdk', 'packages/types', 'packages/crypto', 'packages/public-api-client', 'scripts/sync', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'scripts/deploy/npm-publishing-client.cjs', 'scripts/deploy/npm-publication-pending.cjs', 'scripts/deploy/scan-npm-sdk.py', 'scripts/deploy/release-privacy-policy.cjs', 'scripts/deploy/scan-github-release.py'].map(name => '../../' + name);
     const changed = spawnSync('git', ['diff', 'HEAD', '--name-only', '--', ...scope], {cwd: root, encoding: 'utf8', timeout: 15000});
     const unknown = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--', ...scope], {cwd: root, encoding: 'utf8', timeout: 15000});
