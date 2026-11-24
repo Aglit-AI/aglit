@@ -295,6 +295,8 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/runtime-ui/src/components/aglit/RemoteEmployeeSelector.model.ts',
  'packages/runtime-ui/src/components/settings/TeamAccessSettings.tsx',
  'packages/runtime-ui/src/components/settings/FleetHealthSettings.tsx',
+ 'packages/runtime-ui/src/components/settings/agent-settings-action.ts',
+ 'packages/runtime-ui/src/hooks/useToolsAPI.ts',
  'packages/sdk/LICENSE',
  'packages/sdk/package.json',
  'packages/sdk/ruby/aglit-ai-sdk-ruby.gemspec',
