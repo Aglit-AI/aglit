@@ -23,7 +23,22 @@ const toneDot: Record<Tone, string> = {
 };
 
 // Survives closing the dialog and leaving the Tasks page so the indicator and list show at once.
-let cached: { deviceId?: string; snapshot: Snapshot; source?: string; at: number } | undefined;
+// The last answer is also kept on this browser, so reopening after a reload shows it at once while it refreshes.
+type Cached = { deviceId?: string; snapshot: Snapshot; source?: string; at: number };
+const STORAGE_KEY = 'aglit.performance.snapshot.v1';
+let cached: Cached | undefined;
+function storedSnapshot(deviceId: string | undefined): Cached | undefined {
+  if (cached?.deviceId === deviceId) return cached;
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Cached | null;
+    if (stored && stored.deviceId === deviceId && Array.isArray(stored.snapshot?.devices)) return cached = stored;
+  } catch { /* storage unavailable or torn: just load live */ }
+  return undefined;
+}
+function storeSnapshot(next: Cached) {
+  cached = next;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* quota or private mode */ }
+}
 
 function deviceTone(device: Device): Tone {
   if (device.availability === 'offline' || device.availability === 'unknown') return 'idle';
@@ -85,7 +100,7 @@ async function readFleet(deviceId: string | undefined, signal: AbortSignal) {
 }
 
 function useFleetHealth(deviceId: string | undefined, active: boolean) {
-  const own = cached?.deviceId === deviceId ? cached : undefined;
+  const own = storedSnapshot(deviceId);
   const [snapshot, setSnapshot] = useState(own?.snapshot);
   const [source, setSource] = useState(own?.source);
   const [state, setState] = useState<{ loading: boolean; error?: string; failures?: string[] }>({ loading: false });
@@ -99,7 +114,7 @@ function useFleetHealth(deviceId: string | undefined, active: boolean) {
     setState({ loading: true });
     void readFleet(deviceId, controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      cached = { deviceId, snapshot: result.snapshot, source: result.source, at: Date.now() };
+      storeSnapshot({ deviceId, snapshot: result.snapshot, source: result.source, at: Date.now() });
       setSnapshot(result.snapshot);
       setSource(result.source);
       setState({ loading: false, failures: result.failures.length ? result.failures : undefined });

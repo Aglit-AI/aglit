@@ -122,6 +122,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
   // so a session's whole recorded history counts once it is active in the window.
   const benchmarkSessions = `SELECT employee_id, session_id FROM chat_session_lifecycle WHERE updated_at >= @since`;
   let benchmarkQueries;
+  let benchmarkTaskFacts;
   const readBenchmarkRows = input => {
     const since = Number(input?.since);
     if (!Number.isSafeInteger(since) || since < 0) throw new Error('Benchmark rows require a since timestamp');
@@ -240,6 +241,18 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     }
     if (action === 'session.lifecycle.benchmarkRows') return readBenchmarkRows(input);
     if (action === 'session.lifecycle.benchmarkBackfill') return benchmarkBackfill(input);
+    if (action === 'session.lifecycle.benchmarkTasks') {
+      // Status and review rating of the tasks benchmark chats link to; never other task text.
+      const taskIds = Array.isArray(input?.taskIds) ? input.taskIds.filter(id => typeof id === 'string' && id && id.length < 200).slice(0, 20000) : [];
+      if (!taskIds.length) return [];
+      benchmarkTaskFacts ??= database.prepare(`SELECT substr(key, 6) AS id, json_extract(value, '$.status') AS status,
+        json_extract(value, '$.resolution') AS resolution, COALESCE(json_extract(value, '$.isSystemTask'), 0) AS system,
+        instr(COALESCE(json_extract(value, '$.resolutionNote'), ''), 'Rating: good job.') > 0 AS good,
+        instr(COALESCE(json_extract(value, '$.resolutionNote'), ''), 'Rating: could be better.') > 0 AS bad
+        FROM storage_entries WHERE namespace = 'tasks' AND deleted = 0
+          AND key IN (SELECT 'task:' || value FROM json_each(?))`);
+      return benchmarkTaskFacts.all(JSON.stringify(taskIds));
+    }
     const { employeeId, sessionId } = input;
     if (typeof employeeId !== 'string' || !employeeId || typeof sessionId !== 'string' || !sessionId)
       throw new Error('Session lifecycle requires its original employee and chat');

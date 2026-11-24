@@ -2,9 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
-import { readSessionConfig } from '@aglit-ai/runtime-api/node/conversations/chat-history-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { TaskService } from '../task/task-service';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { ensureBenchmarkHistory } from './benchmark-history-backfill';
 import { summarizeModelUsage, type ModelUsageRow } from '../task/task-session-lifecycle';
@@ -43,6 +41,9 @@ const MAX_SESSIONS = 3000;
 const MAX_GROUPS = 300;
 const MAX_TOOLS_PER_GROUP = 25;
 const COMPLETED_RESOLUTIONS = new Set([undefined, null, 'completed', 'merged']);
+// The fleet dialog asks every computer at once; one answer serves everyone who opens it within a minute.
+const RESULT_TTL_MS = 60_000;
+const READ_CONCURRENCY = 64;
 const EVENT_FIELDS: Record<string, keyof ModelBenchmark> = {
   turn: 'turns', question: 'questions', failedTurn: 'failed_turns',
   toolCall: 'tool_calls', toolFailure: 'tool_failures',
@@ -52,19 +53,56 @@ const EVENT_FIELDS: Record<string, keyof ModelBenchmark> = {
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 
-function readTodos(sessionPath: string) {
-  try {
-    const items = JSON.parse(fs.readFileSync(path.join(sessionPath, 'todo-list.json'), 'utf8'))?.items;
-    if (!Array.isArray(items)) return undefined;
-    let completed = 0, cancelled = 0, reopened = 0;
-    for (const item of items) {
-      if (item?.status === 'completed') completed += 1;
-      // Dropping a todo because the plan changed is normal; count what the model gave up on.
-      else if (item?.status === 'cancelled' && item.cancelledType !== 'no_longer_needed') cancelled += 1;
-      if (item?.reopenedAt) reopened += 1;
-    }
-    return { total: items.length, completed, cancelled, reopened };
-  } catch { return undefined; }
+type TodoFacts = { total: number; completed: number; cancelled: number; reopened: number };
+// What a chat's own files say: its model setting, effort override, linked task and todo counts.
+type SessionFacts = {
+  chatModel?: string; effortOverride?: string; hasOverrideKey: boolean; legacyEffort?: string; taskId?: string; todos?: TodoFacts;
+};
+type CachedFacts = { configMtime: number; todoMtime: number; facts: SessionFacts };
+const factsCache = new Map<string, CachedFacts>();
+
+const readJson = async (file: string) => JSON.parse(await fs.promises.readFile(file, 'utf8'));
+const mtimeOf = async (file: string) => (await fs.promises.stat(file).catch(() => undefined))?.mtimeMs ?? 0;
+
+function todoFacts(items: unknown): TodoFacts | undefined {
+  if (!Array.isArray(items)) return undefined;
+  let completed = 0, cancelled = 0, reopened = 0;
+  for (const item of items) {
+    if (item?.status === 'completed') completed += 1;
+    // Dropping a todo because the plan changed is normal; count what the model gave up on.
+    else if (item?.status === 'cancelled' && item.cancelledType !== 'no_longer_needed') cancelled += 1;
+    if (item?.reopenedAt) reopened += 1;
+  }
+  return { total: items.length, completed, cancelled, reopened };
+}
+
+/** Reads a chat's config and todos only when either file changed since the last read. */
+async function sessionFacts(sessionPath: string): Promise<SessionFacts> {
+  const configFile = path.join(sessionPath, 'session-config.json'), todoFile = path.join(sessionPath, 'todo-list.json');
+  const [configMtime, todoMtime] = await Promise.all([mtimeOf(configFile), mtimeOf(todoFile)]);
+  const cached = factsCache.get(sessionPath);
+  if (cached && cached.configMtime === configMtime && cached.todoMtime === todoMtime) return cached.facts;
+  const [config, todos] = await Promise.all([
+    configMtime ? readJson(configFile).catch(() => ({})) : {},
+    todoMtime ? readJson(todoFile).then(value => todoFacts(value?.items)).catch(() => undefined) : undefined,
+  ]) as [Record<string, any>, TodoFacts | undefined];
+  const settings = (config?.providerSettings ?? {}) as Record<string, unknown>;
+  const facts: SessionFacts = {
+    chatModel: text(settings.chatModel), effortOverride: text(config?.reasoningEffortOverride),
+    hasOverrideKey: Object.prototype.hasOwnProperty.call(config ?? {}, 'reasoningEffortOverride'),
+    legacyEffort: text(settings.reasoningEffort), taskId: text(config?.taskId), todos,
+  };
+  factsCache.set(sessionPath, { configMtime, todoMtime, facts });
+  return facts;
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) { const index = next++; results[index] = await run(items[index]); }
+  }));
+  return results;
 }
 
 function emptyGroup(model: string, effort: string, employee_id: string, employee_name: string, interrupted: boolean): ModelBenchmark {
@@ -78,9 +116,24 @@ function emptyGroup(model: string, effort: string, employee_id: string, employee
   };
 }
 
+type TaskFacts = { id: string; status: string | null; resolution: string | null; system: number; good: number; bad: number };
+let cachedResult: { at: number; rows: Promise<ModelBenchmark[]> } | undefined;
+
 export async function readModelBenchmarks(storage: FileStorageManager, since: number): Promise<{ rows: ModelBenchmark[]; history: 'running' | 'done' }> {
   const history = ensureBenchmarkHistory(storage);
-  const rows = await storage.taskRuntime<BenchmarkRows>('session.lifecycle.benchmarkRows', { since });
+  if (!cachedResult || Date.now() - cachedResult.at > RESULT_TTL_MS) {
+    const rows = computeModelBenchmarks(storage, since);
+    cachedResult = { at: Date.now(), rows };
+    rows.catch(() => { if (cachedResult?.rows === rows) cachedResult = undefined; });
+  }
+  return { history, rows: await cachedResult.rows };
+}
+
+async function computeModelBenchmarks(storage: FileStorageManager, since: number): Promise<ModelBenchmark[]> {
+  const [rows, agents] = await Promise.all([
+    storage.taskRuntime<BenchmarkRows>('session.lifecycle.benchmarkRows', { since }),
+    container.resolve(EmployeeManagementService).getAllAgents(true).catch(() => []),
+  ]);
   const id = (row: Key) => `${row.employeeId}\u0000${row.sessionId}`;
   const group = <T extends Key>(list: T[]) => {
     const byId = new Map<string, T[]>();
@@ -91,29 +144,29 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
   const toolTotals = new Map<ModelBenchmark, Map<string, { tool: string; action?: string; calls: number; failures: number }>>();
   const time = new Map(rows.time.map(row => [id(row), row] as const));
   const stuck = new Map(rows.stuck.map(row => [row.sessionId, row.count] as const));
-  const [taskList, agents] = await Promise.all([
-    container.resolve(TaskService).listTasks({ includeLatestRuns: false }).catch(() => []),
-    container.resolve(EmployeeManagementService).getAllAgents(true).catch(() => []),
-  ]);
-  const tasks = new Map(taskList.map(task => [task.id, task] as const));
+  const sessions = rows.sessions.slice(-MAX_SESSIONS);
+  const facts = await mapLimit(sessions, READ_CONCURRENCY,
+    session => sessionFacts(getAgentSessionPath(storage as any, session.employeeId, session.sessionId)));
+  // Linked tasks' status and rating, read in SQL rather than loading every task.
+  const taskIds = [...new Set(facts.map(fact => fact.taskId).filter((value): value is string => Boolean(value)))];
+  const tasks = new Map((taskIds.length
+    ? await storage.taskRuntime<TaskFacts[]>('session.lifecycle.benchmarkTasks', { taskIds }).catch(() => [] as TaskFacts[])
+    : []).map(task => [task.id, task] as const));
   const agentById = new Map(agents.map(agent => [agent.id, agent as typeof agent & { managedSource?: unknown }] as const));
 
   const groups = new Map<string, ModelBenchmark>();
-  for (const session of rows.sessions.slice(-MAX_SESSIONS)) {
-    const sessionPath = getAgentSessionPath(storage as any, session.employeeId, session.sessionId);
-    const config = (readSessionConfig(sessionPath) ?? {}) as Record<string, any>;
-    const settings = (config.providerSettings ?? {}) as Record<string, unknown>;
+  sessions.forEach((session, index) => {
+    const fact = facts[index];
     const sessionUsage = usage.get(id(session)) ?? [];
     // The model that did most of the work; a session that switched models counts once, under it.
     const dominant = [...sessionUsage].sort((left, right) => right.outputTokens - left.outputTokens)
       .find(row => row.model)?.model;
-    const model = text(dominant) ?? text(settings.chatModel) ?? 'unknown';
+    const model = text(dominant) ?? fact.chatModel ?? 'unknown';
     // Same precedence as the chat tool: a session override; for unmanaged agents without one, the
     // session's legacy setting; then the agent's default; else the provider's own default.
     const agent = agentById.get(session.employeeId);
-    const legacy = !Object.prototype.hasOwnProperty.call(config, 'reasoningEffortOverride') && !agent?.managedSource
-      ? text(settings.reasoningEffort) : undefined;
-    const effort = text(config.reasoningEffortOverride) ?? legacy
+    const legacy = !fact.hasOverrideKey && !agent?.managedSource ? fact.legacyEffort : undefined;
+    const effort = fact.effortOverride ?? legacy
       ?? text((agent?.providerSettings as Record<string, unknown> | undefined)?.reasoningEffort) ?? 'default';
     const sessionEvents = events.get(id(session)) ?? [];
     const interrupted = Boolean(stuck.get(session.sessionId)) ||
@@ -151,25 +204,24 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
       row.waiting_ms += timed.waitingMs ?? 0;
     }
     if (stuck.get(session.sessionId)) row.stuck_sessions += 1;
-    const todos = readTodos(sessionPath);
+    const todos = fact.todos;
     if (todos) {
       row.todos += todos.total;
       row.todos_completed += todos.completed;
       row.todos_cancelled += todos.cancelled;
       row.todos_reopened += todos.reopened;
     }
-    const task = text(config.taskId) ? tasks.get(config.taskId.trim()) : undefined;
-    if (task && !task.isSystemTask) {
+    const task = fact.taskId ? tasks.get(fact.taskId) : undefined;
+    if (task && !task.system) {
       row.tasks += 1;
-      if (task.status === 'completed' && COMPLETED_RESOLUTIONS.has(task.resolution as any)) row.tasks_completed += 1;
-      const note = typeof (task as any).resolutionNote === 'string' ? (task as any).resolutionNote : '';
-      if (note.includes('Rating: good job.')) row.rated_good += 1;
-      else if (note.includes('Rating: could be better.')) row.rated_bad += 1;
+      if (task.status === 'completed' && COMPLETED_RESOLUTIONS.has(task.resolution)) row.tasks_completed += 1;
+      if (task.good) row.rated_good += 1;
+      else if (task.bad) row.rated_bad += 1;
     }
-  }
+  });
   for (const [row, byTool] of toolTotals)
     row.tools = [...byTool.values()].sort((left, right) => right.calls - left.calls).slice(0, MAX_TOOLS_PER_GROUP);
-  return { history, rows: [...groups.values()]
+  return [...groups.values()]
     .map(row => row.cost_usd === undefined ? row : { ...row, cost_usd: Math.round(row.cost_usd * 100) / 100 })
-    .sort((left, right) => right.sessions - left.sessions).slice(0, MAX_GROUPS) };
+    .sort((left, right) => right.sessions - left.sessions).slice(0, MAX_GROUPS);
 }
