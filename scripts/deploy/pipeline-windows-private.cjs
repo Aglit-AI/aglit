@@ -8,7 +8,7 @@ function nativeDirectory(file){
 }
 async function ensurePrivateDirectory(file,authorize=async()=>{}){
  nativeDirectory(file);if(typeof authorize!=='function')throw Error('Pipeline directory authorization required');
- if(fs.existsSync(file)){await authorize();await custody.admitPrivateWindowsDirectoryAsync(file);return;}
+ if(fs.existsSync(file)){await authorize();await custody.admitOrProtectEmptyPrivateWindowsDirectoryAsync(file);return;}
  const missing=[];let parent=file;
  while(!fs.existsSync(parent)){missing.push(parent);const next=path.dirname(parent);if(next===parent)throw Error('Existing native Pipeline parent required');parent=next;}
  for(const child of missing.reverse()){
