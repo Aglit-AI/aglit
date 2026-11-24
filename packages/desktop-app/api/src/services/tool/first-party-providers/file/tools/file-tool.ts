@@ -41,6 +41,38 @@ const INTERNAL_ARGUMENTS = new Set([
   'x_aglit_ai_set_chat_title',
 ]);
 
+// Some models send the target path next to a patch although the patch headers carry it.
+// Accept that redundant hint only when it names a file the patch already targets.
+const PATCH_PATH_HINTS = ['file_path', 'path'] as const;
+const PATCH_HEADER_PATHS = /^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$/gm;
+
+const normalizePatchPathHint = (value: string): string =>
+  value.trim().replace(/^['"]|['"]$/g, '').replace(/\\/g, '/').replace(/^\.\//, '');
+
+function stripPatchPathHints(args: Record<string, any>): { args: Record<string, any>; error?: string } {
+  const hints = PATCH_PATH_HINTS.filter(key => key in args);
+  if (!hints.length) return { args };
+  const targets = typeof args.patch === 'string'
+    ? [...args.patch.matchAll(PATCH_HEADER_PATHS)].map(match => normalizePatchPathHint(match[1]))
+    : [];
+  const rest = { ...args };
+  for (const key of hints) {
+    const value = rest[key];
+    delete rest[key];
+    if (typeof value !== 'string' || !value.trim()) {
+      return { args, error: `${key} must be a non-empty string when given with action="patch".` };
+    }
+    const hint = normalizePatchPathHint(value);
+    if (!targets.some(target => target === hint || target.endsWith(`/${hint}`) || hint.endsWith(`/${target}`))) {
+      return {
+        args,
+        error: `${key} "${value}" is not a file targeted by the patch headers. Name every file in the patch's "*** Add/Update/Delete File:" headers; ${key} is optional for action="patch".`,
+      };
+    }
+  }
+  return { args: rest };
+}
+
 const ACTION_ARGUMENTS: Record<CanonicalFileAction, ReadonlySet<string>> = {
   browse: new Set(['action', 'path']),
   view: new Set([
@@ -181,6 +213,12 @@ export class FileTool implements FileToolInterface {
       return this.createErrorResult('action is required');
     }
 
+    if (action === 'patch') {
+      const stripped = stripPatchPathHints(args);
+      if (stripped.error) return this.createErrorResult(stripped.error);
+      args = stripped.args;
+    }
+
     const unknownArguments = Object.keys(args).filter(
       key => !ACTION_ARGUMENTS[action].has(key) && !INTERNAL_ARGUMENTS.has(key)
     );
@@ -252,6 +290,11 @@ export class FileTool implements FileToolInterface {
     const action = this.resolveAction(args.action);
     if (!action) {
       return null;
+    }
+    if (action === 'patch') {
+      const stripped = stripPatchPathHints(args);
+      if (stripped.error) return null;
+      args = stripped.args;
     }
     const unknownArguments = Object.keys(args).filter(
       key => !ACTION_ARGUMENTS[action].has(key) && !INTERNAL_ARGUMENTS.has(key)
