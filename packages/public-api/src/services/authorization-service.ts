@@ -5,7 +5,7 @@
 
 import type { NativeGoogleFailure } from '../auth/native-builtin-context';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
-import { accountPasskeyId, accountPasskeyPolicy, passkeyRequest, type PasskeyEnv } from './passkey-service';
+import { accountPasskeyId, accountPasskeyPolicy, passkeyRequest, type AccountPasskeyPolicy, type PasskeyEnv } from './passkey-service';
 import { readAccountSession, revokeAccountSession, type SessionAuthorityEnv } from './session-authority';
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -1597,7 +1597,9 @@ export class AuthorizationService {
    */
   async validateSession(
     sessionId: string,
-    options: { throwOnUnavailable?: boolean; allowUnverifiedPasskey?: boolean } = {}
+    options: { throwOnUnavailable?: boolean; allowUnverifiedPasskey?: boolean;
+      /** Server-internal reader for a caller already inside its serialized passkey authority. Never accepted from request data. */
+      readPasskeyPolicy?: (session: AuthSession) => Promise<Pick<AccountPasskeyPolicy, 'allowed' | 'sessionValid'>> } = {}
   ): Promise<AuthSession | null> {
     if (!sessionId) {
       return null;
@@ -1614,14 +1616,24 @@ export class AuthorizationService {
       if (!options.allowUnverifiedPasskey && current.passkey_version &&
           current.passkey_version !== signedSession.passkeyVersion &&
           current.enrolling_session_id !== signedSession.sessionId) return null;
+      // A legacy worker can sign out any signed session without a D1 binding.
+      // Preserve its revoke marker and fail closed when uncached revocation is unavailable.
+      if (await this.isSessionRevoked(signedSession.sessionId, { throwOnUnavailable: true })) {
+        evictSessionValidation(this.sessions, signedSession.sessionId);
+        return null;
+      }
       return signedSession;
     }
     if (await this.sessionIsRevoked(signedSession.sessionId, options)) {
       evictSessionValidation(this.sessions, signedSession.sessionId);
       return null;
     }
-    if (!options.allowUnverifiedPasskey && this.passkeyEnv &&
-        !(await accountPasskeyPolicy(this.passkeyEnv, signedSession.email, signedSession)).allowed) return null;
+    if (this.passkeyEnv) {
+      const policy = options.readPasskeyPolicy
+        ? await options.readPasskeyPolicy(signedSession)
+        : await accountPasskeyPolicy(this.passkeyEnv, signedSession.email, signedSession);
+      if (policy.sessionValid === false || !options.allowUnverifiedPasskey && !policy.allowed) return null;
+    }
     const cachedSigned = readCachedSessionValidation(
       this.sessions,
       signedSession.sessionId,
@@ -1636,8 +1648,11 @@ export class AuthorizationService {
   }
 
   async sessionIsRevoked(sessionId: string, options: { throwOnUnavailable?: boolean } = {}): Promise<boolean> {
-    if (this.passkeyEnv?.SESSION_AUTHORITY)
-      return !(await readAccountSession(this.passkeyEnv.SESSION_AUTHORITY, this.canonicalSessionId(sessionId)));
+    if (this.passkeyEnv?.SESSION_AUTHORITY) {
+      const canonicalSessionId = this.canonicalSessionId(sessionId);
+      return !(await readAccountSession(this.passkeyEnv.SESSION_AUTHORITY, canonicalSessionId)) ||
+        await this.isSessionRevoked(canonicalSessionId, { throwOnUnavailable: true });
+    }
     const canonicalSessionId = this.canonicalSessionId(sessionId);
     if (canonicalSessionId.startsWith(NATIVE_SESSION_ID_PREFIX)) {
       // Sign-out writes the revoke marker checked below, so a short edge cache

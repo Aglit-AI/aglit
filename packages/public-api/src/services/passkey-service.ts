@@ -10,10 +10,14 @@ export async function passkeyRequest(env: PasskeyEnv, accountId: string, path: s
   });
   return new Response(response.body as ReadableStream<Uint8Array> | null, { status: response.status, headers: Array.from(response.headers.entries()) });
 }
+export type AccountPasskeyPolicy = { enabled: boolean; allowed: boolean; count: number; version: string; sessionValid?: boolean };
 export async function accountPasskeyPolicy(env: PasskeyEnv, email: string, session?: { sessionId: string; passkeyVersion?: string }) {
   const response = await passkeyRequest(env, accountPasskeyId(email), '/policy', {
     sessionId: session?.sessionId, version: session?.passkeyVersion,
   });
   if (!response.ok) throw new Error('Passkey policy is unavailable');
-  return await response.json() as { enabled: boolean; allowed: boolean; count: number; version: string };
+  const policy = await response.json() as AccountPasskeyPolicy;
+  if (policy.sessionValid !== undefined && typeof policy.sessionValid !== 'boolean')
+    throw new Error('Invalid account session policy');
+  return policy;
 }

@@ -1,6 +1,6 @@
 import { ACCOUNT_PASSKEY_RP_ID, ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
 import { createAuthorizationService } from '../services/authorization-service';
-import { publishSessionPolicy, registerAccountSession } from '../services/session-authority';
+import { publishSessionPolicy, registerAccountSession, readKnownAccountSessionValidity } from '../services/session-authority';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import {
   generateAuthenticationOptions, generateRegistrationOptions,
@@ -41,6 +41,14 @@ export class PasskeyState {
       if (authority && accountId)
         await publishSessionPolicy(authority, accountId, current.version, current.enrollmentSessionId);
     };
+    const policyForSession = async (sessionId: unknown, version: unknown) => {
+      const sessionValid = authority && accountId && typeof sessionId === 'string' &&
+        sessionId.length > 0 && sessionId.length <= 256
+        ? await readKnownAccountSessionValidity(authority, accountId, sessionId) : undefined;
+      return { enabled: policy.enabled, version: policy.version, count: policy.credentials.length,
+        allowed: sessionValid !== false && (!policy.enabled || version === policy.version || sessionId === policy.enrollmentSessionId),
+        ...(sessionValid === undefined ? {} : { sessionValid }) };
+    };
     if (path === '/session') {
       if (!authority || !accountId || typeof body.sessionId !== 'string' ||
           !Number.isSafeInteger(body.expiresAt) || body.expiresAt <= Date.now()) return invalid();
@@ -51,10 +59,10 @@ export class PasskeyState {
     if (path === '/policy') {
       // Reconcile an interrupted enrollment before reporting its current policy.
       await publishPolicy(policy);
-      return json({ enabled: policy.enabled, version: policy.version, count: policy.credentials.length,
-        allowed: !policy.enabled || body.version === policy.version || body.sessionId === policy.enrollmentSessionId });
+      return json(await policyForSession(body.sessionId, body.version));
     }
     if (path === '/disable') {
+      if ((await policyForSession(body.sessionId, body.version)).sessionValid === false) return invalid();
       // The worker already proved a fresh, non-impersonated account session.
       if (policy.enabled && body.version !== policy.version && body.sessionId !== policy.enrollmentSessionId) return invalid();
       await this.ctx.storage.put('policy', emptyPolicy());
@@ -65,6 +73,7 @@ export class PasskeyState {
     if (path === '/issue') {
       if (!['login', 'enroll'].includes(body.mode) || typeof body.origin !== 'string' ||
           typeof body.email !== 'string' || typeof body.sessionId !== 'string' || typeof body.sessionToken !== 'string' || !body.payload) return invalid();
+      if ((await policyForSession(body.sessionId, body.version)).sessionValid === false) return invalid();
       if (body.mode === 'enroll' && (policy.credentials.length >= MAX_KEYS ||
           (policy.enabled && body.version !== policy.version && body.sessionId !== policy.enrollmentSessionId))) return invalid();
       const tickets = await this.ctx.storage.list<Ticket>({ prefix: 'ticket:', limit: MAX_TICKETS + 1 });
@@ -77,6 +86,7 @@ export class PasskeyState {
       const ticket: Ticket = { browserSecret, pollSecret, expires: Date.now() + (body.mode === 'enroll' ? ENROLLMENT_TTL : LOGIN_TTL), attempts: 0,
         mode: body.mode, origin: body.origin, email: body.email, sessionId: body.sessionId, sessionToken: body.sessionToken,
         policyVersion: policy.version, payload: body.payload };
+      if ((await policyForSession(ticket.sessionId, undefined)).sessionValid === false) return invalid();
       await this.ctx.storage.put(`ticket:${nonce}`, ticket);
       await this.ctx.storage.setAlarm(ticket.expires);
       return json({ nonce, browserSecret, pollSecret });
@@ -86,11 +96,15 @@ export class PasskeyState {
     const key = `ticket:${nonce}`;
     const ticket = await this.ctx.storage.get<Ticket>(key);
     if (!ticket || ticket.expires <= Date.now() || ticket.policyVersion !== policy.version) return invalid();
+    if (['/options', '/verify', '/complete'].includes(path) &&
+        (await policyForSession(ticket.sessionId, undefined)).sessionValid === false) return invalid();
     if (path === '/complete') {
       if (secret !== ticket.pollSecret) return invalid();
       if (!ticket.verified) return json({ pending: true }, 202);
       if (ticket.mode === 'enroll') await publishPolicy(policy);
+      if ((await policyForSession(ticket.sessionId, undefined)).sessionValid === false) return invalid();
       await this.ctx.storage.delete(key);
+      if ((await policyForSession(ticket.sessionId, undefined)).sessionValid === false) return invalid();
       return json({ payload: ticket.payload, version: policy.version, mode: ticket.mode });
     }
     if (secret !== ticket.browserSecret) return invalid();
@@ -112,6 +126,7 @@ export class PasskeyState {
             authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' } })
         : await generateAuthenticationOptions({ rpID, userVerification: 'required',
             allowCredentials: policy.credentials.map(c => ({ id: c.id, transports: c.transports })) });
+      if ((await policyForSession(ticket.sessionId, undefined)).sessionValid === false) return invalid();
       if (ticket.mode === 'enroll') await this.ctx.storage.put('webauthn-user', webauthnUserId);
       ticket.challenge = options.challenge;
       ticket.challengeExpires = Date.now() + 2 * 60_000;
@@ -134,7 +149,9 @@ export class PasskeyState {
         // Logout or expiry must revoke enrollment grants before a credential is saved.
         // Policy is checked in this same serialized object; avoid a call back to itself.
         const session = await createAuthorizationService(this.env).validateSession(ticket.sessionToken,
-          { allowUnverifiedPasskey: true, throwOnUnavailable: true });
+          { allowUnverifiedPasskey: true, throwOnUnavailable: true,
+            // This server-owned callback uses the current serialized policy; never re-enter this same object.
+            readPasskeyPolicy: session => policyForSession(session.sessionId, session.passkeyVersion) });
         if (!session || session.sessionId !== ticket.sessionId || session.email !== ticket.email) return invalid();
         if (policy.credentials.length >= MAX_KEYS) return invalid();
         const result = await verifyRegistrationResponse({ ...expected, response: body.credential as RegistrationResponseJSON });
@@ -157,6 +174,7 @@ export class PasskeyState {
         if (!result.verified) return invalid();
         stored.counter = result.authenticationInfo.newCounter;
       }
+      if ((await policyForSession(ticket.sessionId, undefined)).sessionValid === false) return invalid();
       ticket.verified = true;
       ticket.policyVersion = policy.version;
       await this.ctx.storage.put({ policy, [key]: ticket });
