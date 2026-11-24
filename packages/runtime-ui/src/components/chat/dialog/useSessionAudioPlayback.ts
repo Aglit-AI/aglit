@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+// Every environment's app scheme (aglit-ai, aglit-ai-dev, aglit-ai-staging, …).
+const SESSION_ASSET_SCHEME_PATTERN = /^aglit-ai(?:-[a-z]+)?:\/\/session\//;
+
 export interface SessionAudioPlayback {
   id: string;
   src: string;
@@ -25,8 +28,7 @@ export function useSessionAudioPlayback({ sessionId, enabled }: {
     const src = event.sessionAssetUri;
     if (typeof src !== 'string' || !(
       src.startsWith('/session-assets/') ||
-      src.startsWith('aglit-ai://session/') ||
-      src.startsWith('aglit-ai-dev://session/')
+      SESSION_ASSET_SCHEME_PATTERN.test(src)
     )) return;
     const id = typeof event.playbackId === 'string' ? event.playbackId : src;
     if (seen.current.has(id)) return;

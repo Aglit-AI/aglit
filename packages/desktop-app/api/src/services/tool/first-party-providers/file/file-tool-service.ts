@@ -170,7 +170,7 @@ export function normalizeInputPath(filePath: string): string {
     return path.isAbsolute(normalized) ? path.resolve(normalized) : normalized;
   };
 
-  // Handle session asset URI scheme (both aglit-ai://session/ and aglit-ai-dev://session/)
+  // Session asset URIs in any environment's scheme (aglit-ai, aglit-ai-dev, aglit-ai-staging)
   if (isAnySessionAssetUri(candidate)) {
     return finalizePath(resolveSessionUri(candidate));
   }
@@ -221,7 +221,7 @@ export function normalizeInputPath(filePath: string): string {
 }
 
 function resolveSessionUri(uri: string): string {
-  // Handle session asset URI scheme (both aglit-ai://session/ and aglit-ai-dev://session/)
+  // Session asset URIs in any environment's scheme (aglit-ai, aglit-ai-dev, aglit-ai-staging)
   if (!isAnySessionAssetUri(uri)) {
     throw new Error(`Invalid session URI: ${uri}. Expected scheme: ${SESSION_ASSET_SCHEME}`);
   }

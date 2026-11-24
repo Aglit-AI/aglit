@@ -57,7 +57,7 @@ const parseSessionAssetPath = (
   };
 
   if (rawPath.startsWith('aglit-ai://') || rawPath.startsWith('aglit-ai-dev://')) {
-    const withoutScheme = rawPath.replace(/^aglit-ai(?:-dev)?:\/\//, '');
+    const withoutScheme = rawPath.replace(/^aglit-ai(?:-[a-z]+)?:\/\//, '');
     const uriMatch = withoutScheme.match(/^session\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
     if (!uriMatch) {
       return null;

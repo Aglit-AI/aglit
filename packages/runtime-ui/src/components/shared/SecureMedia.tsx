@@ -93,8 +93,8 @@ const isDesktopLocalShell = (): boolean => {
 export const APP_SCHEME =
   import.meta.env.VITE_APP_SCHEME || (import.meta.env.DEV ? 'aglit-ai-dev' : 'aglit-ai');
 export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;
-const SESSION_ASSET_SCHEME_PROD = 'aglit-ai://session/';
-const SESSION_ASSET_SCHEME_DEV = 'aglit-ai-dev://session/';
+// Every environment's app scheme (aglit-ai, aglit-ai-dev, aglit-ai-staging, …).
+const ANY_SESSION_ASSET_SCHEME = /^aglit-ai(?:-[a-z]+)?:\/\/session\//;
 
 class AssetStillProcessingError extends Error {
   retryAfterMs: number;
@@ -215,17 +215,12 @@ const getRemoteSessionAssetPrefix = (): string => {
   return getRemoteMediaRouting().apiPrefix ?? '';
 };
 
-export const isAnySessionAssetUri = (uri: string): boolean =>
-  uri.startsWith(SESSION_ASSET_SCHEME_PROD) || uri.startsWith(SESSION_ASSET_SCHEME_DEV);
+/** True for a session asset URI created by any environment. */
+export const isAnySessionAssetUri = (uri: string): boolean => ANY_SESSION_ASSET_SCHEME.test(uri);
 
 export const stripAnySessionAssetScheme = (uri: string): string | undefined => {
-  if (uri.startsWith(SESSION_ASSET_SCHEME_PROD)) {
-    return uri.slice(SESSION_ASSET_SCHEME_PROD.length);
-  }
-  if (uri.startsWith(SESSION_ASSET_SCHEME_DEV)) {
-    return uri.slice(SESSION_ASSET_SCHEME_DEV.length);
-  }
-  return undefined;
+  const scheme = ANY_SESSION_ASSET_SCHEME.exec(uri)?.[0];
+  return scheme ? uri.slice(scheme.length) : undefined;
 };
 
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
@@ -746,8 +741,7 @@ export const resolveSessionAssetSrc = (
       const isRemoteAssetCandidate =
         trimmed.startsWith('/session-assets/') ||
         trimmed.startsWith('/api/session-assets/') ||
-        trimmed.startsWith(SESSION_ASSET_SCHEME_PROD) ||
-        trimmed.startsWith(SESSION_ASSET_SCHEME_DEV);
+        isAnySessionAssetUri(trimmed);
       if (isRemoteAssetCandidate) {
         continue;
       }
