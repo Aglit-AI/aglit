@@ -317,6 +317,17 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
   const effort = provider === 'codex' ? effectiveEffort(props.value, props.defaults) : undefined;
   const effortText = effort ? effortLabel(effort) : undefined;
   const trigger = useRef<HTMLButtonElement>(null);
+  // After a remote sign-in hand-off, keep re-reading until that computer reports a
+  // new account (or 10 minutes pass), so its models appear without reopening anything.
+  const [awaitingAccount, setAwaitingAccount] = useState<{ known: string[]; until: number }>();
+  const accountIds = (catalog.data?.accounts ?? []).filter(account => account.models.length > 0).map(account => account.id);
+  const newAccount = awaitingAccount && accountIds.some(id => !awaitingAccount.known.includes(id));
+  useEffect(() => {
+    if (!awaitingAccount) return;
+    if (newAccount || Date.now() > awaitingAccount.until) { setAwaitingAccount(undefined); return; }
+    const timer = window.setTimeout(() => catalog.refresh(), 5000);
+    return () => window.clearTimeout(timer);
+  }, [awaitingAccount, newAccount, catalog.data]);
   const close = () => { setOpen(false); trigger.current?.focus({ preventScroll: true }); };
   return <div className="relative min-w-0">
     <button ref={trigger} type="button" aria-expanded={open} aria-label="Chat model and reasoning effort"
@@ -349,6 +360,7 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
                 // provider page is waiting. New accounts appear in the picker when it reopens,
                 // since opening it re-reads the catalog.
                 const deviceId = props.deviceId ?? routeDeviceId;
+                setAwaitingAccount({ known: accountIds, until: Date.now() + 600_000 });
                 setSetupTarget(null); catalog.retry(); close();
                 if (!deviceId) return;
                 const url = new URL(buildEmployeeChatPath(props.employeeId), window.location.origin);
