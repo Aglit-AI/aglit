@@ -44,9 +44,15 @@ type Registered = { deviceId?: string; deviceName?: string; isHealthy?: boolean;
 
 function replyError(reply: unknown): string {
   const value = reply as { error?: unknown; content?: Array<{ text?: unknown }>; data?: { error?: unknown; message?: unknown } };
-  const raw = typeof value.error === 'string' ? value.error
-    : (value.error as { message?: unknown } | undefined)?.message ?? value.data?.message ?? value.data?.error ?? value.content?.[0]?.text;
-  return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 200) : 'No health reply';
+  const text = (candidate: unknown): string | undefined => {
+    if (typeof candidate === 'string') return candidate.trim() || undefined;
+    if (candidate && typeof candidate === 'object') {
+      const nested = candidate as { message?: unknown; error?: unknown; code?: unknown };
+      return text(nested.message) ?? text(nested.error) ?? text(nested.code);
+    }
+    return undefined;
+  };
+  return (text(value.error) ?? text(value.data?.message) ?? text(value.data?.error) ?? text(value.content?.[0]?.text) ?? 'No health reply').slice(0, 200);
 }
 
 // Any enrolled computer can read the whole fleet. Ask the Tasks page's computer first, then other
