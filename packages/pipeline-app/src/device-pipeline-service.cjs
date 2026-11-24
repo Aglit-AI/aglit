@@ -104,6 +104,10 @@ function branchName(value) {
   return value;
 }
 function createDevicePipelineService(options = {}) {
+  // Remote observations run inside the serial mutation lock; one unresponsive
+  // runner must not hold every write for minutes. Lookups are repeatable.
+  const REMOTE_OBSERVATION_MS=15_000;
+  const bounded=(promise,label)=>{let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+" timed out; it will be retried")),REMOTE_OBSERVATION_MS);timer.unref?.();})]).finally(()=>clearTimeout(timer));};
   if(options.localSdkControlPath!==undefined&&(typeof options.localSdkControlPath!=='string'||!path.isAbsolute(options.localSdkControlPath)||path.basename(options.localSdkControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(options.localSdkControlPath))!=='ipc'))throw Error('Invalid original local SDK control configuration');
   const stateRoot = path.resolve(options.stateRoot || path.join(os.homedir(), '.aglit-ai','pipelines','device'));
   const catalogPath = path.join(stateRoot, 'state.json');
@@ -786,18 +790,18 @@ function createDevicePipelineService(options = {}) {
           attempt.lastRemoteObservationAt = observedAt;
         }
         if (sendCancellation && attempt.execution) try {
-          if (await options.executionAdapter.cancel(clone(attempt.execution))) attempt.remoteCancellationSent = true;
+          if (await bounded(options.executionAdapter.cancel(clone(attempt.execution)),"Remote cancellation")) attempt.remoteCancellationSent = true;
         } catch (error) {
           attempt.observationError = String(error.message || error).slice(0, 1000);
         }
         if(!attempt.execution&&options.executionAdapter?.recoverAdmission)try{
           const node=run.nodes.find(value=>value.key===command.key);
           if(!node)throw Error('Original native node unavailable');
-          attempt.execution=await options.executionAdapter.recoverAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
+          attempt.execution=await bounded(options.executionAdapter.recoverAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
             node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[scriptKey(node)]):undefined,
             instructionSha256:node.agent?digest(node.agent):undefined,
-            receiptReadyId:attempt.remoteReceiptReady, cancelBeforeStart:sendCancellation})||undefined;
+            receiptReadyId:attempt.remoteReceiptReady, cancelBeforeStart:sendCancellation}),"Remote admission lookup")||undefined;
           if(attempt.execution)saveRun(run);
         }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
@@ -805,7 +809,7 @@ function createDevicePipelineService(options = {}) {
         try {
           if (attempt.remoteReceiptReady && attempt.execution.receiptId !== attempt.remoteReceiptReady)
             throw Error('Original native receipt event identity differs');
-          const observation = await options.executionAdapter.poll(clone(attempt.execution));
+          const observation = await bounded(options.executionAdapter.poll(clone(attempt.execution)),"Remote observation");
           if (attempt.remoteReceiptReady && observation?.closureConfirmed !== true)
             throw Error('Original native receipt closure is still unconfirmed');
           const receipt=admitWorkflowAcceptance(run,command,attempt,observation);
