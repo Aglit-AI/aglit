@@ -1,3 +1,4 @@
+import { RemoteConnectionFailureDetails } from './components/RemoteConnectionFailureDetails';
 import { NativeWorkspaceBoundary } from './components/setup/NativeWorkspaceBoundary';
 import { DesktopWebPage } from './pages/DesktopWebPage';
 import { NativeAppLinkHandoff } from './components/NativeAppLinkHandoff';
@@ -327,6 +328,7 @@ function RemoteScopedApp() {
             {remote.error ? (
               <div className="flex max-w-sm flex-col items-center gap-4 px-4 text-center" role="status">
                 <p>{remote.error}</p>
+                <RemoteConnectionFailureDetails value={remote.connectionFailure} />
                 <button type="button" className="rounded-lg bg-neutral-900 px-4 py-2 text-sm text-white" onClick={remote.onRetry}>{remote.retryLabel}</button>
               </div>
             ) : <StartupPhaseStatus label="Restoring account" />}
