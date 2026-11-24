@@ -114,8 +114,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   });
   const openTodos = todos.data ?? projectedOpen ?? [];
   const replyText = latestReply.data ?? (row.lastReply ? row.lastReply : null);
-  const next = openTodos.find(item => item.status === 'in_progress') ?? openTodos[0];
-  const left = Math.max(openTodos.length, row.openTodoCount);
   /** False when a teammate already moved this chat on since the card was shown. */
   const stillStuck = async () => {
     if (!baseline.isSuccess) return true;
@@ -205,14 +203,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const locked = Boolean(busy || transferPending);
   const card = <>
     {chrome.header}
-    <p className="break-words text-sm leading-snug text-[var(--aglit-color-text)]">
+    <p className="line-clamp-2 break-words text-sm leading-snug text-[var(--aglit-color-text)]" title={replyText || undefined}>
       {replyText && !latestReply.isError
         ? <>Said <span className="font-medium">“{lastWords(replyText)}”</span> and stopped.</>
         : <>Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.</>}
     </p>
-    {next && <p className="break-words text-xs text-[var(--aglit-color-secondary)]">
-      Next to-do: <span className="font-medium text-[var(--aglit-color-text)]">{next.content}</span> · {left} left
-    </p>}
     <button type="button" disabled={locked} onClick={() => void continueWork()}
       className={`${glassButtonClass} ${glassPrimaryClass} w-full ${bigAction}`}>
       {busy === 'continue' ? 'Checking…' : 'Continue'}
@@ -223,16 +218,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
     <button type="button" aria-expanded={more} onClick={() => setMore(value => !value)}
       className="mx-auto flex items-center gap-1 text-xs font-medium text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline">
-      {more ? 'Less' : 'All to-dos, cancel or reassign'} <ChevronDown size={12} className={more ? 'rotate-180' : ''} aria-hidden="true" />
+      {more ? 'Less' : 'Cancel or reassign'} <ChevronDown size={12} className={more ? 'rotate-180' : ''} aria-hidden="true" />
     </button>
     {more && <div className="space-y-2">
-      {openTodos.length > 0 && <ul className="space-y-1 rounded-xl border border-neutral-200 bg-white/70 p-2" aria-label="Unfinished to-dos">
-        {openTodos.slice(0, 8).map(item => <li key={item.id} className="flex items-start gap-2 text-xs text-neutral-800">
-          <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${item.status === 'in_progress' ? 'bg-amber-500' : 'border border-neutral-400'}`} />
-          <span className="min-w-0 break-words">{item.content}</span>
-        </li>)}
-        {left > 8 && <li className="text-[11px] text-neutral-500">+{left - 8} more</li>}
-      </ul>}
       {taskId && <div className="grid grid-cols-2 gap-2">
         <button type="button" disabled={locked} onClick={() => void cancelTask()} className={`min-w-0 ${secondaryApprovalActionClass}`}>
           {busy === 'cancel' ? 'Cancelling…' : 'Cancel task'}
