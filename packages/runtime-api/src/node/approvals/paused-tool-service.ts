@@ -520,6 +520,14 @@ export class PausedToolService {
     await this.storageLoadedPromise;
   }
 
+  private refreshApprovalProjection(entry: PendingApprovalEntry): void {
+    try {
+      this.syncSessionPendingApproval(entry.sessionId);
+    } catch (error) {
+      console.warn(`[PausedToolService] Could not refresh session approval status for ${entry.id}:`, error);
+    }
+  }
+
   /** A persisted PID alone cannot authorize replay of a disconnected tool call. */
   hasExecutionOwner(toolExecutionId: string): boolean {
     return this.executionOwners.has(toolExecutionId);
@@ -571,17 +579,12 @@ export class PausedToolService {
     this.persistToolUseApprovalResolution(durableEntry, true);
     this.pendingApprovals.set(toolExecutionId, durableEntry);
     this.saveToStorage(durableEntry);
-    // Clear the pending approval status on the active session
-    if (entry.sessionId) {
-      this.syncSessionPendingApproval(entry.sessionId);
-    }
-
     const resolver = this.approvalResolvers.get(toolExecutionId);
     if (resolver) {
       this.approvalResolvers.delete(toolExecutionId);
       resolver.resolve(resolvedEntry);
     }
-
+    this.refreshApprovalProjection(entry);
   }
 
   private persistToolUseApprovalResolution(
@@ -1718,9 +1721,7 @@ export class PausedToolService {
     this.resolvedApprovalTombstones.set(toolExecutionId, Date.now());
     this.pendingApprovals.delete(toolExecutionId);
     void this.deleteFromStorage(toolExecutionId, resolvedForStorage);
-    if (entry.sessionId) {
-      this.syncSessionPendingApproval(entry.sessionId);
-    }
+    this.refreshApprovalProjection(entry);
 
     // Return the (potentially updated) entry
     return entry ? { ...entry, ...(resolution || {}) } : undefined;
@@ -1895,7 +1896,7 @@ export class PausedToolService {
       if (abort) options.abortSignal?.removeEventListener('abort', abort);
       if (this.approvalResolvers.get(toolExecutionId) === registered)
         this.approvalResolvers.delete(toolExecutionId);
-      this.syncSessionPendingApproval(entry.sessionId);
+      this.refreshApprovalProjection(entry);
     }
   }
 
