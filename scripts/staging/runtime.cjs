@@ -139,25 +139,83 @@ function retainedSlot(state,previousSlot,mime){
  }catch{return null;}
  return {directory,artifact,sendAsset:createAssetResponder(directory,artifact,mime)};
 }
+// Content-hashed Console chunks outlive their release. Each installation copies them
+// into an owner-only archive (by file name, with the manifest sha256), so a page loaded
+// many deploys ago can still open lazily loaded screens after its slot was replaced.
+// Entries no release has carried for ASSET_ARCHIVE_TTL_MS are pruned at install.
+const ASSET_ARCHIVE_TTL_MS=7*24*3600000;
+const ARCHIVED_NAME=/^[A-Za-z0-9_-]{8}\.(?:js|css)$/;
+const assetArchiveDirectory=state=>path.join(state,'asset-archive');
+function readAssetArchiveIndex(state){
+ try{
+  const index=privateJson(path.join(assetArchiveDirectory(state),'index.json'));
+  if(index&&index.version===1&&index.files&&typeof index.files==='object')return index;
+ }catch{}
+ return {version:1,files:{}};
+}
+function archiveReleaseAssets(state,directory,now=Date.now()){
+ const archive=ownerDirectory(assetArchiveDirectory(state),true);
+ const manifest=manifestAt(directory),index=readAssetArchiveIndex(state);
+ let added=0,conflicts=0,pruned=0;
+ for(const [file,hash] of Object.entries(manifest.files)){
+  const name=file.startsWith('assets/assets/')?file.slice('assets/assets/'.length):'';
+  if(!ARCHIVED_NAME.test(name))continue;
+  const entry=index.files[name],target=path.join(archive,name);
+  // A name is immutable: never replace archived bytes with different content.
+  if(entry&&entry.sha256!==hash){conflicts++;continue;}
+  if(entry&&fs.existsSync(target)){entry.seenAt=now;continue;}
+  const bytes=fs.readFileSync(path.join(directory,file));
+  if(crypto.createHash('sha256').update(bytes).digest('hex')!==hash)throw Error('Release asset differs from its manifest: '+name);
+  writePrivateAtomic(target,bytes);
+  index.files[name]={sha256:hash,seenAt:now};added++;
+ }
+ const expired=Object.keys(index.files).filter(name=>!(now-index.files[name].seenAt<=ASSET_ARCHIVE_TTL_MS));
+ for(const name of expired)delete index.files[name];
+ // Publish the smaller index before deleting files; a reader never trusts a missing file.
+ writePrivateAtomic(path.join(archive,'index.json'),JSON.stringify(index));
+ for(const name of expired){if(ARCHIVED_NAME.test(name)){fs.rmSync(path.join(archive,name),{force:true});pruned++;}}
+ return {added,conflicts,pruned,total:Object.keys(index.files).length};
+}
 // Pages loaded from an earlier release still request its content-hashed chunks.
-// Serve them from any other installed slot whose audited manifest names them.
+// Serve them from any other installed slot whose audited manifest names them, then
+// from the asset archive. Every byte is checked against its recorded sha256.
 function createRetainedAssetResponder(state,slot,mime){
  const retained=SLOTS.filter(other=>other!==slot).map(other=>retainedSlot(state,other,mime)).filter(Boolean);
- if(!retained.length)return null;
+ const archive=assetArchiveDirectory(state),archived={files:Object.create(null)};
+ const sendArchived=createAssetResponder(archive,archived,mime);
+ let indexReadAt=0;
+ function archivedHash(file){
+  if(Date.now()-indexReadAt>5000){
+   indexReadAt=Date.now();
+   const files=Object.create(null);
+   for(const [name,entry] of Object.entries(readAssetArchiveIndex(state).files))
+    if(ARCHIVED_NAME.test(name)&&/^[a-f0-9]{64}$/.test(entry?.sha256||''))files['assets/assets/'+name]=entry.sha256;
+   archived.files=files;
+  }
+  return archived.files[file];
+ }
+ async function verifiedBytes(absolute,hash){
+  try{
+   const stat=await fs.promises.lstat(absolute);
+   if(!stat.isFile()||stat.size>8*1024*1024||await fs.promises.realpath(absolute)!==absolute)return null;
+   const bytes=await fs.promises.readFile(absolute);
+   return bytes.length<=8*1024*1024&&crypto.createHash('sha256').update(bytes).digest('hex')===hash?bytes:null;
+  }catch{return null;} // The next installation can replace a retired slot.
+ }
  return async function sendRetained(req,res,pathname){
   if(!['GET','HEAD'].includes(req.method)||!/^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(pathname))return false;
-  const file=pathname.replace(/^\/remote-access\//,'assets/');
+  // Same mapping as resolveStaticFile: /remote-access/<p> is the artifact's assets/<p>.
+  const file='assets/'+pathname.slice('/remote-access/'.length);
+  const archivedFile=archivedHash(file);
+  if(archivedFile){
+   const bytes=await verifiedBytes(path.join(archive,path.basename(file)),archivedFile);
+   if(bytes){await sendArchived(req,res,file,bytes);return true;}
+  }
   for(const {directory,artifact,sendAsset} of retained){
    const hash=artifact.files[file];
    if(!hash)continue;
-   const absolute=path.join(directory,file);
-   let bytes;
-   try{
-    const stat=await fs.promises.lstat(absolute);
-    if(!stat.isFile()||stat.size>8*1024*1024||await fs.promises.realpath(absolute)!==absolute)continue;
-    bytes=await fs.promises.readFile(absolute);
-   }catch{continue;} // The next installation can replace a retired slot.
-   if(bytes.length>8*1024*1024||crypto.createHash('sha256').update(bytes).digest('hex')!==hash)continue;
+   const bytes=await verifiedBytes(path.join(directory,file),hash);
+   if(!bytes)continue;
    await sendAsset(req,res,file,bytes);
    return true;
   }
@@ -515,7 +573,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  refreshCensus(true);
  return {server,get child(){return child;},stop,shutdown,recycle};
 }
-module.exports={start,requireOpenOrangeNode,hostCensus,descendants,treeRssMb,manifestAt,privateJson,privateBytes,writePrivateAtomic,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,admittedSlots,
+module.exports={start,requireOpenOrangeNode,hostCensus,descendants,treeRssMb,manifestAt,privateJson,privateBytes,writePrivateAtomic,digest,createAssetResponder,createRetainedAssetResponder,archiveReleaseAssets,assetArchiveDirectory,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,admittedSlots,
  OPEN_ORANGE_VERSION,ORIGIN,SLOTS,SLOT_PORTS,LEGACY_PORTS,ALIAS_PORT,slotLabel,upstreamsPath,slotStateDirectory,drainingMarker};
 if(require.main===module){
  const args=process.argv.slice(2),blueGreen=args[1]==='--blue-green';

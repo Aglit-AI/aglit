@@ -331,6 +331,12 @@ The first blue/green deploy migrates from the single `ai.aglit.staging.api` serv
 the pool with one restart, then the single service is retired. The runtime again reclaims a stale
 `server.lock` whose owner no longer runs.
 
+Console tabs keep working across many deploys. Each install copies every installed release's
+content-hashed chunks (`assets/assets/<hash>.js|css`) into the owner-only
+`~/.aglit-ai/staging/asset-archive/`, recording each name's sha256 in `index.json`. A name is never
+rewritten with different bytes. A front serves an old chunk from another slot first, then from the archive,
+and checks the sha256 every time. Install prunes entries that no release has carried for 7 days.
+
 ## November 23, 2026 API continuity incident
 
 Two independent mechanisms contributed to Staging failures. Unrelated source
