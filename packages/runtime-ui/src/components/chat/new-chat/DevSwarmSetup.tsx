@@ -13,7 +13,7 @@ type Setup = {
   branches: { base: string | null; integration: string; file: string | null; current_branch: string | null; error?: string; pending?: { base: string | null; integration: string } };
   readiness: {
     guards: ReadyCheck;
-    integration_branch: { ok: boolean; on_branch: boolean };
+    integration_branch: { ok: boolean; on_branch: boolean; from_last_fetch?: boolean };
     dev_runtime: { ok: boolean; builds_checkout: boolean; state?: string; serving?: string; watching?: boolean; message?: string; detail?: string; commit?: string };
     pipelines: { ok: boolean; files: string[] };
     git_access: ReadyCheck;
@@ -56,7 +56,7 @@ function setupBrief(path: string, setup: Setup, steps: Step[]) {
 export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProjectChat, onOpenView }: Props) {
   const [setup, setSetup] = useState<Setup>();
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ text: string; step?: string }>();
   const [busy, setBusy] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [stress, setStress] = useState<StressRun>();
@@ -88,10 +88,10 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employeeId, deviceId, teamId, path, refresh]);
 
-  const act = async (kind: string, work: () => Promise<void>) => {
+  const act = async (kind: string, work: () => Promise<void>, step?: string) => {
     if (busy) return;
-    setBusy(kind); setNotice('');
-    try { await work(); } catch (failure) { setNotice(failure instanceof Error ? failure.message : 'That didn’t work.'); }
+    setBusy(kind); setNotice(undefined);
+    try { await work(); } catch (failure) { setNotice({ text: failure instanceof Error ? failure.message : 'That didn’t work.', step }); }
     finally { if (mounted.current) setBusy(''); }
   };
   const reload = () => setRefresh(value => value + 1);
@@ -99,18 +99,18 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
     if (!draft) return;
     const data = await call('set_dev_swarm_branches', `Set dev swarm branches to ${draft.base} and ${draft.integration}`, { base_branch: draft.base.trim(), integration_branch: draft.integration.trim() });
     const update = (data?.swarm_setup as { branch_update?: { message?: string } } | undefined)?.branch_update;
-    setNotice(update?.message ?? 'Saved.');
+    setNotice({ text: update?.message ?? 'Saved.', step: 'branches' });
     reload();
-  });
-  const setAutomation = (change: { auto_sync?: boolean; stress_every_hours?: number }) => act('automation', async () => {
-    await call('set_dev_swarm_automation', 'Change dev swarm automation on this computer', change);
+  }, 'branches');
+  const setAutoSync = (value: boolean) => act('automation', async () => {
+    await call('set_dev_swarm_automation', 'Change dev swarm automation on this computer', { auto_sync: value });
     reload();
-  });
+  }, 'sync');
   const rebuild = () => act('rebuild', async () => {
     await call('rebuild_dev_runtime', 'Rebuild this computer’s Dev runtime');
-    setNotice('Rebuild requested. The checklist updates when the build finishes.');
+    setNotice({ text: 'Rebuild requested. The checklist updates when the build finishes.', step: 'dev' });
     setTimeout(() => { if (mounted.current) reload(); }, 15_000);
-  });
+  }, 'dev');
   // The project computer runs the test in the background; ask until it reports.
   const stressTest = () => act('stress', async () => {
     const deadline = Date.now() + 12 * 60_000;
@@ -122,18 +122,18 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
       if (mounted.current) setStress(outcome);
     } while (mounted.current && outcome?.state === 'running' && Date.now() < deadline);
     if (mounted.current) reload();
-  });
-  const startChat = (message: string) => act('chat', async () => {
+  }, 'stress');
+  const startChat = (message: string, step?: string) => act(step ? `chat:${step}` : 'chat', async () => {
     if (!onStartProjectChat) return;
     await onStartProjectChat(path, message);
-  });
+  }, step);
 
   if (!setup) return error ? <p role="alert" className="py-4 text-sm text-[var(--aglit-color-danger)]">Setup unavailable: {error}</p>
     : <div aria-hidden="true" className="my-4 h-64 animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;
 
   const { branches, readiness: r, automation } = setup;
   const dev = r.dev_runtime;
-  const stressOk = r.stress ? r.stress.state === 'passed' : null;
+  const stressOk = r.stress?.state === 'passed' ? true : r.stress?.state === 'failed' ? false : null;
   const branchesChanged = draft && (draft.base.trim() !== (branches.base ?? '') || draft.integration.trim() !== branches.integration);
   const steps: Step[] = [
     { id: 'branches', title: 'Branches', ok: !branches.error && !!branches.base,
@@ -153,15 +153,14 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
     { id: 'git', title: 'Git access', ok: r.git_access.ok,
       what: 'This computer reaches origin with its own Git credential. Private keys are not copied between computers.',
       status: r.git_access.ok ? 'origin answers' : r.git_access.detail ?? 'origin did not answer',
-      agent: 'Git on this computer cannot reach origin. Check this OS account’s SSH config or credential helper (docs/development/git-onboarding.md); do not copy keys between computers.',
-      actions: <button type="button" className={small} onClick={() => onOpenView?.('Credentials')}>Credentials</button> },
+      agent: 'Git on this computer cannot reach origin. Check this OS account’s SSH config or credential helper (docs/development/git-onboarding.md); do not copy keys between computers.' },
     { id: 'guards', title: 'Git guards', ok: r.guards.ok,
       what: 'Hooks that refuse a branch move that would leave files stale, require a review guide in commit messages, and check pushes to the base.',
       status: r.guards.ok ? `Installed: ${r.guards.detail}` : r.guards.detail ?? 'Not installed',
       agent: 'Install the shared-checkout Git guards: sh scripts/dev/install-git-guards.sh in the checkout. If a hook is not ours, merge it by hand instead of overwriting it.' },
     { id: 'integration', title: 'Integration branch', ok: r.integration_branch.ok && r.integration_branch.on_branch,
       what: `origin has ${branches.integration} and this checkout is on it, so agents publish to it and Sync works.`,
-      status: !r.integration_branch.ok ? `origin has no ${branches.integration} yet` : r.integration_branch.on_branch ? `On ${branches.integration}` : `Checkout is on ${branches.current_branch ?? 'a detached HEAD'}`,
+      status: !r.integration_branch.ok ? `origin has no ${branches.integration}${r.integration_branch.from_last_fetch ? ' as of the last fetch' : ' yet'}` : r.integration_branch.on_branch ? `On ${branches.integration}` : `Checkout is on ${branches.current_branch ?? 'a detached HEAD'}`,
       agent: `Create ${branches.integration} on origin from ${branches.base ?? 'master'} if missing (non-forced push of the base tip), then bring this checkout onto ${branches.integration} without losing anyone's local edits (advance-shared-checkout.cjs, never checkout -f, reset or stash).` },
     { id: 'dev', title: 'Dev hot reload', ok: dev.ok,
       what: 'This computer’s Dev runtime builds this checkout from source, so edits show up in the Dev app as agents save them.',
@@ -177,21 +176,14 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
       actions: <button type="button" className={small} onClick={() => onOpenView?.('Pipelines')}>Open Pipelines</button> },
     { id: 'sync', title: 'Regular syncs', ok: automation.auto_sync ? true : null,
       what: `Every 15 minutes, this computer syncs ${branches.integration} from ${branches.base ?? 'master'} when the preview has no conflicts. Conflicts wait for you on the Review tab.`,
-      status: automation.last_auto_sync ? `${automation.auto_sync ? 'On' : 'Off'} · last ${when(automation.last_auto_sync.at)}: ${automation.last_auto_sync.message}` : automation.auto_sync ? 'On' : 'Off',
-      actions: <Toggle label="Sync automatically" on={automation.auto_sync} disabled={!!busy} onChange={value => void setAutomation({ auto_sync: value })} /> },
+      status: automation.last_auto_sync ? `Last sync ${when(automation.last_auto_sync.at)}: ${automation.last_auto_sync.message}` : '',
+      actions: <Toggle label="Sync automatically" on={automation.auto_sync} disabled={!!busy} onChange={value => void setAutoSync(value)} /> },
     { id: 'stress', title: 'Load test for concurrent changes', ok: stressOk,
       what: 'Simulated agents publish from one shared checkout in a throwaway repository while this checkout and the Dev API are loaded read-only. It stops early if memory runs low. About a minute.',
-      status: r.stress ? `${r.stress.state === 'passed' ? 'Passed' : r.stress.state === 'failed' ? 'Failed' : r.stress.state} ${when(r.stress.finished)}${r.stress.message ? ` · ${r.stress.message}` : ''}` : 'Not run yet',
-      agent: 'Run the dev swarm stress test and fix what it finds in the shared-checkout tooling, not by serializing agents.',
+      status: !r.stress ? 'Not run yet' : r.stress.state === 'passed' ? `Passed ${when(r.stress.finished)}`
+        : `${r.stress.state === 'failed' ? 'Failed' : r.stress.state} ${when(r.stress.finished)}${r.stress.message ? ` · ${r.stress.message}` : ''}`,
       body: stress && <StressResult run={stress} />,
-      actions: <>
-        <button type="button" className={small} disabled={!!busy} onClick={() => void stressTest()}>{busy === 'stress' ? 'Stress testing…' : 'Run now'}</button>
-        <label className="inline-flex min-h-10 items-center gap-1.5"><span className="text-[var(--aglit-color-secondary)]">Repeat</span>
-          <select className="min-h-10 rounded-md border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-2 text-xs" value={automation.stress_every_hours} disabled={!!busy}
-            onChange={event => void setAutomation({ stress_every_hours: Number(event.target.value) })}>
-            <option value={0}>Off</option><option value={6}>Every 6 hours</option><option value={24}>Daily</option>
-          </select></label>
-      </> },
+      actions: <button type="button" className={small} disabled={!!busy} onClick={() => void stressTest()}>{busy === 'stress' ? 'Running…' : 'Try'}</button> },
   ];
   const required = steps;
   const done = steps.filter(step => step.ok === true).length;
@@ -219,23 +211,24 @@ export function DevSwarmSetup({ employeeId, deviceId, teamId, path, onStartProje
           {busy === 'chat' ? 'Starting chat…' : 'Set up dev swarm'}
         </button>}
       </div>
-      {notice && <p role="status" className="text-sm">{notice}</p>}
+      {notice && !notice.step && <p role="status" className="text-sm">{notice.text}</p>}
     </section>
     <ol className="space-y-2">
-      {steps.map((step, index) => <li key={step.id} className="rounded-lg border border-[var(--aglit-color-border)] p-3">
-        <div className="flex flex-wrap items-start gap-3">
-          <StepMark ok={step.ok} index={index + 1} />
+      {steps.map((step, index) => <li key={step.id} className="flex gap-3 rounded-lg border border-[var(--aglit-color-border)] p-3">
+        <StepMark ok={step.ok} index={index + 1} />
+        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start">
           <div className="min-w-0 flex-1 space-y-1">
             <p className="text-sm font-semibold">{step.title}</p>
             <p className="text-[var(--aglit-color-secondary)]">{step.what}</p>
-            <p className={step.ok === false ? 'text-[var(--aglit-color-danger)]' : ''}>{step.status}</p>
+            {step.status && <p className={`break-words ${step.ok === false ? 'text-[var(--aglit-color-danger)]' : ''}`}>{step.status}</p>}
             {step.body}
+            {notice?.step === step.id && <p role="status">{notice.text}</p>}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          {(step.actions || step.ok === false && step.agent && onStartProjectChat) && <div className="flex shrink-0 flex-wrap items-center gap-2">
             {step.actions}
             {step.ok === false && step.agent && onStartProjectChat && <button type="button" className={small} disabled={!!busy}
-              onClick={() => void startChat(setupBrief(path, setup, [step]))}>Fix with agent</button>}
-          </div>
+              title="Starts a chat that fixes this step" onClick={() => void startChat(setupBrief(path, setup, [step]), step.id)}>{busy === `chat:${step.id}` ? 'Starting…' : 'Fix'}</button>}
+          </div>}
         </div>
       </li>)}
     </ol>

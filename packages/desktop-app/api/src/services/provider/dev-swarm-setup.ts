@@ -142,7 +142,8 @@ export function stopDevSwarmAutomation() { if (timer) clearInterval(timer); time
 // ---- Readiness ---------------------------------------------------------------
 
 async function guardsInstalled(projectPath: string) {
-  const hooksPath = await git(projectPath, 'config', '--get', 'core.hooksPath').catch(() => '');
+  // Without the no-hooks override git() adds, or the check would read itself.
+  const hooksPath = await run('git', ['-C', projectPath, 'config', '--get', 'core.hooksPath'], gitOptions).then(result => result.stdout.trim(), () => '');
   if (hooksPath) return { ok: false, detail: `core.hooksPath is set to ${hooksPath}; link scripts/git-hooks there.` };
   const hooks = resolve(projectPath, await git(projectPath, 'rev-parse', '--git-path', 'hooks').catch(() => '.git/hooks'));
   const missing: string[] = [];
@@ -186,8 +187,13 @@ export async function inspectDevSwarmSetup(projectPath: string) {
     devRuntime(projectPath),
     devBuildsCheckout(projectPath),
     git(projectPath, 'ls-files', '--', '.aglit/pipelines.yaml', '*/.aglit/pipelines.yaml').then(out => out.split('\n').filter(Boolean), () => [] as string[]),
-    git(projectPath, 'ls-remote', '-q', '--exit-code', 'origin', 'HEAD').then(() => ({ ok: true }), error => ({ ok: false,
-      detail: (error instanceof Error ? error.message : '').split('\n').filter(Boolean).pop()?.replace(/^fatal:\s*/, '').slice(0, 200) })),
+    // One round trip answers both: origin is reachable, and whether it has the integration branch.
+    git(projectPath, 'ls-remote', 'origin', 'HEAD', `refs/heads/${integration}`).then(out => ({ ok: true, integration: out.includes(`\trefs/heads/${integration}`) }),
+      error => {
+        const lines = String((error as { stderr?: string }).stderr || (error instanceof Error ? error.message : '')).split('\n').map(line => line.trim()).filter(line => line && !/^Command failed/.test(line));
+        const reason = lines.find(line => /fatal|denied|could not|unable|error/i.test(line)) ?? lines.pop() ?? 'origin did not answer';
+        return { ok: false, integration: undefined as boolean | undefined, detail: reason.replace(/^(fatal|error):\s*/i, '').slice(0, 200) };
+      }),
     automationFor(projectPath),
   ]);
   return {
@@ -199,11 +205,12 @@ export async function inspectDevSwarmSetup(projectPath: string) {
     },
     readiness: {
       guards,
-      integration_branch: { ok: Boolean(integrationTip), on_branch: current === integration },
+      // origin's answer when it is reachable; otherwise the last fetch.
+      integration_branch: { ok: gitAccess.integration ?? Boolean(integrationTip), on_branch: current === integration, ...(gitAccess.integration === undefined ? { from_last_fetch: true } : {}) },
       dev_runtime: { ok: builds && devRun?.state !== 'failed' && devRun?.serving !== 'committed', builds_checkout: builds,
         ...(devRun ? { state: devRun.state, serving: devRun.serving, watching: devRun.watching, message: devRun.message, detail: devRun.detail, commit: devRun.commit } : {}) },
       pipelines: { ok: pipelineFiles.length > 0, files: pipelineFiles.slice(0, 50) },
-      git_access: gitAccess,
+      git_access: { ok: gitAccess.ok, ...('detail' in gitAccess ? { detail: gitAccess.detail } : {}) },
       stress: automation.last_stress ?? null,
     },
     automation: { auto_sync: automation.auto_sync, stress_every_hours: automation.stress_every_hours, last_auto_sync: automation.last_auto_sync ?? null },

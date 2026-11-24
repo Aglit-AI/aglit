@@ -8,7 +8,7 @@ import { DevSwarmReview } from './DevSwarmReview';
 import { ProjectCheckoutSync } from './ProjectCheckoutSync';
 import { ProjectWiki } from './ProjectWiki';
 import { DevSwarmSetup } from './DevSwarmSetup';
-import { TeamCredentials } from './TeamCredentials';
+import { ProjectCredentials } from './ProjectCredentials';
 import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { projectName } from './projectDirectory';
@@ -92,8 +92,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to open its review, setup, credentials, pipelines, or wiki.</p>}
       {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         onStartProjectChat={onStartProjectChat} onOpenView={setProjectView} />}
-      {employeeId && path && projectView === 'Credentials' && <TeamCredentials key={`credentials:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
-        onStartProjectChat={onStartProjectChat} />}
+      {employeeId && path && projectView === 'Credentials' && <ProjectCredentials key={`credentials:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
       {employeeId && path && projectView === 'Pipelines' && <div className="py-4"><ManagementSettings view="pipelines" /></div>}
       {employeeId && path && projectView === 'Wiki' && <ProjectWiki key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
         </DialogTabs>

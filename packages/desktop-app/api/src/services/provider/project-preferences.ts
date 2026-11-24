@@ -3,7 +3,7 @@ import { isWikiPagePath, readProjectWiki } from './project-wiki';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
 import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, stressTestDevSwarm, syncDevSwarmCheckout } from './dev-swarm-checkout';
 import { inspectDevSwarmSetup, setDevSwarmAutomation, setDevSwarmBranches } from './dev-swarm-setup';
-import { inspectTeamCredentials } from '../devices/team-credential-inventory';
+import { type CredentialFolder, listCredentialFolderFiles } from '../devices/credential-folder-files';
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { stat, lstat, realpath, mkdir, readFile } from 'node:fs/promises';
@@ -38,7 +38,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const reviewAction = action === 'review_dev_swarm';
   const wikiAction = action === 'read_project_wiki';
   // Project page checkout actions: path-based, on this computer's checkout only.
-  const setupActions = ['inspect_dev_swarm_setup','set_dev_swarm_branches','set_dev_swarm_automation','inspect_team_credentials'];
+  const setupActions = ['inspect_dev_swarm_setup','set_dev_swarm_branches','set_dev_swarm_automation','list_credential_files'];
   const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','check_dev_swarm_range','rebuild_dev_runtime','stress_test_dev_swarm',...setupActions].includes(action);
   const isReviewAction = reviewAction || publicationAction || feedbackAction || checkoutAction;
   const byProjectId = (reviewAction || feedbackAction || wikiAction) && args.project_id !== undefined;
@@ -185,18 +185,23 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
           await assertOwner();
           return { action, success: true, projects: [], swarm_setup: { automation: await setDevSwarmAutomation(projectPath, { auto_sync: args.auto_sync, stress_every_hours: args.stress_every_hours }) } };
         }
-        if (action === 'inspect_team_credentials') {
-          // The hidden `kind: credentials` folders on this computer (and followed ones by name).
-          const credentialFolders = [];
+        if (action === 'list_credential_files') {
+          // The hidden `kind: credentials` folders synced on this computer (followed ones by name).
+          const credentialFolders: CredentialFolder[] = [];
+          const seenFolders = new Set<string>();
           for (const candidate of folders) {
             const local = candidate.role === 'share' ? await realpath(candidate.local_path).catch(() => undefined) : undefined;
+            const folderKey = `${candidate.account_group_id ?? candidate.id}`;
+            if (seenFolders.has(folderKey)) continue;
             if (local ? await hiddenProjectKind(local) : candidate.role !== 'share' && /\bcredentials\b/i.test(candidate.name)) {
+              seenFolders.add(folderKey);
               credentialFolders.push({ name: candidate.name, local_path: local ?? candidate.local_path, role: candidate.role, enabled: candidate.enabled });
             }
           }
-          const team_credentials = await inspectTeamCredentials(storage, { ...(context ?? {}), employeeId } as ToolExecutionContext, credentialFolders);
           await assertOwner();
-          return { action, success: true, projects: [], team_credentials };
+          const credential_files = await listCredentialFolderFiles(credentialFolders);
+          await assertOwner();
+          return { action, success: true, projects: [], credential_files };
         }
         if (action === 'stress_test_dev_swarm') {
           await assertOwner();
