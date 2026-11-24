@@ -603,6 +603,8 @@ html.dark {
   padding-top: 80px;
   scroll-padding-top: 80px;
 }
+/* User messages read at regular weight; only the sender name is semibold. */
+:root .chat-message-user-text:not(.font-semibold, .font-bold) { font-weight: 400; }
 /* Minimized chats show Needs input / Approval needed as a pill on the right. */
 html.dark .aglit-chat-attention-pill[data-attention='input'] { background-color: rgb(255 255 255 / 0.12); color: rgb(245 245 245); }
 /* The chat title (task ID, title, employee) opens the chat settings dialog. */
