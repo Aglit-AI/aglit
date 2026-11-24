@@ -54,6 +54,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   streamType: ReturnType<typeof getVisualStreamType>;
   remotePlatform?: string | null;
   webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  lastViewerInputAtRef?: React.MutableRefObject<number>;
   webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
   webRtcInputReady?: boolean;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
@@ -456,6 +457,7 @@ export const useWebRtcLiveStreamInteractions = ({
   streamType,
   remotePlatform,
   webRtcInputReliableChannelRef,
+  lastViewerInputAtRef,
   webRtcInputVolatileChannelRef,
   webRtcInputReady = true,
   webRtcVideoRef,
@@ -792,6 +794,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!sessionId || !resolvedEmployeeId) {
         throw new Error('Remote desktop input fallback requires a chat session and agent');
       }
+      if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
       await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
         input: {
           sessionId,
@@ -822,6 +825,7 @@ export const useWebRtcLiveStreamInteractions = ({
       },
       sendReliable: payload => {
         if (!supportsInput(payload.type)) return false;
+        if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
           logInputTransportUnavailable({
@@ -871,6 +875,7 @@ export const useWebRtcLiveStreamInteractions = ({
         (() => undefined),
       sendVolatile: payload => {
         if (!supportsInput(payload.type)) return false;
+        if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
         const volatileChannel = webRtcInputVolatileChannelRef.current;
         const reliableChannel = webRtcInputReliableChannelRef.current;
         if (payload.type === 'mouseDrag' && streamType === 'desktop' && !registeredDeviceId) {

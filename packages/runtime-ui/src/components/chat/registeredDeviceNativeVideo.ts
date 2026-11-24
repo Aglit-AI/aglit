@@ -7,6 +7,11 @@ import {
 } from './registeredDeviceNativeAnnexB';
 
 const NATIVE_VIDEO_CAPTURE_FPS = 15;
+const cursorFreeNativeVideoTracks = new WeakSet<MediaStreamTrack>();
+
+export function isCursorFreeNativeVideoTrack(track: MediaStreamTrack): boolean {
+  return cursorFreeNativeVideoTracks.has(track);
+}
 // Native capture (ScreenCaptureKit) sends nothing while the screen is static,
 // so republish the last canvas picture. A sender attached after the first draw
 // (the answer is built after capture is ready, and later viewers share it)
@@ -133,6 +138,7 @@ export async function createRegisteredNativeVideo(
   let configured = false;
   let needsKey = true;
   let firstFrame = true;
+  let videoCursorFree = false;
   let resolveReady!: (mediaStream: MediaStream) => void;
   let rejectReady!: (error: unknown) => void;
   const ready = new Promise<MediaStream>((resolve, reject) => {
@@ -231,6 +237,7 @@ export async function createRegisteredNativeVideo(
           codec?: string;
           codedWidth?: number;
           codedHeight?: number;
+          videoCursorFree?: boolean;
         };
         const { codec } = config;
         if (
@@ -249,6 +256,7 @@ export async function createRegisteredNativeVideo(
         }
         codedWidth = config.codedWidth;
         codedHeight = config.codedHeight;
+        videoCursorFree = config.videoCursorFree === true;
         publisher ??= createOutputTrack(codedWidth, codedHeight, fps);
         needsKey = true;
       } else if (kind === 2 || kind === 3) {
@@ -302,6 +310,8 @@ export async function createRegisteredNativeVideo(
   try {
     const mediaStream = await ready;
     if (stopped) throw new Error('Native video stopped during startup');
+    const videoTrack = mediaStream.getVideoTracks()[0];
+    if (videoTrack && videoCursorFree) cursorFreeNativeVideoTracks.add(videoTrack);
     return { mediaStream, cleanup };
   } catch (error) {
     cleanup();

@@ -134,15 +134,11 @@ const DESKTOP_SCREEN_CONTENT_START_BITRATE_KBPS = 12_000;
 const DESKTOP_SCREEN_CONTENT_MAX_BITRATE_KBPS = 50_000;
 const DESKTOP_SCREEN_CONTENT_MIN_BITRATE_KBPS = 4_000;
 const WEBRTC_VIEWER_QUALITY_LOG_INTERVAL_MS = 15_000;
-// Each side's codec order is what it prefers to RECEIVE, so the viewer's offer
-// decides what the host encodes. Hosts encode H.264 in hardware (VideoToolbox on
-// macOS, Media Foundation on Windows); VP9/AV1 are software encodes that queue
-// frames on 1440p+ screens and made window drags trail the pointer by ~0.5 s.
 const DESKTOP_SCREEN_CODEC_PRIORITY = new Map<string, number>([
-  ['H264', 0],
-  ['VP9', 1],
-  ['AV1', 2],
-  ['VP8', 3],
+  ['VP9', 0],
+  ['AV1', 1],
+  ['VP8', 2],
+  ['H264', 3],
   ['H265', 4],
 ]);
 const MOBILE_DESKTOP_SCREEN_CODEC_PRIORITY = new Map<string, number>([
@@ -412,7 +408,7 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver, nativ
     codecs,
     isMobileWebRtcClient() || nativeDevice
       ? [/^video\/h264$/i]
-      : [/^video\/h264$/i, /^video\/vp9$/i, /^video\/av1$/i, /^video\/vp8$/i]
+      : [/^video\/vp9$/i, /^video\/av1$/i, /^video\/h264$/i, /^video\/vp8$/i]
   );
   try {
     transceiver.setCodecPreferences(preferredCodecs);
@@ -671,6 +667,7 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcConnectedRef,
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
+  lastViewerInputAtRef,
   webRtcInstanceTokenRef,
   webRtcPeerRef,
   webRtcPollTimerRef,
@@ -3748,11 +3745,11 @@ export const useWebRtcLiveStreamViewer = ({
           : null,
       };
       publishWebRtcQualityDebugState('viewer', qualityPayload);
-      const inputActive = Boolean(previous && inputMessagesSent > previous.inputMessagesSent);
+      const inputActive = Boolean(previous && (lastViewerInputAtRef?.current ?? 0) >= previous.sampledAt);
       const screenActive = (decodedFps ?? 0) + (droppedFps ?? 0) >= 2;
       const reasons = {
         lowBitrate: (screenActive || inputActive) && bitrateKbps !== undefined && bitrateKbps < 2_500,
-        lowFps: inputActive && decodedFps !== undefined && decodedFps < 2,
+        lowFps: (screenActive || inputActive) && decodedFps !== undefined && decodedFps < 2,
         highQp: avgQp !== undefined && avgQp >= 38,
         droppingFrames: droppedFps !== undefined && droppedFps > 1,
         browserDownscaled:
