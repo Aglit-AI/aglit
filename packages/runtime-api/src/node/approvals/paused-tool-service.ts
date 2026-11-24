@@ -2,6 +2,7 @@ import { replaceJsonFileDurably, replaceJsonFileDurablySync } from './native-mcp
 import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'node:util';
+import { createHash } from 'node:crypto';
 import type { SessionPausedAction, ToolPresentation, NativeUserInputRequest, NativeUserInputAnswers } from '@aglit-ai/types';
 import { validateCodexUserInputRequest, validateCodexUserInputResponse } from '../../../provider/codex-adapter.cjs';
 import { findOriginalApprovalRecord, isDeliveredClarificationRecord } from './original-approval-record';
@@ -101,6 +102,35 @@ export interface PendingApprovalNotifier {
 }
 
 const STORAGE_NAMESPACE = 'tool-approvals';
+// Startup cleanup refusals, keyed by approval id. A refusal is skipped on later starts
+// only while its exact coverage inputs are unchanged; it never deletes or retires evidence.
+const CLEANUP_REFUSAL_NAMESPACE = 'tool-approval-cleanup-refusals';
+const COVERAGE_REFUSAL = 'Incomplete or protected approval deletion coverage';
+
+interface CoverageStamp { ino: number; size: number; mtimeMs: number; ctimeMs: number }
+interface CleanupCoverageFingerprint {
+  version: 1;
+  entrySha256: string;
+  /** tool-use directory stamp taken before the scan; null when it did not exist. */
+  directory: CoverageStamp | null;
+  files: Array<{ filePath: string; stamp: CoverageStamp }>;
+  refusedAt: string;
+}
+type DeleteFromStorageOutcome = 'deleted' | 'refused' | 'skipped' | 'failed';
+
+const coverageStamp = (target: string): CoverageStamp | null => {
+  try {
+    const stat = fs.lstatSync(target);
+    return { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+};
+const sameStamp = (left: CoverageStamp | null, right: CoverageStamp | null): boolean =>
+  left === null || right === null ? left === right :
+    left.ino === right.ino && left.size === right.size &&
+    left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 const MAX_PENDING_APPROVAL_AGE_MS = 1000 * 60 * 60 * 72; // 72 hours
 const RESOLVED_APPROVAL_TOMBSTONE_TTL_MS = 1000 * 60 * 5;
 
@@ -671,6 +701,8 @@ export class PausedToolService {
       if (keys.length > 0) {
         let restoredCount = 0;
         let clearedCount = 0;
+        let skippedRefusalCount = 0;
+        let refusedCount = 0;
         const restoredSessions = new Set<string>();
         for (const key of keys) {
           try {
@@ -702,8 +734,10 @@ export class PausedToolService {
               restoredCount++;
             } else {
               // Clear resolved (approved/rejected) approvals
-              await this.deleteFromStorage(key, entry);
-              clearedCount++;
+              const outcome = await this.deleteFromStorage(key, entry, { skipUnchangedRefusal: true });
+              if (outcome === 'deleted') clearedCount++;
+              else if (outcome === 'skipped') skippedRefusalCount++;
+              else if (outcome === 'refused') refusedCount++;
             }
           } catch (err) {
             console.warn(`⚠️ [PausedToolService] Failed to restore approval ${key}:`, err);
@@ -721,6 +755,13 @@ export class PausedToolService {
         if (clearedCount > 0) {
           console.log(
             `🗑️ [PausedToolService] Cleared ${clearedCount} resolved/stale approval(s) from storage`
+          );
+        }
+        if (refusedCount > 0 || skippedRefusalCount > 0) {
+          console.warn(
+            `⚠️ [PausedToolService] Retained ${refusedCount + skippedRefusalCount} approval(s) with ` +
+            `incomplete or protected deletion coverage (${refusedCount} newly refused, ` +
+            `${skippedRefusalCount} unchanged since an earlier refusal)`
           );
         }
       }
@@ -1112,7 +1153,14 @@ export class PausedToolService {
     }
   }
 
-  private async deleteFromStorage(toolExecutionId: string, knownEntry?: PendingApprovalEntry): Promise<void> {
+  private async deleteFromStorage(
+    toolExecutionId: string,
+    knownEntry?: PendingApprovalEntry,
+    options?: { skipUnchangedRefusal?: boolean }
+  ): Promise<DeleteFromStorageOutcome> {
+    // Assigned inside the fence callback; a holder keeps the type visible to the catch.
+    const outcome: { refusal: CleanupCoverageFingerprint | null } = { refusal: null };
+    let hadRefusalRecord = false;
     try {
       // Preliminary selection supplies scope only; all deletion authority is reread below.
       const entry = knownEntry ?? this.pendingApprovals.get(toolExecutionId) ??
@@ -1121,6 +1169,15 @@ export class PausedToolService {
       const sessionPath = this.resolveSessionPath(entry);
       if (!sessionPath) throw new Error('Approval deletion scope unknown');
       const selectedBytes = JSON.stringify(entry);
+      if (options?.skipUnchangedRefusal) {
+        const previous = await this.readCleanupRefusal(toolExecutionId);
+        hadRefusalRecord = previous !== null;
+        // Same entry bytes, same tool-use directory and same matching files means the
+        // coverage check would refuse again; skip the fenced directory scan this start.
+        if (previous && this.isCleanupRefusalCurrent(previous, toolExecutionId, entry.sessionId, selectedBytes)) {
+          return 'skipped';
+        }
+      }
       await withApprovalMutationFence(sessionPath, async () => {
         const current = await this.storageManager.get<unknown>(STORAGE_NAMESPACE, toolExecutionId);
         if (!this.isValidPendingApprovalEntry(current) || current.id !== toolExecutionId ||
@@ -1128,13 +1185,94 @@ export class PausedToolService {
             JSON.stringify(current) !== selectedBytes || current.requestedAt !== entry.requestedAt) {
           throw new Error('Changed or unknown durable approval deletion request');
         }
+        // Stamp the directory before scanning: a change during the scan leaves the
+        // recorded refusal stale (rescanned next start), never falsely current.
+        let directoryStamp: CoverageStamp | null | undefined;
+        try {
+          const directory = this.toolUseDirectoryForExactExecutionId(current.sessionId);
+          directoryStamp = directory ? coverageStamp(directory) : null;
+        } catch {
+          directoryStamp = undefined; // Unknown: never recorded as an unchanged refusal.
+        }
         const resolution = this.findExactIdToolUseResolution(toolExecutionId, current.sessionId);
-        if (!resolution?.terminal) throw new Error('Incomplete or protected approval deletion coverage');
+        if (!resolution?.terminal) {
+          if (directoryStamp !== undefined) {
+            outcome.refusal = this.cleanupCoverageFingerprint(
+              toolExecutionId, current.sessionId, selectedBytes, directoryStamp);
+          }
+          throw new Error(COVERAGE_REFUSAL);
+        }
         await this.cleanupResolvedApproval(toolExecutionId, current.sessionId,
           resolution.records, current, true);
       });
+      if (hadRefusalRecord) {
+        await this.storageManager.delete(CLEANUP_REFUSAL_NAMESPACE, toolExecutionId).catch(() => {});
+      }
+      return 'deleted';
     } catch (error) {
+      const refusal = outcome.refusal;
+      if (refusal) {
+        await this.storageManager.put(CLEANUP_REFUSAL_NAMESPACE, toolExecutionId, refusal).catch(() => {});
+        // Startup reports refusals once in aggregate instead of one stack per entry.
+        if (options?.skipUnchangedRefusal) return 'refused';
+      }
       console.error(`❌ [PausedToolService] Failed to delete approval ${toolExecutionId}:`, error);
+      return refusal ? 'refused' : 'failed';
+    }
+  }
+
+  private async readCleanupRefusal(toolExecutionId: string): Promise<CleanupCoverageFingerprint | null> {
+    try {
+      const value = await this.storageManager.get<CleanupCoverageFingerprint>(CLEANUP_REFUSAL_NAMESPACE, toolExecutionId);
+      return value && value.version === 1 && typeof value.entrySha256 === 'string' &&
+        Array.isArray(value.files) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private cleanupCoverageFingerprint(
+    toolExecutionId: string,
+    sessionId: string | undefined,
+    selectedBytes: string,
+    directory: CoverageStamp | null
+  ): CleanupCoverageFingerprint | null {
+    try {
+      const files = this.findToolUseFilesForExactExecutionId(toolExecutionId, sessionId).map(filePath => {
+        const stamp = coverageStamp(filePath);
+        if (!stamp) throw new Error('Coverage file disappeared');
+        return { filePath, stamp };
+      });
+      return {
+        version: 1,
+        entrySha256: createHash('sha256').update(selectedBytes).digest('hex'),
+        directory,
+        files,
+        refusedAt: new Date().toISOString(),
+      };
+    } catch {
+      // Unknown coverage is never recorded as unchanged.
+      return null;
+    }
+  }
+
+  private isCleanupRefusalCurrent(
+    previous: CleanupCoverageFingerprint,
+    toolExecutionId: string,
+    sessionId: string | undefined,
+    selectedBytes: string
+  ): boolean {
+    try {
+      if (previous.entrySha256 !== createHash('sha256').update(selectedBytes).digest('hex')) return false;
+      const directory = this.toolUseDirectoryForExactExecutionId(sessionId);
+      if (!sameStamp(previous.directory, directory ? coverageStamp(directory) : null)) return false;
+      // Directory stamps cover added, removed and renamed files; file stamps cover
+      // in-place rewrites of the matching records.
+      return previous.files.every(({ filePath, stamp }) =>
+        typeof filePath === 'string' && filePath.endsWith(`_${toolExecutionId}.json`) &&
+        sameStamp(stamp, coverageStamp(filePath)));
+    } catch {
+      return false;
     }
   }
 
@@ -1803,6 +1941,12 @@ export class PausedToolService {
     return resolution.records[resolution.records.length - 1]?.filePath ?? null;
   }
 
+  private toolUseDirectoryForExactExecutionId(sessionId?: string, employeeId?: string): string | null {
+    return sessionId
+      ? path.join(this.bindings.resolveSessionPath({ sessionId, employeeId }), 'tool-use')
+      : null;
+  }
+
   private findToolUseFilesForExactExecutionId(
     toolExecutionId: string,
     sessionId?: string,
@@ -1817,9 +1961,8 @@ export class PausedToolService {
     const suffix = `_${toolExecutionId}.json`;
     try {
       const matches: string[] = [];
-      const toolUseDirs = sessionId
-        ? [path.join(this.bindings.resolveSessionPath({ sessionId, employeeId }), 'tool-use')]
-        : [];
+      const toolUseDir = this.toolUseDirectoryForExactExecutionId(sessionId, employeeId);
+      const toolUseDirs = toolUseDir ? [toolUseDir] : [];
       for (const toolUseDir of toolUseDirs) {
         if (!fs.existsSync(toolUseDir)) {
           continue;
