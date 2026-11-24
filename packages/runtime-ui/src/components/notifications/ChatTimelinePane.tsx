@@ -37,7 +37,8 @@ export function ChatTimelinePane({ scope, active, topInset, bottomInset, onUnava
   const failed = chat.isError;
   useEffect(() => { if (failed) onUnavailable?.(); }, [failed, onUnavailable]);
 
-  return <div className="flex h-full min-h-0 flex-col bg-[var(--aglit-color-surface)]"
+  // The chat page's own light theme, so messages read as they do there.
+  return <div className="aglit-remote-chat-light-theme flex h-full min-h-0 flex-col bg-[var(--aglit-color-surface)]"
     style={{ paddingTop: topInset, paddingBottom: bottomInset }}>
     {chat.data ? <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-1 pt-1">
       <TextChatTimeline sessionId={scope.sessionId} employeeId={scope.employeeId} deviceId={scope.deviceId}
