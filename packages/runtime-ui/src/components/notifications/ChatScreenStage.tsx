@@ -30,7 +30,7 @@ const scoped = (path: string, scope: ChatScope) => {
 };
 const streamTime = (stream: LiveStream) => stream.updatedAt ?? stream.timestamp ?? 0;
 
-/** The chat's most recent screen: its newest stream snapshot, else the computer's cached desktop. */
+/** The chat's most recent tool preview: its newest stream snapshot, else none. */
 async function readChatScreen(scope: ChatScope, signal: AbortSignal): Promise<Screen> {
   const response = await runtimeAPI.instance.getChat(scope.sessionId, scope.employeeId,
     { includeMessages: false, includeToolExecutions: false }, scope.deviceId,
@@ -50,9 +50,9 @@ async function readChatScreen(scope: ChatScope, signal: AbortSignal): Promise<Sc
     const path = getLatestVisualPath(stream);
     if (path) return { kind: 'image', src: scoped(path, scope), label };
   }
-  const desktop = '/session-assets/sessions/device-latest-frame/desktop/latest.png?' +
-    new URLSearchParams({ deviceId: scope.deviceId, captureMode: 'cached' }).toString();
-  return { kind: 'image', src: scoped(desktop, scope), label: 'Desktop' };
+  // No tool preview for this chat: the stage shows the chat's own timeline instead
+  // of the computer's desktop, which is usually unrelated to the card.
+  return { kind: 'none', label: 'Chat' };
 }
 
 /** Runs before an action so two people do not act on the same card twice. */
@@ -100,8 +100,10 @@ export type StageSwipe = {
   onApprove: () => void; onReject: () => void; disabled?: boolean; approveLabel?: string; rejectLabel?: string;
 };
 
-export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, background, className = '' }: {
+export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, background, chatOnly, className = '' }: {
   scope: ChatScope;
+  /** Show the chat behind the card instead of a screen (questions and replies are about the conversation). */
+  chatOnly?: boolean;
   /** Shown behind the card instead of the chat's screen (e.g. the proof under review). */
   background?: (insets: { bottom: number }) => ReactNode;
   /** Tapping the screen behind the card opens the live stream full screen; this runs first (e.g. closes the dialog). */
@@ -118,7 +120,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   const screen = useQuery({
     queryKey: ['notification-chat-screen', scope.deviceId, scope.employeeId, scope.sessionId],
     queryFn: ({ signal }) => readChatScreen(scope, signal),
-    enabled: !background,
+    enabled: !background && !chatOnly,
     refetchInterval: visible ? REFRESH_MS : false,
     staleTime: REFRESH_MS, retry: false,
     placeholderData: previous => previous,
@@ -148,11 +150,11 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   // With no screen to show (none recorded, or it could not load), the chat itself is
   // the background instead of an empty dark panel.
   const [failedSrc, setFailedSrc] = useState<string>();
-  const noScreen = !background && (data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError));
+  const noScreen = chatOnly || !background && (data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError));
   // A tall card leaves no room for the arrow under the pager; the card is then most of the view anyway.
   const arrowFits = !stageHeight || cardHeight + 20 + 36 <= stageHeight - 56;
   const chatShown = (showChat && arrowFits) || noScreen;
-  return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
+  return <div className={`relative isolate h-[min(46rem,calc(100dvh-12.75rem))] min-h-[26rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
     {background ? <div className="absolute inset-0">{background({ bottom: cardHeight + 64 })}</div>
     : <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
       className="absolute inset-0 block cursor-pointer"

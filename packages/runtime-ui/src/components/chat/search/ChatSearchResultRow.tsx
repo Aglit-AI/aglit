@@ -1,4 +1,5 @@
 import React from 'react';
+import { ChatStatusBadge, chatStatusFromLabel } from '../../shared/ChatStatusBadge';
 
 type ChatSearchResultRowProps = {
   title: string;
@@ -38,15 +39,7 @@ export function ChatSearchResultRow({
           <span className={`min-w-0 flex-1 truncate text-sm text-neutral-950 ${unread ? 'font-bold' : 'font-medium'}`}>
             {title}
           </span>
-          {attentionLabel ? (
-            <span
-              role="status"
-              data-attention="input"
-              className="aglit-chat-attention-pill inline-flex shrink-0 items-center rounded-full bg-neutral-900/[0.08] px-2 py-1 text-[11px] font-semibold leading-none text-neutral-900"
-            >
-              {attentionLabel}
-            </span>
-          ) : null}
+          {chatStatusFromLabel(attentionLabel) ? <ChatStatusBadge status={chatStatusFromLabel(attentionLabel)!} /> : null}
         </span>
         <span className="mt-0.5 block min-w-0 truncate text-xs text-neutral-600">{preview}</span>
         </span>

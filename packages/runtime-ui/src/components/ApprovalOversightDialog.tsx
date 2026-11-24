@@ -18,6 +18,7 @@ import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
 import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
 import { ChatTodoButton } from './notifications/ChatTodoButton';
+import { ChatStatusBadge, type ChatStatus } from './shared/ChatStatusBadge';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
@@ -106,13 +107,14 @@ function NotificationPager({ index, total, disabled, onNavigate }: {
   </span>;
 }
 
+/** Each card's status, as the same badge chats show in their header and in recent chats. */
 const cardKinds = {
-  approval: { label: 'Needs approval', dot: 'bg-amber-500' },
-  clarification: { label: 'Question', dot: 'bg-sky-500' },
-  reply: { label: 'Reply', dot: 'bg-sky-500' },
-  stuck: { label: 'Employee is stuck', dot: 'bg-red-500' },
-  review: { label: 'Ready for review', dot: 'bg-emerald-500' },
-} as const;
+  approval: 'approval',
+  clarification: 'input',
+  reply: 'input',
+  stuck: 'stuck',
+  review: 'review',
+} as const satisfies Record<string, ChatStatus>;
 
 /** The card's first line: what kind of card it is and the original chat. */
 function StageHeader({ kind, chat, error, todos }: {
@@ -120,14 +122,12 @@ function StageHeader({ kind, chat, error, todos }: {
   /** The chat's to-do checklist, to see what was done before answering. */
   todos?: ReactNode;
 }) {
-  const meta = cardKinds[kind];
   return <div className="space-y-1">
-    <div className="flex min-h-8 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
-      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
-      <span className="min-w-0 flex-1 font-semibold">{meta.label}</span>
+    <div className="flex min-h-7 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
+      <div className="min-w-0 flex-1">{chat}</div>
+      <ChatStatusBadge status={cardKinds[kind]} />
       {todos}
     </div>
-    <div className="min-w-0">{chat}</div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
 }
@@ -225,7 +225,8 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
     return resolveSessionAssetSrc([scoped]) ?? scoped;
   };
   const stage = (card: ReactNode) =>
-    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen} card={card} />;
+    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen} card={card}
+      chatOnly={row.kind === 'clarification' || row.kind === 'reply'} />;
 
   if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} /></>);
   if (error) return stage(<>{chrome.header}<div className="space-y-2">

@@ -1,6 +1,6 @@
 import { type KeyboardEvent } from 'react';
 
-import { CircleAlert, Maximize2, Minimize2, X } from 'lucide-react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
@@ -11,15 +11,11 @@ import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
+import { ChatStatusBadge } from '../../shared/ChatStatusBadge';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 
 type CompactChatHeaderDensity = 'default' | 'mini';
 export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
-
-const ATTENTION_LABELS: Record<Exclude<MiniChatAttention, 'reply' | null>, string> = {
-  approval: 'Approval needed',
-  input: 'Needs input',
-};
 
 type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
@@ -161,15 +157,7 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {attention && attention !== 'reply' ? (
-        <span
-          data-attention={attention}
-          className={`aglit-chat-attention-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold leading-none ${
-            showDarkAttention ? 'bg-white/15 text-white' : 'bg-neutral-900/[0.08] text-neutral-900'
-          }`}
-        >
-          {attention === 'approval' ? <CircleAlert className="h-3 w-3" aria-hidden="true" /> : null}
-          {ATTENTION_LABELS[attention]}
-        </span>
+        <ChatStatusBadge status={attention} inverted={showDarkAttention} />
       ) : null}
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
       <div className={isMini ? 'aglit-mini-chat-actions' : 'contents'}>
