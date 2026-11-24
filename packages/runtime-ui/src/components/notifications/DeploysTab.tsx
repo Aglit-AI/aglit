@@ -1,15 +1,13 @@
-// Notifications → Deploys: pick a project, then Merge features (a coordinator chat
-// gets every chat into a mergeable state and reports for review) or Release features
-// (the existing Pipelines page, with every gate it enforces). Below, each Pipeline
+// Notifications → Deploys: pick a project, then Merge features (its Review tab: freeze,
+// review, verify each feature) or Release features (its Pipelines tab, with every gate). Below, each Pipeline
 // step reads like its phone notification: "Pipeline · step succeeded", newest first.
 import { useEffect, useRef, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { Check, Circle, GitMerge, Loader2, Rocket, X } from 'lucide-react';
+import { Check, ChevronRight, Circle, GitMerge, Loader2, Rocket, X } from 'lucide-react';
 import { p1_systemTools } from '../../generated/tool-client';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
-import { startMergeCoordinator } from '../chat/new-chat/mergeCoordinator';
 import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
@@ -29,9 +27,9 @@ const outcomeOf = (status: string): StepRow['outcome'] | null =>
     : status === 'running' || status === 'preparing' ? 'running' : status === 'blocked' || status === 'queued' ? 'waiting' : null;
 const verb: Record<StepRow['outcome'], string> = { succeeded: 'succeeded', failed: 'failed', running: 'running', waiting: 'waiting' };
 const lastProjectKey = 'aglit.notifications.deploys.project';
-const action = 'inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-4 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50 sm:flex-none';
+const action = 'flex min-h-14 w-full items-center gap-3 rounded-2xl border border-[var(--aglit-color-border)] px-3 py-2 text-left hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
-export function DeploysTab() {
+export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const computers: Computer[] = devices.flatMap(device => device.employeeId
     ? [{ deviceId: device.deviceId, employeeId: device.employeeId, name: device.deviceName?.trim() || device.deviceId }] : []);
@@ -100,7 +98,7 @@ export function DeploysTab() {
   if (!computers.length) return <p className="py-6 text-center text-sm text-[var(--aglit-color-secondary)]">No connected computers.</p>;
   return <div className="space-y-4 py-2">
     <ProjectActions projects={projects} selected={selected} loading={loadingProjects}
-      showComputer={computers.length > 1} onChoose={choose} />
+      showComputer={computers.length > 1} onChoose={choose} onNavigate={onNavigate} />
     <section aria-label="Pipeline steps">
       {!steps.length && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
         {histories.some(query => query.isPending && query.fetchStatus !== 'idle') ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
@@ -139,12 +137,19 @@ function openPipelines(deviceId?: string) {
   window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
 }
 
-function ProjectActions({ projects, selected, loading, showComputer, onChoose }: {
-  projects: Project[]; selected?: Project; loading: boolean; showComputer: boolean; onChoose(key: string): void;
+/** Opens a project page tab for the chosen project on its own computer. */
+function openProject(project: Project, view: 'review' | 'pipelines') {
+  const path = `/projects?${new URLSearchParams({ view, project: project.path })}`;
+  window.history.pushState({ aglitRemoteRouteScope: { deviceId: project.deviceId, employeeId: null, sessionId: null } }, '', path);
+  const state = window.history.state;
+  window.dispatchEvent(new Event('aglit:remote-url-changed'));
+  window.dispatchEvent(new PopStateEvent('popstate', { state }));
+}
+
+function ProjectActions({ projects, selected, loading, showComputer, onChoose, onNavigate }: {
+  projects: Project[]; selected?: Project; loading: boolean; showComputer: boolean; onChoose(key: string): void; onNavigate?(): void;
 }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -154,37 +159,32 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose }:
     document.addEventListener('keydown', escape, true);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape, true); };
   }, [open]);
-  const merge = async () => {
-    if (busy || !selected) return;
-    setBusy(true); setError('');
-    try { await startMergeCoordinator({ employeeId: selected.employeeId, deviceId: selected.deviceId, path: selected.path }); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Couldn’t start the merge chat.'); }
-    finally { setBusy(false); }
-  };
+  const go = (view: 'review' | 'pipelines') => { if (!selected) return; onNavigate?.(); openProject(selected, view); };
   const label = (project: Project) => `${project.projectName}${showComputer ? ` · ${project.name}` : ''}`;
-  return <section aria-label="Project" className="space-y-2">
-    <div className="flex flex-wrap items-center gap-2">
-      <div ref={menu} className="relative min-w-0 basis-full sm:basis-auto">
-        <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : 'No projects'}
-          disabled={projects.length < 2} open={open} onClick={() => setOpen(value => !value)} />
-        {open && <ul role="listbox" aria-label="Projects"
-          className="absolute left-0 top-full z-10 mt-1 max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-1 shadow-lg">
-          {projects.map(project => <li key={project.key} role="option" aria-selected={project.key === selected?.key}>
-            <button type="button" onClick={() => { onChoose(project.key); setOpen(false); }}
-              className={`flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm hover:bg-[var(--aglit-color-raised)] ${project.key === selected?.key ? 'font-medium' : ''}`}>
-              <span className="truncate">{label(project)}</span>
-            </button>
-          </li>)}
-        </ul>}
-      </div>
-      <button type="button" className={action} disabled={!selected || busy} onClick={() => void merge()}>
-        {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <GitMerge size={14} aria-hidden="true" />}
-        {busy ? 'Starting…' : 'Merge features'}
-      </button>
-      <button type="button" className={action} disabled={!selected} onClick={() => openPipelines(selected?.deviceId)}>
-        <Rocket size={14} aria-hidden="true" />Release features
-      </button>
+  const card = (view: 'review' | 'pipelines', Icon: typeof GitMerge, title: string, text: string) =>
+    <button type="button" className={action} disabled={!selected} onClick={() => go(view)}>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--aglit-color-raised)]"><Icon size={16} aria-hidden="true" /></span>
+      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{title}</span>
+        <span className="block text-xs text-[var(--aglit-color-secondary)]">{text}</span></span>
+      <ChevronRight size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" aria-hidden="true" />
+    </button>;
+  return <section aria-label="Project" className="space-y-3">
+    <div ref={menu} className="relative min-w-0">
+      <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : 'No projects'}
+        disabled={projects.length < 2} open={open} onClick={() => setOpen(value => !value)} />
+      {open && <ul role="listbox" aria-label="Projects"
+        className="absolute left-0 top-full z-10 mt-1 max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-1 shadow-lg">
+        {projects.map(project => <li key={project.key} role="option" aria-selected={project.key === selected?.key}>
+          <button type="button" onClick={() => { onChoose(project.key); setOpen(false); }}
+            className={`flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm hover:bg-[var(--aglit-color-raised)] ${project.key === selected?.key ? 'font-medium' : ''}`}>
+            <span className="truncate">{label(project)}</span>
+          </button>
+        </li>)}
+      </ul>}
     </div>
-    {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
+    <div className="grid gap-2">
+      {card('review', GitMerge, 'Merge features', '1 Freeze code · 2 Review the code · 3 Verify each feature')}
+      {card('pipelines', Rocket, 'Release features', 'Promote the merged build through Staging and Production')}
+    </div>
   </section>;
 }

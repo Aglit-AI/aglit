@@ -424,7 +424,7 @@ export function ApprovalOversightDialog({
         {settingsOpened && <NotificationPreferencesSettings />}
       </div>
       <div hidden={tab !== 'deploys'}>
-        {tab === 'deploys' && <DeploysTab />}
+        {tab === 'deploys' && <DeploysTab onNavigate={close} />}
       </div>
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}

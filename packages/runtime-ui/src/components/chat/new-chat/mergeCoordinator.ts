@@ -6,6 +6,8 @@ import { p1_systemTools } from '../../../generated/tool-client';
 import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
 
 export type MergeCoordinator = { task_id: string; session_id: string };
+/** The project computer runs an Aglit without the coordinator action. */
+export class MergeCoordinatorUnsupported extends Error {}
 
 export async function startMergeCoordinator({ employeeId, deviceId, teamId, path, note }: {
   employeeId: string; deviceId?: string; teamId?: string; path: string; note?: string;
@@ -15,8 +17,8 @@ export async function startMergeCoordinator({ employeeId, deviceId, teamId, path
   'Start merge coordinator chat', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false });
   if (!reply.success) {
     const message = reply.error ? String(reply.error) : '';
-    throw Error(/Invalid arguments for p1_system action/.test(message) ? 'Update Aglit on the project computer to merge features from here.'
-      : message ? message.replace(/^.*?Error:\s*/, '').slice(0, 400) : 'The project computer did not answer.');
+    if (/Invalid arguments for p1_system action/.test(message)) throw new MergeCoordinatorUnsupported('Update Aglit on the project computer to merge features from here.');
+    throw Error(message ? message.replace(/^.*?Error:\s*/, '').slice(0, 400) : 'The project computer did not answer.');
   }
   const coordinator = (reply.data as { merge_coordinator?: MergeCoordinator } | undefined)?.merge_coordinator;
   if (!coordinator?.session_id) throw Error('The project computer did not start the merge chat.');

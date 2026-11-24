@@ -23,6 +23,8 @@ type Props = {
   embedded?: boolean;
   collapseLocalChanges?: boolean;
   onCommitLocalChanges?(path: string): Promise<void>;
+  /** Feature chapters of the loaded review; null while loading. */
+  onGuideChange?(guide: NonNullable<Review['guide']> | null): void;
 };
 
 class ReviewLoadError extends Error {}
@@ -357,6 +359,8 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
 
   const current = loaded?.employeeId === employeeId && loaded?.deviceId === deviceId && loaded?.teamId === teamId && loaded?.path === path ? loaded : undefined;
   const review = current?.revision === revision ? current.review : undefined;
+  const { onGuideChange } = props;
+  useEffect(() => { onGuideChange?.(review ? review.guide ?? [] : null); }, [review, onGuideChange]);
   const local = revision === 'local';
   const feedback = embedded && !local && current && review?.number && review.base
     ? { ...current.target, number: review.number, base: review.base, head: review.head }
@@ -497,7 +501,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
           </details>}
           {!local && !review.commits.length && <p className="text-sm text-[var(--aglit-color-secondary)]">No published changes on {review.integration_branch ?? 'dev-swarm'} since the base branch.</p>}
           {local && <p className="text-sm text-[var(--aglit-color-secondary)]">{review.files.length ? 'Includes uncommitted work on this computer. Line feedback is only available for published reviews.' : 'The working tree matches the base.'}</p>}
-          <section key={JSON.stringify([employeeId, deviceId, teamId, path, review.base, review.head])} aria-label="Files changed" className="space-y-2">
+          <section key={JSON.stringify([employeeId, deviceId, teamId, path, review.base, review.head])} id="project-review-changes" aria-label="Files changed" className="scroll-mt-4 space-y-2">
             {!embedded && <h3 className="text-sm font-semibold">Published changes {revision && <code>through {revision.slice(0, 8)}</code>}</h3>}
             {!embedded && review.base && <p className="text-xs text-[var(--aglit-color-secondary)]">Default branch <code>{review.base.slice(0, 8)}</code> → <code>{review.head.slice(0, 8)}</code></p>}
             {review.files_limited && <p className="text-xs text-[var(--aglit-color-secondary)]">Showing the first {review.files.length} files.{!local && ' Open GitHub to review the rest.'}</p>}

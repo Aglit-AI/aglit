@@ -8,7 +8,7 @@ import { DevSwarmReview } from './DevSwarmReview';
 import { ProjectCheckoutSync } from './ProjectCheckoutSync';
 import { ProjectWiki } from './ProjectWiki';
 import { DevSwarmSetup } from './DevSwarmSetup';
-import { MergeFeatures } from './MergeFeatures';
+import { MergeSteps, type ReviewFeature } from './MergeSteps';
 import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { projectName } from './projectDirectory';
@@ -42,6 +42,24 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     return 'Review';
   });
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
+  const [features, setFeatures] = useState<ReviewFeature[] | null>(null);
+  useEffect(() => {
+    // /projects?project=<path> (from Notifications → Deploys) opens that project once.
+    if (!standalone || !employeeId) return;
+    const url = new URL(window.location.href), requested = url.searchParams.get('project');
+    if (!requested) return;
+    url.searchParams.delete('project');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    if (requested !== path) onSelect(requested);
+  }, [standalone, employeeId, path, onSelect]);
+  useEffect(() => {
+    // Chats started from a tab return to it with Back, so the tab lives in the URL.
+    if (!standalone) return;
+    const url = new URL(window.location.href), value = projectView.toLowerCase();
+    if (url.searchParams.get('view') === value) return;
+    url.searchParams.set('view', value);
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }, [standalone, projectView]);
   const [view, setView] = useState<'changes' | 'projects' | 'new'>(path ? 'changes' : 'projects');
   const [previousView, setPreviousView] = useState<'changes' | 'projects'>(path ? 'changes' : 'projects');
   useEffect(() => {
@@ -69,9 +87,10 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     </div>;
   const error = preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-[var(--aglit-color-danger)]">{preferenceError}</p>;
   const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className={standalone ? 'space-y-4 py-4' : 'space-y-4 px-4 py-4 sm:px-6'}>
-      {standalone && <MergeFeatures employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
+      {standalone && <MergeSteps key={`steps:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
+        features={features} onStartProjectChat={onStartProjectChat} />}
       {standalone && <ProjectCheckoutSync key={`sync:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onStartProjectChat={onStartProjectChat} onOpenSetup={() => setProjectView('Setup')} />}
-      <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges={standalone} onCommitLocalChanges={standalone ? onCommitLocalChanges : undefined} />
+      <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges={standalone} onCommitLocalChanges={standalone ? onCommitLocalChanges : undefined} onGuideChange={standalone ? setFeatures : undefined} />
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
       <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}
