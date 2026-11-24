@@ -22,24 +22,24 @@ function run(args, stage) {
 }
 function nx(project, target) { run(['exec', 'nx', 'run', project + ':' + target, '--excludeTaskDependencies', '--outputStyle=static'], project === '@aglit-ai/desktop-app' ? target : 'dependency-' + project.split('/')[1]); }
 // Generated source is needed even if remote Nx restores a dependency's dist.
-run(['--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], 'contracts');
+run(['--dir', 'packages/types', 'run', 'generate:interfaces'], 'contracts');
 for (const project of ['types', 'crypto', 'public-api-client', 'sdk']) nx('@aglit-ai/' + project, 'build');
-run(['--filter', '@aglit-ai/runtime-api', 'run', 'build:node'], 'dependency-runtime-api');
+run(['--dir', 'packages/runtime-api', 'run', 'build:node'], 'dependency-runtime-api');
 // Pipeline's UI imports the compiled management module and its declarations.
-run(['--filter', '@aglit-ai/shared-ui', 'run', 'build:management'], 'dependency-shared-ui-management');
+run(['--dir', 'packages/shared-ui', 'run', 'build:management'], 'dependency-shared-ui-management');
 nx(pipelineProject, 'build');
 if (process.platform === 'darwin' && env.SKIP_CODE_SIGNING !== '1') {
   const keychainPath = prepareManagedMacSigningKeychain();
   if (keychainPath) Object.assign(env, require('./utils/managed-macos-signing-keychain').signingEnvironment());
 }
 for (const script of ['install:electron','build:screen-capture-helper','build:camera-capture-helper','build:windows-audio-capture-helper','build:windows-window-enumeration-helper','build:windows-input-helper','build:sdk-xpc-client','build:sdk-xpc-broker','patch:gradient-string','smart-rebuild']) {
-  run(['--filter', '@aglit-ai/desktop-app', 'run', script], script.replace(/:/g, '-'));
+  run(['--dir', 'packages/desktop-app', 'run', script], script.replace(/:/g, '-'));
 }
 for (const target of ['sync-interfaces', 'build-ui']) nx('@aglit-ai/desktop-app', target);
 // Interface-cache restoration owns the generated directory. Recreate the native
 // identity afterward and before Nx hashes either compiler's inputs, including on
 // a cold builder restoring compiled outputs from the remote cache.
-run(['--filter', '@aglit-ai/desktop-app', 'exec', 'node', 'scripts/prepare-windows-system-prompt-identity.cjs'], 'system-prompt-native-identity');
+run(['--dir', 'packages/desktop-app', 'exec', 'node', 'scripts/prepare-windows-system-prompt-identity.cjs'], 'system-prompt-native-identity');
 for (const target of ['build-api', 'build-electron', 'prepare-runtime']) nx('@aglit-ai/desktop-app', target);
 // Source revision is delivery metadata, not a reason to invalidate unchanged code.
 const finish = startStage('desktop', 'provenance');
