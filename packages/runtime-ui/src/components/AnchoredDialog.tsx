@@ -3,6 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useEffect, useRef } from 'react';
 
 import { X } from 'lucide-react';
+import { glassSecondaryClass } from './glass/LiquidGlass';
 
 export const anchoredDialogTopSectionClassName = 'border-b border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)]';
 export const anchoredDialogFooterSectionClassName = 'border-t border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)]';
@@ -31,6 +32,8 @@ interface AnchoredDialogProps {
   compact?: boolean;
   hideHeader?: boolean;
   uniformSurface?: boolean;
+  /** Liquid glass (translucent, theme-aware) in place of the solid surface. */
+  glass?: boolean;
   children?: React.ReactNode;
   content?: React.ReactNode;
   footer?: React.ReactNode;
@@ -52,6 +55,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   compact = false,
   hideHeader = false,
   uniformSurface = false,
+  glass = false,
   children,
   content,
   footer,
@@ -121,7 +125,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
     <div
       ref={dialogRef}
       data-appearance-surface="dialog"
-      className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)] ${className ?? ''}`.trim()}
+      className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} ${glass ? 'aglit-glass' : 'border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)]'} ${className ?? ''}`.trim()}
     >
       {!hideHeader ? (
         <div
@@ -129,7 +133,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
         >
           <button
             type="button"
-            className={`absolute inline-flex items-center justify-center rounded-full border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-secondary)] transition hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)] ${compact ? 'right-2.5 top-2.5 h-7 w-7' : 'right-3 top-3 h-8 w-8'}`}
+            className={`absolute inline-flex items-center justify-center rounded-full ${glass ? `${glassSecondaryClass} text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]` : 'border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-secondary)] hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)]'} transition ${compact ? 'right-2.5 top-2.5 h-7 w-7' : 'right-3 top-3 h-8 w-8'}`}
             onClick={onClose}
             aria-label={t('dialogs.closeDialog')}
           >

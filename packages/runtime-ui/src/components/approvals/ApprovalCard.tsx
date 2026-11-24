@@ -1,10 +1,11 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { SessionPausedAction } from '@aglit-ai/types';
 import { MousePointerClick } from 'lucide-react';
 import { SecureImage } from '../shared/SecureMedia';
 import { SwipeDecision } from '../SwipeDecision';
 import type { ApprovalPreview } from '../chat/dialog/approvalPreview';
-import { glassButtonClass, glassFieldClass, glassPrimaryClass, glassSecondaryClass, LiquidGlass } from '../glass/LiquidGlass';
+import { LiquidGlass } from '../glass/LiquidGlass';
+import { ApprovalActions } from './ApprovalActions';
 
 export type ApprovalSwipe = { onApprove: () => void; onReject: () => void; disabled: boolean };
 
@@ -46,10 +47,7 @@ export function ApprovalCard({
   frame?: (card: ReactNode, swipe: ApprovalSwipe | undefined) => ReactNode;
 }) {
   const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState('');
-  const reasonInput = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (rejecting) reasonInput.current?.focus(); }, [rejecting]);
-  useEffect(() => { setRejecting(false); setReason(''); }, [approval.id]);
+  useEffect(() => { setRejecting(false); }, [approval.id]);
 
   const subject = approvalSubject(approval);
   const enabled = canDecide && !busy;
@@ -78,33 +76,10 @@ export function ApprovalCard({
       </figcaption>}
     </figure>}
     {!canDecide && denialReason && <p className={`text-xs ${muted}`}>{denialReason}</p>}
-    {rejecting ? <form className="space-y-2" onSubmit={event => {
-      event.preventDefault();
-      if (reason.trim() && enabled) onReject(reason.trim());
-    }}>
-      <textarea ref={reasonInput} rows={2} maxLength={2000} value={reason} required disabled={busy === 'reject'}
-        aria-label="Why reject?" placeholder="Why? Tell the employee what to do instead…"
-        onChange={event => setReason(event.target.value)}
-        onKeyDown={event => {
-          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          if (!event.repeat && reason.trim()) event.currentTarget.form?.requestSubmit();
-        }}
-        className={`${glassFieldClass} resize-none`} />
-      <div className="flex items-center justify-end gap-2">
-        <button type="button" className={`${glassButtonClass} ${glassSecondaryClass}`} disabled={busy === 'reject'}
-          onClick={() => { setRejecting(false); setReason(''); }}>Cancel</button>
-        <button type="submit" className={`${glassButtonClass} ${glassPrimaryClass}`} disabled={!enabled || !reason.trim()}>
-          {busy === 'reject' ? 'Rejecting…' : 'Reject'}
-        </button>
-      </div>
-    </form> : <div className="flex items-center justify-end gap-2 pt-0.5">
-      {details}
-      <button type="button" className={`${glassButtonClass} ${glassSecondaryClass}`} disabled={!enabled} onClick={startReject}>Reject</button>
-      <button type="button" className={`${glassButtonClass} ${glassPrimaryClass}`} disabled={!enabled} onClick={onApprove}>
-        {busy === 'approve' ? 'Approving…' : 'Approve'}
-      </button>
-    </div>}
+    <div className="pt-0.5">
+      <ApprovalActions rejecting={rejecting} onRejectingChange={next => { if (!next || enabled) setRejecting(next); }}
+        canDecide={canDecide} busy={busy} onApprove={onApprove} onReject={onReject} leading={details} />
+    </div>
   </div>;
 
   return <>{frame(card, rejecting ? undefined : { onApprove, onReject: startReject, disabled: !enabled })}</>;
