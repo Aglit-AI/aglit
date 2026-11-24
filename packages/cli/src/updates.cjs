@@ -678,6 +678,10 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     }
     const result = await activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy});
     return cliAvailable && result.deferred ? {...result, updated: true, version: cli.version, runtimeUpdated: false} : result;
+  } catch (error) {
+    // A deferred attempt (signed-out Desktop, offline registry) must still collect
+    // superseded generations; the selected, previous and pending ones stay pinned.
+    collectSoftwareRetention(); throw error;
   } finally { unlock(); }
 }
 // Registry and owned local builds share the same native handoff, continuity

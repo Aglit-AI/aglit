@@ -215,6 +215,7 @@ const MiniChat = memo(function MiniChat({
   hydrationReads,
   viewportRootRef,
   dockViewport,
+  appearedChats,
   minimized,
   onClose,
   onExpand,
@@ -225,6 +226,7 @@ const MiniChat = memo(function MiniChat({
   hydrationReads: IdentitySingleFlight;
   viewportRootRef: RefObject<HTMLElement | null>;
   dockViewport: ReturnType<typeof createChatDockViewport>;
+  appearedChats: Set<string>;
   minimized: boolean;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
@@ -235,6 +237,13 @@ const MiniChat = memo(function MiniChat({
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const authEpoch = useRemoteScopeStore(state => state.cacheEpoch);
   const articleRef = useRef<HTMLElement | null>(null);
+  const appearanceKey = JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)]);
+  const attachArticle = useCallback((element: HTMLElement | null) => {
+    articleRef.current = element;
+    if (!element || appearedChats.has(appearanceKey)) return;
+    appearedChats.add(appearanceKey);
+    element.dataset.aglitMotionCard = '';
+  }, [appearanceKey, appearedChats]);
   const isDocumentVisible = useDocumentVisibility();
   const [isRuntimeInRange, setInViewport] = useState(false);
   const rosterEmployeeName = useRemoteBootstrapStore(state => state.remoteHeaderDevices.find(device =>
@@ -742,7 +751,7 @@ const MiniChat = memo(function MiniChat({
 
   return (
     <article
-      ref={articleRef}
+      ref={attachArticle}
       onClickCapture={event => {
         const target = event.target as HTMLElement;
         if (minimized || target.closest('button')) return;
@@ -846,7 +855,7 @@ const MiniChat = memo(function MiniChat({
                 </button>
               </>
             ) : (
-              <p className="px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>Loading chat…</p>
+              <p className="aglit-skeleton-bar px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>Loading chat…</p>
             )}
           </div>
         ) : null}
@@ -886,6 +895,7 @@ export function WebChatDock({
   // Every visible dock reads at once over the device channel; one read per chat scope.
   const [hydrationReads] = useState(() => new IdentitySingleFlight());
   const [dockViewport] = useState(() => createChatDockViewport(readDocumentVisibility));
+  const appearedChats = useMemo(() => new Set<string>(), [accountScopeKey]);
   const isDocumentVisible = useDocumentVisibility();
   const scrollMotion = useRef<{ lastLeft: number | null; pendingLeft: number | null; timer: number | null }>({
     lastLeft: null,
@@ -1119,7 +1129,7 @@ export function WebChatDock({
                 />
                 {!chat.minimized && (
                   <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-center">
-                    {restoringSavedChats ? 'Loading chat…' : (
+                    {restoringSavedChats ? <span className="aglit-skeleton-bar" role="status">Loading chat…</span> : (
                       <>
                         <p>Couldn’t open this saved chat.</p>
                         <button type="button" onClick={onRetryRestore}
@@ -1157,6 +1167,7 @@ export function WebChatDock({
                   hydrationReads={hydrationReads}
                   viewportRootRef={scrollContainerRef}
                   dockViewport={dockViewport}
+                  appearedChats={appearedChats}
                   minimized={chat.minimized === true}
                   onClose={onClose}
                   onExpand={onExpand}
