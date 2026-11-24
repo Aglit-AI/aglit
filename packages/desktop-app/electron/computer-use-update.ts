@@ -96,7 +96,12 @@ export function createComputerUseUpdateControl(deps: {
           pipelinePromotion = await deps.preparePipelinePromotion();
         } catch (error) {
           pipelinePreparationPending = false;
-          return deferred(state, 'pipeline owners to close', error);
+          // The controller names how long new steps have been held; keep that in the
+          // reason the updater shows (it stays stable while the same hold lasts).
+          const message = error instanceof Error ? error.message : '';
+          const held = /held since (\S+?)[ ;)]/.exec(message)?.[1], retry = /retrying at (\S+)$/.exec(message)?.[1];
+          return deferred(state, held && !retry ? `pipeline owners to close (new steps held since ${held})`
+            : retry ? `queued pipeline work before the next attempt at ${retry}` : 'pipeline owners to close', error);
         }
         try { checkpointChats(); } catch (error) {
           try { await pipelinePromotion?.resume(); } catch (restoreError) {

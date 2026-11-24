@@ -370,47 +370,69 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  // reopened admission between attempts never saw zero owners and waited forever.
  // Hold the drain (no new steps start; running ones finish) across attempts for
  // up to PROMOTION_HOLD_MS, then release it for PROMOTION_BACKOFF_MS so queued
- // work can run before the next try. If the updater stops asking for
- // PROMOTION_IDLE_MS, the drain is released as well.
+ // work can run before the next try. The worker persists the drain, so the hold
+ // is also recorded in PROMOTION_FILE: its bounds survive an app crash or
+ // force-quit, and a sweep releases it once nobody has asked for
+ // PROMOTION_IDLE_MS (no staged update, or a stopped updater) or it is older
+ // than PROMOTION_HOLD_MS, so admission never stays closed indefinitely.
  const PROMOTION_HOLD_MS=45*60_000,PROMOTION_BACKOFF_MS=30*60_000,PROMOTION_IDLE_MS=20*60_000;
- let promotionDrain,promotionBackoffUntil=0;
- function releasePromotionDrain(drainId){
-  return serialize(async()=>{
-   if(!promotionDrain||promotionDrain.drainId!==drainId)return;
-   clearTimeout(promotionDrain.idle);promotionDrain=undefined;
-   if(active&&!stopped&&!active.hasExited()&&phase==='active')await active.peer.call('cancelControllerDrain',[drainId]).catch(()=>{});
-  });
+ const PROMOTION_FILE=path.join(stateRoot,'installed-update-drain.json');
+ let promotionBackoffUntil=0;
+ function readPromotionHold(){
+  try{const value=JSON.parse(fs.readFileSync(PROMOTION_FILE,'utf8'));
+   return value?.version===1&&typeof value.drainId==='string'&&Number.isFinite(value.since)&&Number.isFinite(value.askedAt)?value:null;}
+  catch{return null;}
  }
+ function writePromotionHold(value){
+  const temp=PROMOTION_FILE+'.'+process.pid+'.tmp';
+  fs.writeFileSync(temp,JSON.stringify({version:1,...value}),{mode:0o600});fs.renameSync(temp,PROMOTION_FILE);
+ }
+ function clearPromotionHold(drainId){
+  const held=readPromotionHold();
+  if(!drainId||!held||held.drainId===drainId)try{fs.unlinkSync(PROMOTION_FILE);}catch{}
+ }
+ // Runs from startup on, so a hold left by an earlier occurrence is bounded too.
+ const promotionSweep=setInterval(()=>{void serialize(async()=>{
+  const held=readPromotionHold();
+  if(!held||stopped)return;
+  const now=Date.now();
+  if(now-held.askedAt<PROMOTION_IDLE_MS&&now-held.since<PROMOTION_HOLD_MS)return;
+  if(!active||active.hasExited()||phase!=='active')return;
+  await active.peer.call('cancelControllerDrain',[held.drainId]).catch(()=>{});
+  clearPromotionHold(held.drainId);
+  onError(Error('Released the installed-update pipeline drain held since '+new Date(held.since).toISOString()+'; pipeline admission reopened'));
+ }).catch(()=>{});},60_000);
+ promotionSweep.unref?.();
  async function prepareInstalledPromotion(){
   return serialize(async()=>{
    if(!active||stopped||phase!=='active')throw error();
-   if(!promotionDrain&&Date.now()<promotionBackoffUntil)
+   let held=readPromotionHold();
+   if(!held&&Date.now()<promotionBackoffUntil)
     throw Error('Installed bootstrap update paused so queued pipeline work can run; retrying at '+new Date(promotionBackoffUntil).toISOString());
    phase='draining';
-   if(inFlight&&!promotionDrain){phase='active';throw Error('Waiting for bounded pipeline operations before installed activation');}
+   if(inFlight&&!held){phase='active';throw Error('Waiting for bounded pipeline operations before installed activation');}
    let requested;try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
-   if(promotionDrain&&promotionDrain.drainId!==requested.drainId){clearTimeout(promotionDrain.idle);promotionDrain=undefined;}
-   const forget=()=>{if(promotionDrain){clearTimeout(promotionDrain.idle);promotionDrain=undefined;}};
+   if(held&&held.drainId!==requested.drainId)held=null;
+   const since=held?.since??Date.now();
+   // Recorded before inspecting, so a crash right after it is still bounded.
+   writePromotionHold({drainId:requested.drainId,since,askedAt:Date.now()});
    let proof;
    try{proof=await active.peer.call('inspectControllerDrain');}
-   catch(error){forget();await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw error;}
+   catch(error){await active.peer.call('cancelControllerDrain',[requested.drainId]).catch(()=>{});clearPromotionHold(requested.drainId);phase='active';throw error;}
    // Unlike a worker-only update, a new API parent cannot inherit JS-held
    // native leases. Wait for positive closure under the held drain.
    if(inFlight||!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
     const owners=(proof?.operationInFlight||inFlight?'operation in flight, ':'')+(Number.isSafeInteger(proof?.ownerCount)?proof.ownerCount:Array.isArray(proof?.owners)?proof.owners.length:'unknown')+' owners';
-    const since=promotionDrain?.since??Date.now();
     if(proof?.drainId!==requested.drainId||Date.now()-since>=PROMOTION_HOLD_MS){
-     forget();promotionBackoffUntil=Date.now()+PROMOTION_BACKOFF_MS;
-     await active.peer.call('cancelControllerDrain',[requested.drainId]).catch(()=>{});phase='active';
-     throw Error('Installed bootstrap update released its pipeline drain after '+Math.round((Date.now()-since)/60_000)+' min ('+owners+'); retrying later');
+     promotionBackoffUntil=Date.now()+PROMOTION_BACKOFF_MS;
+     await active.peer.call('cancelControllerDrain',[requested.drainId]).catch(()=>{});clearPromotionHold(requested.drainId);phase='active';
+     throw Error('Installed bootstrap update released its pipeline drain held since '+new Date(since).toISOString()+' ('+owners+'); retrying at '+new Date(promotionBackoffUntil).toISOString());
     }
-    if(promotionDrain)clearTimeout(promotionDrain.idle);
-    const drainId=requested.drainId,idle=setTimeout(()=>{void releasePromotionDrain(drainId);},PROMOTION_IDLE_MS);idle.unref?.();
-    promotionDrain={drainId,since,idle};phase='active';
-    throw Error('Installed bootstrap update is holding new pipeline steps while running owners close ('+owners+', '+Math.round((Date.now()-since)/60_000)+' of '+PROMOTION_HOLD_MS/60_000+' min)');
+    phase='active';
+    throw Error('Installed bootstrap update is waiting for pipeline owners to close; new steps held since '+new Date(since).toISOString()+' ('+owners+', limit '+PROMOTION_HOLD_MS/60_000+' min)');
    }
-   forget();promotionBackoffUntil=0;
-   const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;
+   promotionBackoffUntil=0;
+   const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;clearPromotionHold(requested.drainId);
    await persist({version:1,phase:'installing',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
    await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();resident=undefined;await retention.close();retainedOwners=false;phase='installing';
    return {receipt,resume:async()=>{await restore();}};
