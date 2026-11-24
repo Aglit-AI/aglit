@@ -86,12 +86,7 @@ $defs:
         type: array
         items:
           anyOf:
-            - allOf:
-                - $ref: '#/$defs/TaskDef'
-                - type: object
-                  properties:
-                    usage:
-                      $ref: '../model-usage.yaml#/$defs/ModelUsage'
+            - $ref: '#/$defs/TaskDef'
             - $ref: '#/$defs/TaskNavigationSummary'
         description: Tasks.
       total:
