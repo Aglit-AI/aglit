@@ -53,6 +53,7 @@ import {
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
+import { canGoBackInApp } from '../utils/appHistoryDepth';
 import {
   leaveMiniChatSession,
   minimizeMiniChatSession,
@@ -1677,8 +1678,13 @@ function ResolvedRemoteChatPage({
   const handleCloseCompactChat = useCallback((chat: MiniChatDescriptor) => {
     leaveMiniChatSession(chat, { close: true });
   }, []);
-  // Phones: back returns to the page the chat was opened from (Tasks or Chats).
+  // Phones: back steps to the previous app page; opened straight from a link,
+  // it returns to the page the chat belongs to (Tasks or Chats).
   const handleBackCompactChat = useCallback((chat: MiniChatDescriptor) => {
+    if (canGoBackInApp()) {
+      window.history.back();
+      return;
+    }
     void leaveMiniChatSession(chat);
   }, []);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);

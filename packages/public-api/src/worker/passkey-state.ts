@@ -94,10 +94,12 @@ export class PasskeyState {
       }
       return json(current);
     }
-    if (path === '/observed-sessions') {
-      if (!accountId || !/^[a-f0-9]{64}$/.test(accountId) || typeof body.sessionId !== 'string') return invalid();
+    if (path === '/observed-sessions' || path === '/observed-sessions/team-admin') {
+      // The team-admin path is reached only after the worker has checked current team administrator authority.
+      const teamAdmin = path === '/observed-sessions/team-admin';
+      if (!accountId || !/^[a-f0-9]{64}$/.test(accountId) || (!teamAdmin && typeof body.sessionId !== 'string')) return invalid();
       const cutoff = await this.ctx.storage.get<SessionCutoff>('session-cutoff');
-      if (!sessionAllowed(cutoff, body)) return invalid();
+      if (!teamAdmin && !sessionAllowed(cutoff, body)) return invalid();
       const records = await this.ctx.storage.list<ObservedSession>({ prefix: SESSION_OBSERVATION_PREFIX });
       const sessions: Array<Omit<ObservedSession, 'generation'> & { current: boolean }> = [];
       const expired: string[] = [];
@@ -107,7 +109,7 @@ export class PasskeyState {
           continue;
         }
         const { generation: _generation, ...details } = record;
-        sessions.push({ ...details, current: record.sessionId === body.sessionId });
+        sessions.push({ ...details, current: !teamAdmin && record.sessionId === body.sessionId });
       }
       for (let offset = 0; offset < expired.length; offset += 100) {
         await this.ctx.storage.delete(expired.slice(offset, offset + 100));

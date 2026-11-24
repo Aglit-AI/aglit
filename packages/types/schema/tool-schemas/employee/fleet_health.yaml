@@ -33,7 +33,30 @@ $defs:
       profile: {type: string, enum: [production, staging, dev]}
       version: {type: string}
       anywhere_access: {type: string, enum: [enabled, disabled, unknown]}
+      signed_in_accounts:
+        type: array
+        maxItems: 20
+        description: Account emails with an active sign-in on this computer's Aglit app.
+        items: {type: string}
       free_disk_bytes: {type: integer, minimum: 0}
+      metrics:
+        type: object
+        additionalProperties: false
+        description: The same system numbers as the Computer Metrics card.
+        properties:
+          cpu_percent: {type: number, minimum: 0}
+          memory_used_bytes: {type: number, minimum: 0}
+          memory_total_bytes: {type: number, minimum: 0}
+          disk_used_bytes: {type: number, minimum: 0}
+          disk_total_bytes: {type: number, minimum: 0}
+      tasks:
+        type: object
+        additionalProperties: false
+        required: [running, queued]
+        description: Tasks this computer is running now or has queued, by the Tasks page rule.
+        properties:
+          running: {type: integer, minimum: 0}
+          queued: {type: integer, minimum: 0}
       last_error: {type: string}
       issues:
         type: array
