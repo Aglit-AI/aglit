@@ -904,9 +904,18 @@ function createDevicePipelineService(options = {}) {
         // Checkout once per branch/run. Following commands share its workspace,
         // including deliberate generated/tracked files from preceding steps.
         // New runs still perform the ordinary clean-source reuse check.
-        if(!run.cacheReuse.branches[node.branch])run.cacheReuse.branches[node.branch]=
-          await prepareBuildSource(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
-            run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8));
+        // A preserved branch source (for example an interrupted preparation
+        // without its receipt) blocks only this branch, visibly, and retries
+        // later. It must not abort advance() for the pipeline's other steps.
+        if(!run.cacheReuse.branches[node.branch]){
+          try{run.cacheReuse.branches[node.branch]=
+            await prepareBuildSource(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
+              run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8));}
+          catch(error){
+            command.waitReason=('Branch build source unavailable ('+buildDirectory+'): '+String(error?.message||error)).slice(0,1000);
+            command.admissionNotStarted=true;command.capacityRetryAt=Date.now()+300000;saveRun(run);return;
+          }
+        }
       }else{
         // Existing admissions keep their original source. Never create another
         // legacy worktree to continue an uncertain or partially completed run.
