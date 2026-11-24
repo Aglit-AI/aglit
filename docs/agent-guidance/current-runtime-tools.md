@@ -20,6 +20,7 @@ The common instructions live in `packages/runtime-api/provider/prompt.cjs` and e
 | `p1_code` and its legacy aliases | Current chat and its available code tools |
 | Legacy VM wrappers | Host controls or the advertised `p1_system host_vm_control` action |
 | `p1_system execute_tools` | Direct tool calls or the harness's supported orchestration facility |
+| `p1_office` | Available API-backed document and mail integrations, native browser/computer controls, or `p1_system transcribe_audio` for transcription |
 
 The current registry, generated action schema and execution policy determine availability. Saved agent selections, old schemas and historical audit cards never re-enable a retired tool. Do not retry under an alias or reconstruct a removed wrapper. Retained `p1_file` and `p1_terminal` compatibility interfaces are not retired merely because native file/shell tools exist.
 
