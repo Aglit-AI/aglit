@@ -184,7 +184,7 @@ import {
   ChatHistoryService,
   updateSessionPrewarmState,
 } from '../chat/chat-history-service';
-import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import {
   appendSessionTimelineEntry,
@@ -3323,6 +3323,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionWorkingDirectoryIsExplicit = false;
       let boundSyncedProject = false;
+      let syncedProjectBinding: unknown;
       let sessionAglitReferenceId: string | undefined;
       let sessionConfigTaskId: string | undefined;
       let sessionConfigTaskRunId: string | undefined;
@@ -3390,6 +3391,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             );
           }
           boundSyncedProject = Boolean(parsed.syncedProject || parsed.reassignedProject);
+          syncedProjectBinding = parsed.syncedProject;
           const configuredWorkingDirectory =
             (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) ||
             (typeof parsed.project === 'string' && parsed.project.trim()) ||
@@ -3416,6 +3418,37 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         } catch {
           // Ignore parse errors - will use agent/system defaults
+        }
+      }
+
+      // A followed project lives on a temporary SMB mount. When its tunnel drops,
+      // the empty mount point stays behind, so later turns would start Codex in a
+      // dead folder (it timed out at initialize on Mike). Open the project again.
+      const syncedBinding = syncedProjectBinding as { groupId?: unknown; teamId?: unknown; directory?: unknown } | undefined;
+      const savedDirectory = sessionConfigWorkingDirectory;
+      if (process.platform === 'darwin' && typeof syncedBinding?.groupId === 'string' &&
+          savedDirectory && /(^|\/)aglit-smb-[^/]+(\/|$)/.test(savedDirectory)) {
+        const mountRoot = savedDirectory.match(/^.*?aglit-smb-[^/]+/)?.[0] ?? savedDirectory;
+        const live = await Promise.all([fs.promises.stat(mountRoot), fs.promises.stat(path.dirname(mountRoot))])
+          .then(([mount, parent]) => mount.dev !== parent.dev, () => false);
+        if (!live) {
+          sessionConfigWorkingDirectory = undefined;
+          try {
+            const { resolveReassignmentProject } = await import('../devices/task-reassignment-project');
+            const reopened = await resolveReassignmentProject(storageManager, employeeId, {
+              groupId: syncedBinding.groupId,
+              ...(typeof syncedBinding.teamId === 'string' ? { teamId: syncedBinding.teamId } : {}),
+              directory: typeof syncedBinding.directory === 'string' ? syncedBinding.directory : '',
+            } as never);
+            sessionConfigWorkingDirectory = reopened;
+            await patchSessionConfigFile(sessionConfigPath, () => ({ project: reopened, workingDirectory: reopened }));
+            appendSessionProviderDebugLog(sessionPath, 'synced_project_remounted', { previous: savedDirectory });
+          } catch (error) {
+            appendSessionProviderDebugLog(sessionPath, 'synced_project_remount_failed', {
+              message: sanitizeProviderErrorDetail(error instanceof Error ? error.message : String(error)),
+            });
+            throw Error('The synced project from its source computer is unavailable. Check that computer is online, then send your message again.');
+          }
         }
       }
 
