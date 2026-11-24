@@ -6,48 +6,12 @@ import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
 import {
   type MiniChatDescriptor,
-  type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
-import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
-import { ChatGroupAvatar } from '../shared/ChatGroupAvatar';
 import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
-
-function ParticipantStack({
-  participants,
-  density,
-  inverted = false,
-}: {
-  participants: MiniChatParticipant[];
-  density: CompactChatHeaderDensity;
-  inverted?: boolean;
-}) {
-  const isMini = density === 'mini';
-
-  if (participants.length > 1) {
-    return <ChatGroupAvatar participants={participants} compact={isMini} inverted={inverted} />;
-  }
-
-  return (
-    <div
-      className="flex max-w-[45%] shrink-0 items-center -space-x-2 overflow-x-auto py-1"
-      aria-label="Chat participants"
-    >
-      {participants.map(participant => (
-        <ChatParticipantAvatar
-          key={participant.id}
-          name={participant.name}
-          imageUrl={participant.imageUrl}
-          compact={isMini}
-          inverted={inverted}
-        />
-      ))}
-    </div>
-  );
-}
 
 type CompactChatHeaderDensity = 'default' | 'mini';
 export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
@@ -144,11 +108,6 @@ export function CompactChatHeader({
           }
         : {})}
     >
-      <ParticipantStack
-        participants={chat.participants}
-        density={density}
-        inverted={showDarkAttention}
-      />
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
           {attention === 'approval' || (attention === 'input' && !isMinimizedBar) ? (
@@ -200,12 +159,7 @@ export function CompactChatHeader({
             )}
           </div>
         </div>
-        {showDetailsHeader && employeeName ? (
-          <button type="button" tabIndex={-1} disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
-            className={`block max-w-full truncate text-left font-medium text-neutral-500 hover:text-neutral-800 ${isMini ? 'text-[11px] leading-tight' : 'text-[11px]'}`}>
-            {employeeName}
-          </button>
-        ) : hasMetaLabel && !isMinimizedBar && !showDetailsHeader ? (
+        {hasMetaLabel && !isMinimizedBar && !showDetailsHeader ? (
           <span
             className={`flex min-w-0 items-center font-medium ${showAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'

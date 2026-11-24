@@ -419,12 +419,12 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge {
    stay opaque. The backdrop only dims, it no longer blurs. */
 :root {
   --aglit-ease-spring: cubic-bezier(0.32, 1.25, 0.6, 1);
-  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.72);
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.88);
   --aglit-glass-edge: rgb(255 255 255 / 0.55);
   --aglit-glass-filter: blur(28px) saturate(1.8);
 }
 html.dark {
-  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.68);
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.86);
   --aglit-glass-edge: rgb(255 255 255 / 0.09);
 }
 :root:root :is(.aglit-overlay-surface, [data-appearance-surface='dialog'])[data-dialog-layout='modal'],
@@ -464,7 +464,7 @@ html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 
    translucent, so the blurred page shows through the whole panel. */
 :root:root :is([data-dialog-layout='modal'], .aglit-overlay-surface[data-responsive-overlay-layout='desktop']:not([data-dialog-layout]),
   .aglit-dialog-mobile-page, .aglit-motion-page[data-motion-state]) .bg-white {
-  background-color: rgb(var(--aglit-color-raised-rgb) / 0.42) !important;
+  background-color: rgb(var(--aglit-color-raised-rgb) / 0.6) !important;
 }
 :root:root:root:root:root :is([data-dialog-layout], .aglit-overlay-surface) > :is(.bg-white.flex-shrink-0, .bg-white.flex-none) {
   background-color: transparent !important;
@@ -473,7 +473,7 @@ html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 
    legibility, with the app faintly visible through a heavy blur. */
 :root:root [data-dialog-root='true'].aglit-dialog-mobile-page,
 :root:root .aglit-motion-page[data-motion-state] {
-  background-color: rgb(var(--aglit-color-surface-rgb) / 0.78) !important;
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.88) !important;
   -webkit-backdrop-filter: blur(36px) saturate(1.7);
   backdrop-filter: blur(36px) saturate(1.7);
 }
@@ -562,7 +562,7 @@ html.dark {
 /* Mini chat cards: a little more glass so the page shows through, with text
    kept on a dense enough fill to read. */
 :root:root .aglit-web-mini-chat.aglit-remote-chat-light-theme {
-  --aglit-chat-glass-opacity: 0.84;
+  --aglit-chat-glass-opacity: 0.92;
   -webkit-backdrop-filter: blur(30px) saturate(1.7);
   backdrop-filter: blur(30px) saturate(1.7);
 }
@@ -576,10 +576,10 @@ html.dark {
 /* Full-page dialogs (phone width or explicit full screen) are glass sheets
    too, matching the phone pages: dense enough to read, page faintly visible. */
 :root:root :is(.aglit-overlay-surface, [data-appearance-surface="dialog"])[data-dialog-layout="compact-fullscreen"] {
-  background-color: rgb(var(--aglit-color-surface-rgb) / 0.86) !important;
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.92) !important;
   -webkit-backdrop-filter: blur(36px) saturate(1.7);
   backdrop-filter: blur(36px) saturate(1.7);
 }
 :root:root [data-dialog-layout="compact-fullscreen"] .bg-white {
-  background-color: rgb(var(--aglit-color-raised-rgb) / 0.42) !important;
+  background-color: rgb(var(--aglit-color-raised-rgb) / 0.6) !important;
 }
