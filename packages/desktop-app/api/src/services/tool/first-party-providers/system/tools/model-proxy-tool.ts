@@ -17,7 +17,7 @@ const PROVIDER_LOGIN_PROVIDERS = ['claude', 'codex', 'grok'] as const;
 const fields: Record<string, string[]> = {
   team_pool_inventory: ['team_id'], team_pool_replace: ['team_id','accounts','expected_revision'],
   team_custom_model_save: ['team_id','endpoint_url','model_id','name','expected_revision'],
-  provider_login: ['provider','mode'],
+  provider_login: ['provider','mode'], discover_local: [],
   voice_profiles: [], connect_voice: ['provider','browser_profile'], disconnect_voice: ['connection_id'], select_voice: ['connection_id'],
   catalog: ['employee_id','use_model_proxy','connection_id','local_only'],
   select: ['employee_id','provider','model_id','use_model_proxy','connection_id'],
@@ -40,8 +40,8 @@ function modelId(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 128) throw Error('Invalid model ID');
   return value;
 }
-async function discover(url: string) {
-  const response = await fetch(url + '/v1/models', {redirect:'error',signal:AbortSignal.timeout(15000)});
+async function discover(url: string, timeoutMs = 15000) {
+  const response = await fetch(url + '/v1/models', {redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
   if (!response.ok) throw Error('Unable to load endpoint models (HTTP ' + response.status + ')');
   const text = await response.text();
   if (Buffer.byteLength(text) > 262144) throw Error('Model catalog response too large');
@@ -53,11 +53,33 @@ async function discover(url: string) {
   return {models,name:typeof catalog.displayName === 'string' ? catalog.displayName : new URL(url).host};
 }
 
+/** Well-known loopback ports for local OpenAI-compatible model servers. */
+const LOCAL_MODEL_SERVERS: { port: number; name: string }[] = [
+  { port: 11434, name: 'Ollama' }, { port: 1234, name: 'LM Studio' }, { port: 8080, name: 'llama.cpp server' },
+  { port: 8000, name: 'vLLM' }, { port: 1337, name: 'Jan' }, { port: 4891, name: 'GPT4All' }, { port: 5000, name: 'text-generation-webui' },
+];
+const LOCAL_DISCOVERY_TIMEOUT_MS = 1500;
+
+/** Probes this device's loopback for model servers in parallel; only servers that list models are returned. */
+async function discoverLocalServers(registered: RegisteredEndpoint[]) {
+  const added = new Set(registered.flatMap(value => { try { return [endpointUrl(value.endpointUrl)]; } catch { return []; } }));
+  const found = await Promise.all(LOCAL_MODEL_SERVERS.map(async ({ port, name }) => {
+    const url = 'http://127.0.0.1:' + port;
+    try {
+      const catalog = await discover(url, LOCAL_DISCOVERY_TIMEOUT_MS);
+      if (!catalog.models.length) return null;
+      const alternate = 'http://localhost:' + port;
+      return { url, name, models: catalog.models.slice(0, 200), added: added.has(url) || added.has(alternate) };
+    } catch { return null; }
+  }));
+  return found.filter((value): value is NonNullable<typeof value> => Boolean(value));
+}
+
 /** UI and agents share this owner-scoped implementation. No endpoint secrets
  * enter the tool contract; the local endpoint owns authentication. */
 async function performModelProxy(args: Record<string, any>, context?: Parameters<typeof projectPreferencePrincipal>[1]) {
   const operation = args.model_action;
-  if (args.action === 'model_proxy_read' && !['list','credentials','catalog','discover','voice_profiles','team_pool_inventory'].includes(operation)) throw Error('Read-only model action required');
+  if (args.action === 'model_proxy_read' && !['list','credentials','catalog','discover','discover_local','voice_profiles','team_pool_inventory'].includes(operation)) throw Error('Read-only model action required');
   const allowed = fields[operation];
   const metadata = ['action','model_action','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'];
   if (!allowed || Object.keys(args).some(key => !metadata.includes(key) && !allowed.includes(key)))
@@ -139,6 +161,12 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
     },assertOwner)};
     const input = {provider:args.provider,model:args.model_id,useModelProxy:args.use_model_proxy,connectionId:args.connection_id};
     return {action:'model_proxy',...await saveAgentModelSelection(storage,args.employee_id,input,assertOwner,true)};
+  }
+  if (operation === 'discover_local') {
+    const registered = (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [];
+    const local_servers = await discoverLocalServers(registered);
+    await assertOwner();
+    return { action: 'model_proxy', local_servers };
   }
   if (operation === 'discover') {
     const catalog = await discover(endpointUrl(args.endpoint_url));
