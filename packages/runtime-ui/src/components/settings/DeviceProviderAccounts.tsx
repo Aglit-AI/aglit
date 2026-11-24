@@ -134,7 +134,10 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
       }
       setRowMessage({ provider, text: `No new ${label} account showed up on ${where}. Finish signing in there and try again. Signing in to an account that’s already added doesn’t add another.`, error: true });
     } catch (failure) {
-      if (generation.current === current) setRowMessage({ provider, text: failure instanceof Error ? failure.message : `Couldn’t open ${label} sign-in.`, error: true });
+      const text = failure instanceof Error ? failure.message : '';
+      if (generation.current === current) setRowMessage({ provider, error: true, text: /model_action must be one of/.test(text)
+        ? `Signing in from here needs the latest Aglit on ${where}. Update Aglit there, then try again.`
+        : text || `Couldn’t open ${label} sign-in.` });
     } finally {
       if (generation.current === current) setPending(null);
     }
