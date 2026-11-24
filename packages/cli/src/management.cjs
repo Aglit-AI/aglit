@@ -9,6 +9,7 @@ const options = {
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
   'devices-list':['employee','json'],
+  'devices-health':['json'],
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'chats-list':['employee','limit','json'],
@@ -219,6 +220,7 @@ async function managementCommand(configPath, control, command, argument, values,
   async function ensureSourceSession(title) {
     if (sessionId) {
       const origin = await call('p1_chat',{action:'get',employee_id:employee,session_id:sessionId,
+  if (command === 'devices-health') return call('p1_employee', { action: 'fleet_health' }, 0);
         include_messages:false,include_tool_executions:false,include_full_tool_data:false});
       if (origin.success !== true || !origin.conversation) throw Error('Original caller-owned source chat is unavailable.');
       return;

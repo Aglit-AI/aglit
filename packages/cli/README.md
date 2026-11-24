@@ -176,6 +176,7 @@ that session. Complete Remote Access verification when prompted.
 ```sh
 aglit devices list
 aglit devices list --employee EMPLOYEE_ID --json
+aglit devices health --json
 aglit devices discover
 aglit devices attached
 aglit devices interfaces
@@ -187,7 +188,9 @@ aglit devices detach DEVICE_ID
 
 `devices list` shows enrolled computers. Add `--employee` to list devices
 assigned to one employee, including peripherals. Add `--json` for structured
-output. `devices discover` finds local phones and virtual devices. Register from a
+output. `devices health` reads fleet health through the installed runtime's
+signed device connections and reports unavailable devices without dropping them.
+`devices discover` finds local phones and virtual devices. Register from a
 device descriptor or attach an existing device by its ID.
 
 ### Teams
