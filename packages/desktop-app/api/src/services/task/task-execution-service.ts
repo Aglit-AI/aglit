@@ -5861,6 +5861,9 @@ export class TaskExecutionService {
           // even though the canonical task is active and no durable/provider owner exists.
           nextRun = now;
         } else {
+          if (task.status === 'active' && task.latestRunStatus === 'failed') {
+            await this.scheduleOrphanedFailureRetry(task);
+          }
           continue;
         }
       } else {
@@ -7195,13 +7198,39 @@ export class TaskExecutionService {
     return retryAt;
   }
 
+  /**
+   * A provider failure finalized outside the workflow finish path (for example a 429 after a
+   * follow-up) records the failed run but leaves a triggerless task active with no next run,
+   * which the due scan never admits. Apply the normal retry policy so the task either retries
+   * after the backoff or is visibly paused by a hold.
+   */
+  private async scheduleOrphanedFailureRetry(task: Task): Promise<void> {
+    try {
+      if (await this.durableRuntime.getActiveByTaskId(task.id)) return;
+      const latestRun = await this.getLatestTaskRun(task.id);
+      if (!latestRun || latestRun.status !== 'failed') return;
+      const retryAt = await this.getAutomaticFailureRetryAt(task, latestRun, new Date());
+      appendTaskSchedulerDebugLog(retryAt ? 'task.retry.scheduled' : 'task.retry.held', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        latestRunId: latestRun.id,
+        reason: 'orphaned_failed_run',
+        ...(retryAt ? { nextRunAt: retryAt.toISOString() } : {}),
+      });
+    } catch (error) {
+      console.warn(`⚠️ [TaskScheduler] Failed to schedule retry for task ${task.id}:`, error);
+    }
+  }
+
   private async shouldHoldAutomaticTaskRetry(
     task: Task,
     currentFailure?: TaskRunDetail
   ): Promise<{ hold: boolean; reason?: string }> {
     if (currentFailure && this.isProviderLimitFailure(currentFailure)) {
+      // A rate limit is transient. The shared cooldown already gates every start until it
+      // expires, so retry after it instead of holding the task forever; consecutive limit
+      // failures still count toward the retry limit below.
       await this.recordProviderLimitCooldown(currentFailure);
-      return { hold: true, reason: 'provider_limit' };
     }
 
     // Retrying a durable task cannot repair a rejected model-gateway credential. Hold the task
