@@ -7326,7 +7326,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ) : null}
         {!nativeHistoryReadOnly && linkedTaskId && persistedTaskMetadata?.status === 'ready_for_review' && hasReviewableTodos(queuedMessages) && (
           <TaskReviewCompletion className="mb-2" taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
-            onCompleted={() => void refreshReviewStatus()} onError={showError} />
+            onCompleted={() => void refreshReviewStatus()} onError={showError}
+            onRequestChanges={() => { if (!message.trim()) setMessage('Not done yet: '); }} />
         )}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
