@@ -137,6 +137,19 @@ const durableExecutionStatus = (
   return 'interrupted';
 };
 
+/**
+ * A turn that ended while its own todo list still has unresolved items stopped short
+ * of its plan. Every summary path reports it as interrupted, never completed.
+ */
+export const resolveTodoAwareExecutionStatus = (
+  nominal: ConversationExecutionStatus,
+  sessionContext: Record<string, unknown> | undefined
+): { executionStatus: ConversationExecutionStatus; unfinished: boolean } => {
+  const todoSummary = sessionContext?.todoSummary as { unresolved?: number } | undefined;
+  const unfinished = nominal === 'completed' && (todoSummary?.unresolved ?? 0) > 0;
+  return { executionStatus: unfinished ? 'interrupted' : nominal, unfinished };
+};
+
 export const serializeRecentConversationSummary = (
   conversation: SessionConversation | ConversationSummary,
   activeEntry?: ActiveSessionState
@@ -170,9 +183,7 @@ export const serializeRecentConversationSummary = (
     status = 'paused';
   }
   const nominalExecutionStatus = activeEntry?.executionStatus ?? (nativeActive && !activeEntry ? 'running' : 'completed');
-  const todoSummary = sessionContext?.todoSummary as { unresolved?: number } | undefined;
-  const unfinished = nominalExecutionStatus === 'completed' && (todoSummary?.unresolved ?? 0) > 0;
-  const executionStatus = unfinished ? 'interrupted' : nominalExecutionStatus;
+  const { executionStatus, unfinished } = resolveTodoAwareExecutionStatus(nominalExecutionStatus, sessionContext);
   if (unfinished) status = 'paused';
   const awaitingUserMessage = activeEntry?.awaitingUserMessage === true;
   const serializedSessionContext = sessionContext
