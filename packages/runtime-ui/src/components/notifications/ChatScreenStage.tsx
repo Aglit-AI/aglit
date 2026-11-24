@@ -162,7 +162,6 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
         : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
           errorFallback={<ScreenFailed onFail={() => setFailedSrc(data.src)} />} />
           : <div className="h-full w-full" />}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
     </a>}
     {(chatOpened || noScreen) && <section aria-label="Chat timeline" hidden={!chatShown} className="absolute inset-0 z-[5]">
       <ChatTimelinePane scope={scope} active topInset={56} bottomInset={cardHeight + 60} />
