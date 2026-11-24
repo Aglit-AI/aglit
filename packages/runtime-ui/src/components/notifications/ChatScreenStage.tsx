@@ -121,11 +121,16 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   // The terminal's last lines sit just above the card instead of behind it.
   const cardBox = useRef<HTMLDivElement>(null);
   const [cardHeight, setCardHeight] = useState(0);
+  const [stageHeight, setStageHeight] = useState(0);
   useEffect(() => {
     const element = cardBox.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setCardHeight(element.offsetHeight));
+    const observer = new ResizeObserver(() => {
+      setCardHeight(element.offsetHeight);
+      setStageHeight(element.parentElement?.clientHeight ?? 0);
+    });
     observer.observe(element);
+    if (element.parentElement) observer.observe(element.parentElement);
     return () => observer.disconnect();
   }, []);
   // The arrow above the card shows the chat's own timeline over the screen for a
@@ -137,7 +142,9 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   // the background instead of an empty dark panel.
   const [failedSrc, setFailedSrc] = useState<string>();
   const noScreen = data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError);
-  const chatShown = showChat || noScreen;
+  // A tall card leaves no room for the arrow under the pager; the card is then most of the view anyway.
+  const arrowFits = !stageHeight || cardHeight + 20 + 36 <= stageHeight - 56;
+  const chatShown = (showChat && arrowFits) || noScreen;
   return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
     <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
       className="absolute inset-0 block cursor-pointer"
@@ -160,7 +167,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
       <div className="pointer-events-auto">{top}</div>
     </div>
     {notice && <div role="status" className={`pointer-events-none absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
-    {!noScreen && <button type="button" onClick={toggleChat} aria-expanded={showChat}
+    {!noScreen && arrowFits && <button type="button" onClick={toggleChat} aria-expanded={showChat}
       aria-label={showChat ? 'Back to the screen' : 'Show the chat'} style={{ bottom: cardHeight + 20 }}
       className={`absolute left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center rounded-full text-xs font-medium ${showChat ? 'size-9 justify-center' : 'gap-1 px-3.5'} ${glassPillClass}`}>
       {showChat ? <ChevronDown size={16} aria-hidden="true" /> : <><ChevronUp size={14} aria-hidden="true" /> Chat</>}
