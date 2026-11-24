@@ -12,6 +12,10 @@ Continue the existing task and chat. Record the authenticated caller as the mess
 
 Task complexity controls reasoning effort, not priority or service tier. Default to `low`; use `medium` for difficult reasoning and `high` for frontier or novel work. The scheduler applies the stored setting when launching a run.
 
+Urgent admission does not override an explicit pause or start a duplicate provider for a session that already has a live owner.
+
+Pending task approvals belong to the original run and session. Inventory for one task does not cover unrelated chats, and a clarification request is not a tool approval. Use the current [runtime controls](agent-guidance/current-runtime-tools.md).
+
 ## Completion and proof
 
 Reconcile task completion from persisted todos and their required proof. A new unfinished todo can reopen completed work, but does not override an explicit pause. Completing the checklist does not stop the provider before it can deliver its final reply.

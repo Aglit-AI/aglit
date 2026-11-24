@@ -18,6 +18,8 @@ An explicit follow-up can resume a task chat through its scheduler lease. The co
 
 Viewed receipts are scoped to the authenticated participant and session. Prefetch, restore, and credential refresh are not intentional views. Acknowledging an update does not close a chat.
 
+Search results do not depend on the paginated recent-chat list. For a loaded conversation, show the latest visible message and activity; use the search response as a fallback when the conversation is not loaded.
+
 Animate newly appended messages and transitions between tool previews, not initial or backfilled history. Respect reduced motion.
 
 See [Chat in the project wiki](../.aglit/wiki/product/chat.md) and [current runtime tools](agent-guidance/current-runtime-tools.md).

@@ -195,6 +195,10 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Verified remote channels](architecture/verified-remote-channels.md) — Remote device data is admitted through one endpoint-authentication gate and returned through one encrypted response writer.
 - [Windows guest product UI bridge](architecture/windows-guest-product-ui-bridge.md) — The host owns the VM connection, not another chat/tasks/browser UI.
 
+## benchmarks
+
+- [GSD index](benchmarks/gsd-index.md) — A content-free, non-pairwise way to compare models on real Aglit work: how much gets done, and how often a person has to step in.
+
 ## chrome-extension
 
 - [Chrome Web Store publishing](chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md) — Update the existing Aglit AI item only:
@@ -336,8 +340,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [AGLI-2583 contextual naming correction](AGLI-2583-contextual-naming.md) — Opening settings selects the contextual Chat, Task, or Project tab.
 - [Agent reasoning and independent execution](agent-reasoning-defaults.md) — Agent and new-task reasoning defaults are medium.
 - [Shared development verification](agent-verification-resource-policy.md) — Independent tasks may implement and verify concurrently.
-- [Recent chat search preview refresh](agle-2151-card-refresh.md) — Search results and the paginated recent-chat summaries are independent.
-- [Subscriber access implementation review](agle-2152-subscriber-access-review.md) — Task: AGLE-2152 — Verify Subscriber Access Defaults
 - [Android continuous video](android-continuous-video.md) — The Android adapter exposes internal AndroidTool.openRegisteredVideo(connection, signal): Promise<ReadableStream<Uint8Array>> for the shared registered-devic…
 - [Shared Apple app identity](apple-shared-identity.md) — The App Store iOS and macOS apps use bundle ID ai.aglit.mobile, Apple team JXF6MR68Q8, and App Store Connect record 6754395814.
 - [HTTP approval dependency cancellation](approval-dependency-cancellation.md) — A tool request can wait behind an existing session approval without owning that approval.
@@ -400,10 +402,8 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native mobile voice transport ownership](native-mobile-voice-lifecycle.md) — > Readable guide: Voice.
 - [New-chat voice capture](new-chat-voice-capture.md) — > Readable guide: Voice.
 - [Notifications](notifications.md) — The authenticated attention stream is per user, not per device.
-- [Obsolete tool catalog cleanup](obsolete-tool-catalog-cleanup.md) — AGLE-30, 2026-09-07.
 - [Saved open-chat startup restoration](open-chat-startup-restoration.md) — Saved dock descriptors are layout, not authorization.
 - [Open existing task chats (AGLE-2193)](open-windowed-task-chats.md) — p1_system with action: "open_windowed_chats", explicit workspace_id, and task_ids (1–20 task identifiers) requests opening/restoring existing task chats in t…
-- [Durable P0 task runner evidence](p0-task-runner-evidence.md) — Task: AGLE-1734 (a3388967-7fd3-4e27-9bcf-3458da95469c)
 - [Persistent employee task cards](persistent-employee-task-cards.md) — The hosted chat timeline used by web and the authenticated mobile WebView keeps each employee task as its own card in the main chat history.
 - [Physical Mobile Stream Release Evidence](physical-mobile-stream-release-evidence.md) — Physical mobile stream evidence is an optional QA artifact for release confidence and regression investigation.
 - [Pipeline dashboard](pipeline-dashboard.md) — packages/public-api/src/worker/pipeline-shell.ts serves the authenticated release operations UI.
@@ -424,12 +424,9 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Shared task data during local development](shared-development-task-data.md) — Status: shared hosted lookup observed on 2026-09-08; full continuity acceptance remains open.
 - [SQLite runtime contention](sqlite-runtime-contention.md) — Task-board pagination uses a connection-local TEMP snapshot index.
 - [Standup project email updates](standup-project-email-updates.md) — Manager standups may send proactive project/task digests under the user's existing notification authorization.
-- [Task approval oversight](task-approval-oversight.md) — > Readable guide: Tasks.
 - [Task definition contract](task-definition-contract.md) — > Readable guide: Tasks.
-- [Proposal: Make Task Completion Authoritative and Prevent Quota Exhaustion](task-lifecycle-quota-proposal.md) — > Readable guide: Tasks.
 - [Task execution and resource recovery](task-runtime-recovery.md) — > Readable guide: Tasks.
 - [Durable task-provider recovery](task-scheduler-durable-recovery.md) — > Readable guide: Tasks.
-- [Bounded browser and desktop workflows](task-speed.md) — > Readable guide: Tasks.
 - [Task chats and lifecycle](tasks.md) — The task definition owns task identity.
 - [Team invitation web acceptance](team-invitation-web-acceptance.md) — > Readable guide: Invitations.
 - [Terminal input target ownership](terminal-input-target-ownership.md) — Interactive terminal input belongs to the explicit workspace, device, agent, chat, stream, and terminal identity supplied to useTerminalStream.
