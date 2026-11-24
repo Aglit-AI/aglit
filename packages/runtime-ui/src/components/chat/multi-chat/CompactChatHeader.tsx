@@ -1,6 +1,6 @@
 import { type KeyboardEvent } from 'react';
 
-import { Maximize2, Minimize2, X } from 'lucide-react';
+import { ChevronLeft, CircleAlert, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
@@ -11,11 +11,15 @@ import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
-import { ChatStatusBadge } from '../../shared/ChatStatusBadge';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 
 type CompactChatHeaderDensity = 'default' | 'mini';
 export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
+
+const ATTENTION_LABELS: Record<Exclude<MiniChatAttention, 'reply' | null>, string> = {
+  approval: 'Approval needed',
+  input: 'Needs input',
+};
 
 type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
@@ -27,6 +31,8 @@ type CompactChatHeaderProps = {
   onMinimize?: (chat: MiniChatDescriptor) => void;
   onRestore?: (chat: MiniChatDescriptor) => void;
   onClose?: (chat: MiniChatDescriptor) => void;
+  /** Phones: a back button before the title that returns to the previous page. */
+  onBack?: (chat: MiniChatDescriptor) => void;
 };
 
 export function CompactChatHeader({
@@ -39,6 +45,7 @@ export function CompactChatHeader({
   onMinimize,
   onRestore,
   onClose,
+  onBack,
 }: CompactChatHeaderProps) {
   const openSettings = useChatSettingsStore(state => state.openSettings);
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
@@ -104,6 +111,12 @@ export function CompactChatHeader({
           }
         : {})}
     >
+      {onBack && !isMinimizedBar ? (
+        <button type="button" onClick={() => onBack(chat)} aria-label="Back" title="Back"
+          className={`aglit-chat-header-back -ml-1.5 -mr-1 ${buttonClassName}`}>
+          <ChevronLeft className={isMini ? 'h-4 w-4' : 'h-5 w-5'} aria-hidden="true" />
+        </button>
+      ) : null}
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
@@ -157,7 +170,15 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {attention && attention !== 'reply' ? (
-        <ChatStatusBadge status={attention} inverted={showDarkAttention} />
+        <span
+          data-attention={attention}
+          className={`aglit-chat-attention-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold leading-none ${
+            showDarkAttention ? 'bg-white/15 text-white' : 'bg-neutral-900/[0.08] text-neutral-900'
+          }`}
+        >
+          {attention === 'approval' ? <CircleAlert className="h-3 w-3" aria-hidden="true" /> : null}
+          {ATTENTION_LABELS[attention]}
+        </span>
       ) : null}
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
       <div className={isMini ? 'aglit-mini-chat-actions' : 'contents'}>
