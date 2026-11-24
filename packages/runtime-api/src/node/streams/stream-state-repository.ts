@@ -67,6 +67,16 @@ export class StreamStateRepository {
   // In-memory state storage - single source of truth
   // State is held in memory and periodically flushed to disk
   private readonly inMemoryState = new Map<string, Record<string, any>>();
+  // Least recently used first. Idle sessions beyond this bound are dropped and later
+  // reloaded from state.json through the same path a cold start uses, so nothing is lost.
+  private static readonly MAX_CACHED_IDLE_SESSIONS = 32;
+  private static readonly ACTIVE_STREAM_STATUSES = new Set([
+    'running',
+    'starting',
+    'resuming',
+    'paused',
+    'streaming',
+  ]);
   private readonly diskHydratedStateKeys = new Set<string>();
   private readonly stateSubscribers = new Map<string, Set<(state: Record<string, any>) => void>>();
   private readonly dirtyKeys = new Set<string>();
@@ -428,6 +438,7 @@ export class StreamStateRepository {
     const cacheKey = this.cacheKey(agent, session);
     const cached = this.inMemoryState.get(cacheKey);
     if (cached) {
+      this.markRecentlyUsed(cacheKey, cached);
       // State is sanitized when it enters the cache. Recursively cloning and
       // sanitizing it for every listener read caused substantial CPU and GC load.
       return cached;
@@ -435,7 +446,7 @@ export class StreamStateRepository {
 
     // Load from disk and cache
     const state = this.readStateFromDisk(agent, session);
-    this.inMemoryState.set(cacheKey, state);
+    this.cacheState(cacheKey, state);
     return state;
   }
 
@@ -446,7 +457,7 @@ export class StreamStateRepository {
   loadFreshState(agent: string, session: string): Record<string, any> {
     const cacheKey = this.cacheKey(agent, session);
     const state = this.readStateFromDisk(agent, session);
-    this.inMemoryState.set(cacheKey, state);
+    this.cacheState(cacheKey, state);
     return state;
   }
 
@@ -534,7 +545,7 @@ export class StreamStateRepository {
       augmentedState[streamId] = normalizedEntry;
     }
 
-    this.inMemoryState.set(cacheKey, augmentedState);
+    this.cacheState(cacheKey, augmentedState);
     this.diskHydratedStateKeys.add(cacheKey);
     return augmentedState;
   }
@@ -545,7 +556,10 @@ export class StreamStateRepository {
   async loadStateAsync(agent: string, session: string): Promise<Record<string, any>> {
     const key = this.cacheKey(agent, session);
     const cached = this.inMemoryState.get(key);
-    if (cached) return cached;
+    if (cached) {
+      this.markRecentlyUsed(key, cached);
+      return cached;
+    }
     const pending = this.pendingStateLoads.get(key);
     if (pending) return pending;
     const read = (async () => {
@@ -564,7 +578,7 @@ export class StreamStateRepository {
       // Synchronous writers may have initialized state while this read was pending.
       const current = this.inMemoryState.get(key);
       if (current) return current;
-      this.inMemoryState.set(key, state);
+      this.cacheState(key, state);
       return state;
     })();
     this.pendingStateLoads.set(key, read);
@@ -694,7 +708,7 @@ export class StreamStateRepository {
         if (entry !== originalEntries.get(streamId)) augmentedState[streamId] = entry;
       }
     }
-    this.inMemoryState.set(cacheKey, augmentedState);
+    this.cacheState(cacheKey, augmentedState);
     this.diskHydratedStateKeys.add(cacheKey);
     return augmentedState;
   }
@@ -1219,7 +1233,7 @@ export class StreamStateRepository {
     if (!sessionState) {
       // Load from disk if not in memory
       sessionState = this.readStateFromDisk(employeeId, sessionId);
-      this.inMemoryState.set(cacheKey, sessionState);
+      this.cacheState(cacheKey, sessionState);
     }
 
     // Get current stream state
@@ -1261,7 +1275,7 @@ export class StreamStateRepository {
     let sessionState = this.inMemoryState.get(cacheKey);
     if (!sessionState) {
       sessionState = this.readStateFromDisk(employeeId, sessionId);
-      this.inMemoryState.set(cacheKey, sessionState);
+      this.cacheState(cacheKey, sessionState);
     }
 
     let removed = false;
@@ -1916,6 +1930,7 @@ export class StreamStateRepository {
     flushImmediately: boolean
   ): void {
     const cacheKey = this.cacheKey(agent, session);
+    if (!this.inMemoryState.has(cacheKey)) this.cacheState(cacheKey, state);
 
     const existingPending = this.pendingStateWrites.get(cacheKey);
     if (existingPending) {
@@ -2375,6 +2390,53 @@ export class StreamStateRepository {
     } catch (error) {
       console.warn('⚠️ [StreamStateRepository] Failed to promote recording asset:', error);
     }
+  }
+
+  private cacheState(key: string, state: Record<string, any>): void {
+    this.inMemoryState.delete(key);
+    this.inMemoryState.set(key, state);
+    this.evictIdleSessionStates(key);
+  }
+
+  private markRecentlyUsed(key: string, state: Record<string, any>): void {
+    this.inMemoryState.delete(key);
+    this.inMemoryState.set(key, state);
+  }
+
+  private evictIdleSessionStates(keep: string): void {
+    const limit = StreamStateRepository.MAX_CACHED_IDLE_SESSIONS;
+    if (this.inMemoryState.size <= limit) return;
+    for (const key of this.inMemoryState.keys()) {
+      if (this.inMemoryState.size <= limit) break;
+      if (key === keep || !this.isSessionStateEvictable(key)) continue;
+      this.inMemoryState.delete(key);
+      // Frame recovery from disk runs again on the next load, as it does after a restart.
+      this.diskHydratedStateKeys.delete(key);
+    }
+  }
+
+  /** Only fully persisted sessions with no live stream, reader, writer or subscriber. */
+  private isSessionStateEvictable(key: string): boolean {
+    if (
+      this.dirtyKeys.has(key) ||
+      this.pendingStateWrites.has(key) ||
+      (this.stateSubscribers.get(key)?.size ?? 0) > 0 ||
+      this.pendingStateLoads.has(key) ||
+      this.pendingFrameHydrations.has(key)
+    ) {
+      return false;
+    }
+    const separator = key.indexOf(':');
+    if (separator <= 0) return false;
+    const { statePath } = this.getStatePaths(key.slice(0, separator), key.slice(separator + 1), false);
+    if (StreamStateRepository.fileWriteQueues.has(`state:${statePath}`)) return false;
+    const state = this.inMemoryState.get(key) ?? {};
+    return !Object.values(state).some(
+      entry =>
+        !!entry &&
+        typeof entry === 'object' &&
+        StreamStateRepository.ACTIVE_STREAM_STATUSES.has(String((entry as Record<string, unknown>).status))
+    );
   }
 
   private cacheKey(agent: string, session: string): string {

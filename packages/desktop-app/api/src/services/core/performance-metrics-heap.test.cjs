@@ -6,7 +6,7 @@ async function load(directory){
  const source=path.join(__dirname,'performance-metrics-service.ts');
  const result=await build({entryPoints:[source],bundle:true,platform:'node',format:'cjs',write:false,tsconfigRaw:{compilerOptions:{experimentalDecorators:true}},plugins:[{name:'bounded-heap-fixtures',setup(b){
   b.onResolve({filter:/^tsyringe$|path-manager$/},a=>({path:a.path,namespace:'fixture'}));
-  b.onLoad({filter:/.*/,namespace:'fixture'},a=>({loader:'js',contents:a.path==='tsyringe'?'exports.singleton=()=>x=>x;':'exports.PathManager={getHelperLogDirectory:()=>'+JSON.stringify(directory)+'};'}));
+  b.onLoad({filter:/.*/,namespace:'fixture'},a=>({loader:'js',contents:a.path==='tsyringe'?'exports.singleton=()=>x=>x;':'exports.PathManager={getProfileDiagnosticsDirectory:()=>'+JSON.stringify(directory)+'};'}));
  }}]});
  const m=new Module(source,module);m.filename=source;m.paths=module.paths;m._compile(result.outputFiles[0].text,source);return m.exports.PerformanceMetricsService;
 }

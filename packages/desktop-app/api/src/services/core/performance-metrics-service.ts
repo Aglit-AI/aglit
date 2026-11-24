@@ -179,7 +179,7 @@ export class PerformanceMetricsService extends EventEmitter {
     this.abnormalLogWrite = this.abnormalLogWrite
       .catch(() => undefined)
       .then(async () => {
-        const logsDirectory = PathManager.getHelperLogDirectory();
+        const logsDirectory = PathManager.getProfileDiagnosticsDirectory();
         const logPath = path.join(logsDirectory, 'runtime-performance.jsonl');
         await fs.mkdir(logsDirectory, { recursive: true });
         const size = await fs
@@ -239,7 +239,7 @@ export class PerformanceMetricsService extends EventEmitter {
       if (size > HEAP_PROFILE_MAX_BYTES) {
         throw new Error(`sampled heap profile exceeded ${HEAP_PROFILE_MAX_BYTES} bytes`);
       }
-      const logsDirectory = PathManager.getHelperLogDirectory();
+      const logsDirectory = PathManager.getProfileDiagnosticsDirectory();
       await fs.mkdir(logsDirectory, { recursive: true });
       const profilePath = path.join(
         logsDirectory,
@@ -339,7 +339,7 @@ export class PerformanceMetricsService extends EventEmitter {
         timer.unref();
       });
       const result = await post<{ profile: unknown }>('Profiler.stop');
-      const logsDirectory = PathManager.getHelperLogDirectory();
+      const logsDirectory = PathManager.getProfileDiagnosticsDirectory();
       await fs.mkdir(logsDirectory, { recursive: true });
       const profilePath = path.join(
         logsDirectory,

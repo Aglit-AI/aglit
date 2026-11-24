@@ -669,6 +669,18 @@ export class PathManager {
     return path.join(this.getUserDataPath(), 'logs');
   }
 
+  /**
+   * Diagnostics owned by one app profile (Production, Staging or Dev): `<userData>/logs`.
+   * The shared desktop log folder is named for Production, so Staging profiles landed there.
+   */
+  static getProfileDiagnosticsDirectory(): string {
+    const override = process.env.AGLIT_DESKTOP_LOG_DIR;
+    if (override && override.trim().length > 0) {
+      return path.resolve(override);
+    }
+    return path.join(this.getUserDataPath(), 'logs');
+  }
+
   static getHelperLogDirectory(): string {
     const override = process.env.AGLIT_DESKTOP_LOG_DIR;
     if (override && override.trim().length > 0) {
