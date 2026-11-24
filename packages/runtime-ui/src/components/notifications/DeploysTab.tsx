@@ -30,6 +30,7 @@ const ago = (value?: string) => {
   const minutes = Math.max(0, Math.round(ms / 60_000));
   return minutes < 60 ? `${minutes}m` : minutes < 2880 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
 };
+const lastProjectKey = 'aglit.notifications.deploys.project';
 const row = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
 
 export function DeploysTab() {
@@ -50,14 +51,21 @@ export function DeploysTab() {
         && Array.isArray(result.data.team_projects) ? result.data.team_projects as Array<Record<string, unknown>> : [];
       return listed.flatMap(project => {
         const path = typeof project.mountedPath === 'string' ? project.mountedPath : project.requires_mount ? undefined : project.path;
-        return project.enabled === true && typeof project.name === 'string' && typeof path === 'string' && path
+        // Underscore folders (provider accounts, credentials) are app internals, not projects to ship.
+        return project.enabled === true && typeof project.name === 'string' && !project.name.startsWith('_') && typeof path === 'string' && path
           ? [{ ...computer, key: `${computer.deviceId}:${path}`, projectName: project.name, path }] : [];
       });
     },
   })) });
   const projects = catalogs.flatMap(query => query.data ?? []);
   const loadingProjects = catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
-  const [selectedKey, setSelectedKey] = useState<string>();
+  const [selectedKey, setSelectedKey] = useState<string | undefined>(() => {
+    try { return localStorage.getItem(lastProjectKey) ?? undefined; } catch { return undefined; }
+  });
+  const choose = (key: string) => {
+    setSelectedKey(key);
+    try { localStorage.setItem(lastProjectKey, key); } catch { /* remembered for this visit only */ }
+  };
   const selected = projects.find(project => project.key === selectedKey) ?? projects[0];
 
   const histories = useQueries({ queries: computers.map(computer => ({
@@ -87,7 +95,7 @@ export function DeploysTab() {
       {!loadingProjects && !projects.length && <p className="px-3 text-sm text-[var(--aglit-color-secondary)]">No projects on your computers.</p>}
       {projects.length > 1 && <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
         {projects.map(project => <button key={project.key} type="button" aria-pressed={project.key === selected?.key}
-          onClick={() => setSelectedKey(project.key)}
+          onClick={() => choose(project.key)}
           className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium ${project.key === selected?.key
             ? 'border-[var(--aglit-color-text)] text-[var(--aglit-color-text)]' : 'border-[var(--aglit-color-border)] text-[var(--aglit-color-secondary)]'}`}>
           {project.projectName}{computers.length > 1 ? ` · ${project.name}` : ''}
