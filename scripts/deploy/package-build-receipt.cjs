@@ -17,14 +17,150 @@ function selectedEnvironment(packageName) {
   const value=require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor(name);
   need(fields(value,environmentSchema),'Exact source Desktop environment required');return value;
 }
-function stateFile(sourceRoot,packageName) {
-  const environment=selectedEnvironment(packageName);
-  return path.join(sourceRoot,'.deploy-state',packageName+(environment?'-'+environment.environment:'')+'-package.json');
+// Desktop selectors retain each exact source/environment until its consuming
+// publication finishes. A newer source must not overwrite a pending candidate.
+function stateFileFor(sourceRoot,packageName,source,environment) {
+  need(['desktop-app','host-app'].includes(packageName), 'Exact native package identity required');
+  need(environment===undefined || packageName==='desktop-app' && fields(environment,environmentSchema), 'Exact source Desktop environment required');
+  need(packageName!=='desktop-app' || typeof source==='string' && /^[a-f0-9]{40}$/.test(source), 'Exact Desktop receipt source required');
+  return path.join(sourceRoot,'.deploy-state',packageName+(packageName==='desktop-app'?'-'+source:'')+(environment?'-'+environment.environment:'')+'-package.json');
 }
-function sourceHead(root) {
-  const probe = args => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'diff.autoRefreshIndex=false', '-c', 'credential.interactive=false', ...args], { cwd: root, encoding: 'utf8', timeout: 10000, maxBuffer: 1048576, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } }).trim();
+function isStateFile(file,sourceRoot,packageName,source,environment) {
+  const current=stateFileFor(sourceRoot,packageName,source,environment);
+  // Existing sealed operations keep their original selector; new readers never
+  // fall back to it when selecting a new source-keyed Desktop build.
+  const legacy=path.join(sourceRoot,'.deploy-state',packageName+(environment?'-'+environment.environment:'')+'-package.json');
+  return file===current || file===legacy;
+}
+function stateFile(sourceRoot,packageName) {
+  return stateFileFor(sourceRoot,packageName,packageName==='desktop-app'?sourceHead(sourceRoot,false):undefined,selectedEnvironment(packageName));
+}
+// The existing native output-slot bound also caps retained pending Desktop
+// selectors per source root/environment. Consumed audit tombstones do not count.
+function consumingUpload(built,marker,selectedReceiptSha256) {
+  const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
+  const keys=(v,required,optional=[])=>object(v)&&required.every(k=>Object.hasOwn(v,k))&&Object.keys(v).every(k=>required.includes(k)||optional.includes(k));
+  if(!keys(marker,['kind','deletedAt','upload','removed','bytes'],['skipped'])||
+    marker.kind!=='aglit-uploaded-artifacts-deleted-v1'||typeof marker.deletedAt!=='string'||marker.deletedAt.length>64||!Number.isFinite(Date.parse(marker.deletedAt))||
+    !Number.isSafeInteger(marker.bytes)||marker.bytes<0||!Array.isArray(marker.removed)||marker.removed.length>256||
+    !(marker.skipped===undefined||Array.isArray(marker.skipped)&&marker.skipped.length===0)||
+    !marker.removed.every(r=>keys(r,['path','bytes'])&&typeof r.path==='string'&&r.path.length>0&&r.path.length<=4096&&
+      !/[\x00-\x1f\x7f]/.test(r.path)&&path.basename(r.path)===r.path&&!['.','..'].includes(r.path)&&Number.isSafeInteger(r.bytes)&&r.bytes>=0))return false;
+  const total=marker.removed.reduce((sum,r)=>sum+r.bytes,0);
+  if(!Number.isSafeInteger(total)||total!==marker.bytes)return false;
+  const u=marker.upload,archive=built.assets.find(a=>a.name.endsWith('.zip'));
+  // Stable is the last consumer for every identity. Only the staging identity
+  // additionally has runStaging()'s explicit staging-only payload deletion.
+  const channels=built.aglitDesktopEnvironment?.environment==='staging'?['staging','stable']:['stable'];
+  return keys(u,['registry','package','platform','version','sourceCommit','archiveSha256','channel','buildReceiptSha256','assets'],['aglitDesktopEnvironment','runtimeVersion'])&&
+    u.registry==='npm'&&u.package==='desktop-app'&&u.platform===built.platform&&u.version===built.version&&u.sourceCommit===built.source&&channels.includes(u.channel)&&
+    typeof selectedReceiptSha256==='string'&&/^[a-f0-9]{64}$/.test(selectedReceiptSha256)&&u.buildReceiptSha256===selectedReceiptSha256&&
+    JSON.stringify(u.assets)===JSON.stringify(built.assets)&&JSON.stringify(u.aglitDesktopEnvironment)===JSON.stringify(built.aglitDesktopEnvironment)&&
+    (u.runtimeVersion===undefined||typeof u.runtimeVersion==='string'&&u.runtimeVersion.length<=256&&!/[\x00-\x1f\x7f]/.test(u.runtimeVersion))&&
+    archive&&u.archiveSha256===archive.sha256&&built.assets.every(a=>marker.removed.some(r=>r.path===a.name));
+}
+function pendingSelectorBudget(sourceRoot,platform,environment) {
+  const directory=path.join(sourceRoot,'.deploy-state'),suffix=(environment?'-'+environment.environment:'')+'-package.json';
+  const maximum=require('./package-output-slots.cjs').MAX,deadline=Date.now()+30000;
+  need(Number.isInteger(maximum)&&maximum>0&&maximum<=32,'Closed native package output bound required');
+  const entries=[],inventory=fs.opendirSync(directory);let observed=0;
+  try{for(let entry;(entry=inventory.readSync())!==null;){need(++observed<=65536&&Date.now()<deadline,'Bounded Desktop selector inventory required');entries.push(entry.name);}}
+  finally{inventory.closeSync();}
+  entries.sort();let pending=0;
+  for(const name of entries){
+    need(Date.now()<deadline,'Desktop selector inventory deadline reached; preserve pending candidates');
+    if(!new RegExp('^desktop-app-[a-f0-9]{40}'+suffix.replaceAll('.','\\.')+'$').test(name))continue;
+    const file=path.join(directory,name),held=files.read(file);need(held,'Original pending Desktop selector required');
+    const built=JSON.parse(held.bytes);validateBuild(built,'desktop-app',platform);
+    need(file===stateFileFor(sourceRoot,'desktop-app',built.source,built.aglitDesktopEnvironment) &&
+      JSON.stringify(built.aglitDesktopEnvironment)===JSON.stringify(environment),'Pending Desktop selector identity changed');
+    const marker=files.read(path.join(built.directory,'uploaded-artifacts-deleted.json'));
+    const consumed=marker && consumingUpload(built,JSON.parse(marker.bytes),held.sha256) && built.assets.every(a=>{
+      const asset=path.join(built.directory,a.name);files.canonical(asset);
+      try{fs.lstatSync(asset);return false;}catch(error){if(error.code!=='ENOENT')throw error;return true;}
+    });
+    files.unchanged(file,held);if(marker)files.unchanged(path.join(built.directory,'uploaded-artifacts-deleted.json'),marker);
+    if(!consumed)pending++;
+    if(pending>=maximum)throw Object.assign(Error('Pending Desktop source candidates occupy all '+maximum+' output selections; preserve their bytes until consuming publication or legitimate owner resolution'),{code:'DESKTOP_PENDING_SELECTOR_CAPACITY',capacityReason:'pending-selectors',pending,maximum});
+  }
+  return {pending,maximum};
+}
+function createSelectorDatabase(directory,file,DatabaseSync){
+  if(fs.existsSync(file))return;
+  const temporary=path.join(directory,'.desktop-receipt-lock-'+crypto.randomUUID());files.exclusiveDirectory(temporary);
+  const generated=path.join(temporary,'empty.sqlite'),memory=new DatabaseSync(':memory:');let held,failure;
+  try{
+    // Generate a public, empty 4 KiB SQLite page using this pinned interpreter.
+    // A valid initialized page avoids SQLite creating a rollback sidecar merely
+    // to initialize a zero-byte file when taking its first write reservation.
+    memory.exec('PRAGMA page_size=4096');memory.prepare('VACUUM INTO ?').run(generated);memory.close();
+    files.canonical(generated);const fd=fs.openSync(generated,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));let bytes;
+    try{held=fs.fstatSync(fd,{bigint:true});need(held.isFile()&&held.nlink===1n&&held.size===4096n&&
+      (typeof process.getuid!=='function'||held.uid===BigInt(process.getuid())),'Original empty SQLite template required');
+      bytes=fs.readFileSync(fd);need(bytes.subarray(0,16).equals(Buffer.from('SQLite format 3\0'))&&
+        held.dev===fs.lstatSync(generated,{bigint:true}).dev&&held.ino===fs.lstatSync(generated,{bigint:true}).ino,'Empty SQLite template changed');
+    }finally{fs.closeSync(fd);}
+    try{files.exclusive(file,bytes);}catch(error){if(!fs.existsSync(file))throw error;}
+  }catch(error){failure=error;throw error;}finally{
+    try{
+    try{memory.close();}catch{}
+    files.directory(temporary,true);need(fs.readdirSync(temporary).every(name=>name==='empty.sqlite'),'Private SQLite bootstrap changed');
+    if(held){const current=fs.lstatSync(generated,{bigint:true});need(current.dev===held.dev&&current.ino===held.ino&&current.nlink===1n,'Empty SQLite template changed');fs.unlinkSync(generated);}
+    if(held||!fs.existsSync(generated))fs.rmdirSync(temporary);
+    }catch(error){if(!failure)throw error;}
+  }
+}
+async function reserveSelectorBudget(sourceRoot,packageName,platform,environment,selectReceipt,additionalEnvironments=[]){
+  if(packageName!=='desktop-app'||!selectReceipt)return null;
+  identity(packageName,platform);need(environment===undefined||fields(environment,environmentSchema),'Exact Desktop selector scope required');
+  need(Array.isArray(additionalEnvironments)&&additionalEnvironments.length<=2&&additionalEnvironments.every(v=>v===undefined||fields(v,environmentSchema)),'Bounded Desktop selector scopes required');
+  const directory=path.join(sourceRoot,'.deploy-state');await files.privateDirectory(directory);
+  const file=path.join(directory,'desktop-receipt-selection.sqlite');files.canonical(file);
+  // Only this private initialized lock page is opened; no application data,
+  // SQL data writes, WAL, SHM or journal sidecars belong to this contract.
+  const {DatabaseSync}=require('node:sqlite');createSelectorDatabase(directory,file,DatabaseSync);
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));let db,closed=false,locked=false,original,nativeIdentity;
+  const fileIdentity=s=>['dev','ino','mode','uid','gid','nlink','size','birthtimeNs'].map(k=>String(s[k])).join(':');
+  const check=()=>{
+    files.directory(directory,true);files.canonical(file);
+    const held=fs.fstatSync(fd,{bigint:true}),named=fs.lstatSync(file,{bigint:true});
+    need(held.isFile()&&!named.isSymbolicLink()&&held.nlink===1n&&held.size===4096n&&
+      (typeof process.getuid!=='function'||held.uid===BigInt(process.getuid()))&&
+      (process.platform==='win32'||!(held.mode&0o077n))&&fileIdentity(held)===fileIdentity(named)&&
+      (original===undefined||fileIdentity(held)===original),'Original private Desktop selection lock changed');
+    for(const suffix of ['-journal','-wal','-shm']){const side=file+suffix;files.canonical(side);try{fs.lstatSync(side);throw Error('Unexpected Desktop selection SQLite sidecar; preserve it');}catch(error){if(error.code!=='ENOENT')throw error;}}
+    if(process.platform==='win32'){
+      const proof=require('./customer-controller-windows-custody.cjs').admitWindowsReceiptSelectionFile(file),current=proof.sid+':'+proof.identity;
+      need(nativeIdentity===undefined||current===nativeIdentity,'Native Desktop selection lock identity changed');nativeIdentity=current;
+    }
+    return fileIdentity(held);
+  };
+  const close=()=>{if(closed)return;closed=true;let failure;try{check();}catch(error){failure=error;}try{if(locked)db.exec('ROLLBACK');}catch(error){failure||=error;}finally{try{db?.close();}finally{fs.closeSync(fd);}}if(failure)throw failure;};
+  try{
+    original=check();db=new DatabaseSync(file);
+    db.exec('PRAGMA busy_timeout=0; PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE');locked=true;check();
+    need(db.prepare('SELECT name FROM sqlite_schema LIMIT 1').get()===undefined,'Desktop selection lock must contain no application schema');
+    const budget=pendingSelectorBudget(sourceRoot,platform,environment);
+    for(const scope of additionalEnvironments)pendingSelectorBudget(sourceRoot,platform,scope);
+    check();
+    return {close,check,budget};
+  }catch(error){try{close();}catch{}throw error;}
+}
+function sourceHead(root,requireClean=true) {
+  need(typeof requireClean==='boolean','Explicit package source inspection required');files.canonical(root);
+  const env={...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'};
+  for(const key of ['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE'])delete env[key];
+  const probe = args => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'diff.autoRefreshIndex=false', '-c', 'credential.interactive=false', ...args], { cwd: root, encoding: 'utf8', timeout: 10000, maxBuffer: 1048576, env }).trim();
   const head = probe(['rev-parse', 'HEAD']);
-  need(probe(['status', '--porcelain=v1', '--untracked-files=no']) === '', 'Package source changed; tracked files must remain clean');
+  need(/^[a-f0-9]{40}$/.test(head),'Exact package Git source root required');
+  const gitRoot=fs.realpathSync(probe(['rev-parse','--show-toplevel'])),expectedRoot=fs.realpathSync(root);
+  let sameRoot=gitRoot===expectedRoot;
+  if(!sameRoot&&process.platform==='win32'&&gitRoot.toLowerCase()===expectedRoot.toLowerCase()){
+    const actual=fs.statSync(gitRoot,{bigint:true}),expected=fs.statSync(expectedRoot,{bigint:true});
+    sameRoot=actual.isDirectory()&&expected.isDirectory()&&actual.ino!==0n&&actual.dev===expected.dev&&actual.ino===expected.ino;
+  }
+  need(sameRoot,'Exact package Git source root required');
+  if(requireClean)need(probe(['status', '--porcelain=v1', '--untracked-files=no']) === '', 'Package source changed; tracked files must remain clean');
   need(probe(['rev-parse', 'HEAD']) === head, 'Package source changed during inspection');
   return head;
 }
@@ -86,9 +222,21 @@ async function begin(options) {
   need(stateFile === module.exports.stateFile(sourceRoot,packageName) && sourceHead(sourceRoot) === source, 'Original selected package source required');
   files.canonical(stateFile); const previous = files.read(stateFile);
   if (previous) validatePreviousBuild(JSON.parse(previous.bytes), packageName, platform);
+  need(packageName!=='desktop-app' || !selectReceipt || !previous, 'Original Desktop source candidate already selected; preserve its accepted bytes');
+  const selectorLock=await reserveSelectorBudget(sourceRoot,packageName,platform,environment,selectReceipt);
+  try {
+  // The original pre-lock read is not an allocation claim: a competing same-
+  // source producer may have selected its immutable receipt while we waited.
+  files.unchanged(stateFile,previous);
+  need(sourceHead(sourceRoot)===source&&JSON.stringify(selectedEnvironment(packageName))===JSON.stringify(environment),'Package source/environment changed before allocation');
   const resourceJobId = process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
   need(resourceJobId === undefined || UUID.test(resourceJobId), 'Original Pipeline resource job identity required');
   const sourceAdmission = sourcePolicy?.buildAdmission(sourceRoot, packageName, platform) ?? null;
+  if(options.beforeAllocate!==undefined){
+    need(typeof options.beforeAllocate==='function','Internal native dependency callback required');
+    await options.beforeAllocate();selectorLock?.check();
+    need(sourceHead(sourceRoot)===source&&JSON.stringify(selectedEnvironment(packageName))===JSON.stringify(environment),'Package source/environment changed during dependency preparation');
+  }
   const id = crypto.randomUUID();let outputSuffix = resourceJobId ?? id;
   const releaseRoot = path.join(home, '.aglit-ai', 'pipelines', 'release-artifacts');
   files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true }); files.directory(releaseRoot);
@@ -130,11 +278,12 @@ async function begin(options) {
         files.canonical(path.dirname(stateFile));
         if (process.platform === 'win32') await files.privateDirectory(path.dirname(stateFile));
         else { fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 }); files.directory(path.dirname(stateFile)); }
-        files.replace(stateFile, bytes, previous, () => { need(sourceHead(sourceRoot) === source, 'Package source changed; preserve prior selected build'); held.assertUnchanged(); }, () => { published = true; });
+        files.replace(stateFile, bytes, previous, () => { selectorLock?.check(); need(sourceHead(sourceRoot) === source, 'Package source changed; preserve prior selected build'); held.assertUnchanged(); }, () => { published = true; });
         update({ selectedReceiptSha256: hash(bytes), selectedReceiptPublished: true, state: 'built' });
       } finally { held.close(); }
     },
     async finish(success) {
+      try {
       need(!closed && typeof success === 'boolean' && (!success || published || !selectReceipt && archived), 'Original unfinished package build required');
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
       try {
@@ -160,6 +309,7 @@ async function begin(options) {
         try { const c=require('./package-output-lifecycle.cjs').frozenContext(capsule,sourceRoot);const held=files.read(path.join(c.execution,'root.json')),native=held&&JSON.parse(held.bytes);if(native?.state==='closed'&&native.nativeRecordedProcessGroupsClosedVerified===true&&native.nativeDescendantClosureVerified===false&&require('./package-output-lifecycle.cjs').inspectGroups(c).closed)require('./package-output-slots.cjs').release(allocation); } catch { /* Unknown native outcome keeps its fixed slot reserved. */ }
       }
       }
+      } finally { selectorLock?.close(); }
 
     },
   };
@@ -167,5 +317,6 @@ async function begin(options) {
     if(allocation?.slot)try{require('./package-output-slots.cjs').release(allocation);}catch{/* Preserve only an unknown changed claim. */}
     throw error;
   }
+  } catch(error) { try{selectorLock?.close();}catch{/* Preserve the original failure; never infer native custody from cleanup. */}throw error; }
 }
-module.exports = { selectedEnvironment, stateFile, begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };
+module.exports = { selectedEnvironment, stateFileFor, isStateFile, stateFile, consumingUpload, pendingSelectorBudget, reserveSelectorBudget, begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };

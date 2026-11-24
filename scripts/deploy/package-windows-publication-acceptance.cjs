@@ -80,7 +80,7 @@ async function admit(options) {
   files.directory(sourceRoot);
   const stateDirectory = path.join(sourceRoot, '.deploy-state');
   files.directory(stateDirectory, true);
-  need(typeof buildReceiptPath==='string' && path.dirname(buildReceiptPath)===stateDirectory && [packageName+'-package.json',...(packageName==='desktop-app'?['desktop-app-dev-package.json','desktop-app-staging-package.json']:[])].includes(path.basename(buildReceiptPath)), denied);
+  need(typeof buildReceiptPath==='string' && path.dirname(buildReceiptPath)===stateDirectory && [undefined,...(packageName==='desktop-app'?['dev','staging'].map(name=>require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor(name)):[])].some(environment=>require('./package-build-receipt.cjs').isStateFile(buildReceiptPath,sourceRoot,packageName,source,environment)), denied);
   let acceptancePath, continuousPath;
   const held = [], parents = []; let assets, closed = false;
   const parent = (file, privateOnly = false) => {
