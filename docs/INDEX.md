@@ -339,7 +339,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [AGLI-2583 contextual naming correction](AGLI-2583-contextual-naming.md) — Opening settings selects the contextual Chat, Task, or Project tab.
 - [Agent reasoning and independent execution](agent-reasoning-defaults.md) — Agent and new-task reasoning defaults are medium.
-- [Shared development verification](agent-verification-resource-policy.md) — Independent tasks may implement and verify concurrently.
 - [Android continuous video](android-continuous-video.md) — The Android adapter exposes internal AndroidTool.openRegisteredVideo(connection, signal): Promise<ReadableStream<Uint8Array>> for the shared registered-devic…
 - [Shared Apple app identity](apple-shared-identity.md) — The App Store iOS and macOS apps use bundle ID ai.aglit.mobile, Apple team JXF6MR68Q8, and App Store Connect record 6754395814.
 - [HTTP approval dependency cancellation](approval-dependency-cancellation.md) — A tool request can wait behind an existing session approval without owning that approval.
@@ -362,7 +361,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Deploy disk and Git snapshot safety](deploy-disk-snapshot-safety.md) — Managed deploy preflight checks generated workspace outputs and prospective npm, Gradle, and macOS pnpm/CocoaPods/Xcode caches against the nearest enclosing…
 - [Desktop background input and focus ownership](desktop-background-input.md) — Desktop automation treats application activation as an explicit user-visible side effect.
 - [Electron 43 desktop runtime](desktop-electron-43-runtime.md) — The desktop app uses Electron 43.4.1, electron-builder 26.15.3, and electron-updater 6.8.9.
-- [Desktop recording tool preview routing](desktop-recording-tool-preview-routing.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Cross-device development Squad](development-squad.md) — Run the real manager and employee workflow against isolated development runtimes before releasing it.
 - [Email routing storage and runtime recovery](email-routing-storage.md) — Inbound email routing uses the shared storage worker and storage-v2.sqlite.
 - [Employee communication authentication](employee-communication-auth.md) — Employee discovery, capacity reads, task reads, run inspection, creation, and follow-ups authenticate the registered device key and explicit squad membership…
