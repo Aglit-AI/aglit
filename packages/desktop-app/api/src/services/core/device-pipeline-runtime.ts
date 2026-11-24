@@ -34,6 +34,24 @@ async function qualifyNewAdmission(): Promise<{allowed:boolean;reason?:string}> 
 }
 let controller: ReturnType<typeof createControllerSupervisor> | undefined;
 let controllerAdoption: ReturnType<typeof createAutomaticControllerAdoption> | undefined;
+let nativeRetirementRequirement: 'required' | 'not-required' | undefined;
+/** Main composition records the same profile policy used for runtime startup. */
+export function configureDevicePipelineNativeRetirement(required: boolean): void {
+  if (typeof required !== 'boolean') throw new Error('Explicit pipeline native retirement policy required');
+  if (!required && (runtime || controller || startRetry || closing))
+    throw new Error('Existing pipeline lifecycle prevents non-pipeline retirement policy');
+  const next = required ? 'required' : 'not-required';
+  if (nativeRetirementRequirement && nativeRetirementRequirement !== next)
+    throw new Error('Pipeline native retirement policy changed');
+  nativeRetirementRequirement = next;
+}
+/** Null means explicitly configured non-pipeline profile, never unknown startup. */
+export async function prepareDevicePipelineNativeRetirement(): Promise<{ resume: () => Promise<void> } | null> {
+  if (nativeRetirementRequirement === 'not-required' && !runtime && !controller && !startRetry && !closing) return null;
+  if (nativeRetirementRequirement !== 'required') throw new Error('Pipeline native retirement policy unavailable');
+  return prepareDevicePipelineInstalledPromotion();
+}
+
 
 /** Native main binds the existing signed updater, before the API starts. */
 export function configureDevicePipelineInstalledRuntimeUpdater(updater: InstalledControllerUpdater): void {
@@ -88,6 +106,7 @@ async function retireLegacyAdmissionHolds(service: Service): Promise<void> {
  * Registered specs and source changes drive normal build/deploy admission.
  */
 export function getDevicePipelineRuntime(): Service {
+  if (nativeRetirementRequirement === 'not-required') throw new Error('Pipeline runtime is not configured for this profile');
   if (closing || stopped) throw new Error('Pipeline runtime is shutting down');
   if (runtime) return runtime;
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
@@ -247,6 +266,7 @@ export function getDevicePipelineRuntime(): Service {
 }
 
 export function startDevicePipelineRuntime(): void {
+  if (nativeRetirementRequirement === 'not-required') return;
   if (closing || startRetry) return;
   stopped = false;
   // Dev swarm automations a project owner turned on for this computer (Setup tab).

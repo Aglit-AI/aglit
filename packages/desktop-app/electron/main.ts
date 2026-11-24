@@ -8380,8 +8380,11 @@ async function initializeServices() {
           parseObservation: protocol.parseCustomerHostPipelineObservation,
         });
       }
-      if (!customerRuntime && !isCustomerVmOnlyHost()) {
-        (await import('../api/src/services/core/device-pipeline-runtime')).startDevicePipelineRuntime();
+      const pipelineRequired = !customerRuntime && !isCustomerVmOnlyHost();
+      const pipelineRuntime = await import('../api/src/services/core/device-pipeline-runtime');
+      pipelineRuntime.configureDevicePipelineNativeRetirement(pipelineRequired);
+      if (pipelineRequired) {
+        pipelineRuntime.startDevicePipelineRuntime();
       }
       const customerHostPipelineRouter = process.platform === 'win32'
         ? (await import('../api/src/routers/customer-host-pipeline-router')).createCustomerHostPipelineRouter({

@@ -44,7 +44,7 @@ import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-con
 import { getActiveProviderInvocations, getResidentProviderInvocations, getActiveToolCount } from '../api/src/services/chat/chat-orchestrator-service';
 import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
 import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
-import { readDevicePipelineRepairActivity } from '../api/src/services/core/device-pipeline-runtime';
+import { readDevicePipelineRepairActivity, prepareDevicePipelineNativeRetirement } from '../api/src/services/core/device-pipeline-runtime';
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
 import { getDesktopBuildInfo } from '../api/src/build-info';
@@ -342,6 +342,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
+    preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
     checkpointChats: updateChatRecovery.checkpoint,
     stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
     quit: () => {
@@ -360,7 +361,20 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       if (drain.activeProviderInvocations !== 0 || drain.activeWebRtcSessions !== 0) {
         require('./computer-use-application.cjs').cancelApplicationActivation(profile); return;
       }
-      app.relaunch({ args: ['--computer-use'] }); app.quit();
+      return prepareDevicePipelineNativeRetirement().then(promotion => {
+        let quitInvoked = false;
+        try {
+          app.relaunch({ args: ['--computer-use'] });
+          quitInvoked = true;
+          app.quit();
+        } catch (error) {
+          if (!quitInvoked) return Promise.resolve(promotion?.resume()).then(() => {
+            require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+          });
+          // quit() may already have begun retirement; never restore behind it.
+          console.warn('[ComputerUseUpdate] Application quit outcome is unknown; pipeline remains retired', error);
+        }
+      }, () => { require('./computer-use-application.cjs').cancelApplicationActivation(profile); });
     }).catch(() => { /* Keep the running owner and activation receipt for recovery. */ }); }, 500); },
   });
   let trayTeam: { scope: string; name?: string; expiresAt: number } | undefined;
