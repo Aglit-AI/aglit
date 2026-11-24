@@ -6,6 +6,7 @@ type Team = components['schemas']['TeamManagementTeam'];
 type OwnSession = operations['get_api_users_me_sessions']['responses'][200]['content']['application/json']['sessions'][number];
 type MemberSessions = operations['team_sessions']['responses'][200]['content']['application/json']['members'][number];
 type Scope = 'mine' | 'everyone';
+export type LoadTeamSessions = (team: Team, signal: AbortSignal) => Promise<{ members?: MemberSessions[] }>;
 
 const when = (value: string) => {
   const time = Date.parse(value);
@@ -19,7 +20,7 @@ const describe = (session: { app?: string; platform?: string; approximateLocatio
  * Accepted administrators can switch to a read-only view of every accepted member's sign-ins;
  * the server re-checks administrator authority on each read and never returns session ids.
  */
-export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSignal, onSignOutCurrent?: () => Promise<void>) {
+export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSignal, loadTeamSessions: LoadTeamSessions) {
   const { element: el, append, confirmDialog } = managementComponents(host);
   const client = createDesktopPublicApiClient();
   const heading = el('div', undefined, 'team-roster-heading');
@@ -97,17 +98,12 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
       append(list, row(name, [describe(session), session.ipAddress].filter(Boolean).join(' · '),
         `Signed in ${when(session.createdAt)} · Last active ${when(session.lastActivityAt)}`,
         session.current ? 'This device' : undefined,
-        session.current
-          ? (onSignOutCurrent ? button('Sign out', async () => {
-            if (await confirmDialog('Sign out of this device?', el('p', 'You will need to sign in again here.'), 'Sign out')) await onSignOutCurrent();
-          }) : undefined)
-          : button('Sign out', () => signOut({ targetSessionId: session.sessionId }, name))));
+        session.current ? undefined : button('Sign out', () => signOut({ targetSessionId: session.sessionId }, name))));
     }
   };
 
   const renderEveryone = async (request: number) => {
-    const result = await client.invoke('/team/sessions', { teamId: team.teamId },
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) });
+    const result = await loadTeamSessions(team, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
     if (request !== generation) return;
     const members = (result.members ?? []) as MemberSessions[];
     const total = members.reduce((sum, member) => sum + member.sessions.length, 0);
@@ -140,9 +136,10 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
     try {
       await (scope === 'everyone' && team.canManage ? renderEveryone(request) : renderMine(request));
       if (message && request === generation) status.textContent = message + ' ' + status.textContent;
-    } catch {
+    } catch (error) {
       if (!signal.aborted && request === generation)
-        status.textContent = scope === 'everyone' ? 'Couldn’t load team sessions. Refresh to try again.' : 'Couldn’t load your sessions. Refresh to try again.';
+        status.textContent = (scope === 'everyone' ? 'Couldn’t load team sessions' : 'Couldn’t load your sessions') +
+          (error instanceof Error && error.message ? `: ${error.message.slice(0, 160)}` : '') + '. Refresh to try again.';
     } finally {
       if (request === generation) refresh.disabled = false;
     }

@@ -15,7 +15,7 @@ import { countTeamPasswords, downloadTeamPasswordFile, listTeamPasswords, reveal
 import { teamManagementBrowser, type TeamPasswordCount } from '../../management/teams/browser';
 import { mountTeamAccountPool } from './TeamAccountPoolSettings';
 import { mountTeamFolders, readTeamFolderGroups } from './TeamFoldersSettings';
-import { mountTeamSessions } from './TeamSessionsSettings';
+import { mountTeamSessions, type LoadTeamSessions } from './TeamSessionsSettings';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -120,7 +120,14 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
         mountFolders: mountTeamFolders,
-        mountSessions: mountTeamSessions,
+        // Same authenticated team transport as the other team tabs; the generic client is not wired for team routes here.
+        mountSessions: (host, team, signal) => mountTeamSessions(host, team, signal, async (sessionTeam, requestSignal) => {
+          const response = await fetchTeam('/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/sessions'].pathTemplate +
+            '?teamId=' + encodeURIComponent(sessionTeam.teamId), { headers: getRemotePublicApiAuthHeaders(), signal: requestSignal });
+          const data = await response.json().catch(() => ({})) as { error?: string; members?: unknown };
+          if (!response.ok || !Array.isArray(data.members)) throw Error(data.error || `Team sessions unavailable (${response.status})`);
+          return data as Awaited<ReturnType<LoadTeamSessions>>;
+        }),
         loadFolderCount: (team, signal) => {
           if (countsCurrent() && folderCounts && folderCounts.expires > performance.now()) return folderCounts.counts.get(team.teamId) ?? 0;
           folderRequest ??= readTeamFolderGroups(viewSignal).then(groups => {
