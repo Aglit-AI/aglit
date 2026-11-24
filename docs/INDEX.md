@@ -409,10 +409,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Task execution and resource recovery](task-runtime-recovery.md) — > Readable guide: Tasks.
 - [Task chats and lifecycle](tasks.md) — The task definition owns task identity.
 - [Team invitation web acceptance](team-invitation-web-acceptance.md) — > Readable guide: Invitations.
-- [Terminal input target ownership](terminal-input-target-ownership.md) — Interactive terminal input belongs to the explicit workspace, device, agent, chat, stream, and terminal identity supplied to useTerminalStream.
-- [Terminal previews on unchanged reads](terminal-previous-read.md) — Each headless terminal retains the bounded text returned by its latest successful view.
-- [Terminal resource links](terminal-resource-links.md) — An authorized terminal resource link opens the shared TerminalMirroringDialog directly, with the referenced chat, agent, device, stream and PTY selected.
-- [Terminal tool previews](terminal-tool-previews.md) — Terminal previews render command output separately from tool transport metadata.
+- [Terminal sessions](terminal.md) — p1_terminal with action: "type" sends text literally.
 - [Todo mobile image contract](todo-mobile-image-contract.md) — > Readable guide: Tasks.
 - [Tool approval visual context](tool-approval-visual-context.md) — Approval-gated tools use one deny-by-default visual-context boundary in the desktop API before a pending approval is persisted, rendered, or relayed to notif…
 - [Tool Preview Proof and Focus Contract](tool-preview-focus-controls.md) — Tool previews are evidence surfaces, not implicit navigation controls.

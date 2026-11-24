@@ -16,6 +16,7 @@ Keep internal docs (hostnames, device IDs, credential locations) out of the web-
 - [Task chats and lifecycle](tasks.md)
 - [Employee task routing](employees.md)
 - [Notifications](notifications.md)
+- [Terminal sessions](terminal.md)
 
 Read the feature pages in [`.aglit/wiki`](../.aglit/wiki/index.md). They are ordinary markdown in this checkout. [Every feature](../.aglit/wiki/product/index.md) is grouped the way a person meets it. [Where the notes live](../.aglit/wiki/code/where-notes-live.md) says which older file matches which page.
 
