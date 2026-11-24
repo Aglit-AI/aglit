@@ -450,14 +450,13 @@ export function ApprovalOversightDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind="stuck" chat={chat} /> }}
+              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind="stuck" chat={chat}
+                todos={<ChatTodoButton deviceId={stuck.row.deviceId} employeeId={stuck.row.employeeId} sessionId={stuck.row.sessionId} />} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
             chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind={selected.row.kind} chat={chat} error={error}
-              todos={selected.row.kind === 'clarification' || selected.row.kind === 'reply'
-                ? <ChatTodoButton deviceId={selected.row.deviceId} employeeId={selected.row.employeeId} sessionId={selected.row.sessionId} />
-                : undefined} /> }}
+              todos={<ChatTodoButton deviceId={selected.row.deviceId} employeeId={selected.row.employeeId} sessionId={selected.row.sessionId} />} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
