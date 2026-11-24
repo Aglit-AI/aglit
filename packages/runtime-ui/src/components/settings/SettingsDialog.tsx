@@ -1,7 +1,9 @@
 import {AccountServerSettings} from './AccountServerSettings';
+import { AccountSecuritySettings } from './AccountSecuritySettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import './settings-appearance.css';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
+import { FleetHealthSettings } from './FleetHealthSettings';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
@@ -48,6 +50,7 @@ import {
   Mic,
   Monitor,
   Palette,
+  Shield,
   Users,
   Smartphone,
   Speaker,
@@ -980,6 +983,9 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: User,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
+          ...(hasEffectiveAccount && !companyServerCustom ? [{
+            id: 'account-security', label: 'Security', description: 'Account access and enrolled devices.', Icon: Shield,
+          }] : []),
           ...(!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function' ? [{
             id: 'devices-overview', label: 'Anywhere Access',
             description: 'Manage access from your other devices.', Icon: Monitor,
@@ -1983,6 +1989,10 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
           </div>
         );
+      case 'account-security':
+        return hasEffectiveAccount && !companyServerCustom
+          ? <AccountSecuritySettings key={effectiveAccountEmail} />
+          : null;
       case 'devices-overview':
         return (
           <div className="space-y-6">
@@ -1992,6 +2002,7 @@ export const SettingsDialog = memo(function SettingsDialog({
               setIsLoginDialogOpen(true);
             }} />
             <RemoteAccessDevices />
+            <FleetHealthSettings />
           </div>
         );
       case 'billing-overview':
