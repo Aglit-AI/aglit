@@ -2847,7 +2847,6 @@ const attachWebContentsConsoleLogging = (webContents: WebContents | undefined, l
 };
 
 // Import API services and routers from the centralized API package
-import { ApiKeyService } from "../api/src/services/auth/api-key-service";
 import { AutoUpdaterService } from "../api/src/services/core/auto-updater-service";
 import { BaseRouter } from "../api/src/utils/base-router";
 import { BrowserProfileService } from "../api/src/services/profile/browser-profile-service";
@@ -7876,10 +7875,6 @@ async function initializeServices() {
       container.registerInstance('WindowRecordingService', desktopCapturerService);
       console.log('✅ WindowRecordingService initialized and registered');
       console.log('🧊 Screenshot worker prewarm skipped (lazy on first capture request)');
-
-      // Initialize and register ApiKeyService (depends on StorageManager)
-      const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
-      container.registerInstance('ApiKeyService', apiKeyService);
 
       // Register and resolve core services using dependency injection
       const oauthManager = container.resolve<OAuthManager>(OAuthManager);

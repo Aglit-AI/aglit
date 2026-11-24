@@ -22,6 +22,7 @@ export function formatSignInLocation(location?: RemoteSessionLocation | null): s
 /** OpenStreetMap tiles around the point, centred on it, with an approximate-area halo. */
 function LocationMap({ latitude, longitude }: { latitude: number; longitude: number }) {
   const [failed, setFailed] = useState(false);
+  const [creditOpen, setCreditOpen] = useState(false);
   if (failed) return null;
   const scale = 2 ** ZOOM;
   const lat = Math.max(-85, Math.min(85, latitude)) * Math.PI / 180;
@@ -34,7 +35,7 @@ function LocationMap({ latitude, longitude }: { latitude: number; longitude: num
       if (ty >= 0 && ty < scale) tiles.push({ tx: Math.floor(x) + dx, ty });
     }
   return (
-    <div aria-hidden className="relative h-32 overflow-hidden bg-[var(--aglit-color-surface)]">
+    <div className="relative h-32 overflow-hidden bg-[var(--aglit-color-surface)]">
       {tiles.map(({ tx, ty }) => (
         <img key={`${tx}:${ty}`} alt="" draggable={false} referrerPolicy="strict-origin-when-cross-origin"
           src={`https://tile.openstreetmap.org/${ZOOM}/${((tx % scale) + scale) % scale}/${ty}.png`}
@@ -44,7 +45,15 @@ function LocationMap({ latitude, longitude }: { latitude: number; longitude: num
       ))}
       <span className="absolute left-1/2 top-1/2 h-20 w-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#0a84ff]/40 bg-[#0a84ff]/15" />
       <span className="absolute left-1/2 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#0a84ff] shadow" />
-      <span className="absolute bottom-0 right-0 rounded-tl bg-white/75 px-1 text-[9px] leading-4 text-neutral-700">© OpenStreetMap</span>
+      {/* OpenStreetMap requires visible credit; keep it to a small ⓘ that names it on hover or tap. */}
+      <button type="button" aria-label="Map data © OpenStreetMap contributors" aria-expanded={creditOpen}
+        onClick={() => setCreditOpen(open => !open)}
+        className="group absolute bottom-1 right-1 flex items-center">
+        <span className={`mr-1 whitespace-nowrap rounded bg-white/85 px-1 text-[9px] leading-4 text-neutral-700 ${creditOpen ? 'inline' : 'hidden group-hover:inline group-focus-visible:inline'}`}>
+          © OpenStreetMap contributors
+        </span>
+        <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white/70 text-[9px] font-semibold leading-none text-neutral-600">i</span>
+      </button>
     </div>
   );
 }

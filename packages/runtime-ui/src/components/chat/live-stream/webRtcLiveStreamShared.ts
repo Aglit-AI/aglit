@@ -49,6 +49,7 @@ export type WebRtcHostCursorMessage = {
   x: number;
   y: number;
   cursorShape?: WebRtcHostCursorShape | null;
+  videoCursorFree?: boolean;
   displayId?: number | null;
   displayBounds?: {
     x: number;
@@ -73,7 +74,8 @@ export const isWebRtcHostCursorMessage = (value: unknown): value is WebRtcHostCu
     typeof record.y === 'number' &&
     Number.isFinite(record.y) &&
     typeof record.updatedAt === 'number' &&
-    Number.isFinite(record.updatedAt)
+    Number.isFinite(record.updatedAt) &&
+    (record.videoCursorFree === undefined || typeof record.videoCursorFree === 'boolean')
   );
 };
 

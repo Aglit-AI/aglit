@@ -1099,11 +1099,16 @@ const startHostCursorMetadataPublisher = (
       const previous = connection.lastCursorMetadataMessage;
       const updatedAt = typeof result.updatedAt === 'number' ? result.updatedAt : Date.now();
       const cursorShape = isWebRtcHostCursorShape(result.cursorShape) ? result.cursorShape : null;
+      const videoTrack = connection.mediaStream.getVideoTracks()[0];
+      const videoCursorFree =
+        (videoTrack?.getSettings() as (MediaTrackSettings & { cursor?: string }) | undefined)
+          ?.cursor === 'never';
       const moved = !previous || previous.x !== result.x || previous.y !== result.y;
       const shapeChanged = previous?.cursorShape !== cursorShape;
+      const videoCursorChanged = previous?.videoCursorFree !== videoCursorFree;
       const stale =
         !previous || updatedAt - previous.updatedAt >= DESKTOP_WEBRTC_CURSOR_METADATA_KEEPALIVE_MS;
-      if (!moved && !shapeChanged && !stale) {
+      if (!moved && !shapeChanged && !videoCursorChanged && !stale) {
         return;
       }
 
@@ -1112,6 +1117,7 @@ const startHostCursorMetadataPublisher = (
         x: result.x,
         y: result.y,
         cursorShape,
+        videoCursorFree,
         displayId: typeof result.displayId === 'number' ? result.displayId : null,
         displayBounds: result.displayBounds ?? null,
         updatedAt,

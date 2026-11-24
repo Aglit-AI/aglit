@@ -966,7 +966,8 @@
         "packagePath": {
           "enum": [
             "packages/desktop-app",
-            "packages/cli"
+            "packages/cli",
+            "packages/host-app"
           ]
         },
         "branch": {

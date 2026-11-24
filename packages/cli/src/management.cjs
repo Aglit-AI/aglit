@@ -9,6 +9,7 @@ const options = {
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
   'devices-list':['employee','json'],
+  'devices-health':['json'],
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'chats-list':['employee','limit','json'],
@@ -379,6 +380,7 @@ async function managementCommand(configPath, control, command, argument, values,
   }
   if (command === 'devices-list') return call('p1_employee', {action:'list_devices',employee_id:target});
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
+  if (command === 'devices-health') return call('p1_employee', { action: 'fleet_health' }, 0);
   if(command==='pipelines-cancel'||command==='pipelines-retry'){
     // A step is addressed by stage plus candidate: --source FULL_COMMIT (or --run RUN_ID).
     // Without either, the active run is used. The device rechecks the exact attempt.

@@ -19,10 +19,10 @@ function commandGroups(positionals) {
     throw Error('Use aglit desktop status|setup|capture.');
   }
   if (group === 'devices') {
-    if (['list','discover','attached','interfaces'].includes(action) && positionals.length === 2) return ['devices-'+action];
+    if (['list','health','discover','attached','interfaces'].includes(action) && positionals.length === 2) return ['devices-'+action];
     if (['attach','register','detach'].includes(action) && argument && positionals.length === 3) return [action === 'register' ? 'devices-attach' : 'devices-'+action, argument];
     if (action === 'register' && positionals.length === 2) return ['devices-register'];
-    throw Error('Use aglit devices list [--employee EMPLOYEE_ID], devices discover|attached|interfaces, devices register DEVICE_ID, devices register --file JSON_FILE, or devices detach DEVICE_ID.');
+    throw Error('Use aglit devices list [--employee EMPLOYEE_ID], devices health [--json], devices discover|attached|interfaces, devices register DEVICE_ID, devices register --file JSON_FILE, or devices detach DEVICE_ID.');
   }
   if (group === 'web') throw Error('Use aglit console.');
   if (['start','providers','team','invite'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');

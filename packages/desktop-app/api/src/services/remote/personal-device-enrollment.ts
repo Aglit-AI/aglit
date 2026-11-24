@@ -8,6 +8,7 @@ import type { EnrollmentTeam } from './remote-client-enrollment';
 export type EnrolledAccountDevice = {
   deviceId: string; deviceName?: string; publicKey?: string; publicKeyFingerprint: string;
   enabled?: boolean; localOnly?: boolean;
+  lastSeen?: string; isHealthy?: boolean;
   employeeTeam?: { id: string; kind: string; name?: string; ownerEmail?: string };
 };
 

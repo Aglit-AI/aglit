@@ -19,6 +19,7 @@ import { hydrateNativeConversation, listNativeEmployeeConversations, resolveNati
 import { getActiveProviderInvocations } from '../../../../chat/chat-orchestrator-service';
 import {
   buildActiveSessionStateMap,
+  resolveTodoAwareExecutionStatus,
   serializeRecentConversationSummaries,
   type ConversationExecutionStatus,
 } from '@aglit-ai/runtime-api/node/conversations/recent-conversation-summary';
@@ -155,6 +156,7 @@ const normalizeSummary = (
     status: 'active' | 'paused' | 'stopped' | 'ended';
     hasPendingApproval: boolean;
     executionStatus: ConversationExecutionStatus;
+    blockingReason?: string;
   }
 ) => {
   const pausedAction = normalizePausedAction(conversation.pausedAction ?? undefined);
@@ -166,7 +168,12 @@ const normalizeSummary = (
   } else if (activeEntry?.status === 'paused') {
     status = 'paused';
   }
-  const executionStatus = activeEntry?.executionStatus ?? 'completed';
+  // Same rule as the Codex history path: open todos mean the turn stopped short.
+  const { executionStatus, unfinished } = resolveTodoAwareExecutionStatus(
+    activeEntry?.executionStatus ?? 'completed',
+    conversation.sessionContext as Record<string, unknown> | undefined
+  );
+  if (unfinished) status = 'paused';
 
   const sanitizedTitle =
     stripPastedTags(conversation.title || '').trim() ||
@@ -218,6 +225,9 @@ const normalizeSummary = (
     hasErrors,
     ...(hasPendingApproval ? { hasPendingApproval } : {}),
     ...(pausedAction ? { pausedAction } : {}),
+    ...(executionStatus === 'blocked' && activeEntry?.blockingReason
+      ? { blockingReason: activeEntry.blockingReason }
+      : {}),
     ...(preview ? { preview } : {}),
     status,
     executionStatus,

@@ -5,6 +5,7 @@ const need=value=>{if(!value)throw Error('Current original CLI promotion accepta
 const same=(a,b)=>a&&b&&Object.keys(a).sort().join(',')===Object.keys(b).sort().join(',')&&Object.keys(a).every(key=>a[key]===b[key]);
 function selector(value){lifecycle.validate(value,schema.$defs.request);return value;}
 function isPublicationCommand(packagePath, command) {
+ if (packagePath === 'packages/host-app' && command === 'deploy') return true;
  if (packagePath === 'packages/desktop-app' && command === 'deploy') return true;
  return ['packages/desktop-app','packages/cli'].includes(packagePath) &&
    ['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(command);
@@ -23,13 +24,16 @@ function project({run,pipeline,repository,node,attempt,request,verified,binding,
  const pairedDesktop=isPairedDesktopRun(run);
  const publication=isPublicationCommand(packagePath,node?.command);
  const desktopPromotion=publication && node.command==='deploy';
+ const hostReview=packagePath==='packages/host-app'&&publication;
  const feature=!!(node?.agent&&node.acceptance&&node.acceptance.target!=='cli');
  need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||publication||packagePath==='packages/cli'));
  need((Array.isArray(pipeline?.openRunIds)?pipeline.openRunIds:pipeline?.activeRunId?[pipeline.activeRunId]:[]).includes(run.id)&&!pipeline.configurationError&&pipeline.status!=='configuration-error'&&!repository?.admissionHold );
  const enabled=(pipeline.gates[node?.key]??node?.enabledByDefault)!==false;
  if(desktopPromotion){
-  need(pairedDesktop && node.manualApproval===true && node.needs?.length>0);
-  need(enabled || require('./pipeline-promotion.cjs').isRunPromoted(run,node.key));
+  need((hostReview||pairedDesktop) && node.manualApproval===true && node.needs?.length>0);
+  // Host Store review must carry the exact run's explicit approval; an enabled
+  // gate alone is not authority to withdraw an existing Apple submission.
+  need(hostReview?node.branch==='mac-store'&&require('./pipeline-promotion.cjs').isRunPromoted(run,node.key):enabled||require('./pipeline-promotion.cjs').isRunPromoted(run,node.key));
  }else need(enabled);
  const currentCommand=run.commands.find(value=>value.key===node?.key);need(currentCommand?.status==='running'&&currentCommand.attempts.at(-1)?.id===attempt?.id);
  need(node?.key===request.nodeKey&&(feature||publication||['deploy','deploy:verify-production'].includes(node.command)||node.agent&&node.acceptance?.target==='cli')&&attempt?.id===request.sourceAttemptId&&attempt.kind==='remote'&&attempt.status==='running');
@@ -41,6 +45,7 @@ function project({run,pipeline,repository,node,attempt,request,verified,binding,
  const ref=attempt.execution;for(const key of schema.$defs.request.required)need((key==='receiptId'?ref.receiptId:ref[key])===request[key]);
  need(same(ref.binding,binding));
  if(publication){
+  if(hostReview)need(ref.platform==='darwin');
   need(ref.kind==='command'&&ref.command===node.command&&repository?.branch==='master'&&require('./device-pipeline-repository.cjs').repositoryIdentity(repository.repositoryUrl)==='github.com/aglit-ai/monorepo');
   const seen=new Set(),prerequisites=[];
   function visit(key){need(!seen.has(key)&&seen.size<128);seen.add(key);const previous=run.commands.find(value=>value.key===key),item=run.nodes.find(value=>value.key===key),closed=previous?.attempts?.at(-1);need(item&&previous.status==='succeeded'&&closed?.status==='succeeded'&&closed.closureConfirmed===true&&previous.attempts.every(value=>value.closureConfirmed===true));prerequisites.push({nodeKey:key,attemptId:closed.id});for(const parent of item.needs)if(!seen.has(parent))visit(parent);}

@@ -3,6 +3,12 @@
 # scripts/dev/commit-guide.cjs). The project Review tab builds its feature
 # chapters from it. Merges, reverts, fixup/squash commits are exempt.
 # Install: scripts/dev/install-git-guards.sh   Override: AGLIT_ALLOW_NO_GUIDE=1
+# Also refuse an agent commit (Claude Co-Authored-By) with no chat session
+# trailer, e.g. a Claude Code session on SSH (see scripts/dev/session-trailer.cjs).
+if command -v node >/dev/null 2>&1 && trailer_root=$(git rev-parse --show-toplevel 2>/dev/null) &&
+  [ -f "$trailer_root/scripts/dev/session-trailer.cjs" ]; then
+  node "$trailer_root/scripts/dev/session-trailer.cjs" --check-message "$1" || exit 1
+fi
 [ "${AGLIT_ALLOW_NO_GUIDE:-}" = 1 ] && exit 0
 MSG_FILE=$1
 git_dir=$(git rev-parse --git-dir 2>/dev/null) || exit 0

@@ -189,12 +189,6 @@ export function createRemoteAccessManagementRouter(
         hasPreferences = true;
       }
 
-      const requireApiKeyUpdate =
-        typeof req.body?.requireApiKey === 'boolean' ? req.body.requireApiKey : undefined;
-      const authModeUpdate =
-        req.body?.authMode === 'api_key' || req.body?.authMode === 'email'
-          ? req.body.authMode
-          : undefined;
       const allowedEmailPatternsUpdate = Array.isArray(req.body?.allowedEmailPatterns)
         ? req.body.allowedEmailPatterns
         : undefined;
@@ -205,8 +199,6 @@ export function createRemoteAccessManagementRouter(
 
       const config = await remoteAccessService.updateChatSettings(employeeId, {
         preferences: hasPreferences ? preferenceUpdates : undefined,
-        requireApiKey: requireApiKeyUpdate,
-        authMode: authModeUpdate,
         allowedEmailPatterns: allowedEmailPatternsUpdate,
         initialMessage: initialMessageUpdate,
         customThemeCss: customThemeCssUpdate,

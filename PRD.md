@@ -2,7 +2,7 @@
 
 ## Active Product Quality Program (AGLI-35)
 
-This PRD is the authoritative product record for the current Aglit Squad quality program. `docs/customer-fix-acceptance-audit.md` is supporting audit evidence only. Mike owns prioritization, integration review, and production acceptance. Employees update their owned sections with findings, changes, and scoped proof; Mike reviews the full document for consistent, customer-centered behavior.
+This PRD is the authoritative product record for the current Aglit Squad quality program. Historical audit evidence is in Git history. Mike owns prioritization, integration review, and production acceptance. Employees update their owned sections with findings, changes, and scoped proof; Mike reviews the full document for consistent, customer-centered behavior.
 
 ### Priorities and owners
 
@@ -20,7 +20,7 @@ This PRD is the authoritative product record for the current Aglit Squad quality
 
 ### Recovered customer acceptance backlog
 
-Use `docs/customer-fix-acceptance-audit.md` as the detailed evidence source. Split these into bounded verification tasks only when capacity is available, dedupe them against active work, and do not restore superseded timeline-consolidation, cleanup/reviewer-agent, fast-mode, or per-tool device-routing approaches.
+Use current task and release records for verification. Split these into bounded verification tasks only when capacity is available, dedupe them against active work, and do not restore superseded timeline-consolidation, cleanup/reviewer-agent, fast-mode, or per-tool device-routing approaches.
 
 - Chat continuity: stable open-chat order across updates, refresh, and device switching; restored composer examples; new-chat SPA behavior; full reply cards; copy and thought dialogs; and ten-chat latency.
 - Shared navigation: hide a singleton device selector; group devices by team with readable role typography; preserve session-resource focusing; and support whole-screen system-dialog input.

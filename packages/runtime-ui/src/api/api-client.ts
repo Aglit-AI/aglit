@@ -7,7 +7,6 @@ import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
 import {
   getApiUrl,
-  getRemoteAuthSessionId,
   getRemoteOwnerSessionContext,
   getRemoteDeviceId,
   isRemoteDevicePagePath,
@@ -19,13 +18,6 @@ import {
 } from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../config/remote-runtime';
-import {
-  decryptBody as decryptSymmetricBody,
-  encryptBody as encryptSymmetricBody,
-  getSigningHeaders as getSymmetricSigningHeaders,
-  hasCryptoKey,
-  isEncryptedPayload as isSymmetricEncryptedPayload,
-} from '../utils/symmetricCrypto';
 
 import {
   hasHeader,
@@ -75,7 +67,6 @@ const resolvePublicApiBaseUrl = (): string => {
  */
 class ApiClient {
   private ipcCache: IpcCache = new IpcCache();
-  private static readonly REMOTE_SESSION_HEADER = 'x-aglit-public-chat-session';
   private publicApiClient = createPublicApiClient({
     baseUrl: resolvePublicApiBaseUrl(),
     fetch: (input, init) => fetch(input, { ...init, credentials: browserAccountServerRequestCredentials() }),
@@ -221,35 +212,11 @@ class ApiClient {
     return trimmed.startsWith('{') || trimmed.startsWith('[');
   }
 
-  private async parseEncryptedResponseBody(
-    payload: unknown,
-    isSymmetricRemoteMode: boolean
-  ): Promise<unknown> {
-    if (isSymmetricRemoteMode) {
-      const remoteAuthSessionId = getRemoteAuthSessionId();
-      if (!remoteAuthSessionId) {
-        throw new Error('Remote session is missing for encrypted response');
-      }
-      if (!isSymmetricEncryptedPayload(payload)) {
-        throw new Error('Encrypted remote response payload was malformed');
-      }
-      return decryptSymmetricBody(remoteAuthSessionId, payload);
-    }
-
+  private async parseEncryptedResponseBody(payload: unknown): Promise<unknown> {
     if (!runtimeAPI.isSecurityEncryptedEnvelope(payload)) {
       throw new Error('Encrypted response payload was malformed');
     }
     return runtimeAPI.decryptSecurityPayload(payload as RuntimeEncryptedPayloadEnvelope);
-  }
-
-  private shouldAttachRemoteApiKey(resolvedPath: string): boolean {
-    const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
-    const runtime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
-    const isRemoteChatMode = Boolean(runtime?.enabled);
-    if (isRemoteChatMode && !normalized.startsWith(REMOTE_API_PREFIX)) {
-      return true;
-    }
-    return normalized.startsWith(REMOTE_API_PREFIX);
   }
 
   private extractChatSessionIdFromPath(path: string): string | null {
@@ -481,44 +448,13 @@ class ApiClient {
       }
       const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
       const ownerContext = getRemoteOwnerSessionContext(chatSessionId);
-      const ownerAuthSessionId = ownerContext.authSessionId;
-      const ownerTokenForSession = ownerContext.sessionOwnerToken;
       const hasAuthenticatedOwner = ownerContext.hasAuthenticatedOwner;
       const ownerAuthenticatedDeviceMode = isDeviceRemoteMode && hasAuthenticatedOwner;
       // workspaceId is filtering/branding context only; it does not select an auth mode.
       const usesOwnerScopedRemoteAuth = isRemoteChatMode || ownerAuthenticatedDeviceMode;
-      const isSymmetricRemoteMode = usesOwnerScopedRemoteAuth;
-      const hasPublicSymmetricKey =
-        isSymmetricRemoteMode && ownerAuthSessionId
-          ? await hasCryptoKey(ownerAuthSessionId)
-          : false;
-      const useSymmetricRemoteCrypto =
-        isSymmetricRemoteMode &&
-        !isRemoteSessionMode &&
-        Boolean(ownerAuthSessionId) &&
-        hasPublicSymmetricKey;
       const isPublicAuthPath =
         normalizedResolvedPath === '/auth' ||
         normalizedResolvedPath === `${REMOTE_API_PREFIX}/auth`;
-      if (useSymmetricRemoteCrypto) {
-        if (
-          ownerAuthSessionId &&
-          !hasHeader(headers, ApiClient.REMOTE_SESSION_HEADER) &&
-          this.shouldAttachRemoteApiKey(resolvedPath)
-        ) {
-          headers[ApiClient.REMOTE_SESSION_HEADER] = ownerAuthSessionId;
-        }
-        if (
-          chatSessionId &&
-          !hasHeader(headers, 'x-aglit-session-owner') &&
-          usesOwnerScopedRemoteAuth
-        ) {
-          if (ownerTokenForSession) {
-            headers['x-aglit-session-owner'] = ownerTokenForSession;
-          }
-        }
-      }
-
       if (
         typeof window !== 'undefined' &&
         normalizedResolvedPath.includes('/live-streams/desktop/start')
@@ -561,11 +497,11 @@ class ApiClient {
       const shouldSignRemoteRequests =
         !request.isFormData &&
         !isPublicAuthPath &&
-        (isRemoteSessionMode || (useSymmetricRemoteCrypto && isMutatingRequest));
+        isRemoteSessionMode;
       const shouldEncryptRemoteRequests =
         !request.isFormData &&
         !isPublicAuthPath &&
-        (isRemoteSessionMode || useSymmetricRemoteCrypto);
+        isRemoteSessionMode;
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
         shouldSignRemoteRequests &&
@@ -575,11 +511,7 @@ class ApiClient {
 
       if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
         try {
-          if (useSymmetricRemoteCrypto && ownerAuthSessionId) {
-            payloadToSend = await encryptSymmetricBody(ownerAuthSessionId, payloadToSend);
-          } else {
-            payloadToSend = await runtimeAPI.encryptSecurityPayload(payloadToSend);
-          }
+          payloadToSend = await runtimeAPI.encryptSecurityPayload(payloadToSend);
         } catch (encryptionError) {
           console.warn('[API] Failed to encrypt request payload:', encryptionError);
           throw encryptionError;
@@ -619,13 +551,10 @@ class ApiClient {
               : canonicalBody !== undefined
                 ? canonicalBody
                 : {};
-          const signingHeaders =
-            useSymmetricRemoteCrypto && ownerAuthSessionId
-              ? await getSymmetricSigningHeaders(ownerAuthSessionId, signingTarget ?? {})
-              : await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {}, {
-                  method: request.method, path: requestUrl,
-                  sessionToken: headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session'] ?? '',
-                });
+          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {}, {
+            method: request.method, path: requestUrl,
+            sessionToken: headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session'] ?? '',
+          });
           if (signingHeaders) {
             Object.assign(headers, signingHeaders);
           } else {
@@ -712,10 +641,9 @@ class ApiClient {
           if (jsonPayload !== undefined) {
             const isEncryptedPayload = !isRemoteSessionMode && (
               isEncryptedResponse ||
-              runtimeAPI.isSecurityEncryptedEnvelope(jsonPayload) ||
-              isSymmetricEncryptedPayload(jsonPayload));
+              runtimeAPI.isSecurityEncryptedEnvelope(jsonPayload));
             parsedBody = isEncryptedPayload
-              ? await this.parseEncryptedResponseBody(jsonPayload, useSymmetricRemoteCrypto)
+              ? await this.parseEncryptedResponseBody(jsonPayload)
               : jsonPayload;
           }
         } else {

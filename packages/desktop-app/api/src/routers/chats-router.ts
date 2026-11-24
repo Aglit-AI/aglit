@@ -33,7 +33,6 @@ import { container } from 'tsyringe';
 
 import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { PausedToolService } from '../runtime/desktop-approvals';
-import { ApiKeyService } from '../services/auth/api-key-service';
 import {
   ChatOrchestratorService,
   addSubscriber,
@@ -432,7 +431,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   }
 
-  const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionTodoService = container.resolve(SessionTodoService);
   const systemSettingsService = container.resolve(SystemSettingsService);
@@ -456,7 +454,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       desktopService,
       terminalService,
       desktopCapturerService,
-      apiKeyService,
       liveStreamStateService,
       liveStreamEventStore,
       sessionTodoService,

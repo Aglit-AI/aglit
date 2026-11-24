@@ -171,8 +171,9 @@ export const sanitizeChatConfigForClient = (
     showTerminalStream?: boolean;
     hideToolUse?: boolean;
   };
+  /** Always false: API-key access is retired. */
   requireApiKey: boolean;
-  authMode: 'api_key' | 'email';
+  authMode: 'email';
   allowedEmailPatterns: string[];
   activeSessionId: string | null;
   initialMessage: string | null;
@@ -239,8 +240,8 @@ export const sanitizeChatConfigForClient = (
 
   return {
     preferences,
-    requireApiKey: config.requireApiKey !== false,
-    authMode: config.authMode === 'email' ? 'email' : 'api_key',
+    requireApiKey: false,
+    authMode: 'email',
     allowedEmailPatterns: Array.isArray(config.allowedEmailPatterns)
       ? config.allowedEmailPatterns
       : [],

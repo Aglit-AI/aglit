@@ -12,6 +12,12 @@ Keep internal docs (hostnames, device IDs, credential locations) out of the web-
 
 ## Product guide
 
+- [Chat timeline and presentation](chat.md)
+- [Task chats and lifecycle](tasks.md)
+- [Employee task routing](employees.md)
+- [Notifications](notifications.md)
+- [Terminal sessions](terminal.md)
+
 Read the feature pages in [`.aglit/wiki`](../.aglit/wiki/index.md). They are ordinary markdown in this checkout. [Every feature](../.aglit/wiki/product/index.md) is grouped the way a person meets it. [Where the notes live](../.aglit/wiki/code/where-notes-live.md) says which older file matches which page.
 
 The lists below are the working notes: procedures, devices, and credentials.
@@ -41,7 +47,6 @@ The lists below are the working notes: procedures, devices, and credentials.
 - [Pipeline controller restart](agent-guidance/pipeline-controller-restart.md) · [Blocked status reader](agent-guidance/pipeline-blocked-status-reader.md)
 - [Pipeline native releases](agent-guidance/pipeline-native-releases.md) · [Package build observation](agent-guidance/package-build-observation.md)
 - [Persistent build areas](architecture/pipeline-persistent-build-areas.md) · [Agle disk budget](operations/agle-disk-budget.md) · [Disposable build storage](development/disposable-build-storage.md)
-- [Pipelines](architecture/pipeline-control.md) — the retired cloud console was removed. Runs stay on the device. See [package pipelines](agent-guidance/package-pipelines.md).
 
 ## Desktop and Host releases
 - [GitHub installer releases](agent-guidance/github-package-releases.md) · [Customer installer release](agent-guidance/customer-installer-release.md) (large)
@@ -67,6 +72,7 @@ The lists below are the working notes: procedures, devices, and credentials.
 - Remote access / streaming: [remote-access/](remote-access/) (worker architecture, reconnect, stream audio/input)
 - [Direct device connections and team-removal audit](remote-access/direct-device-connections.md) — WebRTC DataChannel design, key revocation gaps
 - Heap snapshots: `scripts/diagnostics/analyze-heap-snapshot.cjs`
+- Model GSD index (minutes per intervention, ghost rate): [benchmarks/gsd-index.md](benchmarks/gsd-index.md) · `scripts/diagnostics/gsd-index.py`
 
 ## Cloud and cost
 - [Cloudflare cost controls](agent-guidance/cloudflare-cost-controls.md) — new resources need explicit approval

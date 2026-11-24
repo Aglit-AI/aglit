@@ -26,6 +26,7 @@ const path = require('node:path');
 const { ZERO, createGit, repoRoot, diskState, mergeBlobs, writeIndexInfo, leaseConflicts, describeLease,
   recordPublications, publishedBase, waitForLock } = require('./git-shared-checkout.cjs');
 const { checkGuide, template } = require('./commit-guide.cjs');
+const { withSessionTrailers } = require('./session-trailer.cjs');
 
 function parseArgs(argv) {
   const opts = { remote: 'origin', branch: null, base: 'HEAD', message: null, dryRun: false, guide: true, leaseId: null, paths: [] };
@@ -47,6 +48,8 @@ function parseArgs(argv) {
   if (!opts.branch || !/^[A-Za-z0-9._/-]+$/.test(opts.branch)) throw Error('--branch <name> is required');
   if (!opts.message?.trim()) throw Error('A commit message (-m or -F) is required');
   if (!opts.paths.length) throw Error('List the owned paths after --');
+  // commit-tree runs no hooks: link the commit to this chat here (Chat-Session-Id etc.).
+  try { opts.message = withSessionTrailers(opts.message); } catch (error) { console.log(`  session trailer skipped: ${error.message}`); }
   if (opts.guide) {
     const { problems, warnings } = checkGuide(opts.message, opts.paths);
     for (const warning of warnings) console.log(`  guide: ${warning}`);

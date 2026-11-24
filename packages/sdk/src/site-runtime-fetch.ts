@@ -136,7 +136,6 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
         };
         let payload = await auth();
         if (!isRemoteBootstrapEnvelope(payload)) {
-          if (payload.requiresApiKey === true) throw new Error('This computer requires its existing API-key setup before connecting');
           const challenge = asRecord(payload.challenge);
           const challengeId = typeof challenge.id === 'string' ? challenge.id
             : typeof challenge.challengeId === 'string' ? challenge.challengeId : null;

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Link the commit to the chat that made it: add Chat-Session-Id (Aglit chat),
+# Codex-Thread-Id (bare Codex shell) or Claude-Session-Id (Claude Code) from the
+# committing shell's environment. See scripts/dev/session-trailer.cjs.
+# `--amend`, `-c` and `-C` (source "commit") keep the reused message as it is.
+# Install: scripts/dev/install-git-guards.sh   Override: AGLIT_ALLOW_NO_SESSION_TRAILER=1
+[ "${AGLIT_ALLOW_NO_SESSION_TRAILER:-}" = 1 ] && exit 0
+[ "${2:-}" = commit ] && exit 0
+[ -n "${AGLIT_SESSION_ID:-}${CODEX_THREAD_ID:-}${CLAUDE_CODE_SESSION_ID:-}" ] || exit 0
+command -v node >/dev/null 2>&1 || exit 0
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -f "$root/scripts/dev/session-trailer.cjs" ] || exit 0
+exec node "$root/scripts/dev/session-trailer.cjs" --apply "$1"
