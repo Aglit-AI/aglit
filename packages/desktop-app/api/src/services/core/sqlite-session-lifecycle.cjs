@@ -28,6 +28,13 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       PRIMARY KEY(employee_id, session_id, turn_id, kind, event_id)
     );
     CREATE INDEX IF NOT EXISTS chat_session_usage_events_run ON chat_session_usage_events(run_id);
+    CREATE TABLE IF NOT EXISTS chat_session_turn_time (
+      employee_id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+      started_at INTEGER NOT NULL, ended_at INTEGER, state TEXT NOT NULL DEFAULT 'running',
+      waiting_ms INTEGER NOT NULL DEFAULT 0, waiting_since INTEGER,
+      PRIMARY KEY(employee_id, session_id, turn_id)
+    );
+    CREATE INDEX IF NOT EXISTS chat_session_turn_time_started ON chat_session_turn_time(started_at);
   `);
   const get = database.prepare('SELECT * FROM chat_session_lifecycle WHERE employee_id = ? AND session_id = ?');
   const modelUsageColumns = `model, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
@@ -91,6 +98,43 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     insertToolUsageEvent.run({ ...identity, kind: 'toolCall' });
     if (kind !== 'toolCall') insertToolUsageEvent.run({ ...identity, kind });
   });
+  const benchmarkEventKinds = new Set(['stoppedOpenTodos']);
+  // Sessions active since @since, with every counter they recorded. Events carry no time,
+  // so a session's whole recorded history counts once it is active in the window.
+  const benchmarkSessions = `SELECT employee_id, session_id FROM chat_session_lifecycle WHERE updated_at >= @since`;
+  let benchmarkQueries;
+  const readBenchmarkRows = input => {
+    const since = Number(input?.since);
+    if (!Number.isSafeInteger(since) || since < 0) throw new Error('Benchmark rows require a since timestamp');
+    benchmarkQueries ??= {
+      events: database.prepare(`SELECT events.employee_id AS employeeId, events.session_id AS sessionId,
+        events.kind AS kind, COUNT(*) AS count FROM chat_session_usage_events AS events
+        JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        GROUP BY events.employee_id, events.session_id, events.kind`),
+      usage: database.prepare(`SELECT usage.employee_id AS employeeId, usage.session_id AS sessionId, ${modelUsageColumns}
+        FROM chat_session_model_usage AS usage JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        GROUP BY usage.employee_id, usage.session_id, model`),
+      time: database.prepare(`SELECT turns.employee_id AS employeeId, turns.session_id AS sessionId,
+        COUNT(*) AS timedTurns, SUM(MAX(0, turns.ended_at - turns.started_at - turns.waiting_ms)) AS workingMs,
+        SUM(turns.waiting_ms) AS waitingMs FROM chat_session_turn_time AS turns
+        JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        WHERE turns.ended_at IS NOT NULL GROUP BY turns.employee_id, turns.session_id`),
+      stuck: database.prepare(`SELECT runs.session_id AS sessionId, COUNT(*) AS count FROM task_runtime_runs AS runs
+        WHERE runs.session_id IN (SELECT session_id FROM (${benchmarkSessions})) AND (runs.state = 'failed' OR EXISTS (
+          SELECT 1 FROM task_runtime_events AS events WHERE events.run_id = runs.id AND events.type IN
+            ('run.failed', 'run.initial_persistence_failed', 'run.recovered', 'run.provider_restart_requested')))
+        GROUP BY runs.session_id`),
+      sessions: database.prepare(benchmarkSessions),
+    };
+    const scope = { since };
+    return {
+      sessions: benchmarkQueries.sessions.all(scope),
+      events: benchmarkQueries.events.all(scope),
+      usage: benchmarkQueries.usage.all(scope),
+      time: benchmarkQueries.time.all(scope),
+      stuck: benchmarkQueries.stuck.all(scope),
+    };
+  };
   return function sessionLifecycle(action, input) {
     const eventScope = usageEventScopes.get(action);
     if (eventScope) {
@@ -135,9 +179,19 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
         WHERE run_id = ? GROUP BY model`);
       return modelUsageByRun.all(input.runId);
     }
+    if (action === 'session.lifecycle.benchmarkRows') return readBenchmarkRows(input);
     const { employeeId, sessionId } = input;
     if (typeof employeeId !== 'string' || !employeeId || typeof sessionId !== 'string' || !sessionId)
       throw new Error('Session lifecycle requires its original employee and chat');
+    if (action === 'session.lifecycle.usageEvent') {
+      // Durable counters raised outside the turn callbacks, such as the model ending an
+      // ordinary turn while its todos are still open.
+      if (!benchmarkEventKinds.has(input.kind) || typeof input.eventId !== 'string' || !input.eventId)
+        throw new Error('Usage event requires a known kind and a stable event ID');
+      const current = get.get(employeeId, sessionId);
+      recordUsageEvent(employeeId, sessionId, current?.turn_id ?? '', input.kind, input.eventId);
+      return true;
+    }
     if (action === 'session.lifecycle.get') return get.get(employeeId, sessionId) ?? null;
     if (action === 'session.lifecycle.toolUsage') {
       if (typeof input.executionId !== 'string' || !input.executionId || !toolUsageKinds.has(input.kind))
@@ -162,6 +216,8 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
           .run(employeeId, sessionId, input.turnId, input.source ?? 'codex', now, now);
         database.prepare('DELETE FROM chat_session_input_waits WHERE employee_id=? AND session_id=?').run(employeeId, sessionId);
         recordUsageEvent(employeeId, sessionId, input.turnId, 'turn', '');
+        database.prepare(`INSERT OR IGNORE INTO chat_session_turn_time (employee_id, session_id, turn_id, started_at)
+          VALUES (?, ?, ?, ?)`).run(employeeId, sessionId, input.turnId, now);
         return true;
       }
       if (!previous || previous.updated_at > now || (input.turnId && previous.turn_id !== input.turnId)) return false;
@@ -177,6 +233,11 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
           .get(employeeId, sessionId, input.turnId);
         database.prepare('UPDATE chat_session_lifecycle SET state=?, updated_at=? WHERE employee_id=? AND session_id=?')
           .run(waiting ? 'awaiting_input' : 'running', now, employeeId, sessionId);
+        if (waiting) database.prepare(`UPDATE chat_session_turn_time SET waiting_since = COALESCE(waiting_since, ?)
+          WHERE employee_id=? AND session_id=? AND turn_id=? AND ended_at IS NULL`).run(now, employeeId, sessionId, input.turnId);
+        else database.prepare(`UPDATE chat_session_turn_time SET waiting_ms = waiting_ms + MAX(0, ? - waiting_since),
+          waiting_since = NULL WHERE employee_id=? AND session_id=? AND turn_id=? AND waiting_since IS NOT NULL`)
+          .run(now, employeeId, sessionId, input.turnId);
         return true;
       }
       if (action !== 'session.lifecycle.set') throw new Error('Unknown session lifecycle operation');
@@ -189,6 +250,12 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       database.prepare('UPDATE chat_session_lifecycle SET state=?, updated_at=? WHERE employee_id=? AND session_id=?')
         .run(input.state, now, employeeId, sessionId);
       if (input.state === 'failed') recordUsageEvent(employeeId, sessionId, previous.turn_id, 'failedTurn', '');
+      if (input.state === 'stopped' && ['running', 'awaiting_input'].includes(previous.state))
+        recordUsageEvent(employeeId, sessionId, previous.turn_id, 'stoppedTurn', '');
+      database.prepare(`UPDATE chat_session_turn_time SET ended_at = ?, state = ?,
+        waiting_ms = waiting_ms + CASE WHEN waiting_since IS NULL THEN 0 ELSE MAX(0, ? - waiting_since) END,
+        waiting_since = NULL WHERE employee_id=? AND session_id=? AND turn_id=? AND ended_at IS NULL`)
+        .run(now, input.state, now, employeeId, sessionId, previous.turn_id);
       database.prepare('DELETE FROM chat_session_input_waits WHERE employee_id=? AND session_id=? AND turn_id=?')
         .run(employeeId, sessionId, previous.turn_id);
       return true;

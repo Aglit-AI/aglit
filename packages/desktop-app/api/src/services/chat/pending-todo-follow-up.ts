@@ -5,6 +5,8 @@ import {
   appendSessionTimelineEntry,
   readLatestSessionUserSequence,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { container } from 'tsyringe';
+import type { FileStorageManager } from '../core/file-storage-manager';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import type { FollowUpDispatcher } from './follow-up-dispatcher';
 
@@ -287,6 +289,15 @@ export async function queuePendingTodoFollowUp(options: {
     unresolvedIds,
     sentAt: [...state.sentAt, Date.now()],
   });
+  // An ordinary turn ended with todos still open: the model stopped before finishing.
+  // Failed turns are system errors and are counted separately as failed turns.
+  if (!options.failure) {
+    void Promise.resolve()
+      .then(() => container.resolve<FileStorageManager>('StorageManager').taskRuntime('session.lifecycle.usageEvent', {
+        employeeId, sessionId, kind: 'stoppedOpenTodos', eventId: messageId,
+      }))
+      .catch(error => console.warn('[PendingTodoFollowUp] Stop counter not recorded', error));
+  }
   options.emit({
     type: 'message_added',
     message: {
