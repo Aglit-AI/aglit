@@ -614,7 +614,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
           if (current()) {
             const updated = result.members.find(member => member.email === recipient);
             message.textContent = result.invitationWarning ?? (!result.emailDeliveryAvailable
-              ? 'Invitation available in Notifications → Needs Attention when ' + recipient + ' signs in.'
+              ? 'Invitation available in Notifications → For You when ' + recipient + ' signs in.'
               : updated?.delivery === 'sent'
               ? 'Invitation sent to ' + recipient + '. They can accept it using that email address.'
               : 'The invitation email could not be confirmed. Refresh before using Resend.');
@@ -653,7 +653,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
           const recipient = email.value.trim().toLowerCase();
           const existing = team.members.find(member => member.email === recipient);
           if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
-          if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Needs Attention after sign-in.'; return; }
+          if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Notifications → For You after sign-in.'; return; }
           if (sending) return;
           save.disabled = true; save.textContent = 'Sending…';
           try {
