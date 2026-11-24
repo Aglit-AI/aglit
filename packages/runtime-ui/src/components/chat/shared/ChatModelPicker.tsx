@@ -10,6 +10,7 @@ import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
 import { navigateWithinApp } from '../../../utils/appNavigation';
+import { EXPAND_DEVICE_DESKTOP_EVENT } from '../../../utils/deviceViewLaunchIntent';
 import { AgentSettingsDeviceContext } from '../../settings/agent-settings-action';
 import { retryTransientModuleLoad } from '../../../config/stale-chunk-recovery';
 import { reportMobileWebViewRenderError } from '../../../utils/mobileWebViewRenderError';
@@ -339,7 +340,13 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
                 url.searchParams.set('deviceId', deviceId);
                 url.searchParams.set('desktopFullscreen', '1');
                 const path = `${url.pathname}${url.search}`;
-                window.setTimeout(() => { if (!navigateWithinApp(path)) window.location.assign(path); }, 180);
+                window.setTimeout(() => {
+                  // The page already streaming that desktop expands it in place; a route
+                  // change would reconnect the stream and show black until it returns.
+                  const expanded = !window.dispatchEvent(new CustomEvent(EXPAND_DEVICE_DESKTOP_EVENT,
+                    { cancelable: true, detail: { employeeId: props.employeeId, deviceId } }));
+                  if (!expanded && !navigateWithinApp(path)) window.location.assign(path);
+                }, 180);
               }} />
           </Suspense>
           </ModelSetupBoundary>

@@ -1,5 +1,8 @@
 import { matchRemoteRoute } from '../config/remote-route-paths';
 
+/** Asks the page already streaming an employee's device to expand that desktop in place. */
+export const EXPAND_DEVICE_DESKTOP_EVENT = 'aglit:expand-device-desktop';
+
 const validDeviceId = (value: string | null | undefined): value is string =>
   Boolean(value && /^[A-Za-z0-9._:-]{1,128}$/.test(value));
 

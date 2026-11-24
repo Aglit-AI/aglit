@@ -1,6 +1,6 @@
 import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
-import { readDeviceViewLaunchIntent } from '@/utils/deviceViewLaunchIntent';
+import { EXPAND_DEVICE_DESKTOP_EVENT, readDeviceViewLaunchIntent } from '@/utils/deviceViewLaunchIntent';
 import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
 import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopStream';
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
@@ -4754,6 +4754,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
       deviceId: owner?.deviceId || runtimeDeviceId,
     });
   }, [compactDesktopStream, runtimeDeviceId, activeChatEmployeeId, selectMountedDesktop]);
+  // Expand the desktop this page is already streaming, without a route change
+  // that would reconnect it (e.g. after a provider sign-in opens on that device).
+  React.useEffect(() => {
+    const expand = (event: Event) => {
+      const target = (event as CustomEvent<{ employeeId?: string; deviceId?: string }>).detail;
+      if (!compactDesktopStream || target?.employeeId !== activeChatEmployeeId ||
+          (target.deviceId && target.deviceId !== runtimeDeviceId)) return;
+      event.preventDefault();
+      if (openNativeMobileDesktop(compactDesktopStream)) return;
+      setParticipantDesktopOpenScope(participantDesktopScope);
+      setFocusedLiveStreamId(compactDesktopStream.streamId);
+      setFullscreenLiveStreamId(compactDesktopStream.streamId);
+    };
+    window.addEventListener(EXPAND_DEVICE_DESKTOP_EVENT, expand);
+    return () => window.removeEventListener(EXPAND_DEVICE_DESKTOP_EVENT, expand);
+  }, [compactDesktopStream, activeChatEmployeeId, runtimeDeviceId, participantDesktopScope]);
   // Apply the URL launch intent once per route; closing fullscreen stays closed.
   const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string } | null>(null);
   React.useEffect(() => {
