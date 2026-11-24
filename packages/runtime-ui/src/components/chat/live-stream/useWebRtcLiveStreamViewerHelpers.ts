@@ -44,6 +44,7 @@ export type WebRtcInputSessionBinding = {
 export type WebRtcAudioWarningKind = 'speaker' | 'microphone';
 
 export type UseWebRtcLiveStreamViewerOptions = {
+  lastViewerInputAtRef?: { current: number };
   employeeId?: string | null;
   appId?: string | null;
   appName?: string | null;

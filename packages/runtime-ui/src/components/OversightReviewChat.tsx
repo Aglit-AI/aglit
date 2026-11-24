@@ -8,7 +8,8 @@ import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
 import MarkdownRenderer from './MarkdownRenderer';
 import { executeTool } from '../hooks/useToolsAPI';
-import { SecureImage } from './shared/SecureMedia';
+import { resolveSessionAssetSrc, SecureImage } from './shared/SecureMedia';
+import { appendSessionAssetDeviceScope } from './shared/secureMediaRouting';
 import { glassButtonClass, glassFieldClass, glassPrimaryClass, glassSecondaryClass, glassSuccessClass } from './glass/LiquidGlass';
 import { ChatScreenStage, type StageChrome } from './notifications/ChatScreenStage';
 import type { ReviewChat } from './approvalOversightModel';
@@ -218,7 +219,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       </p>
     </div>
     {proofs.length > 0 && <div data-swipe-ignore className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]" aria-label="Proof for each finished to-do">
-      {proofs.map(({ item, proof }) => <ProofTile key={item.id} label={item.content} proof={proof}
+      {proofs.map(({ item, proof }) => <ProofTile key={item.id} label={item.content} proof={proof} scope={scope}
         selected={openProof === item.id} flagged={flagged.has(item.id)}
         onSelect={() => setOpenProof(value => value === item.id ? null : item.id)} />)}
     </div>}
@@ -273,16 +274,21 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 }
 
 /** A finished to-do's proof as a small tile; tapping it opens the full proof below. */
-function ProofTile({ label, proof, selected, flagged, onSelect }: {
+function ProofTile({ label, proof, scope, selected, flagged, onSelect }: {
   label: string; proof: CompletedTodoProofItem | null | undefined; selected: boolean; flagged: boolean; onSelect: () => void;
+  /** The chat's computer, so the thumbnail loads from where the proof was saved. */
+  scope: { deviceId: string; employeeId: string; sessionId: string };
 }) {
   const kind = proof ? proofMediaKind(proof) : null;
+  const imageSrc = proof?.proofImagePath
+    ? resolveSessionAssetSrc([appendSessionAssetDeviceScope(proof.proofImagePath, scope)], { hostFileContext: scope }) ?? proof.proofImagePath
+    : undefined;
   const Icon = kind === 'video' ? Play : kind === 'audio' ? Mic : kind === 'file' ? FileText : null;
   return <button type="button" onClick={onSelect} aria-pressed={selected} title={label}
     className={`relative w-24 shrink-0 text-left focus-visible:outline-none ${selected ? '' : 'opacity-95'}`}>
     <span className={`relative flex h-16 items-center justify-center overflow-hidden rounded-lg border-2 ${flagged ? 'border-red-400'
       : selected ? 'border-[var(--aglit-color-text)]' : 'border-transparent'} ${kind ? 'bg-[var(--aglit-color-raised)]' : 'bg-amber-500/10'}`}>
-      {proof?.proofImagePath && <SecureImage src={proof.proofImagePath} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy"
+      {imageSrc && <SecureImage src={imageSrc} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy"
         errorFallback={<span aria-hidden="true" />} />}
       {Icon && <span className="relative inline-flex size-6 items-center justify-center rounded-full bg-black/55 text-white"><Icon size={12} aria-hidden="true" /></span>}
       {!kind && <AlertTriangle size={14} className="text-amber-500" aria-label="No proof" />}

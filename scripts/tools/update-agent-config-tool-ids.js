@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+
+const fs = require('fs');
+const path = require('path');
+
+const agentManagementPath = path.join(__dirname, '../packages/desktop-app/api/src/services/agent/employee-management-service.ts');
+
+// Map of old tool IDs to new tool IDs
+const toolIdMapping = {
+  // System tools
+  'get_system_prompt': 'p1_system',
+  'conversation_complete': 'p1_system_finalize_message',
+  'delegate': 'p1_system_create_chat',
+  'create_chat': 'p1_system_create_chat',
+  'submit_evaluation': 'p1_system_finalize_message',
+
+  // Browser tools
+  'p1_codex_browser': 'p1_browser_use',
+  'p1_codex_computer': 'p1_computer_use',
+  'type': 'p1_computer_use',
+  'browser_type': 'p1_computer_use',
+  'click': 'p1_computer_use',
+  'navigate': 'p1_browser_use',
+  'open_browser': 'p1_browser_use',
+  'close_browser': 'p1_computer_use',
+  'execute_javascript': 'p1_browser_use',
+  'snapshot': 'p1_computer_use',
+  'list_tabs': 'p1_browser_use',
+  'open_tab': 'p1_browser_use',
+  'close_tab': 'p1_browser_use',
+  'switch_tab': 'p1_browser_use',
+  'start_recording': 'p1_computer_use',
+  'stop_recording': 'p1_computer_use',
+  'focus_browser': 'p1_computer_use',
+
+  // Terminal tools
+  'open_terminal': 'p1_terminal_open_terminal',
+  'terminal_type': 'p1_terminal_type',
+  'view_terminal': 'p1_terminal_view_terminal',
+  'close_terminal': 'p1_terminal_close_terminal',
+  'terminal_file_write': 'p1_terminal_file_write',
+  'terminal_file_update': 'p1_terminal_file_update',
+  'analyze_file_and_folder': 'p1_terminal_analyze_file_and_folder',
+  'code_feature': 'p1_terminal_code_feature',
+
+  // Agent Builder tools
+  'create_tool': 'p1_system_create_tool',
+  'update_tool': 'p1_system_update_tool',
+  'test_tool': 'p1_system_test_tool',
+  'create_agent': 'p1_system_create_agent',
+  'update_agent': 'p1_system_update_agent',
+  'list_agents': 'p1_system_list_agents',
+  'get_agent': 'p1_system_get_agent',
+  'list_tool_names': 'p1_system',
+  'list_tools': 'p1_system',
+  'execute_tool': 'p1_system_execute_tool',
+  'clear_evaluation': 'p1_system_clear_evaluation',
+  'get_evaluation': 'p1_system_get_evaluation',
+  'integrate_with_mcp': 'p1_system_integrate_with_mcp',
+
+  // Apple tools
+  'create_calendar_event': 'p1_app_create_calendar_event',
+  'list_calendars': 'p1_app_list_calendars',
+  'delete_calendar_event': 'p1_app_delete_calendar_event',
+  'create_reminder': 'p1_app_create_reminder',
+  'list_reminders': 'p1_app_list_reminders',
+  'search_reminders': 'p1_app_search_reminders',
+  'complete_reminder': 'p1_app_complete_reminder',
+  'delete_reminder': 'p1_app_delete_reminder',
+  'list_reminder_lists': 'p1_app_list_reminder_lists',
+  'create_reminder_list': 'p1_app_create_reminder_list',
+  'create_note': 'p1_app_create_note',
+  'list_notes': 'p1_app_list_notes',
+  'read_note': 'p1_app_read_note',
+  'search_notes': 'p1_app_search_notes',
+  'update_note': 'p1_app_update_note',
+  'delete_note': 'p1_app_delete_note',
+  'list_note_folders': 'p1_app_list_note_folders',
+  'create_contact': 'p1_app_create_contact',
+  'get_contacts_database': 'p1_app_get_contacts_database',
+  'send_email': 'p1_app_send_email',
+  'send_message': 'p1_app_send_message',
+  'execute_applescript': 'p1_app_execute_applescript',
+  'open_location': 'p1_computer_use',
+  'make_call': 'p1_app_make_call',
+
+};
+
+function updateAgentConfig() {
+  let content = fs.readFileSync(agentManagementPath, 'utf-8');
+  let updateCount = 0;
+
+  // Replace each old tool ID with new one
+  for (const [oldId, newId] of Object.entries(toolIdMapping)) {
+    const oldPattern = new RegExp(`'${oldId}'`, 'g');
+    const matches = content.match(oldPattern);
+    if (matches) {
+      content = content.replace(oldPattern, `'${newId}'`);
+      console.log(`  ${oldId} -> ${newId} (${matches.length} occurrences)`);
+      updateCount += matches.length;
+    }
+  }
+
+  fs.writeFileSync(agentManagementPath, content, 'utf-8');
+  console.log(`\n✅ Updated ${updateCount} tool ID references in agent configurations`);
+}
+
+console.log('Updating agent configurations with new tool IDs...\n');
+updateAgentConfig();
