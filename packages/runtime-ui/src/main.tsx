@@ -14,6 +14,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StartupErrorBoundary } from './components/StartupErrorBoundary';
 import { StartupPhaseStatus } from './components/StartupPhaseStatus';
 import { retryTransientModuleLoad } from './config/stale-chunk-recovery';
+import { installGlobalTopLoading } from './components/ui/top-loading-bar';
 import { readMetaContent } from './config/api-auth-storage';
 import { isElectronDesktopContext } from './config/app-execution-context';
 import {
@@ -268,6 +269,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// One thin top bar shows any data loading the user is waiting on.
+installGlobalTopLoading();
 
 // Make queryClient available globally for stores that can't use hooks
 (window as any).__reactQueryClient = queryClient;

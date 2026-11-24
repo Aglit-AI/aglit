@@ -1,3 +1,4 @@
+import { trackTopLoadingIfWaiting } from '../components/ui/top-loading-bar';
 // A failed import or Fast Refresh exception does not establish document death.
 // Let the nearest error boundary show the failure; never destroy live work in
 // response to a transient network error or a development module update.
@@ -14,7 +15,7 @@ export async function retryTransientModuleLoad<T>(
   let attempt = 0;
   for (;;) {
     try {
-      return await load();
+      return await trackTopLoadingIfWaiting(load());
     } catch (error) {
       if (
         !(error instanceof Error) ||
