@@ -52,6 +52,14 @@ type ModelTeamPoolRecord = {
   enabled?: boolean;
   models: string[];
   dailyTokenLimit: number;
+  /**
+   * Pool-device grants only: sign the requesting computer's verified owner email into each
+   * dispatch (team-v2) so the pool host records usage per user. Hosts on builds before
+   * team-v2 reject it, so enable this only once the pool host runs a build that accepts it.
+   */
+  attributeUsers?: boolean;
+  /** Optional rolling 24-hour token cap per attributed user (requires attributeUsers). */
+  userDailyTokenLimit?: number;
 };
 
 type TeamPoolAccess = {
@@ -62,6 +70,8 @@ type TeamPoolAccess = {
   poolDeviceId?: string;
   models: string[];
   dailyTokenLimit: number;
+  /** Set only for pool-device grants with attributeUsers; signed into team-v2 dispatches. */
+  user?: { email: string; dailyTokenLimit: number | null };
 };
 
 /** Path on the pool device's remote API; see desktop middleware/team-model-pool-host.ts. */
@@ -100,6 +110,7 @@ const encoder = new TextEncoder();
 const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const WORKER_IDENTITY_VERSION = 'v1';
 const TEAM_POOL_SIGNATURE_VERSION = 'team-v1';
+const TEAM_POOL_USER_SIGNATURE_VERSION = 'team-v2';
 const TEAM_POOL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const TEAM_POOL_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const TEAM_POOL_METADATA_PATH = '/team-pool';
@@ -249,7 +260,10 @@ const validTeamPoolRecord = (record: ModelTeamPoolRecord | null | undefined, tea
     : record!.poolId === undefined && typeof record!.poolDeviceId === 'string' && DEVICE_ID_PATTERN.test(record!.poolDeviceId)) &&
   Array.isArray(record!.models) && record!.models.length > 0 && record!.models.length <= 32 &&
   record!.models.every(model => typeof model === 'string' && TEAM_POOL_MODEL_PATTERN.test(model)) &&
-  Number.isSafeInteger(record!.dailyTokenLimit) && record!.dailyTokenLimit > 0;
+  Number.isSafeInteger(record!.dailyTokenLimit) && record!.dailyTokenLimit > 0 &&
+  (record!.attributeUsers === undefined || typeof record!.attributeUsers === 'boolean') &&
+  (record!.userDailyTokenLimit === undefined || record!.attributeUsers === true && record!.poolDeviceId !== undefined &&
+    Number.isSafeInteger(record!.userDailyTokenLimit) && record!.userDailyTokenLimit > 0);
 
 /**
  * Device key -> team -> Aglit Account Pool. Only a request signed by the device's enrolled key
@@ -293,6 +307,10 @@ const resolveTeamPoolAccess = async (
     poolId: record.poolDeviceId ? `device:${record.poolDeviceId}` : record.poolId!,
     ...(record.poolDeviceId ? { poolDeviceId: record.poolDeviceId } : {}),
     models: [...record.models], dailyTokenLimit: record.dailyTokenLimit,
+    // The device key proves the computer and its enrolled owner; that verified owner is the attributed user.
+    ...(record.poolDeviceId && record.attributeUsers === true
+      ? { user: { email: proof.ownerEmail.trim().toLowerCase(), dailyTokenLimit: record.userDailyTokenLimit ?? null } }
+      : {}),
   };
 };
 
@@ -327,18 +345,22 @@ const dispatchToPoolDevice = async (
     'x-aglit-request-nonce': nonce,
     'x-aglit-signed-path': route,
     'x-aglit-body-sha256': bodySha256,
-    'x-aglit-signature-version': TEAM_POOL_SIGNATURE_VERSION,
+    'x-aglit-signature-version': team.user ? TEAM_POOL_USER_SIGNATURE_VERSION : TEAM_POOL_SIGNATURE_VERSION,
     'x-aglit-signature-algorithm': WORKER_IDENTITY_ALGORITHM,
     'x-aglit-request-signature': signature,
     'x-aglit-team-id': team.teamId,
     'x-aglit-team-device-id': team.deviceId,
     'x-aglit-model-account-pool-id': team.poolId,
     'x-aglit-team-daily-token-limit': String(team.dailyTokenLimit),
+    ...(team.user ? {
+      'x-aglit-team-user-email': team.user.email,
+      ...(team.user.dailyTokenLimit !== null ? { 'x-aglit-team-user-daily-token-limit': String(team.user.dailyTokenLimit) } : {}),
+    } : {}),
   });
   const dispatchId = crypto.randomUUID();
   console.log('[ModelsWorker] Dispatching team pool request to pool device', {
     dispatchId, teamId: team.teamId, teamDeviceId: team.deviceId, poolDeviceId: team.poolDeviceId,
-    requestBodyBytes: requestBody.byteLength,
+    userEmail: team.user?.email ?? null, requestBodyBytes: requestBody.byteLength,
   });
   let upstream: Response;
   try {
@@ -425,6 +447,12 @@ const buildCanonicalDispatch = (params: {
           `teamPoolId=${JSON.stringify(params.team.poolId)}`,
           `teamDeviceId=${JSON.stringify(params.team.deviceId)}`,
           `teamDailyTokenLimit=${JSON.stringify(params.team.dailyTokenLimit)}`,
+          ...(params.team.user
+            ? [
+                `teamUserEmail=${JSON.stringify(params.team.user.email)}`,
+                `teamUserDailyTokenLimit=${JSON.stringify(params.team.user.dailyTokenLimit)}`,
+              ]
+            : []),
         ]
       : []),
   ].join('\n');
