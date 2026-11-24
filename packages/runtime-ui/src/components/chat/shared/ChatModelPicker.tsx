@@ -1,6 +1,6 @@
 import { ChevronDown, Plus, Search } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { PROVIDER_REASONING_EFFORTS, normalizeProviderReasoningEffort, providerDisplayLabel, type Provider, type ProviderModelSettings, type RuntimeApi } from '@aglit-ai/types';
+import { buildEmployeeChatPath, PROVIDER_REASONING_EFFORTS, normalizeProviderReasoningEffort, providerDisplayLabel, type Provider, type ProviderModelSettings, type RuntimeApi } from '@aglit-ai/types';
 import { modelProxyAction } from '../../setup/model-proxy-action';
 import { AnchoredMenu } from '../../AnchoredMenu';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId } from '../../../api/private-native-runtime';
@@ -9,6 +9,7 @@ import { isElectronDesktopContext } from '../../../config/electron-desktop-conte
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
+import { navigateWithinApp } from '../../../utils/appNavigation';
 import { AgentSettingsDeviceContext } from '../../settings/agent-settings-action';
 
 const AgentModelsSettings = lazy(() => import('../../settings/AgentModelSettingsPanel').then(module => ({ default: module.AgentModelsSettings })));
@@ -298,7 +299,19 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
       <div className="p-5">
         {setupTarget === setupScope ? <AgentSettingsDeviceContext.Provider value={props.deviceId ?? routeDeviceId ?? undefined}>
           <Suspense fallback={<p role="status">Loading model settings…</p>}>
-            <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts remoteDevice={!setupMatchesRoute || (!isMobileNativeRuntimeView() && !isElectronDesktopContext())} />
+            <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts remoteDevice={!setupMatchesRoute || (!isMobileNativeRuntimeView() && !isElectronDesktopContext())}
+              onRemoteSignInOpened={() => {
+                // Close this dialog and open that computer's desktop full screen, where the
+                // provider page is waiting. New accounts appear in the picker when it reopens.
+                const deviceId = props.deviceId ?? routeDeviceId;
+                setSetupTarget(null); catalog.retry(); close();
+                if (!deviceId) return;
+                const url = new URL(buildEmployeeChatPath(props.employeeId), window.location.origin);
+                url.searchParams.set('deviceId', deviceId);
+                url.searchParams.set('desktopFullscreen', '1');
+                const path = `${url.pathname}${url.search}`;
+                window.setTimeout(() => { if (!navigateWithinApp(path)) window.location.assign(path); }, 180);
+              }} />
           </Suspense>
         </AgentSettingsDeviceContext.Provider> : <p role="status">The selected computer changed. Reopen this to add accounts or models.</p>}
       </div>
