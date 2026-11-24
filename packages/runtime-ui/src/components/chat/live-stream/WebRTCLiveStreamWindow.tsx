@@ -826,6 +826,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     webRtcInputReady,
   ]);
 
+  // Viewer input time, so stream quality warnings judge activity by real input.
+  const lastViewerInputAtRef = useRef(0);
   const {
     handleClick,
     handleContextMenu,
@@ -876,6 +878,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     typeInputRef,
     zoom,
   } = useWebRtcLiveStreamInteractions({
+    lastViewerInputAtRef,
     registeredDeviceId,
     supportedInputs: selectedDeviceInterface?.inputs,
     employeeId,
@@ -954,6 +957,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   }, []);
 
   const connectionDetails = useWebRtcLiveStreamViewer({
+    lastViewerInputAtRef,
     registeredDeviceId,
     employeeId,
     appId,
