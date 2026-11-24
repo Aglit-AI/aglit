@@ -379,7 +379,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // native leases. Wait for positive closure; retry without pausing packages.
    if(!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
     await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';
-    throw Error('Installed bootstrap update is waiting for pipeline owners to close');
+    throw Error('Installed bootstrap update is waiting for pipeline owners to close ('+(proof?.operationInFlight?'operation in flight, ':'')+(Number.isSafeInteger(proof?.ownerCount)?proof.ownerCount:Array.isArray(proof?.owners)?proof.owners.length:'unknown')+' owners)');
    }
    const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;
    await persist({version:1,phase:'installing',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
