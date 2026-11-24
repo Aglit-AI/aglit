@@ -322,42 +322,51 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     } catch (error) { message.textContent = error instanceof Error ? error.message : 'Pipeline change could not be confirmed. Refresh before retrying.'; }
     finally { nativeRequests.delete(key); markReadModelStale(); render(); void refresh(); }
   }
-  function renderDeviceControls(view: Queue) {
-    const controls = element('section', undefined, 'pipeline-controls'), management = view.management!;
+  /** Run-level actions live in the expanded stage cards: New build on the first
+   * stage, Cancel run on any stage that is running or queued in the active run. */
+  function renderRunActions(view: Queue, step: Step, body: HTMLElement) {
+    const management = view.management;
+    if (!management) return;
     const disabled = !management.canManage || !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
-    const build = actionButton('New build', () => changeDevicePipeline(view, 'deviceRun', {
-      requestId:crypto.randomUUID(), sourceCommit:management.sourceCommit,
-      expectedRunId:management.activeRunId || management.lastRunId || null,
-    }));
-    build.disabled = disabled || Boolean(management.pendingSourceCommit) || Boolean(view.configurationError) || view.run?.status === 'running';
-    append(controls, build);
     const activeRunId = management.activeRunId;
-    if (activeRunId && view.run?.id === activeRunId && !view.run.historicalOnly) {
-      if (view.run.cancelRequestedAt) {
-        append(controls, element('p', 'Cancellation requested. Waiting for started work to close.', 'muted'));
-      } else if (management.canCancelRun) {
+    const active = Boolean(activeRunId && view.run?.id === activeRunId && !view.run.historicalOnly);
+    if (active && ['pending', 'running'].includes(step.commandState ?? '')) {
+      if (view.run!.cancelRequestedAt) append(body, element('small', 'Run cancellation requested. Waiting for started work to close.', 'muted'));
+      else if (management.canCancelRun) {
         const cancel = actionButton('Cancel run', async () => {
           if (await confirmDialog('Cancel this run?',
             element('p', 'Queued steps will be skipped. Work that may have started will be tracked until it closes.'), 'Cancel run')) {
-            await changeDevicePipeline(view, 'deviceCancelRun', {}, {runId: activeRunId});
+            await changeDevicePipeline(view, 'deviceCancelRun', {}, {runId: activeRunId!});
           }
         });
         cancel.disabled = disabled;
-        append(controls, cancel);
+        append(body, cancel);
       }
     }
-    const settings = element('details'); append(settings, element('summary', 'Progression settings'));
-    for (const step of view.definition.steps) {
-      const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
-      if (step.manualApproval === true && !enabled) continue;
-      const label = enabled ? 'Pause' : 'Enable';
-      const toggle = actionButton(label, () => changeDevicePipeline(view, 'deviceGate',
-        { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
-      toggle.disabled = disabled; toggle.setAttribute('aria-label', label + ' ' + stepName(step));
-      append(row, element('span', stepName(step)), toggle); append(settings, row);
+    if (view.definition.steps[0]?.id === step.id && view.run?.status !== 'running') {
+      const build = actionButton('New build', () => changeDevicePipeline(view, 'deviceRun', {
+        requestId:crypto.randomUUID(), sourceCommit:management.sourceCommit,
+        expectedRunId:management.activeRunId || management.lastRunId || null,
+      }));
+      build.disabled = disabled || Boolean(management.pendingSourceCommit) || Boolean(view.configurationError);
+      build.title = 'Run the whole Pipeline again from its current source';
+      append(body, build);
     }
-    if (settings.children.length > 1) append(controls, settings);
-    return controls;
+  }
+  /** The promotion into this stage: automatic (green line) or paused, managed from the card. */
+  function renderGate(view: Queue, step: Step, body: HTMLElement) {
+    const management = view.management;
+    if (!management || view.definition.steps[0]?.id === step.id) return;
+    const enabled = management.gates[step.id] !== false;
+    if (step.manualApproval === true && !enabled) return;
+    const row = element('div', undefined, 'stage-gate-setting');
+    append(row, element('span', enabled ? 'Promotes automatically' : 'Promotion paused'));
+    const label = enabled ? 'Pause' : 'Promote automatically';
+    const toggle = actionButton(label, () => changeDevicePipeline(view, 'deviceGate',
+      { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
+    toggle.disabled = !management.canManage || !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
+    toggle.setAttribute('aria-label', (enabled ? 'Pause promotion to ' : 'Promote automatically to ') + stepName(step));
+    append(row, toggle); append(body, row);
   }
   function runnerName(step: Step, attempt?: Attempt) {
     const runner = attempt?.runner;
@@ -450,6 +459,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         append(body, cancel);
       }
     }
+    if (!workflow) { renderGate(view, step, body); renderRunActions(view, step, body); }
     if (attempt) append(body, renderLogs(attempt, view.runnerId));
     return collapsible(card, body, view.definition.id + '/' + step.id);
   }
@@ -511,6 +521,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   /** The card shows name, status and one summary line; its details open on click. */
   function collapsible(card: HTMLElement, body: HTMLElement, key: string) {
     card.classList.add('stage-card'); card.tabIndex = 0;
+    const chevron = element('span', undefined, 'stage-chevron'); chevron.setAttribute('aria-hidden', 'true'); append(card, chevron);
     const show = () => { body.hidden = !openStages.has(key); card.setAttribute('aria-expanded', String(!body.hidden)); };
     const toggle = () => { if (openStages.has(key)) openStages.delete(key); else openStages.add(key); show(); };
     card.onclick = event => { if (!body.contains(event.target as Node)) toggle(); };
@@ -573,7 +584,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         connector = element('span', enabled ? '' : 'Paused');
         if (enabled) connector.setAttribute('aria-hidden', 'true');
       }
-      if (enabled && !approval) { connector.className = 'step-connector'; append(flow, connector); }
+      if (enabled && !approval) { connector.className = 'step-connector' + (step && management ? ' automatic' : ''); append(flow, connector); }
       else {
         // Keep the gate on the connecting line without extra arrow glyphs.
         connector.className = 'gate-pill' + (approval ? ' approval' : ' paused');
@@ -872,7 +883,6 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       appendProgression(flow, branches);
       append(detail, flow);
     }
-    for (const view of views) if (view.management) append(detail, renderDeviceControls(view));
     const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(pageKey(selected));
     history.ontoggle = () => { if (history.open) openHistoryPages.add(pageKey(selected)); else openHistoryPages.delete(pageKey(selected)); };
     append(history, element('summary', 'History'));

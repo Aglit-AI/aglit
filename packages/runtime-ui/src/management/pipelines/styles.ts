@@ -61,7 +61,7 @@ export const stageCardStyle = `
 .pipeline-flow .release-stage>.workflow-detail{grid-area:detail;margin:0;color:var(--aglit-color-secondary);font-size:12px}
 .pipeline-flow .release-stage>.workflow-detail+.workflow-detail{grid-column:2/-1;grid-row:auto}
 .pipeline-flow .stage-card>.stage-body{grid-column:1/-1;grid-row:auto;display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--aglit-color-border);cursor:default;min-width:0}
-.pipeline-flow .stage-card>.stage-body[hidden]{display:none}
+.pipeline-flow .stage-card>.stage-body[hidden]{display:none}.pipeline-flow .release-stage.stage-card{grid-template-columns:40px minmax(0,1fr) auto 16px;grid-template-areas:"icon title status chevron" "icon detail status chevron"}.pipeline-flow .stage-chevron{grid-area:chevron;justify-self:end;align-self:center;width:7px;height:7px;border-right:1.5px solid var(--aglit-color-secondary);border-bottom:1.5px solid var(--aglit-color-secondary);transform:translateY(-2px) rotate(45deg);transition:transform .15s ease}.pipeline-flow .stage-card[aria-expanded="true"]>.stage-chevron{transform:translateY(2px) rotate(-135deg)}.pipeline-flow .stage-gate-setting{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;color:var(--aglit-color-secondary)}.pipeline-flow .step-connector.automatic{width:2px;background:var(--aglit-color-success)}
 .pipeline-flow .stage-card>.stage-body>*{max-width:100%}
 .pipeline-flow .workflow-children{padding-left:44px;box-sizing:border-box}
 .pipeline-flow .workflow-children>.workflow-child{margin-top:8px;overflow:visible}
