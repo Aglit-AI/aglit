@@ -44,6 +44,20 @@ html.aglit-chat-view-transition::view-transition-group(*) {
   z-index: 120;
 }
 
+/* An expanded chat panel publishes its left edge; windowed chats end there. */
+html .aglit-web-chat-dock,
+html .aglit-web-chat-dock-wheel-strip {
+  right: var(--aglit-chat-dock-right-inset, 0px);
+  transition: right 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html .aglit-web-chat-dock,
+  html .aglit-web-chat-dock-wheel-strip {
+    transition: none;
+  }
+}
+
 .aglit-horizontal-scrollbar {
   display: none;
   flex-shrink: 0;

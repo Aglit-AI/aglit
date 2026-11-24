@@ -1178,7 +1178,7 @@ export function WebChatDock({
             )
           )}
       </div>
-      <div ref={wheelStripRef} className="pointer-events-auto fixed inset-x-0 bottom-0 h-4">
+      <div ref={wheelStripRef} className="aglit-web-chat-dock-wheel-strip pointer-events-auto fixed inset-x-0 bottom-0 h-4">
         <HorizontalScrollbar
           target={scrollContainerRef}
           label="Scroll open chats"
