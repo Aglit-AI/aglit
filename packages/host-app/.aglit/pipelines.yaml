@@ -9,6 +9,11 @@ stages:
           # Apple's code-signing timestamp service fails intermittently.
           retry: automatic
           employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+        - id: upload
+          manualApproval: true
+          name: Upload Mac App Store build
+          command: pnpm run deploy:mac-app-store
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: production
           manualApproval: true
           name: Production (Mac App Store)
@@ -324,7 +329,8 @@ stages:
                 message: |
                   Update only the existing production Demo Host on original miki.tailnet.ts.net.
                   Read AGENTS.md, docs/agent-guidance/host-store-distribution.md and the current device reservations before taking native input.
-                  Resolve this run's exact Host source, version/build and App Store Connect delivery receipt from its original native command result.
+                  Resolve this run's exact Host source, version/build and App Store Connect delivery receipt from its original mac-store/upload native command result.
+                  Confirm the mac-store/production review outcome and actual released update availability separately; an uploaded or review-submitted build alone is not an installed release.
                   Use the existing signed-in App Store or existing TestFlight update flow to install that exact latest released candidate.
                   If review, certification, publication, update availability, device access or input ownership is pending, report that concrete blocker; do not install an older version or claim success.
                   This workflow installs an already released app only. Never submit, approve or publish a release, change a gate, sideload a build, switch accounts/channels, reset permissions or force-close a busy Host.
