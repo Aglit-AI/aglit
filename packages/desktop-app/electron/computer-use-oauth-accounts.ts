@@ -20,11 +20,13 @@ import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/
  * never cross the model tool. Accounts appear through the normal model catalog.
  */
 export type ComputerUseOAuthProvider = 'grok' | 'muse' | 'claude' | 'antigravity';
-/** Providers signed in and refreshed by the bundled OAuth helper, then served through LiteLLM. */
-type LibraryProvider = 'muse' | 'claude';
-const LIBRARY: Record<LibraryProvider, { label: string; litellm: 'meta' | 'anthropic' }> = {
+/** Providers signed in and refreshed by the bundled OAuth helper. Muse and Claude are served
+ * through LiteLLM; Antigravity has no such route, so the helper itself serves its requests. */
+type LibraryProvider = 'muse' | 'claude' | 'antigravity';
+const LIBRARY: Record<LibraryProvider, { label: string; litellm?: 'meta' | 'anthropic' }> = {
   muse: { label: 'Muse', litellm: 'meta' },
   claude: { label: 'Claude', litellm: 'anthropic' },
+  antigravity: { label: 'Antigravity' },
 };
 
 const GROK_ISSUER = 'https://auth.x.ai';
@@ -58,7 +60,8 @@ export async function startComputerUseOAuthSignIn(storage: FileStorageManager, p
   assertCaller: () => Promise<unknown>): Promise<void> {
   if (provider === 'grok') return startGrok(storage, assertCaller);
   if (provider === 'muse' || provider === 'claude') return startLibrarySignIn(storage, provider, assertCaller);
-  if (provider === 'antigravity') return openAntigravity();
+  // Without the bundled helper (Windows), Antigravity's own app signs in.
+  if (provider === 'antigravity') return computerUseOAuthLibraryAvailable() ? startLibrarySignIn(storage, provider, assertCaller) : openAntigravity();
   throw Error('Sign-in unavailable for this provider');
 }
 
@@ -194,14 +197,14 @@ async function openAntigravity() {
 
 let mounted: { ownerId: string; sessionId: string; signature: string; lifetime: AbortController } | undefined;
 
-/** Mounts this owner's vault Muse and Claude accounts into the local model catalog. */
+/** Mounts this owner's vault Muse, Claude and Antigravity accounts into the local model catalog. */
 export async function prepareComputerUseOAuthConnections(storage: FileStorageManager) {
   if (process.platform !== 'darwin' || !app.isReady()) return;
   const root = path.join(app.getPath('userData'), 'computer-use-oauth-accounts');
   if (!fs.existsSync(root)) return;
   const { owner, assertOwner } = await modelOwner(storage);
   const accounts = protectedVault().list(owner.ownerId)
-    .filter((account): account is typeof account & { provider: LibraryProvider } => account.provider === 'muse' || account.provider === 'claude');
+    .filter((account): account is typeof account & { provider: LibraryProvider } => Object.hasOwn(LIBRARY, account.provider));
   const signature = JSON.stringify(accounts.map(account => [account.provider, account.id, account.models]));
   if (mounted?.ownerId === owner.ownerId && mounted.sessionId === owner.sessionId && mounted.signature === signature) return;
   mounted?.lifetime.abort();
@@ -209,7 +212,8 @@ export async function prepareComputerUseOAuthConnections(storage: FileStorageMan
   mounted = { ...owner, signature, lifetime };
   const live = async () => { lifetime.signal.throwIfAborted(); await assertOwner(); lifetime.signal.throwIfAborted(); };
   for (const account of accounts) {
-    const provider = account.provider, { label, litellm } = LIBRARY[provider];
+    if (account.provider === 'antigravity') { mountHelperServedAccount(owner.ownerId, account, lifetime.signal, live); continue; }
+    const provider = account.provider, { label } = LIBRARY[provider], litellm = LIBRARY[provider].litellm!;
     const id = `local:${provider}:${account.id}`;
     const models = account.models.map(model => ({ id: model, name: model, provider }));
     const scope = { ownerId: owner.ownerId, accountId: account.id, provider };
@@ -246,6 +250,35 @@ export async function prepareComputerUseOAuthConnections(storage: FileStorageMan
         } };
     }, lifetime.signal);
   }
+}
+
+/** Antigravity: the account's own helper serves its models and keeps its credential refreshed. */
+function mountHelperServedAccount(ownerId: string, account: { id: string; models: string[] }, lifetime: AbortSignal, live: () => Promise<void>) {
+  const id = `local:antigravity:${account.id}`;
+  // Antigravity serves Gemini models, labelled like its app's own connection.
+  const models = account.models.map(model => ({ id: model, name: model, provider: 'gemini' as const }));
+  type Helper = Awaited<ReturnType<typeof import('../../model-proxy-service/src/oauth-proxy-library').startOAuthProxyLibrary>>;
+  let helper: Promise<Helper> | undefined;
+  const start = () => helper ??= (async () => {
+    await live();
+    const { startOAuthProxyLibrary } = await import('../../model-proxy-service/src/oauth-proxy-library');
+    const credential = protectedVault().credential(ownerId, account.id, 'antigravity');
+    fs.mkdirSync(profileRoot(), { recursive: true, mode: 0o700 });
+    try {
+      return await startOAuthProxyLibrary({ provider: 'antigravity', executable: oauthLibraryPath(), profileRoot: profileRoot(),
+        macPublisherRequirement: await appPublisherRequirement(), signal: lifetime, assertOwner: live, credential,
+        async persistCredential(bytes) { await live(); protectedVault().rotate(ownerId, account.id, 'antigravity', bytes); } });
+    } finally { credential.fill(0); }
+  })().catch(error => { helper = undefined; throw error; });
+  lifetime.addEventListener('abort', () => { void helper?.then(running => running.close()).catch(() => undefined); }, { once: true });
+  mountLocalModelConnection(ownerId, id, async (): Promise<LocalModelConnection> => ({
+    id, name: 'Antigravity account', kind: 'local', available: models.length > 0, models, native_voice: false,
+    credentialInfo: { email: null, location: 'Aglit protected accounts' },
+    async dispatch(request, signal) {
+      await live();
+      if (!models.some(value => value.id === request.model)) throw Error('Antigravity model unavailable');
+      return (await start()).dispatch(Buffer.from(JSON.stringify(request)), signal);
+    } }), lifetime);
 }
 
 const refreshing = new Map<string, Promise<void>>();
