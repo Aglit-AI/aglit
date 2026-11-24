@@ -3,10 +3,20 @@ import type { RuntimeApi } from '@aglit-ai/types';
 export type OversightItem = RuntimeApi.ApprovalOversightItem;
 export type OversightApproval = RuntimeApi.ApprovalOversightApproval;
 export type OversightResult = RuntimeApi.ApprovalOversightDecisionResult;
+/**
+ * Card content the computer includes with its inventory, so a card renders with no
+ * extra read. Absent when the computer did not include it; the card then reads it.
+ */
+type ProjectedCardDetail = { lastReply?: string; lastReplyTruncated?: boolean };
 export type ReviewChat = Pick<RuntimeApi.ApprovalOversightContext,
-  'deviceId' | 'employeeId' | 'sessionId' | 'taskId' | 'taskName' | 'ticketId'>;
-export type OpenTodoChat = ReviewChat & {
+  'deviceId' | 'employeeId' | 'sessionId' | 'taskId' | 'taskName' | 'ticketId'> & ProjectedCardDetail & {
+    /** Raw to-do records (normalize before use). */
+    todos?: unknown[];
+  };
+export type OpenTodoChat = Omit<ReviewChat, 'todos'> & {
     openTodoCount: number;
+    /** The first unfinished to-dos, raw (normalize before use). */
+    openTodos?: unknown[];
   };
 
 export const oversightKey = (row: OversightItem) =>

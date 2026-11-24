@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
 import { RuntimeAPI } from '../api/runtime-api';
@@ -68,15 +68,21 @@ export function OversightStuckEmployee({ row, onResolved, onOpenScreen }: {
   const reassignPanel = useId();
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
+  // The computer sends the latest reply and open to-dos with its inventory; read
+  // them only when it did not.
+  const projectedOpen = useMemo(() => Array.isArray(row.openTodos) ? normalizeTodos(row.openTodos)
+    .filter(item => (!item.type || item.type === 'todo') && item.status !== 'completed' && item.status !== 'cancelled')
+    : undefined, [row.openTodos]);
   const latestReply = useQuery({
     queryKey: ['stuck-employee-reply', deviceId, employeeId, sessionId],
+    enabled: row.lastReply === undefined,
     queryFn: ({ signal }) => readLatestEmployeeReply(row, signal),
     gcTime: 0,
     retry: false,
   });
   const todos = useQuery({
     queryKey: ['stuck-employee-todos', deviceId, employeeId, sessionId],
-    retry: false, staleTime: 15_000,
+    enabled: !projectedOpen, retry: false, staleTime: 15_000,
     queryFn: async () => {
       const result = await p1_todoTools.todo({ action: 'view' }, 'Load open to-dos for a stuck employee', {
         deviceId, employeeId, sessionId, source: 'user', userInitiated: true, persistExecution: false,
@@ -88,7 +94,8 @@ export function OversightStuckEmployee({ row, onResolved, onOpenScreen }: {
         item.status !== 'completed' && item.status !== 'cancelled');
     },
   });
-  const openTodos = todos.data ?? [];
+  const openTodos = todos.data ?? projectedOpen ?? [];
+  const replyText = latestReply.data ?? (row.lastReply ? row.lastReply : null);
   const directory = useQuery({
     // The destinations depend on the computer and the stuck employee, not on the
     // chat, so every stuck chat of that employee shares one read.
@@ -194,7 +201,7 @@ export function OversightStuckEmployee({ row, onResolved, onOpenScreen }: {
         <span className="min-w-0 break-words">{item.content}</span>
         {item.status === 'in_progress' && <span className="ml-auto shrink-0 text-[10px] font-medium text-amber-700">in progress</span>}
       </li>)}
-      {openTodos.length > 5 && <li className="text-[11px] text-neutral-500">+{openTodos.length - 5} more</li>}
+      {Math.max(openTodos.length, row.openTodoCount) > 5 && <li className="text-[11px] text-neutral-500">+{Math.max(openTodos.length, row.openTodoCount) - 5} more</li>}
     </ul>}
     <div className="grid grid-cols-2 gap-2">
       <button type="button" disabled={Boolean(busy || transferPending)} onClick={() => void continueWork()}
@@ -203,9 +210,9 @@ export function OversightStuckEmployee({ row, onResolved, onOpenScreen }: {
       </button>
       <OversightOpenScreen row={row} onOpen={onOpenScreen} className="min-w-0" />
     </div>
-    {!latestReply.isError && latestReply.data && <div className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+    {!latestReply.isError && replyText && <div className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
       <p className="mb-1 text-xs font-medium text-neutral-600">Latest employee reply</p>
-      <p className="line-clamp-5 whitespace-pre-wrap break-words text-sm text-neutral-950">{latestReply.data}</p>
+      <p className="line-clamp-5 whitespace-pre-wrap break-words text-sm text-neutral-950">{replyText}</p>
     </div>}
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>
       <label className="block">
