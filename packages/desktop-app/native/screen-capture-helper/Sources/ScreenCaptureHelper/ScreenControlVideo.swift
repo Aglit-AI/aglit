@@ -13,6 +13,7 @@ final class ScreenControlVideo: NSObject, SCStreamOutput, SCStreamDelegate {
     struct Target: Decodable {
         let displayId: UInt32?
         let windowNumber: UInt32?
+        let excludeCursor: Bool?
     }
 
     private let output: FileHandle
@@ -27,6 +28,7 @@ final class ScreenControlVideo: NSObject, SCStreamOutput, SCStreamDelegate {
     private var heartbeat: DispatchSourceTimer?
     private var announcedWidth: Int32 = 0
     private var announcedHeight: Int32 = 0
+    private var videoCursorFree = false
 
     init(output: FileHandle) { self.output = output }
 
@@ -56,7 +58,8 @@ final class ScreenControlVideo: NSObject, SCStreamOutput, SCStreamDelegate {
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
         config.queueDepth = 3
-        config.showsCursor = true
+        config.showsCursor = target.excludeCursor != true
+        videoCursorFree = !config.showsCursor
         config.capturesAudio = false
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         self.stream = stream
@@ -204,7 +207,10 @@ final class ScreenControlVideo: NSObject, SCStreamOutput, SCStreamDelegate {
                 let sps, spsSize >= 4, nalLength == 4 else { fail("Invalid H.264 configuration"); return }
             if width != announcedWidth || height != announcedHeight {
                 let codec = String(format: "avc1.%02X%02X%02X", sps[1], sps[2], sps[3])
-                let config = ["codec": codec, "codedWidth": width, "codedHeight": height] as [String: Any]
+                let config: [String: Any] = [
+                    "codec": codec, "codedWidth": width, "codedHeight": height,
+                    "videoCursorFree": videoCursorFree
+                ]
                 guard let data = try? JSONSerialization.data(withJSONObject: config) else { return }
                 packet(1, data, timestamp: timestamp)
                 announcedWidth = width
