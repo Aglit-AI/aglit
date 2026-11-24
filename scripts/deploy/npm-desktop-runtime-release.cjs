@@ -552,7 +552,7 @@ async function waitPublishedPackages(packages, context, manifests, recoverLost) 
       const version = entry.item.version, since = acceptedAt.get(version);
       if (!entry.unknown || retried.has(version) || since === undefined || Date.now() - since < LOST_IN_RUN_AFTER_MS) continue;
       retried.add(version);
-      console.log(JSON.stringify({phase: 'npm-runtime-lost-upload', version, acceptedMsAgo: Date.now() - since}));
+      console.log(JSON.stringify({phase: 'npm-runtime-lost-upload', channel: context.staging ? 'staging' : 'production', version, acceptedMsAgo: Date.now() - since}));
       if (await recoverLost(version)) deadline = Math.max(deadline, Date.now() + 60 * 15000);
     }
     // Already verified immutable coordinates are checked again by final
@@ -578,10 +578,12 @@ function readUploadIntent(item) {
   return {file, held, value};
 }
 async function preparePackage(item, context, lost = false) {
-  need(typeof lost === 'boolean' && (!lost || context.staging), 'NPM_RUNTIME_PREPARATION_MODE');
+  need(typeof lost === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
   const started = Date.now();
   unchangedPackage(item);
-  const upload = context.staging ? readUploadIntent(item) : null;
+  // In-run recovery reads the accepted intent in Production too. Its republish
+  // repeats pack and scan, and publishPackage requires the identical integrity.
+  const upload = context.staging || lost ? readUploadIntent(item) : null;
   let republish = false;
   if (upload?.value.accepted) {
     files.unchanged(upload.file, upload.held);
@@ -789,9 +791,30 @@ async function publishOriginal(context, channel) {
     // Never leave preparation children behind when a write or custody check fails.
     await Promise.all(pending);
   }
+  // Upload one accepted-but-never-served version again, once per run, with every
+  // pack, scan, integrity and custody check of the original upload. A failed
+  // retry is logged and the readback keeps waiting. Staging and Production share
+  // it; Production's lost part would otherwise fail the approved step.
+  const byVersion = new Map(plan.packages.map(item => [item.manifest.version, item]));
+  const recoverLost = async version => {
+    const item = byVersion.get(version);
+    if (!item) return false;
+    const ownLock = !heldRegistryWrites;
+    if (ownLock) await acquireRegistryWrites();
+    try {
+      const prepared = await preparePackage(item, context, true);
+      if (prepared.existing) return false;
+      await publishPackage(item, context, token, context.built.platform, true, prepared);
+      return true;
+    } catch (error) {
+      console.warn(JSON.stringify({phase: 'npm-runtime-lost-upload-retry-failed', version,
+        reason: /^NPM_RUNTIME_[A-Z0-9_]+$/.test(error?.message) ? error.message : 'NPM_RUNTIME_LOST_UPLOAD_RETRY'}));
+      return false;
+    } finally { if (ownLock) releaseRegistryWrites(); }
+  };
   // Staging can upload its qualification after the immutable uploads close.
   // Public readiness still requires the qualification and every original part.
-  if (!context.staging) await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest));
+  if (!context.staging) await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest), recoverLost);
   const qualification = runtimeQualification(plan, published);
   const qdir = path.join(plan.directory, 'qualification');
   let qpackage;
@@ -809,25 +832,8 @@ async function publishOriginal(context, channel) {
   }
   const qualificationPackage = await publishPackage(qpackage, context, token, context.built.platform, context.staging);
   releaseRegistryWrites();
-  // Staging only: upload one accepted-but-never-served version again under the
-  // same registry write lock, with every pack, scan and custody check of the
-  // original upload. A failed retry is logged and the readback keeps waiting.
-  const byVersion = new Map([...plan.packages, qpackage].map(item => [item.manifest.version, item]));
-  const recoverLost = async version => {
-    const item = byVersion.get(version);
-    if (!item) return false;
-    await acquireRegistryWrites();
-    try {
-      const prepared = await preparePackage(item, context, true);
-      if (prepared.existing) return false;
-      await publishPackage(item, context, token, context.built.platform, true, prepared);
-      return true;
-    } catch (error) {
-      console.warn(JSON.stringify({phase: 'npm-runtime-lost-upload-retry-failed', version,
-        reason: /^NPM_RUNTIME_[A-Z0-9_]+$/.test(error?.message) ? error.message : 'NPM_RUNTIME_LOST_UPLOAD_RETRY'}));
-      return false;
-    } finally { releaseRegistryWrites(); }
-  };
+  // Staging's common readback also covers the qualification upload.
+  byVersion.set(qpackage.manifest.version, qpackage);
   if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest), recoverLost);
   context.assert(); files.unchanged(prepared.file, prepared.original);
   const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, qualification.runtimeVersion), channel} : await promote(context, channel, qualification.runtimeVersion);

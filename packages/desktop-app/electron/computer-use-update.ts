@@ -42,6 +42,18 @@ export function createComputerUseUpdateControl(deps: {
   const devSource = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot);
   const DEV_WORK_WAIT_MS = 10 * 60_000;
   let devWaitingSince: number | null = null;
+  // Name every deferred restart. The CLI stages the update and shows this
+  // reason; runtime.log (stderr) records each change of reason once.
+  let waiting: { reason: string; since: string } | null = null;
+  const deferred = (state: Record<string, unknown>, reason: string, cause?: unknown) => {
+    const current = waiting?.reason === reason ? waiting : { reason, since: new Date().toISOString() };
+    if (current !== waiting) {
+      const detail = cause instanceof Error ? ': ' + cause.message : '';
+      process.stderr.write('[ComputerUseUpdate] Update staged; restart waiting for ' + reason + detail.slice(0, 300) + '\n');
+    }
+    waiting = current;
+    return { ...state, busy: true, quitting: false, busyReason: current.reason, busySince: current.since };
+  };
   const readiness = async () => {
     const drain = await deps.drain();
     const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
@@ -66,36 +78,38 @@ export function createComputerUseUpdateControl(deps: {
       const { checkpointChats, stopProviders } = deps;
       if (!checkpointChats || !stopProviders)
         return { ...state, quitting: false, activation: 'next-launch' };
-      if (retirementHeld || pipelinePreparationPending) return { ...state, busy: true, quitting: false };
+      if (retirementHeld) return deferred(state, 'pipeline restoration after a failed retirement');
+      if (pipelinePreparationPending) return deferred(state, 'pipeline owners to close');
       if (devSource && !restartScheduled) {
         const working = state.activeProviderInvocations > 0 || state.activeFolderSyncTransfers > 0;
         devWaitingSince = working ? devWaitingSince ?? Date.now() : null;
-        if (working && Date.now() - devWaitingSince! < DEV_WORK_WAIT_MS) return { ...state, busy: true, quitting: false };
+        if (working && Date.now() - devWaitingSince! < DEV_WORK_WAIT_MS) return deferred(state, 'running agent turns');
         devWaitingSince = null;
       }
       if (!restartScheduled) {
         // Close admission and positively release pipeline owners before retiring
         // this API parent. An unstarted/unavailable controller is not an empty one.
-        if (pipelinePreparationPending) return { ...state, busy: true, quitting: false };
+        if (pipelinePreparationPending) return deferred(state, 'pipeline owners to close');
         pipelinePreparationPending = true;
         let pipelinePromotion: { resume: () => Promise<void> } | null;
         try {
           pipelinePromotion = await deps.preparePipelinePromotion();
         } catch (error) {
           pipelinePreparationPending = false;
-          console.warn('[ComputerUseUpdate] Waiting for pipeline parent retirement', error);
-          return { ...state, busy: true, quitting: false };
+          return deferred(state, 'pipeline owners to close', error);
         }
         try { checkpointChats(); } catch (error) {
           try { await pipelinePromotion?.resume(); } catch (restoreError) {
             retirementHeld = true;
             console.warn('[ComputerUseUpdate] Pipeline restoration outcome is unknown; retirement remains held', restoreError);
-            return { ...state, busy: true, quitting: false };
+            return deferred(state, 'pipeline restoration after a failed retirement', restoreError);
           } finally { pipelinePreparationPending = false; }
           throw error;
         }
         restartScheduled = true;
         pipelinePreparationPending = false;
+        if (waiting) process.stderr.write('[ComputerUseUpdate] Restarting for the staged update; waited since ' + waiting.since + '\n');
+        waiting = null;
         // Give the CLI time to receive the acknowledgement. Take the final
         // checkpoint after closing provider admission and before any signals.
         setTimeout(async () => {

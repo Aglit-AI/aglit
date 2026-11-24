@@ -413,7 +413,29 @@ async function status() {
   const installedRuntimeVersion = fs.existsSync(path.join(installation.root, 'installation.json')) ? installation.readInstallation().version : null;
   return {channel: value.channel, automatic: value.automatic, version, availableVersion: latest.cli.version,
     runtimeVersion: installedRuntimeVersion, availableRuntimeVersion: runtimeVersion(latest.runtime),
-    updateAvailable: compareVersions(latest.cli.version, version) > 0 || installedRuntimeVersion !== null && compareVersions(runtimeVersion(latest.runtime), installedRuntimeVersion) > 0};
+    updateAvailable: compareVersions(latest.cli.version, version) > 0 || installedRuntimeVersion !== null && compareVersions(runtimeVersion(latest.runtime), installedRuntimeVersion) > 0,
+    ...stagedUpdateStatus()};
+}
+// A restart refused by the running Desktop stays staged and is retried every
+// check. Past this bound a pipeline-owner wait is reported as blocked; the CLI
+// still never forces the restart.
+const STAGED_WAIT_BLOCKED_MS = 30 * 60000;
+function stagedWaitMessage(waiting, now = Date.now()) {
+  const since = Date.parse(waiting.since);
+  if (/pipeline/.test(waiting.reason) && now - since >= STAGED_WAIT_BLOCKED_MS)
+    return 'update blocked by pipeline owners since ' + waiting.since + ' (' + waiting.reason + ')';
+  return 'update staged, waiting for ' + waiting.reason + ' since ' + waiting.since;
+}
+function stagedUpdateStatus() {
+  const file = path.join(installation.root, 'pending-update.json');
+  try {
+    if (!fs.existsSync(file)) return {};
+    const pending = privateJson(file);
+    if (pending.kind !== 'aglit-cli-pending-update-v1' || pending.activation !== 'next-launch') return {};
+    const waiting = pending.waiting && typeof pending.waiting.reason === 'string' && Number.isFinite(Date.parse(pending.waiting.since)) ? pending.waiting : null;
+    return {stagedRuntimeVersion: pending.runtimeVersion,
+      stagedUpdate: waiting ? stagedWaitMessage(waiting) : 'update staged for the next Desktop launch'};
+  } catch { return {}; }
 }
 function verifiedSeparateMacProcess(pid, executable) {
   try {
@@ -702,17 +724,29 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     const activation = path.join(installation.root, 'update-activation.json');
     const before = {kind: 'aglit-cli-activation-recovery-v1', previous: installed, previousCli: {current: state().current, previous: state().previous}, candidate, runtime, original, policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}};
     writeJson(transaction, before);
-    const stageForNextLaunch = () => {
+    const stageForNextLaunch = (busy = null) => {
       fs.unlinkSync(transaction);
       const newlyStaged = prepared.activation !== 'next-launch';
-      writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
+      // Keep the first time this reason was seen; a new reason restarts the clock.
+      const reason = busy ? String(busy.busyReason || 'the running Desktop to finish its work').replace(/\s+/g, ' ').slice(0, 200) : null;
+      const previous = prepared.waiting?.reason === reason && Number.isFinite(Date.parse(prepared.waiting.since)) ? prepared.waiting : null;
+      const waiting = reason ? {...(previous || {reason, since: Number.isFinite(Date.parse(busy.busySince)) ? busy.busySince : new Date().toISOString()})} : null;
+      // updater.log: once per reason, and once when the wait becomes blocked.
+      const message = waiting && stagedWaitMessage(waiting), blocked = Boolean(message?.startsWith('update blocked'));
+      if (waiting && (!previous || blocked && !previous.blocked)) {
+        process.stderr.write('Aglit ' + message + ' (Desktop ' + runtime.version + '); retrying without a forced restart.\n');
+        if (blocked) waiting.blocked = true;
+      }
+      const {waiting: _prior, ...rest} = prepared;
+      writeJson(pendingFile, {...rest, ...(waiting ? {waiting} : {}), activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
       const current = state();
       if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
         savePointer({...current, current: candidate, previous: current.current});
         writeStartup();
       }
       return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
-        runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid, softwareRetention: collectSoftwareRetention()};
+        runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid,
+        ...(message ? {stagedUpdate: message} : {}), softwareRetention: collectSoftwareRetention()};
     };
     let launched = null, switched = false, oldRetired = false, accepted = false;
     try {
@@ -731,7 +765,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         if (closing?.busy === true) {
           need(closing.pid === original.pid && closing.quitting === false,
             'The original Desktop did not confirm a deferred restart');
-          return stageForNextLaunch();
+          return stageForNextLaunch(closing);
         }
         need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
         // The API and its native controller can continue closing after the
