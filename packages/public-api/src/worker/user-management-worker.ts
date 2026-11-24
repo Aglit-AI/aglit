@@ -5771,13 +5771,14 @@ async function publishDevicesChanged(env: WorkerContext['env'], userId: string):
 
 // Desktop runtimes re-read this roster for every private-device channel step
 // (several per second across a team), and each read costs a team directory
-// call plus per-device KV reads. Reads by the same account that overlap an
-// in-flight read share its result. A completed roster is never reused: it
-// carries enrollment and key validity, so a revoked key, a disabled computer
-// or a removed member must show on the very next read. Registration writes
-// handled by this isolate also drop in-flight reads before and after they run.
+// call plus per-device KV reads. Overlapping and back-to-back reads by the same
+// account share one result for 2 s after it completes. A removed or disabled
+// computer may therefore stay listed for up to 2 s (accepted by Allen,
+// 2026-11-23). Registration writes handled by this isolate clear shared results
+// before and after they run; failures are never shared.
+const DEVICE_LIST_SHARE_MS = 2_000;
 const DEVICE_LIST_SHARE_LIMIT = 500;
-const sharedDeviceLists = new Map<string, { body: Promise<unknown> }>();
+const sharedDeviceLists = new Map<string, { expiresAt: number; body: Promise<unknown> }>();
 const clearSharedDeviceLists: MiddlewareHandler = async (_c, next) => {
   sharedDeviceLists.clear();
   try { await next(); } finally { sharedDeviceLists.clear(); }
@@ -6175,15 +6176,19 @@ app.get('/me/devices', requireAuth, async c => {
 
     const subject = resolveCurrentDeviceSubject(c, authenticatedUser);
     const shareKey = JSON.stringify([authenticatedUser.id, subject.id, subject.email ?? null]);
+    const now = Date.now();
     let shared = sharedDeviceLists.get(shareKey);
-    if (!shared) {
-      if (sharedDeviceLists.size >= DEVICE_LIST_SHARE_LIMIT) sharedDeviceLists.clear();
-      const entry = { body: listAccountDevices(c, subject) };
+    if (!shared || shared.expiresAt <= now) {
+      if (sharedDeviceLists.size >= DEVICE_LIST_SHARE_LIMIT) {
+        for (const [key, entry] of sharedDeviceLists) if (entry.expiresAt <= now) sharedDeviceLists.delete(key);
+        if (sharedDeviceLists.size >= DEVICE_LIST_SHARE_LIMIT) sharedDeviceLists.clear();
+      }
+      const entry = { expiresAt: Number.POSITIVE_INFINITY, body: listAccountDevices(c, subject) };
       shared = entry;
       sharedDeviceLists.set(shareKey, entry);
-      // Settled reads (success or failure) leave the map at once.
-      const settle = () => { if (sharedDeviceLists.get(shareKey) === entry) sharedDeviceLists.delete(shareKey); };
-      entry.body.then(settle, settle);
+      // The window starts when the read completes; failures leave at once.
+      entry.body.then(() => { entry.expiresAt = Date.now() + DEVICE_LIST_SHARE_MS; },
+        () => { if (sharedDeviceLists.get(shareKey) === entry) sharedDeviceLists.delete(shareKey); });
     }
     return c.json(await shared.body as Record<string, unknown>);
   } catch (error) {

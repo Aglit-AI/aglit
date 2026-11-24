@@ -13,7 +13,14 @@ export type EnrolledAccountDevice = {
 
 
 type RosterOwner = Awaited<ReturnType<typeof currentModelOwner>>;
-type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]> };
+type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>; expiresAt: number };
+// Model sync, employee tools and folder transfers read this roster for every
+// private-device channel step, which put each computer at 1-3 Public API reads
+// a second. A completed read is reused for 5 s; a removed or disabled computer
+// may stay listed that long (accepted by Allen, 2026-11-23). refreshOnce and
+// invalidateAccountDeviceRoster always force a new read, and failures are
+// never reused.
+const ROSTER_REUSE_MS = 5_000;
 let pendingRoster: PendingRoster | undefined;
 const rosterUrl = () => createDesktopPublicApiClient().resolveUrl('/users/me/devices', {});
 const rosterScope = (storage: FileStorageManager, owner: RosterOwner, url: string) =>
@@ -45,8 +52,7 @@ async function fetchEnrolledAccountDevices(
     device.enabled !== false && !device.localOnly);
 }
 
-/** Coalesce only an in-flight authoritative GET. Completed inventories are never cached:
- * a best-effort notification stream cannot establish continued enrollment or key validity. */
+/** Drop the shared roster so the next caller reads the server again. */
 export function invalidateAccountDeviceRoster(): void {
   pendingRoster = undefined;
 }
@@ -62,17 +68,19 @@ function abortable<T>(value: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 export async function readEnrolledAccountDevices(storage: FileStorageManager, signal?: AbortSignal,
-  _options: { refreshOnce?: boolean } = {}): Promise<EnrolledAccountDevice[]> {
+  options: { refreshOnce?: boolean } = {}): Promise<EnrolledAccountDevice[]> {
   const owner = await currentModelOwner(storage);
   const url = rosterUrl(), scope = rosterScope(storage, owner, url);
-  let entry = pendingRoster?.scope === scope ? pendingRoster : undefined;
+  let entry = pendingRoster?.scope === scope && pendingRoster.expiresAt > Date.now() &&
+    !(options.refreshOnce && pendingRoster.expiresAt !== Number.POSITIVE_INFINITY) ? pendingRoster : undefined;
   if (!entry) {
     const devices = fetchEnrolledAccountDevices(storage, owner, url, scope);
-    entry = { scope, devices };
+    entry = { scope, devices, expiresAt: Number.POSITIVE_INFINITY };
     pendingRoster = entry;
     const admitted = entry;
-    const settled = () => { if (pendingRoster === admitted) pendingRoster = undefined; };
-    void devices.then(settled, settled);
+    // Reuse starts when the read completes; a failed read leaves at once.
+    void devices.then(() => { admitted.expiresAt = Date.now() + ROSTER_REUSE_MS; },
+      () => { if (pendingRoster === admitted) pendingRoster = undefined; });
   }
   const devices = await abortable(entry.devices, signal);
   signal?.throwIfAborted();
