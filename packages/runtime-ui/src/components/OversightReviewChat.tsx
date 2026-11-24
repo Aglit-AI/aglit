@@ -251,7 +251,7 @@ function ProofBackground({ entry, scope, bottom, flagged, disabled, onFlag }: {
   return <div className="flex h-full flex-col gap-2 px-3 pt-3" style={{ paddingBottom: bottom }}>
     <div className="flex items-start gap-2">
       <p className="min-w-0 flex-1 line-clamp-2 text-sm font-medium text-[var(--aglit-color-text)]" title={entry.item.completionSummary || entry.item.content}>
-        {entry.item.content}
+        <span className="font-normal text-[var(--aglit-color-secondary)]">Proof · </span>{entry.item.content}
       </p>
       <button type="button" aria-pressed={flagged} onClick={onFlag} disabled={disabled}
         className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium ${flagged
