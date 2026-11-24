@@ -50,9 +50,13 @@ Options:
 - **Two people:** requests come from two people, one of them about 70%.
 - **One profile per run:** each device keeps its own Staging data.
 
-## In the app: Devices → Benchmarks
+## In the app: Performance → Evaluation
 
-The Tasks page health button (Devices dialog) has a **Benchmarks** tab. Each computer
+The Tasks page Performance button opens a dialog with **Evaluation** (this index) and
+**Health** (devices, employees) tabs. Evaluation compares by model + effort, model,
+effort, employee or computer, and leaves out chats a system failure interrupted unless
+asked, so harness trouble (CPU starvation, crashed or restarted runs) is not charged to
+the model. Each computer
 answering `fleet_health` returns `model_benchmarks`: raw counters for chats active in the
 past 7 days, grouped by the model that produced most output tokens and the effective
 reasoning effort (session override → legacy session setting for unmanaged agents → agent

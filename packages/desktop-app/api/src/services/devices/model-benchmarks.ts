@@ -13,6 +13,9 @@ import { summarizeModelUsage, type ModelUsageRow } from '../task/task-session-li
 // together before turning counts into rates.
 export type ModelBenchmark = {
   model: string; effort: string;
+  // Breakdowns the Console can regroup by: the virtual employee, and whether the chat hit a
+  // system failure (failed turn, or a failed, recovered or restarted run) that is not the model's doing.
+  employee_id: string; employee_name: string; interrupted: boolean;
   sessions: number; turns: number;
   timed_turns: number; working_ms: number; waiting_ms: number;
   input_tokens: number; output_tokens: number; cached_input_tokens: number;
@@ -34,7 +37,7 @@ type BenchmarkRows = {
 };
 
 const MAX_SESSIONS = 3000;
-const MAX_GROUPS = 40;
+const MAX_GROUPS = 300;
 const COMPLETED_RESOLUTIONS = new Set([undefined, null, 'completed', 'merged']);
 const EVENT_FIELDS: Record<string, keyof ModelBenchmark> = {
   turn: 'turns', question: 'questions', failedTurn: 'failed_turns',
@@ -60,9 +63,9 @@ function readTodos(sessionPath: string) {
   } catch { return undefined; }
 }
 
-function emptyGroup(model: string, effort: string): ModelBenchmark {
+function emptyGroup(model: string, effort: string, employee_id: string, employee_name: string, interrupted: boolean): ModelBenchmark {
   return {
-    model, effort, sessions: 0, turns: 0, timed_turns: 0, working_ms: 0, waiting_ms: 0,
+    model, effort, employee_id, employee_name, interrupted, sessions: 0, turns: 0, timed_turns: 0, working_ms: 0, waiting_ms: 0,
     input_tokens: 0, output_tokens: 0, cached_input_tokens: 0,
     questions: 0, approvals_requested: 0, approvals_approved: 0, approvals_rejected: 0,
     tool_calls: 0, tool_failures: 0, failed_turns: 0, stuck_sessions: 0, model_stops: 0, user_stops: 0,
@@ -106,8 +109,12 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
       ? text(settings.reasoningEffort) : undefined;
     const effort = text(config.reasoningEffortOverride) ?? legacy
       ?? text((agent?.providerSettings as Record<string, unknown> | undefined)?.reasoningEffort) ?? 'default';
-    const key = `${model}\u0000${effort}`;
-    const row = groups.get(key) ?? emptyGroup(model, effort);
+    const sessionEvents = events.get(id(session)) ?? [];
+    const interrupted = Boolean(stuck.get(session.sessionId)) ||
+      sessionEvents.some(event => event.kind === 'failedTurn' && event.count > 0);
+    const key = [model, effort, session.employeeId, interrupted].join('\u0000');
+    const row = groups.get(key) ?? emptyGroup(model, effort, session.employeeId,
+      text(agent?.name) ?? 'Unknown employee', interrupted);
     groups.set(key, row);
 
     row.sessions += 1;
@@ -119,7 +126,7 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
       if (totals.estimatedCostUsd === null) row.cost_partial = true;
       else row.cost_usd = (row.cost_usd ?? 0) + totals.estimatedCostUsd;
     }
-    for (const event of events.get(id(session)) ?? []) {
+    for (const event of sessionEvents) {
       const field = EVENT_FIELDS[event.kind];
       if (field) (row[field] as number) += event.count;
     }
