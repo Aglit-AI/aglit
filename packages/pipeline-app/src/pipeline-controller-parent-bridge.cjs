@@ -22,6 +22,10 @@ const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).dige
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function clone(value){return JSON.parse(JSON.stringify(value));}
 function readPrivate(file){
+ if(process.platform==='win32'){
+  windows.admitPrivateDirectory(path.dirname(file));
+  return JSON.parse(windows.heldPrivateBytes(file,65536).toString('utf8'));
+ }
  const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>2*1024*1024||typeof process.getuid==='function'&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private owner record required');
  return JSON.parse(fs.readFileSync(file,'utf8'));
 }
@@ -68,7 +72,7 @@ function createControllerParentBridge(options){
  };
  function readExternalOwner(owner){
   const reference=owner.reference;
-  if(process.platform!=='darwin'||owner.kind!=='external'||!uuid.test(owner.attemptId||'')||
+  if(!['darwin','win32'].includes(process.platform)||owner.kind!=='external'||!uuid.test(owner.attemptId||'')||
      reference?.receiptId!==owner.attemptId||!uuid.test(reference.parentCustodyReference||'')||reference.hostExecution)return null;
   const external=path.join(stateRoot,'external');
   try{
@@ -80,6 +84,9 @@ function createControllerParentBridge(options){
       row.attemptDirectory!==reference.attemptDirectory||row.sourceCommit!==owner.sourceCommit||
       row.configRevision!==owner.configRevision||row.authorizationId!==reference.authorization?.id||
       hash(row.request)!==hash(reference.request)||hash(row.verified)!==hash(reference.verified))return null;
+   // Windows restoration only reconstructs an executed command's CLOSED lease.
+   // Unknown preparation, agent and live execution custody remains untouched.
+   if(process.platform==='win32'&&(row.kind!=='command'||row.executionStarted!==true))return null;
    return row;
   }catch{return null;}
  }
@@ -123,11 +130,23 @@ function createControllerParentBridge(options){
    if(row.executionStarted===false)return closedBeforeNativeLaunch(row,commands);
    const receipt=originalExternalCommandReceipt(owner,row)?.receipt;
    if(receipt?.closureConfirmed!==true||typeof receipt.completedAt!=='string'||!Number.isFinite(Date.parse(receipt.completedAt)))return false;
+   if(process.platform==='win32'){
+    const identity=receipt.supervisorIdentity;
+    const qualifiedBirth=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}0Z$/.test(value)&&Number.isFinite(Date.parse(value));
+    if(!identity||!Number.isSafeInteger(identity.pid)||identity.pid<=1||identity.pid!==receipt.supervisorPid||
+       !qualifiedBirth(identity.birth))return false;
+    // Positive original native closure is mandatory; process absence alone is
+    // never authority. A reused PID is harmless only with a qualified DIFFERENT
+    // kernel birth; this reconstructed close handle never signals a process.
+    const actual=require('./windows-process-native.cjs').processInfo(identity.pid);
+    if(actual.alive!==false&&!(actual.alive===true&&qualifiedBirth(actual.birth)&&actual.birth!==identity.birth))return false;
+   }
    return receipt.status==='succeeded'&&receipt.exitCode===0||receipt.status==='failed'&&
       (receipt.exitCode===undefined||Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0);
   }catch{return false;}
  }
  function liveExternalBuild(owner){
+  if(process.platform==='win32')return false;
   try{
    const row=readExternalOwner(owner);
    if(row?.command!=='build'||row.status!=='running'||row.closureConfirmed===true)return false;
