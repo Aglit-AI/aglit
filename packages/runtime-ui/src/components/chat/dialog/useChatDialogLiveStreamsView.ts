@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { LiveStream, SessionConversation } from '@aglit-ai/types';
 import { runtimeAPI } from '../../../api/runtime-api';

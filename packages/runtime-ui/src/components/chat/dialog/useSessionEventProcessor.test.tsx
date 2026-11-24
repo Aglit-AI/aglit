@@ -42,6 +42,7 @@ function ApprovalHarness({ manual = false }: { manual?: boolean }) {
   });
   useSessionEventProcessor({
     sessionId: 'session-1', currentSession, storeSessionKey: 'session-1',
+    authoritativeConversation: null, authoritativeHydratedAt: 0,
     employeeId: 'employee-1', resolvedAgent: null,
     storeSessionEnded: false, storeSessionStopped: manual,
     pendingToolApproval: pending, setPendingToolApproval: setPending,

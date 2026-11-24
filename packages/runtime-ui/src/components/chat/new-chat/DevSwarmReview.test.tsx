@@ -30,7 +30,7 @@ it('reviews the full PR, opens a commit’s inline proof, and switches to its ow
       },
     },
   }));
-  render(<DevSwarmReview employeeId="employee" path="/repo" onClose={jest.fn()} onUnavailable={jest.fn()} />);
+  render(<DevSwarmReview employeeId="employee" path="/repo" onClose={jest.fn()} />);
 
   expect(await screen.findByText('all.ts')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Status' })).toBeTruthy();
@@ -49,7 +49,6 @@ it('reviews the full PR, opens a commit’s inline proof, and switches to its ow
 
 it('keeps the review open when the branch comparison has no pending changes', async () => {
   const url = 'https://github.com/org/repo/compare/master...dev-swarm';
-  const onUnavailable = jest.fn();
   jest.mocked(p1_systemTools.system).mockResolvedValue({
     success: true,
     data: {
@@ -58,9 +57,8 @@ it('keeps the review open when the branch comparison has no pending changes', as
     },
   });
 
-  render(<DevSwarmReview employeeId="employee" path="/repo" onClose={jest.fn()} onUnavailable={onUnavailable} />);
+  render(<DevSwarmReview employeeId="employee" path="/repo" onClose={jest.fn()} />);
 
   expect((await screen.findByRole('link', { name: 'Compare on GitHub' })).getAttribute('href')).toBe(url);
   expect(screen.getByText('No changes on dev-swarm since the default branch.')).toBeTruthy();
-  expect(onUnavailable).not.toHaveBeenCalled();
 });

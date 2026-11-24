@@ -55,15 +55,20 @@ async function scope(storage: FileStorageManager, context: ToolExecutionContext,
     throw Error('Authenticated credential owner required');
   const team = await currentEnrollmentTeam(storage, deviceId, true);
   if (!team?.computers.some(peer => peer.deviceId === deviceId)) throw Error('Current enrolled team required');
+  // Trust is the set of device keys; order and presence fields (names, last
+  // seen) may differ between reads of the same team.
+  const roster = (computers: { deviceId: string; publicKey: string }[]) =>
+    JSON.stringify(computers.map(peer => [peer.deviceId, peer.publicKey]).sort(([a], [b]) => a.localeCompare(b)));
+  const trusted = roster(team.computers);
   const assertCurrent = async () => {
     context.abortSignal?.throwIfAborted();
     const current = await currentModelOwner(storage);
+    if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId)
+      throw Error('Credential owner sign-in changed');
+    if (getLocalSessionDeviceId() !== deviceId) throw Error('Credential device identity changed');
     const latest = await currentEnrollmentTeam(storage, deviceId, true);
-    if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId ||
-        getLocalSessionDeviceId() !== deviceId || !latest || latest.teamId !== team.teamId ||
-        JSON.stringify(latest.computers) !== JSON.stringify(team.computers)) {
-      throw Error('Credential sharing account or enrollment changed');
-    }
+    if (!latest || latest.teamId !== team.teamId) throw Error('Credential team changed');
+    if (roster(latest.computers) !== trusted) throw Error('Credential team computers changed');
   };
   return { owner, deviceId, team, assertCurrent };
 }

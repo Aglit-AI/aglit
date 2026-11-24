@@ -28,7 +28,6 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
-import { getRuntimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWarnings';
@@ -36,7 +35,6 @@ import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
 import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { SessionSubtasksTab } from '../components/chat/SessionSubtasksTab';
-import { matchesRecentChatParticipants } from '../components/recentChatFilters';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
@@ -103,7 +101,7 @@ import {
 } from '../stores/taskFilterPreference';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
-import { resolveMiniChatTitle, useWebChatDockStore } from '../stores/webChatDockStore';
+import { resolveMiniChatTitle } from '../stores/webChatDockStore';
 import {
   formatTaskConversationTitle,
   isGenericConversationTitle,
@@ -2317,7 +2315,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const setTaskStatusScope = (status: 'active' | 'completed' | 'all') =>
     setTaskFilter(filterScopeKey, { status });
   const [chatsOpen, setChatsOpen] = React.useState(false);
-  const openMiniChat = useWebChatDockStore(state => state.openChat);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentWeekStart = calendarWeekStart(new Date(calendarClock));
   const [notificationRecipientOptions, setNotificationRecipientOptions] = React.useState<

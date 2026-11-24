@@ -31,7 +31,10 @@ export interface SessionActivityState {
   canShowRunControls: boolean;
 }
 
-export const hasPendingNativeUserInput = (action: SessionPausedAction | null | undefined): boolean =>
+export const hasPendingNativeUserInput = (
+  // Accepts the session store's and the wire (history summary) paused action.
+  action: Pick<SessionPausedAction, 'status'> & { type?: string; userInputRequest?: unknown } | null | undefined
+): boolean =>
   action?.status === 'pending' && action.type === 'manual' && action.userInputRequest != null;
 
 export const deriveSessionActivityState = (

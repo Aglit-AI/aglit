@@ -11,6 +11,7 @@ import {
   P1ChatSessionContext,
   SessionContext,
   SessionConversation,
+  SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import {
@@ -115,6 +116,11 @@ interface ActivePausedAction {
 const isSessionEntryActive = (session?: ActiveSessionEntry) => {
   return deriveSessionActivityState(session).isRunActive;
 };
+
+/** Rows carry either the wire paused action (history) or the session store's
+ * (live and lifecycle entries); the panel reads only fields both shapes share. */
+const rowPausedAction = (action: P1ChatConversationSummary['pausedAction'] | SessionPausedAction | null | undefined) =>
+  action as P1ChatConversationSummary['pausedAction'];
 
 const isSummaryActive = (summary: P1ChatConversationSummary): boolean => {
   const context = summary.sessionContext as Record<string, unknown> | undefined;
@@ -1577,7 +1583,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           awaitingUserMessage: sourceSummary.awaitingUserMessage ?? sourceSummary.sessionContext?.awaitingUserMessage === true,
         } : {}),
         ...(liveConversation ? {
-          pausedAction: liveConversation.pausedAction,
+          pausedAction: rowPausedAction(liveConversation.pausedAction),
           hasPendingApproval: liveConversation.sessionContext?.hasPendingApproval === true,
         } : {}),
         title: taskTitle || resolveRowTitle(summary, summary.title),
@@ -1619,8 +1625,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         if (isRemoteWorkspaceContext && !existing && !ownerDeviceId) return;
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
         // Live lifecycle fields are authoritative, including explicit false/null on resolution.
-        const pausedAction = activeEntry.pausedAction !== undefined
-          ? activeEntry.pausedAction : existing?.summary.pausedAction;
+        const pausedAction = rowPausedAction(activeEntry.pausedAction !== undefined
+          ? activeEntry.pausedAction : existing?.summary.pausedAction);
         const pendingFlag = activeEntry.hasPendingApproval ??
           Boolean(pausedAction?.status === 'pending' && pausedAction.type !== 'manual');
         const awaitingUserMessage = activeEntry.awaitingUserMessage ??

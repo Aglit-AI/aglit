@@ -37,7 +37,7 @@ import MarkdownRenderer, {
   getSessionMediaIdentitiesFromMarkdown,
   getSessionMediaIdentity,
 } from '../../MarkdownRenderer';
-import { ExpandableSecureImage, ExpandableSecureVideo, openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
+import { ExpandableSecureVideo, openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
 import { SecureAudio, SecureImage } from '../../shared/SecureMedia';
 import { FormattedToolRequestAndResponse, hasFormattedView } from '../FormattedToolRequestAndResponse';
 import { stripPastedTags } from '../PastedContentInput';
@@ -51,7 +51,6 @@ import {
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { TimelinePreviewViewport } from '../tool-previews/TimelinePreviewViewport';
-import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS } from '../tool-previews/TimelineToolPreviewContext';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
 import { isTaskMessage, TaskMessagePreview } from '../tools/response/system/TaskMessagePreview';

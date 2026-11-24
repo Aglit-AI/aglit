@@ -42,7 +42,6 @@ import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManag
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
 import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
-import { createDesktopPublicApiClient } from '../../../lib/publicApiClient';
 import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useToast } from '../../../hooks/useToast';
@@ -6387,6 +6386,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!nativeHistoryReadOnly && canReplyToNativeInput && pendingNativeInput &&
           trimmedMessage && !hasPendingAttachments) {
         const { id, sessionId: replySessionId } = pendingNativeInput;
+        if (!replySessionId) {
+          showError('Open the original chat to answer this question.');
+          return;
+        }
         const replyDeviceId = resolveSessionActionDeviceId(
           sessionForTimeline, null, effectiveRemoteDeviceId
         );
@@ -7002,7 +7005,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onRequestStreamSelect(streamOwner ?? undefined);
           return;
         }
-        openLiveStreamWithTracking(target.sessionId || targetSessionId, target.streamId);
+        openLiveStreamWithTracking(target.sessionId || targetSessionId, target.streamId, 'activity_preview');
       };
       if (clickAction === 'open-desktop-fullscreen') {
         if (stream.targetAvailability === 'unavailable') openAudit();

@@ -22,7 +22,7 @@ export function openLiveStreamDesktop(
   }
   return openRegisteredDeviceStream({
     ...stream,
-    registeredDeviceId: getRegisteredDeviceStreamId(stream) || scope.deviceId,
+    registeredDeviceId: getRegisteredDeviceStreamId(stream) || scope.deviceId || undefined,
   }, scope.employeeId);
 }
 

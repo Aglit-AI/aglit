@@ -74,7 +74,7 @@ export function usePendingApprovalGroups(
           if (!response.success || !data || data.action !== 'list_pending_requests' ||
               !data.success || !Array.isArray(data.conversations)) throw new Error('Requests unavailable');
           const rows: PendingApprovalItem[] = [];
-          for (const conversation of data.conversations as SessionConversation[]) {
+          for (const conversation of data.conversations as unknown as SessionConversation[]) {
             const target = page.find(target => target.sessionId === conversation.id && target.employeeId === conversation.employeeId);
             if (!target) throw new Error('Unexpected approval chat scope');
             if (snapshot.matchesUser && !snapshot.matchesUser(conversation)) continue;

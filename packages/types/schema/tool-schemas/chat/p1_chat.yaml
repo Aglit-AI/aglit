@@ -53,6 +53,12 @@ $defs:
       nativeSourceSessionId:
         type: string
         description: Original owning session projected by the authenticated history reader.
+      nativeSelected:
+        type: boolean
+        description: This native history row is the selected continuation of its source session. Presentation only.
+      hasPendingApproval:
+        type: boolean
+        description: The session has a pending tool approval. Presentation only; approvals are authorized separately.
       nextMessageCursor:
         type: [string, 'null']
         description: Opaque cursor for the next authorized native history page.

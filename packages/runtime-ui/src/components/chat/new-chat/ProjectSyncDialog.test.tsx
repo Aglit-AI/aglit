@@ -13,7 +13,7 @@ jest.mock('../../settings/PhoneFolderSyncSettings', () => ({ PhoneFolderSyncSett
 
 const request = jest.fn();
 const project = { id: 'replica', name: 'Monorepo', local_path: '/repo', enabled: true, status: 'current', account_group_id: 'group' };
-const props = { employeeId: 'employee', teamId: 'team-a', path: '/repo', onClose: jest.fn(), onSaved: jest.fn() };
+const props = { employeeId: 'employee', teamId: 'team-a', path: '/repo', onClose: jest.fn(), onSaved: jest.fn(), onSelect: jest.fn() };
 beforeEach(() => {
   request.mockReset();
   jest.mocked(getRuntimeAPI).mockReturnValue({ requestEndpoint: request } as unknown as ReturnType<typeof getRuntimeAPI>);

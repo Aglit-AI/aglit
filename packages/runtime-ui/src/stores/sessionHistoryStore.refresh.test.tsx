@@ -14,7 +14,7 @@ jest.mock('./remoteScopeStore', () => ({ useRemoteScopeStore: { getState: () => 
 jest.mock('./remoteBootstrapStore', () => ({ useRemoteBootstrapStore: { getState: () => ({ remoteAccountLabel: account }) } }));
 jest.mock('./sessionStreamingStore', () => ({ useSessionStreamingStore: { getState: () => ({ reconcileHistorySummaries: jest.fn() }) } }));
 
-async function history() {
+async function loadHistoryStore() {
   return (await import('./sessionHistoryStore')).useSessionHistoryStore;
 }
 
@@ -35,7 +35,7 @@ beforeEach(() => {
 });
 
 it('retains employee filters and all loaded pages on argument-free live refresh', async () => {
-  const store = await history();
+  const store = await loadHistoryStore();
   const options = { remoteAuthUserEmail: 'owner@example.test', employeeScope: { deviceId: 'device-a' } };
   await store.getState().loadRecentConversations(50, 'agent-a', 0, options);
   await store.getState().loadRecentConversations(50, 'agent-a', 50, options);
@@ -51,7 +51,7 @@ it('retains employee filters and all loaded pages on argument-free live refresh'
 });
 
 it('does not let live refresh replace an in-flight next page', async () => {
-  const store = await history();
+  const store = await loadHistoryStore();
   await store.getState().loadRecentConversations(50, 'agent-a', 0);
   const response = await fetchJson('GET', '/chats?offset=50&limit=50&employeeId=agent-a');
   fetchJson.mockClear();
@@ -67,7 +67,7 @@ it('does not let live refresh replace an in-flight next page', async () => {
 });
 
 it('does not inherit another account’s active query', async () => {
-  const store = await history();
+  const store = await loadHistoryStore();
   await store.getState().loadRecentConversations(50, 'agent-a', 0);
   account = 'another@example.test';
   await store.getState().loadRecentConversations(undefined, undefined, undefined, { force: true });
@@ -77,7 +77,7 @@ it('does not inherit another account’s active query', async () => {
 });
 
 it('refreshes the query restored from cache instead of the last network query', async () => {
-  const store = await history();
+  const store = await loadHistoryStore();
   await store.getState().loadRecentConversations(50, 'agent-a', 0);
   await store.getState().loadRecentConversations(10, 'agent-b', 0);
   await store.getState().loadRecentConversations(50, 'agent-a', 0);

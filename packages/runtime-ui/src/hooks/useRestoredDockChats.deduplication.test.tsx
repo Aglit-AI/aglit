@@ -251,7 +251,7 @@ it('keeps saved checks in flight when an explicitly opened chat joins the dock',
   };
   mockGetChat.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   const { result, rerender } = renderHook(({ chats }: { chats: MiniChatDescriptor[] }) => useRestoredDockChatState(chats, account), {
-    initialProps: { chats: [saved] },
+    initialProps: { chats: [saved] as MiniChatDescriptor[] },
   });
   await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
   const signal = mockGetChat.mock.calls[0][4].signal as AbortSignal;
