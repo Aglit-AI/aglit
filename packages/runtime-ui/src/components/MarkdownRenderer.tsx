@@ -117,7 +117,7 @@ const SessionMediaLink = ({
   );
 };
 
-const isSessionAssetLink = (href: string | undefined): href is string => {
+const isSessionAssetLink = (href: string | undefined): boolean => {
   if (!href) return false;
   return (
     href.startsWith('/session-assets/') ||
@@ -867,7 +867,7 @@ const MarkdownRendererInner = ({
             </SessionMediaLink>
           );
         }
-        if (isSessionAssetLink(href)) {
+        if (href && isSessionAssetLink(href)) {
           return (
             <SessionAssetFileLink href={href} className={className}>
               {children}

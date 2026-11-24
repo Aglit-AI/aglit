@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Download, Eye, Key, List, ListTodo, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
+import { Download, Eye, Key, ListTodo, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
 
 import {
   ExecuteToolsBatchIcons,

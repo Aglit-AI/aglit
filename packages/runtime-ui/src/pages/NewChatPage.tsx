@@ -2519,7 +2519,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [desktopStageTarget, setDesktopStageTarget] = React.useState<{
     stream: LiveStream;
     sessionId: string | null;
-    employeeId: string;
+    employeeId: string | null;
     deviceId?: string | null;
   } | null>(null);
   const selectMountedDesktop = React.useCallback((target: NonNullable<typeof desktopStageTarget>) => {

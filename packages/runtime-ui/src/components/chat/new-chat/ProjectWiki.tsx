@@ -132,7 +132,8 @@ async function requestWiki(props: Props, page?: string) {
     if (result.deferred) throw Error('The project computer is still opening the wiki.');
     throw Error(details || 'Couldn’t load the project wiki.');
   }
-  const wiki = result.data && 'project_wiki' in result.data ? result.data.project_wiki : undefined;
+  const wiki = result.data && 'project_wiki' in result.data
+    ? result.data.project_wiki as { pages: WikiPage[]; page?: WikiDocument } | undefined : undefined;
   if (!wiki) throw Error('Couldn’t load the project wiki.');
   return wiki;
 }

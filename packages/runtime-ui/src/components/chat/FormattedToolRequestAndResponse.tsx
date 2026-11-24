@@ -21,7 +21,6 @@ import { useToolPresentationStore } from '../../stores/toolPresentationStore';
 import { ApprovalRequestFallback, buildSafeApprovalRequestRows } from './ApprovalRequestFallback';
 import { resolveDesktopPlatformIconDataUri } from './shared/DesktopPlatformIcon';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
-import { ToolIcon } from './shared/ToolIcon';
 import {
   ToolPreviewPresentationProvider,
   useToolPreviewPresentation,

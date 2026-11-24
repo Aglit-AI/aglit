@@ -177,7 +177,7 @@ function ToolDetailDialogComponent({
   } as ToolExecutionRecord, [rawExecution]);
   const { previewRef: auditPreviewRef, execution: hydratedExecution } = useVisibleFilePreviewExecution(
     auditSourceExecution,
-    sessionId ?? auditSourceExecution.sessionId ?? undefined,
+    sessionId ?? (typeof auditSourceExecution.sessionId === 'string' ? auditSourceExecution.sessionId : undefined),
     Boolean(rawExecution)
   );
   const execution = rawExecution ? hydratedExecution : null;
@@ -616,10 +616,10 @@ function ToolDetailDialogComponent({
       const metadata = detailExecution ? resolveToolPreviewMetadata(detailExecution) : undefined;
       return {
         ...existing,
-        sessionId: existing.sessionId || derivedSessionId || undefined,
+        sessionId: existing.sessionId || derivedSessionId || '',
         employeeId: existing.employeeId ||
           (typeof metadata?.employeeId === 'string' ? metadata.employeeId : undefined) ||
-          employeeId || undefined,
+          employeeId || '',
       };
     }
     if (!auditEvidence?.path || !/\.(png|jpe?g|webp|gif)(?:[?#]|$)/i.test(auditEvidence.path) || !detailExecution) return null;
@@ -632,7 +632,8 @@ function ToolDetailDialogComponent({
       appName: 'Saved tool evidence',
       windowId: '',
       windowName: detailPresentation.actionTitle,
-      sessionId: derivedSessionId ?? undefined,
+      sessionId: derivedSessionId ?? '',
+      employeeId: employeeId || '',
       timestamp,
       status: 'ended',
       targetAvailability: 'unavailable',

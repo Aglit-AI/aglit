@@ -1,4 +1,3 @@
-import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server.node';
 import { supportsBillingPresentation } from './billingPresentation';
 import { SharedSubscriptionSettings } from '../components/settings/SharedSubscriptionSettings';

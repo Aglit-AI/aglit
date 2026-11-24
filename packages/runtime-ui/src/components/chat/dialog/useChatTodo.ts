@@ -141,7 +141,9 @@ export const useChatTodo = ({
       try {
         let inflight = queuedTodoRefreshInflight.get(refreshKey);
         if (!inflight) {
-          const request: Promise<QueuedTodoSnapshot | null> = (async () => {
+          // Assigned before the first await resumes; the closure only compares it.
+          let request!: Promise<QueuedTodoSnapshot | null>;
+          request = (async () => {
             const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos from Console', {
               deviceId: deviceId ?? undefined,
               employeeId: effectiveEmployeeId,

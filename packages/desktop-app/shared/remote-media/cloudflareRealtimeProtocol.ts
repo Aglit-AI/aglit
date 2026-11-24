@@ -190,6 +190,8 @@ export type RemoteDesktopInputAck = {
 };
 
 export interface RemoteDesktopInputTransport {
+  /** The data channel label, when the transport is an RTCDataChannel. */
+  readonly label?: string;
   readonly readyState: RTCDataChannelState;
   readonly bufferedAmount: number;
   send(payload: string): void;

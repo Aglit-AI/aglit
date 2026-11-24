@@ -22,7 +22,7 @@ export function TeamApprovalRecovery({ account, teamId, onDeleted }: {
     const controller = new AbortController();
     setTeams([]); setSelected(undefined); setError('');
     void client.invoke('/team/access', {}, { signal: controller.signal }).then(snapshot => {
-      if (!controller.signal.aborted) setTeams(snapshot.teams.filter(team => team.canManage &&
+      if (!controller.signal.aborted) setTeams(('teams' in snapshot ? snapshot.teams : []).filter(team => team.canManage &&
         (!teamId || team.teamId === teamId)));
     }).catch(() => { if (!controller.signal.aborted) setError('Could not load teams for recovery.'); });
     return () => controller.abort();

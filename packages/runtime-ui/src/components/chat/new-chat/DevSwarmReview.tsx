@@ -272,7 +272,7 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
     <style>{plannotatorTheme}</style>
     <GuideHostProvider value={host}>
       <Suspense fallback={<p className="text-sm text-[var(--aglit-color-secondary)]">Loading review…</p>}>
-        <GuideView bare guide={guide} reviewed={reviewed}
+        <GuideView bare guide={{ ...guide, reviewed }} reviewed={reviewed}
           onToggleReviewed={index => setReviewed(previous => guide.sections.map((_, position) => position === index ? !previous[position] : !!previous[position]))}
           focusedFile={focusedFile} onFocusFile={setFocusedFile} fitFileHeights
           unplacedAction={<div className="flex min-w-0 flex-wrap items-center gap-2">
