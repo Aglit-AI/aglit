@@ -2,6 +2,7 @@ export interface PipelineHealth {
   lease: 'held' | 'unheld' | 'missing' | 'unknown';
   catalogStatus: 'available' | 'missing' | 'unavailable';
   incomplete: boolean;
+  lastError?: string;
   repositories: {
     id: string;
     branch: string | null;
