@@ -22,12 +22,16 @@ export function useTimelineEntryMotion(
       ?.querySelectorAll<HTMLElement>('[data-timeline-entry-key]')
       .forEach(node => {
         if (!appended.has(node.dataset.timelineEntryKey ?? '') || !node.animate) return;
+        const motion = window.getComputedStyle(node);
         const animation = node.animate(
           [
-            { opacity: 0, transform: 'translateY(6px)' },
-            { opacity: 1, transform: 'translateY(0)' },
+            { opacity: 0, translate: '0 4px' },
+            { opacity: 1, translate: 'none' },
           ],
-          { duration: 180, easing: 'ease-out' }
+          {
+            duration: Number.parseFloat(motion.getPropertyValue('--aglit-motion-medium')) || 200,
+            easing: motion.getPropertyValue('--aglit-motion-ease').trim() || 'ease-out',
+          }
         );
         animationsRef.current.add(animation);
         animation.finished.then(

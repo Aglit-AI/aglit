@@ -1,0 +1,96 @@
+:root {
+  --aglit-motion-fast: 120ms;
+  --aglit-motion-medium: 200ms;
+  --aglit-motion-slow: 320ms;
+  --aglit-motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --aglit-motion-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+@keyframes aglit-motion-anchor-in {
+  from { scale: 0.96; opacity: 0; }
+}
+
+@keyframes aglit-motion-rise-in {
+  from { translate: 0 var(--aglit-motion-rise, 8px); opacity: 0; }
+}
+
+@keyframes aglit-motion-backdrop-in {
+  from { opacity: 0; }
+}
+
+@keyframes aglit-motion-shimmer {
+  from { transform: translateX(-100%); opacity: 0; }
+  30%, 70% { opacity: 1; }
+  to { transform: translateX(100%); opacity: 0; }
+}
+
+:is(.aglit-motion-pop:not([data-motion-state='closed']),
+    [data-responsive-overlay-layout='desktop']:not([role='dialog'], .aglit-motion-pop *),
+    .aglit-motion-anchored-dialog:not([data-responsive-overlay] *, .aglit-motion-pop *)) {
+  transform-origin: var(--aglit-motion-origin, top center);
+  animation: aglit-motion-anchor-in var(--aglit-motion-medium) var(--aglit-motion-spring);
+}
+
+:is(.aglit-motion-dialog,
+    .aglit-motion-page:not([data-motion-state='closed']),
+    [data-responsive-overlay-layout='mobile-sheet']:not(.aglit-motion-page *),
+    [data-dialog-root]:not(.aglit-dialog-mobile-page) [data-dialog-layout='modal']) {
+  animation: aglit-motion-rise-in var(--aglit-motion-slow) var(--aglit-motion-ease);
+}
+
+:is(.aglit-motion-fade, [data-dialog-root]:not(.aglit-dialog-mobile-page)):not([data-motion-state='closed']) {
+  animation: aglit-motion-backdrop-in var(--aglit-motion-medium) var(--aglit-motion-ease);
+}
+
+[data-aglit-motion-card] {
+  --aglit-motion-rise: 6px;
+  animation: aglit-motion-rise-in var(--aglit-motion-slow) var(--aglit-motion-ease)
+    var(--aglit-motion-delay, 0ms) backwards;
+}
+
+[data-aglit-motion-card]:nth-child(2) { --aglit-motion-delay: 24ms; }
+[data-aglit-motion-card]:nth-child(3) { --aglit-motion-delay: 48ms; }
+[data-aglit-motion-card]:nth-child(n+4) { --aglit-motion-delay: 72ms; }
+
+.aglit-motion-loading {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: transparent;
+  border-radius: 6px;
+  background: var(--aglit-sunken, #eceef1);
+}
+
+.aglit-motion-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.72), transparent);
+  animation: aglit-motion-shimmer 1.6s linear infinite;
+}
+
+:where(button:not(:disabled, [aria-disabled='true'], [role='scrollbar'])) {
+  transition: scale var(--aglit-motion-fast) var(--aglit-motion-ease),
+    opacity var(--aglit-motion-fast) var(--aglit-motion-ease);
+}
+
+button:where(:not(:disabled, [aria-disabled='true'], [role='scrollbar'])):active {
+  scale: 0.97;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --aglit-motion-fast: 0ms;
+    --aglit-motion-medium: 0ms;
+    --aglit-motion-slow: 0ms;
+  }
+
+  [data-aglit-motion-card], .aglit-motion-loading::after { animation: none; }
+  button:active { scale: none; }
+}
+
+@media (forced-colors: active) {
+  .aglit-motion-loading { color: CanvasText; }
+  .aglit-motion-loading::after { display: none; }
+}
