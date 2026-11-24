@@ -366,21 +366,50 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    const actual=await activateConfirmed(restored,next,receipt,activation,relocation);active=next;phase='active';return actual;}finally{await relocation?.close?.();}
   });
  }
+ // A busy build host always has some step running, so an installed update that
+ // reopened admission between attempts never saw zero owners and waited forever.
+ // Hold the drain (no new steps start; running ones finish) across attempts for
+ // up to PROMOTION_HOLD_MS, then release it for PROMOTION_BACKOFF_MS so queued
+ // work can run before the next try. If the updater stops asking for
+ // PROMOTION_IDLE_MS, the drain is released as well.
+ const PROMOTION_HOLD_MS=45*60_000,PROMOTION_BACKOFF_MS=30*60_000,PROMOTION_IDLE_MS=20*60_000;
+ let promotionDrain,promotionBackoffUntil=0;
+ function releasePromotionDrain(drainId){
+  return serialize(async()=>{
+   if(!promotionDrain||promotionDrain.drainId!==drainId)return;
+   clearTimeout(promotionDrain.idle);promotionDrain=undefined;
+   if(active&&!stopped&&!active.hasExited()&&phase==='active')await active.peer.call('cancelControllerDrain',[drainId]).catch(()=>{});
+  });
+ }
  async function prepareInstalledPromotion(){
   return serialize(async()=>{
    if(!active||stopped||phase!=='active')throw error();
+   if(!promotionDrain&&Date.now()<promotionBackoffUntil)
+    throw Error('Installed bootstrap update paused so queued pipeline work can run; retrying at '+new Date(promotionBackoffUntil).toISOString());
    phase='draining';
-   if(inFlight){phase='active';throw Error('Waiting for bounded pipeline operations before installed activation');}
+   if(inFlight&&!promotionDrain){phase='active';throw Error('Waiting for bounded pipeline operations before installed activation');}
    let requested;try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
+   if(promotionDrain&&promotionDrain.drainId!==requested.drainId){clearTimeout(promotionDrain.idle);promotionDrain=undefined;}
+   const forget=()=>{if(promotionDrain){clearTimeout(promotionDrain.idle);promotionDrain=undefined;}};
    let proof;
    try{proof=await active.peer.call('inspectControllerDrain');}
-   catch(error){await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw error;}
+   catch(error){forget();await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw error;}
    // Unlike a worker-only update, a new API parent cannot inherit JS-held
-   // native leases. Wait for positive closure; retry without pausing packages.
-   if(!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
-    await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';
-    throw Error('Installed bootstrap update is waiting for pipeline owners to close ('+(proof?.operationInFlight?'operation in flight, ':'')+(Number.isSafeInteger(proof?.ownerCount)?proof.ownerCount:Array.isArray(proof?.owners)?proof.owners.length:'unknown')+' owners)');
+   // native leases. Wait for positive closure under the held drain.
+   if(inFlight||!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
+    const owners=(proof?.operationInFlight||inFlight?'operation in flight, ':'')+(Number.isSafeInteger(proof?.ownerCount)?proof.ownerCount:Array.isArray(proof?.owners)?proof.owners.length:'unknown')+' owners';
+    const since=promotionDrain?.since??Date.now();
+    if(proof?.drainId!==requested.drainId||Date.now()-since>=PROMOTION_HOLD_MS){
+     forget();promotionBackoffUntil=Date.now()+PROMOTION_BACKOFF_MS;
+     await active.peer.call('cancelControllerDrain',[requested.drainId]).catch(()=>{});phase='active';
+     throw Error('Installed bootstrap update released its pipeline drain after '+Math.round((Date.now()-since)/60_000)+' min ('+owners+'); retrying later');
+    }
+    if(promotionDrain)clearTimeout(promotionDrain.idle);
+    const drainId=requested.drainId,idle=setTimeout(()=>{void releasePromotionDrain(drainId);},PROMOTION_IDLE_MS);idle.unref?.();
+    promotionDrain={drainId,since,idle};phase='active';
+    throw Error('Installed bootstrap update is holding new pipeline steps while running owners close ('+owners+', '+Math.round((Date.now()-since)/60_000)+' of '+PROMOTION_HOLD_MS/60_000+' min)');
    }
+   forget();promotionBackoffUntil=0;
    const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;
    await persist({version:1,phase:'installing',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
    await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();resident=undefined;await retention.close();retainedOwners=false;phase='installing';
