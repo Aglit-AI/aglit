@@ -1,3 +1,4 @@
+import type { RemoteSurfaceAuthDiagnostic } from '../utils/remoteSurfaceAuthApi';
 import { create } from 'zustand';
 
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
@@ -26,6 +27,7 @@ type RemoteBootstrapStoreState = {
   onDeleteRemoteHeaderDevice: ((deviceId: string) => void | Promise<void>) | null;
   onTwoFactorComplete: (() => void) | null;
   error: string | null;
+  connectionFailure: RemoteSurfaceAuthDiagnostic | null;
   setBootstrapState: (
     patch: Partial<Omit<RemoteBootstrapStoreState, 'setBootstrapState' | 'resetBootstrapState'>>
   ) => void;
@@ -51,6 +53,7 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   onDeleteRemoteHeaderDevice: null,
   onTwoFactorComplete: null,
   error: null,
+  connectionFailure: null,
 };
 
 export const useRemoteBootstrapStore = create<RemoteBootstrapStoreState>(set => ({

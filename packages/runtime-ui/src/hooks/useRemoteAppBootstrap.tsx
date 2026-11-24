@@ -1,3 +1,4 @@
+import type { RemoteSurfaceAuthDiagnostic, RemoteSurfaceAuthResult } from '../utils/remoteSurfaceAuthApi';
 import { isStandaloneServer } from '../config/standaloneServer';
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import { executeTool } from './useToolsAPI';
@@ -1022,6 +1023,7 @@ export interface RemoteAppBootstrapState {
   onRetry: () => void;
   retryLabel: string;
   error: string | null;
+  connectionFailure: RemoteSurfaceAuthDiagnostic | null;
 }
 
 export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
@@ -1208,6 +1210,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
   const { isInitializing, error, setIsInitializing, setError, routePending } =
     useRemoteRouteBootstrapState(bootstrapRouteKey);
+  const [authResponseDiagnostic, setAuthResponseDiagnostic] = useState<{
+    routeKey: string; detail: RemoteSurfaceAuthDiagnostic;
+  } | null>(null);
   const [isOAuthCallbackPending, setIsOAuthCallbackPending] = useState(hasHostedOAuthCallback);
   const [hasOAuthCallbackFailed, setHasOAuthCallbackFailed] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -1814,6 +1819,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
 
     authCheckInFlightScopeRef.current = authScopeKey;
+    setAuthResponseDiagnostic(null);
+    const noteAuthResponse = (result: RemoteSurfaceAuthResult | null | undefined) => {
+      if (isCurrentAuthCheck() && result?.diagnostic) {
+        setAuthResponseDiagnostic({ routeKey: bootstrapRouteKey, detail: result.diagnostic });
+      }
+    };
     try {
       // Canonical Chats/Tasks URLs use device scope. Revalidating the
       // same backend-resolved scope must not tear down its chat or roster.
@@ -1847,6 +1858,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               }
             : {}),
         });
+        noteAuthResponse(result);
         return result;
       };
 
@@ -1942,6 +1954,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           })
         : null;
       if (!isCurrentAuthCheck()) return;
+      noteAuthResponse(restored?.response);
       payload = (restored?.session?.payload as RemoteSurfaceAuthPayload | undefined) ?? payload;
       if (
         payload?.reason === REMOTE_ENROLLMENT_UNAVAILABLE ||
@@ -2100,6 +2113,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               authenticatedEmail: authenticatedAccountEmail,
               isCurrent: isCurrentAuthCheck,
             });
+            noteAuthResponse(result?.response);
             freshAuthenticationPayload = (result?.session?.payload as RemoteSurfaceAuthPayload | undefined)
               ?? result?.response?.payload ?? null;
             bootstrap = result?.session?.bootstrap ?? null;
@@ -2450,6 +2464,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
     }
   }, [
+    bootstrapRouteKey,
     bootstrapRouteTarget,
     hasOAuthCallbackFailed,
     canPromptForRemoteLogin,
@@ -2756,6 +2771,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const effectiveRemoteHeaderSelectedDeviceId =
     deviceId || remoteHeaderSelectedDeviceId || effectiveRemoteHeaderDevices[0]?.deviceId || null;
   const bootstrapError = isRemoteScopeSwitching || isInitializing ? null : error;
+  const connectionFailure = bootstrapError && authResponseDiagnostic?.routeKey === bootstrapRouteKey
+    ? authResponseDiagnostic.detail : null;
   const acceptedDeviceApprovalPending = Boolean(pendingDeviceApprovalId &&
     pendingDeviceApprovalId === (routeDeviceId || effectiveRemoteHeaderSelectedDeviceId || deviceId));
   const status: RemoteBootstrapStatus = acceptedDeviceApprovalPending || (!routePending && showTwoFactorPage)
@@ -3055,10 +3072,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
       onTwoFactorComplete: handleTwoFactorComplete,
       error: bootstrapError,
+      connectionFailure,
     });
   }, [
     accountScopeEmail,
     bootstrapError,
+    connectionFailure,
     effectiveRemoteHeaderDevices,
     effectiveRemoteHeaderSelectedDeviceId,
     handleAccountLogout,
@@ -3088,5 +3107,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onRetry: handleRetry,
     retryLabel,
     error: bootstrapError,
+    connectionFailure,
   };
 }

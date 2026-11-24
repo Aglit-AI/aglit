@@ -1,6 +1,6 @@
 import { RuntimeApiEndpoint, type RuntimeApiEndpointType } from '@aglit-ai/types';
 import { remoteSessionBytesToBase64 } from '@aglit-ai/crypto/remote-session-crypto';
-import { logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
+import { logRemoteAuthDiagnostic, remoteAuthDiagnosticReason } from '@aglit-ai/public-api-client/browser-device-identity';
 
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
@@ -32,10 +32,32 @@ export type RemoteSurfaceAuthPayload = {
   [key: string]: unknown;
 };
 
+// Support details deliberately exclude identifiers, URLs, credentials and raw response text.
+export type RemoteSurfaceAuthDiagnostic = {
+  endpoint: 'auth' | 'auth/session';
+  status: number | null;
+  reason: string;
+  authenticated?: boolean;
+  requiresTwoFactor?: boolean;
+  requiresEmail?: boolean;
+};
+
+const projectAuthDiagnostic = (
+  endpoint: RemoteSurfaceAuthDiagnostic['endpoint'], status: number, payload: RemoteSurfaceAuthPayload | null | undefined
+): RemoteSurfaceAuthDiagnostic => ({
+  endpoint,
+  status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
+  reason: remoteAuthDiagnosticReason(payload?.reason),
+  ...(typeof payload?.authenticated === 'boolean' ? { authenticated: payload.authenticated } : {}),
+  ...(typeof payload?.requiresTwoFactor === 'boolean' ? { requiresTwoFactor: payload.requiresTwoFactor } : {}),
+  ...(typeof payload?.requiresEmail === 'boolean' ? { requiresEmail: payload.requiresEmail } : {}),
+});
+
 export type RemoteSurfaceAuthResult = {
   ok: boolean;
   status: number;
   payload: RemoteSurfaceAuthPayload | null;
+  diagnostic?: RemoteSurfaceAuthDiagnostic;
 };
 
 export const REMOTE_ENROLLMENT_UNAVAILABLE = 'enrollment_unavailable';
@@ -147,6 +169,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
     !options.resetChallenge &&
     Boolean(getRemoteSessionToken());
   const authSignal = createRemoteSurfaceAuthSignal(options.timeoutMs);
+  const diagnosticEndpoint = establishedSessionRead ? 'auth/session' : 'auth';
   try {
     const requestEndpoint = establishedSessionRead
       ? RuntimeApiEndpoint.CHECK_ESTABLISHED_REMOTE_AUTH
@@ -175,6 +198,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
       ok: true,
       status: 200,
       payload: payload ?? null,
+      diagnostic: projectAuthDiagnostic(diagnosticEndpoint, 200, payload),
     };
   } catch (error) {
     const status =
@@ -195,6 +219,8 @@ const requestRemoteSurfaceAuthEndpoint = async (
     return {
       ok: false,
       status,
+      // Project the actual response before the client supplies a retry hint.
+      diagnostic: projectAuthDiagnostic(diagnosticEndpoint, status, payload),
       payload: establishedSessionRead && status === 401 && !payload?.reason
         ? { ...payload, reason: 'invalid_session' }
         : payload,
