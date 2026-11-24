@@ -103,6 +103,9 @@ import { ProjectSyncDialog } from '../components/chat/new-chat/ProjectSyncDialog
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
 import {
   NewChatSubmissionPreview,
+  buildSubmissionPreviewAttachments,
+  revokeSubmissionPreviewAttachments,
+  type SubmissionPreview,
   useNewChatSubmissionPreview,
   useNewChatSubmissionHandoff,
 } from '../components/chat/new-chat/NewChatSubmissionPreview';
@@ -1988,6 +1991,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [launchingText, setLaunchingText] = React.useState(false);
   const { pendingSubmission, beginSubmission, hideSubmission, endSubmission } =
     useNewChatSubmissionPreview();
+  // A submitted first turn already lays the page out as its open chat; only the
+  // session id is still on its way.
+  const chatPanelPending = Boolean(pendingSubmission && !pendingSubmission.windowed);
   const {
     retain: retainSubmissionHandoff,
     select: selectSubmissionHandoff,
@@ -2628,7 +2634,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   // The new-chat desktop stage keeps its connection/loading surface at every width.
   // Compact employee previews belong to an existing conversation, not the empty stage.
   const shouldUseCompactStreamStage =
-    Boolean(concreteRouteSessionId || (pendingSubmission && !pendingSubmission.windowed)) &&
+    Boolean(concreteRouteSessionId || chatPanelPending) &&
     shouldUseCompactStreamThumbnails({
       isCompactWindow: isCompactStreamViewport,
       hasExpandedLiveStream: Boolean(expandedLiveStream),
@@ -3321,6 +3327,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         // The attachment store revokes previewUrl as soon as the composer clears. Keep the
         // optimistic timeline preview alive until the uploaded session asset replaces it.
         localUri: `data:${mimeType};base64,${base64}`,
+        // previewUrl is the composer's object URL, revoked with it; the data URL stays valid.
+        previewUrl: undefined,
       };
     },
     []
@@ -4188,16 +4196,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
           deviceId: effectiveRemoteDeviceId ?? null,
           authEpoch: useRemoteScopeStore.getState().cacheEpoch,
         };
-        if (
-          !beginSubmission({
-            message: effectiveDraft.trim(),
-            windowed: shouldOpenNewChatAsMiniChat(),
-            agentName: agentDisplayName,
-            attachmentNames: pendingAttachments.map(
-              attachment => attachment.name || attachment.file.name
-            ),
-          })
-        ) {
+        const submissionWindowed = shouldOpenNewChatAsMiniChat();
+        const submittedPreview: SubmissionPreview = {
+          message: effectiveDraft.trim(),
+          windowed: submissionWindowed,
+          agentName: agentDisplayName,
+          attachmentNames: pendingAttachments.map(
+            attachment => attachment.name || attachment.file.name
+          ),
+          // The composer revokes its own preview URLs when it clears; the timeline keeps these.
+          attachments: submissionWindowed ? undefined : buildSubmissionPreviewAttachments(pendingAttachments),
+        };
+        if (!beginSubmission(submittedPreview)) {
+          revokeSubmissionPreviewAttachments(submittedPreview);
           return;
         }
         handleDraftChange('');
@@ -4263,11 +4274,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           setDraftSessionId(null);
           retainSubmissionHandoff(
             { ...submissionScope, sessionId: resolvedSessionId, employeeId: launchEmployeeId },
-            {
-              message: trimmedDraft,
-              attachmentNames: pendingAttachments.map(a => a.name || a.file.name),
-              agentName: agentDisplayName,
-            }
+            { ...submittedPreview, windowed: undefined }
           );
           clearDraftProject();
           openLaunchedTextChat(resolvedSessionId, launchEmployeeId, trimmedDraft);
@@ -4280,6 +4287,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           });
         } catch (error) {
           clearSubmissionHandoff();
+          revokeSubmissionPreviewAttachments(submittedPreview);
           // The launched chat owns retries after handoff. Restoring here would
           // duplicate its text and attachments in a subsequent new chat.
           if (!launchHandedOff) restoreSubmittedDraft();
@@ -4688,7 +4696,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     (employeeConnectionPending && (!activeChatSessionId || pairingRequired || Boolean(remoteBootstrapError))) ||
     Boolean(participantBaseStream && !isVisualLiveStream(participantBaseStream));
   const showConversationTextOnly = shouldShowConversationTextOnly({
-    hasActiveChat: Boolean(activeChatSessionId),
+    hasActiveChat: Boolean(activeChatSessionId) || chatPanelPending,
     participantDesktopOpen,
     hasStreamStageSurface: showVmStreamStage && Boolean(participantBaseStream || streamStagePrimaryConfiguredStream),
     isRemoteLaunchedDesktopView: vmDisplayVisible && isRemoteLaunchedDesktopView,
@@ -4796,7 +4804,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       defaultCompactDesktopPreview
     );
   const rightChatPanelOpen = Boolean(
-    activeChatSessionId || (pendingSubmission && !pendingSubmission.windowed)
+    activeChatSessionId || chatPanelPending
   );
   // A chat expanded beside the stream is the focus: windowed chats move left of it.
   useExpandedChatDockInset(
@@ -4804,7 +4812,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     isChatPageActive &&
       rightChatPanelOpen &&
       !showConversationTextOnly &&
-      !(pendingSubmission && !pendingSubmission.windowed) &&
       !fullscreenLiveStreamId &&
       !isMobileEmbeddedNewChat
   );
@@ -4813,8 +4820,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const showNewChatComposer =
     !isRemoteLaunchedDesktopView &&
     !fullscreenLiveStreamId &&
-    (!pendingSubmission || pendingSubmission.windowed) &&
-    (!activeChatSessionId || (!isCompactStreamViewport && hasVisibleStreamSurface));
+    (!(activeChatSessionId || chatPanelPending) || (!isCompactStreamViewport && hasVisibleStreamSurface));
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {
@@ -5095,7 +5101,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               }
               className={`aglit-new-chat-desktop-frame ${isMobileNativeRuntimeView() ? 'is-native-mini-computer' : ''} relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 rightChatPanelOpen
-                  ? `is-chat-open${showConversationTextOnly || (pendingSubmission && !pendingSubmission.windowed) ? ' is-chat-only' : ''}`
+                  ? `is-chat-open${showConversationTextOnly ? ' is-chat-only' : ''}`
                   : ''
               } ${
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
@@ -5375,7 +5381,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     }))}
                     onEmbeddedClose={closeActiveChatPanel}
                   /></React.Suspense>
-                ) : pendingSubmission && !pendingSubmission.windowed ? (
+                ) : chatPanelPending && pendingSubmission ? (
                   <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} />
                 ) : null}
               </aside>
