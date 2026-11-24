@@ -133,7 +133,7 @@ export async function issueProviderAccounts(storage: FileStorageManager, service
 }
 
 export async function syncProviderGrants(storage: FileStorageManager, owner: Owner, peer: RegisteredModelEndpoint, assertOwner:()=>Promise<unknown>,
-  request:(body:unknown)=>Promise<Response>, teamId?: string) {
+  request:(body:unknown)=>Promise<Response>, teamId?: string, onEmptyLease?: (expiresAt: number) => void) {
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
   const approved = teamId ? await approvedEnrollmentTeam(storage) : undefined;
   if (approved && approved.teamId !== teamId) throw denied();
@@ -170,6 +170,7 @@ export async function syncProviderGrants(storage: FileStorageManager, owner: Own
   const obsolete = adopted ? previous?.digest : content;
   if(obsolete && /^[a-f0-9]{64}$/.test(obsolete) && obsolete!==(adopted?content:previous?.digest))
     await unlink(file(storage,scope,obsolete)).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  if (adopted && !content) onEmptyLease?.(packet.expiresAt);
   return adopted ? catalog : undefined;
 }
 

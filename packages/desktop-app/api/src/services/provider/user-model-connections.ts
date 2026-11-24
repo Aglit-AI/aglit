@@ -84,8 +84,9 @@ export async function userModelConnections(storage: FileStorageManager, expected
     } catch (error) { transport.close(); throw error; }
   };
   const service: ModelConnectionService = new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
-    syncGrants: endpoint => syncProviderGrants(storage, owner, endpoint, assertOwner,
-      body => requestPrivateDevice({...privateAccountDeviceChannel(storage,endpoint), identity}, 'syncProviderAccountFolder', body, AbortSignal.timeout(15000))),
+    syncGrants: (endpoint, onEmptyLease) => syncProviderGrants(storage, owner, endpoint, assertOwner,
+      body => requestPrivateDevice({...privateAccountDeviceChannel(storage,endpoint), identity}, 'syncProviderAccountFolder', body, AbortSignal.timeout(15000)),
+      undefined, onEmptyLease),
     grantModels: endpoint => localGrantModels(storage, owner, endpoint),
     readGrant: (endpoint, account, model) => localGrantedCredential(storage, owner, endpoint, account, model, assertOwner),
     catalogFolder,
