@@ -334,8 +334,15 @@ export class StreamStateRepository {
     if (value.length <= maxChars) {
       return value;
     }
-    const truncatedChars = value.length - maxChars;
-    return `${value.slice(0, maxChars)}\n\n[Truncated ${truncatedChars.toLocaleString()} characters for live stream]`;
+    // String#slice returns a V8 sliced string that keeps the whole source alive, so cached
+    // live-stream state would retain every multi-megabyte frame and diff it was cut from.
+    // Copy the kept prefix (without splitting a surrogate pair) so only it stays in memory.
+    let end = maxChars;
+    const last = value.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+    const kept = Buffer.from(value.slice(0, end), 'utf8').toString('utf8');
+    const truncatedChars = value.length - end;
+    return `${kept}\n\n[Truncated ${truncatedChars.toLocaleString()} characters for live stream]`;
   }
 
   private sanitizeLiveStreamValue(value: unknown, key?: string): unknown {
