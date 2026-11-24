@@ -99,7 +99,9 @@ async function admit(options) {
     const originalBuild = privateSnapshot(buildReceiptPath, held), built = parsePrivateJson(originalBuild.original.bytes);
     validateBuild(built, packageName, 'win');
     const scope=built.aglitDesktopEnvironment?.environment;
-    need(buildReceiptPath===path.join(stateDirectory,packageName+(scope?'-'+scope:'')+'-package.json'),denied);
+    // The receipt must be this build's own selector: the source-keyed Desktop
+    // name for its exact source and environment, or the legacy name it replaced.
+    need(require('./package-build-receipt.cjs').isStateFile(buildReceiptPath,sourceRoot,packageName,source,built.aglitDesktopEnvironment),denied);
     acceptancePath=path.join(stateDirectory,'windows-publication-acceptance-'+channel+(scope?'-'+scope:'')+'.json');
     continuousPath=path.join(stateDirectory,'windows-publication-policy'+(scope?'-'+scope:'')+'.json');
     need(built.windowsSigningPolicy === 'unsigned-build-only' && built.source === source && built.version === version, denied);
