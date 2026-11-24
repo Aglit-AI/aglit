@@ -107,11 +107,11 @@ function NotificationPager({ index, total, disabled, onNavigate }: {
 }
 
 const cardKinds = {
-  approval: { label: 'Needs approval', dot: 'bg-amber-500' },
+  approval: { label: 'Approval', dot: 'bg-amber-500' },
   clarification: { label: 'Question', dot: 'bg-sky-500' },
   reply: { label: 'Reply', dot: 'bg-sky-500' },
-  stuck: { label: 'Employee is stuck', dot: 'bg-red-500' },
-  review: { label: 'Ready for review', dot: 'bg-emerald-500' },
+  stuck: { label: 'Stuck', dot: 'bg-red-500' },
+  review: { label: 'Review', dot: 'bg-emerald-500' },
 } as const;
 
 /** The card's first line: what kind of card it is and the original chat. */
@@ -122,12 +122,13 @@ function StageHeader({ kind, chat, error, todos }: {
 }) {
   const meta = cardKinds[kind];
   return <div className="space-y-1">
-    <div className="flex min-h-8 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
-      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
-      <span className="min-w-0 flex-1 font-semibold">{meta.label}</span>
+    <div className="flex min-h-7 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--aglit-color-raised)] px-2 py-0.5 text-[11px] font-semibold text-[var(--aglit-color-text)]">
+        <span aria-hidden="true" className={`size-1.5 rounded-full ${meta.dot}`} />{meta.label}
+      </span>
+      <div className="min-w-0 flex-1">{chat}</div>
       {todos}
     </div>
-    <div className="min-w-0">{chat}</div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
 }

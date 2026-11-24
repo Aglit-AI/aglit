@@ -30,7 +30,7 @@ const scoped = (path: string, scope: ChatScope) => {
 };
 const streamTime = (stream: LiveStream) => stream.updatedAt ?? stream.timestamp ?? 0;
 
-/** The chat's most recent screen: its newest stream snapshot, else the computer's cached desktop. */
+/** The chat's most recent tool preview: its newest stream snapshot, else none. */
 async function readChatScreen(scope: ChatScope, signal: AbortSignal): Promise<Screen> {
   const response = await runtimeAPI.instance.getChat(scope.sessionId, scope.employeeId,
     { includeMessages: false, includeToolExecutions: false }, scope.deviceId,
@@ -50,9 +50,9 @@ async function readChatScreen(scope: ChatScope, signal: AbortSignal): Promise<Sc
     const path = getLatestVisualPath(stream);
     if (path) return { kind: 'image', src: scoped(path, scope), label };
   }
-  const desktop = '/session-assets/sessions/device-latest-frame/desktop/latest.png?' +
-    new URLSearchParams({ deviceId: scope.deviceId, captureMode: 'cached' }).toString();
-  return { kind: 'image', src: scoped(desktop, scope), label: 'Desktop' };
+  // No tool preview for this chat: the stage shows the chat's own timeline instead
+  // of the computer's desktop, which is usually unrelated to the card.
+  return { kind: 'none', label: 'Chat' };
 }
 
 /** Runs before an action so two people do not act on the same card twice. */
