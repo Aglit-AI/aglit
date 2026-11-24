@@ -66,8 +66,11 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<{ provider: SignInProvider; phase: 'starting' | 'waiting' } | null>(null);
   const [rowMessage, setRowMessage] = useState<{ provider: string; text: string; error?: boolean } | null>(null);
-  const [serverUrl, setServerUrl] = useState('http://localhost:11434');
-  const [serverBusy, setServerBusy] = useState(false);
+  const [serverUrl, setServerUrl] = useState('');
+  const [serverBusy, setServerBusy] = useState<string | null>(null);
+  type LocalServer = { url: string; name: string; added: boolean; models: { id: string }[] };
+  // undefined: scanning; null: this computer can't scan (older app) or the scan failed.
+  const [detected, setDetected] = useState<LocalServer[] | null | undefined>(undefined);
   const [serverMessage, setServerMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const generation = useRef(0);
   const serverGeneration = useRef(0);
@@ -92,7 +95,18 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
     finally { if (generation.current === current) setLoading(false); }
   }, [read, where]);
 
-  useEffect(() => { void load(); return () => { generation.current += 1; }; }, [load]);
+  const scan = useCallback(async () => {
+    const current = serverGeneration.current;
+    setDetected(undefined);
+    try {
+      const { local_servers } = await withTimeout(modelProxyAction({ model_action: 'discover_local' } as Parameters<typeof modelProxyAction>[0], deviceId, employeeId),
+        `Couldn’t scan ${where} for local model servers.`);
+      if (serverGeneration.current === current) setDetected(Array.isArray(local_servers) ? local_servers : null);
+    } catch { if (serverGeneration.current === current) setDetected(null); }
+  }, [deviceId, employeeId, where]);
+
+  // Accounts and local servers load in parallel; neither waits on the other.
+  useEffect(() => { void load(); void scan(); return () => { generation.current += 1; }; }, [load, scan]);
 
   const signIn = async (provider: SignInProvider, label: string) => {
     if (pending) return;
@@ -128,25 +142,30 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
 
   const cancel = () => { generation.current += 1; setPending(null); setRowMessage(null); };
 
-  const addServer = async () => {
-    if (serverBusy || !serverUrl.trim()) return;
+  /** Adds a loopback server on the target computer; `known` skips rediscovery for a detected server. */
+  const addServer = async (url: string, known?: LocalServer) => {
+    if (serverBusy || !url.trim()) return;
     const current = serverGeneration.current;
-    setServerBusy(true); setServerMessage(null);
+    setServerBusy(url); setServerMessage(null);
     try {
-      const found = await withTimeout(modelProxyAction({ model_action: 'discover', endpoint_url: serverUrl.trim() }, deviceId, employeeId),
+      const found = known ?? await withTimeout(modelProxyAction({ model_action: 'discover', endpoint_url: url.trim() }, deviceId, employeeId),
         `Couldn’t reach that server from ${where}.`);
       if (serverGeneration.current !== current) return;
       const first = found.models?.[0]?.id;
       if (!first) throw new Error('That server didn’t list any models.');
-      await withTimeout(modelProxyAction({ model_action: 'save', endpoint_url: serverUrl.trim(), model_id: first } as Parameters<typeof modelProxyAction>[0], deviceId, employeeId),
+      await withTimeout(modelProxyAction({ model_action: 'save', endpoint_url: url.trim(), model_id: first,
+        ...(known ? { name: known.name } : {}) } as Parameters<typeof modelProxyAction>[0], deviceId, employeeId),
         `Couldn’t save that server on ${where}.`);
       if (serverGeneration.current !== current) return;
-      setServerMessage({ text: `Added ${found.name || 'the server'} with ${found.models.length} model${found.models.length === 1 ? '' : 's'}.` });
+      const count = found.models.length;
+      setServerMessage({ text: `Added ${found.name || 'the server'} with ${count} model${count === 1 ? '' : 's'}. They’re now in the model picker.` });
+      if (known) setDetected(list => list?.map(server => server.url === known.url ? { ...server, added: true } : server));
+      else setServerUrl('');
       onChanged?.();
       void load();
     } catch (failure) {
       if (serverGeneration.current === current) setServerMessage({ text: failure instanceof Error ? failure.message : 'Couldn’t add that server.', error: true });
-    } finally { if (serverGeneration.current === current) setServerBusy(false); }
+    } finally { if (serverGeneration.current === current) setServerBusy(null); }
   };
 
   const customServers = localAccounts(catalog).filter(account => account.id.startsWith('local:custom:'));
@@ -194,23 +213,46 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
     {loadError && <p role="alert" className="text-sm text-red-500">{loadError}{' '}
       <button type="button" className="underline underline-offset-2" onClick={() => void load()}>Try again</button></p>}
 
-    <details className={`group rounded-xl border ${line} px-4 py-3`}>
-      <summary className="flex cursor-pointer list-none items-center gap-3 text-sm font-medium">
-        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${line}`}><Server size={18} aria-hidden="true" /></span>
-        <span className="min-w-0 flex-1">Local model server
-          <span className={`block text-xs font-normal ${secondary}`}>{customServers.length
-            ? `${customServers.length} added · ${modelCount(customServers)} models`
-            : `Ollama, LM Studio or any OpenAI-compatible server on ${where}`}</span></span>
-      </summary>
-      <div className="mt-3 space-y-2 pl-[3.25rem]">
-        <label className="block text-xs font-medium">Server address on {where}
-          <input value={serverUrl} onChange={event => { setServerUrl(event.target.value); setServerMessage(null); }} spellCheck={false}
-            className={`mt-1 block w-full rounded-lg border ${line} bg-transparent px-3 py-2 text-sm`} placeholder="http://localhost:11434" />
-        </label>
-        <button type="button" className={rowButton} disabled={serverBusy || !serverUrl.trim()} onClick={() => void addServer()}>
-          {serverBusy ? 'Adding…' : 'Add server'}</button>
-        {serverMessage && <p role={serverMessage.error ? 'alert' : 'status'} className={`text-xs ${serverMessage.error ? 'text-red-500' : 'text-emerald-600'}`}>{serverMessage.text}</p>}
+    <section aria-label="Local models" className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-medium">Local models on {where}</h3>
+        <button type="button" className={`text-xs underline underline-offset-2 ${secondary} disabled:opacity-40`} disabled={detected === undefined || Boolean(serverBusy)}
+          onClick={() => void scan()}>{detected === undefined ? 'Scanning…' : 'Scan again'}</button>
       </div>
-    </details>
+      <ul className={`divide-y ${line} overflow-hidden rounded-xl border ${line}`} aria-busy={detected === undefined}>
+        {detected === undefined && <li className={`flex items-center gap-3 px-4 py-3 text-xs ${secondary}`}>
+          <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Looking for Ollama, LM Studio and other local servers…</li>}
+        {detected?.map(server => {
+          const port = server.url.split(':').pop();
+          return <li key={server.url} className="flex items-center gap-3 px-4 py-3">
+            <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${line}`}><Server size={18} aria-hidden="true" /></span>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{server.name}</div>
+              <div className={`truncate text-xs ${secondary}`}>{server.models.length} model{server.models.length === 1 ? '' : 's'} · port {port}</div>
+            </div>
+            {server.added
+              ? <span className="inline-flex items-center gap-1 text-xs text-emerald-600"><Check size={12} aria-hidden="true" /> Added</span>
+              : <button type="button" className={rowButton} disabled={Boolean(serverBusy)} onClick={() => void addServer(server.url, server)}>
+                  {serverBusy === server.url ? 'Adding…' : 'Add'}</button>}
+          </li>;
+        })}
+        {detected && !detected.length && <li className={`px-4 py-3 text-xs ${secondary}`}>
+          No local model server is running on {where}. Start Ollama or LM Studio there, then scan again.</li>}
+        {detected === null && <li className={`px-4 py-3 text-xs ${secondary}`}>
+          {customServers.length ? `${customServers.length} server${customServers.length === 1 ? '' : 's'} added · ${modelCount(customServers)} models. ` : ''}
+          Automatic detection needs the latest Aglit on {where}. You can still add a server by address.</li>}
+      </ul>
+      <details className="text-xs">
+        <summary className={`cursor-pointer ${secondary}`}>Add a server by address</summary>
+        <form className="mt-2 flex gap-2" onSubmit={event => { event.preventDefault(); void addServer(serverUrl); }}>
+          <input value={serverUrl} onChange={event => { setServerUrl(event.target.value); setServerMessage(null); }} spellCheck={false}
+            aria-label={`Server address on ${where}`} placeholder="http://localhost:8080"
+            className={`min-w-0 flex-1 rounded-lg border ${line} bg-transparent px-3 py-2 text-sm`} />
+          <button type="submit" className={rowButton} disabled={Boolean(serverBusy) || !serverUrl.trim()}>
+            {serverBusy === serverUrl ? 'Adding…' : 'Add'}</button>
+        </form>
+      </details>
+      {serverMessage && <p role={serverMessage.error ? 'alert' : 'status'} className={`text-xs ${serverMessage.error ? 'text-red-500' : 'text-emerald-600'}`}>{serverMessage.text}</p>}
+    </section>
   </div>;
 }
