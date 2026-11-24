@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, CircleSlash, ThumbsDown } from 'lucide-react';
 import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
@@ -51,9 +51,13 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
   const reasonInput = useRef<HTMLTextAreaElement>(null);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
 
+  // The computer sends the summary and to-dos with its inventory; read them only
+  // when it did not (older computer, slow read) or the full summary is asked for.
+  const projectedReply = row.lastReplyTruncated && summaryOpen ? undefined : row.lastReply;
+  const projectedTodos = useMemo(() => Array.isArray(row.todos) ? normalizeTodos(row.todos) : undefined, [row.todos]);
   const lastMessage = useQuery({
     queryKey: ['notification-review-last-message', identity.key, deviceId, employeeId, sessionId],
-    enabled: identity.ready, staleTime: 30_000, retry: false,
+    enabled: identity.ready && projectedReply === undefined, staleTime: 30_000, retry: false,
     queryFn: async ({ signal }) => {
       const response = await runtimeAPI.instance.getChat(sessionId, employeeId,
         { includeMessages: true, includeToolExecutions: false, messageLimit: 20, messageOffset: 0 }, deviceId,
@@ -71,7 +75,7 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
   });
   const todos = useQuery({
     queryKey: ['notification-review-todos', identity.key, deviceId, employeeId, sessionId],
-    enabled: identity.ready, staleTime: 30_000, retry: false,
+    enabled: identity.ready && !projectedTodos, staleTime: 30_000, retry: false,
     queryFn: async () => {
       const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos for review', {
         deviceId, employeeId, sessionId, source: 'user', userInitiated: true, persistExecution: false,
@@ -82,16 +86,22 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
       return normalizeTodos(raw);
     },
   });
-  const checklist = (todos.data ?? []).filter(item => !item.type || item.type === 'todo');
+  const todoItems = todos.data ?? projectedTodos;
+  const todosPending = !todoItems && todos.isPending;
+  const replyText = lastMessage.data ?? projectedReply ?? (lastMessage.isError ? undefined : row.lastReply);
+  const replyPending = replyText === undefined && lastMessage.isPending;
+  const replyFailed = replyText === undefined && lastMessage.isError;
+  const checklist = (todoItems ?? []).filter(item => !item.type || item.type === 'todo');
   const done = checklist.filter(item => item.status === 'completed');
   const withProof = done.filter(item => {
     const proof = resolveCompletedTodoProofItemFromTodo(item);
     return proof && proofMediaKind(proof);
   }).length;
   const reviewable = hasReviewableTodos(checklist);
+  const todosKnown = Boolean(todoItems);
   useEffect(() => {
-    if (todos.isSuccess && !reviewable) onUnavailable?.();
-  }, [todos.isSuccess, reviewable, onUnavailable]);
+    if (todosKnown && !reviewable) onUnavailable?.();
+  }, [todosKnown, reviewable, onUnavailable]);
   useEffect(() => { if (rejecting) reasonInput.current?.focus(); }, [rejecting]);
 
   const busy = sending || reviewMutation.isPending;
@@ -138,12 +148,12 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
       <div>
         <h3 className="text-xs font-medium text-[var(--aglit-color-secondary)]">Summary from the Employee</h3>
         <div className={`mt-1 overflow-hidden rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2 text-sm text-[var(--aglit-color-text)] ${summaryOpen ? '' : 'max-h-40'}`}>
-          {lastMessage.isPending ? <p role="status" className="text-[var(--aglit-color-secondary)]">Loading message…</p>
-            : lastMessage.isError ? <p role="alert" className="text-[var(--aglit-color-danger)]">The last message could not be loaded.</p>
-              : lastMessage.data ? <MarkdownRenderer content={lastMessage.data} />
+          {replyPending ? <p role="status" className="text-[var(--aglit-color-secondary)]">Loading message…</p>
+            : replyFailed ? <p role="alert" className="text-[var(--aglit-color-danger)]">The last message could not be loaded.</p>
+              : replyText ? <MarkdownRenderer content={replyText} />
                 : <p className="text-[var(--aglit-color-secondary)]">The Employee did not write a summary.</p>}
         </div>
-        {lastMessage.data && lastMessage.data.length > 280 && <button type="button" onClick={() => setSummaryOpen(value => !value)}
+        {replyText && replyText.length > 280 && <button type="button" onClick={() => setSummaryOpen(value => !value)}
           className="mt-1 text-xs font-medium text-[var(--aglit-color-text)] underline underline-offset-4">
           {summaryOpen ? 'Show less' : 'Show full summary'}
         </button>}
@@ -151,11 +161,11 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
 
       <div>
         <div className="flex items-center gap-2">
-          <TodoChecklistButton todos={todos.data} sessionId={sessionId} dialogOpen={todosOpen}
+          <TodoChecklistButton todos={todoItems} sessionId={sessionId} dialogOpen={todosOpen}
             sizeClass="h-8 w-8 min-h-8 min-w-8 shrink-0 overflow-visible" iconSize={14}
             onClick={() => { setTodosOpen(true); void todos.refetch(); }} />
           <h3 className="text-xs font-medium text-[var(--aglit-color-secondary)]">
-            {todos.isPending ? 'Loading to-dos…' : todos.isError ? 'To-dos could not be loaded.'
+            {todosPending ? 'Loading to-dos…' : !todoItems && todos.isError ? 'To-dos could not be loaded.'
               : checklist.length ? `${done.length} of ${checklist.length} done · ${withProof} with proof` : 'No to-dos'}
           </h3>
         </div>
@@ -217,7 +227,7 @@ export function OversightReviewChat({ row, onCompleted, onUnavailable }: {
       </div>)}
       {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
       {todosOpen && <Suspense fallback={null}>
-        <TodoListDialog isOpen onClose={() => setTodosOpen(false)} todos={todos.data} sessionId={sessionId} />
+        <TodoListDialog isOpen onClose={() => setTodosOpen(false)} todos={todoItems} sessionId={sessionId} />
       </Suspense>}
     </section>
   </SwipeDecision>;

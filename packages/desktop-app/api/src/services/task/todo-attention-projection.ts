@@ -1,5 +1,7 @@
 import * as path from 'node:path';
 
+import type { SessionTodoItem } from '@aglit-ai/types';
+
 import { subscribeSessionTodoChanges } from '@aglit-ai/runtime-api/node/conversations/session-todo-store';
 import {
   getActiveProviderInvocations,
@@ -17,9 +19,18 @@ import type { TaskService } from './task-service';
 type TodoCandidate = {
   sessionId: string; employeeId: string; taskId?: string; taskName?: string; ticketId?: string;
 };
+/** A to-do as a Notifications card shows it (text trimmed; proof kept as references only). */
+export type AttentionTodo = Pick<SessionTodoItem,
+  'id' | 'content' | 'status' | 'type' | 'completedAt' | 'completionSummary' | 'proof'>;
+/**
+ * What a card shows without another read: the Employee's latest reply and its to-dos.
+ * Absent fields mean the device did not include them (old device, failed or slow read,
+ * frame budget); the client then reads them itself.
+ */
+type CardDetail = { lastReply?: string; lastReplyTruncated?: boolean };
 export type TodoAttention = {
-  openTodoChats: Array<TodoCandidate & { openTodoCount: number }>;
-  reviewChats: TodoCandidate[];
+  openTodoChats: Array<TodoCandidate & CardDetail & { openTodoCount: number; openTodos?: AttentionTodo[] }>;
+  reviewChats: Array<TodoCandidate & CardDetail & { todos?: AttentionTodo[] }>;
   waitingChats: Array<TodoCandidate & { waitingOn: string; since?: string; deadlineAt?: string }>;
 };
 type Deps = {
@@ -36,6 +47,31 @@ const APPROVAL_EVENT = /approval|paused|stopped|terminal|ended/i;
 const CHANGE_DEBOUNCE_MS = 250;
 const READ_CACHE_MAX_ENTRIES = 512;
 const READ_CACHE_IDLE_MS = 10 * 60_000;
+// Card details must not hold the inventory back: a slower read joins a later frame.
+const REPLY_READ_WAIT_MS = 1_500;
+const REPLY_MAX_CHARS = 4_000;
+const CARD_TODO_LIMIT = 30;
+const OPEN_TODO_LIMIT = 8;
+// Clients reject frames over 2 MiB; details stop well before that.
+const DETAIL_BUDGET_CHARS = 900_000;
+
+const clip = (value: string | undefined, max: number) =>
+  value && value.length > max ? `${value.slice(0, max - 1)}…` : value;
+function cardTodo(item: Pick<SessionTodoItem, 'id' | 'content' | 'status' | 'type'> & Partial<SessionTodoItem>): AttentionTodo {
+  const { id, status, type, completedAt, proof } = item;
+  return {
+    id, content: clip(item.content, 600) ?? '', status, type, completedAt,
+    ...(item.completionSummary ? { completionSummary: clip(item.completionSummary, 1_200) } : {}),
+    ...(proof ? { proof: { ...proof, description: clip(proof.description, 600) } } : {}),
+  };
+}
+function messageText(content: unknown): string {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  return content.map(part => part && typeof part === 'object' && (part as { type?: unknown }).type === 'text'
+    && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '')
+    .join('').trim();
+}
 type CachedRead<T> = { value: Promise<T>; pending: boolean; touched: number };
 
 /**
@@ -52,6 +88,7 @@ export class TodoAttentionProjection {
   private memo?: { generation: number; value: Promise<TodoAttention> };
   private readonly todoReads = new Map<string, CachedRead<unknown>>();
   private readonly owners = new Map<string, CachedRead<boolean>>();
+  private readonly replies = new Map<string, CachedRead<string | null>>();
   private readonly listeners = new Set<() => void>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
 
@@ -92,7 +129,11 @@ export class TodoAttentionProjection {
         this.invalidate();
       });
       setActiveSessionsChangeCallback(() => this.invalidate());
-      subscribeToGlobalSessionEvents((_sessionId, _employeeId, event) => {
+      subscribeToGlobalSessionEvents((sessionId, _employeeId, event) => {
+        // Any event of a chat can change its latest reply; the next frame re-reads it.
+        if (typeof sessionId === 'string') {
+          for (const key of this.replies.keys()) if (key.endsWith(`\0${sessionId}`)) this.replies.delete(key);
+        }
         if (typeof event.type === 'string' && APPROVAL_EVENT.test(event.type)) this.invalidate();
       });
       for (const namespace of TASK_NAMESPACES) {
@@ -166,6 +207,49 @@ export class TodoAttentionProjection {
       }).then(conversation => conversation?.employeeId === employeeId), owned => owned);
   }
 
+  /** The Employee's latest visible reply; null when the chat has none. */
+  private latestReply(employeeId: string, sessionId: string): Promise<string | null> {
+    return this.cachedRead(this.replies, `${employeeId}\0${sessionId}`, async () => {
+      const conversation = await this.deps.conversations.getConversationById(sessionId, employeeId, {
+        includeMessages: true, includeToolExecutions: false, includeFullToolData: false,
+        compactHistory: true, messageLimit: 20, messageOffset: 0,
+      });
+      if (conversation?.employeeId !== employeeId) throw new Error('Chat owner changed');
+      const messages = conversation.messages ?? [];
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const message = messages[index] as { role?: string; hidden?: boolean; messageType?: string; content?: unknown };
+        if (message?.role !== 'assistant' || message.hidden || (message.messageType && message.messageType !== 'message')) continue;
+        const text = messageText(message.content);
+        if (text) return text;
+      }
+      // An older page may still hold the reply; let the client page through it.
+      if (conversation.sessionContext?.hasOlderMessages) throw new Error('Reply is on an older page');
+      return null;
+    });
+  }
+
+  /** Latest reply within a short wait; a slower read refreshes followers when it lands. */
+  private async replyDetail(employeeId: string, sessionId: string): Promise<CardDetail> {
+    const read = this.latestReply(employeeId, sessionId);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = Symbol('late');
+    try {
+      const reply = await Promise.race([read, new Promise<typeof late>(resolve => {
+        timer = setTimeout(() => resolve(late), REPLY_READ_WAIT_MS);
+      })]);
+      if (reply === late) {
+        read.then(() => this.invalidate(), () => undefined);
+        return {};
+      }
+      const text = reply ?? '';
+      return { lastReply: clip(text, REPLY_MAX_CHARS), ...(text.length > REPLY_MAX_CHARS ? { lastReplyTruncated: true } : {}) };
+    } catch {
+      return {};
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   private async compute(): Promise<TodoAttention> {
     const { approvals, tasks: taskService, todos } = this.deps;
     await approvals.ensureStorageLoaded();
@@ -226,15 +310,36 @@ export class TodoAttentionProjection {
       ...eligible.map(row => this.todoKey('summary', row.employeeId, row.sessionId)),
     ]));
     this.pruneReads(this.owners, new Set(eligible.map(row => `${row.employeeId}\0${row.sessionId}`)));
+    this.pruneReads(this.replies, new Set([...reviewChats, ...eligible].map(row => `${row.employeeId}\0${row.sessionId}`)));
+    let budget = DETAIL_BUDGET_CHARS;
+    const withinBudget = <T extends object>(detail: T): T | Record<string, never> => {
+      const size = JSON.stringify(detail).length;
+      if (size > budget) return {};
+      budget -= size;
+      return detail;
+    };
     // A ready task with no real todos (or only cancelled todos) has no work to review.
-    const reviewable: TodoCandidate[] = [];
+    const reviewable: TodoAttention['reviewChats'] = [];
     for (let offset = 0; offset < reviewChats.length; offset += 16) {
       const batch = await Promise.all(reviewChats.slice(offset, offset + 16).map(async candidate => {
-        const items = await this.todoRead('list', candidate.employeeId, candidate.sessionId,
-          () => todos.list(candidate.employeeId, candidate.sessionId));
-        return items.some(item => (!item.type || item.type === 'todo') && item.status !== 'cancelled') ? candidate : null;
+        const [items, reply] = await Promise.all([
+          this.todoRead('list', candidate.employeeId, candidate.sessionId,
+            () => todos.list(candidate.employeeId, candidate.sessionId)),
+          this.replyDetail(candidate.employeeId, candidate.sessionId),
+        ]);
+        const checklist = items.filter(item => !item.type || item.type === 'todo');
+        if (!checklist.some(item => item.status !== 'cancelled')) return null;
+        return { candidate, reply, checklist };
       }));
-      for (const candidate of batch) if (candidate) reviewable.push(candidate);
+      // Budget in queue order, so the first cards are the ones that render at once.
+      for (const entry of batch) {
+        if (!entry) continue;
+        const detail = withinBudget({
+          ...entry.reply,
+          ...(entry.checklist.length <= CARD_TODO_LIMIT ? { todos: entry.checklist.map(cardTodo) } : {}),
+        });
+        reviewable.push({ ...entry.candidate, ...detail });
+      }
     }
     const openTodoChats: TodoAttention['openTodoChats'] = [];
     for (let offset = 0; offset < eligible.length; offset += 16) {
@@ -245,7 +350,12 @@ export class TodoAttentionProjection {
         if (!openTodoCount || approvals.listPendingApprovalsForSession(sessionId)
           .some(entry => entry.employeeId === employeeId && entry.pausedType === 'manual')) return;
         if (!await this.ownsConversation(employeeId, sessionId)) return;
-        openTodoChats.push({ ...candidate, openTodoCount });
+        const open = todo.unresolvedItems.filter(item => item.type !== 'message' && item.status !== 'cancelled');
+        const detail = withinBudget({
+          ...await this.replyDetail(employeeId, sessionId),
+          openTodos: open.slice(0, OPEN_TODO_LIMIT).map(cardTodo),
+        });
+        openTodoChats.push({ ...candidate, openTodoCount, ...detail });
       }));
     }
     return { openTodoChats, reviewChats: reviewable, waitingChats };
