@@ -120,7 +120,6 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   return (
     <div
       ref={dialogRef}
-      data-aglit-glass-surface="dialog"
       data-appearance-surface="dialog"
       className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)] ${className ?? ''}`.trim()}
     >
