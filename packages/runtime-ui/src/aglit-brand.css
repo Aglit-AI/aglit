@@ -558,3 +558,11 @@ html.dark {
    Small stream tiles drop their title pill; hover or long press shows it. */
 .aglit-web-mini-chat-dialog [data-message-timestamp] { display: none; }
 .aglit-stream-tray-root:not([data-open]) .stream-preview-label { display: none; }
+
+/* Chat header details dropdown uses the menu glass. */
+:root:root .aglit-chat-header-details {
+  background-color: var(--aglit-menu-glass-fill) !important;
+  -webkit-backdrop-filter: var(--aglit-glass-filter);
+  backdrop-filter: var(--aglit-glass-filter);
+  border-color: var(--aglit-glass-edge);
+}
