@@ -17,9 +17,19 @@ function packageVersion(root,packageName,source,continuous=false){
  return continuousVersion(manifest.version,Number(git(['rev-list','--count',source])));
 }
 // Version selection is separate from native build/publication authority.
+// An operator Staging build from the pushed master tip uses the same
+// continuous version its selection recorded, but only when that selection is
+// bound to this exact source as master (selectStagingSource accepts both refs).
+function operatorMasterSelection(source){
+ const selected=require('./npm-desktop-runtime-release.cjs').stagingSelection(source).value;
+ return selected.sourceRef==='refs/heads/master'&&selected.masterAtSelection===source&&selected.sourceCommit===source;
+}
 function continuousSource(source,environment=process.env){
- return environment.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source ||
-  environment.AGLIT_STAGING_QUALIFICATION_REF==='refs/heads/dev-swarm' &&
-  environment.AGLIT_STAGING_QUALIFICATION_COMMIT===source;
+ if(environment.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source)return true;
+ if(environment.AGLIT_STAGING_QUALIFICATION_COMMIT!==source)return false;
+ if(environment.AGLIT_STAGING_QUALIFICATION_REF==='refs/heads/dev-swarm')return true;
+ if(environment.AGLIT_STAGING_QUALIFICATION_REF!=='refs/heads/master')return false;
+ if(!operatorMasterSelection(source))throw Error('release-version-staging-selection');
+ return true;
 }
 module.exports={continuousVersion,packageVersion,continuousSource};

@@ -228,7 +228,7 @@ async function main() {
       process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT = root;
     }
     const continuous = continuousSource(source);
-    if (process.env.AGLIT_STAGING_QUALIFICATION_COMMIT === source && process.env.AGLIT_STAGING_QUALIFICATION_REF === 'refs/heads/dev-swarm') {
+    if (process.env.AGLIT_STAGING_QUALIFICATION_COMMIT === source && ['refs/heads/dev-swarm', 'refs/heads/master'].includes(process.env.AGLIT_STAGING_QUALIFICATION_REF)) {
       require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').stagingSelection(source).assertUnchanged();
     }
     const version = packageVersion(root, 'desktop-app', source, continuous);
