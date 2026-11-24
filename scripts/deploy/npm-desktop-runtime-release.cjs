@@ -584,6 +584,11 @@ async function preparePackage(item, context, lost = false) {
   // In-run recovery reads the accepted intent in Production too. Its republish
   // repeats pack and scan, and publishPackage requires the identical integrity.
   const upload = context.staging || lost ? readUploadIntent(item) : null;
+  // The Mac Staging Verify workflow only reads back what Staging uploaded. A
+  // missing or unaccepted intent (cleaned up in between) fails closed instead of
+  // packing and uploading fresh; lost-upload recovery still needs the intent.
+  if (context.staging && process.env.AGLIT_NPM_RUNTIME_STAGING_VERIFY === '1')
+    need(upload?.value.accepted === true, 'NPM_RUNTIME_VERIFY_UPLOAD_INTENT_REQUIRED');
   let republish = false;
   if (upload?.value.accepted) {
     files.unchanged(upload.file, upload.held);
@@ -818,6 +823,7 @@ async function publishOriginal(context, channel) {
   const qualification = runtimeQualification(plan, published);
   const qdir = path.join(plan.directory, 'qualification');
   let qpackage;
+  need(!(context.staging && process.env.AGLIT_NPM_RUNTIME_STAGING_VERIFY === '1') || fs.existsSync(qdir), 'NPM_RUNTIME_VERIFY_UPLOAD_INTENT_REQUIRED');
   if (fs.existsSync(qdir)) {
     const manifest = JSON.parse(fs.readFileSync(path.join(qdir, 'package.json'), 'utf8'));
     need(same(manifest.aglitRuntimeQualification, qualification), 'NPM_RUNTIME_QUALIFICATION_CHANGED');
@@ -832,6 +838,17 @@ async function publishOriginal(context, channel) {
   }
   const qualificationPackage = await publishPackage(qpackage, context, token, context.built.platform, context.staging);
   releaseRegistryWrites();
+  // Mac Staging closes on npm's exact acknowledgement of every upload, so the
+  // Staging CLI and Agle start while npm propagates. The Staging step's Verify
+  // workflow (deploy:staging-verify) runs this same publication again: it skips
+  // the accepted uploads and does the public readback, lost-upload recovery and
+  // qualification below. Retained intents and the payload stay until then.
+  if (context.staging && process.env.AGLIT_NPM_RUNTIME_STAGING_ACKNOWLEDGED_ONLY === '1') {
+    context.assert(); files.unchanged(prepared.file, prepared.original);
+    const result = {acknowledged: true, platform: context.built.platform, runtimeVersion: qualification.runtimeVersion, sourceCommit: context.built.source, channel};
+    console.log(JSON.stringify({phase: 'npm-runtime-acknowledged-all', packages: published.length + 1, ...result}));
+    return result;
+  }
   // Staging's common readback also covers the qualification upload.
   byVersion.set(qpackage.manifest.version, qpackage);
   if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest), recoverLost);

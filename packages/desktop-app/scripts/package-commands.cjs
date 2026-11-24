@@ -82,7 +82,11 @@ async function runStaging(verifyOnly) {
   delete defaultEnvironment.AGLIT_DESKTOP_ENVIRONMENT;
   delete defaultEnvironment.AGLIT_CLI_ENVIRONMENT;
   const stagingEnvironment = {...defaultEnvironment, AGLIT_DESKTOP_ENVIRONMENT: 'staging'};
-  const command = verifyOnly ? ['verify-staging'] : ['deploy', '--channel', 'staging'];
+  // Mac: Staging uploads and closes on npm's acknowledgement; its Verify
+  // workflow (staging-verify) publishes again, which reads every upload back,
+  // recovers a lost one, checks the qualification and then deletes the payload.
+  const acknowledgeOnly = platform === 'mac' && !verifyOnly;
+  const command = verifyOnly && platform !== 'mac' ? ['verify-staging'] : ['deploy', '--channel', 'staging'];
   const file = path.join(root, '.deploy-state', 'desktop-app-staging-package.json');
   async function confirm() {
     const held = receiptFiles.read(file);
@@ -140,14 +144,29 @@ async function runStaging(verifyOnly) {
   } else for (const env of environments) {
     if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
     // Stage each selected identity. The staging channel never moves a production tag.
-    execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
+    execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'),
+      env: acknowledgeOnly ? {...env, AGLIT_NPM_RUNTIME_STAGING_ACKNOWLEDGED_ONLY: '1'}
+        : verifyOnly && platform === 'mac' ? {...env, AGLIT_NPM_RUNTIME_STAGING_VERIFY: '1'} : env, stdio: 'inherit', windowsHide: true});
     const resultFile = process.env.AGLIT_PIPELINE_RESULT_FILE;
     if (resultFile && require('../../pipeline-app/src/device-pipeline-result.cjs').readCommandState(resultFile)?.pending) return;
   }
+  if (acknowledgeOnly) {
+    const held = receiptFiles.read(file);
+    if (!held) throw Error('Original native staging receipt required');
+    const built = JSON.parse(held.bytes);
+    receiptCustody.validateBuild(built, 'desktop-app', platform);
+    if (built.source !== source || built.aglitDesktopEnvironment?.environment !== 'staging') throw Error('Native staging receipt identity changed');
+    const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').stagingRuntimeVersion(built.version, platform, source, built.aglitDesktopEnvironment);
+    const result = {kind: 'aglit-npm-staging-runtime-acknowledged-v1', sourceCommit: source, platform, runtimeVersion, archiveSha256: archiveSha256(built)};
+    receiptFiles.unchanged(file, held);
+    writeStagingResult(result); console.log(JSON.stringify(result));
+    return;
+  }
   const {built, runtimeVersion} = await confirm();
   // Staging is the only consumer of the staging identity's payload. The paired
-  // production identity keeps its payload for the Production step.
-  if (!verifyOnly) deletePublishedPayload(built, {channel: 'staging', runtimeVersion});
+  // production identity keeps its payload for the Production step. On the Mac
+  // the Verify workflow deletes it, after its readback.
+  if (!verifyOnly || platform === 'mac') deletePublishedPayload(built, {channel: 'staging', runtimeVersion});
 }
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
@@ -331,7 +350,12 @@ async function main() {
     return;
   }
   try {
-    await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);
+    const published = await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);
+    if (published?.acknowledged === true) {
+      receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
+      console.log('Desktop runtime uploads acknowledged by npm; the Staging Verify workflow reads them back.');
+      return;
+    }
   } catch (error) {
     if (channel !== 'staging' || error?.message !== 'NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING') throw error;
     receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
