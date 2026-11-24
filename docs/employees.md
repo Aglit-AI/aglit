@@ -9,3 +9,7 @@ Before assigning resource-intensive work, request fresh capacity and verify the 
 Task cards link to the original task and chat and keep their creation time when older history loads. Desktop thumbnails are cached frames, not live streams. A viewer must change targets when the workspace, agent, owner device, registered device, session, or stream changes; a cached thumbnail never grants access to the live viewer.
 
 See [current runtime tools and chat continuity](agent-guidance/current-runtime-tools.md) for the supported routes.
+
+## Invitations
+
+Web and mobile preserve the team invitation through sign-in or account switching. Neither action accepts it. Explicit acceptance sends a bodyless authenticated request; the server takes the recipient from the session and returns the team's welcome conversation. See [Invitations](../.aglit/wiki/product/invitations.md).

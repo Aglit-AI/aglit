@@ -22,7 +22,7 @@ A note that describes a retired design is removed. Two of those designs are gone
 | `docs/development/staging-environment.md` | [Environments](../product/environments.md) |
 | `docs/architecture/todo-visual-proof-completion.md` | [Proof](../product/proof.md) |
 | `docs/saved-skills-codex.md` and `docs/root-workspace-guidance.md` | [Skills](../product/skills.md) |
-| `docs/team-invitation-web-acceptance.md` | [Invitations](../product/invitations.md) |
+| `docs/employees.md` | [Invitations](../product/invitations.md) |
 | `docs/development/appearance.md` | [Appearance](../product/appearance.md) |
 | `docs/architecture/private-device-sites.md` | [Private sites](../product/private-sites.md) |
 | `docs/agent-guidance/package-pipelines.md` | [Pipelines](../product/pipelines.md) |
