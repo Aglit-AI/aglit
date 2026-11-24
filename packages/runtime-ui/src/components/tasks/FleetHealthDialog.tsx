@@ -248,23 +248,23 @@ function FleetHealthPanel({ snapshot, source, loading, error, failures, refresh 
   </div>;
 }
 
-/** Tasks page control: a health dot plus running-task count that opens the device health dialog. */
+/** Tasks page control that opens the Performance dialog: model evaluation and device health. */
 export function FleetHealthButton({ deviceId }: { deviceId?: string }) {
   const [open, setOpen] = useState(false);
   const fleet = useFleetHealth(deviceId, open);
-  const [tab, setTab] = useState<'devices' | 'benchmarks'>('devices');
+  const [tab, setTab] = useState<'evaluation' | 'health'>('evaluation');
   return <>
-    <button type="button" onClick={() => setOpen(true)} aria-label="Device health" title="Device health" aria-haspopup="dialog"
+    <button type="button" onClick={() => setOpen(true)} aria-label="Performance" title="Performance" aria-haspopup="dialog"
       className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm hover:bg-neutral-50 sm:h-10 sm:w-10">
       <Activity className="h-4 w-4" aria-hidden="true" />
     </button>
-    <Dialog isOpen={open} onClose={() => setOpen(false)} title="Devices" maxWidth="3xl">
-      <DialogTabs label="Device health views" value={tab} onChange={value => setTab(value as typeof tab)}
-        items={[{ id: 'devices', label: 'Devices' }, { id: 'benchmarks', label: 'Benchmarks' }]}>
-        {tab === 'devices' ? <FleetHealthPanel {...fleet} />
+    <Dialog isOpen={open} onClose={() => setOpen(false)} title="Performance" maxWidth="3xl">
+      <DialogTabs label="Performance views" value={tab} onChange={value => setTab(value as typeof tab)}
+        items={[{ id: 'evaluation', label: 'Evaluation' }, { id: 'health', label: 'Health' }]}>
+        {tab === 'health' ? <FleetHealthPanel {...fleet} />
           : fleet.snapshot ? <FleetBenchmarks devices={fleet.snapshot.devices} />
           : <p role="status" className="text-sm text-neutral-600 dark:text-neutral-400">
-              {fleet.loading ? 'Collecting benchmarks from every computer… this can take up to a minute.' : fleet.error ?? 'No data yet.'}
+              {fleet.loading ? 'Collecting evaluation counters from every computer… this can take up to a minute.' : fleet.error ?? 'No data yet.'}
             </p>}
       </DialogTabs>
     </Dialog>

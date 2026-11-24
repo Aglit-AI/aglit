@@ -405,8 +405,9 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const reviewChats = [...(data?.reviewChats ?? []).filter(row => !isPushed(row)), ...pushed.flatMap(rows => rows.reviewChats)];
   const waitingChats = [...(data?.waitingChats ?? []).filter(row => !isPushed(row)), ...pushed.flatMap(rows => rows.waitingChats)];
   return {
-    // A failed chat read must not hide requests verified in the other chats.
-    count: data ? items.length + todoChats.length : undefined,
+    // The bell counts everything For You shows. A failed chat read must not hide
+    // requests verified in the other chats.
+    count: data ? items.length + todoChats.length + reviewChats.length : undefined,
     items,
     reviewChats,
     waitingChats,
