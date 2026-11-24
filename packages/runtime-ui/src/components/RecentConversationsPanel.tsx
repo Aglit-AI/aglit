@@ -25,7 +25,6 @@ import {
   Plug,
   Search,
   Sparkles,
-  X,
 } from 'lucide-react';
 
 import { getRemoteRuntime } from '../config/remote-runtime';
@@ -68,6 +67,9 @@ import {
 } from '../utils/persistedTaskTitle';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { ticketLabelFromSession } from '../utils/sessionParticipants';
+import { takePendingConversationSearch } from '../utils/conversationSearchHandoff';
+import { ChatSearchInput } from './chat/search/ChatSearchInput';
+import { ChatSearchResultRow } from './chat/search/ChatSearchResultRow';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { AnchoredMenu } from './AnchoredMenu';
 import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
@@ -931,6 +933,8 @@ interface RecentConversationsPanelProps {
   includeActiveSessions?: boolean;
   includeTaskConversations?: boolean;
   hideHeader?: boolean;
+  /** Only the search results (the header search bar's dropdown). */
+  searchOnly?: boolean;
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
@@ -957,6 +961,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeActiveSessions = true,
   includeTaskConversations = true,
   hideHeader = false,
+  searchOnly = false,
   compact = false,
   selectedEmployeeDeviceId,
   onEmployeeSelect,
@@ -1503,24 +1508,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     prevActiveCountRef.current = currentActiveCount;
   }, [fetchSummaries, includeRecentHistory, runningSessionEntries]);
-
-  const formatRelativeTime = (value: Date | string | number) => {
-    const date = value instanceof Date ? value : new Date(value);
-    if (Number.isNaN(date.getTime())) {
-      return '';
-    }
-    const now = new Date();
-    const diff = now.getTime() - date.getTime();
-    const minutes = Math.floor(diff / (1000 * 60));
-    const hours = Math.floor(diff / (1000 * 60 * 60));
-    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-
-    if (minutes < 1) return t('common.time.justNow');
-    if (minutes < 60) return `${minutes} min${minutes === 1 ? '' : 's'} ago`;
-    if (hours < 24) return t('common.time.hoursAgo', { count: hours });
-    if (days < 7) return t('common.time.daysAgo', { count: days });
-    return date.toLocaleDateString();
-  };
 
   const displaySummaries = React.useMemo(() => {
     const entries = new Map<
@@ -2215,8 +2202,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           (isRemoteWorkspaceContext ? effectiveRemoteDeviceId ?? undefined : undefined),
       },
     };
+  const scopedDeviceSearchResults =
+    searchResultScope === recentConversationsIdentityKey ? searchResults : [];
   const filteredSearchResults =
-    searchResultScope === recentConversationsIdentityKey
+    searchQuery.trim()
       ? [
           ...new Map(
             [
@@ -2241,7 +2230,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   ),
                   score: 0,
                 })),
-              ...searchResults,
+              ...scopedDeviceSearchResults,
             ].map(result => [result.sessionId, result])
           ).values(),
         ].filter(result => {
@@ -2273,8 +2262,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       : [];
 
   const handleSearchChange = React.useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const query = e.target.value;
+    (query: string) => {
       setSearchQuery(query);
 
       // Clear previous debounce
@@ -2289,9 +2277,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         return;
       }
 
+      // Chats already loaded here match on the first keystroke; the device
+      // search fills in older chats shortly after.
+      setShowSearchResults(true);
+      setIsSearching(true);
       searchDebounceRef.current = setTimeout(() => {
         void runConversationSearch(query);
-      }, 300);
+      }, 150);
     },
     [runConversationSearch]
   );
@@ -2320,10 +2312,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const handleConversationSearchEvent = (event: Event) => {
       const detail = (event as CustomEvent<ConversationSearchDeepLinkEventDetail>).detail;
       const query = typeof detail?.query === 'string' ? detail.query.trim() : '';
+      takePendingConversationSearch();
       if (!query) {
+        // The header search bar was cleared.
+        clearSearch();
         return;
       }
       setSearchQuery(query);
+      setShowSearchResults(true);
       if (searchDebounceRef.current) {
         clearTimeout(searchDebounceRef.current);
         searchDebounceRef.current = null;
@@ -2331,11 +2327,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       void runConversationSearch(query);
     };
 
+    // A query typed in the header search bar before this panel opened.
+    const pendingQuery = takePendingConversationSearch()?.trim();
+    if (pendingQuery) {
+      setSearchQuery(pendingQuery);
+      setShowSearchResults(true);
+      void runConversationSearch(pendingQuery);
+    }
     window.addEventListener('aglit:conversation-search', handleConversationSearchEvent);
     return () => {
       window.removeEventListener('aglit:conversation-search', handleConversationSearchEvent);
     };
-  }, [runConversationSearch]);
+  }, [clearSearch, runConversationSearch]);
 
   const handleSearchResultClick = React.useCallback(
     (result: ConversationSearchResult) => {
@@ -2847,7 +2850,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
       )}
 
-      {isRemoteWorkspaceContext ? (
+      {isRemoteWorkspaceContext && !searchOnly ? (
         <section
           className="flex-none border-b border-neutral-100 px-3 pb-2 pt-2"
           aria-label="Starred chats"
@@ -2919,38 +2922,21 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       ) : null}
 
       {/* Search Bar */}
+      {searchOnly ? null : (
       <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            size={14}
-            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={handleSearchChange}
-            placeholder={t('chat.searchPlaceholder')}
-            className="h-9 w-full rounded-full border border-neutral-200 bg-neutral-100 pl-8 pr-8 text-xs text-neutral-900 placeholder-neutral-500 transition-colors focus:border-blue-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={clearSearch}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
-            >
-              <X size={14} />
-            </button>
-          )}
-          {isSearching && (
-            <div className="absolute right-2 top-1/2 -translate-y-1/2">
-              <div className="w-3 h-3 border border-slate-500 border-t-transparent rounded-full animate-spin" />
-            </div>
-          )}
-        </div>
+        <ChatSearchInput
+          className="flex-1"
+          value={searchQuery}
+          onChange={handleSearchChange}
+          onClear={clearSearch}
+          placeholder={t('chat.searchPlaceholder')}
+          searching={isSearching}
+        />
         {filterButton}
       </div>
+      )}
 
-      {filterControls}
+      {searchOnly ? null : filterControls}
 
       {/* Search Results */}
       {showSearchResults && filteredSearchResults.length > 0 && (
@@ -2979,24 +2965,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 collapseDisplayText(
                   livePreviewParts.latestMessage || matchingSummary?.preview || ''
                 ) || result.snippet;
-              const searchActivity = matchingSummary
-                ? getLastMessageActivityMs(
-                    matchingSummary,
-                    matchingActiveEntry,
-                    matchingConversation
-                  )
-                : (getConversationLastVisibleMessageActivityMs(matchingConversation) ??
-                  result.lastActivity);
               const taskLabel =
                 taskPresentation?.ticketLabel?.trim() ||
                 taskLabelFromConversationTitle(matchingSummary?.title || result.title);
-              const requesterEmail = taskPresentation?.requestedByEmail?.trim().toLowerCase() || '';
-              const searchMetadata = [
-                collapseDisplayText(matchingSummary?.agentName || result.agentName),
-                taskLabel,
-                requesterEmail,
-                formatRelativeTime(searchActivity),
-              ].filter(Boolean);
               const resultDisplayTitle =
                 resolveConversationDisplayTitle({
                   title: matchingSummary?.title || result.title,
@@ -3015,74 +2986,66 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 } as P1ChatConversationSummary);
               const attentionLabel = conversationAttentionLabel(starSummary, matchingActiveEntry);
               return (
-                <div key={`${result.sessionId}-${result.score}`} className="flex items-center">
-                  <button
-                    key={`${result.sessionId}-${result.score}`}
-                    type="button"
-                    data-testid="recent-conversation-row"
-                    onClick={() => handleSearchResultClick(result)}
-                    className="group relative min-w-0 flex-1 rounded-lg px-2 py-1 text-left no-underline transition-all hover:bg-neutral-100"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-100 text-neutral-600 shadow-sm">
-                        <Search size={16} className="text-neutral-500" />
-                      </div>
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <div
-                            className={`min-w-0 flex-1 truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
-                          >
-                            {resultDisplayTitle}
-                          </div>
-                          {attentionLabel ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status" aria-label={attentionLabel} title={attentionLabel}>
-                              <AlertTriangle size={13} aria-hidden="true" />
-                            </span>
-                          ) : null}
-                        </div>
-                        <div
-                          className={`flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
-                        >
-                          {searchMetadata.map((value, index) => (
-                            <React.Fragment key={`${result.sessionId}-search-metadata-${index}`}>
-                              {index > 0 ? (
-                                <span className="shrink-0 px-1" aria-hidden="true">
-                                  •
-                                </span>
-                              ) : null}
-                              <span
-                                className={index === 2 ? 'min-w-0 truncate' : 'shrink-0'}
-                                title={value}
-                              >
-                                {value}
-                              </span>
-                            </React.Fragment>
-                          ))}
-                        </div>
-                        <div className="line-clamp-1 text-xs text-neutral-600">
-                          {buildSearchSnippetSegments(searchPreview).map((segment, index) =>
-                            segment.highlighted ? (
-                              <span
-                                key={`highlight-${index}`}
-                                className="rounded bg-yellow-100 px-0.5 text-neutral-900"
-                              >
-                                {segment.text}
-                              </span>
-                            ) : (
-                              <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
-                            )
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                  {renderStar(starSummary, resultDisplayTitle)}
-                </div>
+                <ChatSearchResultRow
+                  key={`${result.sessionId}-${result.score}`}
+                  title={resultDisplayTitle}
+                  taskLabel={taskLabel}
+                  attentionLabel={attentionLabel}
+                  unread={isUnread}
+                  onClick={() => handleSearchResultClick(result)}
+                  trailing={renderStar(starSummary, resultDisplayTitle)}
+                  preview={buildSearchSnippetSegments(searchPreview).map((segment, index) =>
+                    segment.highlighted ? (
+                      <span key={`highlight-${index}`} className="aglit-search-highlight rounded px-0.5 text-neutral-900">
+                        {segment.text}
+                      </span>
+                    ) : (
+                      <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
+                    )
+                  )}
+                />
               );
             })}
           </div>
         </div>
       )}
+
+      {/* Search dropdown before typing: a few recent chats. */}
+      {searchOnly && !searchQuery.trim() ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-1 py-1">
+          {loading && visibleDisplaySummaries.length === 0 ? (
+            <ConversationListSkeleton label={t('common.status.loading')} />
+          ) : null}
+          {visibleDisplaySummaries.slice(0, 6).map(entry => {
+            const { summary, isActive, isSynthetic, activeEntry, source, customTag, metadata, disabled } = entry;
+            const context: RecentConversationContext = {
+              isActive, isSynthetic, activeEntry, source, customTag, metadata, disabled,
+            };
+            const title =
+              resolveRowTitle(summary) ||
+              (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '') ||
+              t('common.sessionHistory.session');
+            const previewParts = resolveRecentConversationPreviewParts(summary, conversations[summary.id]);
+            const taskPresentation = taskPresentationBySessionId[summary.id];
+            return (
+              <ChatSearchResultRow
+                key={summary.id}
+                title={title}
+                taskLabel={
+                  taskPresentation?.ticketLabel?.trim() ||
+                  ticketLabelFromSession(summary.sessionContext) ||
+                  taskLabelFromConversationTitle(summary.title)
+                }
+                attentionLabel={conversationAttentionLabel(summary, activeEntry)}
+                unread={isUnreadConversation(summary.id)}
+                onClick={event => handleConversationLinkClick(event, summary, context)}
+                trailing={disabled || isSynthetic ? null : renderStar(summary, title)}
+                preview={collapseDisplayText(previewParts.latestMessage ?? previewParts.fallbackText ?? '')}
+              />
+            );
+          })}
+        </div>
+      ) : null}
 
       {/* No Search Results */}
       {showSearchResults && filteredSearchResults.length === 0 && !isSearching && searchQuery && (
@@ -3095,7 +3058,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )}
 
       {/* Conversations List */}
-      {!showSearchResults && (
+      {!showSearchResults && !searchOnly && (
         <div
           ref={conversationListRef}
           tabIndex={0}

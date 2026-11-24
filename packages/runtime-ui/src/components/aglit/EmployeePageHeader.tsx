@@ -12,6 +12,8 @@ import React, { useCallback, useRef, useState } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 import { FolderOpen, ListTodo, Menu, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
+import { requestConversationSearch } from '@/utils/conversationSearchHandoff';
+import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 
 
 
@@ -79,6 +81,10 @@ export function EmployeePageHeader({
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLButtonElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const chatSearchRef = useRef<HTMLDivElement | null>(null);
+  const chatSearchTimer = useRef<number | undefined>(undefined);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
       onToggleChats?.();
@@ -184,6 +190,60 @@ export function EmployeePageHeader({
     </div>
   ) : null;
 
+  // Wide screens: a chat search bar in the middle of the header. Results drop
+  // down under it, using Recent chats' own search in results-only mode.
+  const updateChatSearch = (value: string) => {
+    setChatSearchQuery(value);
+    window.clearTimeout(chatSearchTimer.current);
+    const query = value.trim();
+    if (chatsOpen) onToggleChats?.();
+    setChatSearchOpen(true);
+    if (!query) {
+      // Back to the recent chats the dropdown shows before typing.
+      requestConversationSearch('');
+      return;
+    }
+    chatSearchTimer.current = window.setTimeout(() => requestConversationSearch(query), 120);
+  };
+  const searchResultsPanel = React.isValidElement<{ searchOnly?: boolean }>(chatsPanel)
+    ? React.cloneElement(chatsPanel, { searchOnly: true })
+    : null;
+  const chatSearch = showChatToggle && onToggleChats && searchResultsPanel && !reviewSummary ? (
+    <div className="hidden min-w-0 flex-1 justify-center lg:flex">
+      <div ref={chatSearchRef} className="aglit-header-chat-search w-full max-w-[420px]">
+        <ChatSearchInput
+          value={chatSearchQuery}
+          onChange={updateChatSearch}
+          onClear={() => updateChatSearch('')}
+          onFocus={() => {
+            if (!chatSearchOpen) updateChatSearch(chatSearchQuery);
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Escape') setChatSearchOpen(false);
+          }}
+          placeholder="Search chats"
+          inputClassName="h-9 text-sm"
+        />
+      </div>
+      <AnchoredMenu
+        isOpen={chatSearchOpen}
+        onClose={() => setChatSearchOpen(false)}
+        anchorRef={chatSearchRef}
+        side="bottom"
+        align="start"
+        widthClassName="w-[420px]"
+        bodyClassName="aglit-header-chat-panel flex max-h-[min(520px,calc(100dvh-7rem))] min-h-[120px] flex-col p-0"
+        hideHeader={true}
+        title="Search chats"
+        zIndex={100140}
+      >
+        <div className="flex min-h-0 flex-1 flex-col" role="dialog" aria-label="Chat search results">
+          {searchResultsPanel}
+        </div>
+      </AnchoredMenu>
+    </div>
+  ) : null;
+
   const newChat = onNewChat || newChatHref ? (
     <a
       href={newChatHref ?? '#'}
@@ -281,6 +341,7 @@ export function EmployeePageHeader({
           {selector}
         </div> : null}
         {!isConsoleWeb ? <UpgradeToProButton /> : null}
+        {chatSearch}
         {reviewSummary ? (
           <div className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1">
             {reviewSummary}

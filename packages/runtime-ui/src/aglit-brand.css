@@ -591,11 +591,11 @@ html.dark {
   z-index: -1;
   pointer-events: none;
   background: linear-gradient(to bottom,
-    rgb(var(--aglit-color-surface-rgb) / 0.9) 0%,
-    rgb(var(--aglit-color-surface-rgb) / 0.72) 62%,
+    rgb(var(--aglit-color-surface-rgb) / 0.6) 0%,
+    rgb(var(--aglit-color-surface-rgb) / 0.38) 62%,
     rgb(var(--aglit-color-surface-rgb) / 0) 100%);
-  -webkit-backdrop-filter: blur(14px) saturate(1.5);
-  backdrop-filter: blur(14px) saturate(1.5);
+  -webkit-backdrop-filter: blur(8px) saturate(1.4);
+  backdrop-filter: blur(8px) saturate(1.4);
   -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent);
   mask-image: linear-gradient(to bottom, #000 58%, transparent);
 }
@@ -605,6 +605,12 @@ html.dark {
 }
 /* User messages read at regular weight; only the sender name is semibold. */
 :root .chat-message-user-text:not(.font-semibold, .font-bold) { font-weight: 400; }
+/* Your own messages carry your name on the right, so they stand apart. */
+[data-message-sender-row][data-sender-role="user"] { flex-direction: row-reverse; text-align: right; }
+[data-message-sender-row][data-sender-role="user"] .flex-wrap { justify-content: flex-end; }
+/* Chat search: matched words are marked in the ink colour, not yellow. */
+.aglit-search-highlight { background-color: rgb(0 0 0 / 0.08); font-weight: 600; }
+html.dark .aglit-search-highlight { background-color: rgb(255 255 255 / 0.14); color: rgb(245 245 245); }
 /* Minimized chats show Needs input / Approval needed as a pill on the right. */
 html.dark .aglit-chat-attention-pill[data-attention='input'] { background-color: rgb(255 255 255 / 0.12); color: rgb(245 245 245); }
 /* The chat title (task ID, title, employee) opens the chat settings dialog. */
