@@ -891,7 +891,7 @@ export const useWebRtcLiveStreamViewer = ({
       const shouldParkForEmployeeSwitch =
         (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared') &&
         options?.terminateRemoteSession !== true &&
-        webRtcResolvedChatSessionIdRef.current?.startsWith('stream-only-') === true &&
+        (streamType === 'desktop' || webRtcResolvedChatSessionIdRef.current?.startsWith('stream-only-') === true) &&
         viewerMicrophoneStreamRef.current === null && !captureSpeakerAudio &&
         Boolean(getRemoteUserEmail()) &&
         handoffKey?.startsWith(`${getRemoteUserEmail()}:`) === true &&
@@ -1047,7 +1047,7 @@ export const useWebRtcLiveStreamViewer = ({
           )
         );
       }
-      if (!shouldHandoffCloudflareRealtimeViewer) {
+      if (!shouldHandoffCloudflareRealtimeViewer && !shouldParkForEmployeeSwitch) {
         try {
           webRtcPeerRef.current?.close();
         } catch {
