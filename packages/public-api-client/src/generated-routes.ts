@@ -673,6 +673,10 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/push/notifications/provider-accounts-changed': {
+    input: {};
+    output: unknown;
+  };
   '/users/me/push/notifications/stream': {
     input: {
   "after"?: string;
@@ -959,6 +963,10 @@ export interface GeneratedPublicApiRoutes {
   '/me/push/notifications/latest': {
     input: {};
     output: components['schemas']['GenericObject'];
+  };
+  '/me/push/notifications/provider-accounts-changed': {
+    input: {};
+    output: unknown;
   };
   '/me/push/notifications/stream': {
     input: {
@@ -1928,6 +1936,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/users/me/push/notifications/provider-accounts-changed': {
+    pathTemplate: '/users/me/push/notifications/provider-accounts-changed',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'void',
+    requestBodyKeys: null,
+  },
   '/users/me/push/notifications/stream': {
     pathTemplate: '/users/me/push/notifications/stream',
     method: 'GET',
@@ -2278,6 +2294,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'root',
     responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/push/notifications/provider-accounts-changed': {
+    pathTemplate: '/me/push/notifications/provider-accounts-changed',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/me/push/notifications/stream': {
