@@ -1,5 +1,5 @@
 import type { LiveStream } from '@aglit-ai/types';
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
 import { runtimeAPI } from '../../api/runtime-api';
@@ -8,13 +8,12 @@ import { getLatestTerminalText, getLatestVisualPath, isTerminalStream } from '..
 import { fetchTextWithSignedHeaders, resolveSessionAssetSrc, SecureImage } from '../shared/SecureMedia';
 import { appendSessionAssetDeviceScope } from '../shared/secureMediaRouting';
 import { SwipeDecision } from '../SwipeDecision';
+import { LiquidGlass } from '../glass/LiquidGlass';
 
 export type ChatScope = { deviceId: string; employeeId: string; sessionId: string };
 
-/** Frosted surfaces over a live screen. Light glass keeps the app's existing controls readable. */
-export const glassCardClass =
-  'border border-white/70 bg-white/[0.86] text-neutral-950 shadow-[0_10px_40px_rgba(0,0,0,0.22)] backdrop-blur-2xl backdrop-saturate-150';
-export const glassPillClass = 'border border-white/25 bg-black/45 text-white backdrop-blur-xl';
+/** Smoked glass for the pills over the screen. */
+export const glassPillClass = 'border border-white/25 bg-black/45 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-xl backdrop-saturate-150';
 
 type Screen =
   | { kind: 'terminal'; text: string; label: string }
@@ -146,25 +145,8 @@ export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe,
   </div>;
 }
 
-// The glass card stays light over any screen, so the app's controls inside it keep
-// their light-theme colours even when the rest of the app is dark.
-const LIGHT_TOKENS = {
-  colorScheme: 'light',
-  '--aglit-color-surface': '#ffffff', '--aglit-color-surface-rgb': '255 255 255',
-  '--aglit-color-raised': '#f5f5f5', '--aglit-color-raised-rgb': '245 245 245',
-  '--aglit-color-text': '#171717', '--aglit-color-text-rgb': '23 23 23',
-  '--aglit-color-secondary': '#525252', '--aglit-color-border': '#d4d4d4',
-  '--aglit-color-primary': '#171717', '--aglit-color-on-primary': '#ffffff',
-  '--aglit-color-link': '#075985', '--aglit-color-focus': '#171717',
-  '--aglit-color-success': '#166534', '--aglit-color-success-surface': '#dcfce7', '--aglit-color-on-success': '#ffffff',
-  '--aglit-color-warning': '#854d0e', '--aglit-color-danger': '#991b1b', '--aglit-color-info': '#075985',
-  '--aglit-color-accent': '#2563eb', '--aglit-color-on-accent': '#ffffff',
-  '--aglit-color-accent-surface': '#e8f0fd', '--aglit-color-accent-border': '#bdcfee',
-  '--aglit-color-code': '#f5f5f5', '--aglit-color-on-code': '#29292e',
-} as CSSProperties;
-
 function CardSurface({ children }: { children: ReactNode }) {
-  return <section style={LIGHT_TOKENS} className={`max-h-[min(70vh,34rem)] space-y-3 overflow-y-auto overscroll-contain rounded-[1.4rem] p-4 ${glassCardClass}`}>
+  return <LiquidGlass className="max-h-[min(70vh,34rem)] space-y-3 overflow-y-auto overscroll-contain rounded-[1.4rem] p-4">
     {children}
-  </section>;
+  </LiquidGlass>;
 }

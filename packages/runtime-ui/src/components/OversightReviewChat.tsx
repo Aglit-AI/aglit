@@ -9,6 +9,7 @@ import { playHaptic } from '../utils/haptics';
 import MarkdownRenderer from './MarkdownRenderer';
 import { executeTool } from '../hooks/useToolsAPI';
 import { SecureImage } from './shared/SecureMedia';
+import { glassButtonClass, glassSecondaryStyle, glassSuccessStyle } from './glass/LiquidGlass';
 import { ChatScreenStage, type StageChrome } from './notifications/ChatScreenStage';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { ReviewChat } from './approvalOversightModel';
@@ -233,11 +234,10 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
         </button>
       </div>
     </form> : <div className="grid grid-cols-2 gap-2">
-      <button type="button" className={`${secondaryApprovalActionClass} !min-h-11 !text-sm`} disabled={busy} onClick={startRejection}>
+      <button type="button" className={glassButtonClass} style={glassSecondaryStyle} disabled={busy} onClick={startRejection}>
         Request changes
       </button>
-      <button type="button" disabled={busy} onClick={() => void approve()}
-        className="min-h-11 rounded-full bg-[var(--aglit-color-success)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-on-success)] disabled:opacity-60">
+      <button type="button" disabled={busy} onClick={() => void approve()} className={glassButtonClass} style={glassSuccessStyle}>
         {sending ? 'Checking…' : reviewMutation.isPending ? 'Completing…' : 'Looks good'}
       </button>
     </div>)}

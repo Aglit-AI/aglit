@@ -1771,6 +1771,8 @@ interface TextChatTimelineProps {
   pendingToolApproval: SessionPausedAction | null;
   approvingToolId: string | null;
   onReviewPendingApproval: () => void;
+  /** The pending approval decided in place; replaces the Review banner when given. */
+  pendingApprovalCard?: React.ReactNode;
   /** Task fallback for the same area that displays pending tool approvals. */
   taskActionCard?: ReactNode;
   showHiddenMessages?: boolean;
@@ -2362,6 +2364,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   pendingToolApproval,
   approvingToolId,
   onReviewPendingApproval,
+  pendingApprovalCard,
   taskActionCard,
   showHiddenMessages,
   conversationOnly = false,
@@ -4351,11 +4354,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             onAnswer={answers => submitNativeInputAnswer(pendingNativeInput, answers, deviceId ?? null)} />
         </div>
       ) : null}
+    {pendingApprovalCard && isNativeApprovalPausedAction(pendingApproval) ? (
+      <div className={`mt-3 w-full max-w-xl ${timelineMessagePaddingClass}`} data-testid="tool-approval-card">
+        {pendingApprovalCard}
+      </div>
+    ) : null}
     <UserActionChatDialogArea
       className={timelineMessagePaddingClass}
       approvalPending={isNativeApprovalPausedAction(pendingToolApproval) && pendingToolApproval.status === 'pending'}
       approval={
-        isNativeApprovalPausedAction(pendingApproval)
+        !pendingApprovalCard && isNativeApprovalPausedAction(pendingApproval)
           ? {
               title: t('chat.timeline.toolApprovalPending'),
               description: t('chat.timeline.reviewRequestApproveReject'),

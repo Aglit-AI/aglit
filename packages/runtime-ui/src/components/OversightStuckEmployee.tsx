@@ -9,6 +9,7 @@ import { OversightOpenScreen } from './OversightOpenScreen';
 import { playHaptic } from '../utils/haptics';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { OpenTodoChat } from './approvalOversightModel';
+import { glassButtonClass, glassPrimaryStyle } from './glass/LiquidGlass';
 import { ChatScreenStage, GlassComposer, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
 
 const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
@@ -235,7 +236,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     <div className="grid grid-cols-2 gap-2">
       <OversightOpenScreen row={row} onOpen={onOpenScreen} label="Take over" className={`min-w-0 ${bigAction}`} />
       <button type="button" disabled={locked} onClick={() => void continueWork()}
-        className={`min-w-0 ${primaryApprovalActionClass} ${bigAction}`}>
+        className={glassButtonClass} style={glassPrimaryStyle}>
         {busy === 'continue' ? 'Checking…' : 'Continue'}
       </button>
     </div>
