@@ -4139,7 +4139,7 @@ paths:
     get:
       operationId: get_me_sessions
       summary: GET /me/sessions
-      description: Root alias of GET /api/users/me/sessions.
+      description: Root alias of the users API route that lists this account's sign-in sessions.
       responses:
         '200':
           description: Success
@@ -4151,7 +4151,7 @@ paths:
     post:
       operationId: post_me_sessions_logout
       summary: POST /me/sessions/logout
-      description: Root alias of POST /api/users/me/sessions/logout.
+      description: Root alias of the users API route that signs this account out of its sessions.
       responses:
         '200':
           description: Success
