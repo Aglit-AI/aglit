@@ -376,13 +376,9 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Cross-device development Squad](development-squad.md) — Run the real manager and employee workflow against isolated development runtimes before releasing it.
 - [Durable task runtime](durable-task-runtime.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Email routing storage and runtime recovery](email-routing-storage.md) — Inbound email routing uses the shared storage worker and storage-v2.sqlite.
-- [Employee capacity before allocation](employee-capacity.md) — Managers request p1_employee with action: "list" and include_capacity: true before allocating expensive work.
 - [Employee communication authentication](employee-communication-auth.md) — Employee discovery, capacity reads, task reads, run inspection, creation, and follow-ups authenticate the registered device key and explicit squad membership…
-- [Employee desktop preview refresh](employee-desktop-preview-refresh.md) — Employee selector thumbnails and the remote header's preview prefetch share a 30-second frame refresh clock.
 - [Employee device registration](employee-device-registration.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Employee roster tool preview](employee-roster-tool-preview.md) — The shared chat tool renderer handles p1_employee with action: list (and historical p1_task list_employees rows) using EmployeeRosterPreview.
-- [Employee stream viewer identity](employee-stream-viewer-identity.md) — A viewer start attempt and its target-change effect use the same identity: workspace, agent, owner device, registered target, session, stream, stream type, d…
-- [Employee task routing](employees.md) — One delegation has one canonical task ID.
+- [Employees and devices](employees.md) — One delegation has one canonical task ID.
 - [Existing chat ownership on web and mobile](existing-chat-owner-resolution.md) — The employee selector chooses a destination for a new chat.
 - [Google connector authorization recovery](google-connector-recovery.md) — Google Workspace connector recovery uses the executing device's browser context.
 - [Hourly report tasks](hourly-report-chat.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
@@ -404,7 +400,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Notifications](notifications.md) — The authenticated attention stream is per user, not per device.
 - [Saved open-chat startup restoration](open-chat-startup-restoration.md) — Saved dock descriptors are layout, not authorization.
 - [Open existing task chats (AGLE-2193)](open-windowed-task-chats.md) — p1_system with action: "open_windowed_chats", explicit workspace_id, and task_ids (1–20 task identifiers) requests opening/restoring existing task chats in t…
-- [Persistent employee task cards](persistent-employee-task-cards.md) — The hosted chat timeline used by web and the authenticated mobile WebView keeps each employee task as its own card in the main chat history.
 - [Physical Mobile Stream Release Evidence](physical-mobile-stream-release-evidence.md) — Physical mobile stream evidence is an optional QA artifact for release confidence and regression investigation.
 - [Pipeline dashboard](pipeline-dashboard.md) — packages/public-api/src/worker/pipeline-shell.ts serves the authenticated release operations UI.
 - [Provider dispatch resource guard](provider-dispatch-resource-guard.md) — The email relay's diagnostic append path now uses the existing in-place log rotation at 8 MiB.
@@ -417,7 +412,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Remote tab resource lifecycle](remote-tab-resource-lifecycle.md) — Remote web tabs use a visibility-owned lifecycle so inactive Aglit pages do not retain the full chat application, media decoders, polling loops, or stream vi…
 - [Shared employee resources](root-workspace-guidance.md) — > Readable guide: Skills.
 - [Saved skills and Codex discovery](saved-skills-codex.md) — > Readable guide: Skills.
-- [Separate employee task chats](separate-employee-task-chats.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Session recovery and execution ownership](session-recovery-ownership.md) — A session identifier scopes data.
 - [Session resource links](session-resource-links.md) — Agents can reference an existing live stream with ordinary Markdown:
 - [Shared development environment](shared-development-environment.md) — Use the development-validation skill and its development-configuration reference for selected settings and authenticated validation.
