@@ -214,7 +214,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       <p className="text-xs text-[var(--aglit-color-secondary)]">
         {todosPending ? 'Loading to-dos…' : !todoItems && todos.isError ? 'To-dos could not be loaded.'
           : checklist.length ? <>{done.length} of {checklist.length} done · {withProof} with proof
-            {unfinished > 0 && <span className="text-amber-700"> · {unfinished} not done</span>}</> : 'No to-dos'}
+            {unfinished > 0 && <span className="text-amber-500"> · {unfinished} not done</span>}</> : 'No to-dos'}
       </p>
     </div>
     {proofs.length > 0 && <div data-swipe-ignore className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]" aria-label="Proof for each finished to-do">
@@ -222,18 +222,18 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
         selected={openProof === item.id} flagged={flagged.has(item.id)}
         onSelect={() => setOpenProof(value => value === item.id ? null : item.id)} />)}
     </div>}
-    {shown && <div className="space-y-2 rounded-xl border border-neutral-200 bg-white/80 p-2">
+    {shown && <div className="aglit-glass-inset space-y-2 rounded-xl p-2">
       <div className="flex items-start gap-2">
-        <p className="min-w-0 flex-1 break-words text-sm font-medium text-neutral-950">{shown.item.content}</p>
+        <p className="min-w-0 flex-1 break-words text-sm font-medium text-[var(--aglit-color-text)]">{shown.item.content}</p>
         <button type="button" aria-pressed={flagged.has(shown.item.id)} onClick={() => toggleFlag(shown.item.id)} disabled={busy}
           className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium ${flagged.has(shown.item.id)
-            ? 'border-red-400 bg-red-100 text-red-800' : 'border-neutral-300 text-neutral-600 hover:text-red-700'}`}>
+            ? 'border-red-500/60 bg-red-500/15 text-[var(--aglit-color-danger)]' : 'border-[var(--aglit-line-soft)] text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-danger)]'}`}>
           <ThumbsDown size={11} aria-hidden="true" /> {flagged.has(shown.item.id) ? 'Not right' : 'Wrong?'}
         </button>
       </div>
-      {shown.item.completionSummary && <p className="whitespace-pre-wrap break-words text-xs text-neutral-600">{shown.item.completionSummary}</p>}
+      {shown.item.completionSummary && <p className="whitespace-pre-wrap break-words text-xs text-[var(--aglit-color-secondary)]">{shown.item.completionSummary}</p>}
       {shown.proof && proofMediaKind(shown.proof) ? <TodoProofMedia item={shown.proof} scope={scope} />
-        : <p className="inline-flex items-center gap-1 text-[11px] text-amber-700"><AlertTriangle size={11} aria-hidden="true" /> No proof attached</p>}
+        : <p className="inline-flex items-center gap-1 text-[11px] text-amber-500"><AlertTriangle size={11} aria-hidden="true" /> No proof attached</p>}
     </div>}
 
     {canDecide && (rejecting ? <form className="space-y-2" onSubmit={event => { event.preventDefault(); void sendChanges(); }}>
@@ -281,15 +281,15 @@ function ProofTile({ label, proof, selected, flagged, onSelect }: {
   return <button type="button" onClick={onSelect} aria-pressed={selected} title={label}
     className={`relative w-24 shrink-0 text-left focus-visible:outline-none ${selected ? '' : 'opacity-95'}`}>
     <span className={`relative flex h-16 items-center justify-center overflow-hidden rounded-lg border-2 ${flagged ? 'border-red-400'
-      : selected ? 'border-neutral-900' : 'border-transparent'} ${kind ? 'bg-neutral-200' : 'bg-amber-50'}`}>
+      : selected ? 'border-[var(--aglit-color-text)]' : 'border-transparent'} ${kind ? 'bg-[var(--aglit-color-raised)]' : 'bg-amber-500/10'}`}>
       {proof?.proofImagePath && <SecureImage src={proof.proofImagePath} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy"
         errorFallback={<span aria-hidden="true" />} />}
       {Icon && <span className="relative inline-flex size-6 items-center justify-center rounded-full bg-black/55 text-white"><Icon size={12} aria-hidden="true" /></span>}
-      {!kind && <AlertTriangle size={14} className="text-amber-600" aria-label="No proof" />}
+      {!kind && <AlertTriangle size={14} className="text-amber-500" aria-label="No proof" />}
       <span className={`absolute right-1 top-1 inline-flex size-4 items-center justify-center rounded-full ${flagged ? 'bg-red-600' : 'bg-emerald-600'} text-white`}>
         {flagged ? <ThumbsDown size={9} aria-hidden="true" /> : <Check size={10} aria-hidden="true" />}
       </span>
     </span>
-    <span className="mt-1 block truncate text-[10px] text-neutral-700">{label}</span>
+    <span className="mt-1 block truncate text-[10px] text-[var(--aglit-color-secondary)]">{label}</span>
   </button>;
 }

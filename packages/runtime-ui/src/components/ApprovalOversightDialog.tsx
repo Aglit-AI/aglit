@@ -161,11 +161,16 @@ type AttentionEntry =
 const stuckKey = (row: OpenTodoChat) => JSON.stringify(['stuck', row.deviceId, row.employeeId, row.sessionId]);
 const reviewKey = (row: ReviewChat) => JSON.stringify([row.deviceId, row.employeeId, row.sessionId, row.taskId]);
 
-/** Keep the selection; when it leaves the queue, stay at the same position. */
+/**
+ * Show the first entry until the person pages or acts, so computers answering
+ * late do not move the list under them; after that keep their selection, and
+ * when it leaves the queue stay at the same position.
+ */
 function usePagedSelection<T extends { key: string }>(entries: readonly T[]) {
   const [selectedKey, setSelectedKey] = useState<string>();
+  const [chosen, setChosen] = useState(false);
   const lastIndex = useRef(0);
-  const found = entries.findIndex(entry => entry.key === selectedKey);
+  const found = chosen ? entries.findIndex(entry => entry.key === selectedKey) : entries.length ? 0 : -1;
   const index = found >= 0 ? found : Math.min(lastIndex.current, entries.length - 1);
   const selected = index >= 0 ? entries[index] : undefined;
   lastIndex.current = Math.max(index, 0);
@@ -176,7 +181,7 @@ function usePagedSelection<T extends { key: string }>(entries: readonly T[]) {
   const adjacent = (offset: -1 | 1) => index >= 0 && entries.length > 1
     ? entries[(index + offset + entries.length) % entries.length]
     : undefined;
-  return { selected, index, currentKey, adjacent, select: (key: string | undefined) => setSelectedKey(key) };
+  return { selected, index, currentKey, adjacent, select: (key: string | undefined) => { setChosen(true); setSelectedKey(key); } };
 }
 
 
@@ -410,7 +415,7 @@ export function ApprovalOversightDialog({
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}
       </div>
-      <div hidden={tab !== 'attention'} className="flex min-h-full flex-col gap-3 py-2">
+      <div hidden={tab !== 'attention'} className={`${tab === 'attention' ? 'flex' : 'hidden'} min-h-full flex-col gap-3 py-2`}>
         {invitations.map(invitation => <section key={invitation.teamId} className="space-y-3 rounded-xl border border-[var(--aglit-color-border)] p-4">
           <h3 className="text-sm font-semibold">Invitation to {invitation.teamName}</h3>
           <p className="text-sm text-[var(--aglit-color-secondary)]">{invitation.managerName} invited you to join this team.</p>
