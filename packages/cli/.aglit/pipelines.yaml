@@ -72,12 +72,12 @@ stages:
           name: Build
           command: pnpm run build
           workingDirectory: packages/desktop-app
-          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
         - id: desktop-cli-staging
           name: Staging
           command: pnpm run deploy:staging
           workingDirectory: packages/desktop-app
-          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
           workflows:
             - id: desktop-cli-publish-staging
               name: Publish CLI
@@ -88,7 +88,7 @@ stages:
           command: pnpm run deploy
           manualApproval: true
           workingDirectory: packages/desktop-app
-          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
           workflows:
             - id: desktop-cli-publish-production
               name: Publish CLI
