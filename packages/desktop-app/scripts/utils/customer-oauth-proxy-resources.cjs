@@ -9,6 +9,7 @@ const executableMaximum=windows?134217728:268435456;
 const windowsCustody=windows?require('../../../../scripts/deploy/customer-controller-windows-custody.cjs'):null;
 const platformArch=process.platform+'-'+process.arch,executableName=windows?'cli-proxy-api.exe':'cli-proxy-api';
 const fail=()=>{throw Error('Pinned native OAuth resources required');};
+const artifactSigned=()=>require('./windows-artifact-signing.cjs').settings()!==null&&!process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY;
 const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 const directory=file=>{if(windows){windowsCustody.admitWindowsDirectory(file,false);return;}const s=fs.lstatSync(file);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o022)||fs.realpathSync(file)!==file)fail();};
 const held=(file,maximum)=>{
@@ -34,7 +35,9 @@ function admitOAuthProxyResources(source){
   const copied=held(path.join(root,executableName),executableMaximum);let copiedLicense;
   try{
    copiedLicense=held(path.join(root,'LICENSE'),65536);
-   const admission=checkOAuthProxyExecutable(copied.bytes,platformArch);
+   // A Windows Artifact Signing build signs this vendor exe; admit only an
+   // Authenticode-only change to the pinned vendor bytes.
+   const admission=windows&&artifactSigned()&&require('./pe-authenticode.cjs').isSignedCopyOf(copied.bytes,executable.bytes)?'vendor':checkOAuthProxyExecutable(copied.bytes,platformArch);
    if(!copiedLicense.bytes.equals(license.bytes))fail();
    if(!windows&&(signed||admission==='publisher-required'))execFileSync('/usr/bin/codesign',['--verify','--strict','--all-architectures','-R',desktopMacPublisherRequirement,path.join(root,executableName)],{timeout:15000,stdio:'pipe'});
    copied.assertCurrent();copiedLicense.assertCurrent();verifyInputs();

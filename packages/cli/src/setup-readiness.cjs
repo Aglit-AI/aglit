@@ -32,19 +32,26 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
     ui.info('Open Settings > Anywhere Access in the desktop app, turn it on, and review the approval request. Setup will verify the connection.');
     if (!interactive) return pending;
   }
-  return ui.step('Verify Anywhere Access connection', async () => {
+  return ui.step('Check Anywhere Access readiness', async () => {
     // An existing registration can use local models while its route recovers.
     // First-time enabling retains the full local approval window.
     let deadline = Date.now() + (state.enabled === true ? 15000 : interactive ? 5 * 60000 : 30000);
     const readStatus = async () => {
-      const current = await control('status');
+      const remaining = Math.max(1, Math.min(30000, deadline - Date.now()));
+      const current = await control('status', {}, undefined, remaining);
       if (current.email !== ownerEmail || deviceId && current.deviceId !== deviceId)
         throw Object.assign(Error('The setup account or device changed. Existing access was preserved; rerun aglit init.'), { setupIdentityChanged: true });
       return current;
     };
     let latest = state;
     while (Date.now() < deadline) {
-      const current = latest = await readStatus();
+      let current;
+      try { current = latest = await readStatus(); }
+      catch (error) {
+        if (error?.cancelled || error?.setupIdentityChanged || error?.boundedStatusReadTimeout !== true) throw error;
+        // Keep only the last verified identity; incomplete setup cannot expose remote discovery.
+        break;
+      }
       // Pool discovery uses native Anywhere Access readiness. Each connection keeps
       // its own authority; private-peer pairing is not a universal pool prerequisite.
       if (current.enabled === true && current.connected === true && current.deviceId) {
@@ -52,9 +59,10 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
           await require('./access-codes.cjs').showAccessCodes(control, ui);
         return current;
       }
-      await delay(1500);
+      await delay(Math.max(0, Math.min(1500, deadline - Date.now())));
     }
-    if (interactive && latest.enabled === true) await require('./access-codes.cjs').showAccessCodes(control, ui);
+    // An unfinished route must not delay on an optional code-list request.
+    // The existing connected path above still shows viewer verification codes.
     return {...latest, requiresLocalApproval: latest.enabled !== true, setup: {complete: false, scope: 'anywhere-access',
       nextAction: latest.enabled !== true ? 'approve-anywhere-access-in-local-settings' : 'finish-anywhere-access-setup'}};
   });

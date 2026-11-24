@@ -1,0 +1,169 @@
+'use strict';
+// Azure Artifact Signing (formerly Trusted Signing) for Windows Desktop builds.
+//
+// Smart App Control and WDAC check every PE image Windows loads, not only the
+// main exe, so a signed build signs every unsigned PE file it ships and then
+// refuses to finish unless every PE file in the app tree has a valid signature.
+// Vendor files that are already validly signed (node.exe, codex.exe,
+// cloudflared.exe, Microsoft DLLs...) keep their original publisher.
+//
+// Only non-secret settings come from the environment. The service principal
+// secret stays in the runner's Windows Credential Manager and is read by the
+// signing PowerShell child only; it never enters Node, logs or the repository.
+// Setup: docs/operations/windows-artifact-signing.md
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {execFileSync} = require('node:child_process');
+const pe = require('./pe-authenticode.cjs');
+
+const NAMES = Object.freeze({
+  endpoint: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_ENDPOINT',
+  accountName: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_ACCOUNT',
+  certificateProfileName: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_PROFILE',
+  publisherSubject: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_PUBLISHER',
+  credentialTarget: 'AGLIT_WINDOWS_ARTIFACT_SIGNING_CREDENTIAL',
+});
+const ENVIRONMENT_NAMES = Object.freeze(Object.values(NAMES));
+const DEFAULT_CREDENTIAL_TARGET = 'Aglit/AzureArtifactSigning';
+// Get-AuthenticodeSignature quotes RDN values that contain commas:
+// CN="Aglit AI, Inc.", O="Aglit AI, Inc.", ...
+const AGLIT_PUBLISHER = /(?:^|,\s*)CN="?Aglit AI(?:[,"]|$)/;
+// Artifact Signing leaf certificates are issued by Microsoft's ID Verified CS CAs.
+const ARTIFACT_SIGNING_ISSUER = /(?:^|,\s*)CN="?Microsoft ID Verified CS /;
+const SCRIPT = path.join(__dirname, 'windows-artifact-signing.ps1');
+const fail = message => { throw Error('Windows Artifact Signing: ' + message); };
+
+/** Validate the non-secret Artifact Signing selection (also used by the native input contract). */
+function parseSettings(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('settings required');
+  const {endpoint, accountName, certificateProfileName, publisherSubject, credentialTarget = DEFAULT_CREDENTIAL_TARGET} = value;
+  if (typeof endpoint !== 'string' || !/^https:\/\/[a-z0-9]+\.codesigning\.azure\.net\/?$/.test(endpoint)) fail('endpoint must be https://<region>.codesigning.azure.net/');
+  if (typeof accountName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{1,62}[A-Za-z0-9]$/.test(accountName)) fail('account name required');
+  if (typeof certificateProfileName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{1,98}[A-Za-z0-9]$/.test(certificateProfileName)) fail('certificate profile name required');
+  if (publisherSubject !== undefined && (typeof publisherSubject !== 'string' || publisherSubject.length > 1024 ||
+      /[\r\n\0]/.test(publisherSubject) || !AGLIT_PUBLISHER.test(publisherSubject))) fail('publisher subject must name CN=Aglit AI');
+  if (typeof credentialTarget !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(credentialTarget)) fail('credential target name invalid');
+  return Object.freeze({endpoint, accountName, certificateProfileName, publisherSubject, credentialTarget});
+}
+
+/** Settings from the environment; null when Artifact Signing is not selected. */
+function settings(env = process.env) {
+  const set = name => typeof env[name] === 'string' && env[name] !== '';
+  if (!ENVIRONMENT_NAMES.some(set)) return null;
+  if (![NAMES.endpoint, NAMES.accountName, NAMES.certificateProfileName].every(set)) fail('endpoint, account and profile must all be set');
+  return parseSettings(Object.fromEntries(Object.entries(NAMES).filter(([, name]) => set(name)).map(([key, name]) => [key, env[name]])));
+}
+
+function powershell() {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+function run(mode, files, value) {
+  if (process.platform !== 'win32') fail('native Windows signer required');
+  for (const file of files) if (!path.isAbsolute(file) || /[\r\n,]/.test(file)) fail('unsupported file path ' + JSON.stringify(file));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-artifact-signing-'));
+  const catalog = path.join(directory, 'files.txt');
+  try {
+    fs.writeFileSync(catalog, files.join('\r\n') + '\r\n', {mode: 0o600, flag: 'wx'});
+    const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Mode', mode, '-Catalog', catalog];
+    if (mode === 'Sign') args.push('-Endpoint', value.endpoint, '-Account', value.accountName,
+      '-CertificateProfile', value.certificateProfileName, '-CredentialTarget', value.credentialTarget);
+    return execFileSync(powershell(), args, {encoding: 'utf8', stdio: ['ignore', mode === 'Sign' ? 'inherit' : 'pipe', 'inherit'], windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024, timeout: Math.max(10 * 60 * 1000, files.length * 60 * 1000)});
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+}
+function inspect(files) {
+  if (!files.length) return [];
+  const rows = run('Inspect', files).split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  if (rows.length !== files.length || rows.some((row, index) => row.path !== files[index])) fail('incomplete signature inspection');
+  return rows;
+}
+const ours = row => row.status === 'Valid' && AGLIT_PUBLISHER.test(row.subject || '') && ARTIFACT_SIGNING_ISSUER.test(row.issuer || '');
+
+const signedHere = new Set();
+function signFiles(files, value) {
+  const pending = [...new Set(files.map(file => path.resolve(file)))].filter(file => {
+    if (!pe.isPeFile(file)) fail('not a PE image: ' + file);
+    return pe.signatureSize(fs.readFileSync(file)) === 0;
+  });
+  if (!pending.length) return [];
+  run('Sign', pending, value);
+  const rows = inspect(pending);
+  const wrong = rows.filter(row => !ours(row) || value.publisherSubject !== undefined && row.subject !== value.publisherSubject);
+  if (wrong.length) fail('unexpected signature after signing:\n' + wrong.map(row => `  ${row.status} ${row.subject || '-'} ${row.path}`).join('\n'));
+  for (const file of pending) signedHere.add(file);
+  return pending;
+}
+
+function walk(root) {
+  const found = [];
+  const visit = directory => {
+    for (const entry of fs.readdirSync(directory, {withFileTypes: true})) {
+      const file = path.join(directory, entry.name);
+      if (entry.isSymbolicLink()) fail('links are not admitted in the signed tree: ' + file);
+      if (entry.isDirectory()) visit(file);
+      else if (entry.isFile() && pe.isPeFile(file)) found.push(file);
+    }
+  };
+  visit(root);
+  return found.sort();
+}
+
+/**
+ * afterSign: sign every PE file electron-builder left unsigned (Electron's
+ * DLLs, Python, .pyd, .node addons, helpers copied after its own pass), then
+ * require a valid signature on every PE file in the tree.
+ */
+async function signTree(appOutDir, value) {
+  const files = walk(appOutDir);
+  const signed = signFiles(files, value);
+  const rows = inspect(files);
+  const invalid = rows.filter(row => row.status !== 'Valid');
+  const ownWrong = rows.filter(row => signedHere.has(path.resolve(row.path)) && !ours(row));
+  if (invalid.length || ownWrong.length) {
+    fail('every shipped PE file must carry a valid signature:\n' +
+      [...invalid, ...ownWrong].map(row => `  ${row.status} ${row.subject || '-'} ${path.relative(appOutDir, row.path)}`).join('\n'));
+  }
+  const vendors = new Map();
+  for (const row of rows) if (!signedHere.has(path.resolve(row.path))) {
+    const name = (row.subject || '').split(/,\s*(?=[A-Z]+=)/)[0];
+    vendors.set(name, (vendors.get(name) || 0) + 1);
+  }
+  console.log(`[windows-artifact-signing] ${files.length} PE files valid: ${signedHere.size} Aglit-signed (${signed.length} in the tree pass), ` +
+    [...vendors].map(([name, count]) => `${count} ${name}`).join(', '));
+}
+
+/** Electron-builder custom signer: signs the files electron-builder itself signs (exe, installer, uninstaller). */
+function signtoolHook(value) {
+  return async configuration => { signFiles([configuration.path], value); };
+}
+
+/** Wire Artifact Signing into an electron-builder config. Returns false when not selected. */
+function configure(config, packageDirectory, value = settings()) {
+  if (!value) return false;
+  if (process.platform !== 'win32' || process.arch !== 'x64') fail('native Windows x64 build required');
+  const certificateSigners = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_KEY_PASSWORD', 'WIN_CERT_SUBJECT', 'WIN_CERT_SHA1',
+    'WIN_CERTIFICATE_SUBJECT', 'WIN_CERTIFICATE_SHA1', 'AGLIT_WIN_CERT_SUBJECT', 'AGLIT_WIN_CERT_SHA1'];
+  const options = config.win?.signtoolOptions || {};
+  if (certificateSigners.some(name => Boolean(process.env[name])) || options.certificateSubjectName || options.certificateSha1 ||
+      options.certificateFile || options.sign || config.win?.azureSignOptions) fail('choose one Windows signer');
+  if (process.env.SKIP_CODE_SIGNING === '1' || process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) fail('signing is disabled for this build');
+  config.forceCodeSigning = true;
+  config.win = {...config.win, signAndEditExecutable: true, signtoolOptions: {
+    ...(options.publisherName ? {publisherName: options.publisherName} : {}),
+    signingHashAlgorithms: ['sha256'],
+    sign: signtoolHook(value),
+  }};
+  const previous = config.afterSign;
+  const loaded = previous === undefined ? null : typeof previous === 'function' ? previous : require(path.resolve(packageDirectory, previous));
+  const callable = loaded === null ? async () => {} : typeof loaded === 'function' ? loaded : loaded.default;
+  if (typeof callable !== 'function') fail('callable afterSign hook required');
+  config.afterSign = async context => {
+    await callable(context);
+    if (context.electronPlatformName === 'win32') await signTree(context.appOutDir, value);
+  };
+  console.log(`[electron-builder] Windows Artifact Signing: ${value.accountName}/${value.certificateProfileName}`);
+  return true;
+}
+
+module.exports = {NAMES, ENVIRONMENT_NAMES, DEFAULT_CREDENTIAL_TARGET, AGLIT_PUBLISHER, parseSettings, settings, configure, signFiles, signTree};

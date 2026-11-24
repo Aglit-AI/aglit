@@ -1,9 +1,8 @@
-import { useTypedTranslation } from '@/i18n';
-
 import { memo } from 'react';
-import { ExpandableText } from '@/components/shared/ExpandableText';
 
-import { CheckCircle2, Circle, CircleDot, XCircle } from 'lucide-react';
+import { Square, SquareCheck, SquareDot, SquareX } from 'lucide-react';
+
+import { ExpandableText } from '@/components/shared/ExpandableText';
 
 export interface TodoItem {
   id: string;
@@ -14,114 +13,198 @@ export interface TodoItem {
   completionSummary?: string;
 }
 
+/** What this tool call did to an item, shown next to it in plain words. */
+export type TodoChange = 'added' | 'checked' | 'cancelled' | 'reopened';
+
+type TodoCounts = {
+  total: number;
+  completed: number;
+  pending?: number;
+  inProgress?: number;
+  cancelled?: number;
+};
+
 interface TodoListSnapshotProps {
   todos: TodoItem[];
   maxItems?: number;
+  changes?: Readonly<Record<string, TodoChange>>;
 }
 
-/** Renders a snapshot of the todo list as it was at a point in time */
-export const TodoListSnapshot = memo(({ todos, maxItems = 10 }: TodoListSnapshotProps) => {
-  const { t } = useTypedTranslation();
-  const displayTodos = todos.slice(0, maxItems);
-  const hasMore = todos.length > maxItems;
+const CHANGE_LABELS: Record<TodoChange, string> = {
+  added: 'Added',
+  checked: 'Checked off',
+  cancelled: 'Cancelled now',
+  reopened: 'Reopened',
+};
+
+const CANCELLED_LABELS: Record<string, string> = {
+  not_possible: 'Not possible',
+  no_longer_needed: 'No longer needed',
+  blocked: 'Blocked',
+  error: 'Failed',
+};
+
+export const normalizeTodoStatus = (status: unknown): TodoItem['status'] => {
+  switch (String(status ?? '').trim().toLowerCase()) {
+    case 'completed':
+    case 'complete':
+    case 'done':
+      return 'completed';
+    case 'cancelled':
+    case 'canceled':
+      return 'cancelled';
+    case 'in_progress':
+    case 'in progress':
+      return 'in_progress';
+    case 'processing':
+      return 'processing';
+    default:
+      return 'pending';
+  }
+};
+
+/** Plain-word status for one checklist item. */
+export const todoStatusWord = (item: Pick<TodoItem, 'status' | 'cancelledType'>): string => {
+  switch (item.status) {
+    case 'completed':
+      return 'Done';
+    case 'cancelled':
+      return CANCELLED_LABELS[item.cancelledType ?? ''] ?? 'Cancelled';
+    case 'in_progress':
+    case 'processing':
+      return 'In progress';
+    default:
+      return 'Not started';
+  }
+};
+
+const readCount = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+/** Read a recorded summary, or count the items when no summary was returned. */
+export const resolveTodoCounts = (summary: unknown, todos: TodoItem[]): TodoCounts | null => {
+  const record = summary && typeof summary === 'object' ? (summary as Record<string, unknown>) : null;
+  const total = readCount(record?.total);
+  const completed = readCount(record?.completed);
+  if (total !== undefined && completed !== undefined) {
+    return {
+      total,
+      completed,
+      pending: readCount(record?.pending),
+      inProgress:
+        readCount(record?.inProgress) !== undefined || readCount(record?.processing) !== undefined
+          ? (readCount(record?.inProgress) ?? 0) + (readCount(record?.processing) ?? 0)
+          : undefined,
+      cancelled: readCount(record?.cancelled),
+    };
+  }
+  if (todos.length === 0) return null;
+  return {
+    total: todos.length,
+    completed: todos.filter(todo => todo.status === 'completed').length,
+    pending: todos.filter(todo => todo.status === 'pending').length,
+    inProgress: todos.filter(todo => todo.status === 'in_progress' || todo.status === 'processing').length,
+    cancelled: todos.filter(todo => todo.status === 'cancelled').length,
+  };
+};
+
+/** "1 of 4 done · 1 in progress · 1 not started · 1 cancelled" */
+export const describeTodoCounts = (counts: TodoCounts): string =>
+  [
+    `${counts.completed} of ${counts.total} done`,
+    counts.inProgress ? `${counts.inProgress} in progress` : '',
+    counts.pending ? `${counts.pending} not started` : '',
+    counts.cancelled ? `${counts.cancelled} cancelled` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+/** Renders the checklist as it was recorded by one tool call. */
+export const TodoListSnapshot = memo(({ todos, maxItems = 10, changes }: TodoListSnapshotProps) => {
+  // Keep changed items visible even when the list is longer than the preview.
+  const changed = changes ? todos.filter(todo => changes[todo.id]) : [];
+  const ordered = changed.length > 0 && todos.length > maxItems
+    ? [...changed, ...todos.filter(todo => !changes?.[todo.id])]
+    : todos;
+  const displayTodos = ordered.slice(0, maxItems);
+  const hiddenCount = todos.length - displayTodos.length;
 
   if (todos.length === 0) {
     return (
-      <div className="rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-center text-[10px] text-muted-foreground">
-        {t('toolResponse.noTodosInList')}
-      </div>
+      <p className="rounded border tool-preview-border tool-preview-raised px-2 py-1.5 text-[10px] tool-preview-secondary">
+        The checklist is empty.
+      </p>
     );
   }
 
   return (
-    <div className="overflow-hidden rounded border border-border/70 bg-muted/25 text-foreground">
-      <div className="divide-y divide-border/60">
+    <div className="overflow-hidden rounded border tool-preview-border tool-preview-raised tool-preview-text">
+      <ul className="divide-y tool-preview-divide" aria-label="Checklist">
         {displayTodos.map(todo => (
-          <TodoItemRow key={todo.id} item={todo} />
+          <TodoItemRow key={todo.id} item={todo} change={changes?.[todo.id]} />
         ))}
-      </div>
-      {hasMore && (
-        <div className="border-t border-border/60 px-2 py-1 text-[10px] text-muted-foreground">
-          {t('toolResponse.moreItems', { count: todos.length - maxItems })}
-        </div>
+      </ul>
+      {hiddenCount > 0 && (
+        <p className="border-t tool-preview-border px-2 py-1 text-[10px] tool-preview-secondary">
+          {hiddenCount} more {hiddenCount === 1 ? 'item' : 'items'} in Response.
+        </p>
       )}
     </div>
   );
 });
 TodoListSnapshot.displayName = 'TodoListSnapshot';
 
-interface TodoItemRowProps {
-  item: TodoItem;
-}
+const StatusIcon = ({ status }: { status: TodoItem['status'] }) => {
+  switch (status) {
+    case 'completed':
+      return <SquareCheck size={12} aria-hidden className="shrink-0 tool-preview-text-success" />;
+    case 'cancelled':
+      return <SquareX size={12} aria-hidden className="shrink-0 tool-preview-text-danger" />;
+    case 'in_progress':
+    case 'processing':
+      return <SquareDot size={12} aria-hidden className="shrink-0 tool-preview-text-info" />;
+    default:
+      return <Square size={12} aria-hidden className="shrink-0 tool-preview-secondary" />;
+  }
+};
 
-/** Renders a single todo item row with status icon and content */
-const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
-  const { t } = useTypedTranslation();
-  const StatusIcon = () => {
-    switch (item.status) {
-      case 'completed':
-        return (
-          <CheckCircle2 size={12} className="shrink-0 text-emerald-600 dark:text-emerald-300" />
-        );
-      case 'cancelled':
-        return <XCircle size={12} className="shrink-0 text-rose-600 dark:text-rose-300" />;
-      case 'in_progress':
-      case 'processing':
-        return (
-          <CircleDot size={12} className="shrink-0 animate-pulse text-sky-600 dark:text-sky-300" />
-        );
-      case 'pending':
-      default:
-        return <Circle size={12} className="shrink-0 text-muted-foreground" />;
-    }
-  };
-
-  const getStatusLabel = () => {
-    switch (item.status) {
-      case 'completed':
-        return t('chat.todoStatus.done');
-      case 'cancelled':
-        if (item.cancelledType === 'not_possible') return t('chat.todoStatus.notPossible');
-        if (item.cancelledType === 'no_longer_needed') return t('chat.todoStatus.noLongerNeeded');
-        if (item.cancelledType === 'blocked') return t('chat.todoStatus.blocked');
-        if (item.cancelledType === 'error') return t('chat.todoStatus.error');
-        return t('chat.todoStatus.cancelled');
-      case 'in_progress':
-      case 'processing':
-        return t('chat.todoStatus.inProgress');
-      default:
-        return t('chat.todoStatus.pending');
-    }
-  };
-
+/** One checklist row: checkbox icon, item text, and its status in words. */
+const TodoItemRow = memo(({ item, change }: { item: TodoItem; change?: TodoChange }) => {
+  const statusWord = todoStatusWord(item);
+  const resolved = item.status === 'completed' || item.status === 'cancelled';
   return (
-    <div className="flex items-start gap-1.5 px-2 py-1.5">
-      <div className="pt-0.5">
-        <StatusIcon />
-      </div>
-      <div className="flex-1 min-w-0">
+    <li className="flex items-start gap-1.5 px-2 py-1.5" aria-label={`${statusWord}: ${item.content}`}>
+      <span className="pt-0.5">
+        <StatusIcon status={item.status} />
+      </span>
+      <div className="min-w-0 flex-1">
         <ExpandableText
-          text={item.content || t('toolResponse.noContent')}
+          text={item.content || 'No item text recorded.'}
           title="To-do"
-          className={`text-[10px] leading-relaxed ${
-            item.status === 'completed' || item.status === 'cancelled'
-              ? 'text-muted-foreground'
-              : 'text-foreground'
-          }`}
+          className={`text-[10px] leading-[14px] ${resolved ? 'tool-preview-secondary' : 'tool-preview-text'}`}
         />
         {item.status === 'completed' && item.completionSummary ? (
-          <ExpandableText text={item.completionSummary} title="To-do completion" className="mt-0.5 text-[9px] leading-relaxed text-neutral-600 dark:text-neutral-400" />
+          <ExpandableText
+            text={item.completionSummary}
+            title="To-do completion"
+            className="mt-0.5 text-[9px] leading-[13px] tool-preview-secondary"
+          />
         ) : null}
-        {item.status === 'cancelled' && item.cancelledReason && (
-          <ExpandableText text={`${t('toolResponse.reason')}: ${item.cancelledReason}`} title="To-do cancellation" className="mt-0.5 text-[9px] italic text-muted-foreground" />
-        )}
+        {item.status === 'cancelled' && item.cancelledReason ? (
+          <ExpandableText
+            text={`Reason: ${item.cancelledReason}`}
+            title="To-do cancellation"
+            className="mt-0.5 text-[9px] leading-[13px] tool-preview-secondary"
+          />
+        ) : null}
       </div>
-      {item.status === 'completed' ? null : (
-        <span className="inline-flex shrink-0 items-center text-[9px] font-medium text-muted-foreground">
-          {getStatusLabel()}
+      <span className="flex shrink-0 flex-col items-end gap-0.5 text-[9px] leading-[12px]">
+        <span className={item.status === 'completed' ? 'tool-preview-text-success' : 'tool-preview-secondary'}>
+          {statusWord}
         </span>
-      )}
-    </div>
+        {change ? <span className="font-semibold tool-preview-text">{CHANGE_LABELS[change]}</span> : null}
+      </span>
+    </li>
   );
 });
 TodoItemRow.displayName = 'TodoItemRow';

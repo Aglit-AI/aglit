@@ -509,3 +509,59 @@ html.dark {
 :root:root:root .aglit-motion-page[data-motion-state] {
   background-color: rgb(var(--aglit-color-surface-rgb) / 0.9) !important;
 }
+
+/* Chat live screens: a row of compact real previews (no titles) with the name
+   beside them. Mouse hover, a long press on touch, or a tap on the name
+   expands the same tiles in place into a glass tray at full size with titles;
+   the row scrolls sideways by swipe, trackpad, wheel, or the hover-revealed
+   scrollbar. */
+.aglit-stream-tray-root { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.aglit-stream-strip {
+  display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 42px;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+.aglit-stream-tray-panel { min-width: 0; max-width: 100%; border: 1px solid transparent; border-radius: 16px; }
+.aglit-stream-tray-row {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+}
+.aglit-stream-tray-row::-webkit-scrollbar { display: none; }
+.aglit-stream-tray-root:not([data-open]) .aglit-stream-tray-row { zoom: 0.36; gap: 16px; }
+.aglit-stream-tray-root:not([data-open]) :is(.stream-preview-label, [role='status'][aria-label='Live'], [data-testid='open-stream-audit'], [data-testid='collapsed-preview-loading'] > div) { display: none; }
+.aglit-stream-tray-root:not([data-open]) .stream-preview-frame { border-radius: 18px; border-color: rgb(var(--aglit-color-border-rgb)); }
+.aglit-stream-tray-root:not([data-open]) .stream-preview-card[aria-pressed='true'] .stream-preview-frame { border-color: transparent; box-shadow: 0 0 0 5px #60a5fa; }
+.aglit-stream-tray-root:not([data-open]) .stream-preview-card { transition: transform 120ms var(--aglit-ease-out); }
+.aglit-stream-tray-root:not([data-open]) .stream-preview-card:active { transform: scale(0.96); }
+.aglit-stream-tray-root:not([data-open]) .aglit-horizontal-scrollbar { display: none; }
+.aglit-stream-tray-root[data-open] .aglit-stream-tray-panel {
+  position: absolute; left: 0.25rem; top: 2px; z-index: 40; width: max-content; max-width: calc(100% - 0.5rem);
+  padding: 6px 6px 10px;
+  background-color: var(--aglit-menu-glass-fill, rgb(var(--aglit-color-surface-rgb) / 0.92));
+  -webkit-backdrop-filter: var(--aglit-glass-filter); backdrop-filter: var(--aglit-glass-filter);
+  border-color: var(--aglit-glass-edge, rgb(var(--aglit-color-border-rgb)));
+  box-shadow: 0 18px 50px -22px rgb(0 0 0 / 0.5);
+  transform-origin: top left;
+  animation: aglit-stream-tray-in 220ms var(--aglit-ease-spring) both;
+}
+@keyframes aglit-stream-tray-in { from { opacity: 0.4; transform: scale(0.94); } }
+.aglit-stream-tray-panel .aglit-horizontal-scrollbar {
+  position: absolute; left: 10px; right: 10px; bottom: 1px; opacity: 0;
+  transition: opacity 160ms var(--aglit-ease-out);
+}
+.aglit-stream-tray-panel .aglit-horizontal-scrollbar:disabled { display: none; }
+.aglit-stream-tray-panel:hover .aglit-horizontal-scrollbar:not(:disabled) { opacity: 1; }
+.aglit-stream-strip-label {
+  display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 14rem;
+  height: 28px; padding: 0 6px; border-radius: 8px;
+  font-size: 12px; font-weight: 500; line-height: 1;
+  color: rgb(var(--aglit-color-text-rgb) / 0.6);
+  transition: color 160ms var(--aglit-ease-out), background-color 160ms var(--aglit-ease-out);
+}
+.aglit-stream-strip-label:hover { color: rgb(var(--aglit-color-text-rgb) / 0.9); background: rgb(var(--aglit-color-raised-rgb) / 0.8); }
+.aglit-stream-strip-label:focus-visible { outline: 2px solid rgb(var(--aglit-color-focus-rgb)); outline-offset: 2px; }
+.aglit-stream-pill-live { width: 6px; height: 6px; flex: none; border-radius: 999px; background: #34d399; }
+.aglit-stream-pill-chevron { flex: none; opacity: 0.6; transition: transform 200ms var(--aglit-ease-out); }
+.aglit-stream-tray-root[data-open] .aglit-stream-pill-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .aglit-stream-tray-root[data-open] .aglit-stream-tray-panel { animation: none; }
+}
