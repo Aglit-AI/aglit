@@ -21,6 +21,7 @@ import {
   buildActiveSessionStateMap,
   resolveTodoAwareExecutionStatus,
   serializeRecentConversationSummaries,
+  serializeRecentConversationSummary,
   type ConversationExecutionStatus,
 } from '@aglit-ai/runtime-api/node/conversations/recent-conversation-summary';
 import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
@@ -972,22 +973,27 @@ export class ChatHistoryTool extends BaseTool {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }
 
-    const [usage, runs] = await Promise.all([
-      readModelUsage({ sessionId, employeeId }),
-      container.resolve(DurableTaskRuntimeStore).list(500),
-    ]);
-    const active = buildActiveSessionStateMap(getActiveProviderInvocations(), runs);
     const normalized = normalizeConversation(conversation);
     const sessionContext = normalized.sessionContext as Record<string, unknown>;
     const source = sessionContext.nativeSourceSessionId;
+    const runtime = container.resolve(DurableTaskRuntimeStore);
+    const statusSessionIds = [...new Set([
+      conversation.id,
+      ...(sessionContext.nativeSelected === true && typeof source === 'string' ? [source] : []),
+    ])];
+    const [usage, runs] = await Promise.all([
+      readModelUsage({ sessionId, employeeId }),
+      Promise.all(statusSessionIds.map(async id => [
+        await runtime.getActiveBySessionId(id),
+        await runtime.getResumableBySessionId(id),
+      ])).then(rows => rows.flat().filter((run): run is NonNullable<typeof run> => run !== null)),
+    ]);
+    const active = buildActiveSessionStateMap(getActiveProviderInvocations(), runs);
     const sourceState = typeof source === 'string' ? active.get(source) : undefined;
     const activeEntry = sessionContext.nativeSelected === true && sourceState
       ? sourceState
       : active.get(conversation.id);
-    const { executionStatus } = resolveTodoAwareExecutionStatus(
-      activeEntry?.executionStatus ?? 'completed',
-      sessionContext
-    );
+    const { executionStatus } = serializeRecentConversationSummary(conversation, activeEntry);
     return this.createSuccessResult(
       {
         success: true,
