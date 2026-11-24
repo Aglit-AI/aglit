@@ -205,6 +205,13 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
     const preferredAccount = selectedAccount ?? accounts?.find(option => option.local && option.pool) ?? accounts?.find(option => option.pool) ?? accounts?.[0];
     const search = query.trim().toLowerCase();
     const visibleModels = [...models].filter(([, [option]]) => `${option.label} ${option.model} ${providerDisplayLabel(option.provider)}`.toLowerCase().includes(search));
+    // One small heading per provider, in first-seen order, so each row needs one line.
+    const providerGroups = new Map<string, typeof visibleModels>();
+    for (const entry of visibleModels) {
+      const heading = providerDisplayLabel(entry[1][0].provider);
+      const group = providerGroups.get(heading);
+      if (group) group.push(entry); else providerGroups.set(heading, [entry]);
+    }
     const secondaryText = 'text-[var(--aglit-color-secondary)]';
     const rowClass = 'flex min-h-9 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--aglit-color-raised)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50';
     return <div className="text-sm" aria-busy={saving}>
@@ -219,18 +226,18 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
           {key && !accounts && !search ? <div className={`${rowClass} ${secondaryText}`}>
             <span className="min-w-0 flex-1 truncate">{value?.chatModel}</span>
           </div> : null}
-          {visibleModels.map(([id, choices]) => <button type="button" key={id} className={rowClass}
-            aria-pressed={selectedModelKey === id} disabled={disabled || saving} onClick={() => {
-              if (selectedModelKey === id && selectedAccount) { onSelectionComplete?.(); return; }
-              const preferred = choices.find(option => option.local && option.pool) ?? choices.find(option => option.pool) ??
-                choices.find(option => option.local) ?? choices[0];
-              selectModel(preferred.key);
-            }}>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate">{choices[0].label}</span>
-              <span className={`block truncate text-xs ${secondaryText}`}>{providerDisplayLabel(choices[0].provider)}</span>
-            </span>
-          </button>)}
+          {[...providerGroups].map(([heading, entries]) => <div key={heading} role="group" aria-label={heading}>
+            <p className={`px-2 pb-0.5 pt-2 text-[11px] font-medium uppercase tracking-wide ${secondaryText}`}>{heading}</p>
+            {entries.map(([id, choices]) => <button type="button" key={id} className={rowClass.replace('min-h-9', 'min-h-8').replace('py-1.5', 'py-1')}
+              aria-pressed={selectedModelKey === id} disabled={disabled || saving} onClick={() => {
+                if (selectedModelKey === id && selectedAccount) { onSelectionComplete?.(); return; }
+                const preferred = choices.find(option => option.local && option.pool) ?? choices.find(option => option.pool) ??
+                  choices.find(option => option.local) ?? choices[0];
+                selectModel(preferred.key);
+              }}>
+              <span className="min-w-0 flex-1 truncate">{choices[0].label}</span>
+            </button>)}
+          </div>)}
           {search && !visibleModels.length ? <p className={`px-2 py-3 text-xs ${secondaryText}`}>No matching models.</p> : null}
         </div>
         {status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 text-xs ${secondaryText}`}>No available models.</p> : null}
