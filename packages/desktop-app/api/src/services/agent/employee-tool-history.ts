@@ -403,11 +403,13 @@ export class EmployeeToolHistory {
 
   private async recordToolUsage(
     employeeId: string, sessionPath: string, executionId: string,
-    kind: 'toolCall' | 'toolFailure' | 'approvalRequested' | 'approvalApproved' | 'approvalRejected'
+    kind: 'toolCall' | 'toolFailure' | 'approvalRequested' | 'approvalApproved' | 'approvalRejected',
+    call?: { toolName: string; args: any }
   ): Promise<void> {
     try {
       await this.ports.storageManager.taskRuntime('session.lifecycle.toolUsage', {
         employeeId, sessionId: path.basename(sessionPath), executionId, kind,
+        ...(call ? { tool: call.toolName, action: typeof call.args?.action === 'string' ? call.args.action : undefined } : {}),
       });
     } catch (error) {
       console.warn('[EmployeeManagementService] Failed to record tool usage:', error);
@@ -427,7 +429,7 @@ export class EmployeeToolHistory {
       metadata: { provider: 'mcp', employeeId, ...options.metadata,
         displayName: options.displayName, isExecuting: true },
     });
-    await this.recordToolUsage(employeeId, sessionPath, options.toolExecutionId, 'toolCall');
+    await this.recordToolUsage(employeeId, sessionPath, options.toolExecutionId, 'toolCall', { toolName, args });
   }
 
 
@@ -474,7 +476,8 @@ export class EmployeeToolHistory {
         },
       });
       await this.recordToolUsage(employeeId, sessionPath, toolUseId,
-        !pending && options?.approvalStatus !== 'rejected' && response?.isError === true ? 'toolFailure' : 'toolCall');
+        !pending && options?.approvalStatus !== 'rejected' && response?.isError === true ? 'toolFailure' : 'toolCall',
+        { toolName, args });
     } catch (error) {
       console.warn('[EmployeeManagementService] Failed to project tool result:', error);
       if (options?.throwOnError) throw error;

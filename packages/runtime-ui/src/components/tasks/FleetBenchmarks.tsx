@@ -54,6 +54,8 @@ const METRICS: Metric[] = [
     detail: g => g.input_tokens ? `${pct(g.cached_input_tokens / g.input_tokens)} cached` : '' },
   { id: 'out', label: 'Output tokens per chat', hint: 'Model output tokens, including reasoning.', better: -1,
     value: g => ratio(g.output_tokens, g.sessions), format: tokens },
+  { id: 'toolsper', label: 'Tool calls per chat', hint: 'Tool calls the model made per chat; open a card\'s tool list for the mix.',
+    value: g => ratio(g.tool_calls, g.sessions), format: per },
   { id: 'tools', label: 'Tool calls failed', hint: 'Failed tool calls out of all tool calls.', better: -1,
     value: g => ratio(g.tool_failures, g.tool_calls), format: pct, detail: g => `${g.tool_calls.toLocaleString()} calls` },
   { id: 'system', label: 'System failures', hint: 'Failed turns per 100 turns, and chats with a failed, recovered or restarted run. Not the model\'s fault.',
@@ -69,6 +71,37 @@ const DIMENSIONS: Array<{ id: Dimension; label: string }> = [
   { id: 'employee', label: 'Employee' }, { id: 'computer', label: 'Computer' },
 ];
 type Row = Group & { title: string; subtitle?: string };
+type ToolCount = NonNullable<Group['tools']>[number];
+
+// Adds tool + action counts from one more computer or employee into a group's list.
+function addTools(into: ToolCount[], from: ToolCount[] = []) {
+  for (const call of from) {
+    const same = into.find(item => item.tool === call.tool && item.action === call.action);
+    if (same) { same.calls += call.calls; same.failures += call.failures; }
+    else into.push({ ...call });
+  }
+}
+const toolLabel = (call: ToolCount) => `${call.tool.replace(/^p1_/, '')}${call.action ? ` · ${call.action}` : ''}`;
+
+function ToolBreakdown({ group }: { group: Row }) {
+  const tools = [...group.tools ?? []].sort((left, right) => right.calls - left.calls);
+  const total = tools.reduce((sum, call) => sum + call.calls, 0);
+  if (!total) return null;
+  return <details className="mt-2 text-sm">
+    <summary className="cursor-pointer text-neutral-700 dark:text-neutral-300">
+      Tools and actions <span className="text-neutral-500 dark:text-neutral-400">· {(total / Math.max(group.sessions, 1)).toFixed(0)} per chat</span>
+    </summary>
+    <ul className="mt-1.5 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+      {tools.slice(0, 20).map(call => <li key={`${call.tool}:${call.action ?? ''}`} className="flex min-w-0 items-baseline gap-2 tabular-nums">
+        <span className="min-w-0 flex-1 truncate text-neutral-800 dark:text-neutral-200" title={`${call.tool}${call.action ? ` ${call.action}` : ''}`}>{toolLabel(call)}</span>
+        <span className="text-neutral-900 dark:text-neutral-100">{call.calls.toLocaleString()}</span>
+        <span className="w-10 text-right text-xs text-neutral-500 dark:text-neutral-400">{pct(call.calls / total)}</span>
+        <span className={`w-14 text-right text-xs ${call.failures / call.calls > 0.1 ? 'text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'}`}
+          title="Failed calls">{call.failures ? `${pct(call.failures / call.calls)} fail` : ''}</span>
+      </li>)}
+    </ul>
+  </details>;
+}
 
 function rowLabel(row: Group, device: Device, by: Dimension): { key: string; title: string; subtitle?: string } {
   switch (by) {
@@ -86,7 +119,8 @@ function combine(devices: Device[], by: Dimension, includeInterrupted: boolean):
     if (row.interrupted && !includeInterrupted) continue;
     const label = rowLabel(row, device, by);
     const total = groups.get(label.key);
-    if (!total) { groups.set(label.key, { ...row, ...label }); continue; }
+    if (!total) { const tools: ToolCount[] = []; addTools(tools, row.tools); groups.set(label.key, { ...row, ...label, tools }); continue; }
+    addTools(total.tools ??= [], row.tools);
     for (const [field, value] of Object.entries(row) as Array<[keyof Group, unknown]>)
       if (typeof value === 'number' && field !== 'cost_usd') (total[field as Counter] as number) += value;
     if (row.cost_usd !== undefined) total.cost_usd = (total.cost_usd ?? 0) + row.cost_usd;
@@ -192,6 +226,7 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
             </div>;
           })}
         </dl>
+        <ToolBreakdown group={group} />
       </li>)}
     </ul>
     <p className="text-xs text-neutral-500 dark:text-neutral-400">

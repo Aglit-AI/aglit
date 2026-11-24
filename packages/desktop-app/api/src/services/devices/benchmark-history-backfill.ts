@@ -9,7 +9,10 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 // past BACKFILL_DAYS, and only for turns that ended before this computer's first live counter.
 // Runs once per profile in the background; SQLite records completion.
 
-const BACKFILL_VERSION = 1;
+// 2 adds tool + action per execution; rerunning is idempotent.
+const BACKFILL_VERSION = 2;
+// Steps inside a browser or computer-use script and provider lifecycle hooks are not tool calls.
+const NOT_TOOL_CALLS = new Set(['open_automation', 'codex-lifecycle-hook']);
 const BACKFILL_DAYS = 8;
 const IDLE_GAP_MS = 60 * 60 * 1000;
 const BATCH_SESSIONS = 40;
@@ -18,7 +21,8 @@ const IN_TURN_REPLIES = new Set(['native_user_input', 'approval_oversight_decisi
 
 type Turn = { employeeId: string; sessionId: string; startedAt: number; endedAt: number; waitingMs: number };
 type Quit = { employeeId: string; sessionId: string; eventId: string; at: number };
-type Entry = { t: number; role?: string; m: Record<string, any> };
+type ToolCall = { employeeId: string; sessionId: string; executionId: string; tool: string; action?: string; failed: boolean };
+type Entry = { t: number; role?: string; m: Record<string, any>; tool?: string; action?: string; id?: string; isError?: boolean };
 
 const timeOf = (value: unknown) => {
   const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
@@ -36,7 +40,9 @@ async function readTimeline(sessionPath: string): Promise<Entry[]> {
       try {
         const entry = JSON.parse(line);
         const t = timeOf(entry?.timestamp);
-        if (t !== undefined) entries.push({ t, role: entry.role, m: entry.metadata ?? {} });
+        if (t !== undefined) entries.push({ t, role: entry.role, m: entry.metadata ?? {},
+          ...(entry.role === 'tool' ? { tool: entry.tool_name, id: entry.tool_use_id, isError: entry.is_error === true,
+            action: typeof entry.arguments?.action === 'string' ? entry.arguments.action : undefined } : {}) });
       } catch { /* a torn line is skipped */ }
     }
   }
@@ -45,6 +51,15 @@ async function readTimeline(sessionPath: string): Promise<Entry[]> {
 
 function sessionHistory(employeeId: string, sessionId: string, entries: Entry[], since: number) {
   const turns: Turn[] = [], quits: Quit[] = [];
+  const tools = new Map<string, ToolCall>();
+  for (const entry of entries) {
+    const tool = typeof entry.m.resolvedToolId === 'string' ? entry.m.resolvedToolId : entry.tool;
+    if (entry.role !== 'tool' || !tool || !entry.id || entry.t < since || NOT_TOOL_CALLS.has(entry.m.source)) continue;
+    const call = tools.get(entry.id) ?? { employeeId, sessionId, executionId: entry.id, tool, failed: false };
+    call.action ??= entry.action;
+    call.failed ||= entry.m.status === 'failed';
+    tools.set(entry.id, call);
+  }
   let current: (Turn & { active: boolean }) | undefined;
   let last = 0, waitingFrom: number | undefined;
   const close = () => { if (current?.active && current.startedAt >= since) turns.push(current); };
@@ -84,7 +99,7 @@ function sessionHistory(employeeId: string, sessionId: string, entries: Entry[],
     last = Math.max(last, end);
   }
   close();
-  return { turns, quits };
+  return { turns, quits, tools: [...tools.values()] };
 }
 
 const yieldToApp = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -103,15 +118,15 @@ async function runBackfill(storage: FileStorageManager) {
       if (stat?.isDirectory() && stat.mtimeMs >= since) sessions.push({ employeeId, sessionId, sessionPath });
     }
   }
-  let turns: Turn[] = [], quits: Quit[] = [];
+  let turns: Turn[] = [], quits: Quit[] = [], tools: ToolCall[] = [];
   const flush = async (final: boolean) => {
-    await storage.taskRuntime('session.lifecycle.benchmarkBackfill', { version: BACKFILL_VERSION, turns, quits, final });
-    turns = []; quits = [];
+    await storage.taskRuntime('session.lifecycle.benchmarkBackfill', { version: BACKFILL_VERSION, turns, quits, tools, final });
+    turns = []; quits = []; tools = [];
   };
   for (let index = 0; index < sessions.length; index += 1) {
     const { employeeId, sessionId, sessionPath } = sessions[index];
     const history = sessionHistory(employeeId, sessionId, await readTimeline(sessionPath), since);
-    turns.push(...history.turns); quits.push(...history.quits);
+    turns.push(...history.turns); quits.push(...history.quits); tools.push(...history.tools);
     if ((index + 1) % BATCH_SESSIONS === 0) await flush(false);
     await yieldToApp();
   }
