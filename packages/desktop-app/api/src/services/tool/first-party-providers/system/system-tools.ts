@@ -525,6 +525,8 @@ export class SystemToolsProvider {
           case 'set_dev_swarm_branches':
           case 'set_dev_swarm_automation':
           case 'list_credential_files':
+          case 'list_project_chats':
+          case 'start_merge_coordinator':
           case 'rebind_project':
           case 'get_team_projects':
           case 'initialize_project':

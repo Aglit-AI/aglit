@@ -842,6 +842,7 @@ const finishRuntimeRun = runTransaction(
 );
 
 const executeSessionLifecycle = require('./sqlite-session-lifecycle.cjs')(database, runTransaction);
+const executeChatProjectIndex = require('./sqlite-chat-project-index.cjs')(database, runTransaction);
 const executeChatStars = require('./sqlite-chat-stars.cjs')(database, runTransaction);
 
 // Execution callbacks and admission maintain this index; never reconstruct it by scanning history.
@@ -865,6 +866,7 @@ function executeToolExecutionIndex(action, payload) {
 function executeTaskRuntime(action, payload) {
   if (action.startsWith('tool-execution.')) return executeToolExecutionIndex(action, payload);
   if (action.startsWith('session.lifecycle.')) return executeSessionLifecycle(action, payload);
+  if (action.startsWith('chat.project.')) return executeChatProjectIndex(action, payload);
   if (action.startsWith('chat.stars.')) return executeChatStars(action, payload);
   const now = Number(payload.now || Date.now());
   if (action === 'follow-up.prepare') {
