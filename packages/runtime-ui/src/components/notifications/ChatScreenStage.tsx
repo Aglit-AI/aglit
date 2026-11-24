@@ -155,10 +155,10 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   const [engaged, setEngaged] = useState(false);
   const engage = () => setEngaged(true);
   return <div className={`flex flex-col gap-2 ${className}`}>
-    <div className="relative flex min-h-9 items-center justify-end gap-2">
+    {(notice || top) && <div className="relative flex min-h-9 items-center justify-end gap-2">
       {notice && <div role="status" className="mr-auto min-w-0 truncate text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</div>}
       {top}
-    </div>
+    </div>}
     {!hidePreview && <div onPointerDown={engage} onTouchStart={engage} onFocus={engage}
       className={`relative isolate h-[clamp(7rem,24dvh,14rem)] overflow-hidden rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] transition-[opacity,filter] duration-200 ${engaged ? '' : 'opacity-50 saturate-50 hover:opacity-100 hover:saturate-100'}`}>
       {background ? <div className="absolute inset-0">{background({ bottom: 12 })}</div>

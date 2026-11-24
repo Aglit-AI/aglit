@@ -90,17 +90,17 @@ function readPendingRequest(row: OversightItem, fresh = false): Promise<PendingR
   return promise;
 }
 
-/** One card at a time: previous, position and next, as a glass pill over the screen. */
+/** One card at a time: previous, position and next, as a small pill at the end of the tab row. */
 function NotificationPager({ index, total, disabled, onNavigate }: {
   index: number; total: number; disabled: boolean; onNavigate: (offset: -1 | 1) => void;
 }) {
   return <span className={`inline-flex shrink-0 items-center rounded-full text-[11px] tabular-nums ${glassPillClass}`}>
-    {total > 1 && <button type="button" className="inline-flex size-9 items-center justify-center rounded-full disabled:opacity-40" aria-label="Previous"
+    {total > 1 && <button type="button" className="inline-flex size-7 items-center justify-center rounded-full disabled:opacity-40" aria-label="Previous"
       disabled={disabled} onClick={() => onNavigate(-1)}>
       <ChevronLeft size={15} aria-hidden="true" />
     </button>}
-    <span aria-live="polite" className={`whitespace-nowrap ${total > 1 ? '' : 'px-3 py-2'}`}>{index + 1} / {total}</span>
-    {total > 1 && <button type="button" className="inline-flex size-9 items-center justify-center rounded-full disabled:opacity-40" aria-label="Next"
+    <span aria-live="polite" className={`whitespace-nowrap ${total > 1 ? '' : 'px-3 py-1.5'}`}>{index + 1} / {total}</span>
+    {total > 1 && <button type="button" className="inline-flex size-7 items-center justify-center rounded-full disabled:opacity-40" aria-label="Next"
       disabled={disabled} onClick={() => onNavigate(1)}>
       <ChevronRight size={15} aria-hidden="true" />
     </button>}
@@ -408,10 +408,14 @@ export function ApprovalOversightDialog({
   return (
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
       showHeaderIcon={false} maxWidth="xl" zIndex={100140} fullScreenOnCompact
-      // A fixed height while paging keeps the dialog from re-centering as each card's height changes.
-      className={tab === 'attention' && attention.length ? 'sm:h-[min(52rem,calc(100dvh-4rem))]' : undefined}
-      contentScrollable={false} contentClassName="flex flex-col px-4 pb-5 sm:px-6">
-      <DialogTabs compact scrollPanel label="Notifications" value={tab} onChange={value => {
+      // Anchored to the top: the dialog hugs each card, and a taller or shorter card
+      // only moves the bottom edge, so the tabs and pager stay put while paging.
+      className="sm:mt-[8vh] sm:self-start"
+      contentScrollable={false} contentClassName="flex flex-col px-4 pb-4 sm:px-6">
+      <DialogTabs compact scrollPanel label="Notifications" value={tab} trailing={tab === 'attention' && selected
+        ? <NotificationPager index={selectedIndex} total={attention.length}
+          disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />
+        : undefined} onChange={value => {
         setTab(value as typeof tab);
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
@@ -429,7 +433,7 @@ export function ApprovalOversightDialog({
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}
       </div>
-      <div hidden={tab !== 'attention'} className={`${tab === 'attention' ? 'flex' : 'hidden'} min-h-full flex-col gap-3 py-2`}>
+      <div hidden={tab !== 'attention'} className={`${tab === 'attention' ? 'flex' : 'hidden'} min-h-full flex-col gap-3 pt-1`}>
         {invitations.map(invitation => <section key={invitation.teamId} className="space-y-3 rounded-xl border border-[var(--aglit-color-border)] p-4">
           <h3 className="text-sm font-semibold">Invitation to {invitation.teamName}</h3>
           <p className="text-sm text-[var(--aglit-color-secondary)]">{invitation.managerName} invited you to join this team.</p>
@@ -441,9 +445,6 @@ export function ApprovalOversightDialog({
         </section>)}
         {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>}
         {selected ? (() => {
-          const pagerDisabled = Boolean(busy || sendingReply || invitationBusy);
-          const top = <NotificationPager index={selectedIndex} total={attention.length}
-            disabled={pagerDisabled} onNavigate={navigateRequest} />;
           const chat = <NotificationChatLink compact {...selected.row} onOpen={close} href={selected.kind === 'request' ? selected.row.chatPath
             : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />;
           const teammate = attentionNotice.notice || undefined;
@@ -465,7 +466,7 @@ export function ApprovalOversightDialog({
             };
             return <OversightReviewChat key={currentKey} row={current.row}
               onUnavailable={() => hide(false)} onCompleted={() => hide(true)} onSend={sendReview}
-              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat}
+              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat}
                 todos={<ChatTodoButton deviceId={current.row.deviceId} employeeId={current.row.employeeId} sessionId={current.row.sessionId} />} /> }} />;
           }
           if (selected.kind === 'stuck') {
@@ -481,12 +482,12 @@ export function ApprovalOversightDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat}
+              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat}
                 todos={<ChatTodoButton deviceId={stuck.row.deviceId} employeeId={stuck.row.employeeId} sessionId={stuck.row.sessionId} />} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error}
+            chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error}
               todos={<ChatTodoButton deviceId={selected.row.deviceId} employeeId={selected.row.employeeId} sessionId={selected.row.sessionId} />} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
