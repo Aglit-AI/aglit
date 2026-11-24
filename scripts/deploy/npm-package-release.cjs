@@ -54,6 +54,10 @@ function sourceFiles(revision, bootstrap = false){
  return selected;
 }
 const registry = 'https://registry.npmjs.org/';
+// The bare packument is CDN-cached for up to 300 s (cache-control max-age=300),
+// so publication readbacks polled a document up to 5 min stale. A unique query
+// reaches the registry origin, as npm-runtime-readiness manifest() already does.
+const packumentUrl = () => registry + '@aglit-ai%2fcli?readback=' + Date.now();
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
 function run(program, args, options = {}) {
@@ -499,7 +503,7 @@ async function main() {
     }
     if (sharedLatest) {
       // Pin exactly the runtimes the published per-platform production CLIs pin; each must still be public.
-      const lanes = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+      const lanes = await fetch(packumentUrl(), {signal: AbortSignal.timeout(15000)});
       need(lanes.ok, 'RELEASE_REGISTRY_READBACK');
       const value = await lanes.json(), readiness = require('./npm-runtime-readiness.cjs'), pins = {};
       for (const platform of ['mac', 'win']) {
@@ -540,7 +544,7 @@ async function main() {
             {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}});
         }
         for (let attempt = 0; attempt < 20; attempt++) {
-          const readback = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+          const readback = await fetch(packumentUrl(), {signal: AbortSignal.timeout(15000)});
           const after = readback.ok ? await readback.json() : null;
           if (after?.['dist-tags']?.latest === manifest.version) {
             need(['canary', 'staging', 'latest-darwin-arm64', 'latest-win32-x64'].every(name => after['dist-tags'][name] === value['dist-tags'][name]), 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
@@ -615,7 +619,7 @@ async function main() {
     // Publish the CLI only after the same-source qualified Desktop runtimes.
     async function exposeCanaryCandidate() {
       if (!candidate) return;
-      const beforeResponse = await fetch(registry + '@aglit-ai%2fcli', {signal:AbortSignal.timeout(15000)});
+      const beforeResponse = await fetch(packumentUrl(), {signal:AbortSignal.timeout(15000)});
       need(beforeResponse.ok, 'RELEASE_REGISTRY_READBACK');
       const before = await beforeResponse.json(); verifyMetadata(before);
       const current = before['dist-tags']?.canary;
@@ -627,7 +631,7 @@ async function main() {
       need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
       run('npm', ['dist-tag','add',manifest.name + '@' + manifest.version,'canary','--registry',registry,'--logs-max=0'], options);
-      const afterResponse = await fetch(registry + '@aglit-ai%2fcli', {signal:AbortSignal.timeout(15000)});
+      const afterResponse = await fetch(packumentUrl(), {signal:AbortSignal.timeout(15000)});
       need(afterResponse.ok, 'RELEASE_REGISTRY_READBACK');
       const after = await afterResponse.json();
       need(after['dist-tags']?.canary === manifest.version && after['dist-tags']?.latest === before['dist-tags']?.latest, 'RELEASE_CANARY_TAG_READBACK');
@@ -668,7 +672,7 @@ async function main() {
       console.log(JSON.stringify({...receipt, sourceCommit: revision, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, published: true}));
       return true;
     }
-    const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+    const existing = await fetch(packumentUrl(), {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
       if (staging) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary, ...(stagingPlatform ? {staging: value['dist-tags']?.staging} : {})};
@@ -686,7 +690,7 @@ async function main() {
         need(await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt), 'RELEASE_REGISTRY_ARCHIVE_READBACK');
         if (!candidate && !verify && value['dist-tags']?.latest !== manifest.version) {
           await promoteCandidate(value, manifest, receipt, revision, config, options, checked, parent);
-          const readback = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+          const readback = await fetch(packumentUrl(), {signal: AbortSignal.timeout(15000)});
           need(readback.ok, 'RELEASE_REGISTRY_READBACK'); registryMetadata(await readback.json(), manifest, receipt);
         } else verifyMetadata(value);
         if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
@@ -717,7 +721,7 @@ async function main() {
       // One slow or dropped registry read is not a release failure; the
       // accepted upload stays retained and the next attempt reads again.
       let response;
-      try { response = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)}); }
+      try { response = await fetch(packumentUrl(), {signal: AbortSignal.timeout(15000)}); }
       catch { await new Promise(resolve => setTimeout(resolve, 15000)); continue; }
       if (response.ok) {
         const value = await response.json();
