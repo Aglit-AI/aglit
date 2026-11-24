@@ -1,7 +1,7 @@
 import type { LiveStream } from '@aglit-ai/types';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Send } from 'lucide-react';
+import { ChevronDown, ChevronUp, Send } from 'lucide-react';
 import { runtimeAPI } from '../../api/runtime-api';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { getLatestTerminalText, getLatestVisualPath, isTerminalStream } from '../../stores/liveStreamStore';
@@ -11,6 +11,7 @@ import { SwipeDecision } from '../SwipeDecision';
 import { LiquidGlass } from '../glass/LiquidGlass';
 import { buildChatScreenPath } from '../OversightOpenScreen';
 import { navigateWithinApp } from '../../utils/appNavigation';
+import { ChatTimelinePane } from './ChatTimelinePane';
 
 export type ChatScope = { deviceId: string; employeeId: string; sessionId: string };
 
@@ -127,9 +128,35 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // Two panes that snap: the screen (shown first) and, above it, the chat's own
+  // timeline for a quick audit. The timeline is read once the person scrolls up.
+  const scroller = useRef<HTMLDivElement>(null);
+  const [timelineSeen, setTimelineSeen] = useState(false);
+  const [onTimeline, setOnTimeline] = useState(false);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, []);
+  const onScroll = () => {
+    const element = scroller.current;
+    if (!element) return;
+    setOnTimeline(element.scrollTop < element.clientHeight / 2);
+    if (element.scrollTop < element.clientHeight - 8) setTimelineSeen(true);
+  };
+  const togglePane = () => {
+    const element = scroller.current;
+    if (!element) return;
+    setTimelineSeen(true);
+    element.scrollTo({ top: onTimeline ? element.scrollHeight : 0, behavior: 'smooth' });
+  };
   return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-neutral-900 ${className}`}>
+    <div ref={scroller} onScroll={onScroll}
+      className="absolute inset-0 snap-y snap-mandatory overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <section aria-label="Chat timeline" className="h-full snap-start">
+      <ChatTimelinePane scope={scope} active={timelineSeen} topInset={56} bottomInset={cardHeight + 16} />
+    </section>
     <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
-      className="absolute inset-0 block cursor-pointer"
+      className="relative block h-full snap-start cursor-pointer"
       onClick={event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         event.preventDefault();
@@ -141,8 +168,13 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
           errorFallback={<div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />} />
           : <div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />}
     </a>
+    </div>
     <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
+      <button type="button" onClick={togglePane} aria-label={onTimeline ? 'Show the screen' : 'Show the chat'}
+        className={`pointer-events-auto mr-auto inline-flex min-h-9 items-center gap-1 rounded-full px-3 text-xs font-medium ${glassPillClass}`}>
+        {onTimeline ? <><ChevronDown size={13} aria-hidden="true" /> Screen</> : <><ChevronUp size={13} aria-hidden="true" /> Chat</>}
+      </button>
       <div className="pointer-events-auto">{top}</div>
     </div>
     {notice && <div role="status" className={`pointer-events-none absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}

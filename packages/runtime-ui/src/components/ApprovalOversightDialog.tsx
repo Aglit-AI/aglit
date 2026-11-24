@@ -17,6 +17,7 @@ import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
 import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatTodoButton } from './notifications/ChatTodoButton';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
@@ -114,14 +115,17 @@ const cardKinds = {
 } as const;
 
 /** The card's first line: what kind of card it is and the original chat. */
-function StageHeader({ kind, chat, error }: {
+function StageHeader({ kind, chat, error, todos }: {
   kind: keyof typeof cardKinds; chat: ReactNode; error?: string;
+  /** The chat's to-do checklist, to see what was done before answering. */
+  todos?: ReactNode;
 }) {
   const meta = cardKinds[kind];
   return <div className="space-y-1">
     <div className="flex min-h-8 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
       <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
       <span className="min-w-0 flex-1 font-semibold">{meta.label}</span>
+      {todos}
     </div>
     <div className="min-w-0">{chat}</div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
@@ -450,7 +454,10 @@ export function ApprovalOversightDialog({
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind={selected.row.kind} chat={chat} error={error} /> }}
+            chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind={selected.row.kind} chat={chat} error={error}
+              todos={selected.row.kind === 'clarification' || selected.row.kind === 'reply'
+                ? <ChatTodoButton deviceId={selected.row.deviceId} employeeId={selected.row.employeeId} sessionId={selected.row.sessionId} />
+                : undefined} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
