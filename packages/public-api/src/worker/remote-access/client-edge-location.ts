@@ -100,6 +100,15 @@ export const carryClientEdgeLocation = (from: Request, to: Request): void => {
   if (location) carried.set(to, location);
 };
 
+export function summarizeClientEdgeLocation(request: Request): string | undefined {
+  const encoded = encodeClientEdgeLocation(request);
+  if (!encoded) return undefined;
+  const location = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+    city?: string; region?: string; regionCode?: string; country?: string;
+  };
+  return [location.city, location.regionCode || location.region, location.country].filter(Boolean).join(', ') || undefined;
+}
+
 export const buildClientLocationPayload = (input: {
   version: string; location: string; timestamp: string; nonce: string;
 }): string =>

@@ -1989,7 +1989,10 @@ export const SettingsDialog = memo(function SettingsDialog({
         );
       case 'account-security':
         return hasEffectiveAccount && !companyServerCustom
-          ? <AccountSecuritySettings key={effectiveAccountEmail} />
+          ? <AccountSecuritySettings key={effectiveAccountEmail} onSignOut={async () => {
+              if (normalizedRemoteAccountLabel && onRemoteAccountLogout) await onRemoteAccountLogout();
+              else await signOut();
+            }} />
           : null;
       case 'devices-overview':
         return (
