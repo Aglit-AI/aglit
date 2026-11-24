@@ -249,9 +249,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   </>;
 
   return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice}
-    card={card}
-    swipe={{ onApprove: () => void approve(), onReject: startRejection, disabled: !canDecide || busy || rejecting,
-      approveLabel: 'Looks good', rejectLabel: 'Request changes' }} />;
+    card={card} />;
 }
 
 /** A finished to-do's proof as a small tile; tapping it opens the full proof below. */

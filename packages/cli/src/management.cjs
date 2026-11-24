@@ -313,6 +313,7 @@ async function managementCommand(configPath, control, command, argument, values,
         since:paused.createdAt ?? null} : null;
       return {employeeId:employee,sessionId:argument,title:detail?.title,
         executionStatus:summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown',
+        ...(context.usage ? {usage:context.usage} : {}),
         waiting,todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count),
         history:{truncated,reason:truncationReason,pagesRead,requestedAssistantReplies:count}};
     }

@@ -3,7 +3,7 @@ import type { R2Bucket } from '@cloudflare/workers-types';
 
 export type WebHandoffEnvelope = { deviceId: string; ciphertext: string; iv: string; expiresAt: number };
 export type WebHandoffScope = { origin: string; ownerId: string; sourceSessionId: string;
-  sourceExpiresAt: number; email: string; passkeyVersion?: string; identityFingerprint: string };
+  sourceExpiresAt: number; email: string; passkeyVersion?: string; sessionGeneration?: string; identityFingerprint: string };
 type Stored = WebHandoffEnvelope & WebHandoffScope;
 export const webHandoffData = (origin: string, value: WebHandoffEnvelope) =>
   JSON.stringify(['aglit-web-handoff-v1', origin, value.deviceId, value.ciphertext, value.iv, value.expiresAt]);

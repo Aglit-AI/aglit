@@ -105,6 +105,8 @@ $defs:
     additionalProperties: false
     required: [ id, name, status ]
     properties:
+      usage:
+        $ref: '../model-usage.yaml#/$defs/ModelUsage'
       id: { type: string }
       ticketId: { type: string }
       name: { type: string }

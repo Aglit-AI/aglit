@@ -18,6 +18,12 @@ const approval = {
   id: 'preview-approval', type: 'tool', status: 'pending', sessionId: 'preview', employeeId: 'preview',
   tool: { name: 'p1_browser_click', arguments: { action: 'click', x: 1010, y: 632 } }, riskScore: 78,
 } as unknown as SessionPausedAction;
+/* ?case=terminal: an approval with no screen, shown with the chat's tool preview. */
+const terminalApproval = {
+  id: 'preview-terminal', type: 'tool', status: 'pending', sessionId: 'preview', employeeId: 'preview',
+  tool: { name: 'p1_terminal', arguments: { command: 'bash scripts/release.sh --staging' } },
+} as unknown as SessionPausedAction;
+const terminalCase = new URLSearchParams(window.location.search).get('case') === 'terminal';
 
 function Message({ from, children }: { from: 'you' | 'employee'; children: string }) {
   return <div className={`flex ${from === 'you' ? 'justify-end' : 'justify-start'}`}>
@@ -37,7 +43,9 @@ export default function ApprovalCardPreview() {
       <header className="text-sm font-semibold text-[var(--aglit-color-text)]">Mike · Downgrade the test account</header>
       <Message from="you">Downgrade the QA account to the free plan.</Message>
       <Message from="employee">Opening Billing. The plan is cancelled from the red button, so I need your OK first.</Message>
-      {state === 'pending' ? <ApprovalCard approval={approval} question="Click “Cancel plan” on the QA account?"
+      {state === 'pending' ? terminalCase ? <ApprovalCard approval={terminalApproval} question="Run the Staging release script?"
+        canDecide busy={busy} onApprove={() => decide('approve')} onReject={() => decide('reject')} onDetails={() => undefined} />
+        : <ApprovalCard approval={approval} question="Click “Cancel plan” on the QA account?"
         preview={{ frameSrc: screen, overlay: { xPercent: 78.9, yPercent: 79 }, streamLabel: 'Chrome\nBilling', streamIcon: null, streamId: null, streamSessionId: null, terminalSessionId: null }}
         canDecide busy={busy} onApprove={() => decide('approve')} onReject={() => decide('reject')} onDetails={() => undefined} />
         : <p role="status" className="text-center text-xs text-[var(--aglit-color-secondary)]">{state === 'approved' ? 'Approved. The employee is continuing.' : 'Rejected with your reason.'}

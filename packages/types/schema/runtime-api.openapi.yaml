@@ -1872,6 +1872,28 @@ components:
           enum: [pending, running, completed, error]
       required: [id, name]
 
+    ChatUsage:
+      type: object
+      required: [inputTokens, outputTokens, cachedInputTokens, estimatedCostUsd, models]
+      properties:
+        inputTokens: { type: integer, minimum: 0 }
+        outputTokens: { type: integer, minimum: 0 }
+        cachedInputTokens: { type: [integer, 'null'], minimum: 0 }
+        estimatedCostUsd:
+          type: [number, 'null']
+          minimum: 0
+          description: Estimate at model API list rates, not actual billing. Null when rates are unavailable.
+        models: { type: array, items: { type: string } }
+        turns: { type: integer, minimum: 0 }
+        questions: { type: integer, minimum: 0 }
+        failedTurns: { type: integer, minimum: 0 }
+        stuckIncidents: { type: integer, minimum: 0 }
+        toolCalls: { type: integer, minimum: 0 }
+        failedToolCalls: { type: integer, minimum: 0 }
+        approvalsRequested: { type: integer, minimum: 0 }
+        approvalsApproved: { type: integer, minimum: 0 }
+        approvalsRejected: { type: integer, minimum: 0 }
+
     GetChatResponse:
       type: object
       properties:
@@ -1889,6 +1911,8 @@ components:
                 defaultStarred:
                   type: boolean
                   description: Canonical stand-up designation. Explicit user star choices, including false, take precedence.
+                usage:
+                  $ref: '#/components/schemas/ChatUsage'
         chat:
           $ref: '#/components/schemas/Chat'
         messages:

@@ -12,6 +12,7 @@ import {
 } from '../utils/persistedTaskTitle';
 import { executeTool } from './useToolsAPI';
 import { IdentitySingleFlight } from '../components/chat/multi-chat/identitySingleFlight';
+import type { SessionModelUsage } from '@aglit-ai/types';
 
 const remoteTaskMetadataReads = new IdentitySingleFlight();
 
@@ -144,7 +145,10 @@ const usePersistedTaskPresentationQuery = ({
         if (!result.success) {
           throw new Error(result.error || 'Failed to resolve task title');
         }
-        return readPersistedTaskPresentationMetadata(result.data?.task);
+        return readPersistedTaskPresentationMetadata(
+          result.data?.task,
+          result.data?.usage as SessionModelUsage | undefined
+        );
       };
       return identity.remote ? remoteTaskMetadataReads.run(JSON.stringify(queryKey), read) : read();
     },

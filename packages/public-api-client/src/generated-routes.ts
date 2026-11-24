@@ -705,6 +705,34 @@ export interface GeneratedPublicApiRoutes {
   "accessTokenExpiresAt"?: unknown;
 };
   };
+  '/users/me/sessions': {
+    input: {};
+    output: {
+  "bulkSignOutAvailable": boolean;
+  "sessions": {
+  "sessionId": string;
+  "current": boolean;
+  "createdAt": string;
+  "expiresAt": string;
+  "lastActivityAt": string;
+  "app"?: "Desktop" | "Mobile" | "Console/web" | "CLI";
+  "platform"?: string;
+  "deviceName"?: string;
+  "approximateLocation"?: string;
+  "ipAddress"?: string;
+}[];
+};
+  };
+  '/users/me/sessions/logout': {
+    input: {
+  "targetSessionId": string;
+} | {
+  "scope": "others";
+};
+    output: {
+  "success": boolean;
+};
+  };
   '/users/me/web-handoff': {
     input: components['schemas']['GenericObject'];
     output: components['schemas']['GenericObject'];
@@ -995,6 +1023,14 @@ export interface GeneratedPublicApiRoutes {
   "refreshToken"?: unknown;
   "accessTokenExpiresAt"?: unknown;
 };
+  };
+  '/me/sessions': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
+  '/me/sessions/logout': {
+    input: {};
+    output: components['schemas']['GenericObject'];
   };
   '/me/web-handoff': {
     input: components['schemas']['GenericObject'];
@@ -1984,6 +2020,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/users/me/sessions': {
+    pathTemplate: '/users/me/sessions',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/sessions/logout': {
+    pathTemplate: '/users/me/sessions/logout',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["targetSessionId","scope"],
+  },
   '/users/me/web-handoff': {
     pathTemplate: '/users/me/web-handoff',
     method: 'POST',
@@ -2340,6 +2392,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/me/session-transfer',
     method: 'GET',
     methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/sessions': {
+    pathTemplate: '/me/sessions',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/sessions/logout': {
+    pathTemplate: '/me/sessions/logout',
+    method: 'POST',
+    methods: ["POST"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,

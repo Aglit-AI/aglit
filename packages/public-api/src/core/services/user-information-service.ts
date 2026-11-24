@@ -157,6 +157,14 @@ export class UserInformationService {
     return JSON.parse(userData) as User;
   }
 
+  async getUserByOAuthSubject(provider: OAuthProvider, subject: string): Promise<User | null> {
+    const internalId = this.generateInternalId(provider, subject);
+    const userData = await this.kv.get(`user:${internalId}`, 'text');
+    if (!userData) return null;
+    const user = JSON.parse(userData) as User;
+    return user.id === internalId && user.provider === provider ? user : null;
+  }
+
   /**
    * Get user by email.
    * Automatically migrates users without a public userId.

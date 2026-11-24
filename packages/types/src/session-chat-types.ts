@@ -279,7 +279,25 @@ export type TaskReassignmentActivity = {
   destination: { sessionId: string; employeeId: string; deviceId: string; name?: string };
 };
 
+export interface SessionModelUsage {
+  turns?: number;
+  questions?: number;
+  failedTurns?: number;
+  stuckIncidents?: number;
+  toolCalls?: number;
+  failedToolCalls?: number;
+  approvalsRequested?: number;
+  approvalsApproved?: number;
+  approvalsRejected?: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number | null;
+  estimatedCostUsd: number | null;
+  models: string[];
+}
+
 export interface SessionContext {
+  usage?: SessionModelUsage;
   /** Folder name for the saved project binding, or null when no project was selected. */
   projectFolderName?: string | null;
   /** The initial messages and latest tool preview were read together. */

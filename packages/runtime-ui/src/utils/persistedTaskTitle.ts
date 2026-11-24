@@ -1,4 +1,4 @@
-import type { P1ChatSessionContext, SessionConversation, Task } from '@aglit-ai/types';
+import type { P1ChatSessionContext, SessionConversation, SessionModelUsage, Task } from '@aglit-ai/types';
 
 type SessionTaskIdentitySource = {
   id?: SessionConversation['id'];
@@ -36,6 +36,7 @@ export type PersistedTaskPresentationMetadata = {
   ticketLabel: string;
   requestedByEmail: string;
   participantEmails?: string[];
+  usage?: SessionModelUsage;
   settings?: { delegated: boolean; managed: boolean; accentColor: string };
 };
 
@@ -48,13 +49,15 @@ export const resolveTaskPresentationLookupId = ({
 }): string => readString(taskId) || taskIdFromSessionId(sessionId);
 
 export const readPersistedTaskPresentationMetadata = (
-  task: unknown
+  task: unknown,
+  usage?: SessionModelUsage
 ): PersistedTaskPresentationMetadata => {
   const record = readRecord(task);
   const kind = record?.kind === 'project' ? 'task' : record?.kind;
   return {
     title: readPersistedTaskTitle(record),
     status: readString(record?.status),
+    ...(usage && kind !== 'chat' ? { usage } : {}),
     ...(Array.isArray(record?.participantEmails)
       ? { participantEmails: record.participantEmails.filter((value): value is string => typeof value === 'string') }
       : {}),

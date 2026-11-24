@@ -401,6 +401,19 @@ export class EmployeeToolHistory {
     await this.ports.storageManager.taskRuntime('tool-execution.record', { sessionPath, toolExecutionId });
   }
 
+  private async recordToolUsage(
+    employeeId: string, sessionPath: string, executionId: string,
+    kind: 'toolCall' | 'toolFailure' | 'approvalRequested' | 'approvalApproved' | 'approvalRejected'
+  ): Promise<void> {
+    try {
+      await this.ports.storageManager.taskRuntime('session.lifecycle.toolUsage', {
+        employeeId, sessionId: path.basename(sessionPath), executionId, kind,
+      });
+    } catch (error) {
+      console.warn('[EmployeeManagementService] Failed to record tool usage:', error);
+    }
+  }
+
   async logToolExecutionStart(
     employeeId: string, toolName: string, args: any, sessionPath: string,
     options: { toolExecutionId: string; timestamp: string; displayName?: string; metadata?: Record<string, unknown> }
@@ -414,6 +427,7 @@ export class EmployeeToolHistory {
       metadata: { provider: 'mcp', employeeId, ...options.metadata,
         displayName: options.displayName, isExecuting: true },
     });
+    await this.recordToolUsage(employeeId, sessionPath, options.toolExecutionId, 'toolCall');
   }
 
 
@@ -459,6 +473,8 @@ export class EmployeeToolHistory {
           isExecuting: false,
         },
       });
+      await this.recordToolUsage(employeeId, sessionPath, toolUseId,
+        !pending && options?.approvalStatus !== 'rejected' && response?.isError === true ? 'toolFailure' : 'toolCall');
     } catch (error) {
       console.warn('[EmployeeManagementService] Failed to project tool result:', error);
       if (options?.throwOnError) throw error;
@@ -503,6 +519,7 @@ export class EmployeeToolHistory {
           resolvedToolId,
         },
       });
+      if (!entry.userInputRequest) await this.recordToolUsage(employeeId, sessionPath, entry.id, 'approvalApproved');
     } catch (error) {
       console.warn('⚠️ [EmployeeManagementService] Failed to append approved tool start:', error);
     }
@@ -568,6 +585,9 @@ export class EmployeeToolHistory {
 
       await this.rememberToolExecutionId(sessionPath, pendingEntry.id);
       appendSessionTimelineEntry(sessionPath, toolLogEntry);
+      if (!pendingEntry.userInputRequest) {
+        await this.recordToolUsage(employeeId, sessionPath, pendingEntry.id, 'approvalRequested');
+      }
 
       const toolUseDir = path.join(sessionPath, 'tool-use');
       // Use async mkdir - creates if needed, no-op if exists
@@ -651,6 +671,9 @@ export class EmployeeToolHistory {
           ...(rejection.rejectionSource ? { rejectionSource: rejection.rejectionSource } : {}),
           approvalStatus: 'rejected', isExecuting: false },
       });
+      if (!rejection.rejectionSource) {
+        await this.recordToolUsage(employeeId, sessionPath, rejection.toolExecutionId, 'approvalRejected');
+      }
     } catch (error) {
       console.warn('⚠️ [EmployeeManagementService] Failed to log tool rejection:', error);
     }

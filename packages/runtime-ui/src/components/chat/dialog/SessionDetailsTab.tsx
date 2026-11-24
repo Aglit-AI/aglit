@@ -8,6 +8,7 @@ import {
 } from '../../../stores/sessionConversationStore';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { TaskSettingsCard } from '../TaskSettingsCard';
+import { UsageSummary } from '../shared/UsageSummary';
 
 export interface SessionConfigSummary {
   /** Display label for the provider (e.g., "Google", "Anthropic") */
@@ -56,14 +57,14 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   const linkedTaskId = taskId || resolveSessionTaskId(currentSession);
 
   const taskEmployeeId = employeeId || currentSession?.employeeId;
-  if (!linkedTaskId || !taskEmployeeId) return null;
+  const usage = currentSession?.sessionContext?.usage;
 
   return (
-    <TaskSettingsCard
-      taskId={linkedTaskId}
-      sessionId={displaySessionId}
-      employeeId={taskEmployeeId}
-      deviceId={deviceId}
-    />
+    <div className="space-y-4">
+      {usage && <UsageSummary title="Chat usage" usage={usage} />}
+      {linkedTaskId && taskEmployeeId && (
+        <TaskSettingsCard taskId={linkedTaskId} sessionId={displaySessionId} employeeId={taskEmployeeId} deviceId={deviceId} />
+      )}
+    </div>
   );
 });

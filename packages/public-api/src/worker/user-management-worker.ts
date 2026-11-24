@@ -5,7 +5,8 @@ import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } fro
 import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from '../auth/deployment';
 import { accountFolderDeviceIds, listAccountFolders, saveAccountFolder } from './account-folder-sync-registry';
 import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
-import { accountPasskeyPolicy } from '../services/passkey-service';
+import { accountPasskeyPolicy, accountSessionCutoff, listObservedAccountSessions, revokeOtherAccountSessions, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
+import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
 import { enrolledComputerIdentity } from './computer-identity';
 import { getTeamManagementActor } from './team-management-access';
@@ -68,6 +69,7 @@ import {
 import {
   AuthorizationService,
   createAuthorizationService,
+  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
 } from '../services/authorization-service';
 import {
   getEmailDomain,
@@ -102,7 +104,7 @@ import {
 } from './remote-access-device-types';
 
 // Import Cloudflare Workers types
-import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
+import type { D1Database, DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
 
 const isLocalDevHost = (hostname: string): boolean =>
@@ -149,6 +151,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
   /** Server-owned unlicensed login ledger; absent for hosted or licensed runtimes. */
   __aglitReportLogin?: (email: string) => Promise<void>;
   PASSKEY_STATE?: DurableObjectNamespace;
+  SESSION_AUTHORITY?: D1Database;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -1555,7 +1558,6 @@ const parseCookieValue = (cookieHeader: string | null, name: string): string | n
 };
 
 const SPOOF_TOKEN_COOKIE_NAME = 'aglit_spoof_token';
-const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
 
 const normalizeCompanyName = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
@@ -2183,12 +2185,37 @@ const resolveAssociatedCompanyForUser = async (
 // No need to add CORS middleware here as it will be inherited
 
 // Minimal auth-only services reused by the parent pre-dispatch boundary.
+function accountSessionActivity(request: Request): SessionActivity {
+  const agent = request.headers.get('User-Agent') ?? '';
+  const platform = /iPhone|iPad|iPod/i.test(agent) ? 'iOS'
+    : /Android/i.test(agent) ? 'Android'
+      : /Windows/i.test(agent) ? 'Windows'
+        : /Macintosh|Mac OS X/i.test(agent) ? 'macOS'
+          : /CrOS/i.test(agent) ? 'ChromeOS'
+            : /Linux/i.test(agent) ? 'Linux' : undefined;
+  const deviceName = /Edg(?:e|A|iOS)?\//i.test(agent) ? 'Edge'
+    : /Firefox\/|FxiOS\//i.test(agent) ? 'Firefox'
+      : /Chrome\/|CriOS\//i.test(agent) ? 'Chrome'
+        : /Safari\//i.test(agent) ? 'Safari' : undefined;
+  const app = /\baglit(?:-ai)?-cli\b/i.test(agent) ? 'CLI'
+    : /\bElectron\//i.test(agent) ? 'Desktop'
+      : deviceName ? 'Console/web' : undefined;
+  const ipAddress = request.headers.get('CF-Connecting-IP');
+  return {
+    app,
+    platform,
+    deviceName: app === 'Console/web' ? deviceName : undefined,
+    approximateLocation: summarizeClientEdgeLocation(request),
+    ipAddress: ipAddress && /^[\da-f:.]{3,45}$/i.test(ipAddress) ? ipAddress : undefined,
+  };
+}
+
 export const ensureUserManagementAuthServices = (c: WorkerContext): void => {
   if (c.get('userService') && c.get('authService')) {
     return;
   }
   const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
-  const authService = createAuthorizationService(c.env);
+  const authService = createAuthorizationService(c.env, accountSessionActivity(c.req.raw));
   c.set('userService', userService);
   c.set('authService', authService);
 };
@@ -2707,7 +2734,16 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     lastName: googleUserInfo.family_name || '',
     picture: googleUserInfo.picture,
   } satisfies AuthenticatedContextUser;
-  if ((await accountPasskeyPolicy(c.env, authenticatedUser.email)).enabled) {
+  const accountPolicy = await accountPasskeyPolicy(c.env, authenticatedUser.email);
+  const linkedGoogleAccount = googleUserInfo.verified_email && googleUserInfo.id && c.env.PASSKEY_STATE && !c.env.SESSION_AUTHORITY
+    ? await userService.getUserByOAuthSubject('google', googleUserInfo.id)
+    : null;
+  if (accountPolicy.sessionAllowed === false ||
+      (linkedGoogleAccount && linkedGoogleAccount.email.toLowerCase() !== authenticatedUser.email.toLowerCase() &&
+       !(await accountSessionCutoff(c.env, linkedGoogleAccount.email)).allowed)) {
+    return c.json({ error: 'Sign in again to establish an account session.', code: 'account_session_required' }, 401);
+  }
+  if (accountPolicy.enabled) {
     return c.json({ error: 'Passkey verification required. Sign in to Aglit again.', code: 'passkey_required' }, 401);
   }
   setAuthenticatedContext(c, {
@@ -3481,7 +3517,7 @@ app.post('/auth/email/verify-code', async c => {
     }
 
     const session = await authService.createSession(user);
-    const emailRefresh = await authService.createEmailSessionRefreshToken(user);
+    const emailRefresh = await authService.createEmailSessionRefreshToken(session);
     await authService.storeSessionTokens(session.sessionId, {
       refreshToken: emailRefresh.refreshToken,
       expiresAt: emailRefresh.expiresAt,
@@ -3641,7 +3677,10 @@ app.post('/create-with-oauth', async c => {
             appleRedirectUri
           );
 
-          if (tokenResult) {
+          const grantIdentity = tokenResult?.idToken
+            ? await authService.verifyAppleIdentityToken(tokenResult.idToken, tokenExchangeClientId)
+            : null;
+          if (tokenResult && grantIdentity?.id === appleUserInfo.id) {
             accessToken = tokenResult.accessToken;
             refreshToken = tokenResult.refreshToken;
             expiresIn = tokenResult.expiresIn;
@@ -3740,6 +3779,14 @@ app.post('/create-with-oauth', async c => {
             },
             401
           );
+        }
+        const linkedGoogleAccount = googleUserInfo.verified_email && googleUserInfo.id && c.env.PASSKEY_STATE && !c.env.SESSION_AUTHORITY
+          ? await userService.getUserByOAuthSubject('google', googleUserInfo.id)
+          : null;
+        if (!(await accountSessionCutoff(c.env, googleUserInfo.email)).allowed ||
+            (linkedGoogleAccount && linkedGoogleAccount.email.toLowerCase() !== googleUserInfo.email.toLowerCase() &&
+             !(await accountSessionCutoff(c.env, linkedGoogleAccount.email)).allowed)) {
+          return c.json({ error: 'Sign in again to establish an account session.', code: 'account_session_required' }, 401);
         }
 
         userEmail = googleUserInfo.email;
@@ -4503,8 +4550,9 @@ app.post('/create-with-oauth', async c => {
             : provider === 'microsoft'
               ? accessToken || user.microsoftAccessToken
               : accessToken || user.xAccessToken;
+    const session = await authService.createSession(user);
     const nativeGoogleSessionRefresh = usedNativeGoogleLoginIdentityToken
-      ? await authService.createEmailSessionRefreshToken(user)
+      ? await authService.createEmailSessionRefreshToken(session)
       : null;
     const effectiveRefreshToken =
       provider === 'google'
@@ -4516,6 +4564,10 @@ app.post('/create-with-oauth', async c => {
             : provider === 'microsoft'
               ? refreshToken || user.microsoftRefreshToken
               : undefined;
+    if (refreshToken && effectiveRefreshToken === refreshToken && c.env.PASSKEY_STATE && !c.env.SESSION_AUTHORITY) {
+      const binding = await updateAccountOAuthRefreshBinding(c.env, user.email, session, { provider, refreshToken }, 'issue');
+      if (!binding.allowed) return c.json({ error: 'Sign-in session could not be established' }, 503);
+    }
     const storedAccessTokenExpiresAt =
       provider === 'google'
         ? usedNativeGoogleLoginIdentityToken
@@ -4598,8 +4650,6 @@ app.post('/create-with-oauth', async c => {
         await persistUserMutation;
       }
     }
-
-    const session = await authService.createSession(user);
 
     const persistSessionTokens = authService
       .storeSessionTokens(session.sessionId, {
@@ -4755,31 +4805,45 @@ app.post('/refresh-token', async c => {
       );
     }
 
+    if (authProvider !== 'email' && authProvider !== 'google' && authProvider !== 'apple' &&
+        authProvider !== 'microsoft' && authProvider !== 'x') {
+      return c.json({ error: 'Bad Request', message: 'Unsupported refresh provider' }, 400);
+    }
+
     const authService = c.get('authService');
     const userService = c.get('userService');
+    const priorSessionToken = c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER) ||
+      authService.extractSessionFromCookie(c.req.header('Cookie') ?? null) || undefined;
 
     if (authProvider === 'email' || refreshToken.startsWith('aglit_email_refresh_')) {
-      const rotated = await authService.rotateEmailSessionRefreshToken(refreshToken);
-      if (!rotated) {
+      const previous = await authService.consumeEmailSessionRefreshToken(refreshToken, priorSessionToken);
+      if (!previous) {
+        if (priorSessionToken && !await authService.validateSession(priorSessionToken, { throwOnUnavailable: true })) {
+          return c.json({ error: 'Invalid or expired account session', code: 'account_session_required' }, 401);
+        }
         return c.json({ error: 'Unauthorized', message: 'Invalid or expired refresh token' }, 401);
       }
-      const user = await userService.getUserByEmail(rotated.record.email);
-      if (!user || user.id !== rotated.record.userId) {
-        await authService.invalidateEmailSessionRefreshToken(rotated.refreshToken);
+      const user = await userService.getUserByEmail(previous.email);
+      if (!user || user.id !== previous.userId) {
         return c.json(
           { error: 'Unauthorized', message: 'Refresh token user no longer exists' },
           401
         );
       }
-      const session = await authService.createSession(user);
+      const session = await authService.createSession(user, { renewSession: previous });
+      const rotated = await authService.createEmailSessionRefreshToken(session);
       await authService.storeSessionTokens(session.sessionId, {
         refreshToken: rotated.refreshToken,
         expiresAt: rotated.expiresAt,
       });
+      const signedSession = authService.toSessionCookieValue(session);
+      if (!await authService.validateSession(signedSession, { throwOnUnavailable: true })) {
+        return c.json({ error: 'Invalid or expired account session', code: 'account_session_required' }, 401);
+      }
       const isSecure = isSecureRequest(c.req.url);
       c.header(
         'Set-Cookie',
-        `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${authService.getSecureCookieOptions({ secure: isSecure, sameSite: 'Lax' })}`
+        `${authService.getSessionCookieName()}=${signedSession}; ${authService.getSecureCookieOptions({ secure: isSecure, sameSite: 'Lax' })}`
       );
       c.header(
         'Set-Cookie',
@@ -4788,12 +4852,18 @@ app.post('/refresh-token', async c => {
       );
       return c.json({
         success: true,
-        sessionId: authService.toSessionCookieValue(session),
+        sessionId: signedSession,
         csrfToken: session.csrfToken,
         refreshToken: rotated.refreshToken,
+        sessionExpiresAt: session.expiresAt,
         expiresIn: 24 * 60 * 60,
         user: withoutAccountTrialPolicy(user),
       });
+    }
+
+    const prior = priorSessionToken ? await authService.validateSession(priorSessionToken, { throwOnUnavailable: true }) : null;
+    if (priorSessionToken && !prior) {
+      return c.json({ error: 'Invalid or expired account session', code: 'account_session_required' }, 401);
     }
 
     let result: {
@@ -4802,6 +4872,9 @@ app.post('/refresh-token', async c => {
       expiresIn?: number;
       scopes?: string[];
     } | null = null;
+    let providerVerifiedEmail: string | undefined;
+    let providerEmailHint: string | undefined;
+    let googleIdentity: Awaited<ReturnType<AuthorizationService['verifyGoogleApiAccessToken']>> = null;
 
     if (authProvider === 'apple') {
       // Apple token refresh requires client secret JWT
@@ -4817,6 +4890,7 @@ app.post('/refresh-token', async c => {
       }
 
       let resolvedAppleClientId: string | undefined;
+      let verifiedAppleSubject: string | undefined;
       let appleUser: User | null = null;
 
       if (userEmail) {
@@ -4885,6 +4959,10 @@ app.post('/refresh-token', async c => {
           }
 
           successfulAppleClientId = appleClientIdForRefresh;
+          verifiedAppleSubject = appleResult.identity?.id;
+          if (appleResult.identity?.emailVerified) {
+            providerVerifiedEmail = normalizeEmailAddress(appleResult.identity.email) ?? undefined;
+          }
           result = {
             accessToken: appleResult.accessToken,
             expiresIn: appleResult.expiresIn,
@@ -4900,6 +4978,11 @@ app.post('/refresh-token', async c => {
                 : String(refreshAttemptError),
           });
         }
+      }
+
+      if (verifiedAppleSubject && c.env.PASSKEY_STATE && !c.env.SESSION_AUTHORITY) {
+        const account = await userService.getUserByOAuthSubject('apple', verifiedAppleSubject);
+        providerVerifiedEmail = account?.email ?? providerVerifiedEmail;
       }
 
       if (
@@ -4956,6 +5039,12 @@ app.post('/refresh-token', async c => {
           tenantId: microsoftCredentials.tenantId,
         }
       );
+      if (result && c.env.PASSKEY_STATE && !c.env.SESSION_AUTHORITY) {
+        const identity = await authService.getMicrosoftRefreshIdentity(result.accessToken).catch(() => null);
+        const account = identity ? await userService.getUserByOAuthSubject('microsoft', identity.id) : null;
+        providerVerifiedEmail = account?.email;
+        providerEmailHint = identity?.email ? normalizeEmailAddress(identity.email) ?? undefined : undefined;
+      }
     } else if (authProvider === 'x') {
       const clientId = c.env.X_CLIENT_ID?.trim();
       const clientSecret = c.env.X_CLIENT_SECRET?.trim();
@@ -4969,7 +5058,17 @@ app.post('/refresh-token', async c => {
         );
       }
 
-      result = await authService.refreshXToken(refreshToken, clientId, clientSecret || undefined);
+      const xResult = await authService.refreshXToken(refreshToken, clientId, clientSecret || undefined);
+      const subject = xResult?.userInfo?.id?.trim();
+      if (subject && c.env.PASSKEY_STATE && !c.env.SESSION_AUTHORITY) {
+        const account = await userService.getUserByOAuthSubject('x', subject);
+        const confirmedEmail = xResult?.userInfo?.confirmed_email?.trim();
+        const syntheticEmail = buildSyntheticXEmail(subject);
+        const email = account?.email || confirmedEmail ||
+          (!prior || prior.email.toLowerCase() === syntheticEmail ? syntheticEmail : undefined);
+        providerVerifiedEmail = email ? normalizeEmailAddress(email) ?? undefined : undefined;
+      }
+      result = xResult;
     } else {
       // Google token refresh (default)
       const googleLoginCredentials = resolveGoogleLoginOauthCredentials(
@@ -4986,11 +5085,18 @@ app.post('/refresh-token', async c => {
           503
         );
       }
-      result = await authService.refreshAccessToken(
+      const googleResult = await authService.refreshAccessToken(
         refreshToken,
         googleLoginCredentials.clientId,
         googleLoginCredentials.clientSecret
       );
+      if (googleResult) {
+        googleIdentity = await authService.verifyGoogleApiAccessToken(googleResult.accessToken);
+        if (!googleIdentity?.verified_email && googleResult.idToken) {
+          googleIdentity = await authService.verifyGoogleLoginIdentityToken(googleResult.idToken, [googleLoginCredentials.clientId]);
+        }
+      }
+      result = googleResult;
     }
 
     if (!result) {
@@ -5003,14 +5109,61 @@ app.post('/refresh-token', async c => {
       );
     }
 
+    const googleAccount = googleIdentity?.verified_email && googleIdentity.id && c.env.PASSKEY_STATE && !c.env.SESSION_AUTHORITY
+      ? await userService.getUserByOAuthSubject('google', googleIdentity.id)
+      : null;
+    const verifiedGoogleEmail = googleIdentity?.verified_email ? googleAccount?.email ?? googleIdentity.email : undefined;
+    const providerEmail = verifiedGoogleEmail ?? providerVerifiedEmail;
+    const useAccountRefreshState = c.env.PASSKEY_STATE && !c.env.SESSION_AUTHORITY;
+    let storedCredentialEmail: string | undefined;
+    if (!providerEmail && !prior && useAccountRefreshState) {
+      const requestEmail = typeof userEmail === 'string' ? normalizeEmailAddress(userEmail) : undefined;
+      const gmailIdentity = authProvider === 'google'
+        ? await authService.verifyGoogleGmailAccessToken(result.accessToken)
+        : null;
+      const gmailEmailHint = gmailIdentity ? normalizeEmailAddress(gmailIdentity.email) : undefined;
+      for (const candidateEmail of new Set([providerEmailHint, gmailEmailHint, requestEmail])) {
+        if (!candidateEmail) continue;
+        const candidate = await userService.getUserByEmail(candidateEmail);
+        const storedRefreshToken = authProvider === 'apple' ? candidate?.appleRefreshToken
+          : authProvider === 'microsoft' ? candidate?.microsoftRefreshToken
+            : authProvider === 'x' ? candidate?.xRefreshToken : candidate?.googleRefreshToken;
+        if (candidate && storedRefreshToken === refreshToken) {
+          storedCredentialEmail = candidate.email;
+          break;
+        }
+      }
+    }
+    const verifiedEmail = providerEmail ?? storedCredentialEmail ?? prior?.email;
+    if (useAccountRefreshState && !verifiedEmail) {
+      return c.json({ error: 'Invalid or expired account session', code: 'account_session_required' }, 401);
+    }
+    let oauthRefreshProof: { sessionId: string; sessionGeneration?: string } | undefined;
+    if (verifiedEmail && useAccountRefreshState) {
+      if (prior && prior.email.toLowerCase() !== verifiedEmail.toLowerCase()) {
+        return c.json({ error: 'Invalid or expired account session', code: 'account_session_required' }, 401);
+      }
+      const binding = await updateAccountOAuthRefreshBinding(c.env, verifiedEmail, prior ?? undefined, {
+        provider: authProvider, refreshToken, nextRefreshToken: result.refreshToken,
+        verifiedIdentity: Boolean(providerEmail) || (prior !== null &&
+          (await authService.getSessionTokens(prior.sessionId))?.refreshToken === refreshToken),
+      }, 'refresh');
+      if (!binding.allowed) {
+        return c.json({ error: 'Invalid or expired account session', code: 'account_session_required' }, 401);
+      }
+      if (binding.sessionId) {
+        oauthRefreshProof = { sessionId: binding.sessionId, sessionGeneration: binding.sessionGeneration };
+      }
+    }
+
     infoLog('✅ [Hono] Token refresh successful', { provider: authProvider });
 
     // Also return user info (with userId) if we can look it up
     // This helps migrate existing sessions to have the public userId
     let user: User | null = null;
-    if (userEmail) {
+    if (verifiedEmail) {
       try {
-        user = await userService.getUserByEmail(userEmail);
+        user = await userService.getUserByEmail(verifiedEmail);
         // getUserByEmail now auto-migrates users without userId
       } catch (userLookupError) {
         console.warn('⚠️ [Hono] Failed to fetch user info during refresh:', userLookupError);
@@ -5029,16 +5182,11 @@ app.post('/refresh-token', async c => {
     // An expired, revoked or mismatched session is never renewed, and logout's Google
     // refresh-token revocation ends renewal. gatePasskeyLogin carries passkey state.
     let renewedSession: { sessionId: string; csrfToken: string; sessionExpiresAt: string } | null = null;
-    const priorSessionToken = c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER);
-    if (authProvider === 'google' && user && priorSessionToken) {
+    if (authProvider === 'google' && user && prior && verifiedGoogleEmail) {
       try {
         const email = user.email.toLowerCase();
-        const prior = await authService.validateSession(priorSessionToken, { throwOnUnavailable: true });
-        const identity = prior && prior.userId === user.id && prior.email.toLowerCase() === email
-          ? await authService.verifyGoogleApiAccessToken(result.accessToken)
-          : null;
-        if (identity?.verified_email && identity.email.toLowerCase() === email) {
-          const session = await authService.createSession(user);
+        if (prior.userId === user.id && prior.email.toLowerCase() === email && verifiedGoogleEmail.toLowerCase() === email) {
+          const session = await authService.createSession(user, { renewSession: prior });
           await authService.storeSessionTokens(session.sessionId, {
             accessToken: result.accessToken,
             refreshToken: result.refreshToken || refreshToken,
@@ -5053,6 +5201,13 @@ app.post('/refresh-token', async c => {
       } catch (renewalError) {
         console.warn('[Hono] Account session renewal skipped during token refresh:', renewalError);
       }
+    }
+    if ((priorSessionToken && !await authService.validateSession(priorSessionToken, { throwOnUnavailable: true })) ||
+        (!priorSessionToken && oauthRefreshProof &&
+          await authService.sessionIsRevoked(oauthRefreshProof.sessionId, { throwOnUnavailable: true })) ||
+        (useAccountRefreshState && verifiedEmail &&
+          !(await accountSessionCutoff(c.env, verifiedEmail, prior ?? oauthRefreshProof)).allowed)) {
+      return c.json({ error: 'Invalid or expired account session', code: 'account_session_required' }, 401);
     }
     return c.json({
       accessToken: result.accessToken,
@@ -5102,7 +5257,7 @@ app.get('/me', requireAuth, async c => {
     const userService = c.get('userService');
     const user = await userService.getUserByEmail(authenticatedUser.email);
     if (user && user.id === authenticatedUser.id) {
-      const session = await authService.createSession(user);
+      const session = await authService.createSession(user, { legacyOAuthExchange: true });
       c.header(
         'Set-Cookie',
         `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${authService.getSecureCookieOptions({ secure: true, sameSite: 'Lax' })}`,
@@ -5371,6 +5526,7 @@ app.post('/me/web-handoff', requireAuth, async c => {
     const ticket = await issueWebHandoff(c.env.AGLIT_ARTIFACTS, value, {
       origin, ownerId: user.id, sourceSessionId, email: source.email,
       sourceExpiresAt: Date.parse(source.expiresAt), passkeyVersion: source.passkeyVersion,
+      sessionGeneration: source.sessionGeneration,
       identityFingerprint: identity.publicKeyFingerprint,
     });
     return c.json({ ticket, expiresAt: value.expiresAt });
@@ -5390,10 +5546,10 @@ app.post('/auth/web-handoff/redeem', async c => {
     const value = await redeemWebHandoff(c.env.AGLIT_ARTIFACTS, body.ticket, origin, async record => {
       if (await auth.sessionIsRevoked(record.sourceSessionId, { throwOnUnavailable: true })) return false;
       const policy = await accountPasskeyPolicy(c.env, record.email, {
-        sessionId: record.sourceSessionId, passkeyVersion: record.passkeyVersion,
+        sessionId: record.sourceSessionId, passkeyVersion: record.passkeyVersion, sessionGeneration: record.sessionGeneration,
       });
       const identity = await enrolledComputerIdentity(c.env, record.deviceId, { requireEnabled: true });
-      return policy.allowed && identity?.ownerUserId === record.ownerId &&
+      return policy.allowed && policy.sessionAllowed !== false && identity?.ownerUserId === record.ownerId &&
         identity.publicKeyFingerprint === record.identityFingerprint;
     });
     return c.json(value);
@@ -5458,20 +5614,79 @@ app.get('/me/session-transfer', requireAuth, async c => {
   }
 });
 
+app.get('/me/sessions', requireAuth, async c => {
+  const context = c.get('authContext');
+  const sessionToken = c.get('sessionId');
+  if (context?.source !== 'session' || context.isImpersonating || !sessionToken) {
+    return c.json({ error: 'An account session is required' }, 403);
+  }
+  const authService = c.get('authService');
+  c.header('Cache-Control', 'no-store');
+  try {
+    const session = await authService.validateSession(sessionToken, { throwOnUnavailable: true });
+    if (!session) return c.json({ error: 'Session is no longer valid' }, 401);
+    const observed = await listObservedAccountSessions(c.env, session.email, session);
+    const sessions = (await Promise.all(observed.map(async entry =>
+      await authService.sessionIsRevoked(entry.sessionId, { throwOnUnavailable: true }) ? null : entry
+    ))).filter(entry => entry !== null);
+    sessions.sort((left, right) => Number(right.current) - Number(left.current) || right.lastActivityAt.localeCompare(left.lastActivityAt));
+    return c.json({ sessions, bulkSignOutAvailable: canRevokeOtherAccountSessions(c.env, session) });
+  } catch {
+    return c.json({ error: 'Account session inventory is unavailable' }, 503);
+  }
+});
+
+function canRevokeOtherAccountSessions(env: Env, session: { sessionGeneration?: string }): boolean {
+  return Boolean(env.PASSKEY_STATE && !env.SESSION_AUTHORITY && session.sessionGeneration);
+}
+
+async function revokeAccountSignIn(authService: AuthorizationService, sessionId: string): Promise<boolean> {
+  const tokens = await authService.getSessionTokens(sessionId);
+  if (tokens?.refreshToken?.startsWith('aglit_email_refresh_')) {
+    await authService.invalidateEmailSessionRefreshToken(tokens.refreshToken);
+  }
+  return authService.invalidateSession(sessionId);
+}
+
+app.post('/me/sessions/logout', requireAuth, async c => {
+  const context = c.get('authContext');
+  const sessionToken = c.get('sessionId');
+  if (context?.source !== 'session' || context.isImpersonating || !sessionToken) {
+    return c.json({ error: 'An account session is required' }, 403);
+  }
+  const authService = c.get('authService');
+  c.header('Cache-Control', 'no-store');
+  try {
+    const session = await authService.validateSession(sessionToken, { throwOnUnavailable: true });
+    if (!session) return c.json({ error: 'Session is no longer valid' }, 401);
+    const body = await c.req.json().catch(() => null) as { scope?: unknown; targetSessionId?: unknown } | null;
+    if (body?.scope === 'others' && body.targetSessionId === undefined) {
+      if (!canRevokeOtherAccountSessions(c.env, session)) return c.json({ error: 'Bulk session revocation unavailable for this sign-in' }, 503);
+      if (!await revokeOtherAccountSessions(c.env, session.email, session)) return c.json({ error: 'Session is no longer valid' }, 401);
+      return c.json({ success: true });
+    }
+    const targetSessionId = body?.targetSessionId;
+    if (body?.scope !== undefined || typeof targetSessionId !== 'string' || !targetSessionId) {
+      return c.json({ error: 'Specify a target session or the other-sessions scope' }, 400);
+    }
+    if (targetSessionId === session.sessionId) return c.json({ error: 'Use account sign-out for this device' }, 400);
+    const observed = await listObservedAccountSessions(c.env, session.email, session);
+    if (!observed.some(entry => entry.sessionId === targetSessionId)) return c.json({ error: 'Session not found' }, 404);
+    if (!await revokeAccountSignIn(authService, targetSessionId)) return c.json({ error: 'Session revocation unavailable' }, 503);
+    return c.json({ success: true });
+  } catch {
+    return c.json({ error: 'Session revocation unavailable' }, 503);
+  }
+});
+
 // POST /me/logout - Invalidate current session and clear cookie
 app.post('/me/logout', requireAuth, async c => {
   try {
     const authService = c.get('authService') as AuthorizationService;
     const sessionId = c.get('sessionId') as string | null;
 
-    if (sessionId) {
-      const tokens = await authService.getSessionTokens(sessionId);
-      if (tokens?.refreshToken?.startsWith('aglit_email_refresh_')) {
-        await authService.invalidateEmailSessionRefreshToken(tokens.refreshToken);
-      }
-      if (!await authService.invalidateSession(sessionId)) {
-        return c.json({ error: 'Session revocation unavailable' }, 503);
-      }
+    if (sessionId && !await revokeAccountSignIn(authService, sessionId)) {
+      return c.json({ error: 'Session revocation unavailable' }, 503);
     }
 
     // Secure flag depends on request protocol (same code path for dev/prod)
