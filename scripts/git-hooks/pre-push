@@ -25,6 +25,16 @@ trap cleanup EXIT
 
 status=0
 updates=$(cat)
+
+# Commits pushed straight from commit-tree (no ref holds them) must carry the
+# chat's session trailer; see scripts/dev/session-trailer.cjs.
+if [ -n "${AGLIT_SESSION_ID:-}${CODEX_THREAD_ID:-}${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$root/scripts/dev/session-trailer.cjs" ]; then
+  pushed=$(printf '%s\n' "$updates" | awk '{ print $2 }' | grep -v '^0*$')
+  if [ -n "$pushed" ]; then
+    # shellcheck disable=SC2086
+    node "$root/scripts/dev/session-trailer.cjs" --check-unreferenced $pushed || { echo "pre-push: refused the push (session trailer above)" >&2; exit 1; }
+  fi
+fi
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$remote_ref" = refs/heads/master ] || continue
   [ "$local_sha" = "$zero" ] && continue

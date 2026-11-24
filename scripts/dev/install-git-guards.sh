@@ -1,7 +1,8 @@
 #!/bin/sh
 # Install the shared-checkout Git guards into this clone (idempotent):
-# reference-transaction (no stale checkout moves), commit-msg (review guide) and
-# pre-push (merge guards on pushes to master).
+# reference-transaction (no stale checkout moves), commit-msg (review guide),
+# prepare-commit-msg (chat session trailer) and pre-push (merge guards on pushes
+# to master, session trailers on commit-tree pushes).
 # Run once in every checkout that more than one agent edits.
 # Policy: docs/agent-guidance/shared-checkout-concurrency.md
 set -eu
@@ -13,7 +14,7 @@ fi
 hooks=$(git rev-parse --git-path hooks)
 case "$hooks" in /*) ;; *) hooks="$root/$hooks" ;; esac
 mkdir -p "$hooks"
-for hook in reference-transaction commit-msg pre-push; do
+for hook in reference-transaction commit-msg prepare-commit-msg pre-push; do
   target="$hooks/$hook"
   [ -f "$root/scripts/git-hooks/$hook" ] || { echo "skipped $hook: this checkout has no scripts/git-hooks/$hook yet" >&2; continue; }
   # A plain copy of our own hook (installed before this checkout had the file) is replaced.

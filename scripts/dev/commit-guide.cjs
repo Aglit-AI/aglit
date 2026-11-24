@@ -22,7 +22,7 @@
 // Used by commit-owned-paths.cjs and scripts/git-hooks/commit-msg.
 const fs = require('node:fs');
 
-const TRAILER = /^(?:Codex-Thread-Id|Chat-Session-Id|Co-Authored-By|Signed-off-by): /m;
+const TRAILER = /^(?:Codex-Thread-Id|Chat-Session-Id|Claude-Session-Id|Co-Authored-By|Signed-off-by): /m;
 
 function parseGuide(message) {
   // Drop git comment lines, but keep `## key | Title` chapter headings.
