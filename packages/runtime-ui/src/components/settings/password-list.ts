@@ -1,3 +1,5 @@
+import { trackTopLoading } from '../ui/top-loading-bar';
+
 export interface PasswordRow {
   id: string;
   website: string;
@@ -100,7 +102,7 @@ export function mountPasswordList<Row extends PasswordRow>(
   `;
   const section = element('section');
   section.className = 'aglit-password-list';
-  const status = element('p', 'Loading passwords…');
+  const status = element('p');
   status.setAttribute('role', 'status');
   const heading = element('div');
   heading.className = 'password-heading';
@@ -471,6 +473,6 @@ export function mountPasswordList<Row extends PasswordRow>(
       status.textContent = 'Passwords are unavailable.';
     }
   };
-  void load();
+  void trackTopLoading(load(), options.signal);
   return { clear };
 }

@@ -1,6 +1,7 @@
 import { isPersonalTeam } from '@aglit-ai/runtime-api/provider/teams';
 import { DISCONNECTED_COMPUTER_WARNING, TEAM_PAIRING_REQUIRED_WARNING } from '../../utils/employeeConnectionError';
 import type { TeamSecuritySnapshot } from './index';
+import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
@@ -242,7 +243,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const renderSignal = signal ? AbortSignal.any([signal, detailRender.signal]) : detailRender.signal;
     const host = el('div');
     append(container, host);
-    if (countLabel) countLabel.textContent = counts(team) + ' · Loading shared passwords…';
+    if (countLabel) countLabel.textContent = counts(team);
     return navigation.mountPasswords(host, team, renderSignal, (count, incomplete) => {
       if (!current() || renderSignal.aborted || !countLabel?.isConnected) return;
       const label = count === null || incomplete && count === 0 ? 'Shared passwords unavailable' :
@@ -253,8 +254,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
   };
   const sharedCount = (count: number, item: 'password' | 'folder') => `${count} shared ${item}${count === 1 ? '' : 's'}`;
   const loadSharedCounts = (team: Team, label: HTMLElement, renderSignal: AbortSignal) => {
-    let passwords = navigation?.loadPasswordCount ? 'Loading shared passwords…' : '';
-    let folders = navigation?.loadFolderCount && team.canManageDevices ? 'Loading shared folders…' : '';
+    // Counts appear beside the roster as they arrive; the top bar shows they are coming.
+    let passwords = '';
+    let folders = '';
     const update = () => {
       label.textContent = [counts(team), passwords, folders].filter(Boolean).join(' · ');
     };
@@ -271,12 +273,12 @@ export async function teamManagementBrowser(management: typeof managementCompone
     };
     if (navigation?.loadPasswordCount) {
       const result = navigation.loadPasswordCount(team, renderSignal);
-      if (result instanceof Promise) void result.then(showPasswords, () => showPasswords({ count: 0, incomplete: true }));
+      if (result instanceof Promise) void trackTopLoading(result, renderSignal).then(showPasswords, () => showPasswords({ count: 0, incomplete: true }));
       else showPasswords(result);
     }
     if (navigation?.loadFolderCount && team.canManageDevices) {
       const result = navigation.loadFolderCount(team, renderSignal);
-      if (result instanceof Promise) void result.then(showFolders, () => showFolders(null));
+      if (result instanceof Promise) void trackTopLoading(result, renderSignal).then(showFolders, () => showFolders(null));
       else showFolders(result);
     }
     update();
