@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { app, BrowserWindow, safeStorage, shell } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
@@ -8,6 +8,7 @@ import { PathManager } from '../api/src/utils/path-manager';
 import { getVenvPythonPath } from '../api/src/utils/python-env';
 import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime';
 import { LocalAccountVault } from '../../host-setup-shared/src/native/local-account-vault';
+import { assertDirectory, assertFile, createPrivateDirectory } from '../../host-setup-shared/src/native/oauth-proxy-filesystem.cjs';
 import { LocalAccountKeyStore } from './local-account-key-store';
 import { nativeInferenceBinding } from './native-inference-binding';
 import { mountLocalModelConnection } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
@@ -60,7 +61,7 @@ export async function startComputerUseOAuthSignIn(storage: FileStorageManager, p
   assertCaller: () => Promise<unknown>): Promise<void> {
   if (provider === 'grok') return startGrok(storage, assertCaller);
   if (provider === 'muse' || provider === 'claude') return startLibrarySignIn(storage, provider, assertCaller);
-  // Without the bundled helper (Windows), Antigravity's own app signs in.
+  // Without the bundled helper (older builds), Antigravity's own app signs in.
   if (provider === 'antigravity') return computerUseOAuthLibraryAvailable() ? startLibrarySignIn(storage, provider, assertCaller) : openAntigravity();
   throw Error('Sign-in unavailable for this provider');
 }
@@ -130,13 +131,48 @@ async function startGrok(storage: FileStorageManager, assertCaller: () => Promis
   })();
 }
 
-// ── Muse and Claude (bundled OAuth helper) ───────────────────────────────────
+// ── Muse, Claude and Antigravity (bundled OAuth helper) ──────────────────────
+
+const helperPlatform = () => process.platform === 'darwin' || process.platform === 'win32';
+const accountsRoot = () => path.join(app.getPath('userData'), 'computer-use-oauth-accounts');
+
+/** Windows has no Unix modes: the helper and vault require directories owned by
+ * this user with access limited to it and SYSTEM, as the Host app's Windows flow does. */
+function ensurePrivateDirectory(file: string) {
+  if (process.platform !== 'win32') { fs.mkdirSync(file, { recursive: true, mode: 0o700 }); return; }
+  try { assertDirectory(file); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; createPrivateDirectory(file); }
+}
+
+/** The vault key, sealed with Electron safeStorage (DPAPI) in the private accounts folder. */
+function windowsVaultKey(root: string): Buffer {
+  if (!safeStorage.isEncryptionAvailable()) throw Error('Protected account storage is unavailable on this computer');
+  const file = path.join(root, 'vault-key.dpapi');
+  if (!fs.existsSync(file)) {
+    const fresh = randomBytes(32);
+    try { fs.writeFileSync(file, safeStorage.encryptString(JSON.stringify({ kind: 'computer-use-windows-oauth-key-v1', key: fresh.toString('base64') })), { flag: 'wx' }); }
+    finally { fresh.fill(0); }
+  }
+  assertFile(file);
+  if (fs.statSync(file).size > 4096) throw Error('Protected account key unavailable');
+  const record = JSON.parse(safeStorage.decryptString(fs.readFileSync(file)));
+  if (!record || Object.keys(record).sort().join(',') !== 'key,kind' || record.kind !== 'computer-use-windows-oauth-key-v1' ||
+      typeof record.key !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(record.key)) throw Error('Protected account key unavailable');
+  return Buffer.from(record.key, 'base64');
+}
 
 let vault: LocalAccountVault | undefined;
 function protectedVault() {
   if (vault) return vault;
-  if (process.platform !== 'darwin' || !app.isReady()) throw Error('Sign-in on this computer needs the Mac app');
-  const root = path.join(app.getPath('userData'), 'computer-use-oauth-accounts');
+  if (!helperPlatform() || !app.isReady()) throw Error('Sign-in on this computer needs the Aglit desktop app');
+  const root = accountsRoot();
+  if (process.platform === 'win32') {
+    ensurePrivateDirectory(root);
+    const key = windowsVaultKey(root);
+    try { vault = new LocalAccountVault(path.join(root, 'accounts'), key, {}, { ensureDirectory: ensurePrivateDirectory, assertDirectory, assertFile }); }
+    catch (error) { key.fill(0); throw error; }
+    return vault;
+  }
   const key = new LocalAccountKeyStore(root, safeStorage).initialize();
   try { vault = new LocalAccountVault(path.join(root, 'accounts'), key, {}); }
   catch (error) { key.fill(0); throw error; }
@@ -154,9 +190,15 @@ const appPublisherRequirement = () => publisherRequirement ??= process.platform 
       const team = !error && /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(stderr)?.[1];
       resolve(team ? `=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "${team}"` : undefined);
     }));
-const profileRoot = () => path.join(app.getPath('userData'), 'computer-use-oauth-accounts', 'oauth-profiles');
+/** The helper's private working folder; on Windows its access is restricted before first use. */
+const profileRoot = () => {
+  const root = path.join(accountsRoot(), 'oauth-profiles');
+  if (process.platform === 'win32') { ensurePrivateDirectory(accountsRoot()); ensurePrivateDirectory(root); }
+  else fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  return root;
+};
 /** Whether this app bundles the helper that signs in without a provider CLI. */
-export const computerUseOAuthLibraryAvailable = () => process.platform === 'darwin' && fs.existsSync(oauthLibraryPath());
+export const computerUseOAuthLibraryAvailable = () => helperPlatform() && fs.existsSync(oauthLibraryPath());
 
 async function startLibrarySignIn(storage: FileStorageManager, provider: LibraryProvider, assertCaller: () => Promise<unknown>) {
   const { label } = LIBRARY[provider];
@@ -199,8 +241,8 @@ let mounted: { ownerId: string; sessionId: string; signature: string; lifetime: 
 
 /** Mounts this owner's vault Muse, Claude and Antigravity accounts into the local model catalog. */
 export async function prepareComputerUseOAuthConnections(storage: FileStorageManager) {
-  if (process.platform !== 'darwin' || !app.isReady()) return;
-  const root = path.join(app.getPath('userData'), 'computer-use-oauth-accounts');
+  if (!helperPlatform() || !app.isReady()) return;
+  const root = accountsRoot();
   if (!fs.existsSync(root)) return;
   const { owner, assertOwner } = await modelOwner(storage);
   const accounts = protectedVault().list(owner.ownerId)
@@ -263,7 +305,6 @@ function mountHelperServedAccount(ownerId: string, account: { id: string; models
     await live();
     const { startOAuthProxyLibrary } = await import('../../model-proxy-service/src/oauth-proxy-library');
     const credential = protectedVault().credential(ownerId, account.id, 'antigravity');
-    fs.mkdirSync(profileRoot(), { recursive: true, mode: 0o700 });
     try {
       return await startOAuthProxyLibrary({ provider: 'antigravity', executable: oauthLibraryPath(), profileRoot: profileRoot(),
         macPublisherRequirement: await appPublisherRequirement(), signal: lifetime, assertOwner: live, credential,
@@ -289,7 +330,6 @@ async function refreshLibraryAccount(provider: LibraryProvider, ownerId: string,
     const { startOAuthProxyLibrary } = await import('../../model-proxy-service/src/oauth-proxy-library');
     const controller = new AbortController();
     const credential = protectedVault().credential(ownerId, accountId, provider);
-    fs.mkdirSync(profileRoot(), { recursive: true, mode: 0o700 });
     let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
     try {
       library = await startOAuthProxyLibrary({ provider, executable: oauthLibraryPath(), profileRoot: profileRoot(),
