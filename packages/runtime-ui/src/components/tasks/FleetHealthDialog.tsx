@@ -3,13 +3,14 @@ import { Activity, ChevronRight, RefreshCw } from 'lucide-react';
 import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
 import { Dialog } from '../Dialog';
 import { executeTool } from '../../hooks/useToolsAPI';
+import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 
 type Snapshot = P1EmployeeFleetHealthOutput;
 type Device = Snapshot['devices'][number];
 type Issue = Device['issues'][number];
 type Tone = 'good' | 'warn' | 'bad' | 'idle';
 
-const LOAD_TIMEOUT_MS = 30_000;
+const LOAD_TIMEOUT_MS = 60_000;
 const FRESH_MS = 60_000;
 const issueLabels: Record<Issue, string> = {
   offline: 'Offline', unavailable: 'No health', low_disk: 'Low disk',
@@ -21,7 +22,7 @@ const toneDot: Record<Tone, string> = {
 };
 
 // Survives closing the dialog and leaving the Tasks page so the indicator and list show at once.
-let cached: { deviceId?: string; snapshot: Snapshot; at: number } | undefined;
+let cached: { deviceId?: string; snapshot: Snapshot; source?: string; at: number } | undefined;
 
 function deviceTone(device: Device): Tone {
   if (device.availability === 'offline' || device.availability === 'unknown') return 'idle';
@@ -39,10 +40,50 @@ const gigabytes = (bytes?: number) => bytes === undefined ? '–' : `${Math.roun
 const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Unknown';
 const runningTotal = (snapshot?: Snapshot) => snapshot?.devices.reduce((sum, device) => sum + (device.tasks?.running ?? 0), 0) ?? 0;
 
+type Registered = { deviceId?: string; deviceName?: string; isHealthy?: boolean; enabled?: boolean; registrationType?: string; localOnly?: boolean };
+
+function replyError(reply: unknown): string {
+  const value = reply as { error?: unknown; content?: Array<{ text?: unknown }>; data?: { error?: unknown; message?: unknown } };
+  const raw = typeof value.error === 'string' ? value.error
+    : (value.error as { message?: unknown } | undefined)?.message ?? value.data?.message ?? value.data?.error ?? value.content?.[0]?.text;
+  return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 200) : 'No health reply';
+}
+
+// Any enrolled computer can read the whole fleet. Ask the Tasks page's computer first, then other
+// computers the relay reports online, so one stale or offline runtime never blanks the dialog.
+async function readFleet(deviceId: string | undefined, signal: AbortSignal) {
+  const candidates: Array<{ id?: string; name?: string }> = [{ id: deviceId }];
+  try {
+    const registry = await createDesktopPublicApiClient().invoke('/users/me/devices', {}, { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
+    for (const device of (registry.devices ?? []) as Registered[])
+      if (device.deviceId && device.deviceId !== deviceId && device.isHealthy === true && device.enabled !== false &&
+          device.registrationType === 'personal' && !device.localOnly) candidates.push({ id: device.deviceId, name: device.deviceName });
+  } catch { /* the Tasks computer alone is still worth asking */ }
+  const failures: string[] = [];
+  for (const candidate of candidates.slice(0, 4)) {
+    signal.throwIfAborted();
+    try {
+      const reply = await executeTool({ toolName: 'p1_employee', deviceId: candidate.id, args: { action: 'fleet_health' }, persistExecution: false,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]), x_aglit_ai_tool_reason: 'Read team device health' });
+      const next = reply.data as Snapshot | undefined;
+      if (reply.success && !reply.isError && next?.action === 'fleet_health' && Array.isArray(next.devices)) {
+        const name = candidate.name ?? next.devices.find(device => device.device_id === candidate.id)?.name ?? 'this computer';
+        return { snapshot: next, source: name, failures };
+      }
+      failures.push(`${candidate.name ?? 'This computer'}: ${replyError(reply)}`);
+    } catch (error) {
+      signal.throwIfAborted();
+      failures.push(`${candidate.name ?? 'This computer'}: ${error instanceof Error && error.message ? error.message.slice(0, 200) : 'did not answer'}`);
+    }
+  }
+  throw Object.assign(Error('No computer returned device health'), { failures });
+}
+
 function useFleetHealth(deviceId: string | undefined, active: boolean) {
   const own = cached?.deviceId === deviceId ? cached : undefined;
   const [snapshot, setSnapshot] = useState(own?.snapshot);
-  const [state, setState] = useState<{ loading: boolean; error?: string }>({ loading: false });
+  const [source, setSource] = useState(own?.source);
+  const [state, setState] = useState<{ loading: boolean; error?: string; failures?: string[] }>({ loading: false });
   const [request, setRequest] = useState(0);
   useEffect(() => {
     const last = cached;
@@ -51,21 +92,20 @@ function useFleetHealth(deviceId: string | undefined, active: boolean) {
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, LOAD_TIMEOUT_MS);
     setState({ loading: true });
-    void executeTool({ toolName: 'p1_employee', deviceId, args: { action: 'fleet_health' }, persistExecution: false,
-      signal: controller.signal, x_aglit_ai_tool_reason: 'Read team device health' }).then(reply => {
-      const next = reply.data as Snapshot | undefined;
-      if (!reply.success || reply.isError || next?.action !== 'fleet_health' || !Array.isArray(next.devices)) throw Error('unavailable');
+    void readFleet(deviceId, controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      cached = { deviceId, snapshot: next, at: Date.now() };
-      setSnapshot(next);
-      setState({ loading: false });
-    }).catch(() => {
+      cached = { deviceId, snapshot: result.snapshot, source: result.source, at: Date.now() };
+      setSnapshot(result.snapshot);
+      setSource(result.source);
+      setState({ loading: false, failures: result.failures.length ? result.failures : undefined });
+    }).catch((error: unknown) => {
       if (controller.signal.aborted && !timedOut) return;
-      setState({ loading: false, error: timedOut ? 'Devices did not answer within 30 seconds.' : 'Device health is unavailable from this computer. It may need a runtime update.' });
+      setState({ loading: false, failures: (error as { failures?: string[] }).failures,
+        error: timedOut ? `Devices did not answer within ${LOAD_TIMEOUT_MS / 1000} seconds.` : 'No computer could read device health.' });
     }).finally(() => clearTimeout(timer));
     return () => { clearTimeout(timer); controller.abort(); };
   }, [deviceId, active, request]);
-  return { snapshot, ...state, refresh: useCallback(() => setRequest(value => value + 1), []) };
+  return { snapshot, source, ...state, refresh: useCallback(() => setRequest(value => value + 1), []) };
 }
 
 function DeviceRow({ device }: { device: Device }) {
@@ -81,7 +121,7 @@ function DeviceRow({ device }: { device: Device }) {
       <span aria-hidden="true" className={`h-2 w-2 rounded-full ${toneDot[deviceTone(device)]}`} />
       <span className="min-w-0">
         <span className="block truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">{device.name}</span>
-        <span className="block truncate text-xs text-neutral-500">
+        <span className="block truncate text-xs text-neutral-600 dark:text-neutral-400">
           {online ? version || 'Online' : device.availability === 'offline' ? 'Offline' : 'Unknown'}
           {shownIssues.length > 0 && <span className="text-amber-700 dark:text-amber-400"> · {shownIssues.map(issue => issueLabels[issue]).join(', ')}</span>}
         </span>
@@ -97,7 +137,7 @@ function DeviceRow({ device }: { device: Device }) {
         CPU {metrics.cpu_percent === undefined ? '–' : `${Math.round(metrics.cpu_percent)}%`} · Mem {percent(metrics.memory_used_bytes, metrics.memory_total_bytes)} · {gigabytes(device.free_disk_bytes)} free
       </span>}
     </button>
-    {open && <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-1.5 px-3 pb-3 pl-8 text-xs text-neutral-600 [overflow-wrap:anywhere] dark:text-neutral-400 sm:grid-cols-3">
+    {open && <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-2 px-3 pb-3 pl-8 text-sm text-neutral-700 [overflow-wrap:anywhere] dark:text-neutral-300 sm:grid-cols-3">
       <div><dt className="font-medium text-neutral-800 dark:text-neutral-200">Queued tasks</dt><dd>{device.tasks?.queued ?? '–'}</dd></div>
       <div><dt className="font-medium text-neutral-800 dark:text-neutral-200">Signed in</dt><dd>{device.signed_in_accounts?.join(', ') || (device.signed_in_accounts ? 'No one' : '–')}</dd></div>
       <div><dt className="font-medium text-neutral-800 dark:text-neutral-200">Last heartbeat</dt><dd>{time(device.last_heartbeat)}</dd></div>
@@ -113,7 +153,7 @@ function DeviceRow({ device }: { device: Device }) {
   </li>;
 }
 
-function FleetHealthPanel({ snapshot, loading, error, refresh }: ReturnType<typeof useFleetHealth>) {
+function FleetHealthPanel({ snapshot, source, loading, error, failures, refresh }: ReturnType<typeof useFleetHealth>) {
   const accounts = useMemo(() => {
     const byEmail = new Map<string, string[]>();
     for (const device of snapshot?.devices ?? []) for (const email of device.signed_in_accounts ?? [])
@@ -123,25 +163,31 @@ function FleetHealthPanel({ snapshot, loading, error, refresh }: ReturnType<type
   const devices = useMemo(() => [...snapshot?.devices ?? []].sort((left, right) =>
     Number(right.availability === 'online') - Number(left.availability === 'online') || left.name.localeCompare(right.name)), [snapshot]);
   const online = devices.filter(device => device.availability === 'online').length;
-  const status = loading ? snapshot ? 'Refreshing…' : 'Checking devices…'
-    : error ?? (snapshot ? `Checked ${time(snapshot.observed_at)}${snapshot.partial ? ' · some details unavailable' : ''}` : '');
-  return <div className="min-w-0 space-y-3">
+  const status = loading ? snapshot ? 'Refreshing…' : 'Checking devices… this can take up to a minute.'
+    : error ?? (snapshot ? `Checked ${time(snapshot.observed_at)} via ${source ?? 'this computer'}${snapshot.partial ? ' · some details unavailable' : ''}` : '');
+  return <div className="min-w-0 space-y-3 text-neutral-900 dark:text-neutral-100">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-sm text-neutral-700 dark:text-neutral-300">
-        {snapshot ? <><span className="font-semibold">{online}</span> of {devices.length} online · <span className="font-semibold">{runningTotal(snapshot)}</span> tasks running</> : null}
-      </p>
+      <div className="min-w-0">
+        {snapshot && <p className="text-base text-neutral-900 dark:text-neutral-100">
+          <span className="font-semibold">{online}</span> of {devices.length} online · <span className="font-semibold">{runningTotal(snapshot)}</span> tasks running
+        </p>}
+        <p role="status" className={`text-sm ${error ? 'font-medium text-red-700 dark:text-red-400' : 'text-neutral-600 dark:text-neutral-400'}`}>{status}</p>
+      </div>
       <button type="button" onClick={refresh} disabled={loading} aria-label="Refresh device health"
-        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-200 px-2.5 text-sm text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800">
+        className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-800 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800">
         <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh
       </button>
     </div>
-    <p role="status" className="text-xs text-neutral-500">{status}</p>
-    {accounts.length > 0 && <p className="text-xs text-neutral-600 [overflow-wrap:anywhere] dark:text-neutral-400">
+    {failures && failures.length > 0 && <details className="text-sm text-neutral-700 dark:text-neutral-300">
+      <summary className="cursor-pointer">{error ? 'Why it failed' : `${failures.length} ${failures.length === 1 ? 'computer' : 'computers'} could not answer`}</summary>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5 [overflow-wrap:anywhere]">{failures.map(failure => <li key={failure}>{failure}</li>)}</ul>
+    </details>}
+    {accounts.length > 0 && <p className="text-sm text-neutral-700 [overflow-wrap:anywhere] dark:text-neutral-300">
       <span className="font-medium text-neutral-800 dark:text-neutral-200">Signed in: </span>
-      {accounts.map(([email, names], index) => <span key={email}>{index ? '; ' : ''}{email} <span className="text-neutral-400">({names.join(', ')})</span></span>)}
+      {accounts.map(([email, names], index) => <span key={email}>{index ? '; ' : ''}{email} <span className="text-neutral-500 dark:text-neutral-400">({names.join(', ')})</span></span>)}
     </p>}
-    {devices.length > 0 && <div className="overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-700">
-      <div aria-hidden="true" className="hidden grid-cols-[auto_minmax(0,1.6fr)_repeat(4,minmax(3.5rem,auto))_auto] gap-x-3 border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500 dark:border-neutral-700 dark:bg-neutral-800/60 sm:grid">
+    {devices.length > 0 && <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900">
+      <div aria-hidden="true" className="hidden grid-cols-[auto_minmax(0,1.6fr)_repeat(4,minmax(3.5rem,auto))_auto] gap-x-3 border-b border-neutral-200 bg-neutral-50 px-3 py-2 text-xs font-semibold text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 sm:grid">
         <span className="w-2" /><span>Device</span><span className="text-right">Tasks</span><span className="text-right">CPU</span><span className="text-right">Mem</span><span className="text-right">Disk free</span><span className="w-4" />
       </div>
       <ul aria-label="Devices">{devices.map(device => <DeviceRow key={device.device_id} device={device} />)}</ul>
