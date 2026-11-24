@@ -114,6 +114,19 @@ $defs:
             rated_bad: {type: integer, minimum: 0}
             cost_usd: {type: number, minimum: 0}
             cost_partial: {type: boolean}
+            tools:
+              type: array
+              maxItems: 25
+              description: Most-used tool + action pairs in this group; names only.
+              items:
+                type: object
+                additionalProperties: false
+                required: [tool, calls, failures]
+                properties:
+                  tool: {type: string}
+                  action: {type: string}
+                  calls: {type: integer, minimum: 0}
+                  failures: {type: integer, minimum: 0}
       benchmark_history:
         type: string
         enum: [running, done]

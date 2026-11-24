@@ -26,6 +26,7 @@ export type ModelBenchmark = {
   failed_turns: number; stuck_sessions: number; model_stops: number; user_stops: number;
   todos: number; todos_completed: number; todos_cancelled: number; todos_reopened: number;
   tasks: number; tasks_completed: number; rated_good: number; rated_bad: number;
+  tools: Array<{ tool: string; action?: string; calls: number; failures: number }>;
 };
 
 type Key = { employeeId: string; sessionId: string };
@@ -35,10 +36,12 @@ type BenchmarkRows = {
   usage: Array<Key & ModelUsageRow>;
   time: Array<Key & { timedTurns: number; workingMs: number; waitingMs: number }>;
   stuck: Array<{ sessionId: string; count: number }>;
+  tools?: Array<Key & { tool: string; action: string | null; calls: number; failures: number }>;
 };
 
 const MAX_SESSIONS = 3000;
 const MAX_GROUPS = 300;
+const MAX_TOOLS_PER_GROUP = 25;
 const COMPLETED_RESOLUTIONS = new Set([undefined, null, 'completed', 'merged']);
 const EVENT_FIELDS: Record<string, keyof ModelBenchmark> = {
   turn: 'turns', question: 'questions', failedTurn: 'failed_turns',
@@ -71,7 +74,7 @@ function emptyGroup(model: string, effort: string, employee_id: string, employee
     questions: 0, approvals_requested: 0, approvals_approved: 0, approvals_rejected: 0,
     tool_calls: 0, tool_failures: 0, failed_turns: 0, stuck_sessions: 0, model_stops: 0, user_stops: 0,
     todos: 0, todos_completed: 0, todos_cancelled: 0, todos_reopened: 0,
-    tasks: 0, tasks_completed: 0, rated_good: 0, rated_bad: 0,
+    tasks: 0, tasks_completed: 0, rated_good: 0, rated_bad: 0, tools: [],
   };
 }
 
@@ -84,7 +87,8 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
     for (const row of list) byId.set(id(row), [...byId.get(id(row)) ?? [], row]);
     return byId;
   };
-  const events = group(rows.events), usage = group(rows.usage);
+  const events = group(rows.events), usage = group(rows.usage), toolRows = group(rows.tools ?? []);
+  const toolTotals = new Map<ModelBenchmark, Map<string, { tool: string; action?: string; calls: number; failures: number }>>();
   const time = new Map(rows.time.map(row => [id(row), row] as const));
   const stuck = new Map(rows.stuck.map(row => [row.sessionId, row.count] as const));
   const [taskList, agents] = await Promise.all([
@@ -132,6 +136,14 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
       const field = EVENT_FIELDS[event.kind];
       if (field) (row[field] as number) += event.count;
     }
+    const byTool = toolTotals.get(row) ?? new Map();
+    toolTotals.set(row, byTool);
+    for (const call of toolRows.get(id(session)) ?? []) {
+      const toolKey = `${call.tool}\u0000${call.action ?? ''}`;
+      const total = byTool.get(toolKey) ?? { tool: call.tool, ...(call.action ? { action: call.action } : {}), calls: 0, failures: 0 };
+      total.calls += call.calls; total.failures += call.failures ?? 0;
+      byTool.set(toolKey, total);
+    }
     const timed = time.get(id(session));
     if (timed) {
       row.timed_turns += timed.timedTurns;
@@ -155,6 +167,8 @@ export async function readModelBenchmarks(storage: FileStorageManager, since: nu
       else if (note.includes('Rating: could be better.')) row.rated_bad += 1;
     }
   }
+  for (const [row, byTool] of toolTotals)
+    row.tools = [...byTool.values()].sort((left, right) => right.calls - left.calls).slice(0, MAX_TOOLS_PER_GROUP);
   return { history, rows: [...groups.values()]
     .map(row => row.cost_usd === undefined ? row : { ...row, cost_usd: Math.round(row.cost_usd * 100) / 100 })
     .sort((left, right) => right.sessions - left.sessions).slice(0, MAX_GROUPS) };

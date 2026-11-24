@@ -36,6 +36,11 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     );
     CREATE INDEX IF NOT EXISTS chat_session_turn_time_started ON chat_session_turn_time(started_at);
     CREATE TABLE IF NOT EXISTS chat_session_benchmark_backfill (version INTEGER PRIMARY KEY, completed_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS chat_session_tool_usage (
+      employee_id TEXT NOT NULL, session_id TEXT NOT NULL, execution_id TEXT NOT NULL,
+      tool TEXT NOT NULL, action TEXT, failed INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(employee_id, session_id, execution_id)
+    );
   `);
   const get = database.prepare('SELECT * FROM chat_session_lifecycle WHERE employee_id = ? AND session_id = ?');
   const modelUsageColumns = `model, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
@@ -81,7 +86,20 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
   };
   let insertToolUsageEvent;
   const toolUsageKinds = new Set(['toolCall', 'toolFailure', 'approvalRequested', 'approvalApproved', 'approvalRejected']);
-  const recordToolUsage = runTransaction(({ employeeId, sessionId, executionId, kind }) => {
+  // Which tool and action each execution was; names only, never arguments.
+  const toolName = value => typeof value === 'string' && /^[\w.:-]{1,80}$/.test(value) ? value : null;
+  let putToolUsage;
+  const recordToolName = (employeeId, sessionId, executionId, tool, action, failed) => {
+    putToolUsage ??= database.prepare(`INSERT INTO chat_session_tool_usage
+      (employee_id, session_id, execution_id, tool, action, failed) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(employee_id, session_id, execution_id) DO UPDATE SET
+        action = COALESCE(excluded.action, chat_session_tool_usage.action),
+        failed = MAX(chat_session_tool_usage.failed, excluded.failed)`);
+    putToolUsage.run(employeeId, sessionId, executionId, tool, action, failed ? 1 : 0);
+  };
+  const recordToolUsage = runTransaction(({ employeeId, sessionId, executionId, kind, tool, action }) => {
+    if (toolName(tool) && (kind === 'toolCall' || kind === 'toolFailure'))
+      recordToolName(employeeId, sessionId, executionId, toolName(tool), toolName(action), kind === 'toolFailure');
     insertToolUsageEvent ??= database.prepare(`INSERT OR IGNORE INTO chat_session_usage_events
       (employee_id, session_id, turn_id, kind, event_id, run_id)
       SELECT @employeeId, @sessionId, '', @kind, @executionId,
@@ -125,6 +143,10 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
           SELECT 1 FROM task_runtime_events AS events WHERE events.run_id = runs.id AND events.type IN
             ('run.failed', 'run.initial_persistence_failed', 'run.recovered', 'run.provider_restart_requested')))
         GROUP BY runs.session_id`),
+      tools: database.prepare(`SELECT tools.employee_id AS employeeId, tools.session_id AS sessionId, tools.tool AS tool,
+        tools.action AS action, COUNT(*) AS calls, SUM(tools.failed) AS failures FROM chat_session_tool_usage AS tools
+        JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        GROUP BY tools.employee_id, tools.session_id, tools.tool, tools.action`),
       sessions: database.prepare(benchmarkSessions),
     };
     const scope = { since };
@@ -134,6 +156,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       usage: benchmarkQueries.usage.all(scope),
       time: benchmarkQueries.time.all(scope),
       stuck: benchmarkQueries.stuck.all(scope),
+      tools: benchmarkQueries.tools.all(scope),
     };
   };
   // History rebuilt from timelines for counters that predate the live ones. Rows that end at or
@@ -142,7 +165,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     const version = Number(input?.version);
     if (!Number.isSafeInteger(version) || version < 1) throw new Error('Benchmark backfill requires a version');
     const done = () => Boolean(database.prepare('SELECT 1 FROM chat_session_benchmark_backfill WHERE version = ?').get(version));
-    if (done() || (!input.turns && !input.quits && !input.final)) return { done: done() };
+    if (done() || (!input.turns && !input.quits && !input.tools && !input.final)) return { done: done() };
     const cutoff = database.prepare(`SELECT MIN(started_at) AS at FROM chat_session_turn_time WHERE turn_id NOT LIKE 'backfill:%'`).get()?.at
       ?? Number.MAX_SAFE_INTEGER;
     const valid = value => typeof value === 'string' && value.length > 0 && value.length < 300;
@@ -161,6 +184,10 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       for (const quit of Array.isArray(input.quits) ? input.quits.slice(0, 20000) : []) {
         if (!valid(quit?.employeeId) || !valid(quit.sessionId) || !valid(quit.eventId) || !number(quit.at) || quit.at >= cutoff) continue;
         putQuit.run(quit.employeeId, quit.sessionId, quit.eventId);
+      }
+      for (const call of Array.isArray(input.tools) ? input.tools.slice(0, 50000) : []) {
+        if (!valid(call?.employeeId) || !valid(call.sessionId) || !valid(call.executionId) || !toolName(call.tool)) continue;
+        recordToolName(call.employeeId, call.sessionId, call.executionId, toolName(call.tool), toolName(call.action), call.failed === true);
       }
       if (input.final === true) database.prepare('INSERT OR IGNORE INTO chat_session_benchmark_backfill (version, completed_at) VALUES (?, ?)')
         .run(version, Date.now());
