@@ -35,6 +35,9 @@ function quotaWindowLabel(seconds: number) {
   return seconds + 's';
 }
 
+// A team computer that is offline or slow must not stall the tab.
+const INVENTORY_TIMEOUT_MS = 8000;
+
 export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: AbortSignal, custom = false) {
   const includes = ({ connectionId }: { connectionId: string }) => connectionId.startsWith('local:custom:') === custom;
   const title = custom ? 'Custom Models' : 'Model Account Pool';
@@ -234,7 +237,13 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       if (!current()) return;
       snapshot = next;
       inventory = new Map();
+      // The saved pool is usable now. Per-computer detection only adds names and
+      // models, so it must not keep the tab loading or its actions disabled: one
+      // offline computer used to hold the whole tab on "Loading…".
+      busy = false;
+      status.textContent = '';
       renderAccounts();
+      updateActions();
       const devices = canManage() ? team.agents
         : team.agents.filter(device => next.accounts.some(account => account.deviceId === device.deviceId && includes(account)));
       const failures: string[] = [];
@@ -246,19 +255,23 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
               deviceId: device.deviceId,
               args: { action: 'model_proxy_read', model_action: 'team_pool_inventory', team_id: team.teamId },
               persistExecution: false,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(INVENTORY_TIMEOUT_MS)]),
               x_aglit_ai_tool_reason: 'List models on the team computer',
             });
             const entries = result.data && 'team_pool_inventory' in result.data
               ? result.data.team_pool_inventory : undefined;
             if (!result.success || result.isError || result.deferred || !Array.isArray(entries)) throw Error('Inventory unavailable');
             inventory.set(device.deviceId, entries);
+            // Show each computer's models as soon as it answers.
+            if (current() && snapshot === next) renderAccounts();
           } catch {
             failures.push(device.name);
           }
         }));
       }
-      if (!current()) return;
+      if (!current() || snapshot !== next) return;
       renderAccounts();
+      updateActions();
       status.textContent = failures.length
         ? 'Detection unavailable on ' + failures.join(', ') + '. Saved entries are still listed.'
         : list.childElementCount ? ''
