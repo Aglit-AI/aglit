@@ -36,11 +36,7 @@ flowchart TD
 
 ## Validation and remaining token lifetime boundary
 
-user-profile-security.test.ts exercises the real mounted profile router,
-in-memory user storage and the real consolidated authentication middleware.
-It checks blocked identity, billing and provider credential fields; all-or-none
-rejection; invalid payloads; session authentication and CSRF; credential-free
-responses; trusted internal updates; and model capability confinement.
+In Staging, use a scoped account to verify that profile edits work and that a request mixing an allowed field with a protected field changes neither.
 
 Model bearer expiry requires a coordinated renewal change. The remote worker
 mints one capability per proxied request. Desktop provider runs capture it,

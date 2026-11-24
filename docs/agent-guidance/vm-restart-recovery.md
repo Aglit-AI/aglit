@@ -40,12 +40,6 @@ The shared root workspace device health skill contains the on-demand restart pro
 
 ## Validation and release boundary
 
-Run the serial focused tests:
-
-```sh
-NODE_ENV=test node --test --test-concurrency=1 packages/public-api/src/worker/vm-restart.test.cjs scripts/deploy/managed-vm-recovery.test.cjs scripts/deploy/managed-vm-recovery-native.test.cjs packages/desktop-app/src/components/chat/dialog/EquipmentRestartButton.test.cjs
-```
-
-The tests use real RSA signatures and mocked hypervisor execution. They must never restart a real VM. Native scheduler/permissions checks, actual Tart/Hyper-V recovery, other-guest continuity and rendered Equipment acceptance belong to an explicitly authorized rollout. Deploy the worker migration, serving employee tool/UI, host scheduler and shared workspace guidance together; a source change does not prove installed availability.
+Verify the scheduler, permissions, Tart or Hyper-V recovery, other-guest continuity, and Equipment UI only in an explicitly authorized Staging rollout. Deploy the worker migration, serving employee tool/UI, host scheduler, and shared guidance together.
 
 Implementation verification on 2026-10-07: all 23 focused tests passed; the scoped backend TypeScript check, Node/Python/Bash syntax checks and `git diff --check` passed. Full application typechecks, native PowerShell parsing, real hypervisor execution and rendered product acceptance were not performed. No scheduler was installed and no VM was restarted. Canonical task tracking was unavailable with HTTP 500 (`Workspace device assignments could not be loaded`); no ticket was invented.

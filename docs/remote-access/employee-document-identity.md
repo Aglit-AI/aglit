@@ -4,7 +4,7 @@ Authenticated remote context resolves presentation metadata from the managed wor
 
 The shared web/mobile bootstrap applies the same rule to the document title. A resolved employee name can stand alone when its description is unavailable; unresolved identity uses the generic Aglit title. Device and workspace identifiers remain routing context, and profile resolution happens inside the existing authenticated route flow.
 
-Behavioral regression coverage lives in `remote-access-public-auth.test.ts` and `remoteEmployeeDocumentTitle.unit.test.ts`. Actual product validation must also cover existing chat navigation, employee selection, metadata refresh, and stream release. Passing those tests alone does not establish that product gate.
+In Staging, verify the title while switching employees, opening existing chats, refreshing metadata, and closing an owned stream.
 
 Existing chat history reads prefer the authenticated resolved agent for the matching device and workspace and pass the route device explicitly. Persisted conversation speaker names take precedence over cached employee overlays in the merged timeline.
 

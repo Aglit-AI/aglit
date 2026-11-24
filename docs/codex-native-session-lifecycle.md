@@ -52,8 +52,6 @@ sequenceDiagram
     Aglit-->>Codex: allow when no MCP calls remain
 ```
 
-`codex-code-mode-approval.protocol.test.ts` exercises the generated config with the actual CLI and synthetic local protocol: the unguarded premature-final reproduction, guarded approval and guarded rejection. Native unit coverage includes multiple pending IDs and malformed/missing state. Neither `yield_time_ms` nor the MCP timeout was increased.
-
 
 An Aglit chat session and a Codex native thread are related but distinct identities:
 

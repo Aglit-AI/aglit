@@ -30,7 +30,7 @@ are not persisted as user selections.
 
 The public worker's authenticated preflight can answer before the desktop auth handler. Its managed workspace overlay therefore applies the generated device-to-employee profile after workspace defaults, including the registered device name and employee description/example phrases. Unknown assignments retain existing workspace behavior; names are never used to infer agent IDs. This shares the employee mapping already used for device-list presentation. For scoped auth forwarded to an authorized device, the worker sets the existing `employeeId` API parameter from that same assignment after selecting the device. Otherwise the desktop handler can fall back to a workspace manager despite a correct public preflight. The desktop's consolidated middleware still validates the request and its agent scope.
 
-This is presentation/routing state isolation, not authorization. Consolidated server middleware remains the authentication and authorization boundary. Focused regression coverage is in `remoteScopeStore.unit.test.ts`; real-product verification must switch Mike → Agle, send a name-only question, inspect sender label and response, then verify persisted device/agent/session routing and repeat after refresh. A stale title alone does not prove incorrect provider dispatch.
+This isolates presentation and routing state; server middleware still enforces authorization. In Staging, switch between two authorized employees, send a name-only question, and verify the sender and persisted chat scope after refresh. A stale title alone does not prove incorrect dispatch.
 
 Task-title hydration only queries an explicit linked task ID or a canonical task-run ID. Ordinary chat UUIDs are not task lookup keys. If an old or deleted task lacks optional title metadata, retain the conversation's existing presentation; only that exact missing-task outcome avoids an error toast. Authentication, transport, and unexpected task failures still surface.
 
@@ -50,4 +50,4 @@ sequenceDiagram
     end
 ```
 
-Assistant text deduplication is limited to one user turn. Repeating a name-only question can legitimately produce identical answers with separate message IDs and timestamps; the timeline must preserve both answers. An accepted unique user message resets the overlapping-content filter, while duplicate assistant delivery within the same turn remains suppressed. `ChatTimeline.test.tsx` covers this distinction.
+Assistant text deduplication is limited to one user turn. Preserve identical answers to separate user messages; suppress duplicate delivery within the same turn.

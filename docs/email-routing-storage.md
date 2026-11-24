@@ -40,7 +40,7 @@ The runtime supervisor persists lastPromotedGeneration separately from live proc
 
 ## Focused verification
 
-Run node --test --test-concurrency=1 scripts/test/email-routing-sql-recovery.test.cjs with TypeScript available (or AGLIT_TEST_TYPESCRIPT_PATH pointing to its package). The harness checks query plans against over 10,000 unrelated routes, approval resolution and expiry, rollback, checkpointed import with a tool-history read trap, cross-process writes through the real worker, and release selection after process retirement. The focused email relay tests cover original-message suppression, restart routing, approval changes and sender restrictions.
+In Staging, use an owned mailbox and task to verify that a reply reaches the original chat and that an unrelated sender cannot reuse the route.
 
 ## Deployment consistency
 

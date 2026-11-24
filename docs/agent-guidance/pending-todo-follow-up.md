@@ -33,12 +33,6 @@ todos receive one reminder, subsequent reminders require a strict subset of thos
 identities, and at most three reminders follow one external input. Completed/cancelled todos
 and queued message entries are excluded. A new external input resets this bounded budget.
 
-Run the focused checks serially:
-
-```sh
-pnpm test:focused -- packages/desktop-app/api/src/services/chat/pending-todo-follow-up.unit.test.ts packages/desktop-app/api/src/services/provider/codex-native-invocation.unit.test.ts
-```
-
 For product acceptance, use an owned authenticated local chat with one unfinished todo,
 verify the author/text in its persisted timeline and the unchanged native thread identity,
 then verify no duplicate continuation after a turn with no todo progress. Include stop/pause

@@ -16,7 +16,4 @@ ESM resolution uses the package's import condition, preserving named exports.
 Only actual module specifiers are rewritten; arbitrary strings and comments remain
 unchanged. Package license/notice files are retained beside vendor output.
 
-The Google Sheets isolated smoke loads both workbook creation and converted-proof
-auditing, including its embedded SDK, in a temporary directory without node_modules
-or NODE_PATH. Run `node --test scripts/sync/tool-runtime-dependencies.test.cjs` before
-changing its dependencies. Device health alone does not prove a tool bundle loads.
+After a Google Sheets dependency change, create a workbook and inspect its converted proof through the installed Staging tool. Device health alone does not prove a tool bundle loads.

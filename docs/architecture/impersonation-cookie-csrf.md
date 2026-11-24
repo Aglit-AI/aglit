@@ -23,7 +23,4 @@ aglit_spoof_…` requests retain their existing nonambient token behavior. This
 change does not change spoof-token issuance or the separately scoped remote
 request middleware.
 
-The focused `spoof-cookie-security.test.ts` suite exercises real `requireAuth`
-with synthetic signed actor sessions and stored spoof tokens. It checks denial
-before handlers, binding formats, actor identity, session headers, outages and
-the retained bearer/read flows; it uses no production credentials or network.
+In Staging, use scoped accounts to verify that unbound cookie writes are denied and that permitted reads and bearer requests still work.
