@@ -225,11 +225,12 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  // operation already in flight can settle. Only a drain that still cannot settle
  // after STALL_RESTART_MS ends the worker, as an app restart would; adoption then
  // reopens the selected generation from its durable catalog and retries.
- const STALL_RESTART_MS=15*60_000;let heldDrain,busySince,lastBusyAt;
+ const STALL_RESTART_MS=15*60_000;let heldDrain;
+ const parentCalls=new Map();
  async function restartStalled(message,keepDrain=false){
   // A kept drain is durable: the restored worker comes back drained, without the
   // hung operation, so the next attempt can hand off. Restart its window.
-  const old=active;heldDrain=keepDrain&&heldDrain?{drainId:heldDrain.drainId,since:Date.now()}:undefined;busySince=undefined;
+  const old=active;heldDrain=keepDrain&&heldDrain?{drainId:heldDrain.drainId,since:Date.now()}:undefined;
   if(!old||old.hasExited())throw Error(message);
   onError(Error('Pipeline controller could not hand off for 15 minutes; restarting it so the installed controller can take over'));
   old.child.kill('SIGTERM');
@@ -247,19 +248,20 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    if(active?.verified.manifestSha256===candidateSha){
     // The target changed back: release a drain this supervisor was holding for it.
     if(heldDrain&&!active.hasExited())await active.peer.call('cancelControllerDrain',[heldDrain.drainId]).catch(()=>{});
-    heldDrain=undefined;busySince=undefined;return active.revision;
+    heldDrain=undefined;return active.revision;
    }
    let receipt,previous;
    if(!active&&fs.existsSync(selectionFile)){const selected=await readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
    if(active){
     // Writes conflict while a drain is held, so in-flight reads need not block it.
     if(inFlight&&!heldDrain){
-     // Adoption retries every minute; a gap means the parent went quiet between.
-     const now=Date.now();if(!(now-lastBusyAt<5*60_000))busySince=now;lastBusyAt=now;
-     if(now-busySince>=STALL_RESTART_MS)return restartStalled('Waiting for bounded API operations to settle');
+     // A busy parent is not a stuck request. Only the same still-outstanding
+     // facade call may age into the existing guarded process-recovery path.
+     const now=Date.now();
+     if([...parentCalls.values()].some(startedAt=>now-startedAt>=STALL_RESTART_MS))
+      return restartStalled('Waiting for bounded API operations to settle');
      throw Error('Waiting for bounded API operations to settle');
     }
-    busySince=undefined;
     phase='draining';
     let requested;
     try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
@@ -391,7 +393,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  }
  const readMethods=new Set(['listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','getNativeAuthorization','getNativeBinding','getExternalNodeReceipt','getExternalNodeLog','getCommittedPhysicalHostOwner','getLegacyAdoptionReceipt','getNativeSupervisorCustody']);
  const facade={};
- for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(error());inFlight++;return active.peer.call(method,args).finally(()=>{inFlight--;});};
+ for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(error());const callId=Symbol();parentCalls.set(callId,Date.now());inFlight++;return active.peer.call(method,args).finally(()=>{parentCalls.delete(callId);inFlight--;});};
  // The API's existing synchronous lifecycle start is intentionally passive: the
  // selected immutable worker begins only through readiness-checked adopt().
  facade.start=()=>{};
