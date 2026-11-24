@@ -1,0 +1,24 @@
+$defs:
+  ModelUsage:
+    type: object
+    additionalProperties: false
+    required: [inputTokens, outputTokens, cachedInputTokens, estimatedCostUsd, models]
+    properties:
+      inputTokens:
+        type: integer
+        minimum: 0
+      outputTokens:
+        type: integer
+        minimum: 0
+      cachedInputTokens:
+        type: [integer, 'null']
+        minimum: 0
+        description: Cached input tokens when reported by the provider.
+      estimatedCostUsd:
+        type: [number, 'null']
+        minimum: 0
+        description: Estimated USD at API list rates, not an invoice or subscription charge. Null if any model is unpriced.
+      models:
+        type: array
+        items:
+          type: string

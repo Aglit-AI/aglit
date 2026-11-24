@@ -41,6 +41,8 @@ $defs:
     type: object
     additionalProperties: true
     properties:
+      usage:
+        $ref: '../model-usage.yaml#/$defs/ModelUsage'
       nativeHistory:
         type: boolean
         description: Authenticated native history presentation metadata. Grants no access.

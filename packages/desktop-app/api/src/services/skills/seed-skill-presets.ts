@@ -713,6 +713,8 @@ const createBasicWebsiteSeedSkill = (spec: BasicWebsiteSeedSpec): SeedSkillPrese
 
 Execution style: keep one active browser tab/window, use p1_browser_use action="execute" with native locators for input and read-only tab.playwright.evaluate for inspection over desktop clicks, and use p1_computer_use action="capture" on an existing app binding for visual confirmation when DOM queries are insufficient.
 
+If an authorized MCP connector for this service exposes the requested action, use it; otherwise follow the browser workflow. The action names in this recipe are workflow labels, not callable custom tool IDs.
+
 Download handling (when applicable): trigger download in-page, then use native waitForEvent("download") before the control click and await download.path() and return saved file paths.`,
     actions: spec.actions.map(action => {
       const actionTokens = splitActionTokens(action);
@@ -1352,7 +1354,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
     tags: ['meshy', '3d', 'model', 'image-to-3d', 'generate', 'glb', 'texturing', 'assets'],
     content: `Primary Meshy workflow recipe.
 
-Prefer mode=await for end-to-end completion when the user asks for finished outputs.
+Use p1_browser_use for the Meshy workspace. When the user asks for finished outputs, wait for the generation to finish and verify the downloaded asset.
 
 Execution style: stay in one Meshy workspace tab/window, run the shortest valid path to generation/download, and avoid tab churn.`,
     actions: [
@@ -2017,7 +2019,7 @@ Default sheet target was a shared docs.google.com spreadsheet URL; this skill ke
     kind: 'app',
     appId: 'org.blenderfoundation.blender',
     tags: ['blender', '3d', 'cad'],
-    content: 'Blender CAD-style open/import/model/edit/export workflows.',
+    content: 'Use p1_computer_use on the verified Blender window for CAD-style open, import, model, edit, and export workflows. The action names are workflow labels, not callable custom tool IDs.',
     actions: [
       {
         id: 'action_open_app',

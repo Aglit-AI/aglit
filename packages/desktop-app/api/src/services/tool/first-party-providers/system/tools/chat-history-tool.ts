@@ -13,6 +13,7 @@ import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '@aglit-ai/runt
 
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
+import { readModelUsage } from '../../../../task/task-session-lifecycle';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { hydrateNativeConversation, listNativeEmployeeConversations, resolveNativeSessionHistory } from '../../../../provider/codex-session-history';
 import { getActiveProviderInvocations } from '../../../../chat/chat-orchestrator-service';
@@ -961,8 +962,12 @@ export class ChatHistoryTool extends BaseTool {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }
 
+    const usage = await readModelUsage({ sessionId, employeeId });
+    const normalized = normalizeConversation(conversation);
     return this.createSuccessResult(
-      { success: true, action: 'get', conversation: normalizeConversation(conversation) },
+      { success: true, action: 'get', conversation: usage ? {
+        ...normalized, sessionContext: { ...normalized.sessionContext, usage },
+      } : normalized },
       'system',
       `Loaded conversation ${sessionId}.`
     );
