@@ -559,7 +559,7 @@ html.dark {
 .aglit-web-mini-chat-dialog [data-message-timestamp] { display: none; }
 /* Mini chats: a small darkened letter circle before each sender name. */
 .aglit-web-mini-chat-dialog [data-message-sender-row] .aglit-participant-avatar {
-  width: 1.25rem; height: 1.25rem; font-size: 9px; border-width: 0;
+  width: 1rem; height: 1rem; font-size: 8px; border-width: 0;
   background-color: rgb(23 23 23 / 0.1); color: rgb(38 38 38);
 }
 html.dark .aglit-web-mini-chat-dialog [data-message-sender-row] .aglit-participant-avatar {
