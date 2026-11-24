@@ -172,7 +172,6 @@ import {
 } from '../agent/agent-system-prompt-service';
 import { resolveUserGivenName } from '../agent/user-display-name';
 import type { PausedToolService } from '../../runtime/desktop-approvals';
-import type { ApiKeyService } from '../auth/api-key-service';
 import { ConversationSearchService } from '../chat/conversation-search-service';
 import {
   CUSTOM_TOOLS_DISABLED_PROMPT_SECTION,
@@ -911,7 +910,6 @@ export interface ProviderRequestHandlerDependencies {
   desktopService?: DesktopService;
   terminalService?: TerminalService;
   desktopCapturerService?: WindowRecordingService;
-  apiKeyService: ApiKeyService;
   liveStreamStateService: StreamStateRepository;
   liveStreamEventStore: LiveStreamEventStore;
   sessionTodoService: SessionTodoService;
@@ -940,7 +938,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     sessionOrchestratorService,
     storageManager,
     toolApprovalService,
-    apiKeyService,
     liveStreamStateService,
     // liveStreamEventStore,
     sessionTodoService,
@@ -2107,20 +2104,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // One stable identity follows the user turn through persistence, stream reconciliation,
       // and refresh hydration. Callers normally provide it; non-UI callers receive a server ID.
       const userTurnId = queuedMessageId ?? `user-${crypto.randomUUID()}`;
-
-      // Check for API key if x-api-key header is present (for remote access)
-      const apiKey = req.headers['x-api-key'] as string | undefined;
-      if (apiKey) {
-        verboseLog('ðŸ” [ProviderInvocationRouter] API key provided, validating...');
-        const isValid = await apiKeyService.validateApiKey(employeeId, apiKey);
-        if (!isValid) {
-          verboseLog('âŒ [ProviderInvocationRouter] Invalid API key');
-          res.write(`data: ${JSON.stringify({ type: 'error', error: 'Invalid API key' })}\n\n`);
-          res.end();
-          return;
-        }
-        verboseLog('âœ… [ProviderInvocationRouter] API key validated');
-      }
 
       // Persisted user IDs are transport acceptance receipts, not a second session store.
       // Internal controllers intentionally consume a previously logged input.

@@ -191,13 +191,12 @@ export const shouldRedirectRemoteWorkspaceAuthToApp = (options: {
       ? (options.payload as {
           code?: unknown;
           requiresEmail?: unknown;
-          requiresApiKey?: unknown;
           error?: unknown;
           message?: unknown;
         })
       : null;
 
-  if (payload?.requiresEmail === true || payload?.requiresApiKey === true) {
+  if (payload?.requiresEmail === true) {
     return false;
   }
 

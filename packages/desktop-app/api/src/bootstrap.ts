@@ -14,7 +14,6 @@ import { container } from 'tsyringe';
 // Fix Python venv configs for cross-platform compatibility (macOS venvs on Windows, etc.)
 
 // Service imports - using correct paths from index.ts
-import { ApiKeyService } from './services/auth/api-key-service';
 import { OAuthManager } from './services/tool/auth/oauth-manager';
 import { FacebookOAuthProvider } from './services/tool/auth/facebook-oauth-provider';
 import { LinkedInOAuthProvider } from './services/tool/auth/linkedin-oauth-provider';
@@ -195,9 +194,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   }
 
   // Initialize auth services
-  const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
-  container.registerInstance('ApiKeyService', apiKeyService);
-
   const oauthManager = container.resolve<OAuthManager>(OAuthManager);
 
   // Initialize terminal support services

@@ -67,7 +67,6 @@ import {
   clearRemoteSessionToken,
   getDesktopLocalApiBaseUrl,
   getPublicChatSessionOwnerToken,
-  getPublicRuntimeApiKey,
   getRemoteDeviceId,
   getRemoteUserEmail,
   getRemotePublicApiAuthHeaders,
@@ -80,7 +79,6 @@ import {
   isRemoteAccessPagePath,
   isRemoteChatPagePath,
   resolveRemoteRuntimeApiBaseUrl,
-  setPublicRuntimeApiKey,
   setRemoteSessionId,
 } from '../config/api';
 import { isElectronDesktopContext } from '../config/app-execution-context';
@@ -151,7 +149,6 @@ import {
   beginOptimisticRemoteSessionTurn,
   markOptimisticRemoteSessionActive,
 } from '../utils/sessionStreaming';
-import { hasCryptoKey } from '../utils/symmetricCrypto';
 import { resolveRemoteChatBootstrapLoading } from './remoteChatBootstrapLoading';
 
 // Use LiveStream directly - unified type with required identity fields
@@ -176,7 +173,7 @@ interface RemoteChatConfigPayload {
   terminalSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   desktopSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   requireApiKey?: boolean;
-  authMode?: 'api_key' | 'email';
+  authMode?: 'email';
   allowedEmailPatterns?: string[];
   activeSessionId?: string | null;
   /** Default mode for remote chat: true = voice/avatar, false = text chat */
@@ -1694,7 +1691,6 @@ function ResolvedRemoteChatPage({
   );
   const fetchedEmployeeIdsRef = useRef<Set<string>>(new Set());
   const encryptionRepairAttemptedRef = useRef(false);
-  const publicCryptoUpgradeAttemptedRef = useRef(false);
   const missingDeviceVerificationRecoveryRef = useRef(false);
   const auditRefreshTriggeredRef = useRef(false);
   const consumedRouteHistoryRef = useRef<AuthorizedChatHistorySnapshot | null>(null);
@@ -2705,21 +2701,8 @@ function ResolvedRemoteChatPage({
       }
     }
     if (resolveChatMode() === 'public' && !isRemoteAccessPagePath(window.location.pathname)) {
-      const canonicalApiKey = params.get('apiKey')?.trim() || null;
-      const legacyApiKey = params.get('api_key')?.trim() || null;
-      const storedApiKey = getPublicRuntimeApiKey();
-      if (!canonicalApiKey && legacyApiKey) {
-        params.set('apiKey', legacyApiKey);
-        params.delete('api_key');
-        rewriteCurrentRemoteUrl(params);
-      } else if (legacyApiKey) {
-        params.delete('api_key');
-        rewriteCurrentRemoteUrl(params);
-      }
-      const effectiveApiKey = params.get('apiKey')?.trim() || legacyApiKey || storedApiKey || null;
-      if (effectiveApiKey) {
-        setPublicRuntimeApiKey(effectiveApiKey);
-      }
+      // Agent API keys are retired: scrub any key left in the URL or by older builds.
+      clearPublicApiKeyState();
     }
     const pathParams = extractChatRouteParams(window.location.pathname);
     const shouldUseRemoteRouteSessionId =
@@ -2771,7 +2754,7 @@ function ResolvedRemoteChatPage({
       setChatModeParam(normalizedMode);
     }
     hasParsedInitialUrlParamsRef.current = true;
-  }, [remoteRouteSessionId, remoteRouteView, rewriteCurrentRemoteUrl]);
+  }, [clearPublicApiKeyState, remoteRouteSessionId, remoteRouteView, rewriteCurrentRemoteUrl]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -3343,9 +3326,6 @@ function ResolvedRemoteChatPage({
           await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteChat]',
           });
-          if (payload?.cryptoEnabled === true) {
-            publicCryptoUpgradeAttemptedRef.current = false;
-          }
         }
 
         const proxyErrorCode =
@@ -4191,22 +4171,6 @@ function ResolvedRemoteChatPage({
           return;
         }
 
-        if (
-          isPublicChat &&
-          payload?.authenticated === true &&
-          payload?.cryptoEnabled === true &&
-          typeof payload?.sessionId === 'string'
-        ) {
-          const hasKey = await hasCryptoKey(payload.sessionId);
-          if (!hasKey) {
-            clearRetryState();
-            clearPublicChatAuthSessionId();
-            setShowLoginDialog(canShowEmailLoginDialog);
-            setIsAuthenticated(false);
-            return;
-          }
-        }
-
         if (payload?.authenticated === true) {
           clearRetryState();
           setError(null);
@@ -4464,7 +4428,6 @@ function ResolvedRemoteChatPage({
         }
         clearPublicChatAuthSessionId();
         clearPublicRuntimeApiKey();
-        publicCryptoUpgradeAttemptedRef.current = false;
         setIsAuthenticated(false);
         setRequiresTwoFactor(false);
         setShowLoginDialog(canShowEmailLoginDialog);

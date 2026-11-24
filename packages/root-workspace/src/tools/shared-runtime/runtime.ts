@@ -1703,15 +1703,6 @@ export const resolveSessionId = (_fallbackPrefix: string): string => {
   return processSessionId;
 };
 
-const resolveApiKey = (): string | undefined => {
-  const key =
-    process.env.PUBLIC_CHAT_API_KEY ||
-    process.env.AGLIT_CHAT_API_KEY ||
-    process.env.AGLIT_API_KEY ||
-    '';
-  return key.trim().length > 0 ? key.trim() : undefined;
-};
-
 const buildRequestId = (prefix: string): string => {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
 };
@@ -2044,7 +2035,6 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
     __userInitiated: true,
   };
 
-  const apiKey = resolveApiKey();
   const timeoutMs = Math.min(request.timeoutMs ?? DEFAULT_IPC_TIMEOUT_MS, MAX_IPC_TIMEOUT_MS);
   const isViewToolResultCall =
     request.toolName === 'p1_system' && toNonEmptyString(requestArgs.action) === 'view_tool_result';
@@ -2099,7 +2089,6 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
             method: 'POST',
             path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
             body,
-            headers: apiKey ? { 'x-api-key': apiKey } : undefined,
           },
           { timeoutMs }
         );

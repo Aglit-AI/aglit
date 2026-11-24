@@ -736,8 +736,6 @@ export class SystemToolsProvider {
               action: 'update_config' as const,
               employee_id: args.employeeId ?? context?.employeeId,
               preferences: args.preferences,
-              require_api_key: args.requireApiKey,
-              auth_mode: args.authMode,
               allowed_email_patterns: args.allowedEmailPatterns,
               custom_theme_css: args.customThemeCss,
               initial_message: args.initialMessage,
@@ -1726,8 +1724,8 @@ export class SystemToolsProvider {
           showTerminalStream: preferences.showTerminalStream !== false,
           hideToolUse: preferences.hideToolUse === true,
         },
-        requireApiKey: config.requireApiKey !== false,
-        authMode: config.authMode === 'email' ? 'email' : 'api_key',
+        requireApiKey: false,
+        authMode: 'email',
         allowedEmailPatterns: Array.isArray(config.allowedEmailPatterns)
           ? config.allowedEmailPatterns
           : [],
@@ -1786,8 +1784,6 @@ export class SystemToolsProvider {
         showTerminalStream?: boolean;
         hideToolUse?: boolean;
       };
-      requireApiKey?: boolean;
-      authMode?: 'api_key' | 'email';
       allowedEmailPatterns?: string[];
       initialMessage?: string;
       customThemeCss?: string;
@@ -1805,12 +1801,6 @@ export class SystemToolsProvider {
       if (Object.keys(prefUpdates).length > 0) updates.preferences = prefUpdates;
     }
 
-    if (typeof args.require_api_key === 'boolean') {
-      updates.requireApiKey = args.require_api_key;
-    }
-    if (args.auth_mode === 'api_key' || args.auth_mode === 'email') {
-      updates.authMode = args.auth_mode;
-    }
     if (Array.isArray(args.allowed_email_patterns)) {
       updates.allowedEmailPatterns = args.allowed_email_patterns;
     }
@@ -1829,7 +1819,7 @@ export class SystemToolsProvider {
         content: [
           {
             type: 'text',
-            text: 'No updates provided. Supply preferences, require_api_key/auth_mode, allowed_email_patterns, custom_theme_css, initial_message, or default_voice_mode.',
+            text: 'No updates provided. Supply preferences, allowed_email_patterns, custom_theme_css, initial_message, or default_voice_mode.',
           },
         ],
         isError: true,
@@ -1852,8 +1842,8 @@ export class SystemToolsProvider {
           showTerminalStream: preferences.showTerminalStream !== false,
           hideToolUse: preferences.hideToolUse === true,
         },
-        requireApiKey: config.requireApiKey !== false,
-        authMode: config.authMode === 'email' ? 'email' : 'api_key',
+        requireApiKey: false,
+        authMode: 'email',
         allowedEmailPatterns: Array.isArray(config.allowedEmailPatterns)
           ? config.allowedEmailPatterns
           : [],

@@ -18,8 +18,7 @@
     "types": [
       "node",
       "react",
-      "react-dom",
-      "jest"
+      "react-dom"
     ],
     "baseUrl": ".",
     "paths": {

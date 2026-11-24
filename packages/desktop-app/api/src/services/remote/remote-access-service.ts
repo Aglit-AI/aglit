@@ -108,7 +108,7 @@ export interface ChatStreamPreferences {
   hideToolUse: boolean;
 }
 
-export type PublicChatAuthMode = 'api_key' | 'email';
+export type PublicChatAuthMode = 'email';
 
 export type PersistedStreamSnapshot = LiveStream;
 
@@ -126,6 +126,7 @@ export interface FileStreamHistoryEntry {
 
 export interface RemoteAccessChatConfig {
   preferences: ChatStreamPreferences;
+  /** Always false: API-key access is retired. Kept for API compatibility. */
   requireApiKey: boolean;
   authMode: PublicChatAuthMode;
   allowedEmailPatterns: string[];
@@ -171,7 +172,6 @@ export interface RemoteAccessMapping {
   chatThemeCss?: string | null;
   browserSnapshotsBySession?: Record<string, Record<string, PersistedStreamSnapshot>> | null;
   terminalSnapshotsBySession?: Record<string, Record<string, PersistedStreamSnapshot>> | null;
-  publicRequireApiKey?: boolean;
   publicChatAuthMode?: PublicChatAuthMode;
   publicAllowedEmailPatterns?: string[];
   initialMessage?: string | null;
@@ -335,17 +335,10 @@ interface PublicChatSession {
   employeeId: string;
   deviceId?: string | null;
   authMode: PublicChatAuthMode;
-  apiKey?: string;
   authenticatedEmail?: string;
   createdAt: number;
   lastUsedAt: number;
   expiresAt: number;
-  /** Whether this session uses symmetric crypto for signing/encryption */
-  cryptoEnabled: boolean;
-  /** Key hint (first 8 chars of SHA-256(apiKey)) for client verification */
-  keyHint?: string;
-  /** Optional compact/reference context resolved from an Aglit API key. */
-  
 }
 
 interface PublicChatSessionOwner {
@@ -1349,7 +1342,6 @@ export class RemoteAccessService extends EventEmitter {
       chatStreamPreferences: this.getDefaultChatStreamPreferences(),
       browserSnapshotsBySession: {},
       terminalSnapshotsBySession: {},
-      publicRequireApiKey: true,
       initialMessage: null,
     };
 
@@ -2020,11 +2012,9 @@ export class RemoteAccessService extends EventEmitter {
     };
   }
 
-  private normalizePublicAuthMode(authMode: unknown): PublicChatAuthMode {
-    if (authMode === 'api_key' || authMode === 'email') {
-      return authMode;
-    }
-    return 'api_key';
+  private normalizePublicAuthMode(_authMode: unknown): PublicChatAuthMode {
+    // API-key access is retired; every published agent uses email sign-in.
+    return 'email';
   }
 
   private normalizePublicAllowedEmailPatterns(patterns: unknown): string[] {
@@ -2097,7 +2087,6 @@ export class RemoteAccessService extends EventEmitter {
       createdAt: now,
       lastUsedAt: now,
       expiresAt,
-      cryptoEnabled: false,
     });
 
     console.log('[RemoteAccessService] Created public chat email session', {
@@ -2273,13 +2262,9 @@ export class RemoteAccessService extends EventEmitter {
     sessionId: string
   ): {
     authMode: PublicChatAuthMode;
-    apiKey: string | null;
     authenticatedEmail: string | null;
     deviceId?: string | null;
     expiresAt: number;
-    cryptoEnabled: boolean;
-    keyHint?: string;
-    
   } | null {
     const trimmedEmployeeId = employeeId?.trim();
     const trimmedSessionId = sessionId?.trim();
@@ -2305,20 +2290,13 @@ export class RemoteAccessService extends EventEmitter {
       return null;
     }
 
-    const now = Date.now();
-    session.lastUsedAt = now;
-    if (session.authMode !== 'email') {
-      session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
-    }
+    session.lastUsedAt = Date.now();
     this.persistPublicChatSessionsToDisk();
     return {
       authMode: session.authMode,
-      apiKey: session.apiKey ?? null,
       authenticatedEmail: session.authenticatedEmail ?? null,
       deviceId: session.deviceId ?? null,
       expiresAt: session.expiresAt,
-      cryptoEnabled: session.cryptoEnabled,
-      keyHint: session.keyHint,
     };
   }
 
@@ -2328,13 +2306,9 @@ export class RemoteAccessService extends EventEmitter {
   ): {
     employeeId: string;
     authMode: PublicChatAuthMode;
-    apiKey: string | null;
     authenticatedEmail: string | null;
     deviceId?: string | null;
     expiresAt: number;
-    cryptoEnabled: boolean;
-    keyHint?: string;
-    
   } | null {
     const trimmedDeviceId = deviceId?.trim();
     const trimmedSessionId = sessionId?.trim();
@@ -2358,21 +2332,14 @@ export class RemoteAccessService extends EventEmitter {
           return null;
         }
 
-        const now = Date.now();
-        session.lastUsedAt = now;
-        if (session.authMode !== 'email') {
-          session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
-        }
+        session.lastUsedAt = Date.now();
         this.persistPublicChatSessionsToDisk();
         return {
           employeeId,
           authMode: session.authMode,
-          apiKey: session.apiKey ?? null,
           authenticatedEmail: session.authenticatedEmail ?? null,
           deviceId: session.deviceId ?? null,
           expiresAt: session.expiresAt,
-          cryptoEnabled: session.cryptoEnabled,
-          keyHint: session.keyHint,
         };
       }
       return null;
@@ -2696,7 +2663,9 @@ export class RemoteAccessService extends EventEmitter {
             typeof session !== 'object' ||
             typeof session.sessionId !== 'string' ||
             typeof session.expiresAt !== 'number' ||
-            session.expiresAt <= now
+            session.expiresAt <= now ||
+            // Retired API-key sessions are dropped on load.
+            session.authMode !== 'email'
           ) {
             continue;
           }
@@ -2936,20 +2905,12 @@ export class RemoteAccessService extends EventEmitter {
 
     mapping.browserSnapshotsBySession = browserSnapshotsBySession;
     mapping.terminalSnapshotsBySession = terminalSnapshotsBySession;
-    const explicitAuthMode = mapping.publicChatAuthMode;
-    const resolvedAuthMode = this.normalizePublicAuthMode(explicitAuthMode);
-    const normalizedEmailPatterns = this.normalizePublicAllowedEmailPatterns(
+    // Email sign-in is the only public chat mode. An empty allow list keeps public chat closed.
+    mapping.publicChatAuthMode = this.normalizePublicAuthMode(mapping.publicChatAuthMode);
+    delete (mapping as { publicRequireApiKey?: unknown }).publicRequireApiKey;
+    mapping.publicAllowedEmailPatterns = this.normalizePublicAllowedEmailPatterns(
       mapping.publicAllowedEmailPatterns
     );
-    const effectiveAuthMode: PublicChatAuthMode =
-      resolvedAuthMode === 'email' && normalizedEmailPatterns.length === 0
-        ? 'api_key'
-        : resolvedAuthMode;
-
-    mapping.publicChatAuthMode = effectiveAuthMode;
-    mapping.publicRequireApiKey = effectiveAuthMode === 'api_key';
-    mapping.publicAllowedEmailPatterns =
-      effectiveAuthMode === 'email' ? normalizedEmailPatterns : [];
     mapping.webhookEnabled = mapping.webhookEnabled === true;
     const webhookBaseUrl = mapping.webhookEnabled ? this.resolveWebhookBaseUrl(mapping) : null;
     mapping.webhookUrl = webhookBaseUrl ? this.buildWebhookUrl(webhookBaseUrl) : null;
@@ -3036,8 +2997,8 @@ export class RemoteAccessService extends EventEmitter {
 
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
-      requireApiKey: normalized.publicChatAuthMode !== 'email',
-      authMode: normalized.publicChatAuthMode ?? 'api_key',
+      requireApiKey: false,
+      authMode: 'email',
       allowedEmailPatterns: normalized.publicAllowedEmailPatterns ?? [],
       browserSnapshotsBySession,
       terminalSnapshotsBySession,
@@ -3329,10 +3290,6 @@ export class RemoteAccessService extends EventEmitter {
         ),
         browserSnapshotsBySession: preservedBrowserSnapshots,
         terminalSnapshotsBySession: preservedTerminalSnapshots,
-        publicRequireApiKey:
-          typeof existingMapping?.publicRequireApiKey === 'boolean'
-            ? existingMapping.publicRequireApiKey
-            : true,
         publicChatAuthMode: this.normalizePublicAuthMode(existingMapping?.publicChatAuthMode),
         publicAllowedEmailPatterns: this.normalizePublicAllowedEmailPatterns(
           existingMapping?.publicAllowedEmailPatterns
@@ -3644,7 +3601,6 @@ export class RemoteAccessService extends EventEmitter {
     employeeId: string,
     updates: {
       preferences?: Partial<ChatStreamPreferences>;
-      requireApiKey?: boolean;
       authMode?: PublicChatAuthMode;
       allowedEmailPatterns?: string[];
       initialMessage?: string | null;
@@ -3667,33 +3623,18 @@ export class RemoteAccessService extends EventEmitter {
         : this.normalizeThemeCss(updates.customThemeCss);
 
     const normalizedMapping = this.applyMappingDefaults({ ...mapping });
-    const currentAuthMode = normalizedMapping.publicChatAuthMode ?? 'api_key';
-    const updatedAuthMode: PublicChatAuthMode =
-      updates.authMode === 'api_key' || updates.authMode === 'email'
-        ? updates.authMode
-        : typeof updates.requireApiKey === 'boolean'
-          ? updates.requireApiKey
-            ? 'api_key'
-            : 'email'
-          : currentAuthMode;
+    const updatedAuthMode: PublicChatAuthMode = 'email';
 
     const updatedAllowedEmailPatterns =
       updates.allowedEmailPatterns !== undefined
         ? this.normalizePublicAllowedEmailPatterns(updates.allowedEmailPatterns)
         : this.normalizePublicAllowedEmailPatterns(normalizedMapping.publicAllowedEmailPatterns);
 
-    if (updatedAuthMode === 'email' && updatedAllowedEmailPatterns.length === 0) {
-      throw new Error(
-        'Email auth mode requires at least one allowed email entry (`user@domain` or `*@domain`).'
-      );
-    }
-
     const updatedMapping: RemoteAccessMapping = {
       ...normalizedMapping,
       chatStreamPreferences: mergedPreferences,
       publicChatAuthMode: updatedAuthMode,
-      publicRequireApiKey: updatedAuthMode === 'api_key',
-      publicAllowedEmailPatterns: updatedAuthMode === 'email' ? updatedAllowedEmailPatterns : [],
+      publicAllowedEmailPatterns: updatedAllowedEmailPatterns,
       initialMessage:
         typeof updates.initialMessage === 'string'
           ? updates.initialMessage

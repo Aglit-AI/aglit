@@ -1,13 +1,6 @@
 import { deviceFetch } from '../api/device-channel';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../api/runtime-api';
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeBridge } from '../api/private-native-runtime';
-import { getPublicChatAuthSessionId } from '../config/api';
-import {
-  decryptBody as decryptSymmetricBody,
-  encryptBody as encryptSymmetricBody,
-  hasCryptoKey,
-  isEncryptedPayload as isSymmetricEncryptedPayload,
-} from '../utils/symmetricCrypto';
 
 export class ProviderInvocationHttpError extends Error {
   constructor(public readonly status: number, statusText: string) {
@@ -163,7 +156,6 @@ export async function streamProviderInvocation(
     let requestBody: any = { ...body, employeeId };
     const isRemoteSessionContext = runtimeAPI.getContext() === 'remote';
     const isUserRemote = isRemoteSessionContext;
-    const publicAuthSessionId = isRemoteSessionContext ? null : getPublicChatAuthSessionId();
     let remoteSessionAesKeyBase64: string | null = null;
     let response: Response;
 
@@ -184,20 +176,6 @@ export async function streamProviderInvocation(
       });
       remoteSessionAesKeyBase64 = await runtimeAPI.tryGetSecurityDerivedAesKeyBase64();
     } else {
-      if (publicAuthSessionId && (await hasCryptoKey(publicAuthSessionId))) {
-        try {
-          requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
-          if (requestBody && typeof requestBody === 'object' && !Array.isArray(requestBody)) {
-            requestBody.employeeId = employeeId;
-          }
-        } catch (encryptError) {
-          console.warn(
-            '⚠️ [ProviderInvocationStream] Failed to encrypt public request:',
-            encryptError
-          );
-        }
-      }
-
       const headers = await runtimeAPI.getRequestHeaders('POST', requestBody, {
         employeeId,
         sessionId: body.sessionId,
@@ -274,13 +252,6 @@ export async function streamProviderInvocation(
               }
               throw decryptError;
             }
-          } else if (
-            isEncryptedStream &&
-            !isRemoteSessionContext &&
-            publicAuthSessionId &&
-            isSymmetricEncryptedPayload(event)
-          ) {
-            event = await decryptSymmetricBody(publicAuthSessionId, event);
           }
           receivedEvents += 1;
           onEvent(event);
@@ -317,13 +288,6 @@ export async function streamProviderInvocation(
               }
               throw decryptError;
             }
-          } else if (
-            isEncryptedStream &&
-            !isRemoteSessionContext &&
-            publicAuthSessionId &&
-            isSymmetricEncryptedPayload(event)
-          ) {
-            event = await decryptSymmetricBody(publicAuthSessionId, event);
           }
           receivedEvents += 1;
           onEvent(event);
