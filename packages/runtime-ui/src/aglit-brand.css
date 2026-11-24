@@ -571,6 +571,12 @@ html.dark {
 @media (prefers-reduced-transparency: reduce) {
   :root:root .aglit-web-mini-chat.aglit-remote-chat-light-theme { --aglit-chat-glass-opacity: 1; }
 }
+/* New chat composer: the outer glass owns the gradient. Dark mode painted the
+   typing area solid, which left a hard line halfway down the composer. */
+:root:root.dark .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  background-color: transparent;
+  box-shadow: none;
+}
 /* Minimized chats show Needs input / Approval needed as a pill on the right. */
 html.dark .aglit-chat-attention-pill[data-attention='input'] { background-color: rgb(255 255 255 / 0.12); color: rgb(245 245 245); }
 /* The chat title (task ID, title, employee) opens the chat settings dialog. */
