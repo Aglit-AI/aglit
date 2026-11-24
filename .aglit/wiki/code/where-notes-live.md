@@ -27,7 +27,6 @@ A note that describes a retired design is removed. Two of those designs are gone
 | `docs/architecture/private-device-sites.md` | [Private sites](../product/private-sites.md) |
 | `docs/agent-guidance/package-pipelines.md` | [Pipelines](../product/pipelines.md) |
 | `docs/development/provider-model-selection.md` | [Model proxy](../product/model-proxy.md) |
-| `docs/chat.md` and `docs/recent-chat-filters.md` | [Chat](../product/chat.md) |
 | `docs/tasks.md` | [Tasks](../product/tasks.md) |
 | The public command guide, `packages/cli/README.md` | The feature pages in [Product](../product/index.md). That file stays the command list the public site renders. Do not add an internal pointer to it. |
 

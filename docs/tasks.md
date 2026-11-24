@@ -20,4 +20,6 @@ Pending task approvals belong to the original run and session. Inventory for one
 
 Reconcile task completion from persisted todos and their required proof. A new unfinished todo can reopen completed work, but does not override an explicit pause. Completing the checklist does not stop the provider before it can deliver its final reply.
 
+Proof review compares the claimed outcome and attached evidence against the relevant request and later corrections. Request text defines the expected outcome; it is not proof. A subtask can be verified at its own scope without proving the entire parent task.
+
 See [Tasks in the project wiki](../.aglit/wiki/product/tasks.md).

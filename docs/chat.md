@@ -12,6 +12,8 @@ The saved open-chat list controls floating chat visibility. The minimized header
 
 An open chat owns its agent, session, and device. Page-level employee selection cannot retarget direct or queued sends. Existing-chat tools require an exact canonical agent/session match; they neither create a chat nor fall back to another agent's or a legacy directory. Routing metadata does not grant access.
 
+Saved dock entries restore layout, not access. Wait for sign-in and check the saved chat's scope before restoring it across devices.
+
 An explicit follow-up can resume a task chat through its scheduler lease. The composer follows live session state, not historical summaries. Finalization ends the turn; tool completion alone does not. A pending send can start the next turn optimistically, but a newer stop or finalization wins and a failed delivery restores the previous state.
 
 An active turn does not prove a follow-up was delivered. Human follow-ups use [native provider input](provider-runtime.md#complete-human-input-delivery) and remain pending until the provider confirms receipt. The active-session stream follows the authenticated device and workspace; switching agents within that scope does not restart it.
@@ -21,6 +23,8 @@ An active turn does not prove a follow-up was delivered. Human follow-ups use [n
 Viewed receipts are scoped to the authenticated participant and session. Prefetch, restore, and credential refresh are not intentional views. Acknowledging an update does not close a chat.
 
 Search results do not depend on the paginated recent-chat list. For a loaded conversation, show the latest visible message and activity; use the search response as a fallback when the conversation is not loaded.
+
+Recent Chats defaults to All employees and Me. Filters are saved per signed-in account and only narrow the authorized list.
 
 ## Settings and streams
 
