@@ -190,8 +190,13 @@ async function main() {
         if(!held){missing.push(scope);continue;}
         const built=JSON.parse(held.bytes);receiptCustody.validateBuild(built,'desktop-app',platform);
         if(built.source!==source||JSON.stringify(built.aglitDesktopEnvironment)!==JSON.stringify(scope)||
-          built.version!==packageVersion(root,'desktop-app',source,built.continuous)||
-          JSON.stringify(built.assets)!==JSON.stringify(await receiptCustody.assets(built.directory,built.version,'desktop-app',platform,scope)))
+          built.version!==packageVersion(root,'desktop-app',source,built.continuous))
+          throw Error('Original Desktop source candidate changed; preserve its accepted bytes');
+        // Mac Verify deletes the staging payload after its npm readback; the
+        // retained receipt then proves the published bytes. Build production
+        // runs after it and needs only that receipt.
+        const published=scope?.environment==='staging'&&deletedAfterPublish(built,'staging');
+        if(!published&&JSON.stringify(built.assets)!==JSON.stringify(await receiptCustody.assets(built.directory,built.version,'desktop-app',platform,scope)))
           throw Error('Original Desktop source candidate changed; preserve its accepted bytes');
         receiptFiles.unchanged(file,held);
       }
