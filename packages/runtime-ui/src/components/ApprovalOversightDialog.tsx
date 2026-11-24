@@ -17,7 +17,7 @@ import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
 import { OversightOpenScreen } from './OversightOpenScreen';
-import { ChatScreenStage, glassPillClass, type StageChrome, type StageSwipe } from './notifications/ChatScreenStage';
+import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
@@ -211,8 +211,8 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
     const scoped = appendSessionAssetDeviceScope(value, { deviceId, employeeId });
     return resolveSessionAssetSrc([scoped]) ?? scoped;
   };
-  const stage = (card: ReactNode, swipe?: StageSwipe) =>
-    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} swipe={swipe} card={card} />;
+  const stage = (card: ReactNode) =>
+    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} card={card} />;
 
   if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} /></>);
   if (error) return stage(<>{chrome.header}<div className="space-y-2">
@@ -233,7 +233,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
       canDecide={row.canApprove} busy={busy} denialReason={row.denialReason}
       onApprove={() => void onDecision(row, 'approve')} onReject={reason => void onDecision(row, 'reject', reason)}
       onDetails={() => setDetails(true)}
-      frame={(card, swipe) => stage(card, swipe)} />
+      frame={stage} />
     {details && <ToolDetailDialog execution={buildExecutionFromPendingApprovalModel(pending)}
       pendingApproval={pending} approvalRequest={question} sessionId={sessionId} employeeId={employeeId} deviceId={deviceId}
       onClose={() => setDetails(false)} canDecide={false} resolveAssetUrl={scopeAsset}

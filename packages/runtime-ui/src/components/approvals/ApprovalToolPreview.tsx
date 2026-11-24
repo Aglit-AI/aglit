@@ -16,9 +16,9 @@ export function useApprovalToolExecution(approval: SessionPausedAction): ToolExe
   }, [build, approval]);
 }
 
-/** Scrolls on its own and is ignored by the card's swipe, so long previews stay readable. */
+/** Scrolls on its own, so long previews stay readable. */
 export function ApprovalToolPreview({ execution, sessionId }: { execution: ToolExecutionRecord; sessionId?: string | null }) {
-  return <div data-swipe-ignore className="max-h-56 overflow-y-auto overscroll-contain rounded-xl text-xs">
+  return <div className="max-h-56 overflow-y-auto overscroll-contain rounded-xl text-xs">
     <ToolPreviewBodyProvider value={true}>
       <FormattedToolRequestAndResponse execution={execution} showHeader={false} showResponse={false}
         sessionId={sessionId} showApprovalFallback />

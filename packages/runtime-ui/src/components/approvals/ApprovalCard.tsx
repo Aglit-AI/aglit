@@ -2,13 +2,10 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type { SessionPausedAction } from '@aglit-ai/types';
 import { MousePointerClick } from 'lucide-react';
 import { SecureImage } from '../shared/SecureMedia';
-import { SwipeDecision } from '../SwipeDecision';
 import type { ApprovalPreview } from '../chat/dialog/approvalPreview';
 import { LiquidGlass } from '../glass/LiquidGlass';
 import { ApprovalActions } from './ApprovalActions';
 import { ApprovalToolPreview, useApprovalToolExecution } from './ApprovalToolPreview';
-
-export type ApprovalSwipe = { onApprove: () => void; onReject: () => void; disabled: boolean };
 
 /** The approval's subject in one line: the command, address or path it acts on (never a raw tool id). */
 export function approvalSubject(pending: SessionPausedAction): string | null {
@@ -27,7 +24,7 @@ const muted = 'text-[var(--aglit-color-secondary)]';
  * One pending approval, decided in place: what it will do, where (with the click
  * target marked on the screen it acts on), and Reject (with a reason) or Approve.
  * The same card sits in a chat window and in Notifications; each host gives it a
- * frame (`frame`) that adds the glass surface and the swipe.
+ * frame (`frame`) that adds the glass surface.
  */
 export function ApprovalCard({
   approval, question, preview, showPreview = 'always', header, canDecide, busy, denialReason,
@@ -45,7 +42,7 @@ export function ApprovalCard({
   onApprove: () => void;
   onReject: (reason: string) => void;
   onDetails?: () => void;
-  frame?: (card: ReactNode, swipe: ApprovalSwipe | undefined) => ReactNode;
+  frame?: (card: ReactNode) => ReactNode;
 }) {
   const [rejecting, setRejecting] = useState(false);
   useEffect(() => { setRejecting(false); }, [approval.id]);
@@ -53,7 +50,6 @@ export function ApprovalCard({
   const subject = approvalSubject(approval);
   const toolExecution = useApprovalToolExecution(approval);
   const enabled = canDecide && !busy;
-  const startReject = () => { if (enabled) setRejecting(true); };
   const target = preview?.frameSrc && (showPreview === 'always' || (showPreview === 'click' && preview.overlay)) ? preview : null;
   const details = onDetails && <button type="button" onClick={onDetails}
     className={`mr-auto text-xs font-medium ${muted} underline-offset-4 hover:underline`}>Details</button>;
@@ -85,11 +81,10 @@ export function ApprovalCard({
     </div>
   </div>;
 
-  return <>{frame(card, rejecting ? undefined : { onApprove, onReject: startReject, disabled: !enabled })}</>;
+  return <>{frame(card)}</>;
 }
 
-/** A glass card that can be swiped right to approve and left to reject. */
-function defaultFrame(card: ReactNode, swipe: ApprovalSwipe | undefined) {
-  const surface = <LiquidGlass className="rounded-2xl p-3">{card}</LiquidGlass>;
-  return swipe ? <SwipeDecision {...swipe} className="rounded-2xl" surfaceClassName="" showHint={false}>{surface}</SwipeDecision> : surface;
+/** A glass card. */
+function defaultFrame(card: ReactNode) {
+  return <LiquidGlass className="rounded-2xl p-3">{card}</LiquidGlass>;
 }
