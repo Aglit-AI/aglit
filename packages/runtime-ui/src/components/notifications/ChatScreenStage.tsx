@@ -93,7 +93,7 @@ export type StageSwipe = {
   onApprove: () => void; onReject: () => void; disabled?: boolean; approveLabel?: string; rejectLabel?: string;
 };
 
-export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe, className = '' }: {
+export function ChatScreenStage({ scope, top, card, notice, swipe, className = '' }: {
   scope: ChatScope;
   /** Swipe the card right/left as a shortcut for its primary decision. */
   swipe?: StageSwipe;
@@ -130,11 +130,7 @@ export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe,
           : <div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />}
     </div>
     <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
-    <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 p-3">
-      <span className={`inline-flex min-w-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium ${glassPillClass}`}>
-        <span className={`size-1.5 shrink-0 rounded-full ${screen.isError ? 'bg-neutral-400' : 'animate-pulse bg-red-500'}`} />
-        <span className="truncate">{[employeeName, data?.label].filter(Boolean).join(' · ') || 'Screen'}</span>
-      </span>
+    <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
       {top}
     </div>
     {notice && <div role="status" className={`absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}

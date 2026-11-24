@@ -13,7 +13,7 @@ export function LiquidGlass({ children, className = '', style, as: Tag = 'sectio
 
 /** Size and press behaviour shared by glass buttons; add one of the colour classes below. */
 export const glassButtonClass =
-  'aglit-glass-button inline-flex min-h-9 min-w-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold ' +
+  'aglit-glass-button inline-flex min-h-8 min-w-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-semibold ' +
   'active:scale-[0.96] hover:enabled:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ' +
   'disabled:cursor-not-allowed disabled:opacity-45';
 

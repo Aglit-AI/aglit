@@ -53,26 +53,17 @@
 }
 
 .aglit-glass-primary {
-  color: #fff;
-  background: #18181b;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
-}
-:root.dark .aglit-glass-primary {
-  color: #141416;
-  background: #f4f4f5;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  color: var(--aglit-color-on-primary);
+  background: var(--aglit-color-primary);
+  border: 1px solid var(--aglit-color-primary);
 }
 
 .aglit-glass-secondary {
   color: var(--aglit-color-text);
-  border: 1px solid transparent;
-  background: rgb(255 255 255 / 0.9) padding-box, linear-gradient(rgb(15 23 42 / 0.12), rgb(15 23 42 / 0.12)) border-box;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
+  background: var(--aglit-color-surface);
+  border: 1px solid var(--aglit-line-soft, var(--aglit-color-border));
 }
-:root.dark .aglit-glass-secondary {
-  background: rgb(255 255 255 / 0.08) padding-box, linear-gradient(rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.12)) border-box;
-  box-shadow: none;
-}
+.aglit-glass-secondary:hover:enabled { background: var(--aglit-color-raised); }
 
 .aglit-glass-success {
   color: #fff;
@@ -108,16 +99,7 @@
     --glass-inset-border: rgb(255 255 255 / 0.1);
   }
 
-  :root:not(.light) .aglit-glass-primary {
-    color: #141416;
-    background: #f4f4f5;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
-  }
 
-  :root:not(.light) .aglit-glass-secondary {
-    background: rgb(255 255 255 / 0.08) padding-box, linear-gradient(rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.12)) border-box;
-    box-shadow: none;
-  }
 
   :root:not(.light) .aglit-glass-inset {
     background: var(--glass-inset-fill, rgb(0 0 0 / 0.22));
