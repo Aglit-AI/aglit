@@ -1,4 +1,4 @@
-# Chat timeline and presentation
+# Chat
 
 Persisted session events own the timeline. Order tools by persisted start time when available, and merge tool lifecycle records under the same execution identity. Finalization updates lifecycle and suggestions; it does not create a second reply. Distinct persisted messages can contain identical text.
 
@@ -14,11 +14,19 @@ An open chat owns its agent, session, and device. Page-level employee selection 
 
 An explicit follow-up can resume a task chat through its scheduler lease. The composer follows live session state, not historical summaries. Finalization ends the turn; tool completion alone does not. A pending send can start the next turn optimistically, but a newer stop or finalization wins and a failed delivery restores the previous state.
 
+An active turn does not prove a follow-up was delivered. Human follow-ups use [native provider input](provider-runtime.md#complete-human-input-delivery) and remain pending until the provider confirms receipt. The active-session stream follows the authenticated device and workspace; switching agents within that scope does not restart it.
+
 ## Viewed state and motion
 
 Viewed receipts are scoped to the authenticated participant and session. Prefetch, restore, and credential refresh are not intentional views. Acknowledging an update does not close a chat.
 
 Search results do not depend on the paginated recent-chat list. For a loaded conversation, show the latest visible message and activity; use the search response as a fallback when the conversation is not loaded.
+
+## Settings and streams
+
+Web and mobile share chat settings. Renaming updates the existing chat or linked task rather than creating a replacement. Approval settings belong to the exact chat: Smart approval is the default, Auto-approve read-only asks for other actions, and Manually approve all asks for every action. The backend enforces the policy.
+
+The stream rail opens the selected stream in the chat's viewer. Settings → Audit opens recorded frames and actions separately. Thumbnails keep their order by creation time; frame updates do not move them.
 
 Animate newly appended messages and transitions between tool previews, not initial or backfilled history. Respect reduced motion.
 

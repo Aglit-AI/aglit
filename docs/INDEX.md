@@ -350,14 +350,8 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Browser Action Response Contracts](browser-action-response-contracts.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Browser execution and proof isolation](browser-proof-isolation.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Browser sequence feedback and previews](browser-sequence-interface.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Chat approval settings](chat-approval-settings.md) — > Readable guide: Approvals.
 - [Chat completion delivery](chat-completion-delivery.md) — > Readable guide: Chat.
-- [Follow-up activity and acknowledgment](chat-follow-up-activity.md) — > Readable guide: Chat.
-- [Durable chat follow-up delivery](chat-followup-delivery-design.md) — > Readable guide: Chat.
-- [Chat session UI reconciliation](chat-session-ui-reconciliation.md) — > Readable guide: Chat.
-- [Shared chat settings](chat-settings.md) — > Readable guide: Chat.
-- [Chat stream navigation and audit](chat-stream-navigation-and-audit.md) — > Readable guide: Chat.
-- [Chat timeline and presentation](chat.md) — Persisted session events own the timeline.
+- [Chat](chat.md) — Persisted session events own the timeline.
 - [Cloudflare KV operation budget](cloudflare-kv-operation-budget.md) — The USER_SESSIONS namespace was the dominant hot namespace on 2026-07-22.
 - [Codex native session lifecycle](codex-native-session-lifecycle.md) — Remote and mobile Aglit surfaces dispatch through the original device's admitted native history binding.
 - [Codex OAuth realtime voice investigation](codex-oauth-realtime-voice.md) — > Readable guide: Voice.
