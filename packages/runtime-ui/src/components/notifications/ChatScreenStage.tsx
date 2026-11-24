@@ -1,7 +1,7 @@
 import type { LiveStream } from '@aglit-ai/types';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Send } from 'lucide-react';
+import { ChevronDown, ChevronUp, Send } from 'lucide-react';
 import { runtimeAPI } from '../../api/runtime-api';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { getLatestTerminalText, getLatestVisualPath, isTerminalStream } from '../../stores/liveStreamStore';
@@ -128,27 +128,14 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  // Two panes that snap: the screen (shown first) and, above it, the chat's own
-  // timeline for a quick audit. The timeline is read once the person scrolls up.
-  const scroller = useRef<HTMLDivElement>(null);
-  const [timelineSeen, setTimelineSeen] = useState(false);
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, []);
-  const onScroll = () => {
-    const element = scroller.current;
-    if (!element) return;
-    if (element.scrollTop < element.clientHeight - 8) setTimelineSeen(true);
-  };
+  // The arrow above the card shows the chat's own timeline over the screen for a
+  // quick audit; it is read the first time it is opened.
+  const [showChat, setShowChat] = useState(false);
+  const [chatOpened, setChatOpened] = useState(false);
+  const toggleChat = () => { setChatOpened(true); setShowChat(value => !value); };
   return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-neutral-900 ${className}`}>
-    <div ref={scroller} onScroll={onScroll}
-      className="absolute inset-0 snap-y snap-mandatory overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-    <section aria-label="Chat timeline" className="h-full snap-start">
-      <ChatTimelinePane scope={scope} active={timelineSeen} topInset={56} bottomInset={cardHeight + 16} />
-    </section>
     <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
-      className="relative block h-full snap-start cursor-pointer"
+      className="absolute inset-0 block cursor-pointer"
       onClick={event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         event.preventDefault();
@@ -161,11 +148,18 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
           : <div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
     </a>
-    </div>
+    {chatOpened && <section aria-label="Chat timeline" hidden={!showChat} className="absolute inset-0 z-[5]">
+      <ChatTimelinePane scope={scope} active topInset={56} bottomInset={cardHeight + 60} />
+    </section>}
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
       <div className="pointer-events-auto">{top}</div>
     </div>
     {notice && <div role="status" className={`pointer-events-none absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
+    <button type="button" onClick={toggleChat} aria-expanded={showChat}
+      aria-label={showChat ? 'Back to the screen' : 'Show the chat'} style={{ bottom: cardHeight + 20 }}
+      className={`absolute left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center gap-1 rounded-full px-3.5 text-xs font-medium ${glassPillClass}`}>
+      {showChat ? <><ChevronDown size={14} aria-hidden="true" /> Screen</> : <><ChevronUp size={14} aria-hidden="true" /> Chat</>}
+    </button>
     <div ref={cardBox} className="absolute inset-x-3 bottom-3 z-10">
       {swipe ? <SwipeDecision {...swipe} disabled={swipe.disabled} className="rounded-[1.4rem]" surfaceClassName="" showHint={false}>
         <CardSurface>{card}</CardSurface>
