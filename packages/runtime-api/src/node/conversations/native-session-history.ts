@@ -1035,10 +1035,28 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
     await scope.assertCurrent();
     const readThread = (owner: CodexHistoryOwner, threadId: string) =>
       owner.request('thread/read', { threadId, includeTurns: false });
+    const live = !scope.deviceNative && bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome);
+    if (live) {
+      // A live chat writes its rows to the shared device index (or its own, for
+      // native execution). Read them there with one scoped query. Listing through
+      // the live app server resumes every rollout in the shared index to filter
+      // it, which kept each chat worker busy on every Recent Chats refresh.
+      const liveIndexHome = scope.nativeExecution ? scope.originalCodexHome : path.join(os.homedir(), '.codex');
+      const indexed: CodexHistoryOwner = { ...scope, request: (method, input) =>
+        indexReader.request(scope.originalCodexHome, method, input, undefined, liveIndexHome) };
+      const probe = await indexed.request('thread/list', { limit: 1, sortKey: 'updated_at', sortDirection: 'desc', archived: false })
+        .catch(() => null) as { data?: unknown[] } | null;
+      await scope.assertCurrent();
+      if (probe?.data?.length) return operation(new CodexHistory(indexed), async id => {
+        await scope.assertCurrent();
+        const result = await readThread(indexed, id);
+        await scope.assertCurrent();
+        return result;
+      }, indexCursor);
+    }
     // Legacy homes without a native index still use the qualified import reader.
     // Indexed homes need no app-server startup, resume or writer lease to list.
-    if ((!scope.deviceNative && bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome)) ||
-        !await pathExistsAsync(path.join(scope.originalCodexHome, 'state_5.sqlite')))
+    if (live || !await pathExistsAsync(path.join(scope.originalCodexHome, 'state_5.sqlite')))
       return withNativeSessionHistory(scope, (history, owner) => operation(history, id => readThread(owner, id)));
     const projectionScope = [scope.profileRoot, scope.originalDeviceId, scope.employeeId, scope.accountNamespace];
     const owner: CodexHistoryOwner = { ...scope, request: (method, input) => {

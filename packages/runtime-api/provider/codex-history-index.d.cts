@@ -1,6 +1,6 @@
 import type { CodexRequest } from './codex-adapter.cjs';
 export function createCodexHistoryIndexReader(signal?: AbortSignal): {
-  request(home: string, method: string, input: Record<string, unknown>, rolloutRoots?: readonly string[]): ReturnType<CodexRequest>;
+  request(home: string, method: string, input: Record<string, unknown>, rolloutRoots?: readonly string[], indexHome?: string): ReturnType<CodexRequest>;
   close(): Promise<void>;
 };
 export function createCodexHistoryListProjection(): (
