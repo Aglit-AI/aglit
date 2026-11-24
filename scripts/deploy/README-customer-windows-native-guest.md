@@ -142,6 +142,8 @@ blanket filtering, source modification or consumer relaxation occurs.
 
 ## Baseline from the normal public Windows Desktop release
 
+New Desktop producers retain `.deploy-state/desktop-app-<40-character-source>-package.json` for each exact source. Supply the existing original receipt filename; the legacy `desktop-app-package.json` input below remains supported for old sealed builds. The guest archive reader verifies the filename against the receipt source and never migrates or reconstructs a selector.
+
 Prefer the existing normal Desktop release ZIP when producing a new public Host
 release. Build Desktop normally from the reviewed source with the public fleet
 file and its digest above in the native build environment. Use the existing

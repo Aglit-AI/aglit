@@ -39,10 +39,14 @@ const uploadedArtifacts = require('../../../scripts/deploy/delete-uploaded-artif
 const archiveSha256 = built => built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256;
 function deletePublishedPayload(built, upload) {
   try {
+    const file=receiptCustody.stateFileFor(root,'desktop-app',built.source,built.aglitDesktopEnvironment),original=receiptFiles.read(file);
+    if(!original||JSON.stringify(JSON.parse(original.bytes))!==JSON.stringify(built))throw Error('Original Desktop upload receipt changed');
     const payloads = fs.readdirSync(built.directory).filter(name => name !== uploadedArtifacts.RECEIPT);
     uploadedArtifacts.deleteUploadedArtifacts({directory: built.directory, payloads,
-      upload: {registry: 'npm', package: 'desktop-app', platform: built.platform, version: built.version,
-        sourceCommit: built.source, archiveSha256: archiveSha256(built), ...upload}});
+      upload: {...upload, registry: 'npm', package: 'desktop-app', platform: built.platform, version: built.version,
+        sourceCommit: built.source, archiveSha256: archiveSha256(built), buildReceiptSha256: original.sha256,
+        assets: built.assets, aglitDesktopEnvironment: built.aglitDesktopEnvironment}});
+    receiptFiles.unchanged(file,original);
   } catch (error) { console.warn('Uploaded Desktop payload deletion deferred: ' + error.message); }
 }
 // A re-run after deletion is complete for the same receipt, source and channel.
@@ -87,7 +91,7 @@ async function runStaging(verifyOnly) {
   // recovers a lost one, checks the qualification and then deletes the payload.
   const acknowledgeOnly = platform === 'mac' && !verifyOnly;
   const command = verifyOnly && platform !== 'mac' ? ['verify-staging'] : ['deploy', '--channel', 'staging'];
-  const file = path.join(root, '.deploy-state', 'desktop-app-staging-package.json');
+  const file = receiptCustody.stateFileFor(root, 'desktop-app', source, require('../shared/desktop-environment.cjs').descriptor('staging'));
   async function confirm() {
     const held = receiptFiles.read(file);
     if (!held) throw Error('Original native staging receipt required');
@@ -173,7 +177,31 @@ async function main() {
   if (action === 'prepare-build') {
     if (args.length) throw Error('Native build dependency preparation takes no arguments');
     verifyWindowsStagingRevision(stagingIntent);
-    return require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
+    let selection;
+    if (platform) {
+      const source=receiptCustody.sourceHead(root),scopes=[environment];
+      if (!environment && process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== undefined) {
+        if(process.env.AGLIT_PIPELINE_SOURCE_COMMIT!==source)throw Error('Desktop Pipeline build source changed');
+        scopes.push(require('../shared/desktop-environment.cjs').descriptor('staging'));
+      }
+      const missing=[];
+      for(const scope of scopes){
+        const file=receiptCustody.stateFileFor(root,'desktop-app',source,scope),held=receiptFiles.read(file);
+        if(!held){missing.push(scope);continue;}
+        const built=JSON.parse(held.bytes);receiptCustody.validateBuild(built,'desktop-app',platform);
+        if(built.source!==source||JSON.stringify(built.aglitDesktopEnvironment)!==JSON.stringify(scope)||
+          built.version!==packageVersion(root,'desktop-app',source,built.continuous)||
+          JSON.stringify(built.assets)!==JSON.stringify(await receiptCustody.assets(built.directory,built.version,'desktop-app',platform,scope)))
+          throw Error('Original Desktop source candidate changed; preserve its accepted bytes');
+        receiptFiles.unchanged(file,held);
+      }
+      if(!missing.length)return; // Later build still verifies current Native input and its seal.
+      selection=await receiptCustody.reserveSelectorBudget(root,'desktop-app',platform,missing[0],true,missing.slice(1));
+    }
+    let preparationFailure;
+    try{return await require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));}
+    catch(error){preparationFailure=error;throw error;}
+    finally{try{selection?.close();}catch(error){if(!preparationFailure)throw error;}}
   }
   if (['staging', 'staging-verify'].includes(action)) {
     if (args.length) throw Error('Native staging takes no arguments');
@@ -252,10 +280,6 @@ async function main() {
     // default, or signed once that input selects Artifact Signing.
     if (platform === 'win' && scopedStagingBuild && !['unsigned-build-only', 'signed'].includes(nativeAdmission?.policy))
       throw Error('Windows Staging build needs the Desktop native input of this runner at ~/.aglit-ai/pipelines/native-inputs/desktop-app/windows.json; the Staging runner writes it with its execution configuration');
-    if (platform === 'win') {
-      require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
-      process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT = root;
-    }
     const continuous = continuousSource(source);
     if (process.env.AGLIT_STAGING_QUALIFICATION_COMMIT === source && ['refs/heads/dev-swarm', 'refs/heads/master'].includes(process.env.AGLIT_STAGING_QUALIFICATION_REF)) {
       require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').stagingSelection(source).assertUnchanged();
@@ -297,7 +321,12 @@ async function main() {
         }
       }
     }
-    const operation = await receiptCustody.begin({ packageName: 'desktop-app', platform, sourceRoot: root, source, version, stateFile: state });
+    const operation = await receiptCustody.begin({ packageName: 'desktop-app', platform, sourceRoot: root, source, version, stateFile: state,
+      beforeAllocate: platform==='win'?()=>{
+        require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root,'packages/desktop-app'));
+        process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT=root;
+      }:undefined,
+    });
     try {
       await nativeAdmission?.verify();
       const directory = await require('../../../scripts/deploy/build-github-package.cjs').build('desktop-app', platform, windowsSigningPolicy, operation.reservation);
@@ -319,7 +348,7 @@ async function main() {
   const originalReceipt=receiptFiles.read(state);
   if(!originalReceipt)throw Error('Original native package receipt required');
   const built = JSON.parse(originalReceipt.bytes);
-  if (built.source !== source || typeof built.continuous !== 'boolean' || built.version !== packageVersion(root, 'desktop-app', source, built.continuous) || built.platform !== platform || typeof built.directory !== 'string' || !path.isAbsolute(built.directory)) throw Error('This checkout\'s native package receipt is for another source, version or platform (a newer build replaced it); promote a newer run or build this source again.');
+  if (built.source !== source || typeof built.continuous !== 'boolean' || built.version !== packageVersion(root, 'desktop-app', source, built.continuous) || built.platform !== platform || typeof built.directory !== 'string' || !path.isAbsolute(built.directory)) throw Error('This checkout\'s native package receipt is for another source, version or platform (a newer build replaced it); promote a newer qualified run; do not rebuild this published source version.');
   receiptCustody.validateBuild(built,'desktop-app',platform);
   if (!verificationChannel && deletedAfterPublish(built, channel)) {
     receiptFiles.unchanged(state,originalReceipt);
@@ -329,8 +358,8 @@ async function main() {
   let windowsSigningPolicy = policy(built.windowsSigningPolicy);
   // Publication never rebuilds. A payload that retention retired or that changed
   // fails closed here; Production then needs a newer run.
-  if (!fs.existsSync(built.directory)) throw Error('Native payload ' + built.version + ' (' + built.source.slice(0, 12) + ') was retired; promote a newer run or build this source again.');
-  if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Native payload ' + built.version + ' changed or was partly retired; promote a newer run or build this source again.');
+  if (!fs.existsSync(built.directory)) throw Error('Native payload ' + built.version + ' (' + built.source.slice(0, 12) + ') was retired; promote a newer qualified run; do not rebuild this published source version.');
+  if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Native payload ' + built.version + ' changed or was partly retired; promote a newer qualified run; do not rebuild this published source version.');
   if (platform === 'win' && process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT !== undefined) {
     const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
     const admission=await native.admit({sourceRoot:root,source,packageName:'desktop-app'});

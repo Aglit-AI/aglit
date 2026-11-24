@@ -33,7 +33,7 @@ async function packageReleaseArchive(input){
  const saved=native.held(value.buildReceipt,32768);let archive,outputLock;
  try{
   const built=JSON.parse(saved.bytes),producer=path.dirname(path.dirname(value.buildReceipt));
-  need(path.basename(value.buildReceipt)==='desktop-app-package.json'&&path.basename(path.dirname(value.buildReceipt))==='.deploy-state');
+  need(require('./package-build-receipt.cjs').isStateFile(value.buildReceipt,producer,'desktop-app',built.source,undefined));
   native.directory(producer);
   need(built&&Object.keys(built).sort().join(',')==='assets,continuous,directory,platform,source,version,windowsSigningPolicy'
    &&built.platform==='mac'&&built.windowsSigningPolicy==='signed'&&typeof built.continuous==='boolean'&&/^[a-f0-9]{40}$/.test(built.source??''));

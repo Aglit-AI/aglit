@@ -45,14 +45,14 @@ async function main(){
  const childFile=path.join(home,'native-lifecycle.cjs');
  write(childFile,`'use strict';
  const fs=require('node:fs'),path=require('node:path');
- const root=${JSON.stringify(repo)},home=${JSON.stringify(home)},source=${JSON.stringify(source)};
+ const root=${JSON.stringify(repo)},home=${JSON.stringify(home)},source=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||${JSON.stringify(source)};
  const buildModule=${JSON.stringify(path.join(root,'scripts/deploy/package-build-receipt.cjs'))};
  const retention=${JSON.stringify(path.join(root,'scripts/deploy/package-output-retention.cjs'))};
  // Collection is a separate native job: deny it before any lease/spawn.
  require.cache[retention]={id:retention,filename:retention,loaded:true,exports:{afterBuild:async()=>{throw Error('Fixture intentionally preserves output without collector');}}};
  (async()=>{
  const producer=require(buildModule),files=require(${JSON.stringify(path.join(root,'scripts/deploy/package-receipt-files.cjs'))});
- const handle=await producer.begin({sourceRoot:root,packageName:'desktop-app',platform:'mac',source,version:'1.0.1',stateFile:path.join(root,'.deploy-state/desktop-app-package.json'),home});
+ const handle=await producer.begin({sourceRoot:root,packageName:'desktop-app',platform:'mac',source,version:'1.0.1',stateFile:producer.stateFile(root,'desktop-app'),home});
  const record=JSON.parse(files.read(handle.evidence).bytes),capsule=path.dirname(handle.evidence);
  if(process.argv.includes('--fail-before-publish')){await handle.finish(false);console.log(JSON.stringify({pid:process.pid,id:record.id}));process.exitCode=1;return;}
  const allocations=require(${JSON.stringify(path.join(root,'scripts/deploy/package-output-allocation.cjs'))});
@@ -69,11 +69,11 @@ async function main(){
    begin();state.sourceAdmission=policy.admit({state,target,stateFile});persist();
    const env={...process.env,[policy.ENV]:json(state.sourceAdmission),AGLIT_PACKAGE_CD_SOURCE_COMMIT:source};
    const output=await new Promise((resolve,reject)=>{const child=spawn(process.execPath,[childFile],{env,detached:true,stdio:['ignore','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);child.once('error',reject);child.once('close',(code,signal)=>{if(code!==0)return reject(Error(stderr));childResult={pid:child.pid,code,signal};resolve(stdout);});});
-   assert.equal(JSON.parse(output).pid,childResult.pid);assert.throws(()=>policy.publication(repo,'desktop-app','mac',source,JSON.parse(files.read(path.join(repo,'.deploy-state/desktop-app-package.json')).bytes)),/command not verified/);
+   assert.equal(JSON.parse(output).pid,childResult.pid);assert.throws(()=>policy.publication(repo,'desktop-app','mac',source,JSON.parse(files.read(require('../deploy/package-build-receipt.cjs').stateFileFor(repo,'desktop-app',source,undefined)).bytes)),/command not verified/);
    return {exitCode:childResult.code,signal:childResult.signal};
  });
  await recorder.close();
- const receipt=JSON.parse(files.read(path.join(repo,'.deploy-state/desktop-app-package.json')).bytes);
+ const receipt=JSON.parse(files.read(require('../deploy/package-build-receipt.cjs').stateFileFor(repo,'desktop-app',source,undefined)).bytes);
  let admitted=policy.publication(repo,'desktop-app','mac',source,receipt);assert.ok(admitted);
  check('real child close binds selected completed receipt',()=>{assert.equal(state.execution.attempts[0].exitCode,0);assert.equal(admitted.admission.buildAttemptId,state.execution.attempts[0].id);assert.throws(()=>process.kill(childResult.pid,0),e=>e.code==='ESRCH');});
  check('closed reference rejects unknown keys',()=>assert.throws(()=>policy.publication(repo,'desktop-app','mac',source,receipt,{...admitted.reference,extra:true}),/reference/));
@@ -172,20 +172,22 @@ async function main(){
  git('mv','packages/desktop-app/code.js','docs/renamed.js');commit('Rename out of release scope');check('rename old path remains relevant',()=>assert.throws(()=>latestSourceAdmission('desktop-app','mac',source),/superseded/));
  const originalStateBytes=fs.readFileSync(stateFile);state.execution.attempts[0].status='blocked';persist();check('failed command cannot qualify saved build',()=>assert.throws(()=>policy.publication(repo,'desktop-app','mac',source,receipt),/command not verified/));fs.writeFileSync(stateFile,originalStateBytes);state.execution.attempts[0].status='succeeded';
  const admissionBytes=fs.readFileSync(state.sourceAdmission.file);fs.writeFileSync(state.sourceAdmission.file,json({...JSON.parse(admissionBytes),signature:'tampered'}));check('immutable native admission tamper denied',()=>assert.throws(()=>policy.publication(repo,'desktop-app','mac',source,receipt),/admission changed/));fs.writeFileSync(state.sourceAdmission.file,admissionBytes);
- const selected=path.join(repo,'.deploy-state/desktop-app-package.json'),preimage=fs.readFileSync(selected);fs.writeFileSync(selected,json({...receipt,version:'1.0.2'}));check('changed selected receipt denies held publication',()=>assert.throws(()=>admitted.assertUnchanged(),/changed/));fs.writeFileSync(selected,preimage);
+ const selected=require('../deploy/package-build-receipt.cjs').stateFileFor(repo,'desktop-app',source,undefined),preimage=fs.readFileSync(selected);fs.writeFileSync(selected,json({...receipt,version:'1.0.2'}));check('changed selected receipt denies held publication',()=>assert.throws(()=>admitted.assertUnchanged(),/changed/));fs.writeFileSync(selected,preimage);
  git('reset','--hard',source);
- const retryFile=path.join(home,'state/retry.json'),retryState={id:target.id,package:target.package,sha:source,signature:'retry-frozen-plan',phase:'building',sourcePolicyEligible:true},saveRetry=()=>write(retryFile,retryState);
- const retries=executionRecorder({state:retryState,target,runnerId:'agle',persist:saveRetry,publishRun:async()=>{},publishLog:async()=>{}});let failedNative;
+ write(path.join(repo,'docs/retry-cohort.md'),'fresh failed-before-selection cohort\n');let retrySource=commit('Fresh retry cohort');
+ const retryFile=path.join(home,'state/retry.json'),retryState={id:target.id,package:target.package,sha:retrySource,signature:'retry-frozen-plan',phase:'building',sourcePolicyEligible:true},saveRetry=()=>write(retryFile,retryState);
+ let retries=executionRecorder({state:retryState,target,runnerId:'agle',persist:saveRetry,publishRun:async()=>{},publishLog:async()=>{}});let failedNative;
  async function retryAttempt(fail,qualify=true){return retries.run('build',{},async begin=>{begin();delete retryState.sourceAdmission;saveRetry();if(qualify){retryState.sourceAdmission=policy.admit({state:retryState,target,stateFile:retryFile});saveRetry();}
- const env={...process.env,AGLIT_PACKAGE_CD_SOURCE_COMMIT:source};delete env[policy.ENV];if(qualify)env[policy.ENV]=json(retryState.sourceAdmission);
+ const env={...process.env,AGLIT_PACKAGE_CD_SOURCE_COMMIT:retrySource};delete env[policy.ENV];if(qualify)env[policy.ENV]=json(retryState.sourceAdmission);
  const result=await new Promise((resolve,reject)=>{const child=spawn(process.execPath,[childFile,...(fail?['--fail-before-publish']:[])],{env,detached:true,stdio:['ignore','pipe','pipe']});let out='',err='';child.stdout.on('data',b=>out+=b);child.stderr.on('data',b=>err+=b);child.once('error',reject);child.once('close',(exitCode,signal)=>{try{resolve({...JSON.parse(out),exitCode,signal});}catch{reject(Error(err));}});});
  if(fail){failedNative=result;const e=Error('isolated native build failed');Object.assign(e,{packageCommandExitCode:result.exitCode,packageCommandSignal:result.signal,packageCommandClosed:true});throw e;}assert.equal(result.exitCode,0);return result;
  });}
  await assert.rejects(retryAttempt(true),/isolated native build failed/);const failedRef={...retryState.sourceAdmission},failedProof=files.read(failedRef.file),failedOperation=path.join(home,'.aglit-ai/release-artifacts/.package-operations-desktop-app',failedNative.id,'operation.json'),failedBytes=files.read(failedOperation);
- assert.equal(retryState.execution.attempts[0].status,'blocked');await retryAttempt(false);const retryReceipt=JSON.parse(files.read(path.join(repo,'.deploy-state/desktop-app-package.json')).bytes),retryProof=policy.publication(repo,'desktop-app','mac',source,retryReceipt);
+ assert.equal(retryState.execution.attempts[0].status,'blocked');await retryAttempt(false);const retryReceipt=JSON.parse(files.read(require('../deploy/package-build-receipt.cjs').stateFileFor(repo,'desktop-app',retrySource,undefined)).bytes),retryProof=policy.publication(repo,'desktop-app','mac',retrySource,retryReceipt);
  check('actual failed build then normal retry gets fresh immutable proof',()=>{assert.ok(retryProof);assert.notEqual(retryState.sourceAdmission.file,failedRef.file);assert.equal(retryState.execution.attempts.length,2);assert.equal(retryState.execution.attempts[1].status,'succeeded');files.unchanged(failedRef.file,failedProof);files.unchanged(failedOperation,failedBytes);});
- await retryAttempt(false,false);const legacyReceipt=JSON.parse(files.read(path.join(repo,'.deploy-state/desktop-app-package.json')).bytes);
- check('actual unqualified retry clears stale proof and stays legacy',()=>{assert.equal(retryState.sourceAdmission,undefined);assert.equal(policy.publication(repo,'desktop-app','mac',source,legacyReceipt),null);assert.equal(policy.controllerAdmission(retryState,target),false);files.unchanged(failedRef.file,failedProof);files.unchanged(failedOperation,failedBytes);});await retries.close();
+ write(path.join(repo,'docs/retry-cohort.md'),'fresh legacy cohort\n');retrySource=commit('Fresh legacy cohort');await retries.close();retryState.sha=retrySource;delete retryState.execution;saveRetry();retries=executionRecorder({state:retryState,target,runnerId:'agle',persist:saveRetry,publishRun:async()=>{},publishLog:async()=>{}});
+ await retryAttempt(false,false);const legacyReceipt=JSON.parse(files.read(require('../deploy/package-build-receipt.cjs').stateFileFor(repo,'desktop-app',retrySource,undefined)).bytes);
+ check('actual unqualified retry clears stale proof and stays legacy',()=>{assert.equal(retryState.sourceAdmission,undefined);assert.equal(policy.publication(repo,'desktop-app','mac',retrySource,legacyReceipt),null);assert.equal(policy.controllerAdmission(retryState,target),false);files.unchanged(failedRef.file,failedProof);files.unchanged(failedOperation,failedBytes);});await retries.close();
  console.log(JSON.stringify({passed:results.length,cases:results,nativeChild:childResult,scope:'actual begin/publish/finish and native child closure with synthetic tiny artifacts; retention collector denied before lease; Git/HTTP fixtures; no packaging/signing/public authority/live state'},null,2));
 }
 main().catch(error=>{console.error(error.stack);process.exitCode=1;}).finally(async()=>{if(worker)await worker.terminate();for(const [k,v]of Object.entries({HOME:prior.HOME,PATH:prior.PATH,[policy.ENV]:prior.env})){if(v===undefined)delete process.env[k];else process.env[k]=v;}fs.rmSync(home,{recursive:true,force:true});});
