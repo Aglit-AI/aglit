@@ -32,6 +32,8 @@ Recent Chats defaults to All employees and Me. Filters are saved per signed-in a
 
 Web and mobile share chat settings. Renaming updates the existing chat or linked task rather than creating a replacement. Approval settings belong to the exact chat: Smart approval is the default, Auto-approve read-only asks for other actions, and Manually approve all asks for every action. The backend enforces the policy.
 
+For a floating task chat, select its title and edit the name in Task settings → Name.
+
 The stream rail opens the selected stream in the chat's viewer. Settings → Audit opens recorded frames and actions separately. Thumbnails keep their order by creation time; frame updates do not move them.
 
 Tool previews show saved proof for that execution, not a newer live frame. Opening an image or a tool detail does not focus the source. Offer a separate focus control only when the backend supplies both proof and an exact target; do not infer the target from the title or URL. The tool pill opens details when the timeline preview is clipped.
