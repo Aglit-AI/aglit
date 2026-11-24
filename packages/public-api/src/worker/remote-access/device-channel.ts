@@ -7,6 +7,8 @@
  * per-request connection, CORS and ingress overhead. See docs/remote-access/device-data-channel.md.
  */
 
+import { carryClientEdgeLocation } from './client-edge-location';
+
 export const DEVICE_CHANNEL_PATH = '/remote-access/api/channel';
 export const DEVICE_CHANNEL_PROTOCOL = 'aglit-channel-v1';
 
@@ -147,12 +149,14 @@ export function openDeviceChannel(
       for (const [name, value] of upgradeHeaders)
         if (name !== 'cookie' || message.cookies) headers.set(name, value);
       const hasBody = message.body !== undefined && message.method !== 'GET' && message.method !== 'HEAD';
-      const response = await dispatch(new Request(url, {
+      const request = new Request(url, {
         method: message.method,
         headers,
         ...(hasBody ? { body: fromBase64(message.body!) } : {}),
         signal: controller.signal,
-      } as RequestInit));
+      } as RequestInit);
+      carryClientEdgeLocation(upgrade, request);
+      const response = await dispatch(request);
       const responseHeaders: [string, string][] = [];
       // Cookies cannot cross the socket; credentials they carry stay on the HTTP handshake.
       response.headers.forEach((value, name) => {

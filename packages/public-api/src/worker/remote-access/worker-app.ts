@@ -91,6 +91,12 @@ import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
 import { isLongLivedRemoteChatProxyRequest, isNativeVoiceOfferProxyRequest } from './long-lived-proxy-request';
 import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
 import {
+  buildClientLocationPayload,
+  CLIENT_LOCATION_HEADER,
+  CLIENT_LOCATION_SIGNATURE_HEADER,
+  encodeClientEdgeLocation,
+} from './client-edge-location';
+import {
   emailDomainForLog,
   maskEmailForLog,
   trimOptionalString,
@@ -2110,6 +2116,22 @@ const createProxiedRequest = async (
       'x-aglit-worker-email-signature',
       btoa(String.fromCharCode(...new Uint8Array(emailSignature)))
     );
+    // Sign-in approvals show where the request came from; only this signed copy is trusted.
+    const clientLocation = encodeClientEdgeLocation(original);
+    if (clientLocation) {
+      const locationSignature = await crypto.subtle.sign(
+        { name: 'RSASSA-PKCS1-v1_5' },
+        privateKey,
+        new TextEncoder().encode(buildClientLocationPayload({
+          version: REMOTE_WORKER_IDENTITY_VERSION, location: clientLocation, timestamp, nonce,
+        }))
+      );
+      headers.set(CLIENT_LOCATION_HEADER, clientLocation);
+      headers.set(
+        CLIENT_LOCATION_SIGNATURE_HEADER,
+        btoa(String.fromCharCode(...new Uint8Array(locationSignature)))
+      );
+    }
   }
 
   const deviceAliasOrigin = workerIdentityDeviceId

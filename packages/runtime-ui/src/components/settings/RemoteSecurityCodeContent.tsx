@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Copy } from 'lucide-react';
 import type { RemoteTwoFactorChallenge } from '@aglit-ai/types';
 import { useTypedTranslation } from '../../i18n';
+import { SignInLocationLine, SignInLocationMap } from './RemoteSignInLocation';
 
 export function getRemoteSecurityDeviceLabel(challenge: RemoteTwoFactorChallenge, fallback: string) {
  const label = challenge.deviceLabel?.trim();
@@ -22,9 +23,21 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,o
  const requestedAt=new Date(challenge.createdAt);
  return (
           <div className={standalone ? "flex min-h-0 flex-1 flex-col gap-6" : "space-y-6"}>
-            <div className="rounded-xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] p-4">
-              <p className="break-words text-base font-semibold text-[var(--aglit-color-text)]">{device}</p>
-              <p className="mt-1 break-all text-sm text-[var(--aglit-color-text)]">{challenge.userEmail}</p>
+            <div className="overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)]">
+              <SignInLocationMap location={challenge.location} />
+              <div className="p-4">
+                <p className="break-words text-base font-semibold text-[var(--aglit-color-text)]">{device}</p>
+                <p className="mt-1 break-all text-sm text-[var(--aglit-color-secondary)]">{challenge.userEmail}</p>
+                <SignInLocationLine location={challenge.location} />
+                {Number.isFinite(requestedAt.getTime()) && (
+                  <p className="mt-1 text-xs text-[var(--aglit-color-secondary)]">
+                    Requested at{' '}
+                    <time dateTime={challenge.createdAt}>
+                      {requestedAt.toLocaleTimeString([], {hour:'numeric', minute:'2-digit', second:'2-digit'})}
+                    </time>
+                  </p>
+                )}
+              </div>
             </div>
             <p className="text-sm text-[var(--aglit-color-secondary)] leading-relaxed">
               {approved ? t('dialogs.remoteDevice.enterCode', { device }) : `Allow ${device} to sign in? Approve to reveal its security code.`}
@@ -42,26 +55,6 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,o
                 <Copy className="h-4 w-4" />
               </button>
             </div>}
-            <div className="space-y-1 text-xs text-[var(--aglit-color-secondary)]">
-              <p>
-                {t('dialogs.remoteDevice.userEmail')}:{' '}
-                <span className="font-medium text-[var(--aglit-color-text)]">{challenge.userEmail}</span>
-              </p>
-              <p>
-                {t('dialogs.remoteDevice.device')}:{' '}
-                <span className="font-medium text-[var(--aglit-color-text)]">
-                  {device}
-                </span>
-              </p>
-              {Number.isFinite(requestedAt.getTime()) && (
-                <p>
-                  Requested at{' '}
-                  <time dateTime={challenge.createdAt} className="font-medium text-[var(--aglit-color-text)]">
-                    {requestedAt.toLocaleTimeString([], {hour:'numeric', minute:'2-digit', second:'2-digit'})}
-                  </time>
-                </p>
-              )}
-            </div>
             {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
             {(!approved || onDismiss) && <div className={`flex ${standalone ? 'mt-auto shrink-0 justify-end' : 'justify-end'} gap-3 pt-4 border-t border-[var(--aglit-line-soft)]`}>
               <button
