@@ -39,7 +39,6 @@ export default function ApprovalCardPreview() {
       <Message from="employee">Opening Billing. The plan is cancelled from the red button, so I need your OK first.</Message>
       {state === 'pending' ? <ApprovalCard approval={approval} question="Click “Cancel plan” on the QA account?"
         preview={{ frameSrc: screen, overlay: { xPercent: 78.9, yPercent: 79 }, streamLabel: 'Chrome\nBilling', streamIcon: null, streamId: null, streamSessionId: null, terminalSessionId: null }}
-        header={<p className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--aglit-color-secondary)]"><span className="size-1.5 rounded-full bg-amber-500" />Needs your approval</p>}
         canDecide busy={busy} onApprove={() => decide('approve')} onReject={() => decide('reject')} onDetails={() => undefined} />
         : <p role="status" className="text-center text-xs text-[var(--aglit-color-secondary)]">{state === 'approved' ? 'Approved. The employee is continuing.' : 'Rejected with your reason.'}
           <button type="button" className="ml-2 underline" onClick={() => setState('pending')}>Show again</button></p>}
