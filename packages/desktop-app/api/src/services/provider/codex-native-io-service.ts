@@ -225,7 +225,10 @@ export class CodexNativeIoService implements NativeIoBackend {
     const revision = this.activityRevision;
     const available = () => this.child === child && Boolean(child?.pid) && !child!.killed &&
       child!.exitCode === null && child!.signalCode === null && !this.closing &&
-      this.activityRevision === revision;
+      this.activityRevision === revision && this.outputs.size > 0 && this.active === this.outputs.size &&
+      [...this.outputs.values()].every(output => Boolean(output.terminalCommand) &&
+        output.startedAtMs !== undefined) &&
+      [...this.pending.values()].every(pending => pending.method === 'command/exec');
     if (!child?.pid || !command || !available()) return null;
     try {
       // command/exec's processId is opaque and is not an OS PID. Inspect the
@@ -255,8 +258,10 @@ export class CodexNativeIoService implements NativeIoBackend {
       const realpath = (file: string): string | null => {
         try { return fs.realpathSync(file); } catch { return null; }
       };
-      const shells = rows.filter(row => row.parent === child.pid && row.uid === uid &&
-        row.elapsedSeconds !== null).map(row => ({
+      const children = rows.filter(row => row.parent === child.pid);
+      if (children.length !== this.outputs.size || children.some(row =>
+        row.uid !== uid || row.elapsedSeconds === null)) return null;
+      const shells = children.map(row => ({
         ...row,
         executable: realpath(row.command),
         startedAtMs: sampledAtMs - row.elapsedSeconds! * 1000,
@@ -267,10 +272,10 @@ export class CodexNativeIoService implements NativeIoBackend {
       const matchesByShell = new Map<number, string[]>();
       const shellByOutput = new Map<string, (typeof shells)[number]>();
       for (const [processId, output] of this.outputs) {
-        if (!output.terminalCommand || output.startedAtMs === undefined) continue;
-        if (!['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'csh', 'tcsh'].includes(path.basename(output.terminalCommand))) continue;
+        if (!output.terminalCommand || output.startedAtMs === undefined) return null;
+        if (!['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'csh', 'tcsh'].includes(path.basename(output.terminalCommand))) return null;
         const executable = realpath(output.terminalCommand);
-        if (!executable) continue;
+        if (!executable) return null;
         const candidates = shells.filter(shell => shell.executable === executable &&
           shell.startedAtMs >= output.startedAtMs! - 2_000 &&
           shell.startedAtMs <= output.startedAtMs! + 15_000);
@@ -279,6 +284,10 @@ export class CodexNativeIoService implements NativeIoBackend {
         }
         if (candidates.length === 1) shellByOutput.set(processId, candidates[0]);
       }
+      // Opaque terminal IDs have no OS PID receipt. Require a complete bijection:
+      // an unmatched exec-replaced terminal or non-TTY job must not stand in for another shell.
+      if (shellByOutput.size !== this.outputs.size || shells.some(shell =>
+        (matchesByShell.get(shell.pid) ?? []).length !== 1)) return null;
       const releasable = new Set<string>();
       for (const [processId, shell] of shellByOutput) {
         if ((matchesByShell.get(shell.pid) ?? []).length !== 1) continue;

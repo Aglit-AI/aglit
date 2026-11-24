@@ -292,22 +292,39 @@ export class AccountFolderSync {
     let fallback: ReturnType<typeof setInterval> | undefined;
     let grantRenewal: ReturnType<typeof setInterval> | undefined;
     let driveWatch: FSWatcher | undefined;
+    const retryTimers = new Set<ReturnType<typeof setTimeout>>();
     const coalesce = (refresh: () => Promise<unknown>) => {
       let running = false;
       let pending = false;
-      return () => {
+      let retry: ReturnType<typeof setTimeout> | undefined;
+      const request = () => {
         if (stopped) return;
+        if (retry) { clearTimeout(retry); retryTimers.delete(retry); retry = undefined; }
         pending = true;
         if (running) return;
         running = true;
         void (async () => {
           while (pending && !stopped) {
             pending = false;
-            await refresh().catch(() => undefined);
+            try { await refresh(); }
+            catch {
+              // A revision invalidates a read; it does not acknowledge a failed read.
+              if (!stopped) {
+                retry = setTimeout(() => {
+                  retryTimers.delete(retry!);
+                  retry = undefined;
+                  request();
+                }, 30_000 + Math.floor(Math.random() * 5_000));
+                retryTimers.add(retry);
+                retry.unref();
+              }
+              break;
+            }
           }
           running = false;
         })();
       };
+      return request;
     };
     const refreshFolders = coalesce(() => this.reconcile());
     const refreshProviders = coalesce(() => this.syncProviderCatalogs());
@@ -343,14 +360,16 @@ export class AccountFolderSync {
         }
         devicesRevision = notice.revision.revision;
       }
-      if (notice.revision?.topic === 'folders' && foldersRevision !== notice.revision.revision) {
+      if (notice.revision?.topic === 'folders' &&
+          (foldersRevision !== notice.revision.revision || notice.revision.phase === 'ready')) {
         foldersRevision = notice.revision.revision;
         refreshFolders();
         clearTimeout(convergenceTimer);
         convergenceTimer = setTimeout(refreshFolders, 65_000 + Math.random() * 5_000);
         convergenceTimer.unref();
       }
-      if (notice.revision?.topic === 'providers' && providersRevision !== notice.revision.revision) {
+      if (notice.revision?.topic === 'providers' &&
+          (providersRevision !== notice.revision.revision || notice.revision.phase === 'ready')) {
         providersRevision = notice.revision.revision;
         refreshProviders();
         if (!grantRenewal) {
@@ -366,6 +385,8 @@ export class AccountFolderSync {
     this.stopSync = () => {
       stopped = true;
       unsubscribe();
+      for (const timer of retryTimers) clearTimeout(timer);
+      retryTimers.clear();
       clearInterval(fallback);
       clearInterval(grantRenewal);
       clearTimeout(discoveryTimer);
