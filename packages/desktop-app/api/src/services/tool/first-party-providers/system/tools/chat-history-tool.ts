@@ -972,12 +972,32 @@ export class ChatHistoryTool extends BaseTool {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }
 
-    const usage = await readModelUsage({ sessionId, employeeId });
+    const [usage, runs] = await Promise.all([
+      readModelUsage({ sessionId, employeeId }),
+      container.resolve(DurableTaskRuntimeStore).list(500),
+    ]);
+    const active = buildActiveSessionStateMap(getActiveProviderInvocations(), runs);
     const normalized = normalizeConversation(conversation);
+    const sessionContext = normalized.sessionContext as Record<string, unknown>;
+    const source = sessionContext.nativeSourceSessionId;
+    const sourceState = typeof source === 'string' ? active.get(source) : undefined;
+    const activeEntry = sessionContext.nativeSelected === true && sourceState
+      ? sourceState
+      : active.get(conversation.id);
+    const { executionStatus } = resolveTodoAwareExecutionStatus(
+      activeEntry?.executionStatus ?? 'completed',
+      sessionContext
+    );
     return this.createSuccessResult(
-      { success: true, action: 'get', conversation: usage ? {
-        ...normalized, sessionContext: { ...normalized.sessionContext, usage },
-      } : normalized },
+      {
+        success: true,
+        action: 'get',
+        conversation: {
+          ...normalized,
+          executionStatus,
+          sessionContext: { ...normalized.sessionContext, ...(usage ? { usage } : {}), executionStatus },
+        },
+      },
       'system',
       `Loaded conversation ${sessionId}.`
     );
