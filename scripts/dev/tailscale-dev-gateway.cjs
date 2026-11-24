@@ -272,6 +272,7 @@ function start(filename) {
     const metroManifest = metro && metroPath === '/' && request.headers['expo-platform'] === 'ios';
     const started = performance.now();
     let upstreamMs = null, sentBytes = 0, logged = false;
+    let errorBody = '';
     let socketMs = null, connectedMs = null, reusedSocket = false, upstreamError;
     const phone = /iphone|aglit-mobile/i.test(request.headers['user-agent'] || '');
     const client = phone ? 'phone' : metroBundle || metroManifest ? 'metro' : 'other';
@@ -292,7 +293,12 @@ function start(filename) {
     for (const name of ['write', 'end']) {
       const original = response[name].bind(response);
       response[name] = (chunk, ...args) => {
-        if (typeof chunk === 'string' || ArrayBuffer.isView(chunk)) sentBytes += Buffer.byteLength(chunk, typeof args[0] === 'string' ? args[0] : undefined);
+        if (typeof chunk === 'string' || ArrayBuffer.isView(chunk)) {
+          sentBytes += Buffer.byteLength(chunk, typeof args[0] === 'string' ? args[0] : undefined);
+          // Keep the start of an uncompressed 5xx body: Dev API errors are short JSON codes.
+          if (response.statusCode >= 400 && errorBody.length < 300 && !response.getHeader('content-encoding'))
+            errorBody += Buffer.from(chunk).toString('utf8', 0, 300);
+        }
         return original(chunk, ...args);
       };
     }
@@ -302,14 +308,21 @@ function start(filename) {
       const ms = Math.round(performance.now() - started);
       if (!stagingRequest && destination.port === config.apiPort && !events &&
           !String(response.getHeader('content-type') || '').includes('event-stream') &&
-          (upstreamError || response.statusCode >= 500 || ms >= 1000)) {
-        const route = health ? 'health' : requestPath.startsWith('/remote-access/') ? 'remote_access' : 'other';
+          (upstreamError || response.statusCode >= 500 || ms >= 1000 ||
+            [401, 402, 403].includes(response.statusCode))) {
+        // Throttle per route and status class so a steady 401 can't hide a 503.
+        const route = (health ? 'health' : requestPath.startsWith('/remote-access/') ? 'remote_access' : 'other') +
+          (response.statusCode >= 400 && response.statusCode < 500 ? '_' + response.statusCode : '');
         const now = performance.now();
         if (now - (lastDevApiIssueByRoute.get(route) ?? -Infinity) >= 10_000) {
           lastDevApiIssueByRoute.set(route, now);
           console.warn(JSON.stringify({event: 'private-dev-api-proxy-issue', at: new Date().toISOString(),
             gatewayPid: process.pid, route, client, complete, ms, socketMs, connectedMs, reusedSocket, upstreamMs,
-            upstreamError, status: response.headersSent ? response.statusCode : null, sentBytes}));
+            upstreamError, status: response.headersSent ? response.statusCode : null, sentBytes,
+            // Which route and which error code: ids are masked, only a JSON `error` code is kept.
+            method: request.method, path: requestPath.replace(/[0-9a-f]{8,}(?:-[0-9a-f]{4,})*/gi, ':id').slice(0, 120),
+            error: (() => { try { return String(JSON.parse(errorBody).error ?? '').slice(0, 80) || undefined; } catch { return undefined; } })(),
+            unavailable: response.getHeader('x-aglit-dev-unavailable') || undefined}));
         }
       }
       const moduleFailure = /^\/remote-access\/(?:@|src\/|node_modules\/)/.test(request.url.split('?')[0]) &&
