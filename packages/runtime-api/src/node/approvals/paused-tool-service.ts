@@ -447,10 +447,12 @@ export class PausedToolService {
       return;
     }
     this.pruneFinalizedSessionApprovals(sessionId);
+    // Requests in one chat are decided in request order: the oldest pending one is the
+    // chat's paused action, and the next follows it once it is decided.
     const latestPendingEntry =
       Array.from(this.pendingApprovals.values())
         .filter(entry => entry.sessionId === sessionId && entry.status === 'pending' && (!entry.userInputRequest || this.hasExecutionOwner(entry.id)))
-        .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
+        .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt))[0] ??
       null;
     const hasPending = latestPendingEntry !== null;
     this.bindings.setSessionPendingApproval(sessionId, hasPending, {

@@ -331,7 +331,9 @@ export class EmployeeToolApprovals {
 
     const message = (options.message || '').trim();
     const unknownIntentBehavior = options.unknownIntentBehavior ?? 'reject';
-    const latest = pendingApprovals[pendingApprovals.length - 1];
+    // A typed decision answers the request shown in the chat: the oldest pending one.
+    const latest = [...pendingApprovals]
+      .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt))[0];
     const fallbackToolName = latest.presentation.resolvedToolId || latest.toolName;
     const fallbackSessionId = latest.sessionId || sessionId;
 

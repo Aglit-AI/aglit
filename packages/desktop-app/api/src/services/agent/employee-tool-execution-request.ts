@@ -788,14 +788,6 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
       if (hiddenToolCallRequested && !consumerMode && toolApprovalMode !== 'intelligent') {
         requiresApproval = false;
       }
-      const normalizedToolAction =
-        typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
-      const isApprovalResolverTool =
-        toolName === 'p1_approvals' ||
-        (toolName === 'p1_system' &&
-          (normalizedToolAction === 'approve' ||
-            normalizedToolAction === 'reject' ||
-            normalizedToolAction === 'list'));
       const executeToolsChildCall = _meta.executeToolsChildCall === true;
       if (forceDesktopApprovalsForExecuteTools && !executeToolsChildCall) {
         args = await this.ports.enrichExecuteToolsBatchPreviewArgs({
@@ -834,13 +826,9 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         hiddenToolCallRequested: hiddenToolCallRequested && !consumerMode,
         executeToolsChildCall,
       });
-      // One original call owns each decision. Do not chain another approval onto it.
-      if (requiresRuntimeApproval && requestSessionId && !isApprovalResolverTool &&
-          this.ports.toolApprovalService.listPendingApprovalsForSession(requestSessionId).length > 0) {
-        res.status(409).json({ jsonrpc: '2.0', id: req.body.id || null,
-          error: { code: -32000, message: 'Another tool is awaiting approval in this chat.' } });
-        return;
-      }
+      // One original call owns each decision. A later call in the same chat publishes its own
+      // pending approval and waits on that one only, queued behind the earlier requests
+      // (the oldest is shown first); it never resolves or waits on another call's approval.
       let approvalStatusForMetadata: 'pending' | 'approved' | 'rejected' | 'not_required' =
         requiresRuntimeApproval ? 'pending' : 'not_required';
       const approvalBypassReason:
