@@ -1648,13 +1648,26 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return true;
     };
 
-    const verifyAccount = async () => {
-      const email = await fetchRemoteAuthenticatedAccountEmail({
-        isCurrent: isCurrentAuthCheck,
-        onUnauthenticated: () => setAccountScopeEmail(null),
-      });
-      if (email && isCurrentAuthCheck()) setAccountScopeEmail(email);
-      return email;
+    // The account comes from public authentication, never from a computer. One
+    // read is shared per auth check, so the early read below and the device flow's
+    // own confirmation do not each wait for /users/me. A null result is not
+    // reused: a later step may follow a public account restoration.
+    let accountCheck: Promise<string | null> | null = null;
+    let accountScopeWithdrawn = false;
+    const verifyAccount = (): Promise<string | null> => {
+      if (accountCheck) return accountCheck;
+      const check = (async () => {
+        const email = await fetchRemoteAuthenticatedAccountEmail({
+          isCurrent: isCurrentAuthCheck,
+          onUnauthenticated: () => setAccountScopeEmail(null),
+        });
+        if (email && isCurrentAuthCheck() && !accountScopeWithdrawn) setAccountScopeEmail(email);
+        return email;
+      })();
+      accountCheck = check;
+      void check.then(email => { if (!email && accountCheck === check) accountCheck = null; },
+        () => { if (accountCheck === check) accountCheck = null; });
+      return check;
     };
 
     // A device that was ready moments ago stays the right UI through a short
@@ -1721,6 +1734,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
 
     const showUnauthenticatedRemoteLogin = (message: string | null = null) => {
+      accountScopeWithdrawn = true;
       setIsInitializing(false);
       setAccountScopeEmail(null);
       setAuthenticatedAccountUsesUserOauth(false);
@@ -1817,6 +1831,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
     }
+
+    // Mount the account shell (chat dock, computer list, notifications) from the
+    // public account while the selected computer answers. Its device check can
+    // take the full proxy timeout when that computer is offline or overloaded;
+    // that must degrade only its own surface, never the whole Console. This is
+    // UI scope only: runtime readiness still requires the verified device session.
+    if (effectiveDeviceId && !dockAccountEmailRef.current) void verifyAccount();
 
     authCheckInFlightScopeRef.current = authScopeKey;
     setAuthResponseDiagnostic(null);
@@ -1996,10 +2017,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         // Establish the public/native account before any account-scoped key lookup
         // or signed device bootstrap. Device metadata is not an account authority.
         const publicAccountEmail = (restored?.session && restored.authenticatedEmail)
-          || await fetchRemoteAuthenticatedAccountEmail({
-            isCurrent: isCurrentAuthCheck,
-            onUnauthenticated: () => setAccountScopeEmail(null),
-          });
+          || await verifyAccount();
         if (!isCurrentAuthCheck()) return;
         if (publicAccountEmail) setAccountScopeEmail(publicAccountEmail);
         const authenticatedAccountEmail = publicAccountEmail ?? getRemoteUserEmail();
