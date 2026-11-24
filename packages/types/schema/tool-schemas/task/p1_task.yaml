@@ -363,6 +363,9 @@ p1_task:
           - createdAt
           - updatedAt
         properties:
+          usage:
+            $ref: '../model-usage.yaml#/$defs/ModelUsage'
+            readOnly: true
           attentionReason:
             type: [string, 'null']
             description: Persisted actionable acceptance or review gap, visible in Needs attention.
