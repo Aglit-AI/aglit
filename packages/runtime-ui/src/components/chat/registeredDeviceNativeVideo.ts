@@ -4,6 +4,7 @@ import {
   findSpsPps,
   nalsToLengthPrefixed,
   splitAnnexBNals,
+  withNoReorderVui,
 } from './registeredDeviceNativeAnnexB';
 
 const NATIVE_VIDEO_CAPTURE_FPS = 15;
@@ -140,6 +141,7 @@ export async function createRegisteredNativeVideo(
   let stopped = false;
   let configured = false;
   let needsKey = true;
+  let parameterSetsInDescription = false;
   let firstFrame = true;
   let videoCursorFree = false;
   let resolveReady!: (mediaStream: MediaStream) => void;
@@ -271,7 +273,11 @@ export async function createRegisteredNativeVideo(
         if (kind === 2) {
           const sets = findSpsPps(nals);
           if (!sets) throw new Error('Native video keyframe omitted SPS/PPS');
-          const description = avcCFromSpsPps(sets.sps, sets.pps);
+          // Declare that Baseline never reorders so the decoder outputs each
+          // frame at once instead of holding ~5 frames (see withNoReorderVui).
+          const noReorderSps = withNoReorderVui(sets.sps);
+          parameterSetsInDescription = noReorderSps != null;
+          const description = avcCFromSpsPps(noReorderSps ?? sets.sps, sets.pps);
           const exactConfig = {
             codec: `avc1.${Array.from(sets.sps.subarray(1, 4))
               .map(value => value.toString(16).padStart(2, '0'))
@@ -292,7 +298,9 @@ export async function createRegisteredNativeVideo(
         if (decoder.decodeQueueSize > 24) continue;
         const sampleNals = nals.filter(nal => {
           const type = nal[0] & 0x1f;
-          return type !== 9;
+          // The rewritten SPS lives in the decoder description; an in-band
+          // copy would restore the original reorder window.
+          return type !== 9 && !(parameterSetsInDescription && (type === 7 || type === 8));
         });
         decoder.decode(
           new EncodedVideoChunk({
