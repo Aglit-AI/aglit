@@ -199,7 +199,7 @@ export function TaskTriggerSettingsView({
             <div className="fixed inset-0 z-[100030] flex items-end justify-center p-4 sm:items-center">
               <button
                 type="button"
-                className="absolute inset-0 bg-black/35"
+                className="aglit-motion-fade absolute inset-0 bg-black/35"
                 aria-label="Close task triggers"
                 onClick={() => setOpen(false)}
               />
@@ -207,7 +207,9 @@ export function TaskTriggerSettingsView({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="task-triggers-title"
-                className="relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
+                data-appearance-surface="dialog"
+                data-dialog-layout="modal"
+                className="aglit-motion-dialog relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>

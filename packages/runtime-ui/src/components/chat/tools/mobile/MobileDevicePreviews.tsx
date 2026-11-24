@@ -200,7 +200,7 @@ const IPhoneControlDialog = memo(function IPhoneControlDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/65 px-3 py-4 backdrop-blur-[3px] sm:px-6 sm:py-8"
+      className="aglit-motion-fade fixed inset-0 z-[100020] flex items-center justify-center bg-black/35 px-3 py-4 sm:px-6 sm:py-8"
       role="presentation"
       onMouseDown={event => {
         if (event.target === event.currentTarget) {
@@ -212,7 +212,9 @@ const IPhoneControlDialog = memo(function IPhoneControlDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="iphone-controls-title"
-        className="flex max-h-[92vh] w-[min(94vw,32rem)] flex-col overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)]"
+        data-appearance-surface="dialog"
+        data-dialog-layout="modal"
+        className="aglit-motion-dialog flex max-h-[92vh] w-[min(94vw,32rem)] flex-col overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)]"
       >
         <header className="relative border-b border-neutral-200 px-4 py-3">
           <h2

@@ -83,8 +83,8 @@ export function RemoteAccountSettings() {
         ? <LocalAccountSettings onClose={onClose}>{settings}</LocalAccountSettings>
         : settings
       : null}
-    {verificationScope && verificationScope === currentScope ? <div role="dialog" aria-modal="true" aria-label="Verify connection"
-      className="fixed inset-0 z-[100020] overflow-y-auto bg-white">
+    {verificationScope && verificationScope === currentScope ? <div role="dialog" aria-modal="true" aria-label="Verify connection" data-motion-state="open"
+      className="aglit-motion-page fixed inset-0 z-[100020] overflow-y-auto bg-white">
       <DeferredSettingsDialog title="Verify connection" onClose={() => setVerificationScope(null)} load={loadVerification}
         dialogProps={{ onComplete: () => setVerificationScope(null), onCancel: () => setVerificationScope(null) }} />
     </div> : null}
