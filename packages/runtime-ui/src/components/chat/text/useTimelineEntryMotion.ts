@@ -29,8 +29,8 @@ export function useTimelineEntryMotion(
             { opacity: 1, translate: 'none' },
           ],
           {
-            duration: Number.parseFloat(motion.getPropertyValue('--aglit-motion-medium')) || 200,
-            easing: motion.getPropertyValue('--aglit-motion-ease').trim() || 'ease-out',
+            duration: Number.parseFloat(motion.getPropertyValue('--aglit-motion-base')) || 180,
+            easing: motion.getPropertyValue('--aglit-ease-out').trim() || 'ease-out',
           }
         );
         animationsRef.current.add(animation);

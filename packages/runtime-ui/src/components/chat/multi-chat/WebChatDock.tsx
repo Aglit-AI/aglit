@@ -855,7 +855,7 @@ const MiniChat = memo(function MiniChat({
                 </button>
               </>
             ) : (
-              <p className="aglit-motion-loading px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>Loading chat…</p>
+              <p className="aglit-skeleton-bar px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>Loading chat…</p>
             )}
           </div>
         ) : null}
@@ -1129,7 +1129,7 @@ export function WebChatDock({
                 />
                 {!chat.minimized && (
                   <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-center">
-                    {restoringSavedChats ? <span className="aglit-motion-loading" role="status">Loading chat…</span> : (
+                    {restoringSavedChats ? <span className="aglit-skeleton-bar" role="status">Loading chat…</span> : (
                       <>
                         <p>Couldn’t open this saved chat.</p>
                         <button type="button" onClick={onRetryRestore}

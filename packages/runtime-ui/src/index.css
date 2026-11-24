@@ -13,7 +13,6 @@
 
 @import './aglit-brand.css';
 @import './dark-appearance.css';
-@import './motion.css';
 
 @tailwind base;
 @tailwind components;
