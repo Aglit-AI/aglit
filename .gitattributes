@@ -5,3 +5,6 @@
 
 # Native build admission compares committed environment files byte for byte.
 .env* text eol=lf
+
+# Dependency patches must reach native parsers as their committed LF bytes.
+*.patch text eol=lf
