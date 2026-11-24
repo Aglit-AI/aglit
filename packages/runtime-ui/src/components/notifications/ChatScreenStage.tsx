@@ -1,8 +1,9 @@
 import type { LiveStream } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, Send } from 'lucide-react';
-import { runtimeAPI } from '../../api/runtime-api';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { runtimeAPI, type SendMessageAttachmentInput } from '../../api/runtime-api';
+import { useAttachmentStore } from '../../stores/attachmentStore';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { getLatestTerminalText, getLatestVisualPath, isTerminalStream } from '../../stores/liveStreamStore';
 import { fetchTextWithSignedHeaders, resolveSessionAssetSrc, SecureImage } from '../shared/SecureMedia';
@@ -66,25 +67,24 @@ export async function readChatActivity(scope: ChatScope, signal?: AbortSignal): 
   return value instanceof Date ? value.toISOString() : String(value ?? '');
 }
 
-/** A glass input with a send button, for a quick instruction to the employee. */
-export function GlassComposer({ value, onChange, onSubmit, placeholder, disabled, busy, label, emptySubmitLabel }: {
-  value: string; onChange: (value: string) => void; onSubmit: () => void;
-  placeholder: string; disabled?: boolean; busy?: boolean; label: string;
-  /** When set, sending with an empty box is allowed and does this (e.g. Continue). */
-  emptySubmitLabel?: string;
-}) {
-  const empty = !value.trim();
-  return <form data-swipe-ignore className="aglit-glass-inset flex items-center gap-2 rounded-full py-1 pl-4 pr-1"
-    onSubmit={event => { event.preventDefault(); if ((!empty || emptySubmitLabel) && !disabled) onSubmit(); }}>
-    <input value={value} disabled={disabled} aria-label={label} placeholder={placeholder} maxLength={4000}
-      enterKeyHint="send" onChange={event => onChange(event.target.value)}
-      className="min-w-0 flex-1 bg-transparent py-1.5 text-base text-[var(--aglit-color-text)] placeholder:text-[var(--aglit-color-secondary)] focus:outline-none sm:text-sm" />
-    <button type="submit" aria-label={empty && emptySubmitLabel ? emptySubmitLabel : 'Send'} title={empty && emptySubmitLabel ? emptySubmitLabel : undefined}
-      disabled={disabled || (empty && !emptySubmitLabel)}
-      className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-neutral-950 text-white disabled:opacity-30">
-      {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Send size={15} aria-hidden="true" />}
-    </button>
-  </form>;
+/** Props every Notifications card gives the shared chat input: files and camera, no queue, voice or screen capture. */
+export const notificationComposerProps = {
+  showUnsafeWarning: false, layout: 'inline', voiceAvailable: false, voiceModeActiveOverride: false,
+  showEnqueueButtonOverride: false, awaitingSuggestedReply: true,
+  allowAppCapture: false, allowAudioCapture: false, allowVideoCapture: false, allowSketchCapture: false,
+} as const;
+
+/** The chat input's attached files, ready to send; `clear` removes them once sent. */
+export async function readComposerAttachments(key: string) {
+  const store = useAttachmentStore.getState();
+  const pending = store.getPendingAttachments(key);
+  const attachments: SendMessageAttachmentInput[] = await Promise.all(pending.map(async item => ({
+    name: item.name || item.file.name || 'attachment',
+    mimeType: item.mimeType || item.file.type || 'application/octet-stream',
+    size: item.size ?? item.file.size,
+    base64: await store.readAttachmentAsBase64(item.file),
+  })));
+  return { attachments, clear: () => store.consumePendingAttachments(key, pending) };
 }
 
 /**

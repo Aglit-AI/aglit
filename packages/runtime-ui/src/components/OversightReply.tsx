@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 
 import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
 import { glassButtonClass, glassSecondaryClass } from './glass/LiquidGlass';
-import { GlassComposer } from './notifications/ChatScreenStage';
+import { notificationComposerProps, readComposerAttachments } from './notifications/ChatScreenStage';
+import { ChatInputPanel } from './chat/shared/ChatInputPanel';
+import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { OversightItem } from './approvalOversightModel';
 
 type Reply = Extract<OversightItem, { kind: 'reply' }>;
@@ -40,6 +42,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
   const sending = useRef(false);
   const submission = useRef<{ text: string; id: string } | null>(null);
   const { deviceId, employeeId, sessionId } = row;
+  const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -58,8 +61,12 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
 
   const send = async () => {
     const text = draft.trim();
-    if (!ready || !text || sending.current) return;
+    if (!ready || sending.current) return;
+    const files = await readComposerAttachments(attachmentKey);
+    const { attachments } = files;
+    if (!text && !attachments.length) return;
     if (onSend) {
+      files.clear();
       const id = crypto.randomUUID();
       onSend(async () => {
         const inventory = await runtimeAPI.listApprovalOversight(sessionId, employeeId, { deviceId });
@@ -68,7 +75,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
           throw new Error('This reply request has changed.');
         }
         const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-        const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id });
+        const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id, attachments });
         if (!result.success || result.sessionId !== sessionId) throw new Error('The reply could not be confirmed.');
       });
       return;
@@ -86,9 +93,10 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
       if (submission.current?.text !== text) submission.current = { text, id: crypto.randomUUID() };
       const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
       const result = await client.sendMessage(text, employeeId, sessionId, {
-        deviceId, clientMessageId: submission.current.id,
+        deviceId, clientMessageId: submission.current.id, attachments,
       });
       if (!result.success || result.sessionId !== sessionId) throw new Error('The reply could not be confirmed.');
+      files.clear();
       onAnswered();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not send your reply.');
@@ -102,8 +110,9 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
   return <div className="space-y-3">
     {!ready && !error && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading reply request…</p>}
     {prompt && <p className="line-clamp-6 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--aglit-color-text)]">{prompt}</p>}
-    {ready && <GlassComposer value={draft} onChange={setDraft} onSubmit={() => void send()}
-      placeholder="Reply…" disabled={busy} busy={busy} label="Your reply" />}
+    {ready && <div data-swipe-ignore><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+      attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
+      onSendClick={() => void send()} followUpDisabled={busy} isLoadingOverride={busy} placeholder="Reply…" /></div>}
     {ready && onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     {error && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
