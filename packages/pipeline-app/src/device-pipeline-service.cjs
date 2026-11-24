@@ -823,11 +823,12 @@ function createDevicePipelineService(options = {}) {
             (!Number.isFinite(lastObservation) || cancellationAt > lastObservation ||
              observedAt < lastObservation || observedAt - lastObservation >= 60_000);
           // Receipt events drive prompt observation. Also poll stale references
-          // so a lost completion event cannot retain closed work indefinitely.
-          // Missing admissions use the same bounded recovery interval.
+          // so a lost or deferred completion event costs at most a minute. At
+          // five minutes, 19 of 792 remote completions (2026-11-24) reached
+          // their successors 4-5 min late. Missing admissions use the same interval.
           if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation && !sendCancellation) {
             const retryStaleObservation =
-              (observedAt < lastObservation || observedAt - lastObservation >= 5 * 60_000);
+              (observedAt < lastObservation || observedAt - lastObservation >= 60_000);
             if (!attempt.remoteReceiptReady && !retryStaleObservation) continue;
             if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < 60_000) continue;
           }
