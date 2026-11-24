@@ -108,6 +108,11 @@ $defs:
           - critical
           - null
         description: Kernel memory pressure (macOS); warn or critical marks the device pressured even when memoryPercent is below its threshold.
+      swapPercent:
+        type:
+          - number
+          - 'null'
+        description: Swap used as a percent of total swap; at or above thresholds.swapPercent marks the device pressured. Null when swap is unknown or not configured.
       thresholds:
         type: object
         additionalProperties: false
@@ -116,6 +121,7 @@ $defs:
           - cpuCorePercent
           - cpuCoreRatio
           - memoryPercent
+          - swapPercent
         properties:
           systemCpuPercent:
             type: number
@@ -124,6 +130,8 @@ $defs:
           cpuCoreRatio:
             type: number
           memoryPercent:
+            type: number
+          swapPercent:
             type: number
   P1EmployeeCapacityAvailable:
     type: object

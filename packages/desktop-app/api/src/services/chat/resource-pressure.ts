@@ -7,6 +7,7 @@ export interface ProviderDispatchResourceGuardThresholds {
   cpuCorePercent: number;
   cpuCoreRatio: number;
   memoryPercent: number;
+  swapPercent: number;
 }
 
 export interface ProviderDispatchResourceGuardDecision {
@@ -21,6 +22,7 @@ export interface ProviderDispatchResourceGuardDecision {
   saturatedCpuCoreCount: number | null;
   memoryPercent: number | null;
   memoryPressureLevel: 'normal' | 'warn' | 'critical' | null;
+  swapPercent: number | null;
   thresholds: ProviderDispatchResourceGuardThresholds;
 }
 
@@ -46,6 +48,7 @@ export const resolveProviderDispatchResourceGuardThresholds = (
   cpuCorePercent: readFiniteNumber(env.AGLIT_PROVIDER_DISPATCH_CPU_CORE_PERCENT, 90),
   cpuCoreRatio: readFiniteNumber(env.AGLIT_PROVIDER_DISPATCH_CPU_CORE_RATIO, 0.9),
   memoryPercent: readFiniteNumber(env.AGLIT_PROVIDER_DISPATCH_MEMORY_PERCENT, 95),
+  swapPercent: readFiniteNumber(env.AGLIT_PROVIDER_DISPATCH_SWAP_PERCENT, 85),
 });
 
 export const evaluateProviderDispatchResourcePressure = (
@@ -57,6 +60,14 @@ export const evaluateProviderDispatchResourcePressure = (
   const cpuCoreCount = metrics.system.cpuCoreCount ?? null;
   const memoryPercent = metrics.system.memoryPercent ?? null;
   const memoryPressureLevel = metrics.system.memoryPressureLevel ?? null;
+  const swapUsedBytes = metrics.system.swapUsedBytes ?? null;
+  const swapTotalBytes = metrics.system.swapTotalBytes ?? null;
+  // Same sysctl sample as the kernel level; no swap configured means unknown, not zero.
+  const swapPercent =
+    typeof swapUsedBytes === 'number' && typeof swapTotalBytes === 'number' &&
+    Number.isFinite(swapUsedBytes) && Number.isFinite(swapTotalBytes) && swapTotalBytes > 0
+      ? Math.round((swapUsedBytes / swapTotalBytes) * 1000) / 10
+      : null;
   const saturatedCpuCoreCount = Array.isArray(metrics.system.cpuCorePercents)
     ? metrics.system.cpuCorePercents.filter(percent => percent >= thresholds.cpuCorePercent).length
     : (metrics.system.saturatedCpuCoreCount ?? null);
@@ -79,7 +90,11 @@ export const evaluateProviderDispatchResourcePressure = (
   // own pressure level is the authoritative memory overload signal when it is known.
   const kernelMemoryPressure =
     memoryPressureLevel === 'warn' || memoryPressureLevel === 'critical';
-  const pressured = (highSystemCpu && highCpuCoreSaturation) || highMemory || kernelMemoryPressure;
+  // The kernel level drops back to normal between bursts while the working set is
+  // still swapped out (Agle: 19 of 20 GB swap at load 48-83 read "normal"), so a
+  // nearly full swap file is pressure on its own.
+  const highSwap = typeof swapPercent === 'number' && swapPercent >= thresholds.swapPercent;
+  const pressured = (highSystemCpu && highCpuCoreSaturation) || highMemory || kernelMemoryPressure || highSwap;
   const shouldAlert = mode !== 'off' && pressured;
   const shouldBlock = mode === 'block' && pressured;
   const cpuText =
@@ -90,7 +105,8 @@ export const evaluateProviderDispatchResourcePressure = (
       : 'CPU core saturation unknown';
   const memoryText =
     (typeof memoryPercent === 'number' ? `memory ${memoryPercent}%` : 'memory unknown') +
-    (memoryPressureLevel ? ` (kernel pressure ${memoryPressureLevel})` : '');
+    (memoryPressureLevel ? ` (kernel pressure ${memoryPressureLevel})` : '') +
+    (typeof swapPercent === 'number' ? `, swap ${swapPercent}%` : '');
 
   return {
     mode,
@@ -106,6 +122,7 @@ export const evaluateProviderDispatchResourcePressure = (
     saturatedCpuCoreCount,
     memoryPercent,
     memoryPressureLevel,
+    swapPercent,
     thresholds,
   };
 };
