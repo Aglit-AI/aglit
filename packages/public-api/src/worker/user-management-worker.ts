@@ -4599,9 +4599,7 @@ app.post('/create-with-oauth', async c => {
       }
     }
 
-    const session = await authService.createSession(user, {
-      persistentNative: c.env.__aglitNativeBuiltin?.persistentSession === true,
-    });
+    const session = await authService.createSession(user);
 
     const persistSessionTokens = authService
       .storeSessionTokens(session.sessionId, {
