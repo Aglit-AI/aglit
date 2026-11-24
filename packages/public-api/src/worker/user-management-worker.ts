@@ -5987,11 +5987,12 @@ async function publishDevicesChanged(env: WorkerContext['env'], userId: string):
 // Desktop runtimes re-read this roster for every private-device channel step
 // (several per second across a team), and each read costs a team directory
 // call plus per-device KV reads. Overlapping and back-to-back reads by the same
-// account share one result for 2 s after it completes. A removed or disabled
-// computer may therefore stay listed for up to 2 s (accepted by Allen,
-// 2026-11-23). Registration writes handled by this isolate clear shared results
-// before and after they run; failures are never shared.
-const DEVICE_LIST_SHARE_MS = 2_000;
+// account share one result for 30 s after it completes, so clients polling every
+// few seconds cost one catalog read per window. A removed or disabled computer may
+// therefore stay listed for up to 30 s (accepted by Allen, 2026-11-24, after
+// pollers drained WORKSPACE_DEVICES reads). Registration writes handled by this
+// isolate clear shared results before and after they run; failures are never shared.
+const DEVICE_LIST_SHARE_MS = 30_000;
 const DEVICE_LIST_SHARE_LIMIT = 500;
 const sharedDeviceLists = new Map<string, { expiresAt: number; body: Promise<unknown> }>();
 const clearSharedDeviceLists: MiddlewareHandler = async (_c, next) => {
