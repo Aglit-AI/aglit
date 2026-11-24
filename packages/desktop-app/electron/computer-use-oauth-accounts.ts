@@ -19,7 +19,13 @@ import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/
  * provider's own page in this computer's browser; tokens stay in native custody and
  * never cross the model tool. Accounts appear through the normal model catalog.
  */
-export type ComputerUseOAuthProvider = 'grok' | 'muse' | 'antigravity';
+export type ComputerUseOAuthProvider = 'grok' | 'muse' | 'claude' | 'antigravity';
+/** Providers signed in and refreshed by the bundled OAuth helper, then served through LiteLLM. */
+type LibraryProvider = 'muse' | 'claude';
+const LIBRARY: Record<LibraryProvider, { label: string; litellm: 'meta' | 'anthropic' }> = {
+  muse: { label: 'Muse', litellm: 'meta' },
+  claude: { label: 'Claude', litellm: 'anthropic' },
+};
 
 const GROK_ISSUER = 'https://auth.x.ai';
 // The official Grok client; createOriginalGrokCredentialReader refreshes with it.
@@ -51,7 +57,7 @@ function claim(provider: ComputerUseOAuthProvider) {
 export async function startComputerUseOAuthSignIn(storage: FileStorageManager, provider: ComputerUseOAuthProvider,
   assertCaller: () => Promise<unknown>): Promise<void> {
   if (provider === 'grok') return startGrok(storage, assertCaller);
-  if (provider === 'muse') return startMuse(storage, assertCaller);
+  if (provider === 'muse' || provider === 'claude') return startLibrarySignIn(storage, provider, assertCaller);
   if (provider === 'antigravity') return openAntigravity();
   throw Error('Sign-in unavailable for this provider');
 }
@@ -121,12 +127,12 @@ async function startGrok(storage: FileStorageManager, assertCaller: () => Promis
   })();
 }
 
-// ── Muse ──────────────────────────────────────────────────────────────────────
+// ── Muse and Claude (bundled OAuth helper) ───────────────────────────────────
 
 let vault: LocalAccountVault | undefined;
 function protectedVault() {
   if (vault) return vault;
-  if (process.platform !== 'darwin' || !app.isReady()) throw Error('Muse sign-in on this computer needs the Mac app');
+  if (process.platform !== 'darwin' || !app.isReady()) throw Error('Sign-in on this computer needs the Mac app');
   const root = path.join(app.getPath('userData'), 'computer-use-oauth-accounts');
   const key = new LocalAccountKeyStore(root, safeStorage).initialize();
   try { vault = new LocalAccountVault(path.join(root, 'accounts'), key, {}); }
@@ -146,26 +152,29 @@ const appPublisherRequirement = () => publisherRequirement ??= process.platform 
       resolve(team ? `=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "${team}"` : undefined);
     }));
 const profileRoot = () => path.join(app.getPath('userData'), 'computer-use-oauth-accounts', 'oauth-profiles');
+/** Whether this app bundles the helper that signs in without a provider CLI. */
+export const computerUseOAuthLibraryAvailable = () => process.platform === 'darwin' && fs.existsSync(oauthLibraryPath());
 
-async function startMuse(storage: FileStorageManager, assertCaller: () => Promise<unknown>) {
+async function startLibrarySignIn(storage: FileStorageManager, provider: LibraryProvider, assertCaller: () => Promise<unknown>) {
+  const { label } = LIBRARY[provider];
   const { owner, assertOwner } = await modelOwner(storage);
   const live = async () => { await assertOwner(); await assertCaller(); };
   await live();
-  if (!fs.existsSync(oauthLibraryPath())) throw Error('Muse sign-in needs the latest Aglit on this computer');
+  if (!fs.existsSync(oauthLibraryPath())) throw Error(`${label} sign-in needs the latest Aglit on this computer`);
   const accounts = protectedVault();
-  const { signal, release } = claim('muse');
+  const { signal, release } = claim(provider);
   const { customerOAuthAccount } = await import('../../host-app/electron/customer-oauth-account');
   // Return once the sign-in page is open; the flow keeps waiting for the person.
   let opened!: () => void;
   const ready = new Promise<void>(resolve => { opened = resolve; });
-  const run = customerOAuthAccount({ provider: 'muse', mode: 'connect', ownerId: owner.ownerId, vault: accounts, signal,
+  const run = customerOAuthAccount({ provider, mode: 'connect', ownerId: owner.ownerId, vault: accounts, signal,
     executable: oauthLibraryPath(), profileRoot: profileRoot(), assertOwner: live,
     macPublisherRequirement: await appPublisherRequirement(),
     // Meta's fallback page needs a code; it is shown on this computer, where the person signs in.
     oauthWindow: () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find(window => !window.isDestroyed()) ?? null,
     async openOAuthUrl(url) { await live(); await shell.openExternal(url); opened(); } });
   void run.then(() => { void prepareComputerUseOAuthConnections(storage).catch(() => undefined); },
-    error => console.warn('[ComputerUseOAuth] Muse sign-in did not complete:', error instanceof Error ? error.message : error))
+    error => console.warn(`[ComputerUseOAuth] ${label} sign-in did not complete:`, error instanceof Error ? error.message : error))
     .finally(release);
   await Promise.race([ready, run.then(() => undefined)]);
 }
@@ -185,70 +194,74 @@ async function openAntigravity() {
 
 let mounted: { ownerId: string; sessionId: string; signature: string; lifetime: AbortController } | undefined;
 
-/** Mounts this owner's vault Muse accounts into the local model catalog. */
+/** Mounts this owner's vault Muse and Claude accounts into the local model catalog. */
 export async function prepareComputerUseOAuthConnections(storage: FileStorageManager) {
   if (process.platform !== 'darwin' || !app.isReady()) return;
   const root = path.join(app.getPath('userData'), 'computer-use-oauth-accounts');
   if (!fs.existsSync(root)) return;
   const { owner, assertOwner } = await modelOwner(storage);
-  const accounts = protectedVault().list(owner.ownerId).filter(account => account.provider === 'muse');
-  const signature = JSON.stringify(accounts.map(account => [account.id, account.models]));
+  const accounts = protectedVault().list(owner.ownerId)
+    .filter((account): account is typeof account & { provider: LibraryProvider } => account.provider === 'muse' || account.provider === 'claude');
+  const signature = JSON.stringify(accounts.map(account => [account.provider, account.id, account.models]));
   if (mounted?.ownerId === owner.ownerId && mounted.sessionId === owner.sessionId && mounted.signature === signature) return;
   mounted?.lifetime.abort();
   const lifetime = new AbortController();
   mounted = { ...owner, signature, lifetime };
   const live = async () => { lifetime.signal.throwIfAborted(); await assertOwner(); lifetime.signal.throwIfAborted(); };
   for (const account of accounts) {
-    const id = 'local:muse:' + account.id;
-    const models = account.models.map(model => ({ id: model, name: model, provider: 'muse' as const }));
-    const scope = { ownerId: owner.ownerId, accountId: account.id, provider: 'muse' as const };
+    const provider = account.provider, { label, litellm } = LIBRARY[provider];
+    const id = `local:${provider}:${account.id}`;
+    const models = account.models.map(model => ({ id: model, name: model, provider }));
+    const scope = { ownerId: owner.ownerId, accountId: account.id, provider };
     const readBinding = async () => {
       await live();
-      let bytes = protectedVault().credential(owner.ownerId, account.id, 'muse');
+      let bytes = protectedVault().credential(owner.ownerId, account.id, provider);
       try {
         let binding = nativeInferenceBinding(scope, bytes, models);
         if ((binding.expiresAt ?? Infinity) <= Date.now() + 60_000) {
           bytes.fill(0);
-          await refreshMuse(owner.ownerId, account.id, live);
-          bytes = protectedVault().credential(owner.ownerId, account.id, 'muse');
+          await refreshLibraryAccount(provider, owner.ownerId, account.id, live);
+          bytes = protectedVault().credential(owner.ownerId, account.id, provider);
           binding = nativeInferenceBinding(scope, bytes, models);
         }
         await live();
         return binding;
       } finally { bytes.fill(0); }
     };
-    const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: account.id, provider: 'meta',
+    const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: account.id, provider: litellm,
       python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, signal: lifetime.signal, assertOwner: live, readBinding });
     mountLocalModelConnection(owner.ownerId, id, async (): Promise<LocalModelConnection> => {
       let expiresAt: number | undefined, available = models.length > 0;
       try { expiresAt = (await readBinding()).expiresAt; } catch { available = false; }
-      return { id, name: 'Muse account', kind: 'local', available, expiresAt, models, native_voice: false,
+      return { id, name: `${label} account`, kind: 'local', available, expiresAt, models, native_voice: false,
         credentialInfo: { email: null, location: 'Aglit protected accounts' },
         async readCredential(model) {
-          if (!models.some(value => value.id === model)) throw Error('Muse model unavailable');
+          if (!models.some(value => value.id === model)) throw Error(`${label} model unavailable`);
           return readBinding();
         },
         async dispatch(request, signal) {
           await live();
-          if (!models.some(value => value.id === request.model)) throw Error('Muse model unavailable');
+          if (!models.some(value => value.id === request.model)) throw Error(`${label} model unavailable`);
           return transport.dispatch(Buffer.from(JSON.stringify(request)), signal);
         } };
     }, lifetime.signal);
   }
 }
 
-let refreshing: Promise<void> | undefined;
-async function refreshMuse(ownerId: string, accountId: string, live: () => Promise<void>) {
-  return refreshing ??= (async () => {
+const refreshing = new Map<string, Promise<void>>();
+async function refreshLibraryAccount(provider: LibraryProvider, ownerId: string, accountId: string, live: () => Promise<void>) {
+  const pending = refreshing.get(accountId);
+  if (pending) return pending;
+  const run = (async () => {
     const { startOAuthProxyLibrary } = await import('../../model-proxy-service/src/oauth-proxy-library');
     const controller = new AbortController();
-    const credential = protectedVault().credential(ownerId, accountId, 'muse');
+    const credential = protectedVault().credential(ownerId, accountId, provider);
     fs.mkdirSync(profileRoot(), { recursive: true, mode: 0o700 });
     let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
     try {
-      library = await startOAuthProxyLibrary({ provider: 'muse', executable: oauthLibraryPath(), profileRoot: profileRoot(),
+      library = await startOAuthProxyLibrary({ provider, executable: oauthLibraryPath(), profileRoot: profileRoot(),
         macPublisherRequirement: await appPublisherRequirement(), signal: controller.signal, assertOwner: live, credential,
-        async persistCredential(bytes) { await live(); protectedVault().rotate(ownerId, accountId, 'muse', bytes); } });
+        async persistCredential(bytes) { await live(); protectedVault().rotate(ownerId, accountId, provider, bytes); } });
       await library.refreshCredential();
       await library.persistRefresh();
     } finally {
@@ -256,5 +269,7 @@ async function refreshMuse(ownerId: string, accountId: string, live: () => Promi
       controller.abort();
       await library?.close().catch(() => undefined);
     }
-  })().finally(() => { refreshing = undefined; });
+  })().finally(() => { refreshing.delete(accountId); });
+  refreshing.set(accountId, run);
+  return run;
 }
