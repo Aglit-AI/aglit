@@ -5,6 +5,7 @@ import { modelProxyAction } from '../../setup/model-proxy-action';
 import { AnchoredMenu } from '../../AnchoredMenu';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId } from '../../../api/private-native-runtime';
 import { customerHostConfiguredEmployeeId } from '../../../api/customer-host-transport';
+import { isElectronDesktopContext } from '../../../config/electron-desktop-context';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
@@ -297,7 +298,7 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
       <div className="p-5">
         {setupTarget === setupScope ? <AgentSettingsDeviceContext.Provider value={props.deviceId ?? routeDeviceId ?? undefined}>
           <Suspense fallback={<p role="status">Loading model settings…</p>}>
-            <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts remoteDevice={!setupMatchesRoute} />
+            <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts remoteDevice={!setupMatchesRoute || (!isMobileNativeRuntimeView() && !isElectronDesktopContext())} />
           </Suspense>
         </AgentSettingsDeviceContext.Provider> : <p role="status">The selected computer changed. Reopen this to add accounts or models.</p>}
       </div>
