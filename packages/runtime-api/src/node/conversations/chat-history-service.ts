@@ -202,7 +202,7 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
 
-const readTodoSummaryContext = async (
+export const readTodoSummaryContext = async (
   sessionPath: string
 ): Promise<Record<string, unknown> | null> => {
   const todoPath = path.join(sessionPath, 'todo-list.json');

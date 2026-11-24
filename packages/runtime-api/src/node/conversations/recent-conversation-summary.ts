@@ -1,4 +1,4 @@
-import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
+import type { ConversationSummary, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import type { DurableTaskRun, DurableTaskRunState } from '../tasks/durable-task-runtime-store';
 
 export type ConversationExecutionStatus =
@@ -13,6 +13,7 @@ type ActiveSessionState = {
   status?: 'starting' | 'active' | 'paused' | 'stopped' | 'ended';
   hasPendingApproval?: boolean;
   awaitingUserMessage?: boolean;
+  blockingReason?: string;
   executionStatus?: ConversationExecutionStatus;
 };
 
@@ -20,6 +21,7 @@ type SerializedActiveSessionState = {
   status: 'active' | 'paused' | 'stopped' | 'ended';
   hasPendingApproval: boolean;
   awaitingUserMessage: boolean;
+  blockingReason?: string;
   executionStatus: ConversationExecutionStatus;
 };
 
@@ -36,6 +38,7 @@ export interface RecentConversationSummaryPayload {
   hasErrors: boolean;
   hasPendingApproval: boolean;
   awaitingUserMessage?: boolean;
+  blockingReason?: string;
   pausedAction?: unknown;
   preview?: string;
   status: 'active' | 'paused' | 'completed';
@@ -56,6 +59,7 @@ export const buildActiveSessionStateMap = (
     status?: 'starting' | 'active' | 'stopped' | 'ended';
     hasPendingApproval?: boolean;
     awaitingUserMessage?: boolean;
+    pausedAction?: SessionPausedAction | null;
   }>,
   durableRuns: readonly DurableTaskRun[] = []
 ): Map<string, SerializedActiveSessionState> => {
@@ -65,10 +69,20 @@ export const buildActiveSessionStateMap = (
     if (!session.sessionId) {
       continue;
     }
+    const action = session.pausedAction;
+    let blockingReason: string | undefined;
+    if (action?.status === 'pending' && session.awaitingUserMessage) {
+      blockingReason = action.userInputRequest?.questions.map(question => question.question.trim()).filter(Boolean).join('\n') || action.message;
+    } else if (action?.status === 'pending' && session.hasPendingApproval) {
+      blockingReason = action.tool?.arguments.sensitive_text === true
+        ? 'Approval required'
+        : action.approvalRequest || action.message || action.permission?.description;
+    }
     activeSessionMap.set(session.sessionId, {
       status: session.status === 'starting' ? 'active' : (session.status ?? 'active'),
       hasPendingApproval: session.hasPendingApproval ?? false,
       awaitingUserMessage: session.awaitingUserMessage ?? false,
+      ...(blockingReason ? { blockingReason } : {}),
       executionStatus:
         session.hasPendingApproval === true || session.awaitingUserMessage === true
           ? 'blocked'
@@ -102,6 +116,7 @@ export const buildActiveSessionStateMap = (
       status: executionStatus === 'blocked' ? 'paused' : 'active',
       hasPendingApproval: liveEntry?.hasPendingApproval ?? false,
       awaitingUserMessage: liveEntry?.awaitingUserMessage ?? false,
+      ...(liveEntry?.blockingReason ? { blockingReason: liveEntry.blockingReason } : {}),
       executionStatus,
     });
   }
@@ -154,7 +169,11 @@ export const serializeRecentConversationSummary = (
   if (activeEntry?.status === 'stopped' && activeEntry.awaitingUserMessage === true) {
     status = 'paused';
   }
-  const executionStatus = activeEntry?.executionStatus ?? (nativeActive && !activeEntry ? 'running' : 'completed');
+  const nominalExecutionStatus = activeEntry?.executionStatus ?? (nativeActive && !activeEntry ? 'running' : 'completed');
+  const todoSummary = sessionContext?.todoSummary as { unresolved?: number } | undefined;
+  const unfinished = nominalExecutionStatus === 'completed' && (todoSummary?.unresolved ?? 0) > 0;
+  const executionStatus = unfinished ? 'interrupted' : nominalExecutionStatus;
+  if (unfinished) status = 'paused';
   const awaitingUserMessage = activeEntry?.awaitingUserMessage === true;
   const serializedSessionContext = sessionContext
     ? { ...Object.fromEntries(Object.entries(sessionContext).filter(([key]) => key !== 'workspaceId')), executionStatus, awaitingUserMessage }
@@ -187,6 +206,7 @@ export const serializeRecentConversationSummary = (
     hasErrors: fullConversation.hasErrors === true,
     hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
     awaitingUserMessage,
+    ...(executionStatus === 'blocked' && activeEntry?.blockingReason ? { blockingReason: activeEntry.blockingReason } : {}),
     ...(fullConversation.pausedAction ? { pausedAction: fullConversation.pausedAction } : {}),
     ...(typeof fullConversation.preview === 'string' ? { preview: fullConversation.preview } : {}),
     status,

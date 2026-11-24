@@ -22,6 +22,7 @@ export function buildPendingTodoFollowUp(input: {
   todos: PendingTodo[];
   blocker?: string | null;
   failure?: string | null;
+  hasRunningTask?: boolean;
 }): string {
   const listed = input.todos.slice(0, MAX_LISTED_TODOS)
     .map(todo => `- [${todo.status}] ${clip(todo.content || todo.id, 200)}`);
@@ -39,9 +40,12 @@ export function buildPendingTodoFollowUp(input: {
     '1. Do the next concrete step on one of these todos now, then mark it done or update it with what changed. ' +
       'Unblock yourself first: resolve credentials and sign-ins through the managed-device credential lookup in the standing policies, ' +
       'and restore Dev or other runtimes yourself through their supported launcher or reload, keeping the original profile and active work.',
-    '2. If the blocker will clear on its own (Dev or a URL becoming healthy, a release or Pipeline commit landing, a time), ' +
-      'call p1_system action="wait" with until and end the turn; the task wakes automatically. ' +
-      'For another task, action or device finishing, p1_task action="pause_until" also works.',
+    input.hasRunningTask
+      ? '2. If the blocker will clear on its own (Dev or a URL becoming healthy, a release or Pipeline commit landing, a time), ' +
+        'call p1_system action="wait" with until and end the turn after it confirms the wait. ' +
+        'For another task, action or device finishing, p1_task action="pause_until" also works.'
+      : '2. If the blocker will clear shortly, call p1_system action="wait" with seconds (up to 300) and omit until. ' +
+        'For a longer blocker, tell the user what is pending and what would let you resume; no automatic wake-up is scheduled.',
     '3. Only as a last resort, for a step that truly needs a human (a physical approval, a device only they hold), ' +
       'call request_user_input once with every such step batched into one concrete ask. ' +
       'Never ask the user for work you are allowed to do yourself.',
@@ -236,7 +240,8 @@ export async function queuePendingTodoFollowUp(options: {
     return false;
   }
   const blocker = await options.readBlocker?.().catch(() => null);
-  const content = buildPendingTodoFollowUp({ todos: state.todos, blocker, failure: options.failure });
+  const hasRunningTask = await hasRunningTaskForHint(sessionId).catch(() => false);
+  const content = buildPendingTodoFollowUp({ todos: state.todos, blocker, failure: options.failure, hasRunningTask });
   const { unresolvedIds, latestInputSequence } = state;
   const messageId =
     'pending-todo:' +
@@ -297,4 +302,10 @@ export async function queuePendingTodoFollowUp(options: {
     return false;
   });
   return true;
+}
+
+async function hasRunningTaskForHint(sessionId: string): Promise<boolean> {
+  const { container } = await import('tsyringe');
+  const { TaskExecutionService } = await import('../task/task-execution-service');
+  return Boolean(await container.resolve(TaskExecutionService).getActiveTaskForSession(sessionId));
 }

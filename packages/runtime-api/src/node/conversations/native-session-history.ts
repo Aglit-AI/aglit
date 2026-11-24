@@ -18,7 +18,8 @@ import { resolveSessionPath } from './session-path-resolver';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from '../../../provider/codex-history-custody.cjs';
 import { createCodexHistoryIndexReader, createCodexHistoryListProjection } from '../../../provider/codex-history-index.cjs';
 import { readNativeTaskCreationMessage } from './native-task-lifecycle';
-import { readRecentSessionTimelineEntries } from './session-timeline-log';
+import { countSessionTimelineToolExecutions, readRecentSessionTimelineEntries } from './session-timeline-log';
+import { readTodoSummaryContext } from './chat-history-service';
 
 
 export class NativeHistoryAccessError extends Error { readonly status = 403; }
@@ -1144,6 +1145,14 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   for (const summary of conversations) {
     const entry = pageBindings.get(summary.id)!;
     if (!entry.scope.foreignProfile) await persistNativeSessionHistory(storage, entry.scope, entry.binding, entry.select);
+    if (summary.sessionContext?.nativeSelected && !entry.scope.deviceNative && !entry.scope.foreignProfile) {
+      const [todoSummary, totalToolCalls] = await Promise.all([
+        readTodoSummaryContext(entry.scope.sessionPath),
+        countSessionTimelineToolExecutions(entry.scope.sessionPath),
+      ]);
+      summary.toolExecutionCount = totalToolCalls;
+      summary.sessionContext = { ...summary.sessionContext, totalToolCalls, ...(todoSummary ? { todoSummary } : {}) };
+    }
     Object.assign(summary, await withLinkedTaskTitle(summary));
   }
   return { conversations, totalCount: sorted.length,

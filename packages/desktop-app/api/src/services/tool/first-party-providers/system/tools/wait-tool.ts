@@ -155,7 +155,7 @@ export class WaitTool extends BaseTool {
     const task = await scheduler.getActiveTaskForSession(sessionId);
     if (!task)
       return this.createErrorResult(
-        'Durable waits need a running task in this chat. Use seconds (up to 300) for a short wait.',
+        'No running task is attached to this chat, so no wake-up was scheduled. For a short wait, call p1_system wait again with seconds (up to 300) and omit until. If a durable wake-up is required, use a running task; otherwise tell the user what is still pending.',
         { windowId: 'system' });
     const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
     const prepared = durableWait.prepareDurableWait({
