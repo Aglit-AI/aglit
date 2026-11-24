@@ -144,7 +144,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [Agent execution and hourly task auditing](architecture/agent-task-auditing.md) — Replies end the current provider turn.
 - [Browser read response contract](architecture/browser-read-response-contract.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Open automation registry and historical Codex hooks](architecture/codex-native-control-streams.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
+- [Native control results and streams](architecture/codex-native-control-streams.md) — Codex uses p1_browser_use and p1_computer_use through the authenticated Aglit registry.
 - [Thin Codex runtime cutover](architecture/codex-native-runtime-cutover.md) — The target is a proxy around the existing Codex app-server adapter, augmented by Aglit's MCP policy and UI projection.
 - [Customer download continuous delivery](architecture/customer-download-cd.md) — Customer downloads are separate from managed-host migration and guest desktop rollouts.
 - [Customer guest native browser validation](architecture/customer-guest-native-readiness.md) — The installed state is separate from readiness.
@@ -305,7 +305,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Sunsetting polling: push and replay (design)](remote-access/polling-sunset.md) — Status: design, November 23, 2026.
 - [Route continuity during reconnects](remote-access/route-reconnect-continuity.md) — The address-bar device/workspace route owns navigation.
 - [Runtime generation request routing](remote-access/runtime-generation-request-routing.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Scoped navigation authentication](remote-access/scoped-navigation-login.md) — Scoped document navigation uses the public worker's consolidated deny-by-default boundary before any device tunnel, bootstrap, cached fallback, or applicatio…
+- [Scoped navigation authentication](remote-access/scoped-navigation-login.md) — The public authentication boundary checks scoped document requests before dispatching to a device tunnel, bootstrap, cached fallback, or app shell.
 - [Session verification availability](remote-access/session-verification-availability.md) — Remote session verification must distinguish an invalid session from an unavailable session store.
 - [Shared desktop input admission](remote-access/shared-desktop-input-admission.md) — A device desktop has one registered producer.
 - [Remote-access storage contention](remote-access/storage-contention.md) — SQLite WAL permits concurrent readers but only one writer across the active runtime, draining runtime and supervisor.
