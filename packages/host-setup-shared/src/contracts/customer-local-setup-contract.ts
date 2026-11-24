@@ -159,6 +159,8 @@ export interface CustomerLocalSetupState {
   /** Main derives these documents from the selected original image and engine. */
   setupTerms?:import('./customer-computer-setup').ComputerSetupTerms;
   resourceOffer?: ComputerSetupResourceOffer;
+  /** Whole GB free on the host volume holding the mini computer. */
+  hostFreeGB?: number;
   configurationAvailable: boolean;
   /** A historical draft is displayed as Codex recovery choices until explicitly saved. */
   requiresConfigurationSave?: boolean;
@@ -195,6 +197,8 @@ export interface CustomerLocalSetupState {
     providerAccountCopies?: Partial<Record<CustomerLocalProvider, 'not-copied' | 'copying' | 'ready'>>;
     nativeValidation?: CustomerLocalNativeValidation;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
+    /** Latest guest setup failure since configuration last succeeded; mapped to known messages in the UI. */
+    lastSetupFailure?: { error: string; at: number; count: number };
     configuration?: {
       state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'waiting-for-codex-installation' | 'ready' | 'error';
       employeeId?: string;

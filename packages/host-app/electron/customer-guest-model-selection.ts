@@ -121,7 +121,7 @@ export async function startCustomerGuestModelSelection(deps: {
       lifetime.signal.addEventListener('abort', stop, { once: true }); if (lifetime.signal.aborted) stop();
       child.on('error', stop); child.stdin.on('error', stop); child.stdout.on('data', b => { output += b; if (output.length > 4096) stop(); });
       child.once('close', code => { if (kill) clearTimeout(kill); lifetime.signal.removeEventListener('abort', stop); children.delete(child);
-        failed || code !== 0 || lifetime.signal.aborted ? reject(Object.assign(new Error(configurationFailure?(configurationFailure.action==='browser-readiness'?'Guest browser setup verification failed: ':'Guest employee configuration failed: ')+configurationFailure.code:'Guest model setup unavailable'),{modelFailure:{phase:modelPhase,status:code,...(publisherReason?{reason:publisherReason}:{})},...(configurationFailure?{configurationFailure}:{})})) : resolve(output); });
+        failed || code !== 0 || lifetime.signal.aborted ? reject(Object.assign(new Error(configurationFailure?(configurationFailure.action==='browser-readiness'?'Guest browser setup verification failed: ':'Guest employee configuration failed: ')+configurationFailure.code:modelPhase==='health'?'Guest model health check failed':'Guest model setup unavailable'),{modelFailure:{phase:modelPhase,status:code,...(publisherReason?{reason:publisherReason}:{})},...(configurationFailure?{configurationFailure}:{})})) : resolve(output); });
       child.stdin.end(JSON.stringify(data));
     });
   };
