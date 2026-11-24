@@ -935,6 +935,8 @@ interface RecentConversationsPanelProps {
   hideHeader?: boolean;
   /** The header search bar types the query; the panel shows no search field of its own. */
   externalSearch?: boolean;
+  /** Put the cursor in the search field on open (the phone search button). */
+  autoFocusSearch?: boolean;
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
@@ -962,6 +964,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeTaskConversations = true,
   hideHeader = false,
   externalSearch = false,
+  autoFocusSearch = false,
   compact = false,
   selectedEmployeeDeviceId,
   onEmployeeSelect,
@@ -2935,6 +2938,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           onClear={clearSearch}
           placeholder={t('chat.searchPlaceholder')}
           searching={isSearching}
+          autoFocus={autoFocusSearch}
         />
         )}
         {filterButton}

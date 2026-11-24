@@ -12,6 +12,7 @@ type ChatSearchInputProps = {
   className?: string;
   inputClassName?: string;
   onFocus?: () => void;
+  autoFocus?: boolean;
   onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
 };
 
@@ -27,7 +28,15 @@ export function ChatSearchInput({
   inputClassName = 'h-9 text-xs',
   onFocus,
   onKeyDown,
+  autoFocus = false,
 }: ChatSearchInputProps) {
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  // Focus after the opening animation; the page composer may claim focus first.
+  React.useEffect(() => {
+    if (!autoFocus) return;
+    const timer = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 120);
+    return () => window.clearTimeout(timer);
+  }, [autoFocus]);
   return (
     <div className={`aglit-chat-search-input relative min-w-0 ${className}`}>
       <Search
@@ -40,6 +49,7 @@ export function ChatSearchInput({
         value={value}
         onChange={event => onChange(event.target.value)}
         onFocus={onFocus}
+        ref={inputRef}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
         aria-label={ariaLabel ?? placeholder}

@@ -11,7 +11,7 @@ import { runRouteTransition } from '@/utils/appNavigation';
 import React, { useCallback, useRef, useState } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { FolderOpen, ListTodo, Menu, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
+import { FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User } from 'lucide-react';
 import { requestConversationSearch } from '@/utils/conversationSearchHandoff';
 import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 
@@ -25,6 +25,8 @@ import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
 import aglitWordmark from './aglit-wordmark.svg?inline';
+
+const COMPACT_HEADER_QUERY = '(max-width: 639px)';
 
 type EmployeePageHeaderProps = {
   selector: React.ReactNode;
@@ -84,6 +86,17 @@ export function EmployeePageHeader({
   const chatSearchRef = useRef<HTMLDivElement | null>(null);
   const chatSearchTimer = useRef<number | undefined>(undefined);
   const [chatSearchQuery, setChatSearchQuery] = useState('');
+  // Phones have no room for the search bar; they get a search button instead.
+  const [compactHeader, setCompactHeader] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(COMPACT_HEADER_QUERY).matches
+  );
+  React.useEffect(() => {
+    const media = window.matchMedia(COMPACT_HEADER_QUERY);
+    const update = () => setCompactHeader(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
       onToggleChats?.();
@@ -149,19 +162,19 @@ export function EmployeePageHeader({
     });
   }
 
-  const recentChats = showChatToggle && onToggleChats && !React.isValidElement(chatsPanel) ? (
+  const recentChats = showChatToggle && onToggleChats && (compactHeader || !React.isValidElement(chatsPanel)) ? (
     <div className="relative">
       <button
         ref={chatsMenuRef}
         type="button"
         onClick={onToggleChats}
         className={`aglit-remote-header-icon-button relative ${chatsOpen ? 'is-active' : ''}`}
-        aria-label="Recent chats"
+        aria-label="Search chats"
         aria-expanded={chatsOpen}
         aria-haspopup="dialog"
-        title="Recent chats"
+        title="Search chats"
       >
-        <MessageCircle className="h-4 w-4" aria-hidden="true" />
+        <Search className="h-4 w-4" aria-hidden="true" />
       </button>
       <AnchoredMenu
         isOpen={Boolean(chatsOpen && chatsPanel)}
@@ -182,7 +195,9 @@ export function EmployeePageHeader({
             role="dialog"
             aria-label="Recent chats"
           >
-            {chatsPanel}
+            {compactHeader && React.isValidElement<{ autoFocusSearch?: boolean }>(chatsPanel)
+              ? React.cloneElement(chatsPanel, { autoFocusSearch: true })
+              : chatsPanel}
           </div>
         ) : null}
       </AnchoredMenu>
@@ -201,7 +216,7 @@ export function EmployeePageHeader({
   const searchPanel = React.isValidElement<{ externalSearch?: boolean }>(chatsPanel)
     ? React.cloneElement(chatsPanel, { externalSearch: true })
     : null;
-  const chatSearch = showChatToggle && onToggleChats && searchPanel ? (
+  const chatSearch = showChatToggle && onToggleChats && searchPanel && !compactHeader ? (
     <div className="aglit-header-chat-search-slot flex min-w-0 flex-1 justify-center"
       style={isElectronDesktopContext() ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
       <div ref={chatSearchRef} className="aglit-header-chat-search w-full max-w-[420px]">
@@ -218,7 +233,7 @@ export function EmployeePageHeader({
           onKeyDown={event => {
             if (event.key === 'Escape' && chatsOpen) onToggleChats();
           }}
-          placeholder={typeof window !== 'undefined' && window.innerWidth < 640 ? 'Search' : 'Search chats'}
+          placeholder="Search chats"
           ariaLabel="Search chats"
           inputClassName="h-9 text-sm"
         />
