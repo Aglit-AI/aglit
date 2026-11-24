@@ -16,6 +16,8 @@
 if (process.env.AGLIT_DESKTOP_ENVIRONMENT && process.env.AGLIT_DESKTOP_ENVIRONMENT !== 'staging')
   throw Error('The application fast lane is Staging only');
 process.env.AGLIT_DESKTOP_ENVIRONMENT = 'staging';
+// Selects the retained-bytes classifier in eligibility and packaging (runtime-source-compatibility.cjs).
+process.env.AGLIT_STAGING_APPLICATION_LANE = '1';
 
 const fs = require('node:fs');
 const os = require('node:os');

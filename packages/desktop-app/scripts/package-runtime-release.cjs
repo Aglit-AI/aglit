@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { sourceChangesSupportRuntimeRelease } = require('./utils/runtime-source-compatibility.cjs');
+const { sourceChangesSupportRuntimeRelease, stagingLaneNativeInputs, stagingApplicationLane } = require('./utils/runtime-source-compatibility.cjs');
 const { packRuntimeRelease, sha } = require('../api/src/services/deploy/runtime-release.cjs');
 const stableFiles = [
   'electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js',
@@ -30,7 +30,11 @@ async function packageRuntime(options) {
   }
   git(['merge-base', '--is-ancestor', baseline.gitCommit, options.source]);
   const changed = git(['diff', '--name-only', baseline.gitCommit, options.source]).split('\n').filter(Boolean);
-  if (!sourceChangesSupportRuntimeRelease(changed)) {
+  // The Staging application lane classifies by what an update actually retains;
+  // every other caller (including Production) keeps the original classifier.
+  const lane = stagingApplicationLane();
+  if (lane ? changed.some(stagingLaneNativeInputs({ repo, from: baseline.gitCommit, to: options.source, baselineRoot: options.baselineRoot }))
+    : !sourceChangesSupportRuntimeRelease(changed)) {
     throw Object.assign(Error('Changed dependencies or native/controller code require a full installer'), { code: 'runtime_baseline_mismatch' });
   }
   const infoPath = path.join(options.root, 'dist-electron/desktop-app/build-info.json');

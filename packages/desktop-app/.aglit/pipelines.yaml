@@ -19,12 +19,18 @@ watch:
   - /packages/sdk
   - /packages/shared-ui
   - /packages/types
+# Steps run from the repository root (root package.json scripts). A runner holds
+# one target package at a time, and the Desktop and CLI native build holds
+# packages/desktop-app for ~12 min; this pipeline has its own checkout, so it
+# need not wait for that custody.
 stages:
   - id: build
     name: Sign application update (Miki)
-    command: pnpm run deploy:staging-application
+    command: pnpm run desktop:staging-application
+    workingDirectory: .
     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: apply
     name: Update Agle Staging
-    command: pnpm run deploy:staging-application-apply
+    command: pnpm run desktop:staging-application-apply
+    workingDirectory: .
     employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
