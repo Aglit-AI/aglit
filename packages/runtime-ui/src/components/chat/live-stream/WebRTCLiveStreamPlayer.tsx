@@ -79,6 +79,7 @@ type WebRTCLiveStreamPlayerProps = {
   stream: LiveStream;
   /** Exact owner and registered target of media; independent of the displayed stream ID. */
   mediaScopeKey?: string | null;
+  deviceFrameKey?: string | null;
   onRetryConnection?: () => void;
   nativeDesktopPreviewKey?: string | null;
   floatingRightContent?: ReactNode;
@@ -299,6 +300,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   showControls = true,
   stream,
   mediaScopeKey,
+  deviceFrameKey,
   onRetryConnection,
   nativeDesktopPreviewKey,
   floatingRightContent,
@@ -431,8 +433,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   ]);
   const basePreservedFrameKey = buildPreservedWebRtcFrameKey(stream.sessionId, stream.streamId);
   const preservedFrameKey =
-    basePreservedFrameKey && mediaScopeKey
-      ? JSON.stringify([mediaScopeKey, basePreservedFrameKey])
+    mediaScopeKey && (deviceFrameKey || basePreservedFrameKey)
+      ? deviceFrameKey ?? JSON.stringify([mediaScopeKey, basePreservedFrameKey])
       : null;
   const preservedFrameKeyRef = useRef(preservedFrameKey);
   const videoFrameKeyRef = useRef(preservedFrameKey);
