@@ -44,6 +44,9 @@ const METRICS: Metric[] = [
     value: g => ratio(g.user_stops * 100, g.turns), format: per },
   { id: 'work', label: 'Working time per turn', hint: 'Turn time minus time waiting on a person. Counted from this update onward.', better: -1,
     value: g => ratio(g.working_ms, g.timed_turns), format: minutes, detail: g => `${minutes(g.working_ms)} over ${g.timed_turns} turns` },
+  { id: 'worktotal', label: 'Total working time', hint: 'All model working time in the window, excluding waits on a person.',
+    value: g => g.timed_turns ? g.working_ms : undefined, format: minutes,
+    detail: g => `${minutes(g.waiting_ms)} waiting on people` },
   { id: 'throughput', label: 'Tasks done per work hour', hint: 'Completed tasks per hour of model working time.', better: 1,
     value: g => g.working_ms >= 600_000 ? ratio(g.tasks_completed, g.working_ms / 3_600_000) : undefined, format: per },
   { id: 'in', label: 'Input tokens per chat', hint: 'All input tokens, including cached.', better: -1,
@@ -116,6 +119,15 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     return [metric.id, values.length > 1 ? (metric.better === 1 ? Math.max(...values) : Math.min(...values)) : undefined] as const;
   })), [compared]);
   const reporting = devices.filter(device => device.model_benchmarks).length;
+  const filling = devices.filter(device => device.benchmark_history === 'running').map(device => device.name);
+  const work = useMemo(() => {
+    let working = 0, waiting = 0;
+    for (const device of devices) for (const row of device.model_benchmarks ?? []) {
+      if (row.interrupted && !includeInterrupted) continue;
+      working += row.working_ms; waiting += row.waiting_ms;
+    }
+    return { working, waiting };
+  }, [devices, includeInterrupted]);
 
   if (!totals.chats) return <p className="text-sm text-neutral-600 dark:text-neutral-400">
     No evaluation counters yet. Computers report them once they run this version.
@@ -125,9 +137,14 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
       <span className="font-semibold text-neutral-900 dark:text-neutral-100">{totals.chats.toLocaleString()}</span> chats active in the past 7 days
       on {reporting} {reporting === 1 ? 'computer' : 'computers'} ·{' '}
       <span className={totals.interrupted / totals.chats > 0.2 ? 'font-semibold text-amber-700 dark:text-amber-400' : 'font-semibold text-neutral-900 dark:text-neutral-100'}>
-        {pct(totals.interrupted / totals.chats)}</span> hit a system failure. Counters only, never task content.{' '}
+        {pct(totals.interrupted / totals.chats)}</span> hit a system failure ·{' '}
+      <span className="font-semibold text-neutral-900 dark:text-neutral-100">{minutes(work.working)}</span> of model work,{' '}
+      {minutes(work.waiting)} waiting on people. Counters only, never task content.{' '}
       <span className="font-medium text-emerald-700 dark:text-emerald-400">Green</span> marks the best group for a metric.
     </p>
+    {filling.length > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+      Filling in history from chat timelines on {filling.join(', ')}. Refresh in a minute for working time and quits before this update.
+    </p>}
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <div role="radiogroup" aria-label="Compare by" className="flex flex-wrap gap-1">
         {DIMENSIONS.map(dimension => <button key={dimension.id} type="button" role="radio" aria-checked={by === dimension.id}
@@ -178,7 +195,7 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
       </li>)}
     </ul>
     <p className="text-xs text-neutral-500 dark:text-neutral-400">
-      Questions, approvals and tokens are counted from Nov 23; working time, quits with open todos and person stops from this update.
+      Questions, approvals and tokens are counted from Nov 23. Working time and quits with open todos before this update are rebuilt from chat timelines (approval waits are estimated); person stops count from this update.
       Compare by Computer or Employee to see whether a gap comes from the model or from where it ran.
     </p>
     <details className="text-sm text-neutral-700 dark:text-neutral-300">

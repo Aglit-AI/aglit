@@ -114,6 +114,10 @@ $defs:
             rated_bad: {type: integer, minimum: 0}
             cost_usd: {type: number, minimum: 0}
             cost_partial: {type: boolean}
+      benchmark_history:
+        type: string
+        enum: [running, done]
+        description: Whether this computer is still filling in evaluation history from its chat timelines.
       last_error: {type: string}
       issues:
         type: array

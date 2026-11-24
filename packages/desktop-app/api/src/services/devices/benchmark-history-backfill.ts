@@ -1,0 +1,131 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { FileStorageManager } from '../core/file-storage-manager';
+
+// One-time fill of the Evaluation counters that only started with the Performance dialog:
+// per-turn working time and turns the model ended with todos still open. Rebuilt from each
+// chat's timeline (timestamps and message sources only, never text), for chats touched in the
+// past BACKFILL_DAYS, and only for turns that ended before this computer's first live counter.
+// Runs once per profile in the background; SQLite records completion.
+
+const BACKFILL_VERSION = 1;
+const BACKFILL_DAYS = 8;
+const IDLE_GAP_MS = 60 * 60 * 1000;
+const BATCH_SESSIONS = 40;
+// Replies to the model's own questions and approvals stay inside its turn; their wait is not work.
+const IN_TURN_REPLIES = new Set(['native_user_input', 'approval_oversight_decision', 'tool_rejection_reason', 'waiting_user_reply']);
+
+type Turn = { employeeId: string; sessionId: string; startedAt: number; endedAt: number; waitingMs: number };
+type Quit = { employeeId: string; sessionId: string; eventId: string; at: number };
+type Entry = { t: number; role?: string; m: Record<string, any> };
+
+const timeOf = (value: unknown) => {
+  const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+async function readTimeline(sessionPath: string): Promise<Entry[]> {
+  const dir = path.join(sessionPath, 'timeline');
+  const files = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith('.jsonl')).sort();
+  const entries: Entry[] = [];
+  for (const file of files) {
+    const lines = readline.createInterface({ input: fs.createReadStream(path.join(dir, file)), crlfDelay: Infinity });
+    for await (const line of lines) {
+      if (!line) continue;
+      try {
+        const entry = JSON.parse(line);
+        const t = timeOf(entry?.timestamp);
+        if (t !== undefined) entries.push({ t, role: entry.role, m: entry.metadata ?? {} });
+      } catch { /* a torn line is skipped */ }
+    }
+  }
+  return entries.sort((left, right) => left.t - right.t);
+}
+
+function sessionHistory(employeeId: string, sessionId: string, entries: Entry[], since: number) {
+  const turns: Turn[] = [], quits: Quit[] = [];
+  let current: (Turn & { active: boolean }) | undefined;
+  let last = 0, waitingFrom: number | undefined;
+  const close = () => { if (current?.active && current.startedAt >= since) turns.push(current); };
+  for (const { t: at, role, m } of entries) {
+    const source = typeof m.source === 'string' ? m.source : undefined;
+    if (role === 'user' && !IN_TURN_REPLIES.has(source ?? '')) {
+      // The open-todos reminder right after a real model turn means that turn ended early.
+      // A reminder that retries a failed turn is a system failure, not the model stopping.
+      if (source === 'pending_todo_automation' && Array.isArray(m.unresolvedTodoIds) && m.unresolvedTodoIds.length &&
+          !m.retryAttempt && current?.active && current.startedAt >= since)
+        quits.push({ employeeId, sessionId, eventId: String(m.clientMessageId || `${sessionId}:${at}`), at });
+      close();
+      current = { employeeId, sessionId, startedAt: at, endedAt: at, waitingMs: 0, active: false };
+      last = at; waitingFrom = undefined;
+      continue;
+    }
+    if (!current) continue;
+    let end = at;
+    if (role === 'user') {
+      current.waitingMs += Math.max(0, at - (waitingFrom ?? last));
+      waitingFrom = undefined;
+    } else if (role === 'assistant' && source === 'native_user_input') {
+      waitingFrom = at;
+    } else if (at - last > IDLE_GAP_MS) {
+      current.waitingMs += at - last;
+    }
+    if (role === 'tool') {
+      const done = timeOf(m.completedAt);
+      if (done !== undefined && done > at) {
+        if (m.requiresApproval && ['approved', 'rejected', 'pending'].includes(m.approvalStatus))
+          current.waitingMs += Math.min(done - at, 86_400_000);
+        end = done;
+      }
+    }
+    if (role === 'assistant' || role === 'tool') current.active = true;
+    current.endedAt = Math.max(current.endedAt, end);
+    last = Math.max(last, end);
+  }
+  close();
+  return { turns, quits };
+}
+
+const yieldToApp = () => new Promise<void>(resolve => setImmediate(resolve));
+
+async function runBackfill(storage: FileStorageManager) {
+  const status = await storage.taskRuntime<{ done: boolean }>('session.lifecycle.benchmarkBackfill', { version: BACKFILL_VERSION });
+  if (status.done) return;
+  const since = Date.now() - BACKFILL_DAYS * 86_400_000;
+  const agentsDir = path.join(storage.userDataPath, 'agents');
+  const sessions: Array<{ employeeId: string; sessionId: string; sessionPath: string }> = [];
+  for (const employeeId of await fs.promises.readdir(agentsDir).catch(() => [] as string[])) {
+    const sessionsDir = path.join(agentsDir, employeeId, 'sessions');
+    for (const sessionId of await fs.promises.readdir(sessionsDir).catch(() => [] as string[])) {
+      const sessionPath = path.join(sessionsDir, sessionId);
+      const stat = await fs.promises.stat(sessionPath).catch(() => undefined);
+      if (stat?.isDirectory() && stat.mtimeMs >= since) sessions.push({ employeeId, sessionId, sessionPath });
+    }
+  }
+  let turns: Turn[] = [], quits: Quit[] = [];
+  const flush = async (final: boolean) => {
+    await storage.taskRuntime('session.lifecycle.benchmarkBackfill', { version: BACKFILL_VERSION, turns, quits, final });
+    turns = []; quits = [];
+  };
+  for (let index = 0; index < sessions.length; index += 1) {
+    const { employeeId, sessionId, sessionPath } = sessions[index];
+    const history = sessionHistory(employeeId, sessionId, await readTimeline(sessionPath), since);
+    turns.push(...history.turns); quits.push(...history.quits);
+    if ((index + 1) % BATCH_SESSIONS === 0) await flush(false);
+    await yieldToApp();
+  }
+  await flush(true);
+}
+
+let running: Promise<void> | undefined;
+let finished = false;
+
+/** Starts the one-time history fill if this profile has not finished it; reports whether it is still running. */
+export function ensureBenchmarkHistory(storage: FileStorageManager): 'running' | 'done' {
+  running ??= runBackfill(storage).then(() => { finished = true; }, error => {
+    console.warn('[ModelBenchmarks] History backfill did not finish; it retries on the next read', error);
+    running = undefined;
+  });
+  return finished ? 'done' : 'running';
+}
