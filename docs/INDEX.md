@@ -197,7 +197,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 ## benchmarks
 
-- [GSD index](benchmarks/gsd-index.md) — A content-free, non-pairwise way to compare models on real Aglit work: how much gets done, and how often a person has to step in.
+- [GSD index](benchmarks/gsd-index.md) — A non-pairwise way to compare models on real Aglit work: does the work ship, and how much human effort does it take?
 
 ## chrome-extension
 
@@ -266,7 +266,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [Android native computer](mobile/android-native-computer.md) — Android runs packaged ARM64 Bash and Node.js directly on Android's Linux kernel.
 - [Mobile employee route identity bridge](mobile/employee-route-identity-bridge.md) — The mobile app embeds the shared remote web product in a native WebView.
-- [Physical iPhone continuous video and input](mobile/iphone-continuous-video.md) — The registered iPhone source captures the exact USB device through AVFoundation and encodes its sample buffers with VideoToolbox hardware H.264.
 - [Linux on the mobile computer](mobile/linux-computer.md) — This document describes the iOS Linux guest and historical evaluation results.
 - [Local mobile origin and schema loading](mobile/local-origin-and-schema-loading.md) — Development clients select the local hosted surface using the same origin resolver on physical iPhone and other devices.
 - [One Metro for physical Android and iPhone](mobile/metro-device-development.md) — Run pnpm --filter @aglit-ai/mobile-app run dev:metro-only --port 8081 in the existing dev session.
@@ -339,7 +338,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [AGLI-2583 contextual naming correction](AGLI-2583-contextual-naming.md) — Opening settings selects the contextual Chat, Task, or Project tab.
 - [Agent reasoning and independent execution](agent-reasoning-defaults.md) — Agent and new-task reasoning defaults are medium.
-- [Android continuous video](android-continuous-video.md) — The Android adapter exposes internal AndroidTool.openRegisteredVideo(connection, signal): Promise<ReadableStream<Uint8Array>> for the shared registered-devic…
 - [Shared Apple app identity](apple-shared-identity.md) — The App Store iOS and macOS apps use bundle ID ai.aglit.mobile, Apple team JXF6MR68Q8, and App Store Connect record 6754395814.
 - [HTTP approval dependency cancellation](approval-dependency-cancellation.md) — A tool request can wait behind an existing session approval without owning that approval.
 - [Manager and employee task execution](assigned-device-execution.md) — Status: implementation in AGLE-2203.
@@ -364,7 +362,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Cross-device development Squad](development-squad.md) — Run the real manager and employee workflow against isolated development runtimes before releasing it.
 - [Email routing storage and runtime recovery](email-routing-storage.md) — Inbound email routing uses the shared storage worker and storage-v2.sqlite.
 - [Employee communication authentication](employee-communication-auth.md) — Employee discovery, capacity reads, task reads, run inspection, creation, and follow-ups authenticate the registered device key and explicit squad membership…
-- [Employee device registration](employee-device-registration.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Employees and devices](employees.md) — One delegation has one canonical task ID.
 - [Google connector authorization recovery](google-connector-recovery.md) — Google Workspace connector recovery uses the executing device's browser context.
 - [Hourly report tasks](hourly-report-chat.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
@@ -389,6 +386,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Provider generation handoff lifecycle](provider-generation-handoff-lifecycle.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Provider homes on customer and managed devices](provider-home-discovery.md) — PathManager.getProviderHomes() resolves the provider directories from the runtime's OS user and app data root before a provider receives a session-specific H…
 - [Provider runtime configuration](provider-runtime.md) — Current workflow and tool replacements: runtime tools and chat continuity.
+- [Registered devices](registered-devices.md) — Each employee has a registered primary laptop and may have assigned phones, tablets, printers, or other peripherals.
 - [Remote access worker architecture](remote-access-worker-architecture.md) — worker-app.ts is a composition root, not an application layer.
 - [Remote OAuth callback failures](remote-oauth-callback-errors.md) — The hosted remote app must finish its OAuth callback before resolving devices and workspaces.
 - [Remote tab resource lifecycle](remote-tab-resource-lifecycle.md) — Remote web tabs use a visibility-owned lifecycle so inactive Aglit pages do not retain the full chat application, media decoders, polling loops, or stream vi…
