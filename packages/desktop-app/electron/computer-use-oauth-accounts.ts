@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { app, BrowserWindow, safeStorage, shell } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { PathManager } from '../api/src/utils/path-manager';
@@ -134,6 +135,16 @@ function protectedVault() {
 }
 
 const oauthLibraryPath = () => path.join(process.resourcesPath, 'cli-proxy-api', process.platform === 'win32' ? 'cli-proxy-api.exe' : 'cli-proxy-api');
+/** The bundled helper is signed with this app's own Developer ID, which differs
+ * from the Host app's publisher. Require that same team; unsigned builds keep
+ * the library default and stay unavailable. */
+let publisherRequirement: Promise<string | undefined> | undefined;
+const appPublisherRequirement = () => publisherRequirement ??= process.platform !== 'darwin' ? Promise.resolve(undefined)
+  : new Promise(resolve => execFile('/usr/bin/codesign', ['-dv', path.resolve(process.execPath, '../../..')],
+    { timeout: 15000, maxBuffer: 65536, encoding: 'utf8' }, (error, _stdout, stderr) => {
+      const team = !error && /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(stderr)?.[1];
+      resolve(team ? `=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "${team}"` : undefined);
+    }));
 const profileRoot = () => path.join(app.getPath('userData'), 'computer-use-oauth-accounts', 'oauth-profiles');
 
 async function startMuse(storage: FileStorageManager, assertCaller: () => Promise<unknown>) {
@@ -149,6 +160,7 @@ async function startMuse(storage: FileStorageManager, assertCaller: () => Promis
   const ready = new Promise<void>(resolve => { opened = resolve; });
   const run = customerOAuthAccount({ provider: 'muse', mode: 'connect', ownerId: owner.ownerId, vault: accounts, signal,
     executable: oauthLibraryPath(), profileRoot: profileRoot(), assertOwner: live,
+    macPublisherRequirement: await appPublisherRequirement(),
     // Meta's fallback page needs a code; it is shown on this computer, where the person signs in.
     oauthWindow: () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find(window => !window.isDestroyed()) ?? null,
     async openOAuthUrl(url) { await live(); await shell.openExternal(url); opened(); } });
@@ -235,7 +247,7 @@ async function refreshMuse(ownerId: string, accountId: string, live: () => Promi
     let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
     try {
       library = await startOAuthProxyLibrary({ provider: 'muse', executable: oauthLibraryPath(), profileRoot: profileRoot(),
-        signal: controller.signal, assertOwner: live, credential,
+        macPublisherRequirement: await appPublisherRequirement(), signal: controller.signal, assertOwner: live, credential,
         async persistCredential(bytes) { await live(); protectedVault().rotate(ownerId, accountId, 'muse', bytes); } });
       await library.refreshCredential();
       await library.persistRefresh();
