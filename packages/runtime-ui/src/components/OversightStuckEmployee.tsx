@@ -9,10 +9,11 @@ import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
 import type { OpenTodoChat } from './approvalOversightModel';
-import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
-import { ChatScreenStage, GlassComposer, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatScreenStage, notificationComposerProps, readChatActivity, readComposerAttachments, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatInputPanel } from './chat/shared/ChatInputPanel';
+import { useAttachmentStorageKey } from '../stores/attachmentStore';
+import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
-const bigAction = '!min-h-11 !text-sm';
 
 async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: OpenTodoChat, signal: AbortSignal) {
   const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
@@ -80,6 +81,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const reassignPanel = useId();
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
+  const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   // The computer sends the latest reply and open to-dos with its inventory; read
   // them only when it did not.
   const projectedOpen = useMemo(() => Array.isArray(row.openTodos) ? normalizeTodos(row.openTodos)
@@ -136,7 +138,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   };
 
   /** Sends a message to the chat behind the next card; Continue skips it if a teammate already moved the chat. */
-  const sendBehind = (text: string, onlyIfStill: boolean) => {
+  const sendBehind = (text: string, onlyIfStill: boolean, attachments?: SendMessageAttachmentInput[]) => {
     if (!onSend || transferPending) return false;
     const id = crypto.randomUUID();
     const seen = baseline.isSuccess ? baseline.data : undefined;
@@ -144,7 +146,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     onSend(async () => {
       if (onlyIfStill && seen !== undefined && (await readChatActivity(scope).catch(() => seen)) !== seen) return;
       const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-      const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id });
+      const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id, attachments });
       if (!result.success || result.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
     });
     return true;
@@ -152,18 +154,23 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
 
   // A typed instruction is the person's own words, so it is sent even when a
   // teammate also nudged the employee.
-  const send = () => {
-    if (draft.trim() && sendBehind(draft.trim(), false)) return;
-    return sendNow();
-  };
-  const sendNow = () => runAction('send', async () => {
+  const send = async () => {
     const text = draft.trim();
-    if (!text || transferPending) return;
+    if (inFlight.current || transferPending) return;
+    const files = await readComposerAttachments(attachmentKey);
+    if (!text && !files.attachments.length) return;
+    if (sendBehind(text, false, files.attachments)) { files.clear(); return; }
+    return sendNow(text, files);
+  };
+  const sendNow = (text: string, files: Awaited<ReturnType<typeof readComposerAttachments>>) => runAction('send', async () => {
     if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
     const submission = request.current;
     const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-    const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
+    const result = await client.sendMessage(text, employeeId, sessionId, {
+      deviceId, clientMessageId: submission.id, attachments: files.attachments,
+    });
     if (!result.success || result.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
+    files.clear();
     setDraft('');
     request.current = null;
     playHaptic('success');
@@ -208,12 +215,10 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
         ? <>Said <span className="font-medium">“{lastWords(replyText)}”</span> and stopped.</>
         : <>Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.</>}
     </p>
-    <button type="button" disabled={locked} onClick={() => void continueWork()}
-      className={`${glassButtonClass} ${glassPrimaryClass} w-full ${bigAction}`}>
-      {busy === 'continue' ? 'Checking…' : 'Continue'}
-    </button>
-    <GlassComposer value={draft} onChange={setDraft} onSubmit={() => void send()} disabled={locked}
-      busy={busy === 'send'} placeholder="Or tell it what to do…" label="Tell the employee what to do" />
+    <div data-swipe-ignore><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+      attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
+      suggestedFollowUps={['Continue']} onSendClick={override => void (override === 'Continue' ? continueWork() : send())}
+      followUpDisabled={locked} isLoadingOverride={busy === 'send' || busy === 'continue'} placeholder="Tell it what to do…" /></div>
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
     <button type="button" aria-expanded={more} onClick={() => setMore(value => !value)}

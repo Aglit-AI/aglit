@@ -164,7 +164,12 @@ class NotificationService: UNNotificationServiceExtension {
             case "tool_approval_required" where nonEmptyString(decryptedData["id"]) != nil:
                 bestAttemptContent.categoryIdentifier = decryptedData["hasApprovalResource"] as? Bool == true
                     && nonEmptyString(decryptedData["sessionId"]) != nil ? "tool_approval_resource" : "tool_approval"
-            case "task_created", "task_updated", "task_clarification_required",
+            // A question gets one Reply, as its Notifications card does.
+            case "task_clarification_required":
+                if nonEmptyString(decryptedData["sessionId"]) != nil {
+                    bestAttemptContent.categoryIdentifier = "session_reply"
+                }
+            case "task_created", "task_updated",
                  "session_completed", "session_error", "agent_message":
                 if nonEmptyString(decryptedData["sessionId"]) != nil {
                     bestAttemptContent.categoryIdentifier = "task_actions"

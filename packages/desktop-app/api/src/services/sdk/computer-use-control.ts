@@ -35,7 +35,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   const fields: Record<string, string[]> = {
     'projects-mount-source': ['project_id'], 'projects-list': ['teamId'], 'projects-register': ['path','name','teamId'], 'projects-rename': ['path','name','teamId'], 'projects-remove': ['path','teamId'],
     'capture-display': [],
-    'devices-list': [],
+    'devices-list': [], 'devices-verify': ['device_id', 'challenge_id', 'code'],
     'devices-discover': [], 'devices-attached': [], 'devices-interfaces': [],
     'devices-attach': ['device_id'], 'devices-detach': ['device_id'], 'devices-register': ['registration'],
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code', 'purpose', 'project_id'],

@@ -16,6 +16,7 @@ export type NotificationChatTarget = ChatSessionTarget & {
 };
 
 type OpenPipelineAction = { kind: 'open_pipeline'; target: PipelineNavigationTarget & { deviceId: string; employeeId: string } };
+type OpenTaskAction = { kind: 'open_task'; target: { deviceId: string; taskId: string } };
 type OpenChatAction = { kind: 'open'; target: NotificationChatTarget; followUp: string | null };
 type ReplyChatAction = { kind: 'reply'; target: NotificationChatTarget; text: string };
 type ApprovalAction = ({ kind: 'approve' } | { kind: 'reject' }) & {
@@ -141,7 +142,7 @@ export function readMobileNotificationAction(
   data: VerifiedMobileNotificationData,
   actionIdentifier: string,
   userText?: unknown
-): OpenPipelineAction | OpenChatAction | ReplyChatAction | ApprovalAction | TodoAction | null {
+): OpenPipelineAction | OpenTaskAction | OpenChatAction | ReplyChatAction | ApprovalAction | TodoAction | null {
   const type = readNonEmptyString(data, 'type');
   const text = typeof userText === 'string' ? userText.trim() : '';
   const scope = readChatSessionTarget(data);
@@ -199,7 +200,13 @@ export function readMobileNotificationAction(
     employeeId: readNotificationEmployeeId(data, sessionId) ?? linkedChat?.employeeId ?? 'root-agent',
     sessionId,
   });
-  if (!targetScope) return null;
+  if (!targetScope) {
+    // Task updates without a chat (and Pipeline repairs) link to the task itself.
+    const taskId = (parsed?.type === 'task' ? parsed.taskId : undefined) ?? readNonEmptyString(data, 'taskId');
+    return !isReply && taskId && /^[A-Za-z0-9._:-]{1,200}$/.test(taskId)
+      ? { kind: 'open_task', target: { deviceId: data.deviceId, taskId } }
+      : null;
+  }
 
   const sameChat = linkedChat?.sessionId === targetScope.sessionId &&
     linkedChat.employeeId === targetScope.employeeId &&

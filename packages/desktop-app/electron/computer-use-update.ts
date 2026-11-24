@@ -28,10 +28,13 @@ export function createComputerUseUpdateControl(deps: {
   drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
   checkpointChats?: () => void;
   stopProviders?: (checkpoint: () => void) => Promise<void>;
+  preparePipelinePromotion: () => Promise<{ resume: () => Promise<void> } | null>;
   quit: () => void;
 }) {
   let accepted: Record<string, unknown> | null = null;
   let restartScheduled = false;
+  let pipelinePreparationPending = false;
+  let retirementHeld = false;
   // Dev source rebuilds land every few minutes while agents are mid-turn. There,
   // a reload waits for running provider turns (up to 10 minutes) instead of
   // stopping them for recovery to requeue; then it proceeds as before.
@@ -63,6 +66,7 @@ export function createComputerUseUpdateControl(deps: {
       const { checkpointChats, stopProviders } = deps;
       if (!checkpointChats || !stopProviders)
         return { ...state, quitting: false, activation: 'next-launch' };
+      if (retirementHeld || pipelinePreparationPending) return { ...state, busy: true, quitting: false };
       if (devSource && !restartScheduled) {
         const working = state.activeProviderInvocations > 0 || state.activeFolderSyncTransfers > 0;
         devWaitingSince = working ? devWaitingSince ?? Date.now() : null;
@@ -70,20 +74,54 @@ export function createComputerUseUpdateControl(deps: {
         devWaitingSince = null;
       }
       if (!restartScheduled) {
-        checkpointChats();
+        // Close admission and positively release pipeline owners before retiring
+        // this API parent. An unstarted/unavailable controller is not an empty one.
+        if (pipelinePreparationPending) return { ...state, busy: true, quitting: false };
+        pipelinePreparationPending = true;
+        let pipelinePromotion: { resume: () => Promise<void> } | null;
+        try {
+          pipelinePromotion = await deps.preparePipelinePromotion();
+        } catch (error) {
+          pipelinePreparationPending = false;
+          console.warn('[ComputerUseUpdate] Waiting for pipeline parent retirement', error);
+          return { ...state, busy: true, quitting: false };
+        }
+        try { checkpointChats(); } catch (error) {
+          try { await pipelinePromotion?.resume(); } catch (restoreError) {
+            retirementHeld = true;
+            console.warn('[ComputerUseUpdate] Pipeline restoration outcome is unknown; retirement remains held', restoreError);
+            return { ...state, busy: true, quitting: false };
+          } finally { pipelinePreparationPending = false; }
+          throw error;
+        }
         restartScheduled = true;
+        pipelinePreparationPending = false;
         // Give the CLI time to receive the acknowledgement. Take the final
         // checkpoint after closing provider admission and before any signals.
         setTimeout(async () => {
           // Providers stop before quit() sets app.isQuitting. Mark the retirement so
           // their exits are not recorded as task failures; recovery requeues them.
           (process as any)[PROVIDER_UPDATE_RETIREMENT] = true;
+          let quitInvoked = false;
           try {
             await stopProviders(checkpointChats);
+            quitInvoked = true;
             deps.quit();
           } catch (error) {
+            if (quitInvoked) {
+              console.warn('[ComputerUseUpdate] Parent quit outcome is unknown; pipeline remains retired', error);
+              return;
+            }
             (process as any)[PROVIDER_UPDATE_RETIREMENT] = false;
+            retirementHeld = true;
+            // Restore the exact drained controller before admitting another
+            // update attempt. A failed restore must remain fail-closed.
+            try { await pipelinePromotion?.resume(); } catch (restoreError) {
+              console.warn('[ComputerUseUpdate] Pipeline restoration is pending; retirement remains held', restoreError);
+              return;
+            }
             restartScheduled = false;
+            retirementHeld = false;
             console.warn('[ComputerUseUpdate] Could not retire the original provider processes', error);
           }
         }, 500);

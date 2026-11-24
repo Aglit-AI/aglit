@@ -46,7 +46,7 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
   await admission.verify();
   await new Promise((resolve,reject)=>{
    const child=spawn(command,args,options);child.once('error',reject);
-   child.once('close',(code,signal)=>code===0?resolve():reject(Error('Host dependency command failed ('+(signal??code)+')')));
+   child.once('close',(code,signal)=>code===0?resolve():reject(Object.assign(Error('Host dependency command failed ('+(signal??code)+')'),code===waitingForCapacityExitCode&&!signal?{exitCode:waitingForCapacityExitCode}:{})));
   });
  }});
  await admission.verify();

@@ -12,7 +12,7 @@ import { container } from 'tsyringe';
 import type { AglitToolRequestMeta } from '@aglit-ai/types';
 import { AgentConfig, AgentToolContext, CallToolResult, JSONRPCResponse } from '@aglit-ai/types';
 import { updateSessionTitle } from '../chat/chat-history-service';
-import { emitEventToSession, setSessionTitle } from '../chat/chat-orchestrator-service';
+import { emitEventToSession, hasProviderInvocationOwnerForSession, setSessionTitle } from '../chat/chat-orchestrator-service';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { TaskService } from '../task/task-service';
@@ -708,6 +708,31 @@ export async function dispatchEmployeeTool(
         }))
         .catch(error => console.warn('[TodoEditFollowUp] Failed to queue todo edit hint', error));
     }
+  }
+  // An approval can outlast the turn that requested it: the agent may end its turn while the
+  // person decides, and the result then reaches an exec cell nobody reads. When no provider
+  // turn owns the chat, deliver the result as a follow-up so the agent resumes with it.
+  if (pendingToolExecutionIdFromApproval && requestSessionId &&
+      !hasProviderInvocationOwnerForSession(requestSessionId)) {
+    const sessionId = requestSessionId;
+    const resultText = (Array.isArray(result?.content) ? result.content : [])
+      .map((item: { type?: string; text?: unknown }) => item?.type === 'text' && typeof item.text === 'string' ? item.text : '')
+      .filter(Boolean).join('\n').trim();
+    const shown = resultText.length > 4000 ? `${resultText.slice(0, 4000)}\n[truncated]` : resultText;
+    const label = normalizedToolReason ? `${toolDisplayName} call "${normalizedToolReason}"` : `${toolDisplayName} call`;
+    const message = `Hint: Your approved ${label} finished after your turn ended` +
+      `${result?.isError === true ? ' with an error' : ''}. Its result:\n${shown || '(no text output)'}\n` +
+      'Do not repeat the call. Continue with the next open todo.';
+    await import('../chat/follow-up-dispatch-runtime')
+      .then(({ queueTodoEditFollowUp }) => queueTodoEditFollowUp({
+        employeeId,
+        sessionId,
+        sessionPath: resolveSessionPath(this.ports.storageManager, { employeeId, sessionId }),
+        message,
+        messageId: `approved-tool-result:${toolExecutionId}`,
+        sourceDetail: 'approved_tool_result',
+      }))
+      .catch(error => console.warn('[ApprovedToolResultFollowUp] Failed to queue the approved result', error));
   }
   res.json(response);
 }

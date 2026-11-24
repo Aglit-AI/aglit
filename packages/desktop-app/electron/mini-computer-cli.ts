@@ -2,6 +2,7 @@ import {app} from 'electron';
 import {miniComputerCliRuntime} from './mini-computer-environment';
 import {registerMiniComputerNativeControl} from '../api/src/services/sdk/computer-use-control';
 import {getRuntimeDrainStatus} from '../api/src/services/deploy/deployment-continuity';
+import {prepareDevicePipelineNativeRetirement} from '../api/src/services/core/device-pipeline-runtime';
 import {createComputerUseUpdateControl} from './computer-use-update';
 import {createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations} from './computer-use-update-chats';
 import {ProviderProcessManagerService} from '../api/src/services/provider/provider-process-manager-service';
@@ -43,6 +44,7 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
   const update = createComputerUseUpdateControl({
     root:runtime.root,profile:runtime.profile,installation:runtime.installation,pid:process.pid,status,
     drain:getRuntimeDrainStatus,checkpointChats:recovery.checkpoint,
+    preparePipelinePromotion:prepareDevicePipelineNativeRetirement,
     stopProviders:checkpoint=>container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
     quit:()=>app.quit(),
   });

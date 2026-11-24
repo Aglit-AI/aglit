@@ -340,7 +340,7 @@ stages:
           metadata:
             - label: Partner Center (automatic submission and release)
               url: https://partner.microsoft.com/en-us/dashboard/products/9NXF276M579P/overview
-          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
         - id: upload
           name: Upload validated Windows Store candidate
           command: pnpm run prepare:windows-store-submission
@@ -394,7 +394,7 @@ stages:
           #         source, hashes and actual result in this workflow's durable task.
           #         Stop with the actual blocker if validation or readback fails.
           #         Never click Submit for certification or Publish now here.
-          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
         # Use a new stage ID so the retired review gate does not pause certification.
         - id: certify
           name: Submit Windows candidate for certification
@@ -439,7 +439,7 @@ stages:
           #         manual Publish now hold during certification. An attempted click or upload is not a
           #         submitted result. If the outcome is unknown, inspect before any
           #         retry. Never click Publish now in this certification workflow.
-          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
         - id: publish
           manualApproval: true
           name: Publish approved Windows candidate
@@ -805,4 +805,4 @@ stages:
                   After the supported update settles, open the actual native Host and read back its installed version/build and original guest/device identity.
                   Verify that the same existing Demo computer is reachable through its normal Console surface. Do not move the Demo team to Staging or use a Staging/source app as production proof.
                   Return the expected and installed version/build, candidate source, verified device/guest identity, update outcome and original native screenshot/tool evidence. An upload, downloaded installer or task acknowledgement alone is not success.
-          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18

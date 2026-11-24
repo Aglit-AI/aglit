@@ -134,10 +134,13 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
     };
     await assertLoginOwner();
     // Muse and Antigravity need no CLI, and Grok uses its native browser sign-in when its CLI is absent.
+    // Claude signs in through the bundled OAuth helper where available, so its models join the catalog.
     const { PathManager } = await import('../../../../../utils/path-manager');
+    const oauthAccounts = await import('../../../../../../../electron/computer-use-oauth-accounts');
     const grokCli = args.provider === 'grok' && (() => { try { PathManager.getGrokCliPath(); return true; } catch { return false; } })();
-    if (args.provider === 'muse' || args.provider === 'antigravity' || (args.provider === 'grok' && !grokCli)) {
-      const { startComputerUseOAuthSignIn } = await import('../../../../../../../electron/computer-use-oauth-accounts');
+    if (args.provider === 'muse' || args.provider === 'antigravity' || (args.provider === 'grok' && !grokCli) ||
+        (args.provider === 'claude' && oauthAccounts.computerUseOAuthLibraryAvailable())) {
+      const { startComputerUseOAuthSignIn } = oauthAccounts;
       await startComputerUseOAuthSignIn(storage, args.provider, assertLoginOwner);
     } else {
       const { launchProviderLoginTerminal } = await import('../../../../../routers/setup-router');

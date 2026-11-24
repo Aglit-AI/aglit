@@ -396,7 +396,10 @@ export function createSystemRouter(
       const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
       const { sshTunnels } = await import('../services/remote/ssh-tunnel-service');
       try { await sshTunnels(storage).stop(); }
-      finally { await container.resolve(RemoteSessionService).revokeAllSessions(); }
+      finally {
+        await container.resolve(RemoteSessionService).revokeAllSessions(
+          enableAnywhereAccess ? 'two_factor_enabled' : 'anywhere_access_disabled');
+      }
     }
     const updateResult = await remoteAccessService.updateUserRemoteAccessSetting(
       userId,
@@ -2091,7 +2094,7 @@ export function createSystemRouter(
   >(async (_req, res) => {
     try {
       const remoteSessionService = container.resolve(RemoteSessionService);
-      const summary = await remoteSessionService.revokeAllSessions();
+      const summary = await remoteSessionService.revokeAllSessions('security_revoke_all');
 
       res.json({
         success: true,

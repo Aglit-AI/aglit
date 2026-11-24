@@ -5,6 +5,16 @@ const path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs');
 const {need,hash}=files;
+// .NET helper publishes otherwise leave an MSBuild node / Roslyn compiler server
+// (dotnet.exe) and the VC telemetry tip (vctip.exe) alive after the build, so the
+// job never drains and the build is refused as "descendants-held". Keep every
+// build tool inside this job's lifetime. Case-insensitive, like Windows.
+const BUILD_TOOL_LIFETIME={MSBUILDDISABLENODEREUSE:'1',DOTNET_CLI_USE_MSBUILD_SERVER:'0',UseSharedCompilation:'false',DOTNET_CLI_TELEMETRY_OPTOUT:'1',VSCMD_SKIP_SENDTELEMETRY:'1'};
+function jobEnvironment(context){
+  const env={...process.env};
+  for(const key of Object.keys(env))if(Object.keys(BUILD_TOOL_LIFETIME).some(name=>name.toLowerCase()===key.toLowerCase())||key.toLowerCase()==='aglit_package_build_reservation')delete env[key];
+  return {...env,...BUILD_TOOL_LIFETIME,AGLIT_PACKAGE_BUILD_RESERVATION:JSON.stringify(context.reservation)};
+}
 function run(context,policy){
   need(process.platform==='win32'&&process.arch==='x64'&&['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy),'Original Windows build job required');
   const {capsule,origin,originFile,rows,originalOperation}=context;
@@ -13,7 +23,7 @@ function run(context,policy){
   const source=p=>{const row=rows.find(v=>v.path===path.join(sourceRoot,'scripts/deploy',p));need(row,'Windows build job source changed');return row.bytes;};
   const parent=source('package-publication-windows-retirement.ps1').toString('utf8'),start=parent.indexOf('using System;'),end=parent.indexOf("\n'@",start);need(start>=0&&end>start,'Original Windows native source required');
   const program=source('windows-build-native-job.ps1');
-  const request={kind:'aglit-original-windows-build-job-request-v1',capsule,originSha256:originFile.sha256,originalOperationSha256:originalOperation.sha256,operationId:origin.operationId,owner:origin.owner,expectedNode:origin.nodeImage,packageName:origin.packageName,sourceRoot,policy,node:process.execPath,requesterPid:process.pid,typeSource:Buffer.from(parent.slice(start,end)).toString('base64'),sourceFiles:rows.map(({path,sha256})=>({path,sha256})),environment:{...process.env,AGLIT_PACKAGE_BUILD_RESERVATION:JSON.stringify(context.reservation)}};
+  const request={kind:'aglit-original-windows-build-job-request-v1',capsule,originSha256:originFile.sha256,originalOperationSha256:originalOperation.sha256,operationId:origin.operationId,owner:origin.owner,expectedNode:origin.nodeImage,packageName:origin.packageName,sourceRoot,policy,node:process.execPath,requesterPid:process.pid,typeSource:Buffer.from(parent.slice(start,end)).toString('base64'),sourceFiles:rows.map(({path,sha256})=>({path,sha256})),environment:jobEnvironment(context)};
   need(Buffer.byteLength(JSON.stringify(request))<=1048576,'Windows build environment exceeds bounded native request');
   const bootstrap=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$v=[Console]::In.ReadToEnd()|ConvertFrom-Json;if(($v.PSObject.Properties.Name|Sort-Object)-join','-cne'code,request'){exit 1};$b=[Convert]::FromBase64String($v.code);if($b.Length-lt1-or$b.Length-gt65536){exit 1};[Console]::SetIn([IO.StringReader]::new($v.request));. ([ScriptBlock]::Create([Text.UTF8Encoding]::new($false,$true).GetString($b)))`;
   const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'};

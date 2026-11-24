@@ -10,22 +10,35 @@ const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
-const MAX_BYTES = 128 * 1024 * 1024;
+const MAX_BYTES = 192 * 1024 * 1024;
+// Shells without overlay support verify against this budget.
+const LEGACY_MAX_BYTES = 128 * 1024 * 1024;
 const MAX_FILES = 12000;
 const MANIFEST = 'runtime-release.json';
 const ENTRY = 'dist-electron/desktop-app/electron/main.js';
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+// aglit-application-overlay-v1: a signed update may replace the whole installed
+// node_modules/@aglit-ai scope (Mac). Builders read this marker in the baseline.
+const OVERLAY = 'node_modules/@aglit-ai/';
+const OVERLAY_MARKER = 'aglit-application-overlay-v1';
+function overlayPackage(name) {
+  if (typeof name !== 'string' || !name.startsWith(OVERLAY)) return null;
+  const match = /^([a-z0-9][a-z0-9-]{0,63})\/(.+)$/.exec(name.slice(OVERLAY.length));
+  if (!match) throw Error('Unsafe application runtime path');
+  return match[1];
+}
 
 function object(value, keys) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).some(key => !keys.includes(key))) throw Error('Unknown runtime release inputs');
 }
 function safeName(name) {
+  const overlay = overlayPackage(name);
   if (typeof name !== 'string' || name.length > 240 || !/^[A-Za-z0-9_./@+-]+$/.test(name) ||
       name.split('/').some(part => !part || part === '.' || part === '..' ||
         /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) ||
-      name !== 'package.json' && !['dist/', 'dist-electron/desktop-app/', 'dist-electron/public-api/', 'dist-electron/types/'].some(prefix => name.startsWith(prefix)) ||
-      /(?:^|\/)(?:node_modules|\.env)(?:\.|\/|$)/i.test(name) ||
+      name !== 'package.json' && !overlay && !['dist/', 'dist-electron/desktop-app/', 'dist-electron/public-api/', 'dist-electron/types/'].some(prefix => name.startsWith(prefix)) ||
+      /(?:^|\/)(?:node_modules|\.env)(?:\.|\/|$)/i.test(overlay ? name.slice(OVERLAY.length) : name) ||
       /\.(?:map|ts|tsx|node|exe|dll|dylib|so|pem|key|p12|pfx)$/i.test(name)) {
     throw Error('Unsafe application runtime path');
   }
@@ -114,7 +127,18 @@ function privateRuntimeTree(root, profileRoot) {
   const visit = directory => { for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, item.name);
     // These locally bound native resources are checked against the sealed baseline separately.
-    if (file === path.join(root, 'node_modules') || file === path.join(root, 'dist-electron/desktop-app/scripts') || file === path.join(root, 'dist-electron/runtime')) continue;
+    if (file === path.join(root, 'dist-electron/desktop-app/scripts') || file === path.join(root, 'dist-electron/runtime')) continue;
+    if (file === path.join(root, 'node_modules')) {
+      if (fs.lstatSync(file).isSymbolicLink()) continue;
+      // Overlay: a private directory of native links plus the signed workspace scope.
+      privateDirectory(file);
+      for (const entry of fs.readdirSync(file)) {
+        const child = path.join(file, entry), stat = fs.lstatSync(child);
+        if (entry === '@aglit-ai' && stat.isDirectory() && !stat.isSymbolicLink()) { privateDirectory(child); visit(child); }
+        else if (entry === '@aglit-ai' || !stat.isSymbolicLink()) throw Error('Runtime native dependency binding changed');
+      }
+      continue;
+    }
     const stat = fs.lstatSync(file);
     if (stat.isDirectory() && !stat.isSymbolicLink()) { privateDirectory(file); visit(file); }
     else if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o022) throw Error('Runtime file ownership, permissions or links changed');
@@ -197,6 +221,33 @@ function assertBaseline(manifest, baseline, platform = process.platform, arch = 
     throw Object.assign(Error('Runtime release requires a matching native installer'), { code: 'runtime_baseline_mismatch' });
   }
 }
+const overlayPackages = manifest => [...new Set(manifest.files.map(file => overlayPackage(file.path)).filter(Boolean))].sort();
+// The installed workspace scope: packed in app.asar (read through Electron) and unpacked beside it.
+function nativeScope(nativeRoot) {
+  if (process.platform !== 'darwin' || !process.versions.electron || path.basename(nativeRoot) !== 'app.asar.unpacked')
+    throw Error('Application overlays require the sealed Mac native shell');
+  const names = new Set();
+  for (const root of [nativeRoot, path.join(path.dirname(nativeRoot), 'app.asar')]) {
+    const scope = path.join(root, 'node_modules/@aglit-ai');
+    if (fs.existsSync(scope)) for (const name of fs.readdirSync(scope)) names.add(name);
+  }
+  return [...names].sort();
+}
+function assertOverlay(manifest, nativeRoot) {
+  const packages = overlayPackages(manifest);
+  if (!packages.length) return false;
+  if (!nativeRoot || JSON.stringify(packages) !== JSON.stringify(nativeScope(nativeRoot)))
+    throw Error('Application overlay must replace the whole installed workspace scope');
+  // Manifests (main, exports, bin, install scripts) stay exactly the installed ones.
+  for (const name of packages) {
+    const signed = manifest.files.find(file => file.path === OVERLAY + name + '/package.json');
+    const installed = [nativeRoot, path.join(path.dirname(nativeRoot), 'app.asar')]
+      .map(root => path.join(root, 'node_modules/@aglit-ai', name, 'package.json')).find(file => fs.existsSync(file));
+    if (!signed || !installed || sha(fs.readFileSync(installed)) !== signed.sha256)
+      throw Error('Application overlay package manifests must match the installed ones');
+  }
+  return true;
+}
 function walk(root, prefix, output = [], nativeRoot) {
   const directory = path.join(root, prefix);
   if (prefix === 'dist-electron/desktop-app/scripts' && nativeRoot &&
@@ -216,19 +267,26 @@ function walk(root, prefix, output = [], nativeRoot) {
   return output;
 }
 async function packRuntimeRelease(options) {
-  object(options, ['root', 'output', 'source', 'platform', 'arch', 'baseline', 'buildInfo', 'privateKey']);
+  object(options, ['root', 'output', 'source', 'platform', 'arch', 'baseline', 'buildInfo', 'privateKey', 'overlay']);
+  if (options.overlay !== undefined && typeof options.overlay !== 'boolean') throw Error('Invalid runtime overlay option');
+  const overlay = options.overlay === true, modules = path.join(options.root, 'node_modules');
+  if (overlay && options.platform !== 'darwin') throw Error('Application overlays are Mac only');
+  if (fs.existsSync(modules) && (!overlay || fs.readdirSync(modules).join('/') !== '@aglit-ai') || overlay && !fs.existsSync(modules))
+    throw Error('Runtime packaging root has unexpected dependencies');
+  const budget = overlay ? MAX_BYTES : LEGACY_MAX_BYTES;
   if (!path.isAbsolute(options.root) || !path.isAbsolute(options.output) || fs.existsSync(options.output)) {
     throw Error('Runtime packaging requires isolated absolute paths');
   }
   const key = crypto.createPrivateKey(options.privateKey);
   if (key.asymmetricKeyType !== 'ed25519') throw Error('Runtime releases require an Ed25519 signing key');
-  const names = ['package.json', ...walk(options.root, 'dist'), ...walk(options.root, 'dist-electron')].sort();
+  const names = ['package.json', ...walk(options.root, 'dist'), ...walk(options.root, 'dist-electron'),
+    ...(overlay ? walk(options.root, 'node_modules/@aglit-ai') : [])].sort();
   const chunks = [];
   let total = 0;
   const files = names.map(name => {
     const bytes = regularFile(path.join(options.root, name));
     total += bytes.length;
-    if (total > MAX_BYTES) throw Error('Application runtime exceeds its size budget');
+    if (total > budget) throw Error('Application runtime exceeds its size budget');
     chunks.push(bytes);
     return { path: name, sha256: sha(bytes), bytes: bytes.length };
   });
@@ -273,7 +331,9 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
   const envelope = readEnvelope(envelopeBytes, key);
   assertBaseline(envelope.manifest, baseline);
   if (fs.readdirSync(root).some(name => !['package.json', MANIFEST, 'dist', 'dist-electron', 'node_modules'].includes(name))) throw Error('Unexpected runtime root content');
-  const actual = ['package.json', ...walk(root, 'dist'), ...walk(root, 'dist-electron', [], nativeRoot)].sort();
+  const overlay = assertOverlay(envelope.manifest, nativeRoot);
+  const actual = ['package.json', ...walk(root, 'dist'), ...walk(root, 'dist-electron', [], nativeRoot),
+    ...(overlay ? walk(root, 'node_modules/@aglit-ai') : [])].sort();
   const expected = envelope.manifest.files.map(file => file.path).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('Runtime file set changed');
   for (const file of envelope.manifest.files) {
@@ -288,7 +348,17 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
   const actualInfo = JSON.parse(regularFile(path.join(root, 'dist-electron/desktop-app/build-info.json')).toString('utf8'));
   if (actualInfo.gitCommit !== envelope.manifest.source || actualInfo.fingerprint !== envelope.manifest.buildInfo.fingerprint ||
       actualInfo.dirty !== false) throw Error('Runtime health identity does not match its signed manifest');
-  if (nativeRoot && fs.realpathSync(path.join(root, 'node_modules')) !== fs.realpathSync(path.join(nativeRoot, 'node_modules'))) {
+  if (overlay) {
+    // Every installed dependency except the workspace scope is a link to its sealed original.
+    const modules = path.join(root, 'node_modules'), nativeModules = path.join(nativeRoot, 'node_modules');
+    const bound = fs.readdirSync(nativeModules).filter(name => name !== '@aglit-ai');
+    if (fs.lstatSync(modules).isSymbolicLink() ||
+        JSON.stringify(fs.readdirSync(modules).sort()) !== JSON.stringify([...bound, '@aglit-ai'].sort()) ||
+        JSON.stringify(fs.readdirSync(path.join(modules, '@aglit-ai')).sort()) !== JSON.stringify(overlayPackages(envelope.manifest)) ||
+        bound.some(name => !fs.lstatSync(path.join(modules, name)).isSymbolicLink() ||
+          fs.realpathSync(path.join(modules, name)) !== fs.realpathSync(path.join(nativeModules, name))))
+      throw Error('Runtime native dependency binding changed');
+  } else if (nativeRoot && fs.realpathSync(path.join(root, 'node_modules')) !== fs.realpathSync(path.join(nativeRoot, 'node_modules'))) {
     throw Error('Runtime native dependency binding changed');
   }
   if (nativeRoot) {
@@ -315,6 +385,9 @@ function stageRuntimeFiles(options) {
     if (file.path !== expected.path || file.data.length !== expected.bytes || sha(file.data) !== expected.sha256) throw Error('Runtime staged file mismatch');
   }
   assertBaseline(inspected.envelope.manifest, options.baseline);
+  const overlay = assertOverlay(inspected.envelope.manifest, options.nativeRoot);
+  // The overlay's private node_modules is symlink-based; Windows keeps the native binding.
+  if (overlay && process.platform !== 'darwin') throw Error('Application overlays are Mac only');
   privateSubdirectory(options.profileRoot, options.directory);
   const directory = fs.realpathSync(options.directory);
   const root = path.join(directory, sha(inspected.envelopeBytes));
@@ -328,8 +401,11 @@ function stageRuntimeFiles(options) {
     }
     fs.writeFileSync(path.join(temporary, MANIFEST), inspected.envelopeBytes, { flag: 'wx', mode: 0o444 });
     // Only this locally resolved installed baseline can provide native dependencies.
-    fs.symlinkSync(path.join(options.nativeRoot, 'node_modules'), path.join(temporary, 'node_modules'),
-      process.platform === 'win32' ? 'junction' : 'dir');
+    const nativeModules = path.join(options.nativeRoot, 'node_modules');
+    if (overlay) {
+      for (const name of fs.readdirSync(nativeModules)) if (name !== '@aglit-ai')
+        fs.symlinkSync(path.join(nativeModules, name), path.join(temporary, 'node_modules', name));
+    } else fs.symlinkSync(nativeModules, path.join(temporary, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const scripts = path.join(options.nativeRoot, 'dist-electron/desktop-app/scripts');
     if (fs.existsSync(scripts)) fs.symlinkSync(scripts, path.join(temporary, 'dist-electron/desktop-app/scripts'),
       process.platform === 'win32' ? 'junction' : 'dir');
@@ -352,5 +428,5 @@ function stageRuntimeFiles(options) {
     throw error;
   }
 }
-module.exports = { MAX_BYTES, ENTRY, MANIFEST, sha, publicKey, packRuntimeRelease, inspectArchive,
+module.exports = { MAX_BYTES, LEGACY_MAX_BYTES, OVERLAY_MARKER, ENTRY, MANIFEST, sha, safeName, publicKey, packRuntimeRelease, inspectArchive,
   stageRuntimeRelease, stageRuntimeFiles, readEnvelope, verifyRuntimeDirectory, assertBaseline, holdRuntimeCustody, privateDirectory, privateSubdirectory, regularFile };

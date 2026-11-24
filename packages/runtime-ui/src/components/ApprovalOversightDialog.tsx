@@ -106,28 +106,17 @@ function NotificationPager({ index, total, disabled, onNavigate }: {
   </span>;
 }
 
-const cardKinds = {
-  approval: { label: 'Needs approval', dot: 'bg-amber-500' },
-  clarification: { label: 'Question', dot: 'bg-sky-500' },
-  reply: { label: 'Reply', dot: 'bg-sky-500' },
-  stuck: { label: 'Employee is stuck', dot: 'bg-red-500' },
-  review: { label: 'Ready for review', dot: 'bg-emerald-500' },
-} as const;
-
-/** The card's first line: what kind of card it is and the original chat. */
-function StageHeader({ kind, chat, error, todos }: {
-  kind: keyof typeof cardKinds; chat: ReactNode; error?: string;
+/** The card's first line: the original chat and its to-dos. */
+function StageHeader({ chat, error, todos }: {
+  chat: ReactNode; error?: string;
   /** The chat's to-do checklist, to see what was done before answering. */
   todos?: ReactNode;
 }) {
-  const meta = cardKinds[kind];
   return <div className="space-y-1">
-    <div className="flex min-h-8 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
-      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
-      <span className="min-w-0 flex-1 font-semibold">{meta.label}</span>
+    <div className="flex min-h-7 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
+      <div className="min-w-0 flex-1">{chat}</div>
       {todos}
     </div>
-    <div className="min-w-0">{chat}</div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
 }
@@ -225,7 +214,8 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
     return resolveSessionAssetSrc([scoped]) ?? scoped;
   };
   const stage = (card: ReactNode) =>
-    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen} card={card} />;
+    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen} card={card}
+      chatOnly={row.kind === 'clarification' || row.kind === 'reply'} />;
 
   if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} /></>);
   if (error) return stage(<>{chrome.header}<div className="space-y-2">
@@ -403,7 +393,7 @@ export function ApprovalOversightDialog({
             chrome={{
               top: <NotificationPager index={review.index} total={reviews.length} disabled={false}
                 onNavigate={offset => review.select(review.adjacent(offset)?.key)} />,
-              header: <StageHeader kind="review" chat={<NotificationChatLink compact {...current.row} onOpen={close}
+              header: <StageHeader chat={<NotificationChatLink compact {...current.row} onOpen={close}
                 href={buildEmployeeChatPath(current.row.employeeId, { deviceId: current.row.deviceId, sessionId: current.row.sessionId })} />}
                 todos={<ChatTodoButton deviceId={current.row.deviceId} employeeId={current.row.employeeId} sessionId={current.row.sessionId} />} />,
               onOpenScreen: close,
@@ -450,12 +440,12 @@ export function ApprovalOversightDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind="stuck" chat={chat}
+              chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat}
                 todos={<ChatTodoButton deviceId={stuck.row.deviceId} employeeId={stuck.row.employeeId} sessionId={stuck.row.sessionId} />} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader kind={selected.row.kind} chat={chat} error={error}
+            chrome={{ top, notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error}
               todos={<ChatTodoButton deviceId={selected.row.deviceId} employeeId={selected.row.employeeId} sessionId={selected.row.sessionId} />} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;

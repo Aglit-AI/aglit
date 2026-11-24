@@ -44,7 +44,7 @@ import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-con
 import { getActiveProviderInvocations, getResidentProviderInvocations, getActiveToolCount } from '../api/src/services/chat/chat-orchestrator-service';
 import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
 import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
-import { readDevicePipelineRepairActivity } from '../api/src/services/core/device-pipeline-runtime';
+import { readDevicePipelineRepairActivity, prepareDevicePipelineNativeRetirement } from '../api/src/services/core/device-pipeline-runtime';
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
 import { getDesktopBuildInfo } from '../api/src/build-info';
@@ -298,7 +298,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   async function disable() {
     await sshTunnels(storage).stop();
     await settings.updateSettings({ enableAnywhereAccess: false });
-    await container.resolve(RemoteSessionService).revokeAllSessions();
+    await container.resolve(RemoteSessionService).revokeAllSessions('anywhere_access_disabled');
     await remote.stopComputerUseRemoteAccess();
     const config = await settings.getSettings();
     let cloudRevocation = 'not-registered';
@@ -346,6 +346,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
+    preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
     checkpointChats: updateChatRecovery.checkpoint,
     stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
     quit: () => {
@@ -364,7 +365,20 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       if (drain.activeProviderInvocations !== 0 || drain.activeWebRtcSessions !== 0) {
         require('./computer-use-application.cjs').cancelApplicationActivation(profile); return;
       }
-      app.relaunch({ args: ['--computer-use'] }); app.quit();
+      return prepareDevicePipelineNativeRetirement().then(promotion => {
+        let quitInvoked = false;
+        try {
+          app.relaunch({ args: ['--computer-use'] });
+          quitInvoked = true;
+          app.quit();
+        } catch (error) {
+          if (!quitInvoked) return Promise.resolve(promotion?.resume()).then(() => {
+            require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+          });
+          // quit() may already have begun retirement; never restore behind it.
+          console.warn('[ComputerUseUpdate] Application quit outcome is unknown; pipeline remains retired', error);
+        }
+      }, () => { require('./computer-use-application.cjs').cancelApplicationActivation(profile); });
     }).catch(() => { /* Keep the running owner and activation receipt for recovery. */ }); }, 500); },
   });
   let trayTeam: { scope: string; name?: string; expiresAt: number } | undefined;
@@ -420,6 +434,25 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         const { deviceRequest } = require('../../cli/src/devices.cjs');
         const { employeeDeviceSettings } = await import('../api/src/services/devices/employee-device-settings');
         return employeeDeviceSettings(deviceRequest(input), { id: randomUUID(), employeeId: installed.id });
+      }
+      case 'devices-verify': {
+        await account();
+        if (!/^[A-Za-z0-9._:-]{1,128}$/.test(input.device_id ?? '')) throw Error('Provide the exact device ID from devices list');
+        if (Boolean(input.challenge_id) !== Boolean(input.code)) throw Error('Provide the challenge and code together');
+        const { readEnrolledAccountDevices } = await import('../api/src/services/remote/personal-device-enrollment');
+        const { privateAccountDeviceChannel } = await import('../api/src/services/remote/private-account-device-channel');
+        const { verifyPrivateDevice, RemoteModelAuthenticationRequired } = await import('../api/src/services/provider/remote-model-connection-client');
+        const device = (await readEnrolledAccountDevices(storage)).find(value => value.deviceId === input.device_id);
+        if (!device || typeof device.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(device.publicKeyFingerprint))
+          throw Error('The computer is not an enrolled account device');
+        const channel = privateAccountDeviceChannel(storage, { device_id: device.deviceId, identity_fingerprint: device.publicKeyFingerprint });
+        try {
+          return await verifyPrivateDevice(channel, input.challenge_id ? { challenge_id: input.challenge_id, code: input.code } : undefined);
+        } catch (error) {
+          if (error instanceof RemoteModelAuthenticationRequired)
+            return { verified: false, verification_required: true, challenge_id: error.challengeId ?? null, console_url: error.consoleUrl ?? null };
+          throw error;
+        }
       }
       case 'devices-list': {
         await account();

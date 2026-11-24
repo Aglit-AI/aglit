@@ -1481,7 +1481,7 @@ export class RemoteSessionService {
   /**
    * Revoke all active sessions and cancel pending challenges.
    */
-  async revokeAllSessions(): Promise<RemoteSessionSummary> {
+  async revokeAllSessions(by = 'revoke_all'): Promise<RemoteSessionSummary> {
     await this.ensureInitialized();
     await this.cleanupExpiredEntries();
 
@@ -1490,6 +1490,7 @@ export class RemoteSessionService {
 
     for (const session of this.sessions.values()) {
       if (session.status === 'active') {
+        this.auditRevoked(session, by);
         await this.revokeClientEnrollment(session);
         session.status = 'revoked';
         session.revokedAt = now;

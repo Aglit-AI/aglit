@@ -1639,17 +1639,17 @@ async function runChecks({ managedRollout = false, changedFiles = null } = {}) {
     log('Building workspace dependencies required for type checks...');
     // Avoid running @aglit-ai/types prebuild branding generation during deploy checks (it can
     // rewrite tracked icon assets). We only need the generated TypeScript interfaces.
-    run('pnpm --filter @aglit-ai/types run generate:interfaces', { cwd: REPO_ROOT });
+    run('pnpm -C packages/types run generate:interfaces', { cwd: REPO_ROOT });
     // Build dist/ outputs for packages that publish type entrypoints from dist. A committed-source
     // managed rollout starts without generated or ignored build artifacts, so its full-bundle
     // prechecks need the same prerequisites as a normal deploy. Runtime-only managed fast paths
     // skip runChecks entirely and remain lean.
     // Use `pnpm exec` to avoid triggering the types prebuild hook (branding assets).
-    run('pnpm --filter @aglit-ai/types exec tsc', { cwd: REPO_ROOT });
-    run('pnpm --filter @aglit-ai/sdk run build', { cwd: REPO_ROOT });
-    run('pnpm --filter @aglit-ai/crypto run build', { cwd: REPO_ROOT });
-    run('pnpm --filter @aglit-ai/public-api-client run build', { cwd: REPO_ROOT });
-    run('pnpm --filter @aglit-ai/desktop-app run sync:interfaces', { cwd: REPO_ROOT });
+    run('pnpm -C packages/types exec tsc', { cwd: REPO_ROOT });
+    run('pnpm -C packages/sdk run build', { cwd: REPO_ROOT });
+    run('pnpm -C packages/crypto run build', { cwd: REPO_ROOT });
+    run('pnpm -C packages/public-api-client run build', { cwd: REPO_ROOT });
+    run('pnpm -C packages/desktop-app run sync:interfaces', { cwd: REPO_ROOT });
     success('Workspace dependency builds completed');
   } catch (err) {
     error(`Workspace dependency build failed: ${err.message}`);

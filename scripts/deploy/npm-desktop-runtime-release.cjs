@@ -504,12 +504,20 @@ async function download(metadata, file) {
   finally { fs.closeSync(fd); }
   need('sha512-' + hash.digest('base64') === metadata.dist.integrity, 'NPM_RUNTIME_DOWNLOAD_INTEGRITY');
 }
-async function waitPublishedPackages(packages, context, manifests) {
+// When npm accepted each upload (this run's acknowledgement, or a retained
+// accepted intent's write time). Lost-upload recovery measures from here.
+const acceptedAt = new Map();
+async function waitPublishedPackages(packages, context, manifests, recoverLost) {
   need(Array.isArray(manifests) && manifests.length === packages.length && manifests.every((item,index) => item.version === packages[index].version), 'NPM_RUNTIME_PACK_BINDING');
+  need(recoverLost === undefined || typeof recoverLost === 'function', 'NPM_RUNTIME_READBACK_MODE');
   const started = Date.now();
   let pending = packages.map((item, index) => ({item, manifest: manifests[index]}));
   if (context.staging) context.assert();
-  for (let attempt = 0; attempt < 60; attempt++) {
+  // Same 15 min budget (60 polls of 15 s) as before; a re-upload of a lost
+  // version gets its own full propagation window from its new acknowledgement.
+  let deadline = started + 60 * 15000;
+  const retried = new Set();
+  for (let attempt = 0; ; attempt++) {
     if (!context.staging) context.assert();
     const waiting = [];
     for (let offset = 0; offset < pending.length; offset += 4) {
@@ -518,7 +526,7 @@ async function waitPublishedPackages(packages, context, manifests) {
       for (const [index, result] of results.entries()) {
         if (result.status === 'rejected') throw result.reason;
         const {item, manifest} = batch[index], value = result.value;
-        if (!value) waiting.push(batch[index]);
+        if (!value) waiting.push({...batch[index], unknown: true});
         else {
           need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
           if (context.staging) {
@@ -534,16 +542,31 @@ async function waitPublishedPackages(packages, context, manifests) {
       return;
     }
     if (!context.staging) context.assert();
+    // npm can acknowledge a publish with the exact integrity and never serve it
+    // (5.0.22360 staging part-01, 2026-11-24). Observed propagation of accepted
+    // versions is 1-10 min. A version npm still does not know 12 min after its
+    // acceptance is uploaded again, once, in this run instead of failing the
+    // step and waiting out the 30 min cross-run window. npm rejects a real
+    // duplicate; that rejection leaves this readback waiting as before.
+    if (recoverLost) for (const entry of waiting) {
+      const version = entry.item.version, since = acceptedAt.get(version);
+      if (!entry.unknown || retried.has(version) || since === undefined || Date.now() - since < LOST_IN_RUN_AFTER_MS) continue;
+      retried.add(version);
+      console.log(JSON.stringify({phase: 'npm-runtime-lost-upload', version, acceptedMsAgo: Date.now() - since}));
+      if (await recoverLost(version)) deadline = Math.max(deadline, Date.now() + 60 * 15000);
+    }
     // Already verified immutable coordinates are checked again by final
     // qualification verification. Poll only versions still propagating here.
-    pending = waiting;
-    if (attempt < 59) await new Promise(resolve => setTimeout(resolve, 15000));
+    pending = waiting.map(({item, manifest}) => ({item, manifest}));
+    if (Date.now() >= deadline) break;
+    await new Promise(resolve => setTimeout(resolve, Math.min(15000, deadline - Date.now())));
   }
   context.assert();
   throw Error('NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING');
 }
 // npm public readback normally settles within 7-10 minutes of acceptance.
 const LOST_UPLOAD_AFTER_MS = 30 * 60 * 1000;
+const LOST_IN_RUN_AFTER_MS = 12 * 60 * 1000;
 function readUploadIntent(item) {
   const file = path.join(item.directory, 'publication.json');
   const held = files.read(file);
@@ -554,7 +577,8 @@ function readUploadIntent(item) {
     typeof value.accepted === 'boolean', 'NPM_RUNTIME_UPLOAD_UNCERTAIN');
   return {file, held, value};
 }
-async function preparePackage(item, context) {
+async function preparePackage(item, context, lost = false) {
+  need(typeof lost === 'boolean' && (!lost || context.staging), 'NPM_RUNTIME_PREPARATION_MODE');
   const started = Date.now();
   unchangedPackage(item);
   const upload = context.staging ? readUploadIntent(item) : null;
@@ -568,8 +592,12 @@ async function preparePackage(item, context) {
     // serve the version (5.0.22360 staging part-01 on 2026-11-24: 404 and absent
     // from the package time list). Past the propagation window, a version npm
     // still does not know is uploaded again; npm refuses a real duplicate.
-    if (Date.now() - fs.statSync(upload.file).mtimeMs < LOST_UPLOAD_AFTER_MS || await registry.manifest(version))
+    // In-run recovery (lost) already waited out its own window in the readback.
+    const acceptedMs = fs.statSync(upload.file).mtimeMs;
+    if (!lost && Date.now() - acceptedMs < LOST_UPLOAD_AFTER_MS || await registry.manifest(version)) {
+      if (!acceptedAt.has(version)) acceptedAt.set(version, acceptedMs);
       return {existing: {version, integrity}};
+    }
     console.log(JSON.stringify({phase: 'npm-runtime-lost-upload', version}));
     republish = true;
   }
@@ -654,6 +682,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
         need(current?.sha256 === (held?.sha256 ?? sha(intentBytes)), 'NPM_RUNTIME_UPLOAD_UNCERTAIN');
         files.replace(intentFile, accepted, current);
       }
+      acceptedAt.set(item.manifest.version, Date.now());
       console.log(JSON.stringify({phase: 'npm-runtime-acknowledged', version: item.manifest.version, integrity: receipt.integrity, receiptMs:Date.now()-receiptStarted}));
     }
     const published = {version: item.manifest.version, integrity: receipt.integrity};
@@ -780,7 +809,26 @@ async function publishOriginal(context, channel) {
   }
   const qualificationPackage = await publishPackage(qpackage, context, token, context.built.platform, context.staging);
   releaseRegistryWrites();
-  if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest));
+  // Staging only: upload one accepted-but-never-served version again under the
+  // same registry write lock, with every pack, scan and custody check of the
+  // original upload. A failed retry is logged and the readback keeps waiting.
+  const byVersion = new Map([...plan.packages, qpackage].map(item => [item.manifest.version, item]));
+  const recoverLost = async version => {
+    const item = byVersion.get(version);
+    if (!item) return false;
+    await acquireRegistryWrites();
+    try {
+      const prepared = await preparePackage(item, context, true);
+      if (prepared.existing) return false;
+      await publishPackage(item, context, token, context.built.platform, true, prepared);
+      return true;
+    } catch (error) {
+      console.warn(JSON.stringify({phase: 'npm-runtime-lost-upload-retry-failed', version,
+        reason: /^NPM_RUNTIME_[A-Z0-9_]+$/.test(error?.message) ? error.message : 'NPM_RUNTIME_LOST_UPLOAD_RETRY'}));
+      return false;
+    } finally { releaseRegistryWrites(); }
+  };
+  if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest), recoverLost);
   context.assert(); files.unchanged(prepared.file, prepared.original);
   const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, qualification.runtimeVersion), channel} : await promote(context, channel, qualification.runtimeVersion);
   recordPublished(context, channel, result);

@@ -92,6 +92,7 @@ import {
 } from './recentChatFilters';
 import { resolveSessionAssetSrc, SecureImage } from './shared/SecureMedia';
 import { VirtualList } from './shared/VirtualList';
+import { ChatStatusBadge, chatStatusFromLabel } from './shared/ChatStatusBadge';
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -3167,15 +3168,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                 </div>
                               ) : null}
                               {isActive ? <ActiveChatIndicator compact /> : null}
-                              {attentionLabel ? (
-                                <span
-                                  role="status"
-                                  data-attention="input"
-                                  className="aglit-chat-attention-pill inline-flex shrink-0 items-center rounded-full bg-neutral-900/[0.08] px-2 py-1 text-[11px] font-semibold leading-none text-neutral-900"
-                                >
-                                  {attentionLabel}
-                                </span>
-                              ) : null}
+                              {chatStatusFromLabel(attentionLabel) ? <ChatStatusBadge status={chatStatusFromLabel(attentionLabel)!} /> : null}
                               {metadata?.badge ? (
                                 <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
                                   {metadata.badge}

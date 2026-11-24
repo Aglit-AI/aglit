@@ -16,7 +16,9 @@ export function isCursorFreeNativeVideoTrack(track: MediaStreamTrack): boolean {
 // so republish the last canvas picture. A sender attached after the first draw
 // (the answer is built after capture is ready, and later viewers share it)
 // then gets input at once, and Chromium can answer a viewer's PLI with a
-// keyframe.
+// keyframe. requestFrame() emits nothing for an unchanged canvas, so each
+// repeat redraws the canvas onto itself first. Without a frame for ~3 s the
+// viewer requests a keyframe, and the next drag waits behind it.
 const NATIVE_VIDEO_IDLE_REPEAT_MS = 250;
 
 function createOutputTrack(
@@ -81,6 +83,7 @@ function createOutputTrack(
         }
         const now = performance.now();
         if (now - lastRequestedAt < NATIVE_VIDEO_IDLE_REPEAT_MS - 1) return;
+        context.drawImage(canvas, 0, 0);
         track.requestFrame?.();
         lastRequestedAt = now;
       }, NATIVE_VIDEO_IDLE_REPEAT_MS);

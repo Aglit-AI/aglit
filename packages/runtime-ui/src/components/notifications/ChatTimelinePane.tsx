@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { runtimeAPI } from '../../api/runtime-api';
 import { TextChatTimeline } from '../chat/text/TextChatTimeline';
@@ -10,11 +11,13 @@ const noop = () => undefined;
  * The chat's own timeline, for a quick audit above a Notifications card. It is
  * read only once the person scrolls up to it, so paging through cards stays fast.
  */
-export function ChatTimelinePane({ scope, active, topInset, bottomInset }: {
+export function ChatTimelinePane({ scope, active, topInset, bottomInset, onUnavailable }: {
   scope: Scope;
   active: boolean;
   topInset: number;
   bottomInset: number;
+  /** The chat could not be read (e.g. it no longer exists). */
+  onUnavailable?: () => void;
 }) {
   const chat = useQuery({
     queryKey: ['notification-chat-timeline', scope.deviceId, scope.employeeId, scope.sessionId],
@@ -30,6 +33,9 @@ export function ChatTimelinePane({ scope, active, topInset, bottomInset }: {
       return conversation;
     },
   });
+
+  const failed = chat.isError;
+  useEffect(() => { if (failed) onUnavailable?.(); }, [failed, onUnavailable]);
 
   return <div className="flex h-full min-h-0 flex-col bg-[var(--aglit-color-surface)]"
     style={{ paddingTop: topInset, paddingBottom: bottomInset }}>

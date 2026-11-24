@@ -944,7 +944,7 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
     void sender
       .setParameters({
         ...parameters,
-        degradationPreference: 'maintain-resolution',
+        degradationPreference: 'balanced',
         encodings: nextEncodings,
       })
       .catch(error => {

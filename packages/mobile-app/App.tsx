@@ -50,7 +50,7 @@ import {
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   ACCOUNT_SESSION_SYNC_PATH, RuntimeApiEndpoint, createRuntimeApiClient,
-  type ChatSessionTarget, type RuntimeApiInput,
+  readChatSessionTarget, type ChatSessionTarget, type RuntimeApiInput,
 } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import { useFonts } from 'expo-font';
@@ -224,6 +224,8 @@ function pickStoredDeviceId(
 }
 
 type ScopedMobileChatTarget = ActiveChatTarget & { deviceId: string };
+/** Set on verified data whose envelope expired; such a tap may only navigate. */
+const EXPIRED_NOTIFICATION_MARKER = '__aglitNotificationExpired';
 
 function normalizeDurableMobileChatSessionId(value: string | null | undefined): string | undefined {
   const normalized = value?.trim();
@@ -246,6 +248,11 @@ function parseScopedMobileChatUrl(url: string): ScopedMobileChatTarget | null {
   if (target?.type === 'pipeline') {
     const { deviceId, employeeId, pipelineId, runId, attemptId } = target;
     return { deviceId, employeeId, title: 'Pipeline logs', surface: 'chat', pipeline: { pipelineId, runId, attemptId } };
+  }
+  if (target?.type === 'task') {
+    const deviceId = target.deviceId?.trim();
+    if (!deviceId || !/^[A-Za-z0-9._:-]{1,200}$/.test(target.taskId)) return null;
+    return { deviceId, employeeId: target.employeeId?.trim() || '', title: 'Task', surface: 'chat', task: { taskId: target.taskId } };
   }
   if (!target || (target.type !== 'start' && target.type !== 'session')) {
     return null;
@@ -657,7 +664,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         encryptionKeysRef.current?.privateKeyBase64
       );
       const routeKey = [target.deviceId, target.employeeId, target.sessionId ?? '',
-        ...(target.pipeline ? [target.pipeline.pipelineId, target.pipeline.runId, target.pipeline.attemptId] : [])].join('|');
+        ...(target.pipeline ? [target.pipeline.pipelineId, target.pipeline.runId, target.pipeline.attemptId] : []),
+        ...(target.task ? ['task', target.task.taskId] : [])].join('|');
       const isAlreadySelected = activeRemoteDeviceIdRef.current === target.deviceId;
       if (
         isAlreadySelected &&
@@ -1508,6 +1516,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         notificationChatTarget.pipeline?.pipelineId,
         notificationChatTarget.pipeline?.runId,
         notificationChatTarget.pipeline?.attemptId,
+        notificationChatTarget.task?.taskId,
       ].join('|')
     : null;
   const scopedLaunchRouteKey = launchScopedChatTarget
@@ -1518,6 +1527,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         launchScopedChatTarget.mode,
         launchScopedChatTarget.audit,
         launchScopedChatTarget.loginToken,
+        launchScopedChatTarget.pipeline?.runId,
+        launchScopedChatTarget.pipeline?.attemptId,
+        launchScopedChatTarget.task?.taskId,
       ].join('|')
     : null;
   const mobileWebChatSource = useMemo(() => {
@@ -1568,6 +1580,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       audit: routeTarget?.audit,
       loginToken: routeTarget?.loginToken,
       pipeline: routeTarget?.pipeline,
+      task: routeTarget?.task,
       cacheBust: `${APP_VERSION}-${webViewRuntimeCacheBustRef.current}-${webViewReloadKey}`,
     });
     // The Dev/QA renderer is static source; its worker does not own
@@ -1645,6 +1658,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         audit: effectiveMobileWebChatTarget?.audit,
         loginToken: effectiveMobileWebChatTarget?.loginToken,
         pipeline: effectiveMobileWebChatTarget?.pipeline,
+        task: effectiveMobileWebChatTarget?.task,
       }
     );
   }, [
@@ -1745,7 +1759,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!target || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
     const url = buildMobileRemoteChatUrl(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
       deviceId: mobileWebChatDeviceId, sessionId: target.sessionId, mode: target.mode,
-      audit: target.audit, loginToken: target.loginToken, pipeline: target.pipeline,
+      audit: target.audit, loginToken: target.loginToken, pipeline: target.pipeline, task: target.task,
     });
     // Install the current native scope before asking the shared router to navigate.
     // A notification/deep link changes history, never the WebView's launch source.
@@ -2281,7 +2295,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         Boolean(session.verifiedIdentityPublicKey)) ?? null;
     };
     const decryptNotificationData = async (
-      payload: Record<string, unknown>
+      payload: Record<string, unknown>,
+      allowExpired = false
     ): Promise<VerifiedMobileNotificationData | null> => {
       const encryptedPayload = readMobileNotificationEnvelope(payload.encryptedPayload) as
         | { senderPublicKey?: unknown; envelope?: unknown; authentication?: unknown }
@@ -2308,8 +2323,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           !/^[0-9a-f]{64}$/.test(auth.recipientKeyFingerprint) ||
           typeof auth.createdAt !== 'number' || !Number.isSafeInteger(auth.createdAt) ||
           typeof auth.expiresAt !== 'number' || !Number.isSafeInteger(auth.expiresAt) ||
-          auth.createdAt > now + 60000 || auth.expiresAt <= now ||
+          auth.createdAt > now + 60000 || (!allowExpired && auth.expiresAt <= now) ||
           auth.expiresAt <= auth.createdAt || auth.expiresAt - auth.createdAt > 86400000) return null;
+      const expired = auth.expiresAt <= now;
       const session = readVerifiedNotificationSource(auth.sourceDeviceId, accountId);
       if (session?.verifiedAccountId !== accountId || !session.verifiedIdentityFingerprint ||
           !session.verifiedIdentityPublicKey) return null;
@@ -2343,9 +2359,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           if (typeof sealed?.senderPublicKey !== 'string' || !isEncryptedEnvelope(sealed.envelope)) return null;
           const inner = decryptPayload(deriveAESKey(privateKeyBase64, sealed.senderPublicKey), sealed.envelope);
           if (!inner || typeof inner !== 'object' || Array.isArray(inner) || !isCurrent()) return null;
+          if (expired) return null;
           return { ...data, signInChallenge: (inner as Record<string, unknown>).signInChallenge, deviceId: auth.sourceDeviceId };
         }
-        return { ...data, deviceId: auth.sourceDeviceId };
+        return { ...data, deviceId: auth.sourceDeviceId, ...(expired ? { [EXPIRED_NOTIFICATION_MARKER]: true } : {}) };
       } catch {
         return null;
       }
@@ -2372,16 +2389,43 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         | Record<string, unknown>
         | undefined;
       const rawData = { ...contentData, ...trigger?.payload };
-      const notificationData = await decryptNotificationData(rawData);
+      const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER ||
+        actionIdentifier === 'view_notification';
+      // The app's own "chat finished" notifications carry no sender envelope. Only
+      // a local (non-push) trigger may open one, and only on a computer this
+      // account already lists; it navigates and never writes.
+      const requestTrigger = response.notification.request.trigger as { type?: unknown } | null;
+      if (isDefaultTap && !rawData.encryptedPayload && (!requestTrigger || requestTrigger.type !== 'push')) {
+        const localTarget = readChatSessionTarget({
+          deviceId: contentData?.deviceId, employeeId: contentData?.employeeId, sessionId: contentData?.sessionId,
+        });
+        if (!localTarget || !accountId || notificationCatalogRef.current.accountId !== accountId ||
+            !notificationCatalogRef.current.deviceIds.has(localTarget.deviceId)) return false;
+        if (responseKey) handledNotificationResponsesRef.current.set(responseKey, Date.now());
+        leaveLocalComputer();
+        activeRemoteDeviceIdRef.current = localTarget.deviceId;
+        setActiveRemoteDeviceId(localTarget.deviceId);
+        setExternalLaunchRevision(value => value + 1);
+        setNotificationChatTarget({
+          ...localTarget, mode: null, audit: false, loginToken: null,
+          title: 'Session', surface: 'chat', openLoadingImmediately: true,
+        });
+        return false;
+      }
+      // A notification left in the tray past its envelope lifetime still opens
+      // its chat or run; replies, approvals and to-do writes require a live one.
+      const notificationData = await decryptNotificationData(rawData, isDefaultTap);
       if (!notificationData || !accountId || accountId !== nativeSessionScopeRef.current.accountId) {
         console.warn('[Notifications] Ignoring notification without current-account sender proof');
+        return false;
+      }
+      if (notificationData[EXPIRED_NOTIFICATION_MARKER] === true && !isDefaultTap) {
+        console.warn('[Notifications] Ignoring an action on an expired notification', { actionIdentifier });
         return false;
       }
       if (responseKey) {
         handledNotificationResponsesRef.current.set(responseKey, Date.now());
       }
-      const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER ||
-        actionIdentifier === 'view_notification';
       if (notificationData.type === 'sign_in_requested') {
         if (isDefaultTap) showMobileSignInChallenge(notificationData, true);
         return false;
@@ -2405,6 +2449,18 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         setNotificationChatTarget({
           deviceId, employeeId, title: 'Workflow result', surface: 'chat',
           pipeline: { pipelineId, runId, attemptId }, openLoadingImmediately: true,
+        });
+        return false;
+      }
+
+      if (action.kind === 'open_task') {
+        leaveLocalComputer();
+        activeRemoteDeviceIdRef.current = action.target.deviceId;
+        setActiveRemoteDeviceId(action.target.deviceId);
+        setExternalLaunchRevision(value => value + 1);
+        setNotificationChatTarget({
+          deviceId: action.target.deviceId, employeeId: '', title: 'Task', surface: 'chat',
+          task: { taskId: action.target.taskId }, openLoadingImmediately: true,
         });
         return false;
       }

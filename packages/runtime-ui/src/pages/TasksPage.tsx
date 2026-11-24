@@ -3203,10 +3203,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError } = tasksQuery;
   const taskListScrollRef = React.useRef<HTMLDivElement>(null);
   const taskListEndRef = React.useRef<HTMLDivElement>(null);
+  const taskBoardScrollRef = React.useRef<HTMLDivElement>(null);
+  const taskBoardEndRef = React.useRef<HTMLDivElement>(null);
+  // List and board load the next page as their end scrolls into view (no Load more button).
   React.useEffect(() => {
-    const root = taskListScrollRef.current;
-    const end = taskListEndRef.current;
-    if (!active || currentView !== 'tasks' || tasksView !== 'list' || !root || !end ||
+    const root = tasksView === 'list' ? taskListScrollRef.current : tasksView === 'board' ? taskBoardScrollRef.current : null;
+    const end = tasksView === 'list' ? taskListEndRef.current : tasksView === 'board' ? taskBoardEndRef.current : null;
+    if (!active || currentView !== 'tasks' || !root || !end ||
         !hasNextPage || isFetching || isFetchingNextPage || nextPageError ||
         typeof IntersectionObserver === 'undefined') return;
 
@@ -3214,7 +3217,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
       void fetchNextPage();
-    }, { root, rootMargin: '0px 0px 160px 0px' });
+    }, { root, rootMargin: '0px 0px 320px 0px' });
     observer.observe(end);
     return () => observer.disconnect();
   }, [active, currentView, tasksView, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError]);
@@ -3231,6 +3234,17 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     }
   }, [currentView, fetchNextPage, isFetching, isFetchingNextPage, shouldLookAheadForTasks]);
   const selectedWeekStart = shiftCalendarWeek(currentWeekStart, calendarWeekOffset);
+  // Calendar: keep loading older pages until the loaded tasks reach back past the shown week.
+  const oldestLoadedActivityMs = statusFilteredTaskSummaries.length
+    ? getSummaryActivityMs(statusFilteredTaskSummaries[statusFilteredTaskSummaries.length - 1])
+    : Number.POSITIVE_INFINITY;
+  const selectedWeekStartMs = Date.parse(`${selectedWeekStart}T00:00:00`);
+  React.useEffect(() => {
+    if (!active || currentView !== 'tasks' || tasksView !== 'timeline' || !hasNextPage ||
+        isFetching || isFetchingNextPage || nextPageError || !(oldestLoadedActivityMs > selectedWeekStartMs)) return;
+    void fetchNextPage();
+  }, [active, currentView, tasksView, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError,
+    oldestLoadedActivityMs, selectedWeekStartMs]);
   const changeTimelineWeek = (weeks: number) => {
     setCalendarWeekOffset(offset => offset + weeks);
   };
@@ -3461,7 +3475,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 {shouldLookAheadForTasks ? 'Looking for matching tasks…' : 'No tasks on this page match the selected filters.'}
               </p>
             ) : tasksView === 'board' ? (
-              <div className="h-full overflow-y-auto" aria-label="Task board">
+              <div ref={taskBoardScrollRef} className="h-full overflow-y-auto" aria-label="Task board">
                 <TaskBoardPanel
                   issuePrefix={taskIssuePrefix}
                   agentName={tasksAgentName}
@@ -3485,6 +3499,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   showHeader={false}
                   onTasksChanged={handleTasksChanged}
                 />
+                {hasNextPage ? <div ref={taskBoardEndRef} className="h-px" aria-hidden="true" /> : null}
+                {isFetchingNextPage ? <p role="status" className="py-3 text-center text-xs font-medium text-neutral-500">Loading more tasks…</p> : null}
               </div>
             ) : tasksView === 'list' ? (
               <div ref={taskListScrollRef} className="h-full overflow-y-auto" aria-label="Task list">
@@ -3504,8 +3520,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   loading={tasksLoading}
                 />
                 {hasNextPage ? (
-                  <div ref={taskListEndRef} className={isMobileNativeRuntimeView() ? 'h-px' : 'h-px sm:hidden'} aria-hidden="true" />
+                  <div ref={taskListEndRef} className="h-px" aria-hidden="true" />
                 ) : null}
+                {isFetchingNextPage ? <p role="status" className="py-3 text-center text-xs font-medium text-neutral-500">Loading more tasks…</p> : null}
               </div>
             ) : (
               <TaskTimelinePanel
@@ -3522,15 +3539,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               />
             )}
           </section>
-          {tasksQuery.nextPageError ? <p role="alert" className="px-4 py-1 text-xs text-red-600">{tasksQuery.nextPageError.message}</p> : null}
-          {tasksQuery.hasNextPage ? (
-            <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 px-4 py-2">
-              <button type="button" disabled={tasksQuery.isFetching || tasksQuery.isFetchingNextPage}
-                onClick={() => void tasksQuery.fetchNextPage()}
-                className="rounded-lg border border-neutral-200 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-50">
-                {tasksQuery.isFetchingNextPage ? 'Loading tasks…' : nextPageError ? 'Retry loading tasks' : 'Load more tasks'}
-              </button>
-            </div>
+          {nextPageError ? (
+            <p role="alert" className="px-4 py-1 text-center text-xs text-red-600">
+              {nextPageError.message}{' '}
+              <button type="button" disabled={isFetching || isFetchingNextPage} onClick={() => void fetchNextPage()}
+                className="font-semibold underline underline-offset-2 disabled:opacity-50">Retry</button>
+            </p>
           ) : null}
         </main>
       </div>

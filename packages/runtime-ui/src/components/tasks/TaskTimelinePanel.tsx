@@ -116,7 +116,7 @@ export function TaskTimelinePanel(props: Props) {
         {selected.length === 0 ? (
           <p className="mb-2 text-sm text-neutral-500" role="status">
             {props.loading ? 'Loading tasks…' : props.hasMoreTasks
-              ? 'No activity in the loaded tasks this week. Load more tasks to check older activity.'
+              ? 'No recorded task activity this week.'
               : 'No recorded task activity this week.'}
           </p>
         ) : null}

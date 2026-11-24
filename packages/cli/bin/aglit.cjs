@@ -71,6 +71,7 @@ async function main() {
     ...require('../src/management.cjs').options,
     'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
     'devices-attach': ['json'], 'devices-detach': ['json'], 'devices-register': ['file','json'],
+    'devices-verify': ['challenge','code','json'],
     codex: [],
     'desktop-capture': [],
     'desktop-status': ['json'], 'desktop-setup': ['json'],
@@ -86,7 +87,7 @@ async function main() {
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command || ['smb-port','smb-share','smb-user','smb-project'].some(key => values[key] !== undefined) : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
-  if (installation.development && !management && !['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !management && !['devices-verify','devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && email !== 'status') throw Error('Use aglit updates status');
@@ -288,6 +289,13 @@ async function main() {
   if (command === 'browser') {
     ui.result(email === 'status' ? await control('browser-status') : await require('../src/browser-setup.cjs').setupBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name}));
     ui.finish('Browser extension'); return;
+  }
+  if (command === 'devices-verify') {
+    if (!email || !/^[A-Za-z0-9._:-]{1,128}$/.test(email)) throw Error('Use aglit devices verify DEVICE_ID [--challenge ID --code CODE]');
+    if (Boolean(values.challenge) !== Boolean(values.code)) throw Error('Provide --challenge and --code together');
+    // The code is read on the target computer by the user; it is never stored.
+    ui.result(await control('devices-verify', { device_id: email, ...(values.challenge ? { challenge_id: values.challenge, code: values.code } : {}) }));
+    ui.finish('Device verification'); return;
   }
   if (['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register'].includes(command)) {
     ui.result(await require('../src/devices.cjs').deviceCommand(control,command,email,values));

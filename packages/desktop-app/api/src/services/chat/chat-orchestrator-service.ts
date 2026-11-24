@@ -19,6 +19,7 @@ import {
   releaseInternalProviderDispatch,
 } from '../../utils/internal-provider-dispatch';
 import * as fs from 'fs';
+import { appendProxyDebugLog } from '../../utils/proxy-debug-log';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
@@ -6189,12 +6190,4 @@ function fsExistsSync(target: string): boolean {
     return false;
   }
 }
-const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
-  try {
-    fs.appendFileSync(
-      '/tmp/aglit-proxy-debug.log',
-      `${new Date().toISOString()} ${event} ${JSON.stringify(payload)}\n`,
-      'utf8'
-    );
-  } catch {}
-};
+const appendAglitProxyDebugLog = appendProxyDebugLog;

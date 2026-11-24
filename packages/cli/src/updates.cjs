@@ -702,6 +702,18 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     const activation = path.join(installation.root, 'update-activation.json');
     const before = {kind: 'aglit-cli-activation-recovery-v1', previous: installed, previousCli: {current: state().current, previous: state().previous}, candidate, runtime, original, policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}};
     writeJson(transaction, before);
+    const stageForNextLaunch = () => {
+      fs.unlinkSync(transaction);
+      const newlyStaged = prepared.activation !== 'next-launch';
+      writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
+      const current = state();
+      if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
+        savePointer({...current, current: candidate, previous: current.current});
+        writeStartup();
+      }
+      return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
+        runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid, softwareRetention: collectSoftwareRetention()};
+    };
     let launched = null, switched = false, oldRetired = false, accepted = false;
     try {
       cancelled();
@@ -710,19 +722,17 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
           'Authenticated installed runtime identity required before restart');
         const ready = await control(config, 'update-status');
         if (ready?.restartOnUpdate !== true || ready.pid !== original.pid) {
-          fs.unlinkSync(transaction);
-          const newlyStaged = prepared.activation !== 'next-launch';
-          writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
-          const current = state();
-          if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
-            savePointer({...current, current: candidate, previous: current.current});
-            writeStartup();
-          }
-          return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
-            runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid, softwareRetention: collectSoftwareRetention()};
+          return stageForNextLaunch();
         }
         writeJson(transaction, {...before, retirementRequested: true});
         const closing = await control(config, 'update-prepare');
+        // A genuine same-occurrence busy denial stages the existing candidate;
+        // it never acknowledges a quit or retires the running Desktop.
+        if (closing?.busy === true) {
+          need(closing.pid === original.pid && closing.quitting === false,
+            'The original Desktop did not confirm a deferred restart');
+          return stageForNextLaunch();
+        }
         need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
         // The API and its native controller can continue closing after the
         // app acknowledges the restart. Keep waiting for the original process.
