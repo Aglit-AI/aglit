@@ -542,6 +542,8 @@ async function waitPublishedPackages(packages, context, manifests) {
   context.assert();
   throw Error('NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING');
 }
+// npm public readback normally settles within 7-10 minutes of acceptance.
+const LOST_UPLOAD_AFTER_MS = 30 * 60 * 1000;
 function readUploadIntent(item) {
   const file = path.join(item.directory, 'publication.json');
   const held = files.read(file);
@@ -556,12 +558,20 @@ async function preparePackage(item, context) {
   const started = Date.now();
   unchangedPackage(item);
   const upload = context.staging ? readUploadIntent(item) : null;
+  let republish = false;
   if (upload?.value.accepted) {
     files.unchanged(upload.file, upload.held);
     // The common Staging readback still checks the original integrity and every
     // public tarball. A missing download must not send this upload through pack.
     const {version, integrity} = upload.value;
-    return {existing: {version, integrity}};
+    // npm can acknowledge a publish with the exact integrity and still never
+    // serve the version (5.0.22360 staging part-01 on 2026-11-24: 404 and absent
+    // from the package time list). Past the propagation window, a version npm
+    // still does not know is uploaded again; npm refuses a real duplicate.
+    if (Date.now() - fs.statSync(upload.file).mtimeMs < LOST_UPLOAD_AFTER_MS || await registry.manifest(version))
+      return {existing: {version, integrity}};
+    console.log(JSON.stringify({phase: 'npm-runtime-lost-upload', version}));
+    republish = true;
   }
   const config = path.join(item.directory, 'npmrc');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
@@ -588,11 +598,11 @@ async function preparePackage(item, context) {
   unchangedPackage(item);
   need(receipt.integrity === packed[0].integrity, 'NPM_RUNTIME_PACK_INTEGRITY');
   console.log(JSON.stringify({phase:'npm-runtime-package-prepared', version:item.manifest.version, elapsedMs:Date.now()-started, configMs, packMs, scanMs:Date.now()-scanStarted}));
-  return {config, options, receipt};
+  return {config, options, receipt, republish};
 }
 async function publishPackage(item, context, token, native, deferReadback = false, prepared) {
   need(typeof deferReadback === 'boolean', 'NPM_RUNTIME_READBACK_MODE');
-  const {existing, config, options, receipt} = prepared ?? await preparePackage(item, context);
+  const {existing, config, options, receipt, republish} = prepared ?? await preparePackage(item, context);
   const custodyStarted = Date.now();
   if (!context.staging || existing) context.assert();
   unchangedPackage(item);
@@ -610,7 +620,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
         console.log(JSON.stringify({phase: 'npm-runtime-immutable-retry', version: item.manifest.version, closedAttempts}));
       }
     } else files.exclusive(intentFile, intentBytes);
-    if (!previous?.accepted) {
+    if (!previous?.accepted || republish) {
       context.assert(); unchangedPackage(item);
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
       console.log(JSON.stringify({phase: 'npm-runtime-upload', version: item.manifest.version, role: item.role, custodyMs: Date.now()-custodyStarted}));
