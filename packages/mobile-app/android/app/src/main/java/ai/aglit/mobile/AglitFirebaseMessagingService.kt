@@ -97,7 +97,9 @@ private object AglitNotificationDecryptor {
         has("sessionId") && decrypted.optBoolean("hasApprovalResource") -> "tool_approval_resource"
         else -> "tool_approval"
       }
-      "task_created", "task_updated", "task_clarification_required",
+      // A question gets one Reply, as its Notifications card does.
+      "task_clarification_required" -> if (has("sessionId")) "session_reply" else null
+      "task_created", "task_updated",
       "session_completed", "session_error", "agent_message" ->
         if (has("sessionId")) "task_actions" else null
       "todo_completed", "todo_cancelled" ->
