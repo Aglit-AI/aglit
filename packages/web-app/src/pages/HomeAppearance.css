@@ -276,6 +276,16 @@ html .tour-dialog-phone, html .tour-dialog-proof { background: var(--aglit-color
 .home-page .home-demo-request-surface .text-black { color: var(--aglit-color-text); }
 .home-page .aglit-auth-surface [class*='border-black'] { border-color: var(--aglit-color-border); }
 .home-page .aglit-auth-surface [class*='text-black/'] { color: var(--aglit-color-secondary); }
+/* The shared auth header paints its own standalone-page background (black
+   in dark appearance). Inside this surface it takes the surface color so the
+   card reads as one panel instead of a black box on gray. */
+.home-page .aglit-auth-surface .aglit-auth-dialog { background: transparent; color: inherit; }
+/* Apple's dark-appearance button is white with black text on dark surfaces. */
+:root.dark .home-page .aglit-auth-surface button.bg-black { background-color: #fff; border-color: #fff; color: #000; }
+:root.dark .home-page .aglit-auth-surface button.bg-black:hover { background-color: #e5e5e5; }
+:root.dark .home-page .aglit-auth-surface button.bg-black svg path { fill: #000; }
+:root.dark .home-page .aglit-auth-surface button.bg-black .border-white { border-color: #000; border-top-color: transparent; }
+.home-page .home-signin-status { color: var(--aglit-color-secondary); }
 
 /* Static homepage sections use the same surface hierarchy as the live demos. */
 .home-page :is(.home-section-index, .home-capabilities-list article,
