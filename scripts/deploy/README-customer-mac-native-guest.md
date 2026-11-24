@@ -219,6 +219,8 @@ compile closure containing private workspace sources or unredirected data.
 
 ## Baseline from a normal public Desktop package
 
+New Desktop producers retain `.deploy-state/desktop-app-<40-character-source>-package.json` for each exact source. Supply the existing original receipt filename; the legacy `desktop-app-package.json` input below remains supported for old sealed builds. The guest archive reader verifies the filename against the receipt source and never migrates or reconstructs a selector.
+
 The archive helper also accepts `aglit-customer-mac-package-guest-archive-input-v1`
 with `toolingSourceCommit`, the original absolute `.deploy-state/desktop-app-package.json`
 `buildReceipt`, a fresh `outputId`, and `channel` (`canary` or `stable`). Run the same

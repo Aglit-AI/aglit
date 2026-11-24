@@ -134,7 +134,7 @@ import {
 import type { ToolsProviderService } from '../../tools-provider-service';
 import { filterInputSchemaByAllowedActions } from '../../../../utils/tool-action-allowlist';
 import { filterSchemaActionsForOs } from '../../../../utils/tool-schema-os-filter';
-import { enforceReasonRequirementOnSchema } from '../../../../utils/tool-reason-schema';
+import { addFrameworkParamsToSchema, enforceReasonRequirementOnSchema } from '../../../../utils/tool-reason-schema';
 import { BaseTool } from '../base-tool';
 // Consolidated tools
 // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider (not here)
@@ -1152,7 +1152,9 @@ export class SystemToolsProvider {
       resolvedTool.inputSchema,
       process.platform
     );
-    const callableInputSchema = enforceReasonRequirementOnSchema(osFilteredInputSchema);
+    const callableInputSchema = enforceReasonRequirementOnSchema(
+      addFrameworkParamsToSchema(osFilteredInputSchema)
+    );
     // Use the same generated
     // action contract as validateGeneratedToolInput so advertised fields/required
     // inputs exactly match what the execution boundary accepts.
@@ -1162,7 +1164,7 @@ export class SystemToolsProvider {
     const filteredInputSchema = this.compactFilteredActionSchema(
       generatedActionSchema
         ? enforceReasonRequirementOnSchema(
-            filterSchemaActionsForOs(generatedActionSchema, process.platform)
+            addFrameworkParamsToSchema(filterSchemaActionsForOs(generatedActionSchema, process.platform))
           )
         : requestedAction
           ? filterInputSchemaByAllowedActions(callableInputSchema, [requestedAction])

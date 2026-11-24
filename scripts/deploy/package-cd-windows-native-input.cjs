@@ -74,9 +74,9 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
  return {identity:original.sha256,policy:value.windowsSigningPolicy,environment:env,async verify(){sourceUnchanged?.();const current=await admit({sourceRoot,source,packageName,selector});if(current.identity!==original.sha256)fail();sourceUnchanged?.();}};
 }
 function binding({sourceRoot,source,packageName,buildReceiptPath,identity}){
- if(path.dirname(buildReceiptPath)!==path.join(sourceRoot,'.deploy-state')||![packageName+'-package.json',packageName+'-dev-package.json',packageName+'-staging-package.json'].includes(path.basename(buildReceiptPath))||!/^[a-f0-9]{64}$/.test(identity))fail();
+ if(path.dirname(buildReceiptPath)!==path.join(sourceRoot,'.deploy-state')||![undefined,...(packageName==='desktop-app'?['dev','staging'].map(name=>require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor(name)):[])].some(environment=>require('./package-build-receipt.cjs').isStateFile(buildReceiptPath,sourceRoot,packageName,source,environment))||!/^[a-f0-9]{64}$/.test(identity))fail();
  const original=files.read(buildReceiptPath);if(!original)fail();
- const built=JSON.parse(original.bytes);require('./package-build-receipt.cjs').validateBuild(built,packageName,'win');if(built.source!==source||buildReceiptPath!==path.join(sourceRoot,'.deploy-state',packageName+(built.aglitDesktopEnvironment?'-'+built.aglitDesktopEnvironment.environment:'')+'-package.json'))fail();
+ const built=JSON.parse(original.bytes);require('./package-build-receipt.cjs').validateBuild(built,packageName,'win');if(built.source!==source||!require('./package-build-receipt.cjs').isStateFile(buildReceiptPath,sourceRoot,packageName,source,built.aglitDesktopEnvironment))fail();
  return{file:path.join(path.dirname(buildReceiptPath),'windows-native-inputs-'+original.sha256+'.json'),bytes:Buffer.from(JSON.stringify({kind:schema.$defs.buildBinding.properties.kind.const,package:packageName,sourceCommit:source,buildReceiptSha256:original.sha256,nativeBuildInputSha256:identity})+'\n')};
 }
 function sealBuild(options){const value=binding(options);files.exclusive(value.file,value.bytes);}

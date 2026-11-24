@@ -94,7 +94,7 @@ function parsePackage(value){
  need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===packageSchema.required.slice().sort().join(','));
  for(const [key,rule]of Object.entries(packageSchema.properties)){const text=value[key];need(typeof text==='string'&&!/[\x00-\x1f\x7f]/.test(text)&&(!rule.const||text===rule.const)&&(!rule.enum||rule.enum.includes(text))&&(!rule.pattern||new RegExp(rule.pattern).test(text))&&(!rule.minLength||text.length>=rule.minLength)&&(!rule.maxLength||text.length<=rule.maxLength));}
  canonical(value.buildReceipt);
- need(path.basename(value.buildReceipt)==='desktop-app-package.json'&&path.basename(path.dirname(value.buildReceipt))==='.deploy-state');
+ need(/^(?:desktop-app|desktop-app-[a-f0-9]{40})-package\.json$/.test(path.basename(value.buildReceipt))&&path.basename(path.dirname(value.buildReceipt))==='.deploy-state');
  return Object.freeze({...value});
 }
 function publicMode(){
@@ -191,6 +191,7 @@ function createArchive(app,archive,files){need(command('C:\\Windows\\System32\\W
 async function packageReleaseArchive(input){
  const value=parsePackage(input);frozen(value.toolingSourceCommit);require('./customer-windows-portable-git.cjs').admitOriginalWindowsBuilder();
  const saved=custody.heldBytes(value.buildReceipt,32768),built=JSON.parse(saved),producer=path.dirname(path.dirname(value.buildReceipt));
+ need(require('./package-build-receipt.cjs').isStateFile(value.buildReceipt,producer,'desktop-app',built.source,undefined));
  need(built&&Object.keys(built).sort().join(',')==='assets,continuous,directory,platform,source,version,windowsSigningPolicy'&&built.platform==='win'&&['unsigned-user-accepted','unsigned-build-only'].includes(built.windowsSigningPolicy)&&typeof built.continuous==='boolean'&&/^[a-f0-9]{40}$/.test(built.source??''));
  let acceptance;
  try {

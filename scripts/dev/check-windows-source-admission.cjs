@@ -89,7 +89,7 @@ async function main(){
  const beforeEnvironment={admission:process.env[policy.ENV],source:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT};
  try{
   process.env[policy.ENV]=JSON.stringify(reference);process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT=source;
-  const reservation=await require('../deploy/package-build-receipt.cjs').begin({packageName:'desktop-app',platform:'win',sourceRoot:root,source,version:require('../deploy/package-release-version.cjs').packageVersion(root,'desktop-app',source,true),stateFile:path.join(root,'.deploy-state/desktop-app-package.json'),home:fixture,selectReceipt:false});
+  const reservation=await require('../deploy/package-build-receipt.cjs').begin({packageName:'desktop-app',platform:'win',sourceRoot:root,source,version:require('../deploy/package-release-version.cjs').packageVersion(root,'desktop-app',source,true),stateFile:require('../deploy/package-build-receipt.cjs').stateFile(root,'desktop-app'),home:fixture,selectReceipt:false});
   const originalFile=path.join(path.dirname(reservation.evidence),'original-operation.json'),original=files.read(originalFile);
   assert.ok(original);const originalValue=JSON.parse(original.bytes);
   assert.equal(originalValue.state,'building');assert.equal(originalValue.source,source);

@@ -141,7 +141,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
 // Independent operators keep immutable source selections in their own fixed
 // namespace. The legacy default remains unchanged for in-flight publications.
 function selectedEnvironment() { const identity = builds.selectedEnvironment('desktop-app'); const cli = process.env.AGLIT_CLI_ENVIRONMENT; need(cli === undefined || cli === (identity?.environment || 'production'), 'NPM_RUNTIME_ENVIRONMENT_CONFLICT'); return identity; }
-function buildStateFile() { const identity = selectedEnvironment(); return path.join(root, '.deploy-state', 'desktop-app' + (identity ? '-' + identity.environment : '') + '-package.json'); }
+function buildStateFile() { selectedEnvironment(); return builds.stateFile(root, 'desktop-app'); }
 function stagingDirectory() {
   const owner = process.env.AGLIT_CLI_STAGING_OWNER;
   need(owner === undefined || typeof owner === 'string' && /^[a-f0-9-]{36}$/.test(owner), 'NPM_RUNTIME_STAGING_OWNER');

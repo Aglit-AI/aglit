@@ -51,27 +51,30 @@ stages:
           command: pnpm run deploy:staging
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        # Mac Staging closes on npm's upload acknowledgement. Every Mac step
+        # holds the same reusable source on Miki, and the controller admits one
+        # active publication command per run, so these run in order: Verify
+        # reads every upload back (re-uploading a lost one) and qualifies the
+        # runtime, then Publish CLI pins it. A failure stays on its step and
+        # Production needs both.
+        - id: desktop-cli-verify-staging
+          name: Verify runtime
+          command: pnpm run deploy:staging-verify
+          workingDirectory: packages/desktop-app
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workflows:
             - id: desktop-cli-publish-staging
               name: Publish CLI
               command: pnpm run deploy:staging
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-            # Mac Staging closes on npm's upload acknowledgement. This reads every
-            # upload back from npm (and re-uploads a lost one) beside Publish CLI;
-            # a failure stays on this step and Production needs it.
-            - id: desktop-cli-verify-staging
-              name: Verify runtime
-              command: pnpm run deploy:staging-verify
-              workingDirectory: packages/desktop-app
-              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-            # The Mac Build step makes only the staging identity. This builds the
-            # production identity beside Publish CLI; Production joins on it and
-            # promotes that retained payload, so Staging no longer waits for it.
-            - id: desktop-cli-build-production
-              name: Build production
-              command: pnpm run build:production
-              workingDirectory: packages/desktop-app
-              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        # The Mac Build step makes only the staging identity. This builds the
+        # production identity after Staging reaches Agle; Production promotes
+        # that retained payload.
+        - id: desktop-cli-build-production
+          name: Build production
+          command: pnpm run build:production
+          workingDirectory: packages/desktop-app
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: desktop-cli-production
           name: Production
           command: pnpm run deploy
