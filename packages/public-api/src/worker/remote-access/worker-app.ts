@@ -3819,6 +3819,8 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   // In dev mode, proxy Vite dev server assets (/@vite/*, /src/*, /node_modules/*, etc.)
   // These are needed when remote-access HTML is served from the public-api worker but the
   // module graph still comes from the desktop Vite server.
+  const DEV_VITE_IDENTITY_TTL_MS = 60_000;
+  const devViteIdentityCache = new Map<string, { ownerUserId: string; at: number }>();
   const createViteProxyHandler = () => async (c: HonoRequestContext) => {
     const env = getRemoteEnv(c);
     if (env.ENVIRONMENT !== 'development') return c.json({ error: 'Not found' }, 404);
@@ -3833,11 +3835,21 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
       return c.json({ error: 'Human authentication required' }, 403);
     const devDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
     if (!devDeviceId) return c.json({ error: 'Vite dev device not configured' }, 404);
-    let identity;
-    try {
-      identity = await enrolledComputerIdentity(env, devDeviceId, { requireEnabled: true });
-    } catch {
-      return c.json({ error: 'Dev device authorization unavailable' }, 503);
+    // One page load fetches ~900 modules through this proxy. Reuse an enrolled
+    // Dev device lookup for 60 s instead of repeating it per module, where bursts
+    // of lookups fail. Only a successful lookup is reused; the owner check below
+    // still runs on every request.
+    let identity = devViteIdentityCache.get(devDeviceId);
+    if (!identity || Date.now() - identity.at > DEV_VITE_IDENTITY_TTL_MS) {
+      let looked;
+      try {
+        looked = await enrolledComputerIdentity(env, devDeviceId, { requireEnabled: true });
+      } catch {
+        return c.json({ error: 'Dev device authorization unavailable' }, 503);
+      }
+      if (!looked) devViteIdentityCache.delete(devDeviceId);
+      identity = looked ? { ownerUserId: looked.ownerUserId, at: Date.now() } : undefined;
+      if (identity) devViteIdentityCache.set(devDeviceId, identity);
     }
     if (!identity || identity.ownerUserId !== (principal.user.registeredUserId || principal.user.id))
       return c.json({ error: 'Dev device access denied' }, 403);
