@@ -111,8 +111,12 @@ async function runStaging(verifyOnly) {
   const authority = require('../../../scripts/deploy/pipeline-publication-source-admission.cjs');
   const paired = authority.hasPipelineContext() &&
     authority.supervisedStaging({root,packageName:'desktop-app',platform,source}).pairedDesktop === true;
-  const environments = paired ? [defaultEnvironment, stagingEnvironment] : [stagingEnvironment];
-  if (paired && !verifyOnly) {
+  // Mac Staging publishes only the staging identity. The Mac Staging CLI
+  // (staging-darwin-arm64) pins only that identity, and the Production step
+  // inspects, uploads and promotes the production identity from its retained
+  // payload. Staging skipping it saves its full inspection, uploads and readback.
+  const environments = paired && platform !== 'mac' ? [defaultEnvironment, stagingEnvironment] : [stagingEnvironment];
+  if (environments.length > 1 && !verifyOnly) {
     // Stage both identities for the paired CLI concurrently. Registry writes stay
     // serial through the publisher's host lock; one identity's public readback
     // (7-10 min of npm propagation) overlaps the other identity's uploads.
@@ -135,7 +139,7 @@ async function runStaging(verifyOnly) {
     }
   } else for (const env of environments) {
     if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
-    // Stage both identities for the paired CLI. The staging channel never moves a production tag.
+    // Stage each selected identity. The staging channel never moves a production tag.
     execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
     const resultFile = process.env.AGLIT_PIPELINE_RESULT_FILE;
     if (resultFile && require('../../pipeline-app/src/device-pipeline-result.cjs').readCommandState(resultFile)?.pending) return;
@@ -292,7 +296,7 @@ async function main() {
   const originalReceipt=receiptFiles.read(state);
   if(!originalReceipt)throw Error('Original native package receipt required');
   const built = JSON.parse(originalReceipt.bytes);
-  if (built.source !== source || typeof built.continuous !== 'boolean' || built.version !== packageVersion(root, 'desktop-app', source, built.continuous) || built.platform !== platform || typeof built.directory !== 'string' || !path.isAbsolute(built.directory)) throw Error('The selected source/version/platform changed; run pnpm run build again.');
+  if (built.source !== source || typeof built.continuous !== 'boolean' || built.version !== packageVersion(root, 'desktop-app', source, built.continuous) || built.platform !== platform || typeof built.directory !== 'string' || !path.isAbsolute(built.directory)) throw Error('This checkout\'s native package receipt is for another source, version or platform (a newer build replaced it); promote a newer run or build this source again.');
   receiptCustody.validateBuild(built,'desktop-app',platform);
   if (!verificationChannel && deletedAfterPublish(built, channel)) {
     receiptFiles.unchanged(state,originalReceipt);
@@ -300,7 +304,10 @@ async function main() {
     return;
   }
   let windowsSigningPolicy = policy(built.windowsSigningPolicy);
-  if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Built artifact bytes changed; run pnpm run build again.');
+  // Publication never rebuilds. A payload that retention retired or that changed
+  // fails closed here; Production then needs a newer run.
+  if (!fs.existsSync(built.directory)) throw Error('Native payload ' + built.version + ' (' + built.source.slice(0, 12) + ') was retired; promote a newer run or build this source again.');
+  if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Native payload ' + built.version + ' changed or was partly retired; promote a newer run or build this source again.');
   if (platform === 'win' && process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT !== undefined) {
     const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
     const admission=await native.admit({sourceRoot:root,source,packageName:'desktop-app'});
