@@ -6,6 +6,7 @@ import { SwipeDecision } from '../SwipeDecision';
 import type { ApprovalPreview } from '../chat/dialog/approvalPreview';
 import { LiquidGlass } from '../glass/LiquidGlass';
 import { ApprovalActions } from './ApprovalActions';
+import { ApprovalToolPreview, useApprovalToolExecution } from './ApprovalToolPreview';
 
 export type ApprovalSwipe = { onApprove: () => void; onReject: () => void; disabled: boolean };
 
@@ -50,6 +51,7 @@ export function ApprovalCard({
   useEffect(() => { setRejecting(false); }, [approval.id]);
 
   const subject = approvalSubject(approval);
+  const toolExecution = useApprovalToolExecution(approval);
   const enabled = canDecide && !busy;
   const startReject = () => { if (enabled) setRejecting(true); };
   const target = preview?.frameSrc && (showPreview === 'always' || (showPreview === 'click' && preview.overlay)) ? preview : null;
@@ -59,7 +61,8 @@ export function ApprovalCard({
   const card = <div className="space-y-2">
     {header}
     <p className={`whitespace-pre-wrap break-words text-sm font-semibold leading-snug ${ink}`}>{question}</p>
-    {subject && subject !== question && <p className={`line-clamp-2 break-all font-mono text-xs ${muted}`}>{subject}</p>}
+    {!target && toolExecution ? <ApprovalToolPreview execution={toolExecution} sessionId={approval.sessionId} />
+      : subject && subject !== question && <p className={`line-clamp-2 break-all font-mono text-xs ${muted}`}>{subject}</p>}
     {target?.frameSrc && <figure data-swipe-ignore className="relative max-w-[13rem] overflow-hidden rounded-lg bg-black shadow-[0_0_0_0.5px_rgba(15,23,42,0.18),0_6px_16px_-10px_rgba(0,0,0,0.45)]">
       <div className="relative">
         <SecureImage src={target.frameSrc} alt={target.streamLabel ? `Screen: ${target.streamLabel}` : 'The screen this acts on'}
