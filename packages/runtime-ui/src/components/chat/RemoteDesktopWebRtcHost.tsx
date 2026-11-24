@@ -204,6 +204,7 @@ type ActiveWebRtcHostConnection = {
   viewerAudioElement: HTMLAudioElement | null;
   pollTimer: number | null;
   perfStatsTimer: number | null;
+  transportQualityTimer: number | null;
   perfStatsInFlight: boolean;
   lastInputReceivedAt: number;
   lastVolatileMotionAtMs: number | null;
@@ -918,7 +919,17 @@ const stopMediaStreamTracks = (stream: MediaStream | null | undefined): void => 
   }
 };
 
-const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void => {
+const applyDesktopVideoSenderQualityProfile = async (
+  peer: RTCPeerConnection,
+  backedOff = false
+): Promise<boolean> => {
+  const maxBitrate = backedOff
+    ? Math.min(DESKTOP_WEBRTC_MAX_BITRATE_BPS, 2_000_000)
+    : DESKTOP_WEBRTC_MAX_BITRATE_BPS;
+  const maxFramerate = backedOff
+    ? Math.min(DESKTOP_WEBRTC_TARGET_FPS, 24)
+    : DESKTOP_WEBRTC_TARGET_FPS;
+  const updates: Promise<boolean>[] = [];
   for (const sender of peer.getSenders()) {
     if (sender.track?.kind !== 'video') {
       continue;
@@ -935,30 +946,30 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
       Array.isArray(parameters.encodings) && parameters.encodings.length > 0
         ? parameters.encodings.map(encoding => ({
             ...encoding,
-            maxBitrate: DESKTOP_WEBRTC_MAX_BITRATE_BPS,
-            maxFramerate: DESKTOP_WEBRTC_TARGET_FPS,
+            maxBitrate,
+            maxFramerate,
             scaleResolutionDownBy,
           }))
         : [
             {
-              maxBitrate: DESKTOP_WEBRTC_MAX_BITRATE_BPS,
-              maxFramerate: DESKTOP_WEBRTC_TARGET_FPS,
+              maxBitrate,
+              maxFramerate,
               scaleResolutionDownBy,
             },
           ];
 
-    void sender
-      .setParameters({
+    updates.push(
+      sender.setParameters({
         ...parameters,
         degradationPreference: 'balanced',
         encodings: nextEncodings,
+      }).then(() => true, error => {
+        console.warn('[RemoteDesktopWebRtcHost] Failed to apply video sender quality profile', { error });
+        return false;
       })
-      .catch(error => {
-        console.warn('[RemoteDesktopWebRtcHost] Failed to apply video sender quality profile', {
-          error,
-        });
-      });
+    );
   }
+  return (await Promise.all(updates)).every(Boolean);
 };
 
 const summarizeVideoTrackQuality = (track: MediaStreamTrack | null | undefined) => {
@@ -1671,6 +1682,10 @@ export function RemoteDesktopWebRtcHostProvider({
     if (connection.perfStatsTimer != null) {
       window.clearInterval(connection.perfStatsTimer);
       connection.perfStatsTimer = null;
+    }
+    if (connection.transportQualityTimer != null) {
+      window.clearInterval(connection.transportQualityTimer);
+      connection.transportQualityTimer = null;
     }
     if (connection.moveDispatchTimer != null) {
       window.clearTimeout(connection.moveDispatchTimer);
@@ -3220,6 +3235,7 @@ export function RemoteDesktopWebRtcHostProvider({
           viewerAudioElement: null,
           pollTimer: null,
           perfStatsTimer: null,
+          transportQualityTimer: null,
           perfStatsInFlight: false,
           lastInputReceivedAt: Date.now(),
           lastVolatileMotionAtMs: null,
@@ -4074,9 +4090,61 @@ export function RemoteDesktopWebRtcHostProvider({
         for (const track of hostTracks) {
           peer.addTrack(track, displayStream);
         }
-        applyDesktopVideoSenderQualityProfile(peer);
+        void applyDesktopVideoSenderQualityProfile(peer);
 
         const preferDirectDesktop = (request.streamType ?? 'desktop') === 'desktop';
+        if (preferDirectDesktop) {
+          let backedOff = false;
+          let stableSamples = 0;
+          let previousPairId: string | undefined;
+          let previousRtt: number | undefined;
+          let sampling = false;
+          const sampleTransportQuality = async () => {
+            if (sampling || peer.connectionState !== 'connected') return;
+            sampling = true;
+            try {
+              const stats = await peer.getStats();
+              if (!isCurrentHost() || peer.connectionState !== 'connected') return;
+              const [pair] = getWebRtcSelectedCandidatePairs(stats);
+              if (!pair) return;
+              const route = classifyWebRtcCandidatePair(
+                stats.get(pair.localCandidateId) ?? null,
+                stats.get(pair.remoteCandidateId) ?? null
+              );
+              const rtt = getFiniteNumber(pair.currentRoundTripTime);
+              const rttSwing = pair.id === previousPairId && rtt !== undefined && previousRtt !== undefined
+                ? Math.abs(rtt - previousRtt)
+                : 0;
+              previousPairId = pair.id;
+              previousRtt = rtt;
+              let jitter = 0;
+              stats.forEach(report => {
+                if (report.type === 'remote-inbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
+                  jitter = Math.max(jitter, getFiniteNumber(report.jitter) ?? 0);
+                }
+              });
+              const shouldBackOff = route === 'host-relay' || route === 'tailnet' ||
+                rttSwing >= 0.04 || jitter >= 0.03;
+              stableSamples = shouldBackOff ? 0 : stableSamples + 1;
+              if (shouldBackOff === backedOff || (!shouldBackOff && stableSamples < 4)) return;
+              if (await applyDesktopVideoSenderQualityProfile(peer, shouldBackOff)) {
+                backedOff = shouldBackOff;
+                logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Desktop transport quality profile changed', {
+                  webrtcSessionId: request.webrtcSessionId,
+                  route,
+                  backedOff,
+                });
+              }
+            } catch (error) {
+              logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Failed to sample transport quality', { error });
+            } finally {
+              sampling = false;
+            }
+          };
+          connection.transportQualityTimer = window.setInterval(() => {
+            void sampleTransportQuality();
+          }, 3_000);
+        }
         peer.onicecandidate = event => {
           if (!event.candidate) {
             logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Finished emitting host ICE candidates', {

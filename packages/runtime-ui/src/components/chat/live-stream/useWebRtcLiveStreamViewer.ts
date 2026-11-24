@@ -689,9 +689,14 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcVideoRef,
   windowId,
   windowName,
-}: UseWebRtcLiveStreamViewerOptions): NativeConnectionDetails | null => {
+}: UseWebRtcLiveStreamViewerOptions): {
+  connectionDetails: NativeConnectionDetails | null;
+  isRelayedConnection: boolean;
+} => {
   const [connectionDetails, setConnectionDetails] = useState<NativeConnectionDetails | null>(null);
+  const [isRelayedConnection, setIsRelayedConnection] = useState(false);
   useEffect(() => { setConnectionDetails(null); }, [sessionId, streamId]);
+  useEffect(() => { setIsRelayedConnection(false); }, [sessionId, streamId, restartNonce]);
   const { isVisible: isVmDisplayVisible } = useContext(VmDisplayVisibilityContext);
   const canUseCloudflareRealtimePublicAuth =
     !webAuthnEnabled &&
@@ -3576,6 +3581,7 @@ export const useWebRtcLiveStreamViewer = ({
     ) {
       viewerQualityLastSampleRef.current = null;
       viewerQualityLastProgressAtRef.current = 0;
+      setIsRelayedConnection(false);
       return;
     }
 
@@ -3585,6 +3591,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (!peer || peer.connectionState === 'closed') {
         viewerQualityLastSampleRef.current = null;
         viewerQualityLastProgressAtRef.current = 0;
+        setIsRelayedConnection(false);
         return;
       }
 
@@ -3628,6 +3635,8 @@ export const useWebRtcLiveStreamViewer = ({
         localCandidate = stats.get(selectedCandidatePair.localCandidateId) ?? null;
         remoteCandidate = stats.get(selectedCandidatePair.remoteCandidateId) ?? null;
       }
+      const route = classifyWebRtcCandidatePair(localCandidate, remoteCandidate);
+      setIsRelayedConnection(route === 'host-relay' || route === 'tailnet');
 
       const now = Date.now();
       const sample: ViewerQualityStatsSample = {
@@ -3732,7 +3741,7 @@ export const useWebRtcLiveStreamViewer = ({
         },
         selectedCandidatePair: selectedCandidatePair
           ? {
-              route: classifyWebRtcCandidatePair(localCandidate, remoteCandidate),
+              route,
               state: selectedCandidatePair.state,
               currentRoundTripTime: roundNumber(
                 getFiniteNumber(selectedCandidatePair.currentRoundTripTime),
@@ -3911,5 +3920,5 @@ export const useWebRtcLiveStreamViewer = ({
       stopWebRtcViewerRef.current?.({ reason: 'viewer-unmount' });
     };
   }, []);
-  return connectionDetails;
+  return { connectionDetails, isRelayedConnection };
 };
