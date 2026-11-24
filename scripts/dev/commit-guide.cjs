@@ -61,6 +61,8 @@ function checkGuide(message, paths = []) {
   const problems = [], warnings = [];
   for (const chapter of chapters) {
     if (!chapter.key || !chapter.title) problems.push(`Guide heading "${chapter.heading}" must be \`stable-key | Title\`.`);
+    // Review links chapters by key, so a key must be a plain ASCII slug (one once mixed in Arabic letters).
+    else if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(chapter.key)) problems.push(`Guide key "${chapter.key}" must use only ASCII letters, digits, ".", "_", "/" or "-".`);
     else if (chapter.heading.length > 93) problems.push(`Guide heading "${chapter.heading}" is longer than 93 characters.`);
     if (chapter.title && !chapter.overview) warnings.push(`Guide chapter "${chapter.title}" has no overview.`);
   }

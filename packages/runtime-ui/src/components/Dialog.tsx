@@ -14,6 +14,7 @@ import {
 
 import { OverlayLayerContext } from './overlayLayer';
 import { matchRemoteRoute } from '../config/remote-route-paths';
+import { isMobileLayoutViewport } from '../constants/responsiveLayout';
 
 type DialogVariant = 'default' | 'chromeless' | 'floating-window';
 
@@ -112,6 +113,28 @@ export const Dialog = memo(function Dialog({
     left: typeof window === 'undefined' ? 0 : window.visualViewport?.offsetLeft ?? 0,
   }));
   useEscapeToClose(isOpen, onClose, resolvedZIndex);
+  // Stay mounted briefly after closing so the dialog can animate out.
+  const [present, setPresent] = useState(isOpen);
+  const [closing, setClosing] = useState(false);
+  useEffect(() => {
+    if (isOpen) {
+      setPresent(true);
+      setClosing(false);
+      return;
+    }
+    if (!present) return;
+    if (typeof window === 'undefined' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setPresent(false);
+      return;
+    }
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setPresent(false);
+      setClosing(false);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, present]);
 
   // Prevent body scroll while dialog is open
   useEffect(() => {
@@ -157,10 +180,14 @@ export const Dialog = memo(function Dialog({
   }, [isOpen]);
 
   const isCompact = viewportSize.width < 980 || viewportSize.height < 760;
-  const isNarrow = viewportSize.width < 640;
+  // Same decision as the app's mobile layout, so dialogs go full page exactly
+  // when the rest of the app switches to its phone layout.
+  const isNarrow = isMobileLayoutViewport({ innerWidth: viewportSize.width, innerHeight: viewportSize.height });
   const mobileEmbed = isMobileWebViewEmbed();
   const mobilePage = (isNarrow && compactNavigation) || mobileEmbed;
-  const compactFullscreen = fullScreen || mobilePage || (isCompact && fullScreenOnCompact);
+  // Full page at the phone-layout width, like everything else; wider windows
+  // keep the glass modal.
+  const compactFullscreen = fullScreen || mobilePage || (isNarrow && fullScreenOnCompact);
   const mobileSheet = false;
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
     () => ({ isCompact, isMobilePage: mobilePage }),
@@ -180,7 +207,7 @@ export const Dialog = memo(function Dialog({
     '7xl': 'max-w-7xl',
   }[maxWidth];
 
-  if (!isOpen) return null;
+  if (!present) return null;
 
   const closeButton = showCloseButton ? (
     <button
@@ -261,8 +288,10 @@ export const Dialog = memo(function Dialog({
     <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
         data-dialog-root="true"
+        data-motion-state={closing ? 'closed' : 'open'}
         className={`fixed inset-0 ${mobilePage ? 'aglit-dialog-mobile-page aglit-motion-page bg-white' : `aglit-motion-fade ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
         style={{
+          pointerEvents: closing ? 'none' : undefined,
           zIndex: resolvedZIndex,
           backgroundColor: mobilePage ? 'var(--aglit-color-surface)' : undefined,
           ...(mobilePage && {
@@ -301,7 +330,7 @@ export const Dialog = memo(function Dialog({
           <ResponsiveOverlaySurface
             mobileSheet={mobileSheet}
             unstyled={variant !== 'default'}
-            className={`relative w-full flex flex-col overflow-hidden ${!mobilePage && !compactFullscreen ? 'aglit-motion-dialog' : ''} ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
+            className={`relative w-full flex flex-col overflow-hidden ${mobilePage ? '' : compactFullscreen ? 'aglit-motion-page' : 'aglit-motion-dialog'} ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
               compactFullscreen
                 ? 'h-full max-w-none rounded-none'
                 : mobileSheet

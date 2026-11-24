@@ -15,6 +15,7 @@ type OAuthAccountDependencies = {
   openOAuthUrl(url: string): Promise<void>;
   registerCodeCompletion?(complete:(code:string)=>Promise<void>):()=>void;
   oauthWindow?(): import('electron').BrowserWindow | null;
+  macPublisherRequirement?: string;
 };
 export async function customerOAuthAccount(deps:OAuthAccountDependencies & {provider:CustomerOAuthProvider}) {
   if(!customerOAuthProviders.includes(deps.provider))throw new Error('OAuth provider unavailable');return runOAuthAccount(deps);

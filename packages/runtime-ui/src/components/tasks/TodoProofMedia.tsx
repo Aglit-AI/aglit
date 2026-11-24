@@ -1,6 +1,9 @@
 import { FileText } from 'lucide-react';
+import { SessionAssetFileLink } from '../MarkdownRenderer';
 import { ExpandableSecureVideo } from '../shared/ExpandableSecureMedia';
-import { SecureAudio, SecureImage } from '../shared/SecureMedia';
+import { resolveSessionAssetSrc, SecureAudio, SecureImage } from '../shared/SecureMedia';
+import { appendSessionAssetDeviceScope } from '../shared/secureMediaRouting';
+import type { SessionResourceScope } from '../chat/live-stream/SessionResourceLink';
 import type { CompletedTodoProofItem } from '../chat/text/completedTodoProofItems';
 
 const VIDEO = /\.(?:mp4|m4v|mov|webm|ogv)(?:[?#]|$)/i;
@@ -17,22 +20,31 @@ export function proofMediaKind(item: Pick<CompletedTodoProofItem, 'proofAssetPat
 }
 
 /** The completed to-do's proof: a playable video, audio with its frame, an image, or a file link. */
-export function TodoProofMedia({ item, className = '' }: { item: CompletedTodoProofItem; className?: string }) {
+export function TodoProofMedia({ item, scope, className = '' }: {
+  item: CompletedTodoProofItem; scope: SessionResourceScope; className?: string;
+}) {
   const kind = proofMediaKind(item);
   if (!kind) return null;
-  const src = item.proofAssetPath || item.proofImagePath;
+  if (!scope.deviceId?.trim() || !scope.employeeId?.trim() || !scope.sessionId?.trim()) return null;
+  const resolve = (value: string | undefined) => value
+    ? resolveSessionAssetSrc([appendSessionAssetDeviceScope(value, scope)], { hostFileContext: scope })
+    : undefined;
+  const src = resolve(item.proofAssetPath || item.proofImagePath);
+  const imageSrc = resolve(item.proofImagePath);
+  if (!src) return null;
   return <div data-swipe-ignore className={`overflow-hidden rounded-lg border border-[var(--aglit-color-border)] bg-black/5 ${className}`}>
-    {kind === 'video' ? <ExpandableSecureVideo src={src} poster={item.proofImagePath} dialogTitle={item.content}
+    {kind === 'video' ? <ExpandableSecureVideo src={src} poster={imageSrc} dialogTitle={item.content}
       className="max-h-72 w-full bg-black object-contain" aria-label={item.content} />
       : kind === 'audio' ? <div className="space-y-2 p-2">
-        {item.proofImagePath && <SecureImage src={item.proofImagePath} alt={item.content} className="h-auto w-full object-contain" loading="lazy" />}
+        {imageSrc && <SecureImage src={imageSrc} alt={item.content} className="h-auto w-full object-contain" loading="lazy" />}
         <SecureAudio src={src} controls preload="metadata" className="w-full" aria-label={item.content} />
       </div>
-        : kind === 'image' ? <SecureImage src={item.proofImagePath} alt={item.content}
+        : kind === 'image' ? <SecureImage src={imageSrc} alt={item.content}
           className="h-auto max-h-80 w-full object-contain" loading="lazy" />
-          : <a href={item.proofAssetPath} className="flex items-center gap-2 p-2 text-xs text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
+          : <SessionAssetFileLink href={src}
+            className="flex items-center gap-2 p-2 text-xs text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
             <FileText size={13} className="shrink-0" />
             <span className="truncate">{item.proofLabel || 'Open proof file'}</span>
-          </a>}
+          </SessionAssetFileLink>}
   </div>;
 }

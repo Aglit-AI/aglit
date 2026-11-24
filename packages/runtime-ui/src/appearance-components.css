@@ -132,8 +132,13 @@ html .aglit-new-chat-composer-surface .aglit-new-chat-composer { background: tra
 :root .stream-preview-title { color: var(--aglit-color-text); }
 :root .stream-preview-subtitle { color: var(--aglit-color-secondary); }
 :root .stream-preview-card[aria-pressed='true'] .stream-preview-frame {
-  border-color: var(--aglit-color-focus);
-  box-shadow: 0 0 0 1px rgb(var(--aglit-color-focus-rgb) / 0.4);
+  /* A quiet selection edge: full-strength focus reads as a white frame in dark mode. */
+  border-color: color-mix(in srgb, var(--aglit-color-focus) 55%, var(--aglit-color-border));
+  box-shadow: none;
+}
+/* Browser frame-strip tiles use the same quiet selection edge. */
+.stream-window-frame-tile-active {
+  border-color: color-mix(in srgb, var(--aglit-color-focus) 70%, var(--aglit-color-border));
 }
 .aglit-device-pill {
   background: var(--aglit-color-raised);

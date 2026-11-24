@@ -211,6 +211,8 @@ export default function App(props: AppProps = {}) {
         window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
       } else if (requested === 'teams') {
         useSettingsStore.getState().openSettings('account', 'account-teams');
+      } else if (requested === 'devices') {
+        useSettingsStore.getState().openSettings('devices');
       }
     };
     openRequestedSettings();

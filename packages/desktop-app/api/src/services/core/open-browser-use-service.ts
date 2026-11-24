@@ -33,6 +33,10 @@ const tabId = (value: unknown): number => {
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined;
 const readMethods = new Set(['getInfo', 'getTabs', 'getUserTabs']);
 const MAX_SCREENSHOTS_PER_EXECUTION = 2;
+const IDLE_RETIRE_MS = 15 * 60_000;
+const FRESH_SESSION_HINT = 'This chat\'s browser session restarted (after 15 idle minutes or an app restart), ' +
+  'so variables from earlier calls, such as tab handles, are gone. Get the tab again with ' +
+  'await cua.getState() and cua.getTab(tabId), then retry.';
 const rpcMethods = new Set([
   'getInfo', 'getTabs', 'getUserTabs', 'createTab', 'claimUserTab', 'attach', 'detach', 'executeCdp',
   'moveMouse', 'waitForFileChooser', 'setFileChooserFiles',
@@ -47,7 +51,25 @@ export class OpenBrowserUseService {
   private readonly sessions = new Map<string, Session>();
   constructor(private readonly options: {
     onNativeCall?: (call: OpenAutomationNativeCall) => Promise<void>;
+    /** True while a call for this chat still awaits approval and needs this session's bindings. */
+    holdIdle?: (employeeId: string, sessionId: string) => boolean;
   } = {}) {}
+
+  /** Retire an idle session, unless a call that depends on its bindings is awaiting approval. */
+  private armIdle(key: string, session: Session): void {
+    if (session.closed) return;
+    if (session.idle) clearTimeout(session.idle);
+    session.idle = setTimeout(() => {
+      let held = false;
+      try {
+        const [employeeId, sessionId] = JSON.parse(key) as [string, string];
+        held = this.options.holdIdle?.(employeeId, sessionId) === true;
+      } catch { held = false; }
+      if (held) this.armIdle(key, session);
+      else void this.retire(key, session);
+    }, IDLE_RETIRE_MS);
+    session.idle.unref();
+  }
 
   private key(employeeId: string, sessionId: string): string {
     if (!employeeId || !sessionId) throw new Error('Browser employee and session are required.');
@@ -61,7 +83,6 @@ export class OpenBrowserUseService {
 
   private create(key: string): Session {
     // Focus needs only a scoped native connection, not a JavaScript runtime.
-    if (this.sessions.size >= 16) throw new Error('Browser connection capacity reached.');
     const session: Session = { id: randomUUID(), closed: false, queue: Promise.resolve(),
       nativeQueue: Promise.resolve(), queued: 0, tabs: new Map() };
     this.sessions.set(key, session);
@@ -448,6 +469,7 @@ export class OpenBrowserUseService {
           await this.admitted(session, invocation);
           return { result, invocationId };
         }
+        const freshSession = !session.worker;
         this.worker(key,session).postMessage({type:'run',invocationId,code});
         const raw = await output;
         await session.nativeQueue;
@@ -465,6 +487,10 @@ export class OpenBrowserUseService {
           if (item.type === 'image') return {type:'image',data:item.data,mimeType:item.mimeType};
           return {type:'text',text:String(item.text ?? '')};
         }) : [];
+        // A new worker holds none of the bindings an earlier worker for this chat had.
+        if (freshSession && raw.isError === true && content.some((item: RecordValue) =>
+          item.type === 'text' && / is not defined$/.test(String(item.text))))
+          content.push({type:'text',text:FRESH_SESSION_HINT});
         const result: RecordValue = {content,isError:raw.isError === true};
         const images = content.filter((item: RecordValue) => item.type === 'image');
         if (images.length === 1 && typeof images[0].data === 'string') {
@@ -479,10 +505,7 @@ export class OpenBrowserUseService {
       } finally {
         clearTimeout(timer); signal?.removeEventListener('abort',cancel);
         if (session.active === invocation) session.active = undefined;
-        if (!session.closed) {
-          session.idle = setTimeout(() => {void this.retire(key,session);},15*60_000);
-          session.idle.unref();
-        }
+        this.armIdle(key,session);
       }
     });
     session.queue = execution;
@@ -521,7 +544,7 @@ export class OpenBrowserUseService {
         }finally{
           signal?.removeEventListener('abort',cancel);
           if(session.active===invocation)session.active=undefined;
-          if(!session.closed){session.idle=setTimeout(()=>{void this.retire(key,session);},15*60_000);session.idle.unref();}
+          this.armIdle(key,session);
         }
       });
       session.queue=focus;

@@ -3223,6 +3223,85 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/sessions:
+    get:
+      operationId: get_api_users_me_sessions
+      summary: List observed sign-ins for the current account
+      description: Requires a non-impersonated account session. Older sign-ins may not appear until they reconnect.
+      responses:
+        '200':
+          description: Observed active account sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions, bulkSignOutAvailable]
+                properties:
+                  bulkSignOutAvailable:
+                    type: boolean
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      required: [sessionId, current, createdAt, expiresAt, lastActivityAt]
+                      properties:
+                        sessionId: { type: string }
+                        current: { type: boolean }
+                        createdAt: { type: string, format: date-time }
+                        expiresAt: { type: string, format: date-time }
+                        lastActivityAt: { type: string, format: date-time }
+                        app: { type: string, enum: [Desktop, Mobile, Console/web, CLI] }
+                        platform: { type: string }
+                        deviceName: { type: string }
+                        approximateLocation: { type: string }
+                        ipAddress: { type: string }
+        '401':
+          description: No valid account session
+        '403':
+          description: Non-session or impersonated authentication
+        '503':
+          description: Session inventory is temporarily unavailable
+  /api/users/me/sessions/logout:
+    post:
+      operationId: post_api_users_me_session_logout
+      summary: Sign out one or all other sessions of the current account
+      description: Requires a non-impersonated account session and its CSRF token. The others scope preserves the calling session and revokes older sessions even when they are not listed. To sign out the calling session use regular account logout.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [targetSessionId]
+                  properties:
+                    targetSessionId: { type: string }
+                - type: object
+                  additionalProperties: false
+                  required: [scope]
+                  properties:
+                    scope: { type: string, enum: [others] }
+      responses:
+        '200':
+          description: Selected sessions revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success: { type: boolean }
+        '400':
+          description: Invalid selection, or the selected session is the calling session
+        '401':
+          description: No valid account session
+        '403':
+          description: Non-session or impersonated authentication, or invalid CSRF token
+        '404':
+          description: The selected session is not in this account's inventory
+        '503':
+          description: Session revocation unavailable
   /api/devices/relay:
     get:
       operationId: get_api_devices_relay
@@ -4056,6 +4135,30 @@ paths:
                     type:
                       - string
                       - 'null'
+  /me/sessions:
+    get:
+      operationId: get_me_sessions
+      summary: GET /me/sessions
+      description: Root alias of the users API route that lists this account's sign-in sessions.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/sessions/logout:
+    post:
+      operationId: post_me_sessions_logout
+      summary: POST /me/sessions/logout
+      description: Root alias of the users API route that signs this account out of its sessions.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
   /me/devices:
     get:
       operationId: get_me_devices
@@ -7573,6 +7676,9 @@ components:
           type: string
         csrfToken:
           type: string
+        sessionExpiresAt:
+          type: string
+          format: date-time
         refreshToken:
           type: string
         expiresIn:

@@ -59,6 +59,7 @@ interface ActiveSessionMetadata {
     | 'queued'
     | 'resuming'
     | 'interrupted'
+    | 'unfinished'
     | 'blocked'
     | 'completed'
     | string;
@@ -215,6 +216,7 @@ const isDurablyUnfinishedExecutionStatus = (value: unknown): boolean => {
     normalized === 'queued' ||
     normalized === 'resuming' ||
     normalized === 'interrupted' ||
+    normalized === 'unfinished' ||
     normalized === 'blocked'
   );
 };

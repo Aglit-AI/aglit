@@ -5,13 +5,13 @@ import { RuntimeAPI } from '../api/runtime-api';
 import { executeTool } from '../hooks/useToolsAPI';
 import { p1_todoTools } from '../generated/tool-client';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
-import { OversightOpenScreen } from './OversightOpenScreen';
 import { playHaptic } from '../utils/haptics';
-import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
+import { secondaryApprovalActionClass } from './approvalActionStyles';
+import { TaskReassignForm } from './tasks/TaskReassignForm';
 import type { OpenTodoChat } from './approvalOversightModel';
+import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 import { ChatScreenStage, GlassComposer, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
 
-const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
 const bigAction = '!min-h-11 !text-sm';
 
 async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: OpenTodoChat, signal: AbortSignal) {
@@ -61,25 +61,22 @@ const lastWords = (reply: string) => {
  * its screen to take over; a typed line tells it what to do. Before acting, the
  * chat is checked again so a teammate who already got it going is not doubled.
  */
-export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScreen }: {
+export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }: {
   row: OpenTodoChat;
   chrome?: StageChrome;
   onResolved: () => void;
-  onOpenScreen?: () => void;
+  /** Sends behind the next card instead of waiting here. */
+  onSend?: (task: () => Promise<void>) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState<'send' | 'continue' | 'cancel' | 'reassign' | null>(null);
   const [more, setMore] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [destination, setDestination] = useState('');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState<'' | 'low' | 'medium' | 'high' | 'xhigh'>('');
   const [transferPending, setTransferPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const request = useRef<{ text: string; id: string } | null>(null);
   const inFlight = useRef(false);
-  const transfer = useRef<{ fingerprint: string; id: string } | null>(null);
   const reassignPanel = useId();
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
@@ -119,27 +116,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
   const replyText = latestReply.data ?? (row.lastReply ? row.lastReply : null);
   const next = openTodos.find(item => item.status === 'in_progress') ?? openTodos[0];
   const left = Math.max(openTodos.length, row.openTodoCount);
-  const directory = useQuery({
-    // The destinations depend on the computer and the stuck employee, not on the
-    // chat, so every stuck chat of that employee shares one read.
-    queryKey: ['stuck-employee-destinations', deviceId, employeeId],
-    enabled: expanded, retry: false, staleTime: 5 * 60_000,
-    queryFn: async ({ signal }) => {
-      const result = await executeTool({ toolName: 'p1_employee', args: { action: 'list' }, ...scope,
-        persistExecution: false, signal, x_aglit_ai_tool_reason: 'Read reassignment destinations', x_aglit_ai_risk_score: 5 });
-      if (!result.success || !result.data) throw new Error('Could not load employees.');
-      const candidates = new Map<string, { name: string; deviceId: string }>();
-      const ambiguous = new Set<string>();
-      for (const entry of [...(result.data.teammates ?? []), ...result.data.employees]) {
-        if (!entry.device_id || entry.device_id === deviceId || entry.employee_id === employeeId) continue;
-        const current = candidates.get(entry.employee_id);
-        if (current && current.deviceId !== entry.device_id) ambiguous.add(entry.employee_id);
-        candidates.set(entry.employee_id, { name: entry.name, deviceId: entry.device_id });
-      }
-      return [...candidates].filter(([id]) => !ambiguous.has(id)).sort((left, right) => left[1].name.localeCompare(right[1].name));
-    },
-  });
-
   /** False when a teammate already moved this chat on since the card was shown. */
   const stillStuck = async () => {
     if (!baseline.isSuccess) return true;
@@ -161,9 +137,28 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     finally { setBusy(null); inFlight.current = false; }
   };
 
+  /** Sends a message to the chat behind the next card; Continue skips it if a teammate already moved the chat. */
+  const sendBehind = (text: string, onlyIfStill: boolean) => {
+    if (!onSend || transferPending) return false;
+    const id = crypto.randomUUID();
+    const seen = baseline.isSuccess ? baseline.data : undefined;
+    playHaptic('success');
+    onSend(async () => {
+      if (onlyIfStill && seen !== undefined && (await readChatActivity(scope).catch(() => seen)) !== seen) return;
+      const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
+      const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id });
+      if (!result.success || result.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
+    });
+    return true;
+  };
+
   // A typed instruction is the person's own words, so it is sent even when a
   // teammate also nudged the employee.
-  const send = () => runAction('send', async () => {
+  const send = () => {
+    if (draft.trim() && sendBehind(draft.trim(), false)) return;
+    return sendNow();
+  };
+  const sendNow = () => runAction('send', async () => {
     const text = draft.trim();
     if (!text || transferPending) return;
     if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
@@ -178,7 +173,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     onResolved();
   });
 
-  const continueWork = () => runAction('continue', async () => {
+  const continueWork = () => {
+    if (sendBehind(continueMessage(openTodos.map(item => item.content.trim()).filter(Boolean)), true)) return;
+    return continueNow();
+  };
+  const continueNow = () => runAction('continue', async () => {
     if (transferPending || !(await stillStuck())) return;
     const text = continueMessage(openTodos.map(item => item.content.trim()).filter(Boolean));
     if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
@@ -203,48 +202,27 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
     onResolved();
   });
 
-  const reassign = () => runAction('reassign', async () => {
-    if (!taskId || !destination) return;
-    const modelId = model.trim();
-    const fingerprint = JSON.stringify([destination, modelId, effort]);
-    if (transfer.current?.fingerprint !== fingerprint) transfer.current = { fingerprint, id: crypto.randomUUID() };
-    const result = await executeTool({ toolName: 'p1_employee', args: {
-      action: 'reassign_task', task_id: taskId, employee_id: destination, request_id: transfer.current.id,
-      reason: 'Take over the original chat and continue its remaining to-dos.',
-      ...(modelId ? { model: modelId } : {}), ...(effort ? { reasoning_effort: effort } : {}),
-    }, ...scope, x_aglit_ai_tool_reason: 'Reassign the original task', x_aglit_ai_risk_score: 65 });
-    if (!result.success || result.data?.task_id !== taskId || result.data.request_id !== transfer.current.id)
-      throw new Error(result.error || 'Task reassignment could not be confirmed.');
-    const completed = result.data.status === 'completed';
-    setTransferPending(!completed);
-    setNotice(completed ? 'Task reassigned.' : 'Transfer is pending. Check its status here.');
-    if (completed) onResolved();
-  });
-
   const locked = Boolean(busy || transferPending);
   const card = <>
     {chrome.header}
-    <p className="break-words text-[15px] leading-snug text-neutral-950">
+    <p className="break-words text-sm leading-snug text-[var(--aglit-color-text)]">
       {replyText && !latestReply.isError
         ? <>Said <span className="font-medium">“{lastWords(replyText)}”</span> and stopped.</>
         : <>Stopped with {row.openTodoCount} unfinished {row.openTodoCount === 1 ? 'to-do' : 'to-dos'}.</>}
     </p>
-    {next && <p className="break-words text-xs text-neutral-600">
-      Next to-do: <span className="font-medium text-neutral-800">{next.content}</span> · {left} left
+    {next && <p className="break-words text-xs text-[var(--aglit-color-secondary)]">
+      Next to-do: <span className="font-medium text-[var(--aglit-color-text)]">{next.content}</span> · {left} left
     </p>}
-    <div className="grid grid-cols-2 gap-2">
-      <OversightOpenScreen row={row} onOpen={onOpenScreen} label="Take over" className={`min-w-0 ${bigAction}`} />
-      <button type="button" disabled={locked} onClick={() => void continueWork()}
-        className={`min-w-0 ${primaryApprovalActionClass} ${bigAction}`}>
-        {busy === 'continue' ? 'Checking…' : 'Continue'}
-      </button>
-    </div>
+    <button type="button" disabled={locked} onClick={() => void continueWork()}
+      className={`${glassButtonClass} ${glassPrimaryClass} w-full ${bigAction}`}>
+      {busy === 'continue' ? 'Checking…' : 'Continue'}
+    </button>
     <GlassComposer value={draft} onChange={setDraft} onSubmit={() => void send()} disabled={locked}
       busy={busy === 'send'} placeholder="Or tell it what to do…" label="Tell the employee what to do" />
-    {notice && <p role="status" className="text-xs font-medium text-neutral-700">{notice}</p>}
-    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
+    {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
     <button type="button" aria-expanded={more} onClick={() => setMore(value => !value)}
-      className="mx-auto flex items-center gap-1 text-xs font-medium text-neutral-600 underline-offset-4 hover:underline">
+      className="mx-auto flex items-center gap-1 text-xs font-medium text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline">
       {more ? 'Less' : 'All to-dos, cancel or reassign'} <ChevronDown size={12} className={more ? 'rotate-180' : ''} aria-hidden="true" />
     </button>
     {more && <div className="space-y-2">
@@ -264,36 +242,14 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onOpenScr
           <Hand size={13} className="mr-1 inline -translate-y-px" aria-hidden="true" />Reassign
         </button>
       </div>}
-      {taskId && expanded && <form id={reassignPanel} className="space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2"
-        onSubmit={event => { event.preventDefault(); void reassign(); }}>
-        <label className="block text-xs font-medium text-neutral-700">Employee
-          <select className={selectClass} value={destination} disabled={Boolean(busy || transferPending || directory.isPending)}
-            onChange={event => setDestination(event.target.value)} required>
-            <option value="">{directory.isPending ? 'Loading employees…' : 'Choose an employee'}</option>
-            {directory.data?.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
-          </select>
-        </label>
-        {directory.isError && <p role="alert" className="text-xs text-red-700">Could not load employees.</p>}
-        {directory.data?.length === 0 && <p className="text-xs text-neutral-600">No other enrolled employees are available.</p>}
-        <div className="grid grid-cols-2 gap-2">
-          <label className="min-w-0 text-xs font-medium text-neutral-700">Model
-            <input className={selectClass} value={model} maxLength={120} placeholder="Default model"
-              disabled={Boolean(busy || transferPending)} onChange={event => setModel(event.target.value)} />
-          </label>
-          <label className="min-w-0 text-xs font-medium text-neutral-700">Effort
-            <select className={selectClass} value={effort} disabled={Boolean(busy || transferPending)} onChange={event => setEffort(event.target.value as typeof effort)}>
-              <option value="">Default effort</option><option value="low">Low</option><option value="medium">Medium</option>
-              <option value="high">High</option><option value="xhigh">Extra high</option>
-            </select>
-          </label>
-        </div>
-        <button type="submit" disabled={Boolean(busy || !destination)} className={primaryApprovalActionClass}>
-          {busy === 'reassign' ? 'Checking transfer…' : transferPending ? 'Check status' : 'Reassign task'}
-        </button>
-      </form>}
+      {taskId && expanded && <div id={reassignPanel}>
+        <TaskReassignForm scope={scope} taskId={taskId} disabled={Boolean(busy && busy !== 'reassign')}
+          onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
+          onPendingChange={setTransferPending} onCompleted={onResolved} onError={setError} onNotice={setNotice} />
+      </div>}
     </div>}
   </>;
 
-  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice}
+  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen}
     card={card} />;
 }

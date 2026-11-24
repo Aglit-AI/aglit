@@ -10,7 +10,15 @@ const PREFIXES = new Set(['workspace-device', 'user', 'user_public', 'company-me
   'remote-desktop-realtime-source-scope', 'remote-desktop-realtime-source-active', 'email-login']);
 type Operation = 'get' | 'getWithMetadata' | 'put' | 'delete' | 'list';
 type ReadCache = Map<string, Promise<unknown>>;
-type Scope = { reads: Map<object, ReadCache>; counts: Map<string, number>; closed: boolean };
+type Scope = { reads: Map<object, ReadCache>; counts: Map<string, number>; closed: boolean; dev: boolean };
+// Development only: Dev's KV runs on one loaded Mac and its reads fail under load,
+// which every request's device authorization turned into authorization_unavailable.
+// There, a read is served from the last value this process saw and refreshed in
+// the background; it is re-read after 15 s and reused for at most 5 minutes, and
+// any write to the binding clears it. Staging and Production keep fresh reads.
+type DevEntry = { value: unknown; at: number; refreshing?: boolean };
+const DEV_FRESH_MS = 15_000, DEV_MAX_AGE_MS = 5 * 60_000, DEV_ENTRIES = 2_000;
+const devReads = new WeakMap<object, Map<string, DevEntry>>();
 const scopes = new AsyncLocalStorage<Scope>();
 // Stable wrapper identity preserves the existing auth/profile isolate caches. Values
 // live only in AsyncLocalStorage for one request, never across principals or requests.
@@ -39,6 +47,7 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
       // Mutations invalidate both before and after I/O; a racing older fill must
       // never overwrite a subsequent read's result, including after write failure.
       if (operation === 'put' || operation === 'delete') {
+        devReads.get(wrapped)?.clear();
         cache.clear(); count(scope, binding, operation, args[0]);
         try { return await Reflect.apply(original, target, args); } finally { cache.clear(); }
       }
@@ -46,12 +55,33 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
       const type = options === undefined ? 'text' : typeof options === 'string' ? options :
         options && typeof options === 'object' ? (options as { type?: string }).type ?? 'text' : '';
       const simple = options === undefined || typeof options === 'string' ||
-        options && typeof options === 'object' && Object.keys(options).every(key => key === 'type' || key === 'cacheTtl');
+        options && typeof options === 'object' && Object.keys(options).every(key => key === 'type' || key === 'cacheTtl' || scope.dev && key === 'cacheTtlBypass');
       // Streams and metadata-bearing reads retain the original one-shot behavior.
       if (operation !== 'get' || !READ_BINDINGS.has(binding) || !simple || !['text','json'].includes(type)) {
         count(scope, binding, operation, args[0]); return Reflect.apply(original, target, args);
       }
       const key = JSON.stringify([args[0], type, typeof options === 'object' ? (options as { cacheTtl?: number })?.cacheTtl : null]);
+      if (scope.dev) {
+        let shared = devReads.get(wrapped);
+        if (!shared) devReads.set(wrapped, shared = new Map());
+        const store = (value: unknown) => {
+          const size = typeof value === 'string' ? value.length : JSON.stringify(value)?.length ?? 0;
+          if (size > 65536) return;
+          if (shared!.size >= DEV_ENTRIES) shared!.clear();
+          shared!.set(key, { value, at: Date.now() });
+        };
+        const read = () => { count(scope, binding, operation, args[0]); return Promise.resolve(Reflect.apply(original, target, args)); };
+        const hit = shared.get(key), age = hit ? Date.now() - hit.at : Infinity;
+        if (hit && age < DEV_MAX_AGE_MS) {
+          if (age >= DEV_FRESH_MS && !hit.refreshing) {
+            hit.refreshing = true;
+            void read().then(store, () => { hit.refreshing = false; });
+          }
+          return type === 'json' ? structuredClone(hit.value) : hit.value;
+        }
+        const value = await read(); store(value);
+        return type === 'json' ? structuredClone(value) : value;
+      }
       let pending = cache.get(key);
       if (!pending) {
         count(scope, binding, operation, args[0]);
@@ -72,10 +102,10 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
   byName.set(binding, wrapped); wrappedBindings.set(wrapped, binding); return wrapped;
 }
 
-/** No authorization TTL: each HTTP request starts with a fresh authoritative read. */
+/** No authorization TTL outside development: each HTTP request starts with a fresh authoritative read. */
 export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
   if (scopes.getStore() && !scopes.getStore()!.closed) return next();
-  const scope: Scope = { reads: new Map(), counts: new Map(), closed: false };
+  const scope: Scope = { reads: new Map(), counts: new Map(), closed: false, dev: c.env?.ENVIRONMENT === 'development' };
   const env = { ...c.env };
   for (const name of BINDINGS) if (env[name]) env[name] = bindingWrapper(env[name], name);
   c.env = env;

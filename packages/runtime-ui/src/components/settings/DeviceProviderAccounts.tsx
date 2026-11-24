@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Check, Loader2, Server } from 'lucide-react';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { modelProxyAction } from '../setup/model-proxy-action';
-import { CustomerSetupProviderButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
+import { customerProviderImages } from '../../../../host-setup-shared/src/ui/customerProviderImages';
 import { useAgentSettingsDeviceId } from './agent-settings-action';
 
 type Catalog = RuntimeApi.GetAgentModelCatalogOutput;
@@ -46,6 +46,38 @@ const modelCount = (accounts: Account[], provider?: SignInProvider) =>
 const identities = (catalog: Catalog, provider: SignInProvider) => new Set(providerAccounts(catalog, provider)
   .filter(account => account.available).map(account => JSON.stringify([account.id, account.account_key ?? ''])));
 
+/** Each logo sits on its own brand background so every badge reads in light and dark themes. */
+const BADGES: Record<SignInProvider, { background: string; fill?: boolean }> = {
+  codex: { background: '#ffffff', fill: true },
+  claude: { background: '#d97757', fill: true },
+  grok: { background: '#ffffff' },
+  muse: { background: '#ffffff' },
+  antigravity: { background: '#ffffff', fill: true },
+};
+
+function ProviderTile({ id, label, connected, selected, disabled, note, onSelect }: {
+  id: SignInProvider; label: string; connected: boolean; selected: boolean; disabled: boolean; note?: string; onSelect(): void;
+}) {
+  const badge = BADGES[id];
+  return <button type="button" role="radio" aria-checked={selected} disabled={disabled} onClick={onSelect}
+    aria-label={`${label}${connected ? ', signed in' : note ? `, ${note}` : ''}`}
+    className={`flex flex-col items-center gap-2 rounded-2xl px-1 py-3 text-xs transition duration-150 motion-safe:active:scale-95
+      focus-visible:outline focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-45
+      ${selected ? 'bg-[var(--aglit-color-raised)]' : 'enabled:hover:bg-[var(--aglit-color-raised)]'}`}>
+    <span className="relative">
+      <span className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-[14px] shadow-sm ring-1 ring-inset ring-black/10"
+        style={{ backgroundColor: badge.background }}>
+        <img src={customerProviderImages[id]} alt="" draggable={false}
+          className={badge.fill ? 'h-full w-full object-cover' : 'h-7 w-7 object-contain'} />
+      </span>
+      {connected && <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white ring-2 ring-[var(--aglit-color-surface)]">
+        <Check size={12} strokeWidth={3} aria-hidden="true" /></span>}
+    </span>
+    <span className="font-medium">{label}</span>
+    <span className={`h-4 text-[11px] leading-4 ${secondary}`}>{connected ? 'Signed in' : note ?? ''}</span>
+  </button>;
+}
+
 /** Turns provider tool failures into a next step the person can take on the target computer. */
 function signInFailure(text: string, label: string, where: string) {
   if (/model_action must be one of|supports Claude, Codex and Grok|needs the latest Aglit/.test(text)) return `Signing in from here needs the latest Aglit on ${where}. Update Aglit there, then try again.`;
@@ -59,14 +91,18 @@ function signInFailure(text: string, label: string, where: string) {
  * Sign-in opens in that computer's browser through its own model tool; credentials never
  * pass through this page. The dialog only reads the target computer's own accounts.
  */
-export function DeviceProviderAccounts({ employeeId, remote, onChanged }: { employeeId: string; remote: boolean; onChanged?(): void }) {
+export function DeviceProviderAccounts({ employeeId, remote, onChanged, onRemoteSignInOpened }: {
+  employeeId: string; remote: boolean; onChanged?(): void;
+  /** The provider page is open on the remote computer; the host can now show that computer's desktop. */
+  onRemoteSignInOpened?(provider: string): void;
+}) {
   const deviceId = useAgentSettingsDeviceId();
   return <DeviceProviderAccountsForTarget key={JSON.stringify([employeeId, deviceId])}
-    employeeId={employeeId} deviceId={deviceId} remote={remote} onChanged={onChanged} />;
+    employeeId={employeeId} deviceId={deviceId} remote={remote} onChanged={onChanged} onRemoteSignInOpened={onRemoteSignInOpened} />;
 }
 
-function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChanged }: {
-  employeeId: string; deviceId?: string; remote: boolean; onChanged?(): void;
+function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChanged, onRemoteSignInOpened }: {
+  employeeId: string; deviceId?: string; remote: boolean; onChanged?(): void; onRemoteSignInOpened?(provider: string): void;
 }) {
   const [catalog, setCatalog] = useState<Catalog>();
   const [loadError, setLoadError] = useState('');
@@ -126,6 +162,8 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
         `Couldn’t open ${label} sign-in on ${where}.`);
       if (generation.current !== current) return;
       setPending({ provider, phase: 'waiting' });
+      // Hand off to that computer's desktop, where the provider page is now open.
+      if (remote && onRemoteSignInOpened) { onRemoteSignInOpened(provider); return; }
       const deadline = Date.now() + SIGN_IN_TIMEOUT_MS;
       while (Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, SIGN_IN_POLL_MS));
@@ -185,12 +223,11 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
         : 'Sign-in opens in your browser. When you finish, the account shows up here and in the model picker.'}
     </p>
 
-    <div role="radiogroup" aria-label="Model providers" aria-busy={loading} className="grid grid-cols-3 gap-2 pt-2 sm:grid-cols-5">
+    <div role="radiogroup" aria-label="Model providers" aria-busy={loading} className="grid grid-cols-3 gap-1 sm:grid-cols-5">
       {PROVIDERS.map(({ id, label, signIn: canSignIn }) => {
         const connected = modelCount(providerAccounts(catalog, id), id) > 0;
-        return <CustomerSetupProviderButton key={id} id={id} label={label} connected={connected} selected={pending?.provider === id}
-          unsupported={!canSignIn && !connected} accountSetupRequired={!connected}
-          unavailableLabel={loading && !catalog ? 'Checking…' : !canSignIn && !connected ? 'Coming soon' : undefined}
+        return <ProviderTile key={id} id={id} label={label} connected={connected} selected={pending?.provider === id}
+          note={loading && !catalog ? 'Checking…' : !canSignIn && !connected ? 'Coming soon' : undefined}
           disabled={(!canSignIn && !connected) || Boolean(pending) || (loading && !catalog) || Boolean(loadError && !catalog)}
           onSelect={() => { if (canSignIn) void signIn(id, label); }} />;
       })}

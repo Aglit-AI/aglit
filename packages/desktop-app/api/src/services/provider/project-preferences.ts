@@ -2,6 +2,8 @@ import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
 import { isWikiPagePath, readProjectWiki } from './project-wiki';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
 import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, stressTestDevSwarm, syncDevSwarmCheckout } from './dev-swarm-checkout';
+import { inspectDevSwarmSetup, setDevSwarmAutomation, setDevSwarmBranches } from './dev-swarm-setup';
+import { inspectTeamCredentials } from '../devices/team-credential-inventory';
 import {projectPreferencePrincipal} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { stat, lstat, realpath, mkdir, readFile } from 'node:fs/promises';
@@ -36,17 +38,22 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const reviewAction = action === 'review_dev_swarm';
   const wikiAction = action === 'read_project_wiki';
   // Project page checkout actions: path-based, on this computer's checkout only.
-  const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','check_dev_swarm_range','rebuild_dev_runtime','stress_test_dev_swarm'].includes(action);
+  const setupActions = ['inspect_dev_swarm_setup','set_dev_swarm_branches','set_dev_swarm_automation','inspect_team_credentials'];
+  const checkoutAction = ['inspect_dev_swarm_checkout','sync_dev_swarm_checkout','merge_dev_swarm_range','check_dev_swarm_range','rebuild_dev_runtime','stress_test_dev_swarm',...setupActions].includes(action);
   const isReviewAction = reviewAction || publicationAction || feedbackAction || checkoutAction;
   const byProjectId = (reviewAction || feedbackAction || wikiAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   if (!isReviewAction && !wikiAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','page','base_branch','integration_branch','auto_sync','stress_every_hours','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
     !isReviewAction && !wikiAction && !['initialize_project','rename_project','remove_project','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
     args.commit_sha !== undefined && (!isReviewAction || !sha(args.commit_sha) && !(reviewAction && !byProjectId && args.commit_sha === 'local')) ||
-    (action === 'merge_dev_swarm_range' || action === 'check_dev_swarm_range' ? !sha(args.commit_sha) : ['inspect_dev_swarm_checkout','rebuild_dev_runtime','stress_test_dev_swarm'].includes(action) && args.commit_sha !== undefined) ||
+    (action === 'merge_dev_swarm_range' || action === 'check_dev_swarm_range' ? !sha(args.commit_sha) : ['inspect_dev_swarm_checkout','rebuild_dev_runtime','stress_test_dev_swarm',...setupActions].includes(action) && args.commit_sha !== undefined) ||
+    (action === 'set_dev_swarm_branches' ? typeof args.base_branch !== 'string' || typeof args.integration_branch !== 'string' : args.base_branch !== undefined || args.integration_branch !== undefined) ||
+    (action === 'set_dev_swarm_automation' ? args.auto_sync === undefined && args.stress_every_hours === undefined ||
+      args.auto_sync !== undefined && typeof args.auto_sync !== 'boolean' || args.stress_every_hours !== undefined && ![0,6,24].includes(args.stress_every_hours)
+      : args.auto_sync !== undefined || args.stress_every_hours !== undefined) ||
     checkoutAction && (typeof args.path !== 'string' || !args.path) ||
     (publicationAction || feedbackAction ? !sha(args.commit_sha) || !Number.isSafeInteger(args.pull_request) || args.pull_request < 1 : args.pull_request !== undefined) ||
     (feedbackAction ? !sha(args.base_sha) || typeof args.file_path !== 'string' || !args.file_path || args.file_path.length > 4096 || /[\u0000\r\n]/.test(args.file_path) || !Number.isSafeInteger(args.head_line) || args.head_line < 1 :
@@ -164,6 +171,32 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
           await assertOwner();
           const range_merge = await mergeDevSwarmRange(projectPath, args.commit_sha, { push: action === 'merge_dev_swarm_range' });
           return { action, success: true, projects: [], range_merge };
+        }
+        if (action === 'inspect_dev_swarm_setup') {
+          const swarm_setup = await inspectDevSwarmSetup(projectPath);
+          await assertOwner();
+          return { action, success: true, projects: [], swarm_setup };
+        }
+        if (action === 'set_dev_swarm_branches') {
+          await assertOwner();
+          return { action, success: true, projects: [], swarm_setup: { branch_update: await setDevSwarmBranches(projectPath, args.base_branch, args.integration_branch) } };
+        }
+        if (action === 'set_dev_swarm_automation') {
+          await assertOwner();
+          return { action, success: true, projects: [], swarm_setup: { automation: await setDevSwarmAutomation(projectPath, { auto_sync: args.auto_sync, stress_every_hours: args.stress_every_hours }) } };
+        }
+        if (action === 'inspect_team_credentials') {
+          // The hidden `kind: credentials` folders on this computer (and followed ones by name).
+          const credentialFolders = [];
+          for (const candidate of folders) {
+            const local = candidate.role === 'share' ? await realpath(candidate.local_path).catch(() => undefined) : undefined;
+            if (local ? await hiddenProjectKind(local) : candidate.role !== 'share' && /\bcredentials\b/i.test(candidate.name)) {
+              credentialFolders.push({ name: candidate.name, local_path: local ?? candidate.local_path, role: candidate.role, enabled: candidate.enabled });
+            }
+          }
+          const team_credentials = await inspectTeamCredentials(storage, { ...(context ?? {}), employeeId } as ToolExecutionContext, credentialFolders);
+          await assertOwner();
+          return { action, success: true, projects: [], team_credentials };
         }
         if (action === 'stress_test_dev_swarm') {
           await assertOwner();

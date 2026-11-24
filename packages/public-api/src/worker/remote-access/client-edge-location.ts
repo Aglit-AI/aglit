@@ -40,14 +40,45 @@ const toBase64Url = (value: string): string => {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-/** The request's edge location as compact base64url JSON, or null when Cloudflare has none. */
+// Tailscale assigns TAILNET_IP/10 and fd7a:115c:a1e0::/48. Staging is reached over the tailnet
+// (MagicDNS points staging.aglit.ai at the Staging host), where the device can name the sender.
+const tailnetAddress = (value: string | null | undefined): string | undefined => {
+  const candidate = value?.trim().toLowerCase();
+  if (!candidate) return undefined;
+  const v4 = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(candidate);
+  if (v4) return Number(v4[1]) >= 64 && Number(v4[1]) <= 127 && Number(v4[2]) <= 255 && Number(v4[3]) <= 255 ? candidate : undefined;
+  return /^fd7a:115c:a1e0:[0-9a-f:]+$/.test(candidate) && candidate.length <= 39 ? candidate : undefined;
+};
+
+/**
+ * Staging only (Miniflare): where the request came from without edge geolocation.
+ * - Through Cloudflare, the zone's "Add visitor location headers" transform supplies cf-ip*.
+ * - Over the tailnet, the Staging host's proxy appends the sender to X-Forwarded-For; the last
+ *   entry is the one it added. The approving device resolves that address with `tailscale whois`.
+ * Both arrive as headers the Staging gateway forwards, so they are display hints for the internal
+ * Staging team, never an access decision.
+ */
+const localRuntimeOrigin = (request: Request): EdgeCf & { tailnetAddress?: string } => {
+  const header = (name: string) => request.headers.get(name) ?? undefined;
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',');
+  return {
+    city: header('cf-ipcity'),
+    region: header('cf-region'),
+    regionCode: header('cf-region-code'),
+    country: header('cf-ipcountry'),
+    latitude: header('cf-iplatitude'),
+    longitude: header('cf-iplongitude'),
+    timezone: header('cf-timezone'),
+    tailnetAddress: tailnetAddress(forwarded?.[forwarded.length - 1]),
+  };
+};
+
+/** The request's edge location as compact base64url JSON, or null when there is none. */
 export const encodeClientEdgeLocation = (request: Request): string | null => {
   const edgeCf = (request as Request & { cf?: EdgeCf }).cf;
   if (!edgeCf) return carried.get(request) ?? null;
-  // Behind the Cloudflare tunnel, the edge still sets the real country header for Miniflare.
-  const cf: EdgeCf = isLocalRuntimePlaceholder(edgeCf)
-    ? { country: request.headers.get('cf-ipcountry') ?? undefined }
-    : edgeCf;
+  const cf: EdgeCf & { tailnetAddress?: string } =
+    isLocalRuntimePlaceholder(edgeCf) ? localRuntimeOrigin(request) : edgeCf;
   const country = text(cf.country, 2)?.toUpperCase();
   const location = {
     city: text(cf.city, 80),
@@ -58,8 +89,9 @@ export const encodeClientEdgeLocation = (request: Request): string | null => {
     longitude: coordinate(cf.longitude, 180),
     timezone: text(cf.timezone, 64),
     network: text(cf.asOrganization, 80),
+    tailnetAddress: cf.tailnetAddress,
   };
-  if (!location.city && !location.region && !location.country) return null;
+  if (!location.city && !location.region && !location.country && !location.tailnetAddress) return null;
   return toBase64Url(JSON.stringify(location));
 };
 
@@ -67,6 +99,15 @@ export const carryClientEdgeLocation = (from: Request, to: Request): void => {
   const location = encodeClientEdgeLocation(from);
   if (location) carried.set(to, location);
 };
+
+export function summarizeClientEdgeLocation(request: Request): string | undefined {
+  const encoded = encodeClientEdgeLocation(request);
+  if (!encoded) return undefined;
+  const location = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+    city?: string; region?: string; regionCode?: string; country?: string;
+  };
+  return [location.city, location.regionCode || location.region, location.country].filter(Boolean).join(', ') || undefined;
+}
 
 export const buildClientLocationPayload = (input: {
   version: string; location: string; timestamp: string; nonce: string;

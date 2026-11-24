@@ -6,48 +6,12 @@ import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
 import {
   type MiniChatDescriptor,
-  type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
-import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
-import { ChatGroupAvatar } from '../shared/ChatGroupAvatar';
 import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
-
-function ParticipantStack({
-  participants,
-  density,
-  inverted = false,
-}: {
-  participants: MiniChatParticipant[];
-  density: CompactChatHeaderDensity;
-  inverted?: boolean;
-}) {
-  const isMini = density === 'mini';
-
-  if (participants.length > 1) {
-    return <ChatGroupAvatar participants={participants} compact={isMini} inverted={inverted} />;
-  }
-
-  return (
-    <div
-      className="flex max-w-[45%] shrink-0 items-center -space-x-2 overflow-x-auto py-1"
-      aria-label="Chat participants"
-    >
-      {participants.map(participant => (
-        <ChatParticipantAvatar
-          key={participant.id}
-          name={participant.name}
-          imageUrl={participant.imageUrl}
-          compact={isMini}
-          inverted={inverted}
-        />
-      ))}
-    </div>
-  );
-}
 
 type CompactChatHeaderDensity = 'default' | 'mini';
 export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
@@ -112,11 +76,14 @@ export function CompactChatHeader({
       : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
   }`;
   const iconClassName = isMini ? 'h-3.5 w-3.5' : 'h-4 w-4';
+  // Task ID, title and employee name form one control that opens the chat's
+  // existing settings dialog (rename, participants, and the rest).
+  const showDetailsHeader = !isMinimizedBar && !showAttention;
 
   return (
     <header
-      className={`${isMini ? 'aglit-mini-chat-header' : ''} flex shrink-0 items-center border-b transition-colors ${
-        isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
+      className={`${isMini ? 'aglit-mini-chat-header' : ''} relative flex shrink-0 items-center border-b transition-colors ${
+        isMini ? 'h-11 gap-2 pl-3.5 pr-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
         showDarkAttention
           ? 'border-neutral-950 bg-neutral-950 text-white'
@@ -141,34 +108,10 @@ export function CompactChatHeader({
           }
         : {})}
     >
-      <ParticipantStack
-        participants={chat.participants}
-        density={density}
-        inverted={showDarkAttention}
-      />
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
-          {attention === 'approval' || (attention === 'input' && !isMinimizedBar) ? (
-            <CircleAlert
-              className={`h-4 w-4 shrink-0 ${showAttention ? 'text-white' : 'text-amber-600'}`}
-              role="img"
-              aria-label={ATTENTION_LABELS[attention]}
-            />
-          ) : null}
           <div className="min-w-0 flex-1">
-            {showAttention && attention !== 'reply' ? (
-              <>
-                <span className="block truncate text-xs font-semibold leading-tight">
-                  {ATTENTION_LABELS[attention]}
-                </span>
-                <span className={`flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight ${showDarkAttention ? 'text-neutral-300' : 'text-neutral-600'}`}>
-                  {taskIcon ? (
-                    <TaskHeaderIcon icon={taskIcon} />
-                  ) : null}
-                  <HoverScrollTitle>{title}</HoverScrollTitle>
-                </span>
-              </>
-            ) : isMinimizedBar ? (
+            {isMinimizedBar ? (
               <span
                 className={`flex min-w-0 items-center gap-1.5 font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} ${
                   isMini ? 'text-sm leading-tight' : 'text-sm'
@@ -182,7 +125,13 @@ export function CompactChatHeader({
               </span>
             ) : (
               <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
-                className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} hover:underline ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
+                title="Chat settings"
+                className={`aglit-chat-header-title-button flex max-w-full min-w-0 items-center gap-1.5 rounded-md text-left font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
+                {ticketLabel && showDetailsHeader ? (
+                  <span className="aglit-chat-header-task-id shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-neutral-600">
+                    {ticketLabel}
+                  </span>
+                ) : null}
                 {taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
@@ -191,7 +140,7 @@ export function CompactChatHeader({
             )}
           </div>
         </div>
-        {hasMetaLabel && !isMinimizedBar ? (
+        {hasMetaLabel && !isMinimizedBar && !showDetailsHeader ? (
           <span
             className={`flex min-w-0 items-center font-medium ${showAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
@@ -211,6 +160,17 @@ export function CompactChatHeader({
           </span>
         ) : null}
       </div>
+      {attention && attention !== 'reply' ? (
+        <span
+          data-attention={attention}
+          className={`aglit-chat-attention-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold leading-none ${
+            showDarkAttention ? 'bg-white/15 text-white' : 'bg-neutral-900/[0.08] text-neutral-900'
+          }`}
+        >
+          {attention === 'approval' ? <CircleAlert className="h-3 w-3" aria-hidden="true" /> : null}
+          {ATTENTION_LABELS[attention]}
+        </span>
+      ) : null}
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
       <div className={isMini ? 'aglit-mini-chat-actions' : 'contents'}>
       {!isMinimizedBar && chat.sessionId ? (

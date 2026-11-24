@@ -245,6 +245,58 @@ function removeStaleLease() {
   }
 }
 
+// Hold the lease so later heavy work queues behind this one, but do not start
+// the build while this Mac is already saturated: chat workers and the serving
+// runtime come first. The wait is bounded, so a busy machine delays builds and
+// never blocks them.
+const headroomWaitMs = Math.max(0, Number(process.env.AGLIT_HEAVY_DEPLOY_HEADROOM_WAIT_MS ?? 30 * 60 * 1000));
+const maxLoadPerCpu = Number(process.env.AGLIT_HEAVY_DEPLOY_MAX_LOAD_PER_CPU || 3);
+const minMemoryLevel = Number(process.env.AGLIT_HEAVY_DEPLOY_MIN_MEMORY_LEVEL || 20);
+function machineState() {
+  const limit = (os.cpus().length || 1) * maxLoadPerCpu;
+  const load = os.loadavg()[1];
+  let level = NaN;
+  try {
+    level = Number(execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_level'], { encoding: 'utf8', timeout: 5000 }).trim());
+  } catch {}
+  const reason = load > limit ? 'load' : Number.isFinite(level) && level < minMemoryLevel ? 'memory' : '';
+  const detail = `5-minute load ${load.toFixed(1)} (limit ${limit.toFixed(0)}), free memory ${Number.isFinite(level) ? level + '%' : 'unknown'} (floor ${minMemoryLevel}%)`;
+  return { reason, detail };
+}
+function machineSaturation() {
+  if (process.platform !== 'darwin') return '';
+  const state = machineState();
+  return state.reason ? `${state.reason}: ${state.detail}` : '';
+}
+async function waitForMachineHeadroom() {
+  if (!ownsLease || headroomWaitMs === 0) return;
+  const startedAt = Date.now();
+  const deadline = startedAt + headroomWaitMs;
+  const waitedFor = () => `${Math.round((Date.now() - startedAt) / 1000)} s`;
+  let waited = false;
+  let settled = false;
+  // Builds that waited out the same busy spell re-check after a random delay,
+  // so they do not all start the moment the load average dips.
+  for (let reason = machineSaturation(); ; reason = machineSaturation()) {
+    if (!reason && waited && !settled) {
+      settled = true;
+      await new Promise(resolve => setTimeout(resolve, Math.floor(Math.random() * 60000)));
+      continue;
+    }
+    if (!reason) break;
+    settled = false;
+    if (stopping || dispatchDraining || dispatchStopRequested()) return;
+    if (Date.now() >= deadline) {
+      console.log(`[HeavyDeployLease] ${label} starting after waiting ${waitedFor()}, the ${Math.round(headroomWaitMs / 60000)} min cap, despite ${reason}.`);
+      return;
+    }
+    if (!waited) console.log(`[HeavyDeployLease] ${label} holding its lease until this machine has headroom (${reason}).`);
+    waited = true;
+    await new Promise(resolve => setTimeout(resolve, Math.max(pollMs, 15000)));
+  }
+  if (waited) console.log(`[HeavyDeployLease] ${label} has headroom after waiting ${waitedFor()}; starting (${machineState().detail}).`);
+}
+
 async function acquire() {
   fs.mkdirSync(path.dirname(leaseDir), { recursive: true });
   const inheritedOwner = readOwner();
@@ -485,6 +537,7 @@ async function main() {
     process.env.AGLIT_DEPLOY_STARTUP_CLEANUP_DONE = '1';
   }
   if (stopping) return;
+  await waitForMachineHeadroom();
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
   if (stopping || dispatchDraining || dispatchStopRequested()) { release(); return; }

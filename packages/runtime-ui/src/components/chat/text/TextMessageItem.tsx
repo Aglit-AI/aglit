@@ -1218,7 +1218,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
         >
           {isTodoCompletedOnlyCard ? null : (
             <>
-              <div className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
+              <div data-message-sender-row="" data-sender-role={message.role} className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
                 <ChatParticipantAvatar name={labelText || 'Participant'} compact />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 leading-3">
@@ -1230,10 +1230,11 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                             ? 'chat-message-user-text font-semibold'
                             : 'text-slate-300 font-semibold'
                       }
+                      title={formatTimestamp(displayTimestamp)}
                     >
                       {labelText}
                     </span>
-                    <span className="text-[11px] text-neutral-400">
+                    <span data-message-timestamp="" className="text-[11px] text-neutral-400">
                       {formatTimestamp(displayTimestamp)}
                     </span>
                   </div>

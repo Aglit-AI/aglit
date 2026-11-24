@@ -39,19 +39,6 @@ function publishPipelineSource(source: ProjectPipelineSource | null) {
   host.__aglitProjectPipelineSource = source;
   window.dispatchEvent(new Event(pipelineSourceEvent));
 }
-type StressPhase = { skipped?: string; passed?: boolean };
-type StressRun = {
-  state: 'running' | 'passed' | 'failed' | 'unavailable'; started?: string; finished?: string; message?: string;
-  report?: {
-    swarm?: StressPhase & { agents?: number; rounds?: number; commits?: number; push_retries?: number; advances?: number;
-      commit_p95_ms?: number | null; seconds?: number; invariants?: Record<string, boolean>; failures?: string[] };
-    checkout?: StressPhase & { git_status_p95_ms?: number | null; advance_preview_p95_ms?: number | null; errors?: string[] };
-    http?: StressPhase & { requests?: number; p95_ms?: number | null; errors?: number };
-    host?: { cores?: number; max_load1?: number; min_free_percent?: number; stopped_early?: string | null };
-  };
-};
-const invariantLabels: Record<string, string> = { converged: 'checkout caught up', checkout_matches_origin: 'checkout matches origin',
-  clean: 'no leftover changes', every_edit_published: 'every edit published', no_stale_files: 'no stale files' };
 type SyncResult = { synced: boolean; pushed: boolean; push_error?: string; head?: string; previous_head?: string; merging?: string; conflicts: Conflict[] };
 
 type Props = {
@@ -60,6 +47,8 @@ type Props = {
   teamId?: string;
   path: string;
   onStartProjectChat?(path: string, message: string): Promise<void>;
+  /** Setup tab: Dev runtime, stress test and the rest of the dev swarm setup. */
+  onOpenSetup?(): void;
 };
 
 const small = 'min-h-9 rounded-md border border-[var(--aglit-color-border)] px-3 text-xs font-medium hover:bg-[var(--aglit-color-raised)] disabled:opacity-50';
@@ -92,7 +81,7 @@ export function ProjectCheckoutSync(props: Props) {
   return <ScopedProjectCheckoutSync key={scope} {...props} authScope={scope} />;
 }
 
-function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStartProjectChat, authScope }: Props & { authScope: number }) {
+function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStartProjectChat, onOpenSetup, authScope }: Props & { authScope: number }) {
   const cacheKey = JSON.stringify([employeeId, deviceId, teamId, path]);
   const [cached, setCached] = useState<{ key: string; status: Status | undefined }>(() => ({ key: cacheKey, status: statusCache.get(authScope, cacheKey) }));
   const status = cached.key === cacheKey ? cached.status : statusCache.get(authScope, cacheKey);
@@ -102,10 +91,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
     setCached({ key: cacheKey, status: value });
   };
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState<'' | 'refresh' | 'sync' | 'resolve' | 'rebuild' | 'stress'>('');
-  const [stress, setStress] = useState<StressRun>();
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  const [busy, setBusy] = useState<'' | 'refresh' | 'sync' | 'resolve'>('');
   const [notice, setNotice] = useState('');
   const [result, setResult] = useState<SyncResult>();
   const [refresh, setRefresh] = useState(0);
@@ -184,24 +170,6 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
     if (!status || !onStartProjectChat) return;
     await onStartProjectChat(path, resolvePrompt(status, conflicts, conflictRef));
   });
-  const rebuild = () => run('rebuild', async () => {
-    await call('rebuild_dev_runtime', 'Rebuild this computer’s Dev runtime');
-    setNotice('Rebuild requested. Status updates when the build finishes.');
-    setTimeout(() => setRefresh(value => value + 1), 15_000);
-  });
-
-  // The project computer runs the test in the background; ask until it reports.
-  const stressTest = () => run('stress', async () => {
-    const deadline = Date.now() + 12 * 60_000;
-    let outcome: StressRun | undefined;
-    do {
-      if (outcome) await new Promise(resolve => setTimeout(resolve, 5_000));
-      const data = await call('stress_test_dev_swarm', 'Stress test dev swarm on this computer');
-      outcome = data?.dev_stress as StressRun | undefined;
-      if (mounted.current) setStress(outcome);
-    } while (mounted.current && outcome?.state === 'running' && Date.now() < deadline);
-  });
-
   if (!status) return error ? <p role="alert" className="text-xs text-[var(--aglit-color-secondary)]">Checkout status unavailable: {error}</p>
     : <div aria-hidden="true" className="h-[74px] animate-pulse rounded-lg bg-[var(--aglit-color-raised)]" />;
   const onIntegration = status.branch === status.integration_branch;
@@ -250,45 +218,14 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
       <p className="mt-1 text-[var(--aglit-color-secondary)]">These files on disk match the version before the listed commit, so committing them would revert it. Restore them from {status.branch ?? 'HEAD'} unless that is intended.</p>
       <ul className="mt-1 space-y-0.5 font-mono">{status.stale.slice(0, 30).map(file => <li key={file.path} className="break-all">{file.path} <span className="text-[var(--aglit-color-secondary)]">← {short(file.commit)}</span></li>)}</ul>
     </details>}
-    {dev && <div className="space-y-1 border-t border-[var(--aglit-color-border)] pt-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1">
-          <span aria-hidden="true" className={`mr-1.5 inline-block h-2 w-2 rounded-full align-middle ${devTone}`} />
-          <span className="font-semibold">Dev runtime</span>{' '}
-          <span className={dev.state === 'failed' || dev.serving === 'committed' ? 'text-[var(--aglit-color-danger)]' : 'text-[var(--aglit-color-secondary)]'}>
-            {dev.state === 'building' ? 'building…' : dev.serving === 'committed' ? `serving committed ${short(dev.commit)} (working tree failed)` : dev.state === 'failed' ? 'build failed' : 'serving working tree'}
-            {!dev.watching && ' · watcher restarting'}
-          </span>
-        </p>
-        <button type="button" className={small} disabled={!!busy || !dev.watching} onClick={() => void rebuild()}>{busy === 'rebuild' ? 'Requesting…' : 'Rebuild Dev'}</button>
-        <button type="button" className={small} disabled={!!busy} onClick={() => void stressTest()}
-          title="Simulates agents publishing from one shared checkout in a throwaway repository, loads this checkout and the Dev API read-only, and stops early if memory runs low. About a minute.">
-          {busy === 'stress' ? 'Stress testing…' : 'Stress test'}
-        </button>
-      </div>
-      {stress && <StressResult run={stress} />}
-      {dev.message && (dev.state === 'failed' || dev.serving === 'committed') && <p className="text-[var(--aglit-color-secondary)]">{dev.message}</p>}
-      {dev.detail && (dev.state === 'failed' || dev.serving === 'committed') && <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-[var(--aglit-color-raised)] p-2 font-mono text-[11px]">{dev.detail}</pre>}
-    </div>}
+    {dev && (dev.state === 'failed' || dev.serving === 'committed' || !dev.watching) && <p className="flex flex-wrap items-center gap-2 border-t border-[var(--aglit-color-border)] pt-2">
+      <span aria-hidden="true" className={`inline-block h-2 w-2 rounded-full ${devTone}`} />
+      <span className="min-w-0 flex-1">
+        <span className="font-semibold">Dev runtime</span>{' '}
+        <span className="text-[var(--aglit-color-danger)]">{dev.serving === 'committed' ? `serving committed ${short(dev.commit)} (working tree failed)` : dev.state === 'failed' ? 'build failed' : 'watcher restarting'}</span>
+      </span>
+      {onOpenSetup && <button type="button" className={small} onClick={onOpenSetup}>Details in Setup</button>}
+    </p>}
     {notice && <p role="status">{notice}</p>}
   </section>;
-}
-
-function StressResult({ run }: { run: StressRun }) {
-  if (run.state === 'running') return <p role="status" className="text-[var(--aglit-color-secondary)]">Stress test running since {run.started ? new Date(run.started).toLocaleTimeString() : 'now'}…</p>;
-  if (run.state === 'unavailable') return <p className="text-[var(--aglit-color-secondary)]">{run.message}</p>;
-  const { swarm, checkout, http, host } = run.report ?? {};
-  const tone = (phase?: StressPhase) => phase?.skipped ? 'text-[var(--aglit-color-secondary)]' : phase?.passed ? 'text-[var(--aglit-color-success)]' : 'text-[var(--aglit-color-danger)]';
-  const mark = (phase?: StressPhase) => phase?.skipped ? 'Skipped' : phase?.passed ? 'Passed' : 'Failed';
-  const failedInvariants = Object.entries(swarm?.invariants ?? {}).filter(([, ok]) => !ok).map(([key]) => invariantLabels[key] ?? key);
-  return <div role="status" className="space-y-1 rounded-md bg-[var(--aglit-color-raised)] p-2">
-    <p className="font-semibold">Stress test {run.state === 'passed' ? 'passed' : 'failed'}{run.finished ? ` · ${new Date(run.finished).toLocaleTimeString()}` : ''}</p>
-    {run.message && <p className="text-[var(--aglit-color-danger)]">{run.message}</p>}
-    {swarm && <p><span className={tone(swarm)}>{mark(swarm)}</span> · Swarm: {swarm.skipped ?? `${swarm.agents} agents × ${swarm.rounds} rounds, ${swarm.commits} commits, ${swarm.push_retries} push retries, ${swarm.advances} checkout advances, publish p95 ${swarm.commit_p95_ms ?? '—'} ms`}
-      {failedInvariants.length > 0 && <span className="text-[var(--aglit-color-danger)]"> · broken: {failedInvariants.join(', ')}</span>}</p>}
-    {swarm?.failures?.length ? <ul className="space-y-0.5 font-mono text-[11px]">{swarm.failures.map(failure => <li key={failure} className="break-all">{failure}</li>)}</ul> : null}
-    {checkout && <p><span className={tone(checkout)}>{mark(checkout)}</span> · Checkout: {checkout.skipped ?? `git status p95 ${checkout.git_status_p95_ms ?? '—'} ms, sync preview p95 ${checkout.advance_preview_p95_ms ?? '—'} ms`}</p>}
-    {http && <p><span className={tone(http)}>{mark(http)}</span> · Dev API: {http.skipped ?? `${http.requests} requests, p95 ${http.p95_ms ?? '—'} ms, ${http.errors} errors`}</p>}
-    {host && <p className="text-[var(--aglit-color-secondary)]">Computer: load up to {host.max_load1} on {host.cores} cores, free memory down to {host.min_free_percent}%{host.stopped_early ? ` · stopped early (${host.stopped_early})` : ''}</p>}
-  </div>;
 }

@@ -11,18 +11,20 @@ import { runRouteTransition } from '@/utils/appNavigation';
 import React, { useCallback, useRef, useState } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { FolderOpen, ListTodo, Menu, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
+import { FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User } from 'lucide-react';
+import { requestConversationSearch } from '@/utils/conversationSearchHandoff';
+import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 
 
 
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
 import { ResponsiveOverlayMenuItem } from '../ResponsiveOverlay';
-import { useEmployeeConnectionWarnings } from '@/hooks/useEmployeeConnectionWarnings';
-import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
 import aglitWordmark from './aglit-wordmark.svg?inline';
+
+const COMPACT_HEADER_QUERY = '(max-width: 639px)';
 
 type EmployeePageHeaderProps = {
   selector: React.ReactNode;
@@ -70,8 +72,6 @@ export function EmployeePageHeader({
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const connectionWarnings = useEmployeeConnectionWarnings(previewDevices);
-  const accountWarning = connectionWarnings.size ? 'Some computers need attention in Teams.' : undefined;
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const { user } = useAuth();
   const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
@@ -79,6 +79,20 @@ export function EmployeePageHeader({
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLButtonElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const chatSearchRef = useRef<HTMLDivElement | null>(null);
+  const chatSearchTimer = useRef<number | undefined>(undefined);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  // Phones have no room for the search bar; they get a search button instead.
+  const [compactHeader, setCompactHeader] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(COMPACT_HEADER_QUERY).matches
+  );
+  React.useEffect(() => {
+    const media = window.matchMedia(COMPACT_HEADER_QUERY);
+    const update = () => setCompactHeader(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
       onToggleChats?.();
@@ -122,7 +136,7 @@ export function EmployeePageHeader({
   };
   const moreItems: { id: string; label: string; icon: React.ReactNode; run: () => void; active?: boolean }[] = [];
   moreItems.push({
-    id: 'account', label: accountWarning ? 'Account (needs attention)' : 'Account',
+    id: 'account', label: 'Account',
     icon: <User className="h-4 w-4" aria-hidden="true" />, run: openAccount,
   });
   if (onNewTask || newTaskHref) {
@@ -144,19 +158,19 @@ export function EmployeePageHeader({
     });
   }
 
-  const recentChats = showChatToggle && onToggleChats ? (
+  const recentChats = showChatToggle && onToggleChats && (compactHeader || !React.isValidElement(chatsPanel)) ? (
     <div className="relative">
       <button
         ref={chatsMenuRef}
         type="button"
         onClick={onToggleChats}
         className={`aglit-remote-header-icon-button relative ${chatsOpen ? 'is-active' : ''}`}
-        aria-label="Recent chats"
+        aria-label="Search chats"
         aria-expanded={chatsOpen}
         aria-haspopup="dialog"
-        title="Recent chats"
+        title="Search chats"
       >
-        <MessageCircle className="h-4 w-4" aria-hidden="true" />
+        <Search className="h-4 w-4" aria-hidden="true" />
       </button>
       <AnchoredMenu
         isOpen={Boolean(chatsOpen && chatsPanel)}
@@ -177,9 +191,65 @@ export function EmployeePageHeader({
             role="dialog"
             aria-label="Recent chats"
           >
-            {chatsPanel}
+            {compactHeader && React.isValidElement<{ autoFocusSearch?: boolean }>(chatsPanel)
+              ? React.cloneElement(chatsPanel, { autoFocusSearch: true })
+              : chatsPanel}
           </div>
         ) : null}
+      </AnchoredMenu>
+    </div>
+  ) : null;
+
+  // The chat search bar is the way into Recent chats: clicking it opens the
+  // panel (stars, filters, list) under it, and typing searches that panel.
+  const updateChatSearch = (value: string) => {
+    setChatSearchQuery(value);
+    window.clearTimeout(chatSearchTimer.current);
+    if (!chatsOpen) onToggleChats?.();
+    const query = value.trim();
+    chatSearchTimer.current = window.setTimeout(() => requestConversationSearch(query), query ? 120 : 0);
+  };
+  const searchPanel = React.isValidElement<{ externalSearch?: boolean }>(chatsPanel)
+    ? React.cloneElement(chatsPanel, { externalSearch: true })
+    : null;
+  const chatSearch = showChatToggle && onToggleChats && searchPanel && !compactHeader ? (
+    <div className="aglit-header-chat-search-slot flex min-w-0 flex-1 justify-center"
+      style={isElectronDesktopContext() ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
+      <div ref={chatSearchRef} className="aglit-header-chat-search w-full max-w-[420px]">
+        <ChatSearchInput
+          value={chatSearchQuery}
+          onChange={updateChatSearch}
+          onClear={() => updateChatSearch('')}
+          onFocus={() => {
+            if (chatsOpen) return;
+            onToggleChats();
+            // A reopened panel starts empty; give it the query still in the bar.
+            if (chatSearchQuery.trim()) requestConversationSearch(chatSearchQuery.trim());
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && chatsOpen) onToggleChats();
+          }}
+          placeholder="Search chats"
+          ariaLabel="Search chats"
+          inputClassName="h-9 text-sm"
+        />
+      </div>
+      <AnchoredMenu
+        isOpen={chatsOpen}
+        onClose={closeChatsMenu}
+        anchorRef={chatSearchRef}
+        side="bottom"
+        align="start"
+        mobilePresentation="popover"
+        widthClassName="w-[min(440px,calc(100vw-1.5rem))]"
+        bodyClassName="aglit-header-chat-panel flex h-[min(640px,calc(100dvh-6rem))] min-h-[320px] flex-col p-0"
+        hideHeader={true}
+        title="Recent chats"
+        zIndex={100140}
+      >
+        <div className="flex min-h-0 flex-1 flex-col" role="dialog" aria-label="Recent chats">
+          {searchPanel}
+        </div>
       </AnchoredMenu>
     </div>
   ) : null;
@@ -217,10 +287,9 @@ export function EmployeePageHeader({
         aria-label="Menu"
         aria-expanded={moreOpen}
         aria-haspopup="menu"
-        title={accountWarning ?? 'Menu'}
+        title="Menu"
       >
         <Menu className="h-4 w-4" aria-hidden="true" />
-        {accountWarning ? <EmployeeConnectionWarning message={accountWarning} className="absolute -right-1 -top-1 rounded-full bg-white p-0.5" /> : null}
       </button>
       <AnchoredMenu
         isOpen={moreOpen}
@@ -281,6 +350,7 @@ export function EmployeePageHeader({
           {selector}
         </div> : null}
         {!isConsoleWeb ? <UpgradeToProButton /> : null}
+        {chatSearch}
         {reviewSummary ? (
           <div className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1">
             {reviewSummary}

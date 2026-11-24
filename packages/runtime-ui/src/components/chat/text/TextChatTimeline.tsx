@@ -1771,6 +1771,8 @@ interface TextChatTimelineProps {
   pendingToolApproval: SessionPausedAction | null;
   approvingToolId: string | null;
   onReviewPendingApproval: () => void;
+  /** The pending approval decided in place; replaces the Review banner when given. */
+  pendingApprovalCard?: React.ReactNode;
   /** Task fallback for the same area that displays pending tool approvals. */
   taskActionCard?: ReactNode;
   showHiddenMessages?: boolean;
@@ -2362,6 +2364,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   pendingToolApproval,
   approvingToolId,
   onReviewPendingApproval,
+  pendingApprovalCard,
   taskActionCard,
   showHiddenMessages,
   conversationOnly = false,
@@ -4351,11 +4354,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             onAnswer={answers => submitNativeInputAnswer(pendingNativeInput, answers, deviceId ?? null)} />
         </div>
       ) : null}
+    {pendingApprovalCard && isNativeApprovalPausedAction(pendingApproval) ? (
+      <div className={`mt-2 w-full max-w-md ${timelineMessagePaddingClass}`} data-testid="tool-approval-card">
+        {pendingApprovalCard}
+      </div>
+    ) : null}
     <UserActionChatDialogArea
       className={timelineMessagePaddingClass}
       approvalPending={isNativeApprovalPausedAction(pendingToolApproval) && pendingToolApproval.status === 'pending'}
       approval={
-        isNativeApprovalPausedAction(pendingApproval)
+        !pendingApprovalCard && isNativeApprovalPausedAction(pendingApproval)
           ? {
               title: t('chat.timeline.toolApprovalPending'),
               description: t('chat.timeline.reviewRequestApproveReject'),
@@ -4538,7 +4546,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
         <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
           <div className="relative z-10">
-            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+            <div data-message-sender-row="" className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <ChatParticipantAvatar name={derivedAgentName} compact />
               <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
               <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>

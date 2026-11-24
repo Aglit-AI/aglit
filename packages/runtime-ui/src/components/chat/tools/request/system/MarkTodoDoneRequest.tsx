@@ -60,30 +60,30 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
     >
       {hasFallbackDetails ? (
         <div
-          className="space-y-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5"
+          className="space-y-1 rounded-md border tool-preview-border tool-preview-raised px-2 py-1.5"
           data-testid="todo-completion-request-summary"
         >
-          <div className="text-[10px] leading-relaxed text-neutral-700">{actionSummary}</div>
+          <div className="text-[10px] leading-relaxed tool-preview-text">{actionSummary}</div>
           {cancelledType ? (
             <div className="flex items-center gap-1.5 text-[10px]">
-              <span className="text-neutral-500">{t('toolRequest.labels.cancelType')}:</span>
-              <span className="text-[9px] text-rose-700">{humanizeEnumValue(cancelledType)}</span>
+              <span className="tool-preview-secondary">{t('toolRequest.labels.cancelType')}:</span>
+              <span className="text-[9px] tool-preview-text-danger">{humanizeEnumValue(cancelledType)}</span>
             </div>
           ) : null}
           {cancelledReason && cancelledReason !== actionSummary ? (
             <div className="flex items-start gap-1.5 text-[10px]">
-              <span className="shrink-0 text-neutral-500">{t('toolRequest.labels.reason')}:</span>
-              <span className="text-[9px] text-rose-700">{cancelledReason}</span>
+              <span className="shrink-0 tool-preview-secondary">{t('toolRequest.labels.reason')}:</span>
+              <span className="text-[9px] tool-preview-text-danger">{cancelledReason}</span>
             </div>
           ) : null}
           {notes ? (
             <div className="flex items-start gap-1.5 text-[10px]">
-              <span className="shrink-0 text-neutral-500">{t('toolRequest.labels.notes')}:</span>
-              <span className="text-[9px] text-neutral-700">{notes}</span>
+              <span className="shrink-0 tool-preview-secondary">{t('toolRequest.labels.notes')}:</span>
+              <span className="text-[9px] tool-preview-text">{notes}</span>
             </div>
           ) : null}
           {showCaption ? (
-            <div className="text-[10px] leading-relaxed text-neutral-700">{proofCaption}</div>
+            <div className="text-[10px] leading-relaxed tool-preview-text">{proofCaption}</div>
           ) : null}
         </div>
       ) : undefined}

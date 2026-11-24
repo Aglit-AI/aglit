@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, type ReactNode } from 'react';
 
-import { CheckCircle2, XCircle } from 'lucide-react';
+import { SquareCheck, SquareX } from 'lucide-react';
 
 import { ExpandableText } from '../../../../shared/ExpandableText';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -89,21 +89,36 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta, proofP
   const todoLabel = content;
 
   if (success) {
-    const Icon = isCancelled ? XCircle : CheckCircle2;
+    const Icon = isCancelled ? SquareX : SquareCheck;
+    const changeLabel = isCancelled ? 'Cancelled checklist item' : 'Checked off checklist item';
+    const cancelledReason = typedResult?.cancelledReason || readTrimmedString(args.cancelledReason);
     return (
-      <div className="flex min-w-0 items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-[14px] text-foreground">
-        <Icon size={12} className="mt-0.5 shrink-0" />
-        <ExpandableText
-          text={[todoLabel, completionSummary, typedResult?.cancelledReason || args.cancelledReason, proofLabel].filter(Boolean).join('\n\n') || t(isCancelled ? 'toolResponse.todoCancelled' : 'toolResponse.todoCompleted')}
-          title={isCancelled ? 'To-do cancellation' : 'To-do completion'}
-          image={proofImageAssetUri ? { src: proofImageAssetUri, alt: 'To-do proof', previewOnly: showSourcePreview } : undefined}
-        >
-          {showSourcePreview ? <div className="mt-4 min-w-0 overflow-hidden rounded-md border border-border">{proofPreview}</div> : null}
-        </ExpandableText>
-      </div>
+      <section aria-label={changeLabel} className="min-w-0 space-y-1 rounded border tool-preview-border tool-preview-raised px-2 py-1.5 text-[10px] leading-[14px] tool-preview-text">
+        <div className="flex min-w-0 items-start gap-1.5">
+          <Icon size={12} aria-hidden className={`mt-0.5 shrink-0 ${isCancelled ? 'tool-preview-text-danger' : 'tool-preview-text-success'}`} />
+          <div className="min-w-0 flex-1">
+            <p className={`text-[9px] font-semibold ${isCancelled ? 'tool-preview-text-danger' : 'tool-preview-text-success'}`}>
+              {isCancelled ? 'Cancelled' : 'Checked off'}
+            </p>
+            <ExpandableText
+              text={todoLabel || t(isCancelled ? 'toolResponse.todoCancelled' : 'toolResponse.todoCompleted')}
+              title={isCancelled ? 'To-do cancellation' : 'To-do completion'}
+              image={proofImageAssetUri ? { src: proofImageAssetUri, alt: 'To-do proof', previewOnly: showSourcePreview } : undefined}
+            >
+              {showSourcePreview ? <div className="mt-4 min-w-0 overflow-hidden rounded-md border border-border">{proofPreview}</div> : null}
+            </ExpandableText>
+            {[completionSummary, cancelledReason ? `Reason: ${cancelledReason}` : undefined, proofLabel]
+              .filter((value): value is string => Boolean(value))
+              .map((value, index) => (
+                <ExpandableText key={index} text={value} title={isCancelled ? 'To-do cancellation' : 'To-do completion'}
+                  className="mt-0.5 text-[9px] leading-[13px] tool-preview-secondary" />
+              ))}
+          </div>
+        </div>
+      </section>
     );
   }
 
-  return <div role="alert" className="flex items-center gap-1.5 text-[10px] text-rose-700"><XCircle size={12} />{t('toolResponse.failedToUpdateTodo')}</div>;
+  return <div role="alert" className="flex items-center gap-1.5 text-[10px] tool-preview-text-danger"><SquareX size={12} aria-hidden />{t('toolResponse.failedToUpdateTodo')}</div>;
 });
 MarkTodoDoneResponse.displayName = 'MarkTodoDoneResponse';

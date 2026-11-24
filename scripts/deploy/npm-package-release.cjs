@@ -714,7 +714,11 @@ async function main() {
     // npm can delay availability while its own scanner runs. Never republish
     // after an accepted upload, or treat acceptance as a passing public check.
     for (let attempt = 0; attempt < 60; attempt++) {
-      const response = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+      // One slow or dropped registry read is not a release failure; the
+      // accepted upload stays retained and the next attempt reads again.
+      let response;
+      try { response = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)}); }
+      catch { await new Promise(resolve => setTimeout(resolve, 15000)); continue; }
       if (response.ok) {
         const value = await response.json();
         if (value.versions?.[manifest.version]) {
@@ -736,4 +740,4 @@ async function main() {
   } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
 module.exports = {stagingVersion, sourceFiles, prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate, stagingRuntimePending};
-if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_UNEXPECTED_ERROR')); if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_UNEXPECTED_ERROR')); if (!/^RELEASE_[A-Z_]+$/.test(error.code || '')) { const at = /\((?:[^()]*\/)?((?:scripts\/deploy|packages)\/[\w./-]+:\d+):\d+\)/.exec(String(error?.stack || ''))?.[1]; console.error(JSON.stringify({unexpected: {name: /^[A-Za-z]{1,40}$/.test(error?.name || '') ? error.name : 'Error', ...(at ? {at} : {})}})); } if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });

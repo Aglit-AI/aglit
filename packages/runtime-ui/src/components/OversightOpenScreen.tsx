@@ -1,7 +1,7 @@
 import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { Monitor } from 'lucide-react';
 import { navigateWithinApp } from '../utils/appNavigation';
-import { secondaryApprovalActionClass } from './approvalActionStyles';
+import { glassButtonClass, glassSecondaryClass } from './glass/LiquidGlass';
 
 /** The original chat with its device stream opened full screen, so a person can take over. */
 export function buildChatScreenPath({ deviceId, employeeId, sessionId }: { deviceId: string; employeeId: string; sessionId: string }) {
@@ -19,7 +19,7 @@ export function OversightOpenScreen({ row, onOpen, label = 'Open screen', classN
 }) {
   const href = buildChatScreenPath(row);
   return <a href={href} data-managed-chat-link title="Open the employee's computer to click or type yourself"
-    className={`inline-flex items-center justify-center gap-1.5 ${secondaryApprovalActionClass} ${className}`}
+    className={`${glassButtonClass} ${glassSecondaryClass} ${className}`}
     onClick={event => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();

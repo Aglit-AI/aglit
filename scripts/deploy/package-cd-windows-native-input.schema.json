@@ -44,6 +44,39 @@
         }
       }
     },
+    "artifactSigning": {
+      "description": "Azure Artifact Signing selection (non-secret). Desktop only; the service principal secret stays in the runner's Windows Credential Manager.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "endpoint",
+        "accountName",
+        "certificateProfileName"
+      ],
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^https://[a-z0-9]+\\.codesigning\\.azure\\.net/?$"
+        },
+        "accountName": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{1,62}[A-Za-z0-9]$"
+        },
+        "certificateProfileName": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{1,98}[A-Za-z0-9]$"
+        },
+        "publisherSubject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "credentialTarget": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
+        }
+      }
+    },
     "inputs": {
       "type": "object",
       "additionalProperties": false,
@@ -133,13 +166,29 @@
         }
       },
       "then": {
-        "required": [
-          "publisher"
+        "oneOf": [
+          {
+            "required": [
+              "publisher"
+            ],
+            "properties": {
+              "artifactSigning": false
+            }
+          },
+          {
+            "required": [
+              "artifactSigning"
+            ],
+            "properties": {
+              "publisher": false
+            }
+          }
         ]
       },
       "else": {
         "properties": {
-          "publisher": false
+          "publisher": false,
+          "artifactSigning": false
         }
       }
     },
@@ -175,6 +224,20 @@
               "AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE": false
             }
           }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "package": {
+            "const": "host-app"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "artifactSigning": false
         }
       }
     }

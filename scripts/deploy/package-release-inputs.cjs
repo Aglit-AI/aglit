@@ -346,7 +346,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/cli/src/control.cjs');
   paths.add('packages/cli/src/mini-computer-installation.cjs');
   // Native runtime/workspace inputs already watched by normal package CD.
-  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/host-app/electron','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
    'packages/host-app/src/managed-viewer-route-policy.ts',
    'packages/host-app/windows-store-identity.json',
@@ -365,7 +365,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/runtime-api/provider/codex-release.json');
   // Windows process identity module; the dispatcher and publication owner listed here import it.
   paths.add('packages/pipeline-app/src/windows-process-native.cjs');
-  for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs'])paths.add(relative);
+  for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs','packages/desktop-app/scripts/utils/pe-authenticode.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.ps1'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){
    // Host bundles the same fixed clone source even when the Windows branch never executes it.

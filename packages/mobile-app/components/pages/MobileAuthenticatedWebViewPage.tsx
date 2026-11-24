@@ -511,6 +511,9 @@ export function MobileAuthenticatedWebViewPage({
         // Document-start injection can run before the DOM root or an auth redirect.
         // Reapply the idempotent native bridge in the final loaded document.
         injectedJavaScript={`${appearanceScript}\n${documentBridgeScript}\n${safeAreaScript}`}
+        // Every document request (reloads and in-page navigations included)
+        // must identify the app, or hosted Dev/Staging serve the website.
+        applicationNameForUserAgent="Aglit-Mobile"
         javaScriptEnabled
         webviewDebuggingEnabled={__DEV__}
         domStorageEnabled

@@ -216,8 +216,8 @@ $defs:
         description: Session is waiting for its first user message.
       executionStatus:
         type: string
-        enum: [running, queued, resuming, interrupted, blocked, completed]
-        description: Durable execution state reported by the session owner.
+        enum: [running, queued, resuming, interrupted, unfinished, blocked, completed]
+        description: Durable execution state reported by the session owner. unfinished means the last turn ended normally with todos still open; interrupted means the provider stopped before the turn ended.
       id:
         type: string
         description: ID.

@@ -16,6 +16,11 @@ export function createNativePipelinesRouter(): Router {
     (req: Request, res: Response) => { void action(req, res).catch(error => {
       if (/^(Invalid |Unsupported |Unknown )/.test(error?.message || '')) return res.status(400).json({ error: 'Invalid native pipeline input' });
       if (/(conflict|binding changed)/i.test(error?.message || '')) return res.status(409).json({ error: 'Native pipeline admission binding changed' });
+      // Its own controller is still activating or handing off: the caller should wait, not treat this as a denial.
+      if (error?.message === 'Pipeline controller unavailable during verified handoff; inspect durable execution evidence') {
+        console.warn('[NativePipelines] Runner controller is not active yet', error.message);
+        return res.status(503).json({ error: 'The runner Pipeline controller is starting' });
+      }
       console.error('[NativePipelines] Protected operation denied', error);
       return res.status(403).json({ error: 'Native pipeline authorization or custody denied' });
     }); };

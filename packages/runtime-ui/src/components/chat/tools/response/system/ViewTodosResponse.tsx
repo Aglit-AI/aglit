@@ -1,12 +1,15 @@
-import { useTypedTranslation } from '@/i18n';
-
 import { memo, useMemo, useRef } from 'react';
 
 import { ListChecks, Loader2 } from 'lucide-react';
 
-import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
-import { TodoItem, TodoListSnapshot } from './TodoListSnapshot';
+import {
+  TodoItem,
+  TodoListSnapshot,
+  describeTodoCounts,
+  normalizeTodoStatus,
+  resolveTodoCounts,
+} from './TodoListSnapshot';
 
 /** Actual tool output format from view-todos.ts */
 interface ViewTodosToolOutput {
@@ -21,6 +24,7 @@ interface ViewTodosToolOutput {
       toolName: string;
       displayName?: string;
     };
+    cancelledType?: string;
     cancelledReason?: string;
     completionSummary?: string;
   }>;
@@ -32,24 +36,6 @@ interface ViewTodosToolOutput {
     cancelled: number;
   };
 }
-
-const normalizeTodoStatus = (status: string | undefined): TodoItem['status'] => {
-  switch ((status ?? '').trim().toLowerCase()) {
-    case 'completed':
-    case 'done':
-      return 'completed';
-    case 'cancelled':
-    case 'canceled':
-      return 'cancelled';
-    case 'in_progress':
-    case 'in progress':
-      return 'in_progress';
-    case 'processing':
-      return 'processing';
-    default:
-      return 'pending';
-  }
-};
 
 const extractToolText = (result: unknown): string => {
   if (typeof result === 'string') {
@@ -93,18 +79,20 @@ export const parseTodoItemsFromToolText = (text: string): TodoItem[] =>
 
 /** Response preview for p1_todo action=view - shows the current todo list snapshot */
 export const ViewTodosResponse = memo(({ result, _meta, isError }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<ViewTodosToolOutput>(result, _meta);
   const structuredTodos = useMemo<TodoItem[]>(
     () =>
-      (Array.isArray(typedResult?.items) ? typedResult.items : []).map(item => ({
-        id: item.id || '',
-        content: item.content || '',
-        status: normalizeTodoStatus(item.status),
-        cancelledReason: item.cancelledReason,
-        completionSummary: item.completionSummary,
-      })),
+      (Array.isArray(typedResult?.items) ? typedResult.items : [])
+        .filter(item => !item.type || item.type === 'todo')
+        .map(item => ({
+          id: item.id || '',
+          content: item.content || '',
+          status: normalizeTodoStatus(item.status),
+          cancelledType: item.cancelledType,
+          cancelledReason: item.cancelledReason,
+          completionSummary: item.completionSummary,
+        })),
     [typedResult?.items]
   );
   const persistedTodos = useMemo(
@@ -117,35 +105,34 @@ export const ViewTodosResponse = memo(({ result, _meta, isError }: ToolResponseP
     retainedTodosRef.current = nextTodos;
   }
   const todos = nextTodos.length > 0 ? nextTodos : retainedTodosRef.current;
-  const completed = todos.filter(todo => todo.status === 'completed').length;
-  const summary =
-    typedResult?.summary ?? (todos.length > 0 ? { total: todos.length, completed } : null);
+  const counts = resolveTodoCounts(structuredTodos.length > 0 ? typedResult?.summary : null, todos);
   const hasDefinitiveEmptyState =
     Array.isArray(typedResult?.items) && typedResult.items.length === 0;
+  const allDone = counts !== null && counts.total > 0 &&
+    counts.completed + (counts.cancelled ?? 0) === counts.total;
 
   return (
-    <div className="space-y-1.5 text-neutral-700">
-      <ToolPreviewHeader
-        icon={<ListChecks size={12} className="text-neutral-700" />}
-        title={
-          summary
-            ? `${t('toolResponse.todoList')} · ${t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}`
-            : t('toolResponse.todoList')
-        }
-      />
+    <section aria-label="Checklist" className="min-w-0 space-y-1.5 text-[10px] leading-[14px] tool-preview-text">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <ListChecks size={12} aria-hidden className="shrink-0" />
+        <span className="text-[11px] font-semibold">
+          {counts ? (allDone ? 'Checklist complete' : 'Checklist') : 'Checklist'}
+        </span>
+        {counts ? <span className="tool-preview-secondary">{describeTodoCounts(counts)}</span> : null}
+      </div>
       {todos.length > 0 ? (
         <TodoListSnapshot todos={todos} />
       ) : hasDefinitiveEmptyState ? (
-        <div className="text-[10px] text-slate-400 italic">{t('toolResponse.noTodos')}</div>
+        <p className="tool-preview-secondary">The checklist is empty.</p>
       ) : (result != null || isError || _meta?.isExecuting === false) ? (
-        <div className="text-[10px] text-slate-400 italic">{isError ? 'Could not load todos.' : 'No todo list returned.'}</div>
+        <p className="tool-preview-secondary">{isError ? 'Could not read the checklist.' : 'No checklist was returned.'}</p>
       ) : (
-        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+        <p className="flex items-center gap-1.5 tool-preview-secondary">
           <Loader2 size={11} className="animate-spin" aria-hidden="true" />
-          <span>Loading todos…</span>
-        </div>
+          <span>Reading the checklist…</span>
+        </p>
       )}
-    </div>
+    </section>
   );
 });
 ViewTodosResponse.displayName = 'ViewTodosResponse';

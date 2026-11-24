@@ -1,0 +1,115 @@
+import { useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { executeTool } from '../../hooks/useToolsAPI';
+import { primaryApprovalActionClass } from '../approvalActionStyles';
+
+const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
+
+export type TaskReassignScope = { deviceId: string; employeeId: string; sessionId: string };
+
+/**
+ * Hands a task to another employee: pick who, optionally a model and effort.
+ * Shared by the stuck-employee notification and chat settings.
+ */
+export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, onError, onNotice, className }: {
+  scope: TaskReassignScope;
+  taskId: string;
+  disabled?: boolean;
+  reason?: string;
+  onBusyChange?: (busy: boolean) => void;
+  onPendingChange?: (pending: boolean) => void;
+  onCompleted?: () => void;
+  /** When given, errors and notices are shown by the caller instead of inline. */
+  onError?: (message: string) => void;
+  onNotice?: (message: string) => void;
+  className?: string;
+}) {
+  const { deviceId, employeeId } = scope;
+  const [destination, setDestination] = useState('');
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState<'' | 'low' | 'medium' | 'high' | 'xhigh'>('');
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const transfer = useRef<{ fingerprint: string; id: string } | null>(null);
+  const directory = useQuery({
+    // The destinations depend on the computer and the current employee, not on
+    // the chat, so every chat of that employee shares one read.
+    queryKey: ['stuck-employee-destinations', deviceId, employeeId],
+    retry: false, staleTime: 5 * 60_000,
+    queryFn: async ({ signal }) => {
+      const result = await executeTool({ toolName: 'p1_employee', args: { action: 'list' }, ...scope,
+        persistExecution: false, signal, x_aglit_ai_tool_reason: 'Read reassignment destinations', x_aglit_ai_risk_score: 5 });
+      if (!result.success || !result.data) throw new Error('Could not load employees.');
+      const candidates = new Map<string, { name: string; deviceId: string }>();
+      const ambiguous = new Set<string>();
+      for (const entry of [...(result.data.teammates ?? []), ...result.data.employees]) {
+        if (!entry.device_id || entry.device_id === deviceId || entry.employee_id === employeeId) continue;
+        const current = candidates.get(entry.employee_id);
+        if (current && current.deviceId !== entry.device_id) ambiguous.add(entry.employee_id);
+        candidates.set(entry.employee_id, { name: entry.name, deviceId: entry.device_id });
+      }
+      return [...candidates].filter(([id]) => !ambiguous.has(id)).sort((left, right) => left[1].name.localeCompare(right[1].name));
+    },
+  });
+  const report = (message: string) => onError ? onError(message) : setError(message);
+  const tell = (message: string) => onNotice ? onNotice(message) : setNotice(message);
+
+  const reassign = async () => {
+    if (busy || !taskId || !destination) return;
+    setBusy(true); onBusyChange?.(true);
+    report(''); tell('');
+    try {
+      const modelId = model.trim();
+      const fingerprint = JSON.stringify([destination, modelId, effort]);
+      if (transfer.current?.fingerprint !== fingerprint) transfer.current = { fingerprint, id: crypto.randomUUID() };
+      const result = await executeTool({ toolName: 'p1_employee', args: {
+        action: 'reassign_task', task_id: taskId, employee_id: destination, request_id: transfer.current.id,
+        reason: reason ?? 'Take over the original chat and continue its remaining to-dos.',
+        ...(modelId ? { model: modelId } : {}), ...(effort ? { reasoning_effort: effort } : {}),
+      }, ...scope, x_aglit_ai_tool_reason: 'Reassign the original task', x_aglit_ai_risk_score: 65 });
+      if (!result.success || result.data?.task_id !== taskId || result.data.request_id !== transfer.current.id)
+        throw new Error(result.error || 'Task reassignment could not be confirmed.');
+      const completed = result.data.status === 'completed';
+      setPending(!completed); onPendingChange?.(!completed);
+      tell(completed ? 'Task reassigned.' : 'Transfer is pending. Check its status here.');
+      if (completed) onCompleted?.();
+    } catch (failure) {
+      report(failure instanceof Error ? failure.message : 'Could not complete the action.');
+    } finally {
+      setBusy(false); onBusyChange?.(false);
+    }
+  };
+
+  const locked = disabled || busy;
+  return <form className={className ?? 'space-y-2 rounded-xl border border-neutral-200 bg-white/70 p-2'}
+    onSubmit={event => { event.preventDefault(); void reassign(); }}>
+    <label className="block text-xs font-medium text-neutral-700">Employee
+      <select className={selectClass} value={destination} disabled={locked || pending || directory.isPending}
+        onChange={event => setDestination(event.target.value)} required>
+        <option value="">{directory.isPending ? 'Loading employees…' : 'Choose an employee'}</option>
+        {directory.data?.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
+      </select>
+    </label>
+    {directory.isError && <p role="alert" className="text-xs text-red-700">Could not load employees.</p>}
+    {directory.data?.length === 0 && <p className="text-xs text-neutral-600">No other enrolled employees are available.</p>}
+    <div className="grid grid-cols-2 gap-2">
+      <label className="min-w-0 text-xs font-medium text-neutral-700">Model
+        <input className={selectClass} value={model} maxLength={120} placeholder="Default model"
+          disabled={locked || pending} onChange={event => setModel(event.target.value)} />
+      </label>
+      <label className="min-w-0 text-xs font-medium text-neutral-700">Effort
+        <select className={selectClass} value={effort} disabled={locked || pending} onChange={event => setEffort(event.target.value as typeof effort)}>
+          <option value="">Default effort</option><option value="low">Low</option><option value="medium">Medium</option>
+          <option value="high">High</option><option value="xhigh">Extra high</option>
+        </select>
+      </label>
+    </div>
+    <button type="submit" disabled={locked || !destination} className={primaryApprovalActionClass}>
+      {busy ? 'Checking transfer…' : pending ? 'Check status' : 'Reassign task'}
+    </button>
+    {!onNotice && notice && <p role="status" className="text-xs font-medium text-neutral-600">{notice}</p>}
+    {!onError && error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+  </form>;
+}

@@ -6,6 +6,7 @@ export type ConversationExecutionStatus =
   | 'queued'
   | 'resuming'
   | 'interrupted'
+  | 'unfinished'
   | 'blocked'
   | 'completed';
 
@@ -139,7 +140,8 @@ const durableExecutionStatus = (
 
 /**
  * A turn that ended while its own todo list still has unresolved items stopped short
- * of its plan. Every summary path reports it as interrupted, never completed.
+ * of its plan. Every summary path reports it as unfinished, never completed. It is not
+ * interrupted: the provider ended the turn normally.
  */
 export const resolveTodoAwareExecutionStatus = (
   nominal: ConversationExecutionStatus,
@@ -147,7 +149,7 @@ export const resolveTodoAwareExecutionStatus = (
 ): { executionStatus: ConversationExecutionStatus; unfinished: boolean } => {
   const todoSummary = sessionContext?.todoSummary as { unresolved?: number } | undefined;
   const unfinished = nominal === 'completed' && (todoSummary?.unresolved ?? 0) > 0;
-  return { executionStatus: unfinished ? 'interrupted' : nominal, unfinished };
+  return { executionStatus: unfinished ? 'unfinished' : nominal, unfinished };
 };
 
 export const serializeRecentConversationSummary = (

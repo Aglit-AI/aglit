@@ -136,7 +136,7 @@ const getSessionAssetName = (href: string): string => {
   }
 };
 
-const SessionAssetFileLink = ({
+export const SessionAssetFileLink = ({
   href,
   className,
   children,

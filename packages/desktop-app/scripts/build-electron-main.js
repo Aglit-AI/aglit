@@ -215,11 +215,22 @@ async function build() {
       // Synced source intentionally excludes dist. Compile exported shared types
       // before their runtime consumer; existing outputs may belong to older source.
       // Disable mtime-based incremental reuse across devices/sync projections.
+      // A Dev source build (type check skipped) emits despite type errors so one
+      // agent's unfinished edit doesn't fail everyone's build; merge checks enforce types.
+      const tolerant = process.env.AGLIT_SKIP_ELECTRON_TYPE_CHECK === '1';
       for (const config of ['../types/tsconfig.json', '../runtime-api/tsconfig.node.json']) {
-        execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '--build',
-          path.resolve(packageDir, config), '--force'], {
-          cwd: path.resolve(packageDir, '../..'), stdio: 'inherit',
-        });
+        const args = tolerant
+          ? ['-p', path.resolve(packageDir, config), '--noEmitOnError', 'false']
+          : ['--build', path.resolve(packageDir, config), '--force'];
+        try {
+          execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), ...args], {
+            cwd: path.resolve(packageDir, '../..'), stdio: 'inherit',
+          });
+        } catch (error) {
+          // tsc exits 2 when it reports errors but still emitted output.
+          if (!tolerant || error.status !== 2) throw error;
+          console.warn(`[build-electron-main] ${config} has type errors; using emitted output`);
+        }
       }
       const runtimeModule = require.resolve('@aglit-ai/runtime-api/node/approvals/paused-tool-service');
       delete require.cache[runtimeModule];

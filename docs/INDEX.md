@@ -23,7 +23,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Registering connected phones](agent-guidance/connected-phones.md) — Use Agent Settings → Equipment → Phones and simulators.
 - [Controller source preparation diagnostics](agent-guidance/controller-source-preparation-diagnostics.md) — Controller generations materialize the Package CD scripts, report parser and types, package manifest, shared source/install/deploy helpers and six package ma…
 - [Conversational progress](agent-guidance/conversational-progress.md) — Text chats show a transient filler card after 1.2 seconds without current-turn output.
-- [Current runtime tools and chat continuity](agent-guidance/current-runtime-tools.md) — Current as of November 4, 2026.
+- [Current runtime tools and chat continuity](agent-guidance/current-runtime-tools.md) — This is the operational contract for prompt and documentation authors.
 - [Aglit guidance](agent-guidance/custom-tool-invariants.md) — This guide now lives in the aglit-custom-tools skill.
 - [Protected Host chat read observations](agent-guidance/customer-host-protected-chat-diagnostics.md) — The Mac thin Host records bounded, content-free summaries for ordinary and protected exact getChat requests, plus one fixed startup writer-health summary.
 - [Shared customer installers and managed VM rollout](agent-guidance/customer-installer-release.md) — The official mutable Mac Codex download now serves version 26.1013.40934 (build 20770), 787,907,132 bytes, SHA-256 37bd7189ec7d0580b265f3f3cba5ffba9cae90a0d7…
@@ -72,7 +72,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native Mac development](agent-guidance/native-mac-development.md) — pnpm dev, Host pnpm dev, and Desktop's Mac entry start the actual signed Apple Development Host.
 - [Native MCP generation ownership](agent-guidance/native-mcp-generation-lifecycle.md) — Native MCP bookkeeping is owned by the child process that emitted the invocation items.
 - [Native MCP records without creator ownership](agent-guidance/native-mcp-missing-ownership-recovery.md) — Missing functions cells, tool records, PID observations, elapsed time and disposition without a predecessor link do not prove native completion.
-- [Native tool migration audit — October 14, 2026](agent-guidance/native-tool-migration-audit.md) — Base reviewed: 0ff0d75febf3b5f0269fc0b226f1873b561baf87 (PR #955).
 - [Native Windows source development](agent-guidance/native-windows-development.md) — Use the existing root development entry on the trusted Windows developer machine.
 - [Native closure before a new Public API publication](agent-guidance/new-publication-native-closure.md) — A new desired Public API code publication may cross intervening workflows only when every occurrence is positively closed in the native dispatch journal, has…
 - [npm package pipelines](agent-guidance/npm-package-pipelines.md) — Computer Use CLI and SDK each own a discoverable .aglit/pipelines.yaml.
@@ -145,7 +144,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [Agent execution and hourly task auditing](architecture/agent-task-auditing.md) — Replies end the current provider turn.
 - [Browser read response contract](architecture/browser-read-response-contract.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Open automation registry and historical Codex hooks](architecture/codex-native-control-streams.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
+- [Native control results and streams](architecture/codex-native-control-streams.md) — Codex uses p1_browser_use and p1_computer_use through the authenticated Aglit registry.
 - [Thin Codex runtime cutover](architecture/codex-native-runtime-cutover.md) — The target is a proxy around the existing Codex app-server adapter, augmented by Aglit's MCP policy and UI projection.
 - [Customer download continuous delivery](architecture/customer-download-cd.md) — Customer downloads are separate from managed-host migration and guest desktop rollouts.
 - [Customer guest native browser validation](architecture/customer-guest-native-readiness.md) — The installed state is separate from readiness.
@@ -169,7 +168,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Mobile pipeline caches and timing](architecture/mobile-build-performance.md) — Pipeline jobs share compiler/task caches under the configured artifact cache directory, outside each job's source checkout and immutable release outputs.
 - [Model-visible tool images](architecture/model-visible-tool-images.md) — Tool proof has two consumers with different requirements:
 - [Native terminal, file and search execution](architecture/native-io-backend.md) — Aglit registry tools authorize requests and resolve agent/session/profile and canonical paths before calling the replaceable NativeIoBackend interface.
-- [Office automation retirement](architecture/office-automation-retirement.md) — The first-party p1_office automation surface is retired.
 - [Pipeline build performance TODO](architecture/pipeline-build-performance-todo.md) — - [ ] Scope Worker release dependencies to their actual web/Worker prerequisites instead of the desktop/native installer closure.
 - [Pipeline host controller updates](architecture/pipeline-host-controller-updates.md) — Pipeline distinguishes the host controller installer from the desktop runtime in its VM.
 - [Pipeline managed VM releases](architecture/pipeline-managed-runtime.md) — The host application owns VM setup, adoption and local display.
@@ -201,10 +199,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Chrome Web Store publishing](chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md) — Update the existing Aglit AI item only:
 - [Chrome Extension Test Results](chrome-extension/verify-extension-functionality.md) — ✅ Chrome extension successfully loaded and ready for testing
 
-## delegation-trial
-
-- [Manager release review checklist](delegation-trial/release-review.md) — A worker's completion report means ready for manager review.
-
 ## development
 
 - [Account passkey verification](development/account-passkeys.md) — Account login MFA is separate from Anywhere Access device approval and encryption pairing.
@@ -227,7 +221,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Frontend refresh continuity](development/frontend-hot-refresh.md) — The React root remains mounted for ordinary component edits.
 - [Git on a newly enrolled device](development/git-onboarding.md) — Enrollment can sync project source.
 - [Aglit-managed Headscale for optional SSH](development/headscale-ssh-evaluation.md) — Subsequent decision: use standard SSH over the existing private Cloudflare WebSocket path to avoid an additional coordinator/relay fleet.
-- [Retired navigation and speech services](development/legacy-navigation-retirement.md) — The app uses Account Settings and Agent Settings, including the agent's Skills dialog.
 - [Local employee management](development/local-employee-management.md) — Creation and deletion are native device capabilities.
 - [Mobile browser execution lifetime](development/mobile-background-browser.md) — Browser visibility and permission to execute are separate.
 - [On-device browser debugging](development/mobile-browser-debugging.md) — The mobile mini computer uses the existing in-process Vitre transport on iOS (WebKit) and Android (System WebView).
@@ -280,6 +273,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Managed rollout continuity](operations/managed-rollout-continuity.md) — Iris's ordinary promotion failed before candidate startup because Electron's virtual ASAR filesystem rejected resources/app.asar during the generation copy.
 - [Merged worktree retention on the Dev Box](operations/merged-worktree-retention.md) — scripts/deploy/prune-merged-worktrees.py inventories local Git worktrees.
 - [Sev-0 coordination: CD, disk, Dev/Staging reliability (2026-11-19)](operations/sev0-coordination.md) — Live ownership board shared by Codex and the Claude sessions.
+- [Windows Artifact Signing (Smart App Control)](operations/windows-artifact-signing.md) — Windows Smart App Control (SAC) and WDAC check every PE image Windows loads (exe, dll, .node, .pyd), whenever and however it reached the disk.
 
 ## performance
 
@@ -288,7 +282,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 ## remote-access
 
-- [Browser recovery and audited reply finalization](remote-access/browser-extension-recovery-and-audited-replies.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
+- [Managed browser extension recovery](remote-access/browser-extension-recovery-and-audited-replies.md) — Reuse the existing authenticated native-host connection when it is available.
 - [Chat errors and follow-up delivery](remote-access/chat-error-and-follow-up-lifecycle.md) — > Readable guide: Chat.
 - [Chat events across managed generation promotion](remote-access/chat-event-generation-handoff.md) — > Readable guide: Chat.
 - [Remote Client Cache Architecture](remote-access/client-cache-architecture.md) — Remote web UI data is cached by authorization and routing scope.
@@ -311,12 +305,11 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Sunsetting polling: push and replay (design)](remote-access/polling-sunset.md) — Status: design, November 23, 2026.
 - [Route continuity during reconnects](remote-access/route-reconnect-continuity.md) — The address-bar device/workspace route owns navigation.
 - [Runtime generation request routing](remote-access/runtime-generation-request-routing.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Scoped navigation authentication](remote-access/scoped-navigation-login.md) — Scoped document navigation uses the public worker's consolidated deny-by-default boundary before any device tunnel, bootstrap, cached fallback, or applicatio…
+- [Scoped navigation authentication](remote-access/scoped-navigation-login.md) — The public authentication boundary checks scoped document requests before dispatching to a device tunnel, bootstrap, cached fallback, or app shell.
 - [Session verification availability](remote-access/session-verification-availability.md) — Remote session verification must distinguish an invalid session from an unavailable session store.
 - [Shared desktop input admission](remote-access/shared-desktop-input-admission.md) — A device desktop has one registered producer.
 - [Remote-access storage contention](remote-access/storage-contention.md) — SQLite WAL permits concurrent readers but only one writer across the active runtime, draining runtime and supervisor.
 - [Measuring desktop streaming resource cost](remote-access/streaming-resource-measurement.md) — The persistent desktop publisher owns one capture and one media peer for its active device/display source.
-- [Take control ownership relock](remote-access/take-control-relock-investigation.md) — Status: candidate replay repair; production attribution and end-to-end acceptance pending.
 - [Windows input automation](remote-access/windows-input-automation.md) — Managed Windows runtimes disable RobotJS and inject full-desktop input from the interactive Aglit desktop process through User32 and System.Windows.Forms.Sen…
 - [Remote Access Worker Architecture](remote-access/worker-architecture.md) — packages/public-api/src/worker/remote-access-api-worker.ts is the stable public facade.
 
@@ -336,7 +329,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Shared Apple app identity](apple-shared-identity.md) — The App Store iOS and macOS apps use bundle ID ai.aglit.mobile, Apple team JXF6MR68Q8, and App Store Connect record 6754395814.
 - [HTTP approval dependency cancellation](approval-dependency-cancellation.md) — A tool request can wait behind an existing session approval without owning that approval.
 - [Generated audio playback](audio-playback.md) — > Readable guide: Voice.
-- [Authorized credential consumption](authorized-credential-consumption.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Background browser ownership and capture](background-browser-ownership.md) — Background browser actions operate only on an explicit Chrome extension tab owned by the current agent session.
 - [Chat](chat.md) — Persisted session events own the timeline.
 - [Cloudflare KV operation budget](cloudflare-kv-operation-budget.md) — The USER_SESSIONS namespace was the dominant hot namespace on 2026-07-22.
@@ -347,7 +339,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Aglit Computer Use CLI reference](computer-use-cli-reference.md) — See the quick start and feature guide.
 - [Computer Use CLI and host onboarding](computer-use.md) — > Readable guide: Computer Use.
 - [Cross-device tool approval routing](cross-device-tool-approval-routing.md) — Approval decisions belong to the chat that produced the pending tool request, not the employee currently selected in the web UI.
-- [Custom tools](custom-tools-retirement.md) — Retained API-backed integrations and user-authored custom tools remain available when registered and authorized.
 - [Customer Mac guest provisioning (AGLI-2564)](customer-mac-guest-provisioning.md) — Customer restore uses a fresh Apple IPSW and tart create --from-ipsw.
 - [Deploy disk and Git snapshot safety](deploy-disk-snapshot-safety.md) — Managed deploy preflight checks generated workspace outputs and prospective npm, Gradle, and macOS pnpm/CocoaPods/Xcode caches against the nearest enclosing…
 - [Desktop background input and focus ownership](desktop-background-input.md) — Desktop automation treats application activation as an explicit user-visible side effect.
@@ -358,7 +349,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Employees and devices](employees.md) — One delegation has one canonical task ID.
 - [Google connector authorization recovery](google-connector-recovery.md) — Google Workspace connector recovery uses the executing device's browser context.
 - [Hourly report tasks](hourly-report-chat.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-- [Isolated physical Mac setup shell](isolated-local-host-shell.md) — The production customer entry now mounts electron/customer-host-session.ts from the existing electron/main.ts service composition.
+- [Physical Mac setup session](isolated-local-host-shell.md) — The installed Customer Host uses a dedicated private profile on a physical, unmanaged Mac.
 - [Local development resource use](local-development-performance.md) — Keep physical-device mobile tooling enabled.
 - [Unmanaged Mac local guest](local-mac-guest.md) — The physical Mac runs the existing Electron application as a local bridge.
 - [Local public-stack ownership and recovery](local-public-stack-lifecycle.md) — The hosted development proxy owns both sides of each forwarded connection.

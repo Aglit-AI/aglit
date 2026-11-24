@@ -1,6 +1,6 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
-import { readModelUsage } from '../../../../task/task-session-lifecycle';
+import { readModelUsage, readTaskListModelUsage } from '../../../../task/task-session-lifecycle';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -2289,14 +2289,19 @@ this.notifyTaskCreated(
       undefined, args.summary_only === true ? undefined : allTasks
     );
 
+    const usageByTask = await readTaskListModelUsage(enriched.map(task => task.id));
+    const taskOutputs = materializeTasksForOutput(enriched);
+    const listedTasks = args.summary_only === true
+      ? taskOutputs.map(summarizeTaskForNavigation)
+      : compactTasksForList(taskOutputs);
     return this.createSuccessResult(
       {
         success: true,
         action: 'list',
-        tasks:
-          args.summary_only === true
-            ? materializeTasksForOutput(enriched).map(summarizeTaskForNavigation)
-            : compactTasksForList(materializeTasksForOutput(enriched)),
+        tasks: listedTasks.map(task => {
+          const usage = typeof task.id === 'string' ? usageByTask.get(task.id) : undefined;
+          return usage ? { ...task, usage } : task;
+        }),
         total,
         hasMore,
         ...(nextCursor ? { nextCursor } : {}),

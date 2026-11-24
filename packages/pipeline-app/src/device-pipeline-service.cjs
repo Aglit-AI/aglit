@@ -39,14 +39,28 @@ const safeId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,95}$/
 const commitId = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 // Windows mode bits do not prove custody. Use the original native ACL reader
 // primitives; protect only newly created state owned by this service.
+// Each check starts PowerShell synchronously, which blocks the controller for
+// about a second. Re-check a file only when it changes: on NTFS an owner or
+// ACL change updates the change time, so hand edits are still caught at once.
+const privateChecked=new Map();
+function privateIdentity(file){const s=fs.statSync(file,{bigint:true});return s.dev+':'+s.ino+':'+s.size+':'+s.mtimeNs+':'+s.ctimeNs;}
 function windowsPrivate(file,create=false){
   if(process.platform!=='win32')return;
+  if(!create&&privateChecked.get(file)===privateIdentity(file))return;
   const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
   const quoted=file.replace(/'/g,"''");
   const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$p='"+quoted+"';$a=Get-Acl -LiteralPath $p;"+
     (create?"$a.SetAccessRuleProtection($true,$false);foreach($r in @($a.Access)){[void]$a.RemoveAccessRuleAll($r)};$a.SetOwner($sid);$inherit=if((Get-Item -LiteralPath $p).PSIsContainer){[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'}else{[Security.AccessControl.InheritanceFlags]::None};foreach($identity in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$rule=New-Object Security.AccessControl.FileSystemAccessRule($identity,'FullControl',$inherit,'None','Allow');$a.AddAccessRule($rule)};Set-Acl -LiteralPath $p -AclObject $a;$a=Get-Acl -LiteralPath $p;":"")+
-    "if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 1};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){exit 1}}";
-  execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:15000,maxBuffer:4096,env:{...sessionCommandEnvironment({environment:process.env}),PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+    "$o=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;if($o -ne $sid.Value){[Console]::Error.Write('owner '+$o+', expected '+$sid.Value);exit 3};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){[Console]::Error.Write('extra allow rule for '+$r.IdentityReference.Value+', expected only '+$sid.Value+' and S-1-5-18');exit 3}}";
+  try{execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:15000,maxBuffer:4096,env:{...sessionCommandEnvironment({environment:process.env}),PSModulePath:path.join(path.dirname(powershell),'Modules')}});}
+  catch(error){
+    // Name the file and the actual owner, so a hand edit from an elevated shell is obvious.
+    // An Administrators owner is fixed with: icacls <file> /setowner <app user>.
+    if(error?.status===3)throw Error('Pipeline state file is not private to this account: '+file+' ('+String(error.stderr||'').trim().slice(0,300)+')');
+    throw error;
+  }
+  if(privateChecked.size>=20000)privateChecked.clear();
+  privateChecked.set(file,privateIdentity(file));
 }
 function privateMkdir(directory){
   if(fs.existsSync(directory)){privateDirectory(directory);return;}
@@ -781,13 +795,13 @@ function createDevicePipelineService(options = {}) {
           sendCancellation = cancellationAt > 0 && Boolean(canCancel) && !cancellationAcknowledged &&
             (!Number.isFinite(lastObservation) || cancellationAt > lastObservation ||
              observedAt < lastObservation || observedAt - lastObservation >= 60_000);
-          // Once the reference is known, the runner's receipt event drives
-          // observation. A lost admission reply can precede the durable row,
-          // so occasionally repeat the lookup using the original attempt ID.
+          // Receipt events drive prompt observation. Also poll stale references
+          // so a lost completion event cannot retain closed work indefinitely.
+          // Missing admissions use the same bounded recovery interval.
           if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation && !sendCancellation) {
-            const retryMissingReference = !attempt.execution &&
+            const retryStaleObservation =
               (observedAt < lastObservation || observedAt - lastObservation >= 5 * 60_000);
-            if (!attempt.remoteReceiptReady && !retryMissingReference) continue;
+            if (!attempt.remoteReceiptReady && !retryStaleObservation) continue;
             if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < 60_000) continue;
           }
           attempt.lastRemoteObservationAt = observedAt;
@@ -1465,7 +1479,12 @@ function createDevicePipelineService(options = {}) {
     admitExternalNode:(input,verified)=>readOnly(()=>external().admitExternalNode(input,verified)),
     cancelExternalNode:(input,verified)=>readOnly(()=>external().cancelExternalNode(input,verified)),
     getExternalNodeReceipt:(id,verified)=>readOnly(()=>external().getExternalNodeReceipt(id,verified)),
-    receiveNativeReceiptReady:(event,peer)=>exclusive(()=>receiveNativeReceiptReady(event,peer)),
+    // A hint that only marks one attempt, synchronously. Waiting behind a tick that
+    // is itself waiting on this runner deadlocked both controllers. A tick holding
+    // an older copy can drop the hint; the attempt is then observed by polling.
+    // A held drain still serializes writes, so it keeps the exclusive path.
+    receiveNativeReceiptReady:(event,peer)=>readOnly(()=>Boolean(state.controllerDrain))
+      .then(drained=>drained?exclusive(()=>receiveNativeReceiptReady(event,peer)):readOnly(()=>receiveNativeReceiptReady(event,peer))),
     readCliAcceptanceProjection:(input,verified)=>readOnly(()=>readCliAcceptanceProjection(input,verified)),
     readNativeCliAcceptanceProjection:input=>readOnly(()=>external().readNativeCliAcceptanceProjection(input)),
     getExternalNodeLog:(id,verified)=>readOnly(()=>external().getExternalNodeLog(id,verified)),

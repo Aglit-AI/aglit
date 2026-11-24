@@ -14,9 +14,13 @@ const runnerWaitReasons=Object.freeze([
  'The selected Pipeline employee is absent from the enrolled device roster',
  'Multiple enrolled devices report the selected Pipeline employee',
  'Installed native authorization does not match the selected employee original laptop',
+ 'The runner Pipeline controller is starting',
 ]);
 function runnerWaitReason(error){
- return runnerWaitReasons.includes(error?.message)?error.message:undefined;
+ const message=typeof error?.message==='string'?error.message:'';
+ // Runner replies arrive wrapped by the managed-device transport with their HTTP status.
+ const relayed=/^Managed-device Realtime request failed \(503\): (.+)$/.exec(message)?.[1];
+ return runnerWaitReasons.includes(message)?message:runnerWaitReasons.includes(relayed)?relayed:undefined;
 }
 // Promotion conflicts contain only fixed policy text and validated plan keys.
 // Keep arbitrary controller exceptions and private native output off IPC.

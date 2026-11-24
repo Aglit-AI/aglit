@@ -10,12 +10,20 @@ function selected(platform,arch){
  const native=platform==='darwin'?'dist/Open Computer Use.app/':`dist/${platform==='win32'?'windows':'linux'}/${arch==='x64'?'amd64':'arm64'}/`;
  return Object.keys(pin.files).filter(file=>file.startsWith(native)||file.startsWith('scripts/node-repl/')||['package.json','LICENSE','THIRD_PARTY_NOTICES.md'].includes(file));
 }
-function inspect(root,platform=process.platform,arch=process.arch){
+// signedFrom: the pinned source tree. A Windows Artifact Signing build signs
+// the copied helper; admit a PE file whose only change from its pinned source
+// is that Authenticode signature.
+function inspect(root,platform=process.platform,arch=process.arch,signedFrom){
  const files=selected(platform,arch);
  for(const file of files){
   const target=path.join(root,file),stat=fs.lstatSync(target);
-  if(!stat.isFile()||stat.isSymbolicLink()||crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex')!==pin.files[file])
-   throw Error(`Open Computer Use published file differs: ${file}`);
+  const bytes=stat.isFile()&&!stat.isSymbolicLink()?fs.readFileSync(target):null;
+  if(bytes&&crypto.createHash('sha256').update(bytes).digest('hex')===pin.files[file])continue;
+  if(bytes&&signedFrom&&platform==='win32'){
+   const original=fs.readFileSync(path.join(signedFrom,file));
+   if(crypto.createHash('sha256').update(original).digest('hex')===pin.files[file]&&require('./pe-authenticode.cjs').isSignedCopyOf(bytes,original))continue;
+  }
+  throw Error(`Open Computer Use published file differs: ${file}`);
  }
  if(platform==='darwin'&&process.platform==='darwin')execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R',
   '=identifier "com.ifuryst.opencomputeruse" and anchor apple generic and certificate leaf[subject.OU] = "J9P29FA5BX"',path.join(root,'dist/Open Computer Use.app')],{stdio:'pipe',timeout:30000});
@@ -41,7 +49,8 @@ function configure(config,packageDirectory){
   for(const file of proof.files){const output=path.join(destination,file);fs.mkdirSync(path.dirname(output),{recursive:true});fs.copyFileSync(path.join(root,file),output,fs.constants.COPYFILE_EXCL);fs.chmodSync(output,fs.statSync(path.join(root,file)).mode&0o777);}
   inspect(root,t.platform,t.arch);inspect(destination,t.platform,t.arch);
  };
- config.afterSign=async context=>{await signed(context);const t=target(context);inspect(path.join(resources(context),relative),t.platform,t.arch);};
+ const artifactSigned=process.platform==='win32'&&!process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY&&require('./windows-artifact-signing.cjs').settings()!==null;
+ config.afterSign=async context=>{await signed(context);const t=target(context);inspect(path.join(resources(context),relative),t.platform,t.arch,artifactSigned?root:undefined);};
  const previous=config.mac?.signIgnore;
  config.mac={...config.mac,signIgnore:[...(previous==null?[]:Array.isArray(previous)?previous:[previous]),'/Contents/Resources/open-computer-use/']};
 }

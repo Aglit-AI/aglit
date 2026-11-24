@@ -22,6 +22,13 @@ const text = (value: unknown, max: number): string | null => {
   const trimmed = value.replace(/[\u0000-\u001f\u007f]/g, '').trim();
   return trimmed ? Array.from(trimmed).slice(0, max).join('') : null;
 };
+const tailnetAddress = (value: unknown): string | null => {
+  const candidate = text(value, 39)?.toLowerCase() ?? null;
+  if (!candidate) return null;
+  const v4 = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(candidate);
+  if (v4) return Number(v4[1]) >= 64 && Number(v4[1]) <= 127 && Number(v4[2]) <= 255 && Number(v4[3]) <= 255 ? candidate : null;
+  return /^fd7a:115c:a1e0:[0-9a-f:]+$/.test(candidate) ? candidate : null;
+};
 const coordinate = (value: unknown, limit: number): number | null =>
   typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit ? value : null;
 
@@ -63,8 +70,9 @@ export function readSignedClientLocation(req: Request): RemoteSessionLocation | 
     longitude: coordinate(parsed.longitude, 180),
     timezone: text(parsed.timezone, 64),
     network: text(parsed.network, 80),
+    tailnetAddress: tailnetAddress(parsed.tailnetAddress),
     lookupSource: 'cloudflare-edge',
     resolvedAt: new Date(now).toISOString(),
   };
-  return result.city || result.region || result.country ? result : null;
+  return result.city || result.region || result.country || result.tailnetAddress ? result : null;
 }

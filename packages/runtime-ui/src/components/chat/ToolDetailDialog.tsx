@@ -27,7 +27,9 @@ import { Dialog } from '../Dialog';
 import { NotificationChatTitleLink } from '../NotificationChatLink';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { OverlayLayerContext } from '../overlayLayer';
-import { primaryApprovalActionClass, secondaryApprovalActionClass } from '../approvalActionStyles';
+import { ApprovalActions } from '../approvals/ApprovalActions';
+import { OnImageFailure } from '../approvals/ApprovalCard';
+import { glassPrimaryClass, glassSecondaryClass } from '../glass/LiquidGlass';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
 import { ApprovalResourceAction, approvalContextActionClass } from './ApprovalResourceAction';
 import {
@@ -199,9 +201,9 @@ function ToolDetailDialogComponent({
   const isApprovalMode = Boolean(
     isNativeApprovalPausedAction(pendingApproval) && !execution?.result
   );
-  const useApprovalDialog = Boolean(approvalNavigation || (isApprovalMode && onApprove && onReject));
+  // A queue of approvals gets the full dialog with navigation; one approval is a compact glass card.
+  const useApprovalDialog = Boolean(approvalNavigation);
   const [askingForRejection, setAskingForRejection] = useState(false);
-  const [rejectionReason, setRejectionReason] = useState('');
   const secondaryActionLabel = t('common.toolDetail.approval.reject');
   useEffect(() => {
     if (rejectRequestKey > 0) setAskingForRejection(true);
@@ -367,8 +369,6 @@ function ToolDetailDialogComponent({
   const primaryActionLabel = isExecuteToolsBatch
     ? 'Approve request'
     : t('common.toolDetail.approval.approve');
-  const approvalButtonBase =
-    'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-full px-4 py-2 text-[11px] font-semibold transition disabled:opacity-60';
 
   // Extract before/after frames from execution metadata
   // beforeFrame: state before tool executed (for Request tab)
@@ -669,13 +669,6 @@ function ToolDetailDialogComponent({
     onApprove?.();
   };
 
-  const handleRejectClick = () => {
-    if (isApproving || isRejecting) {
-      return;
-    }
-    setAskingForRejection(true);
-  };
-
   useEffect(() => {
     setViewMode('formatted');
     setAuditOpen(false);
@@ -691,57 +684,40 @@ function ToolDetailDialogComponent({
     }
   }, [activeTab, hasRequestTab, hasResult]);
 
-  // Tabs for Request/Response with view mode toggle integrated
-  const tabBar = (
-    <div className="flex items-center justify-between border-b border-[var(--aglit-line-soft)] px-3">
-      {/* Tabs */}
-      <div className="flex">
-        {hasRequestTab && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('request')}
-            className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
-              activeTab === 'request'
-                ? 'border-[var(--aglit-color-primary)] text-[var(--aglit-color-text)]'
-                : 'border-transparent text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]'
-            }`}
-          >
-            {t('common.toolDetail.tabs.request')}
-          </button>
-        )}
-        {hasResult && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('response')}
-            className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
-              activeTab === 'response'
-                ? 'border-[var(--aglit-color-primary)] text-[var(--aglit-color-text)]'
-                : 'border-transparent text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]'
-            }`}
-          >
-            {t('common.toolDetail.tabs.response')}
-          </button>
-        )}
-      </div>
-      {/* View mode icons and close button */}
-      <div className="flex items-center gap-0.5">
-        {developerModeEnabled && !isNativeComputerApproval && (
-          <button
-            type="button"
-            onClick={() => setViewMode(mode => mode === 'curl' ? 'formatted' : 'curl')}
-            title={t('common.toolDetail.viewModes.curl')}
-            className={`p-1 rounded transition-colors ${
-              viewMode === 'curl'
-                ? 'bg-[var(--aglit-color-raised)] text-[var(--aglit-color-text)]'
-                : 'text-[var(--aglit-color-secondary)] hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)]'
-            }`}
-          >
-            <Code2 size={12} />
-          </button>
-        )}
-      </div>
+  // Request/Response as a segmented control; hidden when there is only one view.
+  const availableTabs = ([hasRequestTab ? 'request' : null, hasResult ? 'response' : null] as const)
+    .filter((tab): tab is TabType => tab !== null);
+  const showCurlToggle = developerModeEnabled && !isNativeComputerApproval;
+  const tabBar = availableTabs.length > 1 || showCurlToggle ? (
+    <div className="flex shrink-0 items-center justify-between gap-2">
+      {availableTabs.length > 1 ? (
+        <div role="tablist" aria-label="Tool details" className="aglit-glass-inset inline-flex rounded-full p-0.5">
+          {availableTabs.map(tab => (
+            <button key={tab} type="button" role="tab" aria-selected={activeTab === tab}
+              onClick={() => setActiveTab(tab)}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition ${activeTab === tab
+                ? `${glassSecondaryClass} shadow-sm`
+                : 'border border-transparent text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]'}`}>
+              {t(tab === 'request' ? 'common.toolDetail.tabs.request' : 'common.toolDetail.tabs.response')}
+            </button>
+          ))}
+        </div>
+      ) : <span />}
+      {showCurlToggle ? (
+        <button
+          type="button"
+          onClick={() => setViewMode(mode => mode === 'curl' ? 'formatted' : 'curl')}
+          title={t('common.toolDetail.viewModes.curl')}
+          aria-pressed={viewMode === 'curl'}
+          className={`inline-flex size-7 items-center justify-center rounded-full transition ${viewMode === 'curl'
+            ? glassSecondaryClass
+            : 'text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]'}`}
+        >
+          <Code2 size={14} />
+        </button>
+      ) : null}
     </div>
-  );
+  ) : null;
   const resourceLabel = approvalResource?.label;
   const resourceMatch = resourceLabel && approvalQuestion
     ? new RegExp(resourceLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(approvalQuestion)
@@ -767,7 +743,7 @@ function ToolDetailDialogComponent({
           onClick={() => setAuditOpen(true)}
           title="View audit details for this tool"
           aria-label="View audit evidence"
-          className={isApprovalMode ? "inline-flex min-h-7 shrink-0 items-center gap-1 rounded border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] px-1.5 text-xs font-medium text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500" : approvalContextActionClass}
+          className={isApprovalMode ? `${glassSecondaryClass} inline-flex min-h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400` : approvalContextActionClass}
         >
           {isApprovalMode ? 'Audit' : <Maximize2 size={14} aria-hidden="true" />}
         </button>
@@ -802,7 +778,7 @@ function ToolDetailDialogComponent({
       Requested actions
       <select value={selectedExecuteToolsChild?.id ?? ''}
         onChange={event => setSelectedExecuteToolsChildId(event.target.value)}
-        className="mt-1 block w-full rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] px-2 py-1.5 text-sm text-[var(--aglit-color-text)]">
+        className="aglit-glass-inset mt-1 block w-full rounded-lg px-2 py-1.5 text-sm">
         {visibleExecuteToolsChildren.map(child => (
           <option key={child.id} value={child.id}>{child.metadata?.source === 'open_automation'
             ? `${getNativeActionLabel(child)}${child.isError ? ' (failed)' : ''}`
@@ -821,10 +797,8 @@ function ToolDetailDialogComponent({
               key={childTool.id ?? childTool.toolName}
               type="button"
               onClick={() => setSelectedExecuteToolsChildId(childTool.id ?? null)}
-              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                isSelected
-                  ? 'border-[var(--aglit-color-primary)] bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)]'
-                  : 'border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] hover:border-[var(--aglit-color-focus)] hover:text-[var(--aglit-color-text)]'
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.96] ${
+                isSelected ? glassPrimaryClass : `${glassSecondaryClass} hover:brightness-105`
               }`}
               title={childTool.metadata?.source === 'open_automation'
                 ? getNativeActionLabel(childTool)
@@ -839,57 +813,19 @@ function ToolDetailDialogComponent({
       </div>
     </div>
   ) : null;
+  const [failedApprovalImage, setFailedApprovalImage] = useState<string>();
   const approvalImageSrc = rawApprovalImage
     ? resolveAssetUrl
       ? resolveAssetUrl(rawApprovalImage)
       : rawApprovalImage
     : null;
 
-  const footer =
-    isApprovalMode && onApprove && onReject ? askingForRejection ? (
-      <form className="space-y-2" onSubmit={event => {
-        event.preventDefault();
-        if (requireRejectionReason && !rejectionReason.trim()) return;
-        if (canDecide && !isApproving && !isRejecting) onReject(rejectionReason.trim());
-      }}>
-        <label className="block text-sm text-[var(--aglit-color-text)]">{requireRejectionReason ? 'Why are you rejecting this?' : 'Rejection reason (optional)'}
-          <textarea rows={3} maxLength={2000} value={rejectionReason} autoFocus required={requireRejectionReason}
-            placeholder={requireRejectionReason ? 'Tell the employee what to do instead…' : undefined}
-            disabled={isRejecting} onChange={event => setRejectionReason(event.target.value)}
-            className="mt-1 w-full rounded-lg border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] px-3 py-2 text-base text-[var(--aglit-color-text)]" />
-        </label>
-        <div className="flex justify-end gap-2">
-          <button type="button" className={secondaryApprovalActionClass} disabled={isRejecting}
-            onClick={() => { setAskingForRejection(false); setRejectionReason(''); }}>Cancel</button>
-          <button type="submit" className={primaryApprovalActionClass}
-            disabled={!canDecide || isApproving || isRejecting || (requireRejectionReason && !rejectionReason.trim())}>
-            {isRejecting ? 'Rejecting…' : 'Confirm rejection'}
-          </button>
-        </div>
-      </form>
-    ) : (
-      <div className="flex items-center justify-end gap-2">
-        {approvalSecondaryAction}
-        <button
-          type="button"
-          className={`${approvalButtonBase} ${secondaryApprovalActionClass}`}
-          data-testid="tool-approval-reject-button"
-          onClick={handleRejectClick}
-          disabled={!canDecide || isApproving || isRejecting}
-        >
-          {isRejecting ? 'Rejecting...' : secondaryActionLabel}
-        </button>
-        <button
-          type="button"
-          className={`${approvalButtonBase} ${primaryApprovalActionClass}`}
-          data-testid="tool-approval-approve-button"
-          onClick={handleApproveClick}
-          disabled={!canDecide || isApproving || isRejecting}
-        >
-          {isApproving ? 'Approving...' : primaryActionLabel}
-        </button>
-      </div>
-    ) : null;
+  const footer = isApprovalMode && onApprove && onReject ? (
+    <ApprovalActions rejecting={askingForRejection} onRejectingChange={setAskingForRejection}
+      canDecide={canDecide} busy={isApproving ? 'approve' : isRejecting ? 'reject' : null}
+      onApprove={handleApproveClick} onReject={onReject} requireReason={requireRejectionReason}
+      approveLabel={primaryActionLabel} rejectLabel={secondaryActionLabel} extra={approvalSecondaryAction} />
+  ) : null;
   const body = (
     <div ref={auditPreviewRef} className={`flex min-h-0 flex-col ${useApprovalDialog || inlineApproval ? '' : 'h-full'}`}>
       {isApprovalMode && (approvalQuestion || resourceAction) ? (
@@ -902,7 +838,7 @@ function ToolDetailDialogComponent({
         </p>
       ) : null}
       {isApprovalMode ? batchHeaderTabs : null}
-      {isApprovalMode && approvalImageSrc ? (
+      {isApprovalMode && approvalImageSrc && approvalImageSrc !== failedApprovalImage ? (
         <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-black">
           <ExpandableSecureImage
             src={approvalImageSrc}
@@ -910,6 +846,7 @@ function ToolDetailDialogComponent({
             dialogTitle="Approval context"
             className="max-h-[28vh] w-full object-contain"
             loading="eager"
+            errorFallback={<OnImageFailure onFail={() => setFailedApprovalImage(approvalImageSrc)} />}
           />
         </div>
       ) : null}
@@ -940,11 +877,11 @@ function ToolDetailDialogComponent({
           <p className="mt-3 text-sm text-[var(--aglit-color-secondary)]">No saved visual evidence is available for this request.</p>
         </Dialog>
       ) : null}
+      {hasDetailsPanel && tabBar ? <div className={isApprovalMode ? 'mt-3' : ''}>{tabBar}</div> : null}
       {hasDetailsPanel && (
-        <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-transparent text-[var(--aglit-color-text)]">
-          {tabBar}
+        <div className={`aglit-glass-inset flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl ${isApprovalMode || tabBar ? 'mt-2.5' : ''}`}>
           <div
-            className={`min-h-0 overflow-y-auto px-3 py-2 ${isApprovalMode ? '' : 'flex-1 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh] [&_[data-file-preview-image]_img]:max-h-none'}`}
+            className={`min-h-0 overflow-y-auto overscroll-contain px-3 py-2.5 ${isApprovalMode ? '' : 'flex-1 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh] [&_[data-file-preview-image]_img]:max-h-none'}`}
             style={{ WebkitTouchCallout: 'none' }}
             onContextMenu={event => event.preventDefault()}
             data-tool-detail-artifact-content
@@ -1072,8 +1009,9 @@ function ToolDetailDialogComponent({
             description={isApprovalMode ? undefined : headerDescription}
             headerExtra={isApprovalMode ? undefined : batchHeaderTabs}
             widthClassName={isApprovalMode ? 'w-[min(92vw,40rem)]' : 'w-[min(92vw,56rem)]'}
-            className="flex max-h-[82vh] select-text flex-col bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)]"
-            bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-2"
+            className="flex max-h-[82vh] select-text flex-col"
+            glass={true}
+            bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-0"
             compact={true}
             uniformSurface={true}
             footer={footer}

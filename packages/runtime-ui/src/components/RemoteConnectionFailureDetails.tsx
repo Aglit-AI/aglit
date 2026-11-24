@@ -9,6 +9,7 @@ export function RemoteConnectionFailureDetails({ value }: { value: RemoteSurface
     <p className="mt-2">Last device authentication response.</p>
     <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 break-words">
       <dt>Endpoint</dt><dd>{value.endpoint}</dd>
+      <dt>Request method</dt><dd>{value.method || 'Not reported'}</dd>
       <dt>HTTP status</dt><dd>{value.status || 'Unavailable'}</dd>
       <dt>Reason</dt><dd>{value.reason}</dd>
       <dt>Authenticated response</dt><dd>{flag(value.authenticated)}</dd>

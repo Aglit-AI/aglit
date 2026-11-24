@@ -2361,7 +2361,6 @@ export class ChatHistoryService {
   private async getSessionLastModifiedAsync(sessionPath: string): Promise<number> {
     const toolUsePath = path.join(sessionPath, 'tool-use');
     const liveStreamsPath = path.join(sessionPath, 'live-streams');
-    const legacyLiveStreamPath = path.join(sessionPath, 'live-stream');
 
     // Check all paths in parallel
     const [
@@ -2370,11 +2369,8 @@ export class ChatHistoryService {
       conversationMtime,
       toolUseMtime,
       liveStreamsDirMtime,
-      liveStreamsStateMtime,
+      liveStreamsRecordsMtime,
       liveStreamsEventsMtime,
-      legacyLiveStreamDirMtime,
-      legacyLiveStreamStateMtime,
-      legacyLiveStreamEventsMtime,
     ] = await Promise.all([
       fsPromises
         .stat(sessionPath)
@@ -2393,24 +2389,13 @@ export class ChatHistoryService {
         .stat(liveStreamsPath)
         .then(s => s.mtimeMs)
         .catch(() => 0),
+      // Stream records are replaced by rename, which updates their directory's mtime.
       fsPromises
-        .stat(path.join(liveStreamsPath, 'state.json'))
+        .stat(path.join(liveStreamsPath, 'streams'))
         .then(s => s.mtimeMs)
         .catch(() => 0),
       fsPromises
         .stat(path.join(liveStreamsPath, 'events.jsonl'))
-        .then(s => s.mtimeMs)
-        .catch(() => 0),
-      fsPromises
-        .stat(legacyLiveStreamPath)
-        .then(s => s.mtimeMs)
-        .catch(() => 0),
-      fsPromises
-        .stat(path.join(legacyLiveStreamPath, 'state.json'))
-        .then(s => s.mtimeMs)
-        .catch(() => 0),
-      fsPromises
-        .stat(path.join(legacyLiveStreamPath, 'events.jsonl'))
         .then(s => s.mtimeMs)
         .catch(() => 0),
     ]);
@@ -2421,11 +2406,8 @@ export class ChatHistoryService {
       conversationMtime,
       toolUseMtime,
       liveStreamsDirMtime,
-      liveStreamsStateMtime,
-      liveStreamsEventsMtime,
-      legacyLiveStreamDirMtime,
-      legacyLiveStreamStateMtime,
-      legacyLiveStreamEventsMtime
+      liveStreamsRecordsMtime,
+      liveStreamsEventsMtime
     );
   }
 
@@ -2467,10 +2449,7 @@ export class ChatHistoryService {
     }
 
     // Include live stream snapshot/event files so preview frame updates invalidate cache
-    const liveStreamCandidates = [
-      path.join(sessionPath, 'live-streams'),
-      path.join(sessionPath, 'live-stream'),
-    ];
+    const liveStreamCandidates = [path.join(sessionPath, 'live-streams')];
     for (const liveStreamPath of liveStreamCandidates) {
       try {
         if (!fs.existsSync(liveStreamPath)) {
@@ -2482,7 +2461,7 @@ export class ChatHistoryService {
         // Ignore directory stat errors
       }
 
-      for (const fileName of ['state.json', 'events.jsonl']) {
+      for (const fileName of ['streams', 'events.jsonl']) {
         try {
           const filePath = path.join(liveStreamPath, fileName);
           if (!fs.existsSync(filePath)) {
@@ -3968,10 +3947,7 @@ ${toolsList}
       }
     };
 
-    const loadSnapshotsForAgent = async (
-      candidateEmployeeId: string,
-      candidateSessionPath?: string
-    ): Promise<void> => {
+    const loadSnapshotsForAgent = async (candidateEmployeeId: string): Promise<void> => {
       try {
         const parsed = await this.liveStreamController.getStreamStateAsync(
           candidateEmployeeId,
@@ -3984,22 +3960,9 @@ ${toolsList}
           error
         );
       }
-
-      for (const liveStreamsPath of [
-        path.join(candidateSessionPath ?? sessionPath, 'live-streams', 'state.json'),
-        path.join(candidateSessionPath ?? sessionPath, 'live-stream', 'state.json'),
-      ]) {
-        try {
-          const raw = await fs.promises.readFile(liveStreamsPath, 'utf-8');
-          const parsed = JSON.parse(raw) as Record<string, unknown>;
-          addEntries(parsed);
-        } catch {
-          continue;
-        }
-      }
     };
 
-    await loadSnapshotsForAgent(employeeId, sessionPath);
+    await loadSnapshotsForAgent(employeeId);
 
     return result;
   }

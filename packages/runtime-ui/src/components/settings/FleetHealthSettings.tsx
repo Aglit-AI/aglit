@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
-import { executeTool } from '../../hooks/useToolsAPI';
-import { useAgentSettingsDeviceId } from './agent-settings-action';
 
 type Device = P1EmployeeFleetHealthOutput['devices'][number];
 const issueLabels: Record<Device['issues'][number], string> = {
@@ -53,25 +51,20 @@ function FleetDeviceDetails({ device }: { device: Device }) {
   </details>;
 }
 
-export function FleetHealthSettings() {
-  const deviceId = useAgentSettingsDeviceId();
+export function FleetHealthSettings({ load }: { load: (signal: AbortSignal) => Promise<P1EmployeeFleetHealthOutput> }) {
   const [request, setRequest] = useState(0);
   const [result, setResult] = useState<{ snapshot?: P1EmployeeFleetHealthOutput; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();
     setResult(undefined);
-    void executeTool({ toolName: 'p1_employee', deviceId, args: { action: 'fleet_health' },
-      persistExecution: false, signal: controller.signal, x_aglit_ai_tool_reason: 'Read team device health' }).then(reply => {
+    void load(controller.signal).then(snapshot => {
       if (controller.signal.aborted) return;
-      const snapshot = reply.data as P1EmployeeFleetHealthOutput | undefined;
-      if (!reply.success || reply.isError || snapshot?.action !== 'fleet_health' || !Array.isArray(snapshot.devices))
-        throw Error('Fleet health is unavailable from this computer. It may need a runtime update.');
       setResult({ snapshot });
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ error: 'Fleet health is unavailable from this computer. It may need a runtime update.' });
     });
     return () => controller.abort();
-  }, [deviceId, request]);
+  }, [load, request]);
   const snapshot = result?.snapshot;
   return <section aria-labelledby="fleet-health-heading" className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">

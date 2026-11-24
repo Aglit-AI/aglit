@@ -7,6 +7,8 @@ import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { DevSwarmReview } from './DevSwarmReview';
 import { ProjectCheckoutSync } from './ProjectCheckoutSync';
 import { ProjectWiki } from './ProjectWiki';
+import { DevSwarmSetup } from './DevSwarmSetup';
+import { TeamCredentials } from './TeamCredentials';
 import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { projectName } from './projectDirectory';
@@ -29,13 +31,15 @@ type Props = {
 };
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
-const projectViews = ['Review', 'Pipelines', 'Wiki'] as const;
+const projectViews = ['Review', 'Setup', 'Credentials', 'Pipelines', 'Wiki'] as const;
 
 export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onClose }: Props) {
   const [projectView, setProjectView] = useState<typeof projectViews[number]>(() => {
     const view = new URLSearchParams(window.location.search).get('view');
     if (view === 'pipelines') return 'Pipelines';
     if (view === 'wiki') return 'Wiki';
+    if (view === 'setup') return 'Setup';
+    if (view === 'credentials') return 'Credentials';
     return 'Review';
   });
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
@@ -66,7 +70,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     </div>;
   const error = preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-[var(--aglit-color-danger)]">{preferenceError}</p>;
   const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className={standalone ? 'space-y-4 py-4' : 'space-y-4 px-4 py-4 sm:px-6'}>
-      {standalone && <ProjectCheckoutSync key={`sync:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onStartProjectChat={onStartProjectChat} />}
+      {standalone && <ProjectCheckoutSync key={`sync:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onStartProjectChat={onStartProjectChat} onOpenSetup={() => setProjectView('Setup')} />}
       <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges={standalone} onCommitLocalChanges={standalone ? onCommitLocalChanges : undefined} />
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
@@ -85,7 +89,11 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
           items={projectViews.map(label => ({ id: label, label }))}>
       {error}{review}
       {!employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
-      {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to open its review, pipelines, or wiki.</p>}
+      {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to open its review, setup, credentials, pipelines, or wiki.</p>}
+      {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
+        onStartProjectChat={onStartProjectChat} onOpenView={setProjectView} />}
+      {employeeId && path && projectView === 'Credentials' && <TeamCredentials key={`credentials:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
+        onStartProjectChat={onStartProjectChat} />}
       {employeeId && path && projectView === 'Pipelines' && <div className="py-4"><ManagementSettings view="pipelines" /></div>}
       {employeeId && path && projectView === 'Wiki' && <ProjectWiki key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} />}
         </DialogTabs>

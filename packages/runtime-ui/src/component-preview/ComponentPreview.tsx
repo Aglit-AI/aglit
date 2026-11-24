@@ -14,6 +14,8 @@ const UserActionCardsPreview = lazy(() => import('./UserActionCardsPreview'));
 const ProPlanPreview = lazy(() => import('./ProPlanPreview'));
 const NotificationGesturesPreview = lazy(() => import('./NotificationGesturesPreview'));
 const NotificationStagePreview = lazy(() => import('./NotificationStagePreview'));
+const ApprovalCardPreview = lazy(() => import('./ApprovalCardPreview'));
+const ToolDialogPreview = lazy(() => import('./ToolDialogPreview'));
 
 export function ComponentPreview() {
   const [active, setActive] = useState('Tasks');
@@ -25,6 +27,8 @@ export function ComponentPreview() {
 
   if (new URLSearchParams(window.location.search).get('surface') === 'storybook') return <Suspense fallback={<p>Opening storybook…</p>}><StorybookPreview /></Suspense>;
 
+  if (new URLSearchParams(window.location.search).get('surface') === 'tool-dialog') return <Suspense fallback={<p>Loading tool dialog…</p>}><ToolDialogPreview /></Suspense>;
+  if (new URLSearchParams(window.location.search).get('surface') === 'approval-card') return <Suspense fallback={<p>Loading approval…</p>}><ApprovalCardPreview /></Suspense>;
   if (new URLSearchParams(window.location.search).get('surface') === 'notification-stage') return <Suspense fallback={<p>Loading notifications…</p>}><NotificationStagePreview /></Suspense>;
   if (new URLSearchParams(window.location.search).get('surface') === 'notification-gestures') return <Suspense fallback={<p>Loading gestures…</p>}><NotificationGesturesPreview /></Suspense>;
   if (new URLSearchParams(window.location.search).get('surface') === 'pro-plan') {

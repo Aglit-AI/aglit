@@ -35,6 +35,7 @@ export type RemoteSurfaceAuthPayload = {
 // Support details deliberately exclude identifiers, URLs, credentials and raw response text.
 export type RemoteSurfaceAuthDiagnostic = {
   endpoint: 'auth' | 'auth/session';
+  method?: 'GET' | 'POST';
   status: number | null;
   reason: string;
   authenticated?: boolean;
@@ -43,9 +44,11 @@ export type RemoteSurfaceAuthDiagnostic = {
 };
 
 const projectAuthDiagnostic = (
-  endpoint: RemoteSurfaceAuthDiagnostic['endpoint'], status: number, payload: RemoteSurfaceAuthPayload | null | undefined
+  endpoint: RemoteSurfaceAuthDiagnostic['endpoint'], status: number, payload: RemoteSurfaceAuthPayload | null | undefined,
+  method: NonNullable<RemoteSurfaceAuthDiagnostic['method']>
 ): RemoteSurfaceAuthDiagnostic => ({
   endpoint,
+  method,
   status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
   reason: remoteAuthDiagnosticReason(payload?.reason),
   ...(typeof payload?.authenticated === 'boolean' ? { authenticated: payload.authenticated } : {}),
@@ -170,6 +173,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
     Boolean(getRemoteSessionToken());
   const authSignal = createRemoteSurfaceAuthSignal(options.timeoutMs);
   const diagnosticEndpoint = establishedSessionRead ? 'auth/session' : 'auth';
+  const diagnosticMethod = endpoint === RuntimeApiEndpoint.AUTHENTICATE ? 'POST' : 'GET';
   try {
     const requestEndpoint = establishedSessionRead
       ? RuntimeApiEndpoint.CHECK_ESTABLISHED_REMOTE_AUTH
@@ -198,7 +202,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
       ok: true,
       status: 200,
       payload: payload ?? null,
-      diagnostic: projectAuthDiagnostic(diagnosticEndpoint, 200, payload),
+      diagnostic: projectAuthDiagnostic(diagnosticEndpoint, 200, payload, diagnosticMethod),
     };
   } catch (error) {
     const status =
@@ -220,7 +224,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
       ok: false,
       status,
       // Project the actual response before the client supplies a retry hint.
-      diagnostic: projectAuthDiagnostic(diagnosticEndpoint, status, payload),
+      diagnostic: projectAuthDiagnostic(diagnosticEndpoint, status, payload, diagnosticMethod),
       payload: establishedSessionRead && status === 401 && !payload?.reason
         ? { ...payload, reason: 'invalid_session' }
         : payload,

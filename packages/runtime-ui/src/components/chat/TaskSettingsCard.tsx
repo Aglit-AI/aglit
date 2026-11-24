@@ -4,6 +4,7 @@ import { useUpdateTask } from '../../hooks/useTasks';
 import { usePersistedTaskMetadata } from '../../hooks/usePersistedTaskTitle';
 import type { UpdateTaskRequest } from '@aglit-ai/types';
 import { TASK_HEADER_ICONS } from './shared/TaskHeaderIcon';
+import { UsageSummary } from './shared/UsageSummary';
 
 type Props = {
   taskId: string;
@@ -60,6 +61,8 @@ export function TaskSettingsCard({ taskId, sessionId, employeeId, deviceId }: Pr
   };
 
   return (
+    <div className="space-y-4">
+      {taskQuery.data?.usage && <UsageSummary title="Task usage" usage={taskQuery.data.usage} />}
     <div className="chat-message-agent-bubble chat-message-font rounded-3xl border px-4 py-3 !border-black !bg-black !text-white">
       <div className="flex items-center justify-between text-xs">
         <label htmlFor={`task-header-icon-${taskId}`} className="font-semibold">
@@ -103,6 +106,7 @@ export function TaskSettingsCard({ taskId, sessionId, employeeId, deviceId }: Pr
           {error}
         </p>
       ) : null}
+    </div>
     </div>
   );
 }

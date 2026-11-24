@@ -301,14 +301,13 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       ? assignedDevices.selectedId
       : null;
   const webrtcStreamId = registeredDeviceId ? `device:${registeredDeviceId}` : streamId;
+  const isDeviceScopedDesktop = isDeviceScopedRemoteDesktopStream({
+    deviceId,
+    sessionId: webRtcSignalingSessionId,
+    streamType,
+  });
   const mediaScopeKey = JSON.stringify([
-    isDeviceScopedRemoteDesktopStream({
-      deviceId,
-      sessionId: webRtcSignalingSessionId,
-      streamType,
-    })
-      ? null
-      : employeeId,
+    isDeviceScopedDesktop ? null : employeeId,
     webRtcSignalingSessionId,
     deviceId,
     registeredDeviceId ?? deviceId,
@@ -650,6 +649,38 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const isDeviceExpanded = Boolean(isFullscreenOverride) || isNativePlayerFullscreen;
+  const toggleDesktopFullscreen = useCallback(() => {
+    if (isNativePlayerFullscreen && document.fullscreenElement) {
+      void document.exitFullscreen().catch(error => {
+        console.warn('[WebRTCLiveStreamWindow] Could not exit browser fullscreen', error);
+      });
+      if (!isFullscreenOverride) return;
+    }
+    onToggleFullscreen?.();
+  }, [isNativePlayerFullscreen, isFullscreenOverride, onToggleFullscreen]);
+  useEffect(() => {
+    if (isPreview || !isDeviceExpanded || streamType !== 'desktop') return;
+    let exitKeyPressed = false;
+    const handleExitShortcut = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (event.type === 'keydown' && !event.repeat) {
+        exitKeyPressed = event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+      }
+      if (!exitKeyPressed) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type === 'keyup') {
+        exitKeyPressed = false;
+        toggleDesktopFullscreen();
+      }
+    };
+    window.addEventListener('keydown', handleExitShortcut, true);
+    window.addEventListener('keyup', handleExitShortcut, true);
+    return () => {
+      window.removeEventListener('keydown', handleExitShortcut, true);
+      window.removeEventListener('keyup', handleExitShortcut, true);
+    };
+  }, [isDeviceExpanded, isPreview, streamType, toggleDesktopFullscreen]);
   const [largeInputViewport, setLargeInputViewport] = useState(false);
   useEffect(() => {
     const update = () => setLargeInputViewport(isFloatingChatViewport(window));
@@ -1017,7 +1048,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcUnavailableMessage(null);
     setWebRtcBootstrapping(true);
     try {
-      if (isScopedRemoteChat() && webRtcSignalingSessionId) {
+      if (!isDeviceScopedDesktop && isScopedRemoteChat() && webRtcSignalingSessionId) {
         const auth = await getRuntimeAPI().checkAuth(
           webRtcSignalingSessionId,
           { signal: AbortSignal.timeout(12_000) }
@@ -1045,6 +1076,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       }
     }
   }, [
+    isDeviceScopedDesktop,
     mediaScopeKey,
     onRetryConnection,
     setRestartNonce,
@@ -1436,7 +1468,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         }
         onOpenComputer={onOpenComputer}
         onOpenTerminal={selectedPeripheral ? undefined : onOpenTerminal}
-        onToggleFullscreen={onToggleFullscreen}
+        onToggleFullscreen={onToggleFullscreen || isNativePlayerFullscreen ? toggleDesktopFullscreen : undefined}
         onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
         onToggleMicrophone={
           selectedPeripheral || !supportsAudio ? undefined : handleToggleViewerMicrophone
@@ -1476,7 +1508,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     </div>
   );
 
-  const floatingRightContent = isDeviceExpanded && (showDesktopActionControls || selectedPeripheral)
+  const floatingRightContent = (
+    (isDeviceExpanded && (showDesktopActionControls || selectedPeripheral)) ||
+    (!isDeviceExpanded && !isPreview && deviceDesktop && showDesktopActionControls)
+  )
     ? renderKeyboardActionControl()
     : undefined;
 
@@ -1544,6 +1579,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       {nativeConnectionDetails}
       <WebRTCLiveStreamPlayer
         key={JSON.stringify([ webRtcSignalingSessionId, deviceId, webrtcStreamId])}
+        deviceFrameKey={isDeviceScopedDesktop && remoteAccountEmail && deviceId
+          ? JSON.stringify([remoteCacheEpoch, remoteAccountEmail, deviceId, registeredDeviceId, desktopDisplayId ?? 1])
+          : null}
         mediaScopeKey={remoteRuntimeAuthReady
           ? JSON.stringify([remoteCacheEpoch, remoteAccountEmail, mediaScopeKey])
           : null}

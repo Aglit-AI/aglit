@@ -5,7 +5,7 @@
 
 import type { NativeGoogleFailure } from '../auth/native-builtin-context';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
-import { accountPasskeyId, accountPasskeyPolicy, passkeyRequest, type PasskeyEnv } from './passkey-service';
+import { accountPasskeyId, accountPasskeyPolicy, accountSessionCutoff, passkeyRequest, type AccountPasskeyPolicy, type PasskeyEnv, type SessionActivity } from './passkey-service';
 import { readAccountSession, revokeAccountSession, type SessionAuthorityEnv } from './session-authority';
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -35,6 +35,7 @@ export interface AuthSession {
   csrfToken: string;
   passkeyVersion?: string;
   passkeyVerifiedAt?: string;
+  sessionGeneration?: string;
 }
 
 export interface SessionTokenRecord {
@@ -61,7 +62,13 @@ export interface EmailSessionRefreshRecord {
   userId: string;
   email: string;
   expiresAt: string;
+  sessionId?: string;
+  sessionGeneration?: string;
+  createdAt?: string;
 }
+
+type SessionRenewal = Pick<AuthSession, 'userId' | 'email' | 'sessionId' | 'sessionGeneration'> &
+  Partial<Pick<AuthSession, 'createdAt' | 'csrfToken' | 'passkeyVersion' | 'passkeyVerifiedAt'>>;
 
 type SessionValidationCacheEntry = {
   session: AuthSession;
@@ -74,6 +81,7 @@ const SESSION_VALIDATION_CACHE_TTL_MS = 30_000;
 const SIGNED_SESSION_PREFIX = 's1.';
 const SESSION_REVOKE_PREFIX = 'session-revoke:';
 const NATIVE_SESSION_ID_PREFIX = 'native_';
+export const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
 const NATIVE_SESSION_REGISTRATION_PREFIX = 'native-session:';
 // Older Desktop clients require an ISO expiry in their session envelope.
 // Native session validity is governed by its server-side registration.
@@ -495,9 +503,10 @@ export const createAuthorizationService = (env: SessionAuthorityEnv & {
   PASSKEY_STATE?: PasskeyEnv['PASSKEY_STATE'];
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
-}): AuthorizationService =>
+}, sessionActivity?: SessionActivity): AuthorizationService =>
   new AuthorizationService(env.USER_SESSIONS, {
     passkeyEnv: env,
+    sessionActivity,
     sessionSigningKey:
       env.SESSION_HMAC_SECRET?.trim() ||
       env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() ||
@@ -518,9 +527,11 @@ export class AuthorizationService {
   private readonly SPOOF_TOKEN_DURATION = 8 * 60 * 60 * 1000; // 8 hours
 
   private readonly passkeyEnv?: PasskeyEnv & SessionAuthorityEnv;
+  private readonly sessionActivity?: SessionActivity;
 
-  constructor(sessionsKV: KVNamespace, options: { sessionSigningKey?: string | null; passkeyEnv?: PasskeyEnv & SessionAuthorityEnv } = {}) {
+  constructor(sessionsKV: KVNamespace, options: { sessionSigningKey?: string | null; passkeyEnv?: PasskeyEnv & SessionAuthorityEnv; sessionActivity?: SessionActivity } = {}) {
     this.passkeyEnv = options.passkeyEnv;
+    this.sessionActivity = options.sessionActivity;
     this.sessions = sessionsKV;
     this.sessionSigningKey = options.sessionSigningKey?.trim() || null;
   }
@@ -646,6 +657,7 @@ export class AuthorizationService {
     refreshToken?: string;
     expiresIn?: number;
     scopes?: string[];
+    idToken?: string;
   } | null> {
     try {
       const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
@@ -692,6 +704,7 @@ export class AuthorizationService {
         refreshToken: newRefreshToken, // Use new refresh token if provided
         expiresIn,
         scopes,
+        idToken: typeof tokenData.id_token === 'string' ? tokenData.id_token : undefined,
       };
     } catch (error) {
       console.error('Error refreshing access token:', error);
@@ -886,6 +899,18 @@ export class AuthorizationService {
     }
   }
 
+  async getMicrosoftRefreshIdentity(accessToken: string): Promise<{ id: string; email?: string } | null> {
+    const response = await fetch('https://graph.microsoft.com/v1.0/me?$select=id,mail,userPrincipalName', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) return null;
+    const profile = (await response.json()) as MicrosoftUserInfo;
+    const id = typeof profile.id === 'string' ? profile.id.trim() : '';
+    const email = [profile.mail, profile.userPrincipalName].find(value => typeof value === 'string' && value.trim()) ?? undefined;
+    return id ? { id, email } : null;
+  }
+
   /**
    * Exchange Facebook OAuth authorization code for a user access token.
    * Uses short-lived exchange first, then upgrades to long-lived token when available.
@@ -1046,30 +1071,7 @@ export class AuthorizationService {
         .map(scope => scope.trim())
         .filter(Boolean);
 
-      let userInfo: XUserInfo | undefined;
-      for (const userFields of [X_USER_FIELDS_WITH_EMAIL, X_USER_FIELDS_FALLBACK]) {
-        const userResponse = await fetch(`https://api.x.com/2/users/me?user.fields=${userFields}`, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        });
-
-        if (userResponse.ok) {
-          const userPayload = (await userResponse.json()) as XUserResponse;
-          if (userPayload.data?.id?.trim()) {
-            userInfo = userPayload.data;
-            break;
-          }
-        } else {
-          const errorText = await userResponse.text();
-          console.warn(
-            '⚠️ [AuthService] X user lookup failed:',
-            userResponse.status,
-            userFields,
-            errorText
-          );
-        }
-      }
+      const userInfo = await this.getXOAuthUser(accessToken);
 
       console.log('✅ [AuthService] X code exchanged successfully', {
         hasAccessToken: !!accessToken,
@@ -1092,6 +1094,18 @@ export class AuthorizationService {
     }
   }
 
+  private async getXOAuthUser(accessToken: string): Promise<XUserInfo | undefined> {
+    for (const userFields of [X_USER_FIELDS_WITH_EMAIL, X_USER_FIELDS_FALLBACK]) {
+      const response = await fetch(`https://api.x.com/2/users/me?user.fields=${userFields}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!response.ok) continue;
+      const payload = (await response.json()) as XUserResponse;
+      if (payload.data?.id?.trim()) return payload.data;
+    }
+    return undefined;
+  }
+
   async refreshXToken(
     refreshToken: string,
     clientId: string,
@@ -1101,6 +1115,7 @@ export class AuthorizationService {
     refreshToken?: string;
     expiresIn?: number;
     scopes?: string[];
+    userInfo?: XUserInfo;
   } | null> {
     try {
       const normalizedClientSecret = clientSecret?.trim();
@@ -1146,6 +1161,7 @@ export class AuthorizationService {
         refreshToken: payload.refresh_token?.trim() || undefined,
         expiresIn: payload.expires_in,
         scopes,
+        userInfo: await this.getXOAuthUser(accessToken).catch(() => undefined),
       };
     } catch (error) {
       console.error('❌ [AuthService] Error refreshing X access token:', error);
@@ -1534,12 +1550,24 @@ export class AuthorizationService {
   /**
    * Create a new session for a user
    */
-  async createSession(user: User, options: { persistentNative?: boolean } = {}): Promise<AuthSession> {
+  async createSession(user: User, options: {
+    persistentNative?: boolean;
+    renewSession?: SessionRenewal;
+    legacyOAuthExchange?: boolean;
+  } = {}): Promise<AuthSession> {
     // Every session, browser or native, lasts until sign-out. Only callers that
     // must bound a session to an external identity token opt out explicitly.
-    const persistentNative = options.persistentNative !== false;
-    const sessionId = (persistentNative ? NATIVE_SESSION_ID_PREFIX : '') + this.generateSessionId();
-    const csrfToken = this.generateCsrfToken();
+    const previous = options.renewSession;
+    if (previous && (previous.userId !== user.id || previous.email.toLowerCase() !== user.email.toLowerCase())) {
+      throw new Error('Session renewal account mismatch');
+    }
+    const previousId = previous?.sessionId;
+    if (previousId && await this.sessionIsRevoked(previousId, { throwOnUnavailable: true })) {
+      throw new Error('Session renewal was revoked');
+    }
+    const persistentNative = previousId ? previousId.startsWith(NATIVE_SESSION_ID_PREFIX) : options.persistentNative !== false;
+    const sessionId = previousId || (persistentNative ? NATIVE_SESSION_ID_PREFIX : '') + this.generateSessionId();
+    const csrfToken = previous?.csrfToken ?? this.generateCsrfToken();
     const now = new Date();
     const expiresAt = persistentNative
       ? new Date(NATIVE_SESSION_COMPATIBILITY_EXPIRY)
@@ -1549,17 +1577,27 @@ export class AuthorizationService {
       sessionId,
       userId: user.id,
       email: user.email,
-      createdAt: now.toISOString(),
+      createdAt: previous?.createdAt ?? now.toISOString(),
       expiresAt: expiresAt.toISOString(),
       isValid: true,
       csrfToken,
+      passkeyVersion: previous?.passkeyVersion,
+      passkeyVerifiedAt: previous?.passkeyVerifiedAt,
     };
 
     if (!this.sessionSigningKey) {
       throw new Error('Session signing key is not configured');
     }
 
-    if (this.passkeyEnv?.SESSION_AUTHORITY) {
+    if (this.passkeyEnv?.PASSKEY_STATE && !this.passkeyEnv.SESSION_AUTHORITY) {
+      const cutoff = await accountSessionCutoff(this.passkeyEnv, user.email, previous);
+      if ((previous || options.legacyOAuthExchange) && !cutoff.allowed) {
+        throw new Error('Session issuance requires a new sign-in');
+      }
+      session.sessionGeneration = cutoff.generation ?? 'initial';
+    }
+
+    if (this.passkeyEnv?.SESSION_AUTHORITY && !previousId) {
       const result = await passkeyRequest(this.passkeyEnv, accountPasskeyId(session.email), '/session', {
         sessionId, expiresAt: expiresAt.getTime(),
       });
@@ -1567,12 +1605,12 @@ export class AuthorizationService {
     }
     // Older workers still require the durable registration. Do not return a
     // persistent session unless both authoritative and legacy admission succeed.
-    if (persistentNative) {
+    if (persistentNative && !previousId) {
       await this.sessions.put(NATIVE_SESSION_REGISTRATION_PREFIX + sessionId, '1');
     }
 
     cacheSessionValidation(this.sessions, session);
-    this.newSessionTokenRecords.add(sessionId);
+    if (!previousId) this.newSessionTokenRecords.add(sessionId);
     if (this.newSessionTokenRecords.size > 32) this.newSessionTokenRecords.delete(this.newSessionTokenRecords.values().next().value!);
 
     console.log('✅ [AuthService] Created session:', {
@@ -1597,7 +1635,11 @@ export class AuthorizationService {
    */
   async validateSession(
     sessionId: string,
-    options: { throwOnUnavailable?: boolean; allowUnverifiedPasskey?: boolean } = {}
+    options: {
+      throwOnUnavailable?: boolean;
+      allowUnverifiedPasskey?: boolean;
+      readPasskeyPolicy?: (session: AuthSession) => Promise<Pick<AccountPasskeyPolicy, 'allowed' | 'sessionValid' | 'sessionAllowed'>>;
+    } = {}
   ): Promise<AuthSession | null> {
     if (!sessionId) {
       return null;
@@ -1614,14 +1656,26 @@ export class AuthorizationService {
       if (!options.allowUnverifiedPasskey && current.passkey_version &&
           current.passkey_version !== signedSession.passkeyVersion &&
           current.enrolling_session_id !== signedSession.sessionId) return null;
+      if (await this.isSessionRevoked(signedSession.sessionId, { throwOnUnavailable: true })) {
+        evictSessionValidation(this.sessions, signedSession.sessionId);
+        return null;
+      }
       return signedSession;
     }
     if (await this.sessionIsRevoked(signedSession.sessionId, options)) {
       evictSessionValidation(this.sessions, signedSession.sessionId);
       return null;
     }
-    if (!options.allowUnverifiedPasskey && this.passkeyEnv &&
-        !(await accountPasskeyPolicy(this.passkeyEnv, signedSession.email, signedSession)).allowed) return null;
+    if (this.passkeyEnv) {
+      const observation = !options.allowUnverifiedPasskey && this.sessionActivity ? {
+        ...this.sessionActivity, createdAt: signedSession.createdAt, expiresAt: signedSession.expiresAt,
+      } : undefined;
+      const policy = options.readPasskeyPolicy
+        ? await options.readPasskeyPolicy(signedSession)
+        : await accountPasskeyPolicy(this.passkeyEnv, signedSession.email, signedSession, observation);
+      if (policy.sessionValid === false || policy.sessionAllowed === false ||
+          (!options.allowUnverifiedPasskey && !policy.allowed)) return null;
+    }
     const cachedSigned = readCachedSessionValidation(
       this.sessions,
       signedSession.sessionId,
@@ -1636,9 +1690,11 @@ export class AuthorizationService {
   }
 
   async sessionIsRevoked(sessionId: string, options: { throwOnUnavailable?: boolean } = {}): Promise<boolean> {
-    if (this.passkeyEnv?.SESSION_AUTHORITY)
-      return !(await readAccountSession(this.passkeyEnv.SESSION_AUTHORITY, this.canonicalSessionId(sessionId)));
     const canonicalSessionId = this.canonicalSessionId(sessionId);
+    if (this.passkeyEnv?.SESSION_AUTHORITY) {
+      return !(await readAccountSession(this.passkeyEnv.SESSION_AUTHORITY, canonicalSessionId)) ||
+        await this.isSessionRevoked(canonicalSessionId, { throwOnUnavailable: true });
+    }
     if (canonicalSessionId.startsWith(NATIVE_SESSION_ID_PREFIX)) {
       // Sign-out writes the revoke marker checked below, so a short edge cache
       // here cannot keep a signed-out session alive.
@@ -1866,15 +1922,16 @@ export class AuthorizationService {
     return `${this.EMAIL_SESSION_REFRESH_PREFIX}${createHash('sha256').update(token).digest('hex')}`;
   }
 
-  async createEmailSessionRefreshToken(
-    user: Pick<User, 'id' | 'email'>
-  ): Promise<{ refreshToken: string; expiresAt: string }> {
+  async createEmailSessionRefreshToken(session: SessionRenewal): Promise<{ refreshToken: string; expiresAt: string }> {
     const refreshToken = `aglit_email_refresh_${randomBytes(32).toString('hex')}`;
     const expiresAt = new Date(Date.now() + this.EMAIL_SESSION_REFRESH_DURATION).toISOString();
     const record: EmailSessionRefreshRecord = {
-      userId: user.id,
-      email: user.email.trim().toLowerCase(),
+      userId: session.userId,
+      email: session.email.trim().toLowerCase(),
       expiresAt,
+      sessionId: session.sessionId,
+      sessionGeneration: session.sessionGeneration,
+      createdAt: session.createdAt,
     };
     await this.sessions.put(
       this.emailSessionRefreshStorageKey(refreshToken),
@@ -1884,11 +1941,7 @@ export class AuthorizationService {
     return { refreshToken, expiresAt };
   }
 
-  async rotateEmailSessionRefreshToken(refreshToken: string): Promise<{
-    record: EmailSessionRefreshRecord;
-    refreshToken: string;
-    expiresAt: string;
-  } | null> {
+  async consumeEmailSessionRefreshToken(refreshToken: string, sessionToken?: string): Promise<SessionRenewal | null> {
     const normalized = refreshToken.trim();
     if (!normalized.startsWith('aglit_email_refresh_')) {
       return null;
@@ -1914,12 +1967,19 @@ export class AuthorizationService {
       await this.sessions.delete(storageKey);
       return null;
     }
+    let proof: SessionRenewal = { ...record, sessionId: record.sessionId ?? '' };
+    if (sessionToken && record.sessionId) {
+      const session = await this.validateSession(sessionToken, { throwOnUnavailable: true });
+      if (session?.sessionId === record.sessionId && session.userId === record.userId &&
+          session.email.toLowerCase() === record.email) {
+        proof = { ...session, sessionGeneration: record.sessionGeneration };
+      }
+    }
+    if (proof.sessionId && await this.sessionIsRevoked(proof.sessionId, { throwOnUnavailable: true })) return null;
+    if (this.passkeyEnv?.PASSKEY_STATE && !this.passkeyEnv.SESSION_AUTHORITY &&
+        !(await accountSessionCutoff(this.passkeyEnv, record.email, proof)).allowed) return null;
     await this.sessions.delete(storageKey);
-    const rotated = await this.createEmailSessionRefreshToken({
-      id: record.userId,
-      email: record.email,
-    });
-    return { record, ...rotated };
+    return proof;
   }
 
   async invalidateEmailSessionRefreshToken(refreshToken: string): Promise<void> {
@@ -2053,6 +2113,7 @@ export class AuthorizationService {
         csrf: session.csrfToken,
         pk: session.passkeyVersion,
         pkat: session.passkeyVerifiedAt,
+        sg: session.sessionGeneration,
       })
     );
     const signature = createHmac('sha256', this.sessionSigningKey)
@@ -2093,6 +2154,7 @@ export class AuthorizationService {
         csrf?: string;
         pk?: string;
         pkat?: string;
+        sg?: string;
       };
       if (
         !parsed.sid ||
@@ -2114,6 +2176,7 @@ export class AuthorizationService {
         csrfToken: parsed.csrf,
         passkeyVersion: parsed.pk,
         passkeyVerifiedAt: parsed.pkat,
+        sessionGeneration: parsed.sg,
       };
       return isUsableSessionValidation(session, Date.now()) ? session : null;
     } catch {
@@ -2317,7 +2380,7 @@ export class AuthorizationService {
            typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > Date.now() / 1000 + 60)) return null;
 
       // Validate expiration
-      if (typeof payload.exp === 'number' && Date.now() >= payload.exp * 1000) {
+      if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || Date.now() >= payload.exp * 1000) {
         console.error('❌ [AuthService] Apple identity token expired');
         return null;
       }
@@ -2417,6 +2480,7 @@ export class AuthorizationService {
   ): Promise<{
     accessToken: string;
     expiresIn: number;
+    identity: AppleUserInfo | null;
   } | null> {
     try {
       const response = await fetch('https://appleid.apple.com/auth/token', {
@@ -2448,6 +2512,7 @@ export class AuthorizationService {
       return {
         accessToken: tokenData.access_token,
         expiresIn: tokenData.expires_in,
+        identity: tokenData.id_token ? await this.verifyAppleIdentityToken(tokenData.id_token, clientId) : null,
       };
     } catch (error) {
       console.error('❌ [AuthService] Error refreshing Apple token:', error);

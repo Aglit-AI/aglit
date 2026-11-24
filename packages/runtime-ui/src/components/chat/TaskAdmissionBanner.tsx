@@ -347,14 +347,16 @@ export function TaskAdmissionBanner({
             <button
               type="button"
               aria-label="Close task admission details"
-              className="absolute inset-0 bg-black/35"
+              className="aglit-motion-fade absolute inset-0 bg-black/35"
               onClick={() => setReviewOpen(false)}
             />
             <section
               role="dialog"
               aria-modal="true"
               aria-labelledby="task-admission-title"
-              className="relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
+              data-appearance-surface="dialog"
+              data-dialog-layout="modal"
+              className="aglit-motion-dialog relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
             >
               <div className="flex items-start gap-3">
                 <Clock3 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />

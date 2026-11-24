@@ -54,6 +54,7 @@ The lists below are the working notes: procedures, devices, and credentials.
 - [Host store distribution](agent-guidance/host-store-distribution.md) · [Host platform adapter](agent-guidance/host-platform-adapter.md)
 - [Native Mac development](agent-guidance/native-mac-development.md) · [Native Windows development](agent-guidance/native-windows-development.md)
 - [Release credentials](agent-guidance/release-credentials.md) · [Public release channels](agent-guidance/public-release-channels.md)
+- [Windows Artifact Signing (Smart App Control)](operations/windows-artifact-signing.md)
 
 ## Mobile (iOS / Android)
 - [Mobile package store workflows](agent-guidance/mobile-package-store-workflows.md) · [Store API submission](agent-guidance/store-api-submission.md)

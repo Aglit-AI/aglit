@@ -290,6 +290,31 @@
           "required": [
             "action",
             "repositoryId",
+            "reason"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "set_admission_hold"
+            },
+            "repositoryId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "Why new runs and steps for this repository wait on this device, for example a controller move to another device. Admitted work keeps its custody; release_admission_hold resumes it."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "repositoryId",
             "expectedRevision",
             "expectedHold"
           ],

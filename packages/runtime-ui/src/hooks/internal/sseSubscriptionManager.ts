@@ -127,6 +127,7 @@ export interface ActiveSession {
     | 'queued'
     | 'resuming'
     | 'interrupted'
+    | 'unfinished'
     | 'blocked'
     | 'completed'
     | string;

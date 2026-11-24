@@ -7,6 +7,7 @@ import {
 import { customerHostConfiguredEmployeeId } from '../api/customer-host-transport';
 /* eslint-disable max-lines */
 import React from 'react';
+import { createPortal } from 'react-dom';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { parseTaskCompletionArtifacts, type TaskCompletionArtifact } from '@aglit-ai/types';
@@ -1156,13 +1157,15 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
     useAttachmentStore.getState().clearPendingAttachment(attachmentKey);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-2 py-3 backdrop-blur-sm sm:px-4 sm:py-6">
+  return createPortal(
+    <div className="aglit-motion-fade fixed inset-0 z-[100010] flex items-center justify-center bg-black/35 px-2 py-3 sm:px-4 sm:py-6">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-task-dialog-title"
-        className="flex max-h-[calc(100vh-1rem)] w-full max-w-[1180px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl sm:max-h-[calc(100vh-2rem)]"
+        data-appearance-surface="dialog"
+        data-dialog-layout="modal"
+        className="aglit-motion-dialog flex max-h-[calc(100vh-1rem)] w-full max-w-[1180px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl sm:max-h-[calc(100vh-2rem)]"
       >
         <div className="flex items-start justify-between gap-3 border-b border-neutral-100 px-4 py-3 sm:gap-4 sm:px-6 sm:py-5">
           <div className="min-w-0">
@@ -1699,7 +1702,8 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 });
 
@@ -1858,13 +1862,15 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
       blockedByTaskIdsText: draft.blockedByTaskIdsText.trim(),
     });
   };
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-2 py-3 backdrop-blur-sm sm:px-4 sm:py-6">
+  return createPortal(
+    <div className="aglit-motion-fade fixed inset-0 z-[100010] flex items-center justify-center bg-black/35 px-2 py-3 sm:px-4 sm:py-6">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-settings-dialog-title"
-        className="flex max-h-[calc(100vh-1rem)] w-full max-w-[900px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl sm:max-h-[calc(100vh-2rem)]"
+        data-appearance-surface="dialog"
+        data-dialog-layout="modal"
+        className="aglit-motion-dialog flex max-h-[calc(100vh-1rem)] w-full max-w-[900px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl sm:max-h-[calc(100vh-2rem)]"
       >
         <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-4 py-4 sm:px-6 sm:py-5">
           <div className="min-w-0">
@@ -2151,7 +2157,8 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
         </form>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 });
 

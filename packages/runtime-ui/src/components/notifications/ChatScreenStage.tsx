@@ -1,20 +1,22 @@
 import type { LiveStream } from '@aglit-ai/types';
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Send } from 'lucide-react';
+import { ChevronDown, ChevronUp, Send } from 'lucide-react';
 import { runtimeAPI } from '../../api/runtime-api';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { getLatestTerminalText, getLatestVisualPath, isTerminalStream } from '../../stores/liveStreamStore';
 import { fetchTextWithSignedHeaders, resolveSessionAssetSrc, SecureImage } from '../shared/SecureMedia';
 import { appendSessionAssetDeviceScope } from '../shared/secureMediaRouting';
 import { SwipeDecision } from '../SwipeDecision';
+import { LiquidGlass } from '../glass/LiquidGlass';
+import { buildChatScreenPath } from '../OversightOpenScreen';
+import { navigateWithinApp } from '../../utils/appNavigation';
+import { ChatTimelinePane } from './ChatTimelinePane';
 
 export type ChatScope = { deviceId: string; employeeId: string; sessionId: string };
 
-/** Frosted surfaces over a live screen. Light glass keeps the app's existing controls readable. */
-export const glassCardClass =
-  'border border-white/70 bg-white/[0.86] text-neutral-950 shadow-[0_10px_40px_rgba(0,0,0,0.22)] backdrop-blur-2xl backdrop-saturate-150';
-export const glassPillClass = 'border border-white/25 bg-black/45 text-white backdrop-blur-xl';
+/** Smoked glass for the pills over the screen. */
+export const glassPillClass = 'border border-white/25 bg-black/45 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-xl backdrop-saturate-150';
 
 type Screen =
   | { kind: 'terminal'; text: string; label: string }
@@ -69,11 +71,11 @@ export function GlassComposer({ value, onChange, onSubmit, placeholder, disabled
   value: string; onChange: (value: string) => void; onSubmit: () => void;
   placeholder: string; disabled?: boolean; busy?: boolean; label: string;
 }) {
-  return <form data-swipe-ignore className="flex items-center gap-2 rounded-full border border-neutral-200 bg-white/80 py-1 pl-4 pr-1"
+  return <form data-swipe-ignore className="aglit-glass-inset flex items-center gap-2 rounded-full py-1 pl-4 pr-1"
     onSubmit={event => { event.preventDefault(); if (value.trim() && !disabled) onSubmit(); }}>
     <input value={value} disabled={disabled} aria-label={label} placeholder={placeholder} maxLength={4000}
       enterKeyHint="send" onChange={event => onChange(event.target.value)}
-      className="min-w-0 flex-1 bg-transparent py-1.5 text-base text-neutral-950 placeholder:text-neutral-500 focus:outline-none sm:text-sm" />
+      className="min-w-0 flex-1 bg-transparent py-1.5 text-base text-[var(--aglit-color-text)] placeholder:text-[var(--aglit-color-secondary)] focus:outline-none sm:text-sm" />
     <button type="submit" aria-label="Send" disabled={disabled || !value.trim()}
       className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-neutral-950 text-white disabled:opacity-30">
       {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Send size={15} aria-hidden="true" />}
@@ -88,14 +90,16 @@ export function GlassComposer({ value, onChange, onSubmit, placeholder, disabled
  * by the caller.
  */
 /** What the dialog puts around every card: the pager, the card's header and a passing notice. */
-export type StageChrome = { top?: ReactNode; header?: ReactNode; notice?: ReactNode };
+export type StageChrome = { top?: ReactNode; header?: ReactNode; notice?: ReactNode; onOpenScreen?: () => void };
 
 export type StageSwipe = {
   onApprove: () => void; onReject: () => void; disabled?: boolean; approveLabel?: string; rejectLabel?: string;
 };
 
-export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe, className = '' }: {
+export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, className = '' }: {
   scope: ChatScope;
+  /** Tapping the screen behind the card opens the live stream full screen; this runs first (e.g. closes the dialog). */
+  onOpenScreen?: () => void;
   /** Swipe the card right/left as a shortcut for its primary decision. */
   swipe?: StageSwipe;
   employeeName?: string;
@@ -113,6 +117,7 @@ export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe,
     placeholderData: previous => previous,
   });
   const data = screen.data;
+  const screenHref = buildChatScreenPath(scope);
   // The terminal's last lines sit just above the card instead of behind it.
   const cardBox = useRef<HTMLDivElement>(null);
   const [cardHeight, setCardHeight] = useState(0);
@@ -123,21 +128,43 @@ export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe,
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-neutral-900 ${className}`}>
-    <div aria-hidden="true" className="absolute inset-0">
+  // The arrow above the card shows the chat's own timeline over the screen for a
+  // quick audit; it is read the first time it is opened.
+  const [showChat, setShowChat] = useState(false);
+  const [chatOpened, setChatOpened] = useState(false);
+  const toggleChat = () => { setChatOpened(true); setShowChat(value => !value); };
+  // With no screen to show (none recorded, or it could not load), the chat itself is
+  // the background instead of an empty dark panel.
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const noScreen = data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError);
+  const chatShown = showChat || noScreen;
+  return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
+    <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
+      className="absolute inset-0 block cursor-pointer"
+      onClick={event => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        onOpenScreen?.();
+        if (!navigateWithinApp(screenHref)) window.location.assign(screenHref);
+      }}>
       {data?.kind === 'terminal' ? <pre style={{ paddingBottom: cardHeight + 20 }} className="h-full overflow-hidden whitespace-pre-wrap break-all bg-[#111214] px-4 pt-16 font-mono text-[11px] leading-5 text-neutral-300 [display:flex] [flex-direction:column] [justify-content:flex-end]">{data.text}</pre>
-        : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager" />
-          : <div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />}
+        : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
+          errorFallback={<ScreenFailed onFail={() => setFailedSrc(data.src)} />} />
+          : <div className="h-full w-full" />}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
+    </a>
+    {(chatOpened || noScreen) && <section aria-label="Chat timeline" hidden={!chatShown} className="absolute inset-0 z-[5]">
+      <ChatTimelinePane scope={scope} active topInset={56} bottomInset={cardHeight + 60} />
+    </section>}
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
+      <div className="pointer-events-auto">{top}</div>
     </div>
-    <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
-    <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 p-3">
-      <span className={`inline-flex min-w-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium ${glassPillClass}`}>
-        <span className={`size-1.5 shrink-0 rounded-full ${screen.isError ? 'bg-neutral-400' : 'animate-pulse bg-red-500'}`} />
-        <span className="truncate">{[employeeName, data?.label].filter(Boolean).join(' · ') || 'Screen'}</span>
-      </span>
-      {top}
-    </div>
-    {notice && <div role="status" className={`absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
+    {notice && <div role="status" className={`pointer-events-none absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
+    {!noScreen && <button type="button" onClick={toggleChat} aria-expanded={showChat}
+      aria-label={showChat ? 'Back to the screen' : 'Show the chat'} style={{ bottom: cardHeight + 20 }}
+      className={`absolute left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center gap-1 rounded-full px-3.5 text-xs font-medium ${glassPillClass}`}>
+      {showChat ? <><ChevronDown size={14} aria-hidden="true" /> Screen</> : <><ChevronUp size={14} aria-hidden="true" /> Chat</>}
+    </button>}
     <div ref={cardBox} className="absolute inset-x-3 bottom-3 z-10">
       {swipe ? <SwipeDecision {...swipe} disabled={swipe.disabled} className="rounded-[1.4rem]" surfaceClassName="" showHint={false}>
         <CardSurface>{card}</CardSurface>
@@ -146,25 +173,14 @@ export function ChatScreenStage({ scope, employeeName, top, card, notice, swipe,
   </div>;
 }
 
-// The glass card stays light over any screen, so the app's controls inside it keep
-// their light-theme colours even when the rest of the app is dark.
-const LIGHT_TOKENS = {
-  colorScheme: 'light',
-  '--aglit-color-surface': '#ffffff', '--aglit-color-surface-rgb': '255 255 255',
-  '--aglit-color-raised': '#f5f5f5', '--aglit-color-raised-rgb': '245 245 245',
-  '--aglit-color-text': '#171717', '--aglit-color-text-rgb': '23 23 23',
-  '--aglit-color-secondary': '#525252', '--aglit-color-border': '#d4d4d4',
-  '--aglit-color-primary': '#171717', '--aglit-color-on-primary': '#ffffff',
-  '--aglit-color-link': '#075985', '--aglit-color-focus': '#171717',
-  '--aglit-color-success': '#166534', '--aglit-color-success-surface': '#dcfce7', '--aglit-color-on-success': '#ffffff',
-  '--aglit-color-warning': '#854d0e', '--aglit-color-danger': '#991b1b', '--aglit-color-info': '#075985',
-  '--aglit-color-accent': '#2563eb', '--aglit-color-on-accent': '#ffffff',
-  '--aglit-color-accent-surface': '#e8f0fd', '--aglit-color-accent-border': '#bdcfee',
-  '--aglit-color-code': '#f5f5f5', '--aglit-color-on-code': '#29292e',
-} as CSSProperties;
+/** Reports a screenshot that could not load, so the stage shows the chat instead. */
+function ScreenFailed({ onFail }: { onFail: () => void }) {
+  useEffect(() => { onFail(); }, [onFail]);
+  return null;
+}
 
 function CardSurface({ children }: { children: ReactNode }) {
-  return <section style={LIGHT_TOKENS} className={`max-h-[min(70vh,34rem)] space-y-3 overflow-y-auto overscroll-contain rounded-[1.4rem] p-4 ${glassCardClass}`}>
+  return <LiquidGlass className="aglit-card-enter max-h-[min(70vh,34rem)] space-y-3 overflow-y-auto overscroll-contain rounded-[1.4rem] p-4">
     {children}
-  </section>;
+  </LiquidGlass>;
 }

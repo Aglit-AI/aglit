@@ -9,6 +9,7 @@ import { UserInformationService } from '../core/services/user-information-servic
 import {
   AuthorizationService,
   createAuthorizationService,
+  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
 } from '../services/authorization-service';
 import {
   canManageScopedMembership,
@@ -836,11 +837,25 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
     return c.json({ success: false, error: 'Invalid or expired access token' }, 401);
   }
 
-  if ((await accountPasskeyPolicy(c.env, googleUserInfo.email)).enabled)
+  const policy = await accountPasskeyPolicy(c.env, googleUserInfo.email);
+  if (policy.enabled)
     return c.json({ success: false, error: 'Passkey verification required. Sign in to Aglit again.' }, 401);
   const existingUser = await userService.getUserByEmail(googleUserInfo.email);
   if (!existingUser) {
     return c.json({ success: false, error: 'User account not found' }, 404);
+  }
+  const linkedGoogleAccount = googleUserInfo.verified_email && googleUserInfo.id && c.env.PASSKEY_STATE
+    ? await userService.getUserByOAuthSubject('google', googleUserInfo.id)
+    : null;
+  const linkedAccountRevoked = linkedGoogleAccount && linkedGoogleAccount.email.toLowerCase() !== existingUser.email.toLowerCase() &&
+    (await accountPasskeyPolicy(c.env, linkedGoogleAccount.email)).sessionAllowed === false;
+  if (policy.sessionAllowed === false || linkedAccountRevoked) {
+    const sessionToken = c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER) || authService.extractSessionFromCookie(cookieHeader);
+    const session = sessionToken ? await authService.validateSession(sessionToken, { throwOnUnavailable: true }) : null;
+    if (!session || session.userId !== existingUser.id || session.email.toLowerCase() !== existingUser.email.toLowerCase() ||
+        (linkedAccountRevoked && session.userId !== linkedGoogleAccount.id)) {
+      return c.json({ success: false, error: 'Sign in again to establish an account session.', code: 'account_session_required' }, 401);
+    }
   }
 
   const authenticatedUser = {

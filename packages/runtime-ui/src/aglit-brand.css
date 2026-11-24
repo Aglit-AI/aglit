@@ -239,9 +239,6 @@
 
 /* Phone composer: the selector chips and the input card sit straight on the
    page. The shared gradient surface is for wider layouts only. */
-@media (max-width: 640px) {
-  html body .aglit-new-chat-composer-surface { background: none; box-shadow: none; }
-}
 html[data-aglit-mobile-layout='true'] body .aglit-new-chat-composer-surface,
 html.aglit-mobile-webview-embed body .aglit-new-chat-composer-surface { background: none; box-shadow: none; }
 
@@ -415,4 +412,225 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge {
 /* One stream: the Employee selector already names it, so drop the preview label. */
 .aglit-new-chat-stream-stage:is([data-stream-count='0'], [data-stream-count='1']) .stream-preview-label {
   display: none;
+}
+
+/* Dialogs and menus: liquid glass. Floating surfaces are translucent with a
+   strong blur so the page underneath shows through; full-page phone dialogs
+   stay opaque. The backdrop only dims, it no longer blurs. */
+:root {
+  --aglit-ease-spring: cubic-bezier(0.32, 1.25, 0.6, 1);
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.88);
+  --aglit-glass-edge: rgb(255 255 255 / 0.55);
+  --aglit-glass-filter: blur(28px) saturate(1.8);
+}
+html.dark {
+  --aglit-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.86);
+  --aglit-glass-edge: rgb(255 255 255 / 0.09);
+}
+:root:root :is(.aglit-overlay-surface, [data-appearance-surface='dialog'])[data-dialog-layout='modal'],
+:root:root .aglit-overlay-surface[data-responsive-overlay-layout='desktop']:not([data-dialog-layout]) {
+  background-color: var(--aglit-glass-fill);
+  -webkit-backdrop-filter: var(--aglit-glass-filter);
+  backdrop-filter: var(--aglit-glass-filter);
+  border-color: var(--aglit-glass-edge);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 30px 80px -30px rgb(0 0 0 / 0.45);
+}
+:root:root :is(.aglit-overlay-surface, [data-appearance-surface='dialog'])[data-dialog-layout='modal'] :is(header, footer, [data-responsive-overlay-header]),
+:root:root .aglit-overlay-surface[data-responsive-overlay-layout='desktop']:not([data-dialog-layout]) :is(header, footer, [data-responsive-overlay-header]) {
+  background-color: transparent;
+}
+[data-dialog-root='true'].aglit-motion-fade {
+  background-color: rgb(0 0 0 / 0.28);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.dark [data-dialog-root='true'].aglit-motion-fade { background-color: rgb(0 0 0 / 0.42); }
+
+/* Dialog motion: a light spring in, a quick fade and shrink out. */
+@keyframes aglit-dialog-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aglit-fade-out { to { opacity: 0; } }
+.aglit-motion-dialog { animation: aglit-dialog-in 260ms var(--aglit-ease-spring) both; }
+[data-motion-state='closed'] .aglit-motion-dialog { animation: aglit-pop-out 160ms ease-in both; }
+.aglit-motion-fade[data-motion-state='closed'] { animation: aglit-fade-out 170ms ease-in both; }
+@media (prefers-reduced-motion: reduce) {
+  .aglit-motion-dialog, [data-motion-state='closed'] .aglit-motion-dialog,
+  .aglit-motion-fade[data-motion-state='closed'] { animation: none; }
+}
+
+/* Glass reaches inside dialogs: header strips are clear and cards/inputs are
+   translucent, so the blurred page shows through the whole panel. */
+:root:root :is([data-dialog-layout='modal'], .aglit-overlay-surface[data-responsive-overlay-layout='desktop']:not([data-dialog-layout]),
+  .aglit-dialog-mobile-page, .aglit-motion-page[data-motion-state]) .bg-white {
+  background-color: rgb(var(--aglit-color-raised-rgb) / 0.6) !important;
+}
+:root:root:root:root:root :is([data-dialog-layout], .aglit-overlay-surface) > :is(.bg-white.flex-shrink-0, .bg-white.flex-none) {
+  background-color: transparent !important;
+}
+/* Full-page phone dialogs and menus are glass sheets too: mostly opaque for
+   legibility, with the app faintly visible through a heavy blur. */
+:root:root [data-dialog-root='true'].aglit-dialog-mobile-page,
+:root:root .aglit-motion-page[data-motion-state] {
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.88) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(1.7);
+  backdrop-filter: blur(36px) saturate(1.7);
+}
+:root:root:root:root:root :is(.aglit-dialog-mobile-page, .aglit-motion-page[data-motion-state]) :is([data-dialog-layout], .aglit-overlay-surface) {
+  background-color: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* The employee picker is its own panel; give it the same glass as menus. */
+:root:root [data-employee-selector-dialog='true'] {
+  background-color: var(--aglit-glass-fill) !important;
+  -webkit-backdrop-filter: var(--aglit-glass-filter);
+  backdrop-filter: var(--aglit-glass-filter);
+  border-color: var(--aglit-glass-edge);
+}
+
+/* Menus hold short text over busy content (desktop streams), so they use a
+   denser glass than dialogs: still frosted, but readable at a glance. */
+:root {
+  --aglit-menu-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.92);
+}
+html.dark {
+  --aglit-menu-glass-fill: rgb(var(--aglit-color-surface-rgb) / 0.9);
+}
+:root:root:root .aglit-motion-pop > .aglit-overlay-surface,
+:root:root:root [data-employee-selector-dialog="true"] {
+  background-color: var(--aglit-menu-glass-fill) !important;
+}
+:root:root:root .aglit-motion-pop > .aglit-overlay-surface .bg-white {
+  background-color: transparent !important;
+}
+:root:root:root .aglit-motion-page[data-motion-state] {
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.9) !important;
+}
+
+/* Chat live screens: the usual preview tiles at a smaller size, titles kept.
+   Mouse hover or a long press on touch expands the same tiles in place into a
+   glass tray at full size; the row scrolls sideways by swipe, trackpad, wheel,
+   or the hover-revealed scrollbar. */
+.aglit-stream-tray-root { display: flex; align-items: center; min-width: 0; max-width: 100%; }
+.aglit-stream-strip {
+  display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 68px;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+.aglit-stream-tray-panel { min-width: 0; max-width: 100%; border: 1px solid transparent; border-radius: 16px; }
+.aglit-stream-tray-row {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+}
+.aglit-stream-tray-row::-webkit-scrollbar { display: none; }
+.aglit-stream-tray-root:not([data-open]) .aglit-stream-tray-row { zoom: 0.6; gap: 10px; }
+/* Undo most of the shrink on the title and live dot so they stay readable. */
+.aglit-stream-tray-root:not([data-open]) :is(.stream-preview-label, [role='status'][aria-label='Live']) { zoom: 1.5; }
+.aglit-stream-tray-root:not([data-open]) :is([data-testid='open-stream-audit'], [data-testid='collapsed-preview-loading'] > div) { display: none; }
+.aglit-stream-tray-root:not([data-open]) .stream-preview-card { transition: transform 120ms var(--aglit-ease-out); }
+.aglit-stream-tray-root:not([data-open]) .stream-preview-card:active { transform: scale(0.97); }
+.aglit-stream-tray-root:not([data-open]) .aglit-horizontal-scrollbar { display: none; }
+.aglit-stream-tray-root[data-open] .aglit-stream-tray-panel {
+  position: absolute; left: 0.25rem; top: 2px; z-index: 40; width: max-content; max-width: calc(100% - 0.5rem);
+  padding: 6px 6px 10px;
+  background-color: var(--aglit-menu-glass-fill, rgb(var(--aglit-color-surface-rgb) / 0.92));
+  -webkit-backdrop-filter: var(--aglit-glass-filter); backdrop-filter: var(--aglit-glass-filter);
+  border-color: var(--aglit-glass-edge, rgb(var(--aglit-color-border-rgb)));
+  box-shadow: 0 18px 50px -22px rgb(0 0 0 / 0.5);
+  transform-origin: top left;
+  animation: aglit-stream-tray-in 220ms var(--aglit-ease-spring) both;
+}
+@keyframes aglit-stream-tray-in { from { opacity: 0.4; transform: scale(0.94); } }
+.aglit-stream-tray-panel .aglit-horizontal-scrollbar {
+  position: absolute; left: 10px; right: 10px; bottom: 1px; opacity: 0;
+  transition: opacity 160ms var(--aglit-ease-out);
+}
+.aglit-stream-tray-panel .aglit-horizontal-scrollbar:disabled { display: none; }
+.aglit-stream-tray-panel:hover .aglit-horizontal-scrollbar:not(:disabled) { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .aglit-stream-tray-root[data-open] .aglit-stream-tray-panel { animation: none; }
+}
+
+/* Mini (docked) chats: less text. Sender names stay because reassigned chats
+   can have several agents and people; the time shows on hovering the name.
+   Small stream tiles drop their title pill; hover or long press shows it. */
+.aglit-web-mini-chat-dialog [data-message-timestamp] { display: none; }
+/* Mini chats keep the sender name above each message but drop its avatar. */
+.aglit-web-mini-chat-dialog [data-message-sender-row] .aglit-participant-avatar { display: none; }
+.aglit-stream-tray-root:not([data-open]) .stream-preview-label { display: none; }
+
+/* Mini chat cards: a little more glass so the page shows through, with text
+   kept on a dense enough fill to read. */
+:root:root .aglit-web-mini-chat.aglit-remote-chat-light-theme {
+  --aglit-chat-glass-opacity: 0.92;
+  -webkit-backdrop-filter: blur(30px) saturate(1.7);
+  backdrop-filter: blur(30px) saturate(1.7);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:root .aglit-web-mini-chat.aglit-remote-chat-light-theme { --aglit-chat-glass-opacity: 1; }
+}
+/* New chat composer: the outer glass owns the gradient. Dark mode painted the
+   typing area solid, which left a hard line halfway down the composer. */
+:root:root.dark .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  background-color: transparent;
+  box-shadow: none;
+}
+/* Mini chats: messages scroll under the live-stream strip, which sits on a
+   frosted fade into the card instead of a hard edge. */
+.aglit-web-mini-chat-dialog .aglit-stream-strip-overlay {
+  position: absolute;
+  inset: 0 0 auto 0;
+  padding-bottom: 22px;
+}
+.aglit-web-mini-chat-dialog .aglit-stream-strip-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(to bottom,
+    rgb(var(--aglit-color-surface-rgb) / 0.6) 0%,
+    rgb(var(--aglit-color-surface-rgb) / 0.38) 62%,
+    rgb(var(--aglit-color-surface-rgb) / 0) 100%);
+  -webkit-backdrop-filter: blur(8px) saturate(1.4);
+  backdrop-filter: blur(8px) saturate(1.4);
+  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent);
+  mask-image: linear-gradient(to bottom, #000 58%, transparent);
+}
+.aglit-web-mini-chat-dialog :has(> .aglit-stream-strip-overlay) .session-timeline-virtuoso {
+  padding-top: 80px;
+  scroll-padding-top: 80px;
+}
+/* User messages read at regular weight; only the sender name is semibold. */
+:root .chat-message-user-text:not(.font-semibold, .font-bold) { font-weight: 400; }
+/* Chat search: matched words are marked in the ink colour, not yellow. */
+.aglit-search-highlight { background-color: rgb(0 0 0 / 0.08); font-weight: 600; }
+html.dark .aglit-search-highlight { background-color: rgb(255 255 255 / 0.14); color: rgb(245 245 245); }
+/* Recent chats is a long list of text over busy pages: nearly solid glass. */
+:root:root:root .aglit-motion-pop > .aglit-overlay-surface:has(> .aglit-header-chat-panel) { background-color: rgb(var(--aglit-color-surface-rgb) / 0.96) !important; }
+/* Recent chats on phones: one glass sheet. The panel inside adds no fill of
+   its own, and the sheet is light enough to show the page blurred behind. */
+:root:root:root .aglit-motion-page[data-motion-state]:has(.aglit-header-chat-panel) {
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.8) !important;
+}
+:root:root:root:root:root .aglit-header-chat-panel > [role="dialog"] > .bg-white {
+  background-color: transparent !important;
+}
+/* Minimized chats show Needs input / Approval needed as a pill on the right. */
+html.dark .aglit-chat-attention-pill[data-attention='input'] { background-color: rgb(255 255 255 / 0.12); color: rgb(245 245 245); }
+/* The chat title (task ID, title, employee) opens the chat settings dialog. */
+.aglit-chat-header-title-button { transition: opacity 140ms var(--aglit-ease-out); }
+.aglit-chat-header-title-button:not(:disabled):hover { opacity: 0.75; }
+.aglit-chat-header-title-button:focus-visible { outline: 2px solid rgb(var(--aglit-color-focus-rgb)); outline-offset: 2px; }
+/* Full-page dialogs (phone width or explicit full screen) are glass sheets
+   too, matching the phone pages: dense enough to read, page faintly visible. */
+:root:root :is(.aglit-overlay-surface, [data-appearance-surface="dialog"])[data-dialog-layout="compact-fullscreen"] {
+  background-color: rgb(var(--aglit-color-surface-rgb) / 0.92) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(1.7);
+  backdrop-filter: blur(36px) saturate(1.7);
+}
+:root:root [data-dialog-layout="compact-fullscreen"] .bg-white {
+  background-color: rgb(var(--aglit-color-raised-rgb) / 0.6) !important;
 }

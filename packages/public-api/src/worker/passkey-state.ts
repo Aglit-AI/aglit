@@ -1,6 +1,7 @@
 import { ACCOUNT_PASSKEY_RP_ID, ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
 import { createAuthorizationService } from '../services/authorization-service';
-import { publishSessionPolicy, registerAccountSession } from '../services/session-authority';
+import type { SessionObservation } from '../services/passkey-service';
+import { publishSessionPolicy, readKnownAccountSessionValidity, registerAccountSession } from '../services/session-authority';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import {
   generateAuthenticationOptions, generateRegistrationOptions,
@@ -15,9 +16,18 @@ const MAX_KEYS = 8;
 const MAX_TICKETS = 12;
 type Credential = Omit<WebAuthnCredential, 'publicKey'> & { publicKey: number[] };
 type Policy = { enabled: boolean; version: string; credentials: Credential[]; rpID?: string; enrollmentSessionId?: string };
+type SessionCutoff = { generation: string; retainedSessionId: string };
+type OAuthRefreshBinding = { provider: string; digest: string };
+type OAuthRefreshOwner = { sessionId: string; generation?: string; expiresAt: string } | { sessionId: null };
+type ObservedSession = SessionObservation & { sessionId: string; generation?: string; lastActivityAt: string };
+const SESSION_OBSERVATION_PREFIX = 'observed-session:';
+const SESSION_ACTIVITY_INTERVAL = 5 * 60_000;
+const sessionAllowed = (cutoff: SessionCutoff | undefined, proof: { generation?: unknown; sessionId?: unknown }) =>
+  !cutoff || proof.generation === cutoff.generation || proof.sessionId === cutoff.retainedSessionId;
 type Ticket = {
   browserSecret: string; pollSecret: string; expires: number; attempts: number;
   mode: 'login' | 'enroll'; origin: string; email: string; sessionId: string; sessionToken: string;
+  generation?: string;
   policyVersion: string; payload: Record<string, unknown>; challenge?: string; challengeExpires?: number; verified?: boolean;
 };
 const emptyPolicy = (): Policy => ({ enabled: false, version: '', credentials: [] });
@@ -41,6 +51,19 @@ export class PasskeyState {
       if (authority && accountId)
         await publishSessionPolicy(authority, accountId, current.version, current.enrollmentSessionId);
     };
+    const knownSessionValidity = async (sessionId: unknown) =>
+      authority && accountId && typeof sessionId === 'string' && sessionId.length > 0 && sessionId.length <= 256
+        ? await readKnownAccountSessionValidity(authority, accountId, sessionId) : undefined;
+    const cutoffAllows = async (proof: { sessionId?: unknown; generation?: unknown }) =>
+      sessionAllowed(await this.ctx.storage.get<SessionCutoff>('session-cutoff'), proof);
+    const policyForSession = async (sessionId: unknown, version: unknown, generation: unknown) => {
+      const sessionValid = await knownSessionValidity(sessionId);
+      return {
+        enabled: policy.enabled, version: policy.version, count: policy.credentials.length,
+        allowed: sessionValid !== false && (!policy.enabled || version === policy.version || sessionId === policy.enrollmentSessionId),
+        sessionValid, sessionAllowed: await cutoffAllows({ sessionId, generation }),
+      };
+    };
     if (path === '/session') {
       if (!authority || !accountId || typeof body.sessionId !== 'string' ||
           !Number.isSafeInteger(body.expiresAt) || body.expiresAt <= Date.now()) return invalid();
@@ -51,20 +74,136 @@ export class PasskeyState {
     if (path === '/policy') {
       // Reconcile an interrupted enrollment before reporting its current policy.
       await publishPolicy(policy);
-      return json({ enabled: policy.enabled, version: policy.version, count: policy.credentials.length,
-        allowed: !policy.enabled || body.version === policy.version || body.sessionId === policy.enrollmentSessionId });
+      const current = await policyForSession(body.sessionId, body.version, body.generation);
+      const observation = body.observation as SessionObservation | undefined;
+      if (current.allowed && current.sessionAllowed && accountId && typeof body.sessionId === 'string' && observation &&
+          Number.isFinite(Date.parse(observation.createdAt)) && Date.parse(observation.expiresAt) > Date.now()) {
+        const key = SESSION_OBSERVATION_PREFIX + body.sessionId;
+        const previous = await this.ctx.storage.get<ObservedSession>(key);
+        const expiresAt = previous && Date.parse(previous.expiresAt) >= Date.parse(observation.expiresAt)
+          ? previous.expiresAt : observation.expiresAt;
+        if (!previous || previous.expiresAt !== expiresAt || previous.generation !== body.generation ||
+            Date.now() - Date.parse(previous.lastActivityAt) >= SESSION_ACTIVITY_INTERVAL) {
+          await this.ctx.storage.put<ObservedSession>(key, {
+            ...previous, ...observation, sessionId: body.sessionId, generation: body.generation,
+            createdAt: previous?.createdAt ?? observation.createdAt,
+            expiresAt,
+            lastActivityAt: new Date().toISOString(),
+          });
+        }
+      }
+      return json(current);
+    }
+    if (path === '/observed-sessions') {
+      if (!accountId || !/^[a-f0-9]{64}$/.test(accountId) || typeof body.sessionId !== 'string') return invalid();
+      const cutoff = await this.ctx.storage.get<SessionCutoff>('session-cutoff');
+      if (!sessionAllowed(cutoff, body)) return invalid();
+      const records = await this.ctx.storage.list<ObservedSession>({ prefix: SESSION_OBSERVATION_PREFIX });
+      const sessions: Array<Omit<ObservedSession, 'generation'> & { current: boolean }> = [];
+      const expired: string[] = [];
+      for (const [key, record] of records) {
+        if (Date.parse(record.expiresAt) <= Date.now() || !sessionAllowed(cutoff, record)) {
+          expired.push(key);
+          continue;
+        }
+        const { generation: _generation, ...details } = record;
+        sessions.push({ ...details, current: record.sessionId === body.sessionId });
+      }
+      for (let offset = 0; offset < expired.length; offset += 100) {
+        await this.ctx.storage.delete(expired.slice(offset, offset + 100));
+      }
+      return json({ sessions });
+    }
+    if (path === '/session-cutoff' || path === '/session-cutoff/revoke-others') {
+      if (!accountId || !/^[a-f0-9]{64}$/.test(accountId)) return invalid();
+      if (path === '/session-cutoff') {
+        const cutoff = await this.ctx.storage.get<SessionCutoff>('session-cutoff');
+        return json({ allowed: sessionAllowed(cutoff, body), generation: cutoff?.generation });
+      }
+      const retainedSessionId = body.sessionId;
+      if (typeof retainedSessionId !== 'string' || !retainedSessionId) return invalid();
+      const generation = await this.ctx.storage.transaction(async storage => {
+        const cutoff = await storage.get<SessionCutoff>('session-cutoff');
+        if (!sessionAllowed(cutoff, body)) return null;
+        const nextGeneration = crypto.randomUUID();
+        await storage.put<SessionCutoff>('session-cutoff', { generation: nextGeneration, retainedSessionId });
+        return nextGeneration;
+      });
+      return generation ? json({ generation }) : invalid();
+    }
+    if (path === '/session-oauth-refresh') {
+      if (!accountId || !/^[a-f0-9]{64}$/.test(accountId) ||
+          !['google', 'apple', 'microsoft', 'x'].includes(body.provider) ||
+          typeof body.digest !== 'string' || !/^[a-f0-9]{64}$/.test(body.digest) ||
+          (body.nextDigest !== undefined && !/^[a-f0-9]{64}$/.test(body.nextDigest))) return invalid();
+      const cutoff = await this.ctx.storage.get<SessionCutoff>('session-cutoff');
+      const hasSession = typeof body.sessionId === 'string' && body.sessionId.length > 0 && body.sessionId.length <= 128;
+      const digestKey = (digest: string) => `session-oauth-owner:${body.provider}:${digest}`;
+      const indexed = await this.ctx.storage.get<OAuthRefreshOwner>(digestKey(body.digest));
+      const owner = hasSession ? { sessionId: body.sessionId as string, generation: body.generation, expiresAt: body.expiresAt } : indexed;
+      if (!owner?.sessionId) return json({ allowed: body.operation === 'refresh' && !indexed && !cutoff });
+      if ((cutoff && !hasSession && !owner.generation) || !sessionAllowed(cutoff, owner) ||
+          !Number.isFinite(Date.parse(owner.expiresAt)) || Date.parse(owner.expiresAt) <= Date.now()) {
+        return json({ allowed: false });
+      }
+      const key = `session-oauth-refresh:${owner.sessionId}`;
+      const previous = await this.ctx.storage.get<OAuthRefreshBinding>(key);
+      const ownerForDigest = (existing?: OAuthRefreshOwner): OAuthRefreshOwner =>
+        existing && existing.sessionId !== owner.sessionId ? { sessionId: null } : owner;
+      if (body.operation === 'issue') {
+        if (!hasSession || previous) return json({ allowed: false });
+        await this.ctx.storage.put({
+          [key]: { provider: body.provider, digest: body.digest },
+          [digestKey(body.digest)]: ownerForDigest(indexed),
+        });
+        return json({ allowed: true });
+      }
+      if (body.operation !== 'refresh') return invalid();
+      if (!previous) {
+        const retainedSession = cutoff?.retainedSessionId === owner.sessionId;
+        if (indexed || (cutoff && (!retainedSession || body.verifiedIdentity !== true))) return json({ allowed: false });
+        if (!hasSession || body.verifiedIdentity !== true) return json({ allowed: true });
+        const nextDigest = body.nextDigest ?? body.digest;
+        const nextKey = digestKey(nextDigest);
+        if (nextDigest !== body.digest && await this.ctx.storage.get<OAuthRefreshOwner>(nextKey)) {
+          return json({ allowed: false });
+        }
+        await this.ctx.storage.put({
+          [key]: { provider: body.provider, digest: nextDigest },
+          [digestKey(body.digest)]: owner,
+          [nextKey]: owner,
+        });
+        return json({ allowed: true, sessionId: owner.sessionId, sessionGeneration: owner.generation });
+      }
+      if (previous.provider !== body.provider || previous.digest !== body.digest)
+        return json({ allowed: false });
+      if (body.nextDigest && body.nextDigest !== previous.digest) {
+        const nextKey = digestKey(body.nextDigest);
+        const nextOwner = await this.ctx.storage.get<OAuthRefreshOwner>(nextKey);
+        await this.ctx.storage.put({
+          [key]: { provider: previous.provider, digest: body.nextDigest },
+          [digestKey(body.digest)]: ownerForDigest(indexed),
+          [nextKey]: ownerForDigest(nextOwner),
+        });
+      } else if (!indexed || (indexed.sessionId === owner.sessionId &&
+          Date.parse(indexed.expiresAt) < Date.parse(owner.expiresAt))) {
+        await this.ctx.storage.put(digestKey(body.digest), owner);
+      }
+      return json({ allowed: true, sessionId: owner.sessionId, sessionGeneration: owner.generation });
     }
     if (path === '/disable') {
+      if (await knownSessionValidity(body.sessionId) === false || !await cutoffAllows(body)) return invalid();
       // The worker already proved a fresh, non-impersonated account session.
       if (policy.enabled && body.version !== policy.version && body.sessionId !== policy.enrollmentSessionId) return invalid();
-      await this.ctx.storage.put('policy', emptyPolicy());
-      await this.ctx.storage.deleteAll();
+      const tickets = await this.ctx.storage.list({ prefix: 'ticket:' });
+      await this.ctx.storage.delete(['policy', 'webauthn-user', ...tickets.keys()]);
       await publishPolicy(emptyPolicy());
       return json({ enabled: false, count: 0 });
     }
     if (path === '/issue') {
       if (!['login', 'enroll'].includes(body.mode) || typeof body.origin !== 'string' ||
           typeof body.email !== 'string' || typeof body.sessionId !== 'string' || typeof body.sessionToken !== 'string' || !body.payload) return invalid();
+      if (await knownSessionValidity(body.sessionId) === false || !await cutoffAllows(body)) return invalid();
       if (body.mode === 'enroll' && (policy.credentials.length >= MAX_KEYS ||
           (policy.enabled && body.version !== policy.version && body.sessionId !== policy.enrollmentSessionId))) return invalid();
       const tickets = await this.ctx.storage.list<Ticket>({ prefix: 'ticket:', limit: MAX_TICKETS + 1 });
@@ -76,7 +215,9 @@ export class PasskeyState {
       const pollSecret = crypto.randomUUID();
       const ticket: Ticket = { browserSecret, pollSecret, expires: Date.now() + (body.mode === 'enroll' ? ENROLLMENT_TTL : LOGIN_TTL), attempts: 0,
         mode: body.mode, origin: body.origin, email: body.email, sessionId: body.sessionId, sessionToken: body.sessionToken,
+        generation: typeof body.generation === 'string' ? body.generation : undefined,
         policyVersion: policy.version, payload: body.payload };
+      if (await knownSessionValidity(ticket.sessionId) === false) return invalid();
       await this.ctx.storage.put(`ticket:${nonce}`, ticket);
       await this.ctx.storage.setAlarm(ticket.expires);
       return json({ nonce, browserSecret, pollSecret });
@@ -86,9 +227,12 @@ export class PasskeyState {
     const key = `ticket:${nonce}`;
     const ticket = await this.ctx.storage.get<Ticket>(key);
     if (!ticket || ticket.expires <= Date.now() || ticket.policyVersion !== policy.version) return invalid();
+    if (['/options', '/verify', '/complete'].includes(path) &&
+        (await knownSessionValidity(ticket.sessionId) === false || !await cutoffAllows(ticket))) return invalid();
     if (path === '/complete') {
       if (secret !== ticket.pollSecret) return invalid();
       if (!ticket.verified) return json({ pending: true }, 202);
+      if (await knownSessionValidity(ticket.sessionId) === false) return invalid();
       if (ticket.mode === 'enroll') await publishPolicy(policy);
       await this.ctx.storage.delete(key);
       return json({ payload: ticket.payload, version: policy.version, mode: ticket.mode });
@@ -134,7 +278,8 @@ export class PasskeyState {
         // Logout or expiry must revoke enrollment grants before a credential is saved.
         // Policy is checked in this same serialized object; avoid a call back to itself.
         const session = await createAuthorizationService(this.env).validateSession(ticket.sessionToken,
-          { allowUnverifiedPasskey: true, throwOnUnavailable: true });
+          { allowUnverifiedPasskey: true, throwOnUnavailable: true,
+            readPasskeyPolicy: session => policyForSession(session.sessionId, session.passkeyVersion, session.sessionGeneration) });
         if (!session || session.sessionId !== ticket.sessionId || session.email !== ticket.email) return invalid();
         if (policy.credentials.length >= MAX_KEYS) return invalid();
         const result = await verifyRegistrationResponse({ ...expected, response: body.credential as RegistrationResponseJSON });
@@ -157,6 +302,7 @@ export class PasskeyState {
         if (!result.verified) return invalid();
         stored.counter = result.authenticationInfo.newCounter;
       }
+      if (await knownSessionValidity(ticket.sessionId) === false) return invalid();
       ticket.verified = true;
       ticket.policyVersion = policy.version;
       await this.ctx.storage.put({ policy, [key]: ticket });

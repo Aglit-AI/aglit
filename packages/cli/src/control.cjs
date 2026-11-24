@@ -2,10 +2,15 @@
 
 // One authenticated request per connection, with no automatic mutation replay.
 // This is the existing native SDK handshake, not a new localhost HTTP API.
-function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTimeoutMs) {
+function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   // Host serializes this fixed client for its verified guest Node transport.
   // Keep builtins inside the function so bundling cannot leave free aliases.
   const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
+  // Only status gains a bounded setup budget; existing model-discovery behavior is unchanged.
+  const boundedStatusTimeoutMs = action === 'status' ? readTimeoutMs : undefined;
+  if (boundedStatusTimeoutMs !== undefined && (!Number.isInteger(boundedStatusTimeoutMs) ||
+      boundedStatusTimeoutMs < 1 || boundedStatusTimeoutMs > 30000))
+    throw Error('Invalid native read timeout budget');
   const chatEvents = action === 'chat-events';
   if (chatEvents && ![fields.sessionId,fields.employeeId].every(value =>
     typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value)))
@@ -73,8 +78,8 @@ function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTime
     const socket = net.createConnection(config.endpoint);
     let buffer = '', authenticated = false, settled = false;
     // Model discovery and saves can wait for multiple provider catalogs.
-    const timeoutMs = action === 'models-list' && modelDiscoveryTimeoutMs !== undefined
-      ? modelDiscoveryTimeoutMs
+    const timeoutMs = boundedStatusTimeoutMs !== undefined ? boundedStatusTimeoutMs
+      : action === 'models-list' && readTimeoutMs !== undefined ? readTimeoutMs
       // The authenticated publication read can spend 60 seconds on the device relay.
       : action === 'pipelines-cli-acceptance' ? 75_000
       : ['permissions','enroll-team'].includes(action) ? 5 * 60000
@@ -83,6 +88,9 @@ function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTime
       const phase = authenticated ? 'waiting for the reply' : 'waiting for the Desktop handshake';
       const guidance = authenticated ? ' Its outcome may be uncertain. Check aglit status before retrying.' : '';
       const error = Error('Native command timed out (' + action + ', ' + phase + ').' + guidance);
+      // A completed handshake proves this is only a stalled status reply, not an auth denial.
+      if (action === 'status' && boundedStatusTimeoutMs !== undefined && authenticated)
+        error.boundedStatusReadTimeout = true;
       // Only this authenticated read may be retried by publication admission.
       if (action === 'pipelines-cli-acceptance' && authenticated)
         error.authenticatedPublicationReadTimeout = true;

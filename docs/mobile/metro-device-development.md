@@ -19,15 +19,4 @@ The bridge owns every accepted socket. Closing or retargeting a listener destroy
 
 A `/status` response proves availability only. Acceptance requires both physical phones to load the real app, reload, return from background, and recover after a controlled Metro interruption. Record fresh screenshots or video and matching connected-client/bundle logs. Keep authentication failures, WebView/Vite failures, and Appium/WDA control failures distinct from Metro transport failures.
 
-## 2026-09-07 validation
-
-- Focused endpoint/proxy tests passed, including real TCP WebSocket disconnect and server shutdown; 19 existing bridge/iPhone safety tests also passed.
-- Running the canonical launcher against live port 8081 reused the existing workspace Metro without creating another bundler.
-- Updated the local physical-host development bridge (no packaged-app rollout). Kept the existing iPhone network URL and made host localhost:8081 reachable for Android USB reverse.
-- Both actual Hermes clients now appear in the same Metro inspector: iPhone and Pixel XL. Android loaded 2928 modules in 3809 ms after the route repair.
-- Controlled restart of the sole owned Metro restored both inspector clients. Native React Native HMR intentionally requires a reload after a Metro restart; inspector recovery alone is not HMR recovery. Native `DevSettings.reload` then loaded iOS in 5121 ms (2950 modules) and Android in 3047 ms (2927 modules).
-- Confirmed actual native bundle URLs through `NativeSourceCode`: iPhone uses the maintained USB bridge at `http://[fd81:ab67:d21b::2]:18081/.expo/.virtual-metro-entry.bundle`; Pixel uses `http://127.0.0.1:8081/index.bundle` through ADB reverse. Neither proof is inferred from historical launch intents.
-- A temporary dev-only `App.tsx` log marker arrived through HMR on the actual iPhone at 10:38:26.107 UTC and Pixel XL at 10:38:26.208 UTC. The marker was removed and the file restored. No custom automatic reload loop was added.
-- Inspected post-HMR iPhone proof shows the real Agle chat and desktop stream: `/session-assets/aglit-agle-agent/09dc662b-8ddb-4a2f-bb94-8f62e34e74f0/iphone/iphone-1788777563325-bzcxy7.png`.
-- Inspected post-HMR Android proof shows the real login page and a separate Google sign-in configuration error: `~/Library/Application Support/Aglit AI (Dev)/sessions/09dc662b-8ddb-4a2f-bb94-8f62e34e74f0/android/aglit-agle-agent-android-1788777533511-muihsp.png`.
-- Full background/foreground, authenticated Android, and stream-control acceptance remain open under AGLE-1962. Those product gates are not inferred from successful Metro transport/HMR checks.
+After restarting Metro, reload each app before checking HMR. Seeing both clients reconnect in the inspector confirms transport recovery, not that either client loaded an updated bundle.

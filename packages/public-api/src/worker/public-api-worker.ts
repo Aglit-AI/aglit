@@ -198,10 +198,10 @@ app.use('*', async (c, next) => {
   const status = c.res.status;
   const upstreamStatus = diagnostic.upstreamStatus ?? null;
   const source = upstreamStatus === status ? 'upstream' : 'public-api';
-  console.warn('[WebRTC signaling] Authorization refused', {
+  console.log('[WebRTC signaling] Authorization refused ' + JSON.stringify({
     traceId, route: diagnostic.route, status, source, upstreamStatus,
     gatewayAuthorized: hasAuthorizedRemoteContext(c),
-  });
+  }));
   ensureMutableResponse(c);
   c.res.headers.set('x-aglit-signaling-trace', traceId);
 });

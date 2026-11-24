@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
 
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import {
@@ -184,6 +185,14 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             if (sessionEndedRef.current) {
               sessionEndedRef.current = false;
             }
+            // Approvals in one chat queue in request order: a later request waits behind the
+            // one already shown, which stays until it is decided (the server lists the oldest
+            // pending request as the chat's paused action, so the next one follows it).
+            const isQueuedBehind = (current: SessionPausedAction | null | undefined) =>
+              Boolean(current && current.id !== pendingApproval.id && current.status === 'pending' &&
+                isNativeApprovalPausedAction(current) &&
+                (!current.sessionId || current.sessionId === trackedSessionId) &&
+                !wasResolvedApproval(current.id));
             setPendingToolApproval((prev: any) => {
               if (
                 prev &&
@@ -192,6 +201,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
               ) {
                 return prev;
               }
+              if (isQueuedBehind(prev)) return prev;
               const previousIsExecuteToolsWrapper = isExecuteToolsPendingApproval(prev);
               const nextIsExecuteToolsWrapper = isExecuteToolsPendingApproval(pendingApproval);
               if (
@@ -206,7 +216,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             markSessionActive(trackedSessionId, {
               lastActivity: Date.now(),
               hasPendingApproval: true,
-              pausedAction: pendingApproval,
+              pausedAction: isQueuedBehind(pendingToolApproval) ? pendingToolApproval! : pendingApproval,
             });
             showToolApprovalNotification(pendingApproval.id, trackedSessionId);
           }

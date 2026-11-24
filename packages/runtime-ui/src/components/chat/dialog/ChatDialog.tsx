@@ -102,6 +102,7 @@ import {
 import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
 import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
+import { StreamPreviewTray } from '../live-stream/StreamPreviewTray';
 import { resolveEmployeeDesktopPreview } from '../../aglit/EmployeeStreamThumbnail';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
@@ -132,6 +133,7 @@ import { ChatReasoningDialogs } from './ChatReasoningDialogs';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
+import { ApprovalCard } from '../../approvals/ApprovalCard';
 import { MobileApprovalResourceIntent } from './MobileApprovalResourceIntent';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { FilePreviewDialog } from './FilePreviewDialog';
@@ -3520,7 +3522,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     rejectingToolId,
     isVoiceMode,
     autoApproveTools,
-    autoOpenApprovalDialog: !isMiniChatDialog,
+    // Approvals are decided on the card in the chat; the full dialog opens from Details.
+    autoOpenApprovalDialog: false,
 
     liveStreams,
     sessionIdForStreams,
@@ -3546,6 +3549,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ?.approvalResource
     : undefined;
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
+  const inlineApproval = isNativeApprovalPausedAction(effectivePendingApproval) && effectivePendingApproval.status === 'pending'
+    ? effectivePendingApproval : null;
+  const pendingApprovalCard = inlineApproval ? (
+    <ApprovalCard
+      approval={inlineApproval}
+      question={approvalRequestText || resolvePendingApprovalRequest(inlineApproval) || 'Approve this action?'}
+      preview={approvalPreview}
+      canDecide
+      busy={approvalLoadingState.isApproving ? 'approve' : approvalLoadingState.isRejecting ? 'reject' : null}
+      onApprove={() => {
+        trackChatInteraction('chat_tool_approved', { approval_id: inlineApproval.id, tool_name: inlineApproval.tool?.name ?? undefined, surface: 'inline_card' });
+        void handleApproveTool(inlineApproval.id, { pendingApproval: inlineApproval });
+      }}
+      onReject={reason => {
+        trackChatInteraction('chat_tool_rejected', { approval_id: inlineApproval.id, surface: 'inline_card' });
+        void handleRejectTool(inlineApproval.id, reason, inlineApproval);
+      }}
+      onDetails={handleAvatarViewApprovalDetails}
+    />
+  ) : null;
 
   const { requestToolRejection, rejectReasonDialog } = useRejectReasonDialog({
     showRejectReasonDialog,
@@ -6913,6 +6936,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         pendingToolApproval={effectivePendingApproval}
         approvingToolId={approvingToolId}
         onReviewPendingApproval={handleAvatarViewApprovalDetails}
+        pendingApprovalCard={pendingApprovalCard}
         todos={queuedMessages}
         agentOverride={agent ?? undefined}
         conversationOnly={props.conversationOnly}
@@ -7162,12 +7186,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div
             className={
               isPublicLayout || windowed
-                ? 'relative flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
-                : 'relative flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
+                ? 'aglit-stream-strip-overlay relative z-30 flex shrink-0 items-center justify-start px-3 pt-2 pb-1'
+                : 'aglit-stream-strip-overlay relative z-30 flex shrink-0 items-center justify-start pl-2 pr-2 pt-2 pb-1'
             }
           >
-            <div className="flex min-w-0 max-w-full items-center justify-start gap-2">
-              <div className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
+            <StreamPreviewTray>
                 {visibleCollapsedStreams.map(stream => {
                   const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                   if (!previewSessionId) return null;
@@ -7227,8 +7250,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   );
                 })}
                 {props.additionalStreamPreview}
-              </div>
-            </div>
+            </StreamPreviewTray>
           </div>
         ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col">

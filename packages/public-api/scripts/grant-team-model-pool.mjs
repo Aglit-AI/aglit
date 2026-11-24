@@ -4,7 +4,8 @@
 // The record holds only a pool id, model ids and a daily token limit; never a credential.
 //
 //   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --pool-device DEVICE_ID \
-//     --models gpt-6-astra --daily-token-limit 5000000 [--tier demo] [--apply]
+//     --models gpt-6-astra --daily-token-limit 5000000 [--tier demo] [--attribute-users]
+//     [--user-daily-token-limit 1000000] [--apply]
 //   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --show
 //   node packages/public-api/scripts/grant-team-model-pool.mjs --team-id TEAM --disable [--apply]
 //
@@ -66,7 +67,17 @@ if (flag('--disable')) {
     throw Error('--models must list 1-32 model ids');
   if (!Number.isSafeInteger(dailyTokenLimit) || dailyTokenLimit <= 0) throw Error('--daily-token-limit must be a positive integer');
   if (!['demo', 'business'].includes(tier)) throw Error('--tier must be demo or business');
-  record = { teamId, ...(poolDeviceId ? { poolDeviceId } : { poolId }), tier, enabled: true, models, dailyTokenLimit, updatedAt: new Date().toISOString() };
+  // Per-user attribution signs the device owner's email into team-v2 dispatches; pool-device grants only,
+  // and only once the pool computer runs a build that accepts team-v2.
+  const attributeUsers = flag('--attribute-users');
+  const userLimitValue = value('--user-daily-token-limit');
+  const userDailyTokenLimit = userLimitValue === undefined ? undefined : Number(userLimitValue);
+  if (attributeUsers && !poolDeviceId) throw Error('--attribute-users requires --pool-device');
+  if (userDailyTokenLimit !== undefined && (!attributeUsers || !Number.isSafeInteger(userDailyTokenLimit) || userDailyTokenLimit <= 0))
+    throw Error('--user-daily-token-limit must be a positive integer and requires --attribute-users');
+  record = { teamId, ...(poolDeviceId ? { poolDeviceId } : { poolId }), tier, enabled: true, models, dailyTokenLimit,
+    ...(attributeUsers ? { attributeUsers: true } : {}), ...(userDailyTokenLimit ? { userDailyTokenLimit } : {}),
+    updatedAt: new Date().toISOString() };
 }
 
 console.log(JSON.stringify({ key, record, apply: flag('--apply') }, null, 2));

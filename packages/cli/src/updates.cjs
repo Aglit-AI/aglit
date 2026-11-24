@@ -695,7 +695,9 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     let original;
     try { original = rememberStatus(await control(config, 'status')); }
     catch { need(runtimeStopped(installed), 'Desktop is running but unavailable; stop it normally before updating'); original = offlineStatus(installed); }
-    if (original.enabled) need(original.email, 'Restore the current Desktop sign-in before applying an update');
+    // A signed-out Desktop still updates. Continuity below and the native
+    // update-accept compare the same identity (email null stays null), so the
+    // update can neither sign anyone in nor carry a changed account across.
     const transaction = path.join(installation.root, 'update-transaction.json');
     const activation = path.join(installation.root, 'update-activation.json');
     const before = {kind: 'aglit-cli-activation-recovery-v1', previous: installed, previousCli: {current: state().current, previous: state().previous}, candidate, runtime, original, policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}};

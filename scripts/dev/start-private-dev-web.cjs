@@ -221,20 +221,20 @@ async function start({ports = {app: 58888, website: 58889, desktop: 58884}, requ
       // Agents edit this shared checkout all day, so every open Dev page gets a
       // hot update every few minutes. Each one loads new module copies the page
       // never frees, and tabs left open for days grew to several GB each until
-      // the host ran out of memory. Hidden pages now skip module updates and
-      // reload once when shown again; a visible page applies at most 30 before
-      // it waits for that same reload. Custom plugin events still pass through.
+      // the host ran out of memory. A page applies at most 30 updates, then stops
+      // and reloads the next time it is hidden, never while someone is looking at
+      // it. Vite's own full reloads (HTML, non-HMR modules) are unchanged.
       loaded.config.plugins.push({name: 'private-development-hot-update-budget', transformIndexHtml: {
         order: 'post', handler: () => [{tag: 'script', injectTo: 'head-prepend', children:
           `(()=>{const Native=window.WebSocket,LIMIT=30;let applied=0,stale=false;
           const hidden=()=>document.visibilityState==='hidden';
-          document.addEventListener('visibilitychange',()=>{if(stale&&!hidden())location.reload();});
+          const refresh=()=>{if(stale&&hidden())location.reload();};document.addEventListener('visibilitychange',refresh);
           const isHmr=p=>p==='vite-hmr'||(Array.isArray(p)&&p.includes('vite-hmr'));
           function BudgetedSocket(url,protocols){const socket=protocols===undefined?new Native(url):new Native(url,protocols);
           if(!isHmr(protocols))return socket;const add=socket.addEventListener.bind(socket);
           socket.addEventListener=(type,listener,options)=>type!=='message'?add(type,listener,options):add(type,event=>{
           let kind;try{kind=JSON.parse(event.data).type;}catch{}
-          if(kind==='update'||kind==='full-reload'){if(stale||hidden()||(kind==='update'&&applied>=LIMIT)){stale=true;return;}if(kind==='update')applied++;}
+          if(kind==='update'){if(stale||applied>=LIMIT){stale=true;refresh();return;}applied++;}
           return typeof listener==='function'?listener.call(socket,event):listener.handleEvent(event);},options);return socket;}
           BudgetedSocket.prototype=Native.prototype;for(const k of ['CONNECTING','OPEN','CLOSING','CLOSED'])BudgetedSocket[k]=Native[k];
           window.WebSocket=BudgetedSocket;})();` }],

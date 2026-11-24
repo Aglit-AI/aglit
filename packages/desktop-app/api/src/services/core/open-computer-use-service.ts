@@ -151,7 +151,8 @@ export class OpenComputerUseService {
     }
     await this.options.onNativeCall?.({backend:'open-computer-use',employeeId:invocation.employeeId,sessionId:invocation.sessionId,
       invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:params.name,arguments:args,result,...(capture?{target:capture.target}:{})});
-    if(observedWindow&&this.options.captureWindowPreview){
+    // An explicit snapshot capture opt-out also applies to the hidden verified preview.
+    if(observedWindow&&args.include_screenshot!==false&&this.options.captureWindowPreview){
       // Text-only observations can also identify the app and window. Capture a
       // separate verified window frame without replacing the caller's AX state.
       const {target,processId}=observedWindow;

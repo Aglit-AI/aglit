@@ -249,6 +249,8 @@ export function getDevicePipelineRuntime(): Service {
 export function startDevicePipelineRuntime(): void {
   if (closing || startRetry) return;
   stopped = false;
+  // Dev swarm automations a project owner turned on for this computer (Setup tab).
+  void import('../provider/dev-swarm-setup').then(module => module.startDevSwarmAutomation()).catch(() => undefined);
   try {
     const service = getDevicePipelineRuntime();
     service.start();
@@ -359,6 +361,7 @@ export async function waitForDevicePipelineStartup(): Promise<void> {
 export async function closeDevicePipelineRuntime(): Promise<void> {
   if (closing) return closing;
   stopped = true;
+  void import('../provider/dev-swarm-setup').then(module => module.stopDevSwarmAutomation()).catch(() => undefined);
   clearTimeout(startRetry);
   startRetry = undefined;
   const service = runtime;

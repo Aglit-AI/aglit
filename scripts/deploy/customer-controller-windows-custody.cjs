@@ -16,7 +16,7 @@ try {
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $keys=if($r.operation -ceq 'replace-private-receipt'){'bytes,file,maximum,operation,pid,previousSha256,private'}elseif($r.operation -ceq 'write-private-file'){'bytes,file,maximum,operation,pid,private'}else{'file,maximum,operation,pid,private'}
 if(($r.PSObject.Properties.Name|Sort-Object)-join ',' -cne $keys){throw 'Closed native request required'}
-if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','private-child-file','private-child-files','files','artifact-files','empty-files','create-directory','create-directories','write-private-file','replace-private-receipt','detach-source','source-lease-file','queues','public-git-directories') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or ($r.operation -ceq 'artifact-files' -and $r.maximum -ne 2147483647) -or ($r.operation -cne 'artifact-files' -and $r.maximum -gt 134217728)){throw 'Typed native request required'}
+if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','protect-private-directory','private-child-file','private-child-files','files','artifact-files','empty-files','create-directory','create-directories','write-private-file','replace-private-receipt','detach-source','source-lease-file','queues','public-git-directories') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or ($r.operation -ceq 'artifact-files' -and $r.maximum -ne 2147483647) -or ($r.operation -cne 'artifact-files' -and $r.maximum -gt 134217728)){throw 'Typed native request required'}
 if($r.operation -cin @('private-child-files','files','artifact-files','empty-files','public-git-directories','detach-source','create-directories')){
  if($r.operation -ceq 'create-directories' -and ($r.private -cne $true -or $r.maximum -ne 1 -or $r.file.Count -gt 66)){throw 'Bounded private directories required'}
  if($r.operation -ceq 'empty-files' -and ($r.private -cne $false -or $r.maximum -ne 1)){throw 'Closed empty public files required'}
@@ -27,6 +27,7 @@ if($r.operation -cin @('private-child-files','files','artifact-files','empty-fil
 }elseif($r.operation -ceq 'queues'){if($r.file -isnot [string] -or $r.private -cne $false -or $r.maximum -ne 134217728 -or $r.file -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($r.file) -ine $r.file){throw 'Closed queue request required'}}else{
  if($r.file -isnot [string] -or $r.file.Length -gt 4096 -or $r.file -notmatch '^[A-Za-z]:\\' -or $r.file -match '[\x00-\x1f\x7f]' -or [IO.Path]::GetFullPath($r.file) -ine $r.file){throw 'Canonical native file required'}
  if($r.operation -ceq 'create-directory' -and ($r.private -cne $true -or $r.maximum -ne 1)){throw 'New private directory required'}
+ if($r.operation -ceq 'protect-private-directory' -and ($r.private -cne $true -or $r.maximum -ne 1)){throw 'Exact private directory hardening required'}
  if($r.operation -ceq 'private-child-file' -and $r.private -cne $true){throw 'Private child file required'}
  if($r.operation -ceq 'write-private-file' -and ($r.private -cne $true -or $r.maximum -gt 4194304 -or $r.bytes -isnot [string] -or $r.bytes.Length -gt 5592408)){throw 'Bounded private write required'}
  if($r.operation -ceq 'replace-private-receipt' -and ($r.private -cne $true -or $r.maximum -gt 65536 -or $r.bytes -isnot [string] -or $r.bytes.Length -gt 87384 -or $r.previousSha256 -isnot [string] -or $r.previousSha256 -cnotmatch '^[a-f0-9]{64}$')){throw 'Exact previous private receipt required'}
@@ -132,6 +133,8 @@ $stage='native-'+$r.operation
 if($r.operation -ceq 'file'){
  if($r.file -isnot [string] -or $r.private -isnot [bool] -or $r.maximum -lt 1 -or $r.maximum -gt 134217728){throw 'Bounded native file required'}
  [AglitControllerBuildCustody]::Read($r.file,$sid,$r.private,[long]$r.maximum)|ConvertTo-Json -Compress
+}elseif($r.operation -ceq 'protect-private-directory'){
+ [AglitControllerBuildCustody]::ProtectEmptyPrivateDirectory($r.file,$sid)|ConvertTo-Json -Compress
 }elseif($r.operation -ceq 'public-git-directories'){
  [pscustomobject]@{kind='aglit-windows-public-git-directories-proof-v1';files=[AglitControllerBuildCustody]::ReadPublicGitDirectories([string[]]$r.file,$sid)}|ConvertTo-Json -Depth 4 -Compress
 }elseif($r.operation -ceq 'private-child-file'){
@@ -208,6 +211,54 @@ if($r.operation -ceq 'file'){
  [Console]::Error.Write(('Windows build custody denied: '+$stage+$(if($category){': '+$category}else{''})));exit 1
 }
 `;
+const privateDirectoryProtectionMethods=String.raw`
+ public static Proof ProtectEmptyPrivateDirectory(string file,string sid){
+  using(var held=CreateFile(file,0x20080,3,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){
+   Info before=Metadata(held);
+   if((before.Attributes&0x10)==0||!String.Equals(NativePath(held),file,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();
+   Access(held,sid,true,false,true);
+   var directory=new DirectoryInfo(file);
+   var sections=AccessControlSections.Access|AccessControlSections.Owner|AccessControlSections.Group;
+   var security=directory.GetAccessControl(sections);
+   byte[] original=security.GetSecurityDescriptorBinaryForm();
+   var prior=new RawSecurityDescriptor(original,0);
+   if((prior.ControlFlags&ControlFlags.DiscretionaryAclProtected)==0){
+    // A known empty legacy directory may be hardened without changing any
+    // existing child record or permissions. Nonempty legacy state fails closed.
+    if(prior.Owner==null||prior.Owner.Value!=sid||prior.Group==null||prior.DiscretionaryAcl==null||prior.DiscretionaryAcl.Count!=2)throw new InvalidOperationException();
+    foreach(GenericAce raw in prior.DiscretionaryAcl){
+     var ace=raw as CommonAce;
+     if(ace==null||ace.IsCallback||ace.OpaqueLength!=0||ace.AceQualifier!=AceQualifier.AccessAllowed||
+        (ace.SecurityIdentifier.Value!=sid&&ace.SecurityIdentifier.Value!="S-1-5-18")||ace.AccessMask!=(int)FileSystemRights.FullControl)throw new InvalidOperationException();
+    }
+    using(var children=Directory.EnumerateFileSystemEntries(file).GetEnumerator()){if(children.MoveNext())throw new InvalidOperationException();}
+    if(!Same(before,Metadata(held))||!String.Equals(NativePath(held),file,StringComparison.OrdinalIgnoreCase)||
+       !SameDirectorySecurity(original,directory.GetAccessControl(sections).GetSecurityDescriptorBinaryForm(),false))throw new InvalidOperationException();
+    security.SetAccessRuleProtection(true,true);
+    // Only the DACL was modified on this object. Owner/group are retained.
+    directory.SetAccessControl(security);
+    if(!SameDirectorySecurity(original,directory.GetAccessControl(sections).GetSecurityDescriptorBinaryForm(),true))throw new InvalidOperationException();
+   }
+   Access(held,sid,true);
+   if(!Same(before,Metadata(held))||!String.Equals(NativePath(held),file,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();
+   return new Proof{sid=sid,identity=before.Volume.ToString("x8")+":"+before.HighIndex.ToString("x8")+before.LowIndex.ToString("x8"),bytes=0,sha256=null,@private=true};
+  }
+ }
+ static bool SameDirectorySecurity(byte[] original,byte[] current,bool protectedNow){
+  var a=new RawSecurityDescriptor(original,0);var b=new RawSecurityDescriptor(current,0);
+  if(a.Owner==null||b.Owner==null||a.Group==null||b.Group==null||a.Owner.Value!=b.Owner.Value||a.Group.Value!=b.Group.Value||
+     a.DiscretionaryAcl==null||b.DiscretionaryAcl==null||a.DiscretionaryAcl.Count!=b.DiscretionaryAcl.Count||
+     ((b.ControlFlags&ControlFlags.DiscretionaryAclProtected)!=0)!=protectedNow)return false;
+  if(!protectedNow){if(original.Length!=current.Length)return false;for(int i=0;i<original.Length;i++)if(original[i]!=current[i])return false;}
+  for(int i=0;i<a.DiscretionaryAcl.Count;i++){
+   var x=a.DiscretionaryAcl[i] as CommonAce;var y=b.DiscretionaryAcl[i] as CommonAce;
+   if(x==null||y==null||x.IsCallback||y.IsCallback||x.OpaqueLength!=0||y.OpaqueLength!=0||x.AceQualifier!=y.AceQualifier||
+      x.SecurityIdentifier.Value!=y.SecurityIdentifier.Value||x.AccessMask!=y.AccessMask||
+      (x.AceFlags&~AceFlags.Inherited)!=(y.AceFlags&~AceFlags.Inherited))return false;
+  }
+  return true;
+ }
+`;
 const sourcePreparationMethods=String.raw`
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("advapi32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] static extern bool SetKernelObjectSecurity(SafeFileHandle handle,uint information,byte[] descriptor);
  // Only cold source preparation can read a multi-link inode. Ordinary
@@ -279,12 +330,12 @@ const sourcePreparationMethods=String.raw`
 `;
 function nativeEnvironment(){const system='C:\\Windows';const env={SystemRoot:system,WINDIR:system,PATH:path.win32.join(system,'System32'),PSModulePath:path.win32.join(system,'System32/WindowsPowerShell/v1.0/Modules')};for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=absolute(process.env[name]);return env;}
 function nativeInvocation(operation,file,maximum,privacy,bytes,previousSha256){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
- const env=nativeEnvironment(),sourceOperation=['detach-source','source-lease-file'].includes(operation);
- const programScript=sourceOperation?script.replace(' public static string[] Arguments',sourcePreparationMethods+' public static string[] Arguments'):script;
- const command=sourceOperation?"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))":programScript;
+ const env=nativeEnvironment(),sourceOperation=['detach-source','source-lease-file'].includes(operation),protectionOperation=operation==='protect-private-directory',stdinProgram=sourceOperation||protectionOperation;
+ const programScript=sourceOperation?script.replace(' public static string[] Arguments',sourcePreparationMethods+' public static string[] Arguments'):protectionOperation?script.replace(' public static string[] Arguments',privateDirectoryProtectionMethods+' public static string[] Arguments'):script;
+ const command=stdinProgram?"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))":programScript;
  const request={operation,file,maximum,private:privacy,pid:process.pid};if(['write-private-file','replace-private-receipt'].includes(operation)){need(privacy&&Buffer.isBuffer(bytes)&&bytes.length===maximum&&maximum<=4194304);request.bytes=bytes.toString('base64');}else need(bytes===undefined);
  if(operation==='replace-private-receipt'){need(typeof previousSha256==='string'&&/^[a-f0-9]{64}$/.test(previousSha256)&&maximum<=65536);request.previousSha256=previousSha256;}else need(previousSha256===undefined);
- const input=(sourceOperation?Buffer.from(programScript,'utf8').toString('base64')+'\n':'')+JSON.stringify(request);
+ const input=(stdinProgram?Buffer.from(programScript,'utf8').toString('base64')+'\n':'')+JSON.stringify(request);
  const args=['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',command];
  const options={env,encoding:'utf8',windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files','empty-files','detach-source','create-directories'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files','empty-files','detach-source'].includes(operation)?262144:65536};
  return {program,args,options,input};
@@ -293,7 +344,7 @@ function nativeResult(error,raw){
  if(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
-  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-create-directories|native-write-private-file|native-detach-source|native-source-lease-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-protect-private-directory|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-create-directories|native-write-private-file|native-detach-source|native-source-lease-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
   const sourceFailure=/^Windows build custody denied: (native-detach-source|native-source-lease-file): (sharing-violation|access-denied|not-found|source-validation)$/.exec(diagnostic);
   throw Error(`Native Windows build custody unavailable (${code}${sourceFailure?': '+sourceFailure[1]+': '+sourceFailure[2]:stage?': '+stage:''})`);
  }
@@ -353,7 +404,7 @@ if(-not ('AglitControllerBuildCustody' -as [type])){\n`+originalParent+"}\n");
  const child=require('node:child_process').spawn(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))"],{env:nativeEnvironment(),windowsHide:true,stdio:['pipe','pipe','pipe']});
  let failure=null,pending=null,buffer='',stderrBytes=0,diagnostic='',sequence=0,closing=false,exit=null,chain=Promise.resolve();
  const unavailable=()=>{
-  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file)$/.exec(diagnostic.trim())?.[1];
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-protect-private-directory)$/.exec(diagnostic.trim())?.[1];
   return Object.assign(Error('Native Windows compiler custody session unavailable'+(stage?' ('+stage+')':'')),{code:'AGLIT_WINDOWS_COMPILER_CUSTODY_UNAVAILABLE',...(stage?{nativeStage:stage}:{})});
  };
  const fail=()=>{failure??=unavailable();if(pending){clearTimeout(pending.timer);pending.reject(failure);pending=null;}if(!child.stdin.destroyed)child.stdin.end();};
@@ -453,6 +504,10 @@ async function heldPrivateWindowsBytesAsync(file,maximum){
  try{return held.verify(await nativeAsync('private-child-file',file,maximum,true),true);}
  finally{held.close();}
 }
+async function admitOrProtectEmptyPrivateWindowsDirectoryAsync(file){
+ need(arguments.length===1);absolute(file);
+ const proof=fileProof(await nativeAsync('protect-private-directory',file,1,true),true);need(proof.bytes===0&&proof.sha256===null);return Object.freeze(proof);
+}
 async function admitPrivateWindowsDirectoryAsync(file){
  absolute(file);
  const proof=fileProof(await nativeAsync('file',file,1,true),true);
@@ -551,4 +606,4 @@ function privatizeWindowsSourceFiles(files){
  return Object.freeze(proofs.map((row,index)=>{const proof=fileProof(row,false),after=fs.lstatSync(files[index]);need(after.nlink===1&&proof.bytes===after.size);return Object.freeze(proof)}));
 }
 function admitWindowsSourceLeaseFile(file){need(arguments.length===1&&file.toLowerCase()===path.join(repo,'packages/desktop-app/.dev/source-preparation/owner.sqlite').toLowerCase());return fileProof(native('source-lease-file',file,65536,true),true);}
-module.exports={admitPrivateWindowsDirectoryAsync,createPrivateWindowsChildAsync,heldPrivateWindowsBytesAsync,writePrivateWindowsFileAsync,createPrivateWindowsDirectories,privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,replacePrivateWindowsReceipt,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
+module.exports={admitOrProtectEmptyPrivateWindowsDirectoryAsync,admitPrivateWindowsDirectoryAsync,createPrivateWindowsChildAsync,heldPrivateWindowsBytesAsync,writePrivateWindowsFileAsync,createPrivateWindowsDirectories,privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,replacePrivateWindowsReceipt,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};

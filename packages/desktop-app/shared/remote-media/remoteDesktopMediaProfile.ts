@@ -85,8 +85,9 @@ export const orderLowLatencyDesktopPublisherCodecs = (
 };
 
 /**
- * Reorders the answer's codecs for a desktop video sender. Call after the viewer's offer is
- * applied and before createAnswer: the answerer's first negotiated codec is what it sends.
+ * Reorders the host's answer codecs. Note: an m-line's order states what that side prefers to
+ * receive, so this does not choose what a send-only host encodes; the viewer's offer order does
+ * (useWebRtcLiveStreamViewer DESKTOP_SCREEN_CODEC_PRIORITY). Kept so the answer stays consistent.
  */
 export const preferLowLatencyDesktopPublisherCodecs = (
   transceiver: RTCRtpTransceiver,

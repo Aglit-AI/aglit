@@ -1,4 +1,12 @@
 // ONLY TO BE USED BY LIVE STREAM CONTROLLER SERVICE
+//
+// Storage layout: one bounded record per stream at
+// sessions/<session>/live-streams/streams/<sha256(streamId)>.json, holding
+// { v: 1, streamId, entry }. Only streams that changed are rewritten, and the
+// record already carries the stream's frames (capped), so loads never scan
+// frame directories. The former whole-session state.json is not read; it is
+// removed the first time its session loads.
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -26,13 +34,13 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
-const normalizeTerminalStreamKey = (value: string): string => {
-  if (!value || typeof value !== 'string') {
-    return 'terminal';
-  }
-  // IDs are already safe (CGWindowNumbers or terminal UUIDs)
-  return value.trim() || 'terminal';
-};
+const STREAM_RECORD_VERSION = 1;
+
+interface StreamRecord {
+  v: typeof STREAM_RECORD_VERSION;
+  streamId: string;
+  entry: Record<string, any>;
+}
 
 interface PersistFrameResult {
   path: string;
@@ -65,11 +73,11 @@ export class StreamStateRepository {
   private static readonly REMOTE_SNAPSHOT_MIN_INTERVAL_MS = 1500;
 
   // In-memory state storage - single source of truth
-  // State is held in memory and periodically flushed to disk
+  // State is held in memory and dirty streams are periodically flushed to disk
   private readonly inMemoryState = new Map<string, Record<string, any>>();
   // Least recently used first. Idle sessions beyond this bound are dropped and later
-  // reloaded from state.json through the same path a cold start uses, so nothing is lost.
-  private static readonly MAX_CACHED_IDLE_SESSIONS = 32;
+  // reloaded from their stream records through the same path a cold start uses.
+  private static readonly MAX_CACHED_IDLE_SESSIONS = 12;
   private static readonly ACTIVE_STREAM_STATUSES = new Set([
     'running',
     'starting',
@@ -77,18 +85,18 @@ export class StreamStateRepository {
     'paused',
     'streaming',
   ]);
-  private readonly diskHydratedStateKeys = new Set<string>();
   private readonly stateSubscribers = new Map<string, Set<(state: Record<string, any>) => void>>();
-  private readonly dirtyKeys = new Set<string>();
-  // Keep failed or superseded writes resident until this exact write generation persists.
-  private readonly unpersistedStateWrites = new Map<string, symbol>();
+  // Per session cache key: streams changed in memory and not yet queued for writing,
+  // and streams removed in memory whose records are not yet queued for deletion.
+  private readonly dirtyStreams = new Map<string, Set<string>>();
+  private readonly removedStreams = new Map<string, Set<string>>();
+  // Record writes queued or in flight per session. Such sessions stay cached.
+  private readonly inFlightWrites = new Map<string, number>();
+  // Next frame-file index per frames directory, so frames are numbered without
+  // listing the directory on every captured frame.
+  private readonly nextFrameIndexes = new Map<string, number>();
   private flushTimer: NodeJS.Timeout | null = null;
 
-  // Deprecated: Use inMemoryState instead
-  private readonly pendingStateWrites = new Map<
-    string,
-    { timer: NodeJS.Timeout; state: Record<string, any> }
-  >();
   private readonly remoteSnapshotSyncCache = new Map<
     string,
     {
@@ -334,8 +342,15 @@ export class StreamStateRepository {
     if (value.length <= maxChars) {
       return value;
     }
-    const truncatedChars = value.length - maxChars;
-    return `${value.slice(0, maxChars)}\n\n[Truncated ${truncatedChars.toLocaleString()} characters for live stream]`;
+    // String#slice returns a V8 sliced string that keeps the whole source alive, so cached
+    // live-stream state would retain every multi-megabyte frame and diff it was cut from.
+    // Copy the kept prefix (without splitting a surrogate pair) so only it stays in memory.
+    let end = maxChars;
+    const last = value.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+    const kept = Buffer.from(value.slice(0, end), 'utf8').toString('utf8');
+    const truncatedChars = value.length - end;
+    return `${kept}\n\n[Truncated ${truncatedChars.toLocaleString()} characters for live stream]`;
   }
 
   private sanitizeLiveStreamValue(value: unknown, key?: string): unknown {
@@ -393,36 +408,30 @@ export class StreamStateRepository {
       .map(annotation => this.sanitizeLiveStreamValue(annotation) as ToolAnnotation);
   }
 
-  private sanitizeStateForLoad(state: Record<string, any>): Record<string, any> {
-    if (!state || typeof state !== 'object') {
-      return {};
+  private sanitizeEntryForLoad(entry: Record<string, any>, session: string): Record<string, any> {
+    // Bound history before cloning it. Persisted frames and annotations only
+    // need one sanitization pass.
+    const next: Record<string, any> = {};
+    for (const [key, value] of Object.entries(entry)) {
+      if (key === 'snapshot') continue;
+      if (key === 'frames' && Array.isArray(value)) {
+        next[key] = this.sanitizeFramesForState(value);
+      } else if (key === 'annotations' && Array.isArray(value)) {
+        next[key] = this.sanitizeAnnotationsForState(value as ToolAnnotation[]);
+      } else {
+        next[key] = this.sanitizeLiveStreamValue(value, key);
+      }
     }
-    const sanitized: Record<string, any> = {};
-    for (const [streamId, entry] of Object.entries(state)) {
-      if (!entry || typeof entry !== 'object') {
-        sanitized[streamId] = entry;
-        continue;
-      }
-      // Bound history before cloning it. Persisted frames and annotations only
-      // need one sanitization pass, including when loading older snapshots.
-      const next: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(entry)) {
-        if (key === 'snapshot') continue;
-        if (key === 'frames' && Array.isArray(value)) {
-          next[key] = this.sanitizeFramesForState(value);
-        } else if (key === 'annotations' && Array.isArray(value)) {
-          next[key] = this.sanitizeAnnotationsForState(value as ToolAnnotation[]);
-        } else {
-          next[key] = this.sanitizeLiveStreamValue(value, key);
-        }
-      }
-      const reconciled = this.reconcileStaleRunningStream(
-        next as Record<string, any>,
-        this.resolvePersistedStreamType(next as Record<string, any>)
+    let loaded = this.reconcileStaleRunningStream(next, this.resolvePersistedStreamType(next));
+    const streamType = this.resolveStreamType(loaded);
+    if (this.isVisualStreamType(streamType)) {
+      loaded = this.recoverRestartedScopedVisualStream(
+        this.normalizeSessionScopedVisualFramePaths(loaded, session),
+        streamType,
+        session
       );
-      sanitized[streamId] = this.normalizeDesktopSnapshotIdentity(reconciled);
     }
-    return sanitized;
+    return this.normalizeDesktopSnapshotIdentity(loaded);
   }
 
   private sanitizeFilenameSegment(value: string | undefined, fallback: string): string {
@@ -447,112 +456,29 @@ export class StreamStateRepository {
     }
 
     // Load from disk and cache
-    const state = this.readStateFromDisk(agent, session);
+    const state = this.readSessionFromDisk(agent, session);
     this.cacheState(cacheKey, state);
     return state;
   }
 
   /**
    * Reload persisted state when another managed runtime process may have updated
-   * the shared session file after this repository populated its memory cache.
+   * the shared session records after this repository populated its memory cache.
    */
   loadFreshState(agent: string, session: string): Record<string, any> {
     const cacheKey = this.cacheKey(agent, session);
-    const state = this.readStateFromDisk(agent, session);
+    const state = this.readSessionFromDisk(agent, session);
     this.cacheState(cacheKey, state);
     return state;
   }
 
   /**
-   * Load state with frames for each stream.
-   * For visual streams without frames in state, discovers frame files from disk.
+   * Frames are part of each stream record, so this is the same state as loadState.
    */
   loadStateWithFrames(agent: string, session: string): Record<string, any> {
-    const cacheKey = this.cacheKey(agent, session);
-    const state = this.loadState(agent, session);
-    if (this.diskHydratedStateKeys.has(cacheKey)) {
-      return state;
-    }
-    const augmentedState: Record<string, any> = {};
-
-    for (const [streamId, entry] of Object.entries(state)) {
-      if (!entry || typeof entry !== 'object') {
-        augmentedState[streamId] = entry;
-        continue;
-      }
-
-      const entryRecord = entry as Record<string, unknown>;
-      const streamType = this.resolveStreamType(entryRecord, streamId);
-      const hasFrames = Array.isArray(entry.frames) && entry.frames.length > 0;
-      const existingFrames = Array.isArray(entry.frames) ? entry.frames : [];
-
-      // For visual streams with few/no frames, try to recover frame files from disk.
-      // This helps when state.json only captured the latest frame but full history exists on disk.
-      // Visual streams are desktop or any app (including browsers with bundle IDs like com.google.Chrome)
-      const isVisual = this.isVisualStreamType(streamType);
-      if (isVisual) {
-        const shouldHydrateFromDisk = !hasFrames || existingFrames.length <= 1;
-        if (shouldHydrateFromDisk) {
-          const diskFrames = this.collectVisualFramesFromDisk(agent, session, streamId, streamType);
-          if (diskFrames.length > existingFrames.length) {
-            const hydratedEntry = this.normalizeSessionScopedVisualFramePaths(
-              {
-                ...entry,
-                frames: diskFrames,
-              },
-              session
-            );
-            augmentedState[streamId] = this.recoverRestartedScopedVisualStream(
-              hydratedEntry,
-              streamType,
-              session
-            );
-            continue;
-          }
-        }
-
-        if (!hasFrames) {
-          const lastFramePath = this.findLastFramePath(agent, session, streamId, streamType);
-          if (lastFramePath) {
-            const hydratedEntry = this.normalizeSessionScopedVisualFramePaths(
-              {
-                ...entry,
-                frames: [
-                  {
-                    type: 'visual',
-                    path: lastFramePath,
-                    timestamp: entry.updatedAt || Date.now(),
-                  },
-                ],
-              },
-              session
-            );
-            augmentedState[streamId] = this.recoverRestartedScopedVisualStream(
-              hydratedEntry,
-              streamType,
-              session
-            );
-            continue;
-          }
-        }
-      }
-
-      const normalizedEntry = isVisual
-        ? this.recoverRestartedScopedVisualStream(
-            this.normalizeSessionScopedVisualFramePaths(entry as Record<string, any>, session),
-            streamType,
-            session
-          )
-        : entry;
-      augmentedState[streamId] = normalizedEntry;
-    }
-
-    this.cacheState(cacheKey, augmentedState);
-    this.diskHydratedStateKeys.add(cacheKey);
-    return augmentedState;
+    return this.loadState(agent, session);
   }
 
-  private readonly pendingFrameHydrations = new Map<string, Promise<Record<string, any>>>();
   private readonly pendingStateLoads = new Map<string, Promise<Record<string, any>>>();
 
   async loadStateAsync(agent: string, session: string): Promise<Record<string, any>> {
@@ -565,18 +491,7 @@ export class StreamStateRepository {
     const pending = this.pendingStateLoads.get(key);
     if (pending) return pending;
     const read = (async () => {
-      const { statePath } = this.getStatePaths(agent, session, false);
-      let state: Record<string, any> = {};
-      try {
-        const raw = await fs.promises.readFile(statePath, 'utf8');
-        state = this.sanitizeStateForLoad(
-          this.normalizeLegacyTerminalStateKeys(raw.trim() ? JSON.parse(raw) : {})
-        );
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          console.warn('[StreamStateRepository] Failed to load state:', error);
-        }
-      }
+      const state = await this.readSessionFromDiskAsync(agent, session);
       // Synchronous writers may have initialized state while this read was pending.
       const current = this.inMemoryState.get(key);
       if (current) return current;
@@ -591,128 +506,11 @@ export class StreamStateRepository {
     }
   }
 
+  /**
+   * Frames are part of each stream record, so this is the same state as loadStateAsync.
+   */
   async loadStateWithFramesAsync(agent: string, session: string): Promise<Record<string, any>> {
-    const key = this.cacheKey(agent, session);
-    if (this.diskHydratedStateKeys.has(key)) return this.loadStateAsync(agent, session);
-    const pending = this.pendingFrameHydrations.get(key);
-    if (pending) return pending;
-    const hydration = this.hydrateStateWithFramesAsync(agent, session);
-    this.pendingFrameHydrations.set(key, hydration);
-    try {
-      return await hydration;
-    } finally {
-      this.pendingFrameHydrations.delete(key);
-    }
-  }
-
-  private async hydrateStateWithFramesAsync(
-    agent: string,
-    session: string
-  ): Promise<Record<string, any>> {
-    const cacheKey = this.cacheKey(agent, session);
-    const state = await this.loadStateAsync(agent, session);
-    if (this.diskHydratedStateKeys.has(cacheKey)) {
-      return state;
-    }
-    const originalEntries = new Map(Object.entries(state));
-    const augmentedState: Record<string, any> = {};
-
-    for (const [streamId, entry] of Object.entries(state)) {
-      if (!entry || typeof entry !== 'object') {
-        augmentedState[streamId] = entry;
-        continue;
-      }
-
-      const entryRecord = entry as Record<string, unknown>;
-      const streamType = this.resolveStreamType(entryRecord, streamId);
-      const hasFrames = Array.isArray(entry.frames) && entry.frames.length > 0;
-      const existingFrames = Array.isArray(entry.frames) ? entry.frames : [];
-
-      // For visual streams with few/no frames, try to recover frame files from disk.
-      // This helps when state.json only captured the latest frame but full history exists on disk.
-      // Visual streams are desktop or any app (including browsers with bundle IDs like com.google.Chrome)
-      const isVisual = this.isVisualStreamType(streamType);
-      if (isVisual) {
-        const shouldHydrateFromDisk = !hasFrames || existingFrames.length <= 1;
-        if (shouldHydrateFromDisk) {
-          const diskFrames = await this.collectVisualFramesFromDiskAsync(
-            agent,
-            session,
-            streamId,
-            streamType
-          );
-          if (diskFrames.length > existingFrames.length) {
-            const hydratedEntry = this.normalizeSessionScopedVisualFramePaths(
-              {
-                ...entry,
-                frames: diskFrames,
-              },
-              session
-            );
-            augmentedState[streamId] = this.recoverRestartedScopedVisualStream(
-              hydratedEntry,
-              streamType,
-              session
-            );
-            continue;
-          }
-        }
-
-        if (!hasFrames) {
-          const lastFramePath = await this.findLastFramePathAsync(
-            agent,
-            session,
-            streamId,
-            streamType
-          );
-          if (lastFramePath) {
-            const hydratedEntry = this.normalizeSessionScopedVisualFramePaths(
-              {
-                ...entry,
-                frames: [
-                  {
-                    type: 'visual',
-                    path: lastFramePath,
-                    timestamp: entry.updatedAt || Date.now(),
-                  },
-                ],
-              },
-              session
-            );
-            augmentedState[streamId] = this.recoverRestartedScopedVisualStream(
-              hydratedEntry,
-              streamType,
-              session
-            );
-            continue;
-          }
-        }
-      }
-
-      const normalizedEntry = isVisual
-        ? this.recoverRestartedScopedVisualStream(
-            this.normalizeSessionScopedVisualFramePaths(entry as Record<string, any>, session),
-            streamType,
-            session
-          )
-        : entry;
-      augmentedState[streamId] = normalizedEntry;
-    }
-
-    // A stream can publish while filesystem reads are pending. Preserve new entries,
-    // replacements and removals instead of overwriting them with the disk snapshot.
-    const current = this.inMemoryState.get(cacheKey);
-    if (current) {
-      for (const streamId of Object.keys(augmentedState)) {
-        if (!(streamId in current)) delete augmentedState[streamId];
-      }
-      for (const [streamId, entry] of Object.entries(current)) {
-        if (entry !== originalEntries.get(streamId)) augmentedState[streamId] = entry;
-      }
-    }
-    this.cacheState(cacheKey, augmentedState);
-    this.diskHydratedStateKeys.add(cacheKey);
-    return augmentedState;
+    return this.loadStateAsync(agent, session);
   }
 
   subscribe(
@@ -785,437 +583,6 @@ export class StreamStateRepository {
     );
   }
 
-  private extractResourceId(streamId: string): string | null {
-    if (!streamId) {
-      return null;
-    }
-    const match = streamId.match(/window:(\d+)/i);
-    if (match?.[1]) {
-      return match[1];
-    }
-    const segments = streamId.split(':');
-    const last = segments[segments.length - 1];
-    return last || null;
-  }
-
-  /**
-   * Find the last frame path for a visual stream.
-   * Returns the aglit-ai://session/ URI for the most recent frame, or null if none found.
-   */
-  private findLastFramePath(
-    agent: string,
-    session: string,
-    streamId: string,
-    streamType: LiveStreamType | undefined
-  ): string | null {
-    try {
-      let framesDir: string;
-      let uriBase: string;
-
-      if (streamType === 'browser') {
-        const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
-        framesDir = this.storageManager.getFullFilePath(
-          [
-            'sessions',
-            session,
-            'browsers',
-            sanitizedStreamId,
-            'live-stream',
-            'browser',
-            sanitizedStreamId,
-          ],
-          { ensureDirectory: false, ensureParent: false }
-        );
-        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/browsers/${encodeURIComponent(
-          sanitizedStreamId
-        )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
-      } else if (streamType === 'desktop' || streamType === 'app') {
-        // Desktop/app: {session}/{streamType}/{resourceId}/live-stream/{streamType}/{fullStreamId}/
-        // State keys may be just numeric windowIds (e.g., "5479"), but storage uses full stream IDs (e.g., "app:5479")
-        const resourceId = this.extractResourceId(streamId);
-        if (!resourceId) return null;
-        const candidates = [streamId];
-        if (!streamId.includes(':')) {
-          candidates.push(`${streamType}:${streamId}`);
-        }
-
-        let resolvedFramesDir: string | null = null;
-        let resolvedUriBase: string | null = null;
-        for (const candidate of candidates) {
-          const sanitizedStreamId = this.sanitizeFilenameSegment(candidate, 'stream');
-          const candidateDir = this.storageManager.getFullFilePath(
-            [
-              'sessions',
-              session,
-              streamType,
-              resourceId,
-              'live-stream',
-              streamType,
-              sanitizedStreamId,
-            ],
-            { ensureDirectory: false, ensureParent: false }
-          );
-          if (fs.existsSync(candidateDir)) {
-            resolvedFramesDir = candidateDir;
-            resolvedUriBase = `${this.bindings.appScheme}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
-              sanitizedStreamId
-            )}`;
-            break;
-          }
-        }
-
-        if (!resolvedFramesDir || !resolvedUriBase) {
-          return null;
-        }
-        framesDir = resolvedFramesDir;
-        uriBase = resolvedUriBase;
-      } else {
-        // Browser: {session}/live-streams/{streamId}/frames/
-        const { baseDir } = this.getStatePaths(agent, session);
-        const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
-        framesDir = path.join(baseDir, sanitizedStreamId, 'frames');
-        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/live-streams/${encodeURIComponent(
-          sanitizedStreamId
-        )}/frames`;
-      }
-
-      if (!fs.existsSync(framesDir)) return null;
-
-      const files = fs.readdirSync(framesDir).filter(f => f.startsWith('frame-'));
-      if (files.length === 0) return null;
-
-      // Sort to get the last frame (works for both sequential and timestamped names)
-      files.sort();
-      const lastFile = files[files.length - 1];
-
-      return `${uriBase}/${lastFile}`;
-    } catch {
-      return null;
-    }
-  }
-
-  private collectVisualFramesFromDisk(
-    agent: string,
-    session: string,
-    streamId: string,
-    streamType: LiveStreamType | undefined
-  ): VisualFrame[] {
-    try {
-      let framesDir: string | null = null;
-      let uriBase: string | null = null;
-
-      if (streamType === 'browser') {
-        const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
-        framesDir = this.storageManager.getFullFilePath(
-          [
-            'sessions',
-            session,
-            'browsers',
-            sanitizedStreamId,
-            'live-stream',
-            'browser',
-            sanitizedStreamId,
-          ],
-          { ensureDirectory: false, ensureParent: false }
-        );
-        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/browsers/${encodeURIComponent(
-          sanitizedStreamId
-        )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
-      } else if (streamType === 'desktop' || streamType === 'app') {
-        const resourceId = this.extractResourceId(streamId);
-        if (!resourceId) {
-          return [];
-        }
-        const candidates = [streamId];
-        if (!streamId.includes(':')) {
-          candidates.push(`${streamType}:${streamId}`);
-        }
-
-        for (const candidate of candidates) {
-          const sanitizedStreamId = this.sanitizeFilenameSegment(candidate, 'stream');
-          const candidateDir = this.storageManager.getFullFilePath(
-            [
-              'sessions',
-              session,
-              streamType,
-              resourceId,
-              'live-stream',
-              streamType,
-              sanitizedStreamId,
-            ],
-            { ensureDirectory: false, ensureParent: false }
-          );
-          if (fs.existsSync(candidateDir)) {
-            framesDir = candidateDir;
-            uriBase = `${this.bindings.appScheme}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
-              sanitizedStreamId
-            )}`;
-            break;
-          }
-        }
-      }
-
-      if (!framesDir || !uriBase || !fs.existsSync(framesDir)) {
-        return [];
-      }
-
-      const entries = fs
-        .readdirSync(framesDir, { withFileTypes: true })
-        .filter(entry => entry.isFile())
-        .filter(entry => entry.name.startsWith('frame-') || entry.name.startsWith('cache-'))
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .slice(-StreamStateRepository.MAX_FRAMES_PER_STREAM);
-
-      const frames = entries
-        .map(entry => {
-          const match = entry.name.match(/^(?:frame|cache)-(\d+)(?:-|\\.)/);
-          const localPath = path.join(framesDir ?? '', entry.name);
-          let timestamp = match ? Number.parseInt(match[1], 10) : NaN;
-          if (!Number.isFinite(timestamp)) {
-            try {
-              const stats = fs.statSync(localPath);
-              timestamp = stats.mtimeMs;
-            } catch {
-              timestamp = Date.now();
-            }
-          }
-          return {
-            type: 'visual' as const,
-            path: `${uriBase}/${entry.name}`,
-            timestamp,
-          };
-        })
-        .sort((a, b) => a.timestamp - b.timestamp);
-
-      return frames;
-    } catch (error) {
-      console.warn(
-        `⚠️ [StreamStateRepository] Failed to load visual frames for ${agent}/${session}/${streamId}:`,
-        error
-      );
-      return [];
-    }
-  }
-
-  private async findLastFramePathAsync(
-    agent: string,
-    session: string,
-    streamId: string,
-    streamType: LiveStreamType | undefined
-  ): Promise<string | null> {
-    try {
-      let framesDir: string;
-      let uriBase: string;
-
-      if (streamType === 'browser') {
-        const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
-        framesDir = this.storageManager.getFullFilePath(
-          [
-            'sessions',
-            session,
-            'browsers',
-            sanitizedStreamId,
-            'live-stream',
-            'browser',
-            sanitizedStreamId,
-          ],
-          { ensureDirectory: false, ensureParent: false }
-        );
-        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/browsers/${encodeURIComponent(
-          sanitizedStreamId
-        )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
-      } else if (streamType === 'desktop' || streamType === 'app') {
-        // Desktop/app: {session}/{streamType}/{resourceId}/live-stream/{streamType}/{fullStreamId}/
-        // State keys may be just numeric windowIds (e.g., "5479"), but storage uses full stream IDs (e.g., "app:5479")
-        const resourceId = this.extractResourceId(streamId);
-        if (!resourceId) return null;
-        const candidates = [streamId];
-        if (!streamId.includes(':')) {
-          candidates.push(`${streamType}:${streamId}`);
-        }
-
-        let resolvedFramesDir: string | null = null;
-        let resolvedUriBase: string | null = null;
-        for (const candidate of candidates) {
-          const sanitizedStreamId = this.sanitizeFilenameSegment(candidate, 'stream');
-          const candidateDir = this.storageManager.getFullFilePath(
-            [
-              'sessions',
-              session,
-              streamType,
-              resourceId,
-              'live-stream',
-              streamType,
-              sanitizedStreamId,
-            ],
-            { ensureDirectory: false, ensureParent: false }
-          );
-          if (
-            await fs.promises.access(candidateDir).then(
-              () => true,
-              () => false
-            )
-          ) {
-            resolvedFramesDir = candidateDir;
-            resolvedUriBase = `${this.bindings.appScheme}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
-              sanitizedStreamId
-            )}`;
-            break;
-          }
-        }
-
-        if (!resolvedFramesDir || !resolvedUriBase) {
-          return null;
-        }
-        framesDir = resolvedFramesDir;
-        uriBase = resolvedUriBase;
-      } else {
-        // Browser: {session}/live-streams/{streamId}/frames/
-        const { baseDir } = this.getStatePaths(agent, session, false);
-        const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
-        framesDir = path.join(baseDir, sanitizedStreamId, 'frames');
-        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/live-streams/${encodeURIComponent(
-          sanitizedStreamId
-        )}/frames`;
-      }
-
-      if (
-        !(await fs.promises.access(framesDir).then(
-          () => true,
-          () => false
-        ))
-      )
-        return null;
-
-      const files = (await fs.promises.readdir(framesDir)).filter(f => f.startsWith('frame-'));
-      if (files.length === 0) return null;
-
-      // Sort to get the last frame (works for both sequential and timestamped names)
-      files.sort();
-      const lastFile = files[files.length - 1];
-
-      return `${uriBase}/${lastFile}`;
-    } catch {
-      return null;
-    }
-  }
-
-  private async collectVisualFramesFromDiskAsync(
-    agent: string,
-    session: string,
-    streamId: string,
-    streamType: LiveStreamType | undefined
-  ): Promise<VisualFrame[]> {
-    try {
-      let framesDir: string | null = null;
-      let uriBase: string | null = null;
-
-      if (streamType === 'browser') {
-        const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
-        framesDir = this.storageManager.getFullFilePath(
-          [
-            'sessions',
-            session,
-            'browsers',
-            sanitizedStreamId,
-            'live-stream',
-            'browser',
-            sanitizedStreamId,
-          ],
-          { ensureDirectory: false, ensureParent: false }
-        );
-        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/browsers/${encodeURIComponent(
-          sanitizedStreamId
-        )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
-      } else if (streamType === 'desktop' || streamType === 'app') {
-        const resourceId = this.extractResourceId(streamId);
-        if (!resourceId) {
-          return [];
-        }
-        const candidates = [streamId];
-        if (!streamId.includes(':')) {
-          candidates.push(`${streamType}:${streamId}`);
-        }
-
-        for (const candidate of candidates) {
-          const sanitizedStreamId = this.sanitizeFilenameSegment(candidate, 'stream');
-          const candidateDir = this.storageManager.getFullFilePath(
-            [
-              'sessions',
-              session,
-              streamType,
-              resourceId,
-              'live-stream',
-              streamType,
-              sanitizedStreamId,
-            ],
-            { ensureDirectory: false, ensureParent: false }
-          );
-          if (
-            await fs.promises.access(candidateDir).then(
-              () => true,
-              () => false
-            )
-          ) {
-            framesDir = candidateDir;
-            uriBase = `${this.bindings.appScheme}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
-              sanitizedStreamId
-            )}`;
-            break;
-          }
-        }
-      }
-
-      if (
-        !framesDir ||
-        !uriBase ||
-        !(await fs.promises.access(framesDir).then(
-          () => true,
-          () => false
-        ))
-      ) {
-        return [];
-      }
-
-      const entries = (await fs.promises.readdir(framesDir, { withFileTypes: true }))
-        .filter(entry => entry.isFile())
-        .filter(entry => entry.name.startsWith('frame-') || entry.name.startsWith('cache-'))
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .slice(-StreamStateRepository.MAX_FRAMES_PER_STREAM);
-
-      const frames = (
-        await Promise.all(
-          entries.map(async entry => {
-            const match = entry.name.match(/^(?:frame|cache)-(\d+)(?:-|\\.)/);
-            const localPath = path.join(framesDir ?? '', entry.name);
-            let timestamp = match ? Number.parseInt(match[1], 10) : NaN;
-            if (!Number.isFinite(timestamp)) {
-              try {
-                const stats = await fs.promises.stat(localPath);
-                timestamp = stats.mtimeMs;
-              } catch {
-                timestamp = Date.now();
-              }
-            }
-            return {
-              type: 'visual' as const,
-              path: `${uriBase}/${entry.name}`,
-              timestamp,
-            };
-          })
-        )
-      ).sort((a, b) => a.timestamp - b.timestamp);
-
-      return frames;
-    } catch (error) {
-      console.warn(
-        `⚠️ [StreamStateRepository] Failed to load visual frames for ${agent}/${session}/${streamId}:`,
-        error
-      );
-      return [];
-    }
-  }
-
   /**
    * Update a stream's state in memory with smart merging
    * This is the primary method for updating stream state - it handles:
@@ -1234,7 +601,7 @@ export class StreamStateRepository {
     let sessionState = this.inMemoryState.get(cacheKey);
     if (!sessionState) {
       // Load from disk if not in memory
-      sessionState = this.readStateFromDisk(employeeId, sessionId);
+      sessionState = this.readSessionFromDisk(employeeId, sessionId);
       this.cacheState(cacheKey, sessionState);
     }
 
@@ -1262,7 +629,7 @@ export class StreamStateRepository {
     sessionState[normalizedStreamId] = mergedStream;
 
     // Mark dirty for next flush
-    this.dirtyKeys.add(cacheKey);
+    this.markStreamDirty(cacheKey, normalizedStreamId);
   }
 
   removeStreams(
@@ -1276,20 +643,15 @@ export class StreamStateRepository {
     const cacheKey = this.cacheKey(employeeId, sessionId);
     let sessionState = this.inMemoryState.get(cacheKey);
     if (!sessionState) {
-      sessionState = this.readStateFromDisk(employeeId, sessionId);
+      sessionState = this.readSessionFromDisk(employeeId, sessionId);
       this.cacheState(cacheKey, sessionState);
     }
 
-    let removed = false;
     for (const [streamId, entry] of Object.entries(sessionState)) {
       if (predicate(streamId, entry)) {
         delete sessionState[streamId];
-        removed = true;
+        this.markStreamRemoved(cacheKey, streamId);
       }
-    }
-
-    if (removed) {
-      this.dirtyKeys.add(cacheKey);
     }
   }
 
@@ -1541,100 +903,205 @@ export class StreamStateRepository {
   }
 
   /**
-   * Flush all dirty state to disk
+   * Queue writes for every session with changed or removed streams
    */
   private async flushDirtyState(): Promise<void> {
-    if (this.dirtyKeys.size === 0) {
-      return;
-    }
-
-    const keysToFlush = Array.from(this.dirtyKeys);
-    this.dirtyKeys.clear();
-
-    // console.log(`💾 [StreamStateRepository] Flushing ${keysToFlush.length} dirty state(s) to disk`);
-
-    for (const cacheKey of keysToFlush) {
-      const [employeeId, sessionId] = cacheKey.split(':');
-      const state = this.inMemoryState.get(cacheKey);
-
-      if (state) {
-        this.writeStateToDisk(employeeId, sessionId, state);
-      }
+    const keys = new Set([...this.dirtyStreams.keys(), ...this.removedStreams.keys()]);
+    for (const cacheKey of keys) {
+      this.flushSession(cacheKey);
     }
   }
 
-  private readStateFromDisk(agent: string, session: string): Record<string, any> {
-    const { statePath } = this.getStatePaths(agent, session);
-    if (!fs.existsSync(statePath)) {
-      return {};
-    }
+  private markStreamDirty(cacheKey: string, streamId: string): void {
+    this.removedStreams.get(cacheKey)?.delete(streamId);
+    const dirty = this.dirtyStreams.get(cacheKey) ?? new Set<string>();
+    dirty.add(streamId);
+    this.dirtyStreams.set(cacheKey, dirty);
+  }
 
-    try {
-      const stats = fs.statSync(statePath);
-      if (stats.isDirectory()) {
-        console.warn(
-          `⚠️ [StreamStateRepository] State path is a directory (expected file) for ${agent}/${session}: ${statePath}`
-        );
-        try {
-          // Clean up the unexpected directory so future writes succeed.
-          fs.rmSync(statePath, { recursive: true, force: true });
-        } catch (cleanupError) {
-          console.warn(
-            `⚠️ [StreamStateRepository] Failed to remove unexpected state directory for ${agent}/${session}:`,
-            cleanupError
-          );
-        }
-        return {};
+  private markStreamRemoved(cacheKey: string, streamId: string): void {
+    this.dirtyStreams.get(cacheKey)?.delete(streamId);
+    const removed = this.removedStreams.get(cacheKey) ?? new Set<string>();
+    removed.add(streamId);
+    this.removedStreams.set(cacheKey, removed);
+  }
+
+  /**
+   * Queue a write for each changed stream and a delete for each removed one. Records
+   * are serialized now, so later in-memory changes go out with the next flush.
+   */
+  private flushSession(cacheKey: string): void {
+    const dirty = this.dirtyStreams.get(cacheKey);
+    const removed = this.removedStreams.get(cacheKey) ?? new Set<string>();
+    this.dirtyStreams.delete(cacheKey);
+    this.removedStreams.delete(cacheKey);
+    if (!dirty?.size && !removed.size) return;
+
+    const { agent, session } = this.splitCacheKey(cacheKey);
+    const { streamsDir } = this.getStatePaths(agent, session, false);
+    const state = this.inMemoryState.get(cacheKey);
+    for (const streamId of dirty ?? []) {
+      const entry = state?.[streamId];
+      if (!entry || typeof entry !== 'object') {
+        removed.add(streamId);
+        continue;
       }
-      const raw = fs.readFileSync(statePath, 'utf-8');
-      const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
-      const normalized = this.normalizeLegacyTerminalStateKeys(parsed);
-      return this.sanitizeStateForLoad(normalized);
-    } catch (error) {
+      const recordPath = path.join(streamsDir, this.streamRecordFileName(streamId));
+      const serialized = this.serializeStreamRecord(streamId, entry);
+      this.queueRecordTask(cacheKey, recordPath, streamId, async () => {
+        await fs.promises.mkdir(streamsDir, { recursive: true });
+        const tmpPath = `${recordPath}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+        await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
+        await fs.promises.rename(tmpPath, recordPath);
+      });
+    }
+    for (const streamId of removed) {
+      const recordPath = path.join(streamsDir, this.streamRecordFileName(streamId));
+      this.queueRecordTask(cacheKey, recordPath, streamId, () =>
+        fs.promises.rm(recordPath, { force: true })
+      );
+    }
+  }
+
+  private queueRecordTask(
+    cacheKey: string,
+    recordPath: string,
+    streamId: string,
+    task: () => Promise<void>
+  ): void {
+    this.inFlightWrites.set(cacheKey, (this.inFlightWrites.get(cacheKey) ?? 0) + 1);
+    let failed = false;
+    void StreamStateRepository.enqueueFileWrite(`stream:${recordPath}`, task, error => {
+      failed = true;
       console.warn(
-        `⚠️ [StreamStateRepository] Failed to read live stream state for ${agent}/${session}:`,
+        `⚠️ [StreamStateRepository] Failed to persist live stream ${streamId} for ${cacheKey}:`,
         error
       );
-      return {};
-    }
+    }).finally(() => {
+      const remaining = (this.inFlightWrites.get(cacheKey) ?? 1) - 1;
+      if (remaining > 0) this.inFlightWrites.set(cacheKey, remaining);
+      else this.inFlightWrites.delete(cacheKey);
+      // Retry with the next periodic flush; the session stays cached until then.
+      if (failed && this.inMemoryState.has(cacheKey)) {
+        if (this.inMemoryState.get(cacheKey)?.[streamId]) this.markStreamDirty(cacheKey, streamId);
+        else this.markStreamRemoved(cacheKey, streamId);
+      }
+    });
   }
 
-  private normalizeLegacyTerminalStateKeys(state: Record<string, any>): Record<string, any> {
-    if (!state || typeof state !== 'object') {
+  private serializeStreamRecord(streamId: string, entry: Record<string, any>): string {
+    const seen = new WeakSet<object>();
+    const record: StreamRecord = { v: STREAM_RECORD_VERSION, streamId, entry };
+    return JSON.stringify(record, (_key, value) => {
+      if (value && typeof value === 'object') {
+        if (seen.has(value)) return undefined;
+        seen.add(value);
+      }
+      return value;
+    });
+  }
+
+  private streamRecordFileName(streamId: string): string {
+    return `${createHash('sha256').update(streamId).digest('hex').slice(0, 32)}.json`;
+  }
+
+  private parseStreamRecord(raw: string, fileName: string): StreamRecord | null {
+    const parsed = JSON.parse(raw) as Partial<StreamRecord> | null;
+    if (
+      !parsed ||
+      parsed.v !== STREAM_RECORD_VERSION ||
+      typeof parsed.streamId !== 'string' ||
+      !parsed.entry ||
+      typeof parsed.entry !== 'object' ||
+      this.streamRecordFileName(parsed.streamId) !== fileName
+    ) {
+      return null;
+    }
+    return parsed as StreamRecord;
+  }
+
+  private assembleSessionState(records: Array<StreamRecord | null>, session: string): Record<string, any> {
+    const state: Record<string, any> = {};
+    for (const record of records) {
+      if (!record) continue;
+      const entry = this.sanitizeEntryForLoad(record.entry, session);
+      if (typeof entry.streamId !== 'string' || entry.streamId.length === 0) {
+        entry.streamId = record.streamId;
+      }
+      state[record.streamId] = entry;
+    }
+    return state;
+  }
+
+  private isStreamRecordFile(name: string): boolean {
+    return /^[0-9a-f]{32}\.json$/.test(name);
+  }
+
+  private readSessionFromDisk(agent: string, session: string): Record<string, any> {
+    const { streamsDir, legacyStatePath } = this.getStatePaths(agent, session, false);
+    // The former whole-session file and its interrupted temp writes are unused;
+    // removal is only cleanup.
+    try {
+      const dir = path.dirname(legacyStatePath), name = path.basename(legacyStatePath);
+      for (const entry of fs.readdirSync(dir)) {
+        if (entry === name || (entry.startsWith(name + '.') && entry.endsWith('.tmp')))
+          fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+      }
+    } catch {
+      // Missing directory or a concurrent removal.
+    }
+    let names: string[];
+    try {
+      names = fs.readdirSync(streamsDir).filter(name => this.isStreamRecordFile(name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(`⚠️ [StreamStateRepository] Failed to list live streams for ${agent}/${session}:`, error);
+      }
       return {};
     }
+    const records = names.map(name => {
+      try {
+        return this.parseStreamRecord(fs.readFileSync(path.join(streamsDir, name), 'utf-8'), name);
+      } catch (error) {
+        console.warn(`⚠️ [StreamStateRepository] Skipping unreadable live stream ${name} for ${agent}/${session}:`, error);
+        return null;
+      }
+    });
+    return this.assembleSessionState(records, session);
+  }
 
-    const entries = Object.entries(state);
-    for (const [key, entry] of entries) {
-      if (!entry || typeof entry !== 'object') {
-        continue;
-      }
-      // Derive streamType from appId if not present (appId is the new canonical identifier)
-      const entryRecord = entry as Record<string, unknown>;
-      const streamType =
-        typeof entryRecord.streamType === 'string'
-          ? entryRecord.streamType
-          : typeof entryRecord.appId === 'string'
-            ? getStreamTypeFromAppId(entryRecord.appId)
-            : undefined;
-      if (streamType !== 'terminal') {
-        continue;
-      }
-      const normalizedKey = normalizeTerminalStreamKey(key);
-      if (!normalizedKey || normalizedKey === key) {
-        (entry as Record<string, unknown>).streamId = normalizedKey ?? key;
-        continue;
-      }
-      if (!state[normalizedKey]) {
-        state[normalizedKey] = {
-          ...(entry as Record<string, unknown>),
-          streamId: normalizedKey,
-        };
-      }
-      delete state[key];
+  private async readSessionFromDiskAsync(agent: string, session: string): Promise<Record<string, any>> {
+    const { streamsDir, legacyStatePath } = this.getStatePaths(agent, session, false);
+    {
+      const dir = path.dirname(legacyStatePath), name = path.basename(legacyStatePath);
+      const entries = await fs.promises.readdir(dir).catch(() => [] as string[]);
+      await Promise.all(entries
+        .filter(entry => entry === name || (entry.startsWith(name + '.') && entry.endsWith('.tmp')))
+        .map(entry => fs.promises.rm(path.join(dir, entry), { recursive: true, force: true }).catch(() => undefined)));
     }
-
-    return state;
+    let names: string[];
+    try {
+      names = (await fs.promises.readdir(streamsDir)).filter(name => this.isStreamRecordFile(name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(`⚠️ [StreamStateRepository] Failed to list live streams for ${agent}/${session}:`, error);
+      }
+      return {};
+    }
+    const records = await Promise.all(
+      names.map(async name => {
+        try {
+          return this.parseStreamRecord(
+            await fs.promises.readFile(path.join(streamsDir, name), 'utf-8'),
+            name
+          );
+        } catch (error) {
+          console.warn(`⚠️ [StreamStateRepository] Skipping unreadable live stream ${name} for ${agent}/${session}:`, error);
+          return null;
+        }
+      })
+    );
+    return this.assembleSessionState(records, session);
   }
 
   persistLiveStreamSnapshot(
@@ -1672,6 +1139,7 @@ export class StreamStateRepository {
           state[normalizedStreamId] = { ...state[inputStreamId], streamId: normalizedStreamId };
         }
         delete state[inputStreamId];
+        this.markStreamRemoved(this.cacheKey(agent, session), inputStreamId);
       }
 
       const existing = (state[normalizedStreamId] as LiveStream | undefined) || ({} as LiveStream);
@@ -1902,7 +1370,7 @@ export class StreamStateRepository {
 
       // Flush immediately if:
       // 1. Status is not 'running' (ended/error) - ensures finalized state is persisted
-      // 2. This is the first write for this stream - ensures state.json exists for new streams
+      // 2. This is the first write for this stream - ensures its record exists for new streams
       const isFirstWrite =
         !existing || (typeof existing === 'object' && Object.keys(existing).length === 0);
       const shouldFlushImmediately = next.status !== 'running' || isFirstWrite;
@@ -1913,7 +1381,9 @@ export class StreamStateRepository {
         );
       }
 
-      this.scheduleStateWrite(agent, session, state, shouldFlushImmediately);
+      const cacheKey = this.cacheKey(agent, session);
+      this.markStreamDirty(cacheKey, normalizedStreamId);
+      if (shouldFlushImmediately) this.flushSession(cacheKey);
 
       this.syncSnapshotWithRemote(agent, session, normalizedStreamId, next);
       this.notifyStateSubscribers(agent, session, state);
@@ -1925,115 +1395,12 @@ export class StreamStateRepository {
     }
   }
 
-  private scheduleStateWrite(
-    agent: string,
-    session: string,
-    state: Record<string, any>,
-    flushImmediately: boolean
-  ): void {
-    const cacheKey = this.cacheKey(agent, session);
-    if (!this.inMemoryState.has(cacheKey)) this.cacheState(cacheKey, state);
-
-    const existingPending = this.pendingStateWrites.get(cacheKey);
-    if (existingPending) {
-      clearTimeout(existingPending.timer);
-      this.pendingStateWrites.delete(cacheKey);
-    }
-
-    const flush = () => {
-      this.pendingStateWrites.delete(cacheKey);
-      this.writeStateToDisk(agent, session, state);
-    };
-
-    if (flushImmediately) {
-      // Flush synchronously for immediate writes (during finalization)
-      flush();
-      return;
-    }
-
-    const timer = setTimeout(flush, StreamStateRepository.STATE_WRITE_DEBOUNCE_MS);
-    this.pendingStateWrites.set(cacheKey, { timer, state });
-  }
-
   /**
-   * Flush any pending state writes for a session immediately
-   * Called during session finalization to ensure state.json is persisted
+   * Queue writes for a session's changed streams immediately
+   * Called during session finalization so its records are persisted
    */
   flushPendingStateWrites(employeeId: string, sessionId: string): void {
-    const cacheKey = this.cacheKey(employeeId, sessionId);
-
-    // Check if this session is dirty and needs flushing
-    if (this.dirtyKeys.has(cacheKey)) {
-      const state = this.inMemoryState.get(cacheKey);
-      if (state) {
-        this.writeStateToDisk(employeeId, sessionId, state);
-        this.dirtyKeys.delete(cacheKey);
-        verboseLog(
-          `💾 [StreamStateRepository] Flushed dirty state immediately for ${employeeId}/${sessionId}`
-        );
-      }
-    }
-
-    // Also flush any legacy pending writes (deprecated, for backward compatibility)
-    const pending = this.pendingStateWrites.get(cacheKey);
-    if (pending) {
-      clearTimeout(pending.timer);
-      this.writeStateToDisk(employeeId, sessionId, pending.state);
-      this.pendingStateWrites.delete(cacheKey);
-    }
-  }
-
-  private writeStateToDisk(agent: string, session: string, state: Record<string, any>): void {
-    const cacheKey = this.cacheKey(agent, session);
-    const generation = Symbol();
-    this.unpersistedStateWrites.set(cacheKey, generation);
-    const safeStringify = (value: any): string => {
-      const seen = new WeakSet();
-      return JSON.stringify(
-        value,
-        (_key, val) => {
-          if (val && typeof val === 'object') {
-            if (seen.has(val)) {
-              return undefined;
-            }
-            seen.add(val);
-          }
-          return val;
-        },
-        2
-      );
-    };
-
-    const { statePath } = this.getStatePaths(agent, session);
-    StreamStateRepository.enqueueFileWrite(
-      `state:${statePath}`,
-      async () => {
-        try {
-          const existing = await fs.promises.stat(statePath).catch(() => null);
-          if (existing?.isDirectory?.()) {
-            await fs.promises.rm(statePath, { recursive: true, force: true });
-          }
-        } catch (cleanupError) {
-          console.warn(
-            `⚠️ [StreamStateRepository] Failed to clear unexpected state directory for ${agent}/${session}:`,
-            cleanupError
-          );
-        }
-        const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-        const serialized = safeStringify(state);
-        await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
-        await fs.promises.rename(tmpPath, statePath);
-        if (this.unpersistedStateWrites.get(cacheKey) === generation) {
-          this.unpersistedStateWrites.delete(cacheKey);
-        }
-      },
-      error => {
-        console.warn(
-          `⚠️ [StreamStateRepository] Failed to persist live stream state for ${agent}/${session}:`,
-          error
-        );
-      }
-    );
+    this.flushSession(this.cacheKey(employeeId, sessionId));
   }
 
   convertToPersistedSnapshot(
@@ -2109,6 +1476,19 @@ export class StreamStateRepository {
   }
 
   private computeNextFrameIndex(framesDir: string, extension: string): number {
+    const indexKey = `${framesDir}\u0000${extension}`;
+    const known = this.nextFrameIndexes.get(indexKey);
+    if (known !== undefined) {
+      this.nextFrameIndexes.set(indexKey, known + 1);
+      return known;
+    }
+    const scanned = this.scanNextFrameIndex(framesDir, extension);
+    if (this.nextFrameIndexes.size >= 512) this.nextFrameIndexes.clear();
+    this.nextFrameIndexes.set(indexKey, scanned + 1);
+    return scanned;
+  }
+
+  private scanNextFrameIndex(framesDir: string, extension: string): number {
     try {
       const entries = fs.readdirSync(framesDir, { withFileTypes: true });
       const matching = entries
@@ -2418,27 +1798,20 @@ export class StreamStateRepository {
       if (this.inMemoryState.size <= limit) break;
       if (key === keep || !this.isSessionStateEvictable(key)) continue;
       this.inMemoryState.delete(key);
-      // Frame recovery from disk runs again on the next load, as it does after a restart.
-      this.diskHydratedStateKeys.delete(key);
     }
   }
 
   /** Only fully persisted sessions with no live stream, reader, writer or subscriber. */
   private isSessionStateEvictable(key: string): boolean {
     if (
-      this.unpersistedStateWrites.has(key) ||
-      this.dirtyKeys.has(key) ||
-      this.pendingStateWrites.has(key) ||
+      this.dirtyStreams.has(key) ||
+      this.removedStreams.has(key) ||
+      this.inFlightWrites.has(key) ||
       (this.stateSubscribers.get(key)?.size ?? 0) > 0 ||
-      this.pendingStateLoads.has(key) ||
-      this.pendingFrameHydrations.has(key)
+      this.pendingStateLoads.has(key)
     ) {
       return false;
     }
-    const separator = key.indexOf(':');
-    if (separator <= 0) return false;
-    const { statePath } = this.getStatePaths(key.slice(0, separator), key.slice(separator + 1), false);
-    if (StreamStateRepository.fileWriteQueues.has(`state:${statePath}`)) return false;
     const state = this.inMemoryState.get(key) ?? {};
     return !Object.values(state).some(
       entry =>
@@ -2452,13 +1825,21 @@ export class StreamStateRepository {
     return `${agent}:${session}`;
   }
 
+  private splitCacheKey(cacheKey: string): { agent: string; session: string } {
+    const separator = cacheKey.indexOf(':');
+    return { agent: cacheKey.slice(0, separator), session: cacheKey.slice(separator + 1) };
+  }
+
   private getStatePaths(agent: string, session: string, ensureDirectory = true) {
     const baseDir = this.storageManager.getFullFilePath(['sessions', session, 'live-streams'], {
       ensureDirectory,
       ensureParent: ensureDirectory,
     });
-    const statePath = path.join(baseDir, 'state.json');
-    return { baseDir, statePath };
+    return {
+      baseDir,
+      streamsDir: path.join(baseDir, 'streams'),
+      legacyStatePath: path.join(baseDir, 'state.json'),
+    };
   }
 
   private tryResolveRemoteAccessService(): ReturnType<StreamRuntimeBindings['remoteSnapshots']> {
@@ -2594,18 +1975,11 @@ export class StreamStateRepository {
   }
 
   /**
-   * Clear pending writes and sync cache for a session when it closes.
-   * Note: No longer clears in-memory cache as we read directly from disk.
+   * Persist a closing session's changed streams and clear its remote sync cache.
    */
   clearSessionState(agent: string, session: string): void {
     const cacheKey = this.cacheKey(agent, session);
-
-    // Cancel any pending state write
-    const existingPending = this.pendingStateWrites.get(cacheKey);
-    if (existingPending) {
-      clearTimeout(existingPending.timer);
-      this.pendingStateWrites.delete(cacheKey);
-    }
+    this.flushSession(cacheKey);
 
     // Clear remote snapshot sync cache for all streams in this session
     const sessionPrefix = `${cacheKey}:`;
@@ -2620,7 +1994,7 @@ export class StreamStateRepository {
     key: string,
     task: () => Promise<void>,
     onError?: (error: unknown) => void
-  ): void {
+  ): Promise<void> {
     const previous = StreamStateRepository.fileWriteQueues.get(key) ?? Promise.resolve();
     const next = previous
       .catch(() => undefined)
@@ -2638,6 +2012,7 @@ export class StreamStateRepository {
         }
       });
     StreamStateRepository.fileWriteQueues.set(key, next);
+    return next;
   }
 
   /**
@@ -2645,6 +2020,7 @@ export class StreamStateRepository {
    * Call this before exiting or when you need to ensure all writes are flushed.
    */
   async flushAllPendingWrites(): Promise<void> {
+    await this.flushDirtyState();
     const allWrites = Array.from(StreamStateRepository.fileWriteQueues.values());
     if (allWrites.length === 0) {
       return;

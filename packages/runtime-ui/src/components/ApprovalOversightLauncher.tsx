@@ -14,6 +14,13 @@ export function ApprovalOversightLauncher({
   devices: readonly NotificationDevice[];
 }) {
   const [open, setOpen] = useState(false);
+  // Keep the dialog mounted briefly after closing so it can animate out.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    if (open) { setMounted(true); return; }
+    const timer = window.setTimeout(() => setMounted(false), 220);
+    return () => window.clearTimeout(timer);
+  }, [open]);
   // While the dialog is open, follow each computer live so requests others answer disappear.
   const { count, items, todoChats, reviewChats, loading, incomplete, hasDevices, refresh, scope } =
     useNotificationActionCount(devices, { live: open });
@@ -42,13 +49,14 @@ export function ApprovalOversightLauncher({
         <Bell size={16} aria-hidden="true" />
         <CountBadge count={actionCount ?? 0} className="aglit-notification-count-badge absolute -right-1 -top-1" />
       </button>
-      {open && <ApprovalOversightDialog
+      {(open || mounted) && <ApprovalOversightDialog
         key={scope}
-        isOpen
+        isOpen={open}
         onClose={() => setOpen(false)}
         items={items}
         todoChats={todoChats}
         reviewChats={reviewChats}
+        loading={loading}
         teamInvitations={teamInvitations}
         notice={
           !hasDevices

@@ -57,6 +57,7 @@ export const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-sessio
 export const PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM = 'sessionId';
 import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../utils/remote-auth-headers';
 import { readSignedClientLocation } from '../utils/remote-client-location';
+import { withTailnetRequester } from '../utils/tailnet-requester';
 export { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../utils/remote-auth-headers';
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 export const AUTH_ROUTE = '/auth';
@@ -735,7 +736,7 @@ const handleDeviceRemoteRouteAuthState = async (
       deviceLabel: getRemoteDeviceLabel(req),
       userAgent,
       ipAddress: clientIp,
-      location: readSignedClientLocation(req),
+      location: await withTailnetRequester(readSignedClientLocation(req)),
     },
     {
       reset: shouldResetChallenge,
@@ -1116,7 +1117,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       deviceLabel: getRemoteDeviceLabel(req, body),
       userAgent,
       ipAddress: clientIp,
-      location: readSignedClientLocation(req),
+      location: await withTailnetRequester(readSignedClientLocation(req)),
     });
     res.json({
       authenticated: false,

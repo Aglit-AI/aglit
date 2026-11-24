@@ -19,6 +19,7 @@ import {
   ResponsiveOverlaySurface,
 } from './ResponsiveOverlay';
 import { OverlayLayerContext } from './overlayLayer';
+import { isMobileLayoutViewport } from '../constants/responsiveLayout';
 
 type AnchoredMenuSide = 'top' | 'bottom';
 type AnchoredMenuAlign = 'start' | 'end';
@@ -112,7 +113,10 @@ export function AnchoredMenu({
       );
       setIsMobileSheet(
         mobilePresentation === 'page' &&
-          ((viewport?.width ?? window.innerWidth) < 640 || nativeEmbed)
+          (isMobileLayoutViewport({
+            innerWidth: viewport?.width ?? window.innerWidth,
+            innerHeight: viewport?.height ?? window.innerHeight,
+          }) || nativeEmbed)
       );
     };
     updateLayout();

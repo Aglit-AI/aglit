@@ -217,47 +217,26 @@ aglit repos remove ./website
 ```
 
 **Aglit Drive** uses `~/aglit-ai/` in Production, `~/aglit-ai-dev/` in Dev, and
-`~/aglit-ai-staging/` in Staging. Copy a folder directly into
-the drive to register it for sync, or use `aglit repos register DIRECTORY`
-to sync an existing folder in place. `aglit repos init` can create a new
-directory. Both commands use the current directory if you omit the path.
-Sign in on the participating devices. Use `--team TEAM_ID` for a specific
-team, and use the project chip’s **Sync** menu to pause or resume. Sync is
-two-way, including file deletions. Removing a registration preserves local
-files.
+`~/aglit-ai-staging/` in Staging. Register an existing folder on its host
+with `aglit repos register DIRECTORY`, or use `aglit repos init` to create
+one. Both commands use the current directory if you omit the path. Use
+`--team TEAM_ID` to choose the team, and sign in on participating devices.
 
-**Sync rules** go at the project root. Files are included by default,
-including dotfiles and Git-ignored files. Put common exclusions in
-`.aglitignore` using Git ignore syntax. Add exclusions for local secrets
-before enabling sync. For example:
+Other devices open the original project over encrypted SMB. There are no
+replicas to synchronize: edits and deletions affect the host's files, and
+Git uses the same working tree, index, refs, and lock files on every device.
+Keep the host online while clients use the project. Removing a registration
+does not delete the host's files.
 
-```gitignore
-/.env
-/.env.*
-!/.env.example
-/node_modules/
-```
+**SMB access rules** go at the project root. Git ignore rules do not hide
+files from SMB clients. Use `.aglitignore` with Git ignore syntax to hide
+local secrets such as `/.env` before sharing. Existing per-OS exclusions in
+`.aglit-config` under `sync.platforms` also restrict what the SMB client can
+access. Do not exclude Git's index or lock files if clients need to commit.
 
-Use `.aglit-config` (JSON) for per-OS rules. Supported keys under
-`sync.platforms` are `darwin`, `win32`, and `linux`. Rules use
-project-relative paths with forward slashes and are applied after
-`.aglitignore`. Aglit always synchronizes root `.git/`, `.aglitignore`,
-and `.aglit-config` across participants.
-
-```json
-{
-  "sync": {
-    "platforms": {
-      "darwin": { "exclude": ["/build/windows/"] },
-      "win32": { "exclude": ["/build/macos/"] }
-    }
-  }
-}
-```
-
-To keep a synced folder out of project pickers (for example a deploy
+To keep a registered folder out of project pickers (for example a deploy
 credentials bundle), add `"project": { "kind": "credentials" }` to its
-`.aglit-config`. The folder stays registered and synced.
+`.aglit-config`. The folder stays registered.
 
 ### Pipelines
 

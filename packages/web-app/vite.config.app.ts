@@ -382,6 +382,12 @@ export default defineConfig(({ mode, command }) => {
         replacement: resolve(__dirname, '../types/src/device-control.ts'),
       },
       {
+        // The optimized CommonJS prompt (via employee-profiles) requires this JSON subpath;
+        // package resolution would look for it under types/src/index.ts/ and fail optimization.
+        find: '@aglit-ai/types/managed-message-hints.json',
+        replacement: resolve(__dirname, '../types/src/managed-message-hints.json'),
+      },
+      {
         find: /^@aglit-ai\/types$/,
         replacement: resolve(__dirname, '../types/src/index.ts'),
       },
