@@ -206,6 +206,8 @@ type ActiveWebRtcHostConnection = {
   perfStatsTimer: number | null;
   perfStatsInFlight: boolean;
   lastInputReceivedAt: number;
+  lastVolatileMotionAtMs: number | null;
+  volatileMotionGaps: { count: number; atMost2Ms: number; atLeast200Ms: number; maxMs: number };
   lastHostStatsSample: HostWebRtcPerfSample | null;
   lastHostQualityPayload: Record<string, unknown> | null;
   stalledCaptureSampleCount: number;
@@ -1404,6 +1406,10 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
           }
         : null,
       encodedIsDownscaled,
+    },
+    volatileMotionGaps: {
+      ...connection.volatileMotionGaps,
+      maxMs: roundNumber(connection.volatileMotionGaps.maxMs, 1),
     },
     selectedCandidatePair: selectedCandidatePair
       ? {
@@ -3215,6 +3221,8 @@ export function RemoteDesktopWebRtcHostProvider({
           perfStatsTimer: null,
           perfStatsInFlight: false,
           lastInputReceivedAt: Date.now(),
+          lastVolatileMotionAtMs: null,
+          volatileMotionGaps: { count: 0, atMost2Ms: 0, atLeast200Ms: 0, maxMs: 0 },
           lastHostStatsSample: null,
           lastHostQualityPayload: null,
           stalledCaptureSampleCount: 0,
@@ -3812,6 +3820,20 @@ export function RemoteDesktopWebRtcHostProvider({
             // Re-enable only behind a debug flag for diagnostics.
             const receivedAt = Date.now();
             connection.lastInputReceivedAt = receivedAt;
+            if (channel.label === WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL &&
+                (parsed.type === 'move' || parsed.type === 'mouseDrag')) {
+              const motionAtMs = performance.now();
+              const previousMotionAtMs = connection.lastVolatileMotionAtMs;
+              connection.lastVolatileMotionAtMs = motionAtMs;
+              if (previousMotionAtMs !== null) {
+                const gapMs = motionAtMs - previousMotionAtMs;
+                const gaps = connection.volatileMotionGaps;
+                gaps.count += 1;
+                if (gapMs <= 2) gaps.atMost2Ms += 1;
+                if (gapMs >= 200) gaps.atLeast200Ms += 1;
+                gaps.maxMs = Math.max(gaps.maxMs, gapMs);
+              }
+            }
             const nativeDesktop = parsed.target.streamType === 'desktop' &&
               !parsed.target.registeredDeviceId;
             if (nativeDesktop) {
