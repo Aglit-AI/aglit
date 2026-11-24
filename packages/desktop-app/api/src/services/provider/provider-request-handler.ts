@@ -27,6 +27,7 @@ import { queueProviderFollowUp } from './queue-provider-follow-up';
 import { withMessageSenderContext, hasUnresolvedSessionTodos } from '../chat/message-sender-context';
 import { readDeviceLoadForPrompt } from '../chat/device-load-prompt';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
+import { getVerifiedRemoteWorkerEmail } from '../../routers/remote-worker-api-gate';
 import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
@@ -1772,7 +1773,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         req.socket?.remoteAddress
       );
       const authenticatedSenderEmail =
-        (req as any).remoteUser?.email ?? (req as any).userEmail ?? forwardedSenderEmail;
+        (req as any).remoteUser?.email ?? getVerifiedRemoteWorkerEmail(req) ??
+        (req as any).userEmail ?? forwardedSenderEmail;
       const authenticatedUserAuthor = await resolveAuthenticatedMessageAuthor(storageManager, authenticatedSenderEmail);
       const messageHints = !hidden && !suppressUserMessageLog && authenticatedUserAuthor
         ? (await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true }))?.hints

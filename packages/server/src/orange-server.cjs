@@ -105,7 +105,22 @@ async function startOrange({ packageDirectory, state, manifest, bindings, notifi
     const output = createInterface({ input: child.stdout });
     const {marker, parseKvUsage} = require('./kv-usage.cjs');
     const allowedBindings = new Set(manifest.kv);
+    const signalingMarker = '[WebRTC signaling] Authorization refused ';
     output.on('line', line => {
+      if (bindings.ENVIRONMENT === 'staging' && line.startsWith(signalingMarker)) {
+        if (line.length > 512) return;
+        try {
+          const {traceId, route, status, source, upstreamStatus, gatewayAuthorized} = JSON.parse(line.slice(signalingMarker.length));
+          if (typeof traceId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(traceId) &&
+              (route === 'connect' || route === 'events') && (status === 401 || status === 403) &&
+              source === (upstreamStatus === status ? 'upstream' : 'public-api') &&
+              (upstreamStatus === null || (Number.isInteger(upstreamStatus) && upstreamStatus >= 100 && upstreamStatus <= 599)) &&
+              typeof gatewayAuthorized === 'boolean') {
+            console.warn(signalingMarker + JSON.stringify({traceId, route, status, source, upstreamStatus, gatewayAuthorized}));
+          }
+        } catch { return; }
+        return;
+      }
       if (bindings.ENVIRONMENT === 'staging' && line.startsWith(marker)) {
         const batch = parseKvUsage(line, allowedBindings);
         if (batch) console.log(marker + JSON.stringify(batch));

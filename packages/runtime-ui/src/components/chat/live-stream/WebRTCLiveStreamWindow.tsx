@@ -1508,7 +1508,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     </div>
   );
 
-  const floatingRightContent = isDeviceExpanded && (showDesktopActionControls || selectedPeripheral)
+  const floatingRightContent = (
+    (isDeviceExpanded && (showDesktopActionControls || selectedPeripheral)) ||
+    (!isDeviceExpanded && !isPreview && deviceDesktop && showDesktopActionControls)
+  )
     ? renderKeyboardActionControl()
     : undefined;
 
