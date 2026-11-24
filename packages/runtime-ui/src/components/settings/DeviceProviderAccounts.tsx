@@ -35,7 +35,10 @@ const localAccounts = (catalog: Catalog | undefined) => (catalog?.accounts ?? []
 const isPool = (account: Account) => (account.source_connection_id ?? account.id) === 'local:aglit-account-pool' ||
   (account.source_connection_id ?? account.id).startsWith('local:team-pool:');
 // Antigravity's own app serves its models (reported as Gemini models), so its account is matched by connection.
-const isAntigravity = (account: Account) => (account.source_connection_id ?? account.id) === 'local:antigravity';
+const isAntigravity = (account: Account) => {
+  const id = account.source_connection_id ?? account.id;
+  return id === 'local:antigravity' || id.startsWith('local:antigravity:');
+};
 const servesProvider = (account: Account, model: Account['models'][number], provider: SignInProvider) =>
   provider === 'antigravity' ? isAntigravity(account) : !isAntigravity(account) && model.provider === provider;
 const providerAccounts = (catalog: Catalog | undefined, provider: SignInProvider) => localAccounts(catalog)
@@ -242,9 +245,7 @@ function DeviceProviderAccountsForTarget({ employeeId, deviceId, remote, onChang
           <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-spin" />
           <p role="status" className="min-w-0 flex-1">{pending.phase === 'starting'
             ? `Opening ${provider.label} sign-in on ${where}…`
-            : provider.id === 'antigravity'
-              ? `Antigravity opened on ${where}. Install it if asked, then sign in there. This updates on its own.`
-              : `Finish signing in to ${provider.label} in ${where}’s browser. This updates on its own.`}</p>
+            : `Finish signing in to ${provider.label} in ${where}’s browser. This updates on its own.`}</p>
           <button type="button" className={rowButton} onClick={cancel}>Cancel</button>
         </div> : rowMessage && <p role={rowMessage.error ? 'alert' : 'status'} className={rowMessage.error ? 'text-red-500' : 'text-emerald-600'}>
           {!rowMessage.error && <Check size={14} aria-hidden="true" className="mr-1 inline" />}{rowMessage.text}
