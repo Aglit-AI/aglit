@@ -343,7 +343,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Codex native session lifecycle](codex-native-session-lifecycle.md) — Remote and mobile Aglit surfaces dispatch through the original device's admitted native history binding.
 - [Codex OAuth realtime voice investigation](codex-oauth-realtime-voice.md) — > Readable guide: Voice.
 - [Signed Codex proxy upstream lifecycle](codex-signed-proxy-upstream-lifecycle.md) — The local signer snapshots an upstream generation when it accepts an HTTP request.
-- [Codex terminal failure recovery](codex-turn-failure-recovery.md) — AGLI-30 owns terminal turn.failed handling in the Codex adapter and its request-handler exit path.
+- [Codex terminal failure recovery](codex-turn-failure-recovery.md) — A terminal provider failure must remain a failure even if the native process exits with code zero.
 - [Aglit Computer Use CLI reference](computer-use-cli-reference.md) — See the quick start and feature guide.
 - [Computer Use CLI and host onboarding](computer-use.md) — > Readable guide: Computer Use.
 - [Cross-device tool approval routing](cross-device-tool-approval-routing.md) — Approval decisions belong to the chat that produced the pending tool request, not the employee currently selected in the web UI.
