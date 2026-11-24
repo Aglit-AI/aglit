@@ -127,21 +127,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   });
   const data = screen.data;
   const screenHref = buildChatScreenPath(scope);
-  // The terminal's last lines sit just above the card instead of behind it.
   const cardBox = useRef<HTMLDivElement>(null);
-  const [cardHeight, setCardHeight] = useState(0);
-  const [stageHeight, setStageHeight] = useState(0);
-  useEffect(() => {
-    const element = cardBox.current;
-    if (!element || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      setCardHeight(element.offsetHeight);
-      setStageHeight(element.parentElement?.clientHeight ?? 0);
-    });
-    observer.observe(element);
-    if (element.parentElement) observer.observe(element.parentElement);
-    return () => observer.disconnect();
-  }, []);
   // The arrow above the card shows the chat's own timeline over the screen for a
   // quick audit; it is read the first time it is opened.
   const [showChat, setShowChat] = useState(false);
@@ -151,37 +137,41 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   // the background instead of an empty dark panel.
   const [failedSrc, setFailedSrc] = useState<string>();
   const noScreen = chatOnly || !background && (data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError));
-  // A tall card leaves no room for the arrow under the pager; the card is then most of the view anyway.
-  const arrowFits = !stageHeight || cardHeight + 20 + 36 <= stageHeight - 56;
-  const chatShown = (showChat && arrowFits) || noScreen;
-  return <div className={`relative isolate h-[min(46rem,calc(100dvh-12.75rem))] min-h-[26rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
-    {background ? <div className="absolute inset-0">{background({ bottom: cardHeight + 64 })}</div>
-    : <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
-      className="absolute inset-0 block cursor-pointer"
-      onClick={event => {
-        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-        event.preventDefault();
-        onOpenScreen?.();
-        if (!navigateWithinApp(screenHref)) window.location.assign(screenHref);
-      }}>
-      {data?.kind === 'terminal' ? <pre style={{ paddingBottom: cardHeight + 20 }} className="h-full overflow-hidden whitespace-pre-wrap break-all bg-[#111214] px-4 pt-16 font-mono text-[11px] leading-5 text-neutral-300 [display:flex] [flex-direction:column] [justify-content:flex-end]">{data.text}</pre>
-        : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
-          errorFallback={<ScreenFailed onFail={() => setFailedSrc(data.src)} />} />
-          : <div className="h-full w-full" />}
-    </a>}
-    {(chatOpened || noScreen) && <section aria-label="Chat timeline" hidden={!chatShown} className="absolute inset-0 z-[5]">
-      <ChatTimelinePane scope={scope} active topInset={56} bottomInset={cardHeight + 60} />
-    </section>}
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
-      <div className="pointer-events-auto">{top}</div>
+  const chatShown = showChat || noScreen;
+  // With neither a screen nor a readable chat, the card stands alone.
+  const [chatFailed, setChatFailed] = useState(false);
+  const hidePreview = noScreen && chatFailed;
+  return <div className={`flex flex-col gap-2 ${className}`}>
+    <div className="relative flex min-h-9 items-center justify-end gap-2">
+      {notice && <div role="status" className="mr-auto min-w-0 truncate text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</div>}
+      {top}
     </div>
-    {notice && <div role="status" className={`pointer-events-none absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
-    {!noScreen && arrowFits && <button type="button" onClick={toggleChat} aria-expanded={showChat}
-      aria-label={showChat ? 'Back to the screen' : 'Show the chat'} style={{ bottom: cardHeight + 20 }}
-      className={`absolute left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center rounded-full text-xs font-medium ${showChat ? 'size-9 justify-center' : 'gap-1 px-3.5'} ${glassPillClass}`}>
-      {showChat ? <ChevronDown size={16} aria-hidden="true" /> : <><ChevronUp size={14} aria-hidden="true" /> Chat</>}
-    </button>}
-    <div ref={cardBox} className="absolute inset-x-3 bottom-3 z-10">
+    {/* The screen, chat or proof, contained above the card. */}
+    {!hidePreview && <div className="relative isolate h-[clamp(9rem,34dvh,20rem)] overflow-hidden rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)]">
+      {background ? <div className="absolute inset-0">{background({ bottom: 12 })}</div>
+      : <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
+        className="absolute inset-0 block cursor-pointer"
+        onClick={event => {
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+          event.preventDefault();
+          onOpenScreen?.();
+          if (!navigateWithinApp(screenHref)) window.location.assign(screenHref);
+        }}>
+        {data?.kind === 'terminal' ? <pre className="h-full overflow-hidden whitespace-pre-wrap break-all bg-[#111214] px-3 pb-12 pt-3 font-mono text-[11px] leading-5 text-neutral-300 [display:flex] [flex-direction:column] [justify-content:flex-end]">{data.text}</pre>
+          : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
+            errorFallback={<ScreenFailed onFail={() => setFailedSrc(data.src)} />} />
+            : <div className="h-full w-full" />}
+      </a>}
+      {(chatOpened || noScreen) && <section aria-label="Chat timeline" hidden={!chatShown} className="absolute inset-0 z-[5]">
+        <ChatTimelinePane scope={scope} active topInset={4} bottomInset={noScreen ? 4 : 48} onUnavailable={() => setChatFailed(true)} />
+      </section>}
+      {!noScreen && <button type="button" onClick={toggleChat} aria-expanded={showChat}
+        aria-label={showChat ? 'Back to the screen' : 'Show the chat'}
+        className={`absolute bottom-2 left-1/2 z-10 inline-flex min-h-8 -translate-x-1/2 items-center rounded-full text-xs font-medium ${showChat ? 'size-8 justify-center' : 'gap-1 px-3'} ${glassPillClass}`}>
+        {showChat ? <ChevronDown size={15} aria-hidden="true" /> : <><ChevronUp size={13} aria-hidden="true" /> Chat</>}
+      </button>}
+    </div>}
+    <div ref={cardBox}>
       {swipe ? <SwipeDecision {...swipe} disabled={swipe.disabled} className="rounded-[1.4rem]" surfaceClassName="" showHint={false}>
         <CardSurface>{card}</CardSurface>
       </SwipeDecision> : <CardSurface>{card}</CardSurface>}

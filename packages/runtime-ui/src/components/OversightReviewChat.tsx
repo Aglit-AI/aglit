@@ -248,7 +248,7 @@ function ProofBackground({ entry, scope, bottom, flagged, disabled, onFlag }: {
   bottom: number; flagged: boolean; disabled: boolean; onFlag: () => void;
 }) {
   const hasProof = Boolean(entry.proof && proofMediaKind(entry.proof));
-  return <div className="flex h-full flex-col gap-2 px-3 pt-14" style={{ paddingBottom: bottom }}>
+  return <div className="flex h-full flex-col gap-2 px-3 pt-3" style={{ paddingBottom: bottom }}>
     <div className="flex items-start gap-2">
       <p className="min-w-0 flex-1 line-clamp-2 text-sm font-medium text-[var(--aglit-color-text)]" title={entry.item.completionSummary || entry.item.content}>
         {entry.item.content}
