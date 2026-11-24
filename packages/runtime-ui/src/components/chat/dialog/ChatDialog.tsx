@@ -3167,6 +3167,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
+  // The task this chat just completed; its rating step stays until rated.
+  const [ratingTaskId, setRatingTaskId] = useState<string | null>(null);
   const { data: persistedTaskMetadata, refetch: refreshReviewStatus } = usePersistedTaskMetadata({
     taskId: linkedTaskId,
     sessionId: sessionTitleSource?.id ?? sessionId,
@@ -7324,10 +7326,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
-        {!nativeHistoryReadOnly && linkedTaskId && persistedTaskMetadata?.status === 'ready_for_review' && hasReviewableTodos(queuedMessages) && (
-          <TaskReviewCompletion className="mb-2" taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
-            onCompleted={() => void refreshReviewStatus()} onError={showError}
-            onRequestChanges={() => { if (!message.trim()) setMessage('Not done yet: '); }} />
+        {!nativeHistoryReadOnly && linkedTaskId && (ratingTaskId === linkedTaskId ||
+          (persistedTaskMetadata?.status === 'ready_for_review' && hasReviewableTodos(queuedMessages))) && (
+          <TaskReviewCompletion key={linkedTaskId} className="mb-2" taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
+            onVerified={() => setRatingTaskId(linkedTaskId)}
+            onCompleted={() => { setRatingTaskId(null); void refreshReviewStatus(); }}
+            onError={message => { setRatingTaskId(null); showError(message); }} />
         )}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}

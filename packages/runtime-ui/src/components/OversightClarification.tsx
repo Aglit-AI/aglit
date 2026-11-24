@@ -1,7 +1,7 @@
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
 import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
-import { notificationComposerClass, notificationComposerProps, readComposerAttachments } from './notifications/ChatScreenStage';
+import { clearCardDraft, notificationComposerClass, notificationComposerProps, readComposerAttachments, useCardDraft } from './notifications/ChatScreenStage';
 import type { OversightItem } from './approvalOversightModel';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { RuntimeAPI } from '../api/runtime-api';
@@ -18,7 +18,8 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   onSend?: (task: () => Promise<void>) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState('');
+  const draftKey = `clarify:${row.sessionId}`;
+  const [answer, setAnswer] = useCardDraft(draftKey);
   const [previousAnswers, setPreviousAnswers] = useState<NativeUserInputAnswers>({});
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
@@ -32,7 +33,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
         setError('The question no longer belongs to this chat.');
         return;
       }
-      onSend(work);
+      onSend(async () => { await work(); clearCardDraft(draftKey); });
       return;
     }
     inFlight.current = true;

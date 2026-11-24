@@ -8,7 +8,7 @@ import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
 import MarkdownRenderer from './MarkdownRenderer';
 import { executeTool } from '../hooks/useToolsAPI';
-import { ChatScreenStage, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat } from './approvalOversightModel';
@@ -18,7 +18,7 @@ import { resolveMessageContentText } from './chat/text/TextMessageItem';
 import { TodoProofMedia, proofMediaKind } from './tasks/TodoProofMedia';
 import type { CompletedTodoProofItem } from './chat/text/completedTodoProofItems';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
-import { ReviewVerdict, focusNearbyComposer } from './tasks/TaskReviewCompletion';
+import { ReviewRating, ReviewVerify, ratingNote } from './tasks/TaskReviewCompletion';
 
 const changeRequest = (reason: string, flagged: string[]) => [
   'I reviewed your results and they are not right yet.',
@@ -31,9 +31,10 @@ const changeRequest = (reason: string, flagged: string[]) => [
 
 /**
  * One Ready for Review task as a rubric: the Employee's summary, then each to-do
- * with the proof it was marked done with. Thumbs up completes the task; typing in
- * the chat input sends what should change (and any flagged to-dos) back to the chat.
- * Both first check the task again, so two reviewers do not both act on it.
+ * with the proof it was marked done with. Complete accepts the work, then a thumbs
+ * up or down rates it and moves on; typing in the chat input sends what should
+ * change (and any flagged to-dos) back to the chat. Both first check the task
+ * again, so two reviewers do not both act on it.
  */
 export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend }: {
   row: ReviewChat;
@@ -45,14 +46,17 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 }) {
   const { deviceId, employeeId, sessionId, taskId } = row;
   const identity = useTaskQueryIdentity(deviceId);
-  const [reason, setReason] = useState('');
+  const draftKey = `review:${row.sessionId}`;
+  const [reason, setReason] = useCardDraft(draftKey);
+  // Complete runs at once; the rating that follows waits for it, then moves to the next card.
+  const completion = useRef<Promise<boolean> | null>(null);
+  const [verified, setVerified] = useState(false);
   const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [openProof, setOpenProof] = useState<string | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
-  const verdictRoot = useRef<HTMLDivElement>(null);
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
 
@@ -120,25 +124,34 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     window.setTimeout(onCompleted, 1_200);
     return false;
   };
-  const approve = async () => {
-    if (!taskId || busy) return;
-    if (onSend) {
-      playHaptic('success');
-      onSend(async () => {
-        if (!(await reviewOpen())) return;
-        await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
-      });
-      return;
-    }
+  const complete = () => {
+    if (!taskId || busy || completion.current) return;
+    playHaptic('success');
     setError('');
-    setSending(true);
-    const open = await stillInReview();
-    setSending(false);
-    if (!open) return;
-    reviewMutation.mutate({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion }, {
-      onSuccess: () => { playHaptic('success'); onCompleted(); },
-      onError: failure => setError(failure.message),
+    setVerified(true);
+    const done = (async () => {
+      if (!(await reviewOpen())) return false;
+      await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
+      return true;
+    })();
+    completion.current = done;
+    done.catch(failure => {
+      completion.current = null;
+      setVerified(false);
+      setError(failure instanceof Error ? failure.message : 'The task could not be completed.');
     });
+  };
+  const rate = (good: boolean) => {
+    const done = completion.current;
+    if (!taskId || !done) return;
+    const work = async () => {
+      if (!(await done)) return;
+      await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined,
+        updates: { resolutionNote: ratingNote(good) } } as Parameters<typeof reviewMutation.mutateAsync>[0]);
+      clearCardDraft(draftKey);
+    };
+    if (onSend) { onSend(work); return; }
+    work().then(onCompleted, failure => setError(failure instanceof Error ? failure.message : 'The rating could not be saved.'));
   };
   const sendChanges = async () => {
     const text = reason.trim();
@@ -152,12 +165,12 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     if (onSend) {
       playHaptic('warning');
       files.clear();
-      setReason('');
       onSend(async () => {
         if (!(await reviewOpen())) return;
         const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
         const result = await client.sendMessage(message, employeeId, sessionId, { deviceId, clientMessageId: submission.id, attachments });
         if (!result.success || result.sessionId !== sessionId) throw new Error('The change request could not be confirmed.');
+        clearCardDraft(draftKey);
       });
       return;
     }
@@ -209,10 +222,10 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
           : shown?.item.id === item.id ? 'bg-[var(--aglit-color-text)]' : 'bg-[var(--aglit-color-secondary)] opacity-40'}`} />
       </button>)}
     </div>}
-    {canDecide && <div data-review-scope className="space-y-2">
-      <ReviewVerdict busy={busy} onDone={() => void approve()}
-        onNotDone={() => { setReason(current => current.trim() ? current : 'Not done yet: '); focusNearbyComposer(verdictRoot.current); }} />
-      <div ref={verdictRoot} data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+    {canDecide && verified && <ReviewRating onRate={rate} />}
+    {canDecide && !verified && <div className="space-y-2">
+      <ReviewVerify busy={busy} onComplete={complete} />
+      <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
       onSendClick={() => void sendChanges()}
       followUpDisabled={busy} isLoadingOverride={busy}

@@ -374,6 +374,8 @@ export function ApprovalOversightDialog({
   return (
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
       showHeaderIcon={false} maxWidth="xl" zIndex={100140} fullScreenOnCompact
+      // A fixed height while paging keeps the dialog from re-centering as each card's height changes.
+      className={tab === 'attention' && attention.length ? 'sm:h-[min(52rem,calc(100dvh-4rem))]' : undefined}
       contentScrollable={false} contentClassName="flex flex-col px-4 pb-5 sm:px-6">
       <DialogTabs compact scrollPanel label="Notifications" value={tab} onChange={value => {
         setTab(value as typeof tab);

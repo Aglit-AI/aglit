@@ -1,15 +1,13 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, Hand } from 'lucide-react';
+import { Hand } from 'lucide-react';
 import { RuntimeAPI } from '../api/runtime-api';
 import { executeTool } from '../hooks/useToolsAPI';
-import { p1_todoTools } from '../generated/tool-client';
-import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
 import type { OpenTodoChat } from './approvalOversightModel';
-import { ChatScreenStage, notificationComposerClass, notificationComposerProps, notificationMessageClass, readChatActivity, readComposerAttachments, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readChatActivity, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
@@ -45,17 +43,9 @@ async function readLatestEmployeeReply({ deviceId, employeeId, sessionId }: Open
   }
 }
 
-const continueMessage = (open: string[]) => [
-  'Continue with your remaining to-dos' + (open.length ? ':' : '.'),
-  ...open.slice(0, 8).map(item => `- ${item}`),
-  '',
-  'Work through them now. If something blocks you, ask me with request_user_input (or request an approval) instead of ending your turn, and mark each to-do done with proof once it is verified.',
-].join('\n');
-
-/** The last sentence or two of what the employee said before it stopped. */
 /**
- * An employee that ended its turn with to-dos open. One tap continues it or opens
- * its screen to take over; a typed line tells it what to do. Before acting, the
+ * An employee that ended its turn with to-dos open. A typed line tells it what to
+ * do; the screen opens to take over. Before acting, the
  * chat is checked again so a teammate who already got it going is not doubled.
  */
 export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }: {
@@ -65,9 +55,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
-  const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState<'send' | 'continue' | 'cancel' | 'reassign' | null>(null);
-  const [more, setMore] = useState(false);
+  const draftKey = `stuck:${row.sessionId}`;
+  const [draft, setDraft] = useCardDraft(draftKey);
+  const [busy, setBusy] = useState<'send' | 'cancel' | 'reassign' | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [transferPending, setTransferPending] = useState(false);
   const [error, setError] = useState('');
@@ -78,11 +68,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
-  // The computer sends the latest reply and open to-dos with its inventory; read
-  // them only when it did not.
-  const projectedOpen = useMemo(() => Array.isArray(row.openTodos) ? normalizeTodos(row.openTodos)
-    .filter(item => (!item.type || item.type === 'todo') && item.status !== 'completed' && item.status !== 'cancelled')
-    : undefined, [row.openTodos]);
+  // The computer sends the latest reply with its inventory; read it only when it did not.
   const latestReply = useQuery({
     queryKey: ['stuck-employee-reply', deviceId, employeeId, sessionId],
     enabled: row.lastReply === undefined,
@@ -90,27 +76,12 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     gcTime: 0,
     retry: false,
   });
-  const todos = useQuery({
-    queryKey: ['stuck-employee-todos', deviceId, employeeId, sessionId],
-    enabled: !projectedOpen, retry: false, staleTime: 15_000,
-    queryFn: async () => {
-      const result = await p1_todoTools.todo({ action: 'view' }, 'Load open to-dos for a stuck employee', {
-        deviceId, employeeId, sessionId, source: 'user', userInitiated: true, persistExecution: false,
-      });
-      const data = result.success && result.data ? result.data as { todos?: unknown; items?: unknown } : null;
-      const raw = Array.isArray(data?.todos) ? data.todos : data?.items;
-      if (!Array.isArray(raw)) throw new Error('To-dos could not be loaded.');
-      return normalizeTodos(raw).filter(item => (!item.type || item.type === 'todo') &&
-        item.status !== 'completed' && item.status !== 'cancelled');
-    },
-  });
   // The chat's activity when this card was shown: if it moves, someone else acted.
   const baseline = useQuery({
     queryKey: ['stuck-employee-activity', deviceId, employeeId, sessionId],
     queryFn: ({ signal }) => readChatActivity(scope, signal),
     gcTime: 0, staleTime: Infinity, retry: false,
   });
-  const openTodos = todos.data ?? projectedOpen ?? [];
   const replyText = latestReply.data ?? (row.lastReply ? row.lastReply : null);
   /** False when a teammate already moved this chat on since the card was shown. */
   const stillStuck = async () => {
@@ -133,17 +104,16 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     finally { setBusy(null); inFlight.current = false; }
   };
 
-  /** Sends a message to the chat behind the next card; Continue skips it if a teammate already moved the chat. */
-  const sendBehind = (text: string, onlyIfStill: boolean, attachments?: SendMessageAttachmentInput[]) => {
+  /** Sends a message to the chat behind the next card. */
+  const sendBehind = (text: string, attachments?: SendMessageAttachmentInput[]) => {
     if (!onSend || transferPending) return false;
     const id = crypto.randomUUID();
-    const seen = baseline.isSuccess ? baseline.data : undefined;
     playHaptic('success');
     onSend(async () => {
-      if (onlyIfStill && seen !== undefined && (await readChatActivity(scope).catch(() => seen)) !== seen) return;
       const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
       const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id, attachments });
       if (!result.success || result.sessionId !== sessionId) throw new Error('The message could not be confirmed.');
+      clearCardDraft(draftKey);
     });
     return true;
   };
@@ -155,7 +125,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     if (inFlight.current || transferPending) return;
     const files = await readComposerAttachments(attachmentKey);
     if (!text && !files.attachments.length) return;
-    if (sendBehind(text, false, files.attachments)) { files.clear(); return; }
+    if (sendBehind(text, files.attachments)) { files.clear(); return; }
     return sendNow(text, files);
   };
   const sendNow = (text: string, files: Awaited<ReturnType<typeof readComposerAttachments>>) => runAction('send', async () => {
@@ -171,24 +141,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     request.current = null;
     playHaptic('success');
     setNotice('Sent. The employee is continuing.');
-    onResolved();
-  });
-
-  const continueWork = () => {
-    if (sendBehind(continueMessage(openTodos.map(item => item.content.trim()).filter(Boolean)), true)) return;
-    return continueNow();
-  };
-  const continueNow = () => runAction('continue', async () => {
-    if (transferPending || !(await stillStuck())) return;
-    const text = continueMessage(openTodos.map(item => item.content.trim()).filter(Boolean));
-    if (request.current?.text !== text) request.current = { text, id: crypto.randomUUID() };
-    const submission = request.current;
-    const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
-    const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: submission.id });
-    if (!result.success || result.sessionId !== sessionId) throw new Error('The employee could not be restarted.');
-    request.current = null;
-    playHaptic('success');
-    setNotice('The employee is continuing.');
     onResolved();
   });
 
@@ -214,15 +166,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     </div>}
     <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
-      suggestedFollowUps={['Continue']} onSendClick={override => void (override === 'Continue' ? continueWork() : send())}
-      followUpDisabled={locked} isLoadingOverride={busy === 'send' || busy === 'continue'} placeholder="Tell it what to do…" /></div>
+      onSendClick={() => void send()}
+      followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
-    <button type="button" aria-expanded={more} onClick={() => setMore(value => !value)}
-      className="mx-auto flex items-center gap-1 text-xs font-medium text-[var(--aglit-color-secondary)] underline-offset-4 hover:underline">
-      {more ? 'Less' : 'Cancel or reassign'} <ChevronDown size={12} className={more ? 'rotate-180' : ''} aria-hidden="true" />
-    </button>
-    {more && <div className="space-y-2">
+    {taskId && <div className="space-y-2">
       {taskId && <div className="grid grid-cols-2 gap-2">
         <button type="button" disabled={locked} onClick={() => void cancelTask()} className={`min-w-0 ${secondaryApprovalActionClass}`}>
           {busy === 'cancel' ? 'Cancelling…' : 'Cancel task'}

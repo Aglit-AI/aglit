@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
 import { glassButtonClass, glassSecondaryClass } from './glass/LiquidGlass';
-import { notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments } from './notifications/ChatScreenStage';
+import { clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, useCardDraft } from './notifications/ChatScreenStage';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
@@ -37,7 +37,8 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
 }) {
   const [ready, setReady] = useState(false);
   const [prompt, setPrompt] = useState('');
-  const [draft, setDraft] = useState('');
+  const draftKey = `reply:${row.sessionId}`;
+  const [draft, setDraft] = useCardDraft(draftKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const sending = useRef(false);
@@ -78,6 +79,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
         const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
         const result = await client.sendMessage(text, employeeId, sessionId, { deviceId, clientMessageId: id, attachments });
         if (!result.success || result.sessionId !== sessionId) throw new Error('The reply could not be confirmed.');
+        clearCardDraft(draftKey);
       });
       return;
     }

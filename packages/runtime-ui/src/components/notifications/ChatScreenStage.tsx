@@ -1,5 +1,5 @@
 import type { LiveStream } from '@aglit-ai/types';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { runtimeAPI, type SendMessageAttachmentInput } from '../../api/runtime-api';
 import { useAttachmentStore } from '../../stores/attachmentStore';
@@ -70,6 +70,19 @@ export const notificationComposerProps = {
   showUnsafeWarning: false, layout: 'default', voiceAvailable: false, voiceModeActiveOverride: false,
   showEnqueueButtonOverride: false, awaitingSuggestedReply: true,
 } as const;
+
+const cardDrafts = new Map<string, string>();
+/** A card's typed text, kept outside the card so a refresh that re-renders or reorders the queue never clears it. */
+export function useCardDraft(key: string) {
+  const [value, setValue] = useState(() => cardDrafts.get(key) ?? '');
+  const set = useCallback((next: string) => {
+    if (next) cardDrafts.set(key, next); else cardDrafts.delete(key);
+    setValue(next);
+  }, [key]);
+  return [value, set] as const;
+}
+/** Drops a draft once what it said was delivered (a failed send keeps it for the card's return). */
+export const clearCardDraft = (key: string) => { cardDrafts.delete(key); };
 
 /** Wraps the input in the console chat's theme so it looks exactly like the chat's own input. */
 export const notificationComposerClass = 'aglit-remote-chat-light-theme !rounded-none !bg-transparent';
