@@ -44,7 +44,6 @@ interface RSAKeypairType {
   createdAt: string;
   keySize: number;
 }
-import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
 
 const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
@@ -2055,55 +2054,6 @@ export class RemoteAccessService extends EventEmitter {
     return authMode === 'email' ? PUBLIC_CHAT_EMAIL_SESSION_TTL_MS : PUBLIC_CHAT_SESSION_TTL_MS;
   }
 
-  createPublicChatSession(
-    employeeId: string,
-    apiKey: string,
-    options?: {
-      cryptoEnabled?: boolean;
-      
-      deviceId?: string | null;
-    }
-  ): { sessionId: string; expiresAt: number; keyHint?: string; cryptoEnabled: boolean } {
-    const trimmedEmployeeId = employeeId?.trim();
-    const trimmedApiKey = apiKey?.trim();
-    const cryptoEnabled = options?.cryptoEnabled ?? false;
-
-    if (!trimmedEmployeeId) {
-      throw new Error('Agent ID is required to create a public chat session');
-    }
-    if (!trimmedApiKey) {
-      throw new Error('API key is required to create a public chat session');
-    }
-
-    this.pruneExpiredPublicChatSessions(trimmedEmployeeId);
-
-    const sessionMap = this.getOrCreatePublicChatSessionMap(trimmedEmployeeId);
-    if (sessionMap.size >= PUBLIC_CHAT_SESSION_MAX_PER_AGENT) {
-      this.evictOldestPublicChatSession(sessionMap);
-    }
-
-    const sessionId = crypto.randomBytes(32).toString('hex');
-    const now = Date.now();
-    const expiresAt = now + this.getPublicChatSessionTtlMs('api_key');
-    const keyHint = cryptoEnabled ? computeApiKeyHint(trimmedApiKey) : undefined;
-
-    sessionMap.set(sessionId, {
-      sessionId,
-      employeeId: trimmedEmployeeId,
-      deviceId: options?.deviceId?.trim() || null,
-      authMode: 'api_key',
-      apiKey: trimmedApiKey,
-      createdAt: now,
-      lastUsedAt: now,
-      expiresAt,
-      cryptoEnabled,
-      keyHint,
-    });
-    this.persistPublicChatSessionsToDisk();
-
-    return { sessionId, expiresAt, keyHint, cryptoEnabled };
-  }
-
   createPublicChatEmailSession(
     employeeId: string,
     authenticatedEmail: string,
@@ -2603,51 +2553,6 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     return ownerMap.delete(trimmedSessionId);
-  }
-
-  /**
-   * Get a SymmetricSessionCrypto instance for a public chat session.
-   * Returns null if the session doesn't exist or doesn't have crypto enabled.
-   */
-  getPublicChatSessionCrypto(employeeId: string, sessionId: string): SymmetricSessionCrypto | null {
-    let session = this.validatePublicChatSession(employeeId, sessionId);
-
-    if (!session) {
-      const trimmedEmployeeId = employeeId?.trim();
-      const trimmedSessionId = sessionId?.trim();
-      if (trimmedEmployeeId && trimmedSessionId) {
-        for (const [candidateEmployeeId, sessionMap] of this.publicChatSessions.entries()) {
-          if (candidateEmployeeId === trimmedEmployeeId) {
-            continue;
-          }
-          const candidateSession = sessionMap.get(trimmedSessionId);
-          if (!candidateSession) {
-            continue;
-          }
-          if (candidateSession.expiresAt <= Date.now()) {
-            sessionMap.delete(trimmedSessionId);
-            continue;
-          }
-          const now = Date.now();
-          candidateSession.lastUsedAt = now;
-          candidateSession.expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
-          session = {
-            authMode: candidateSession.authMode,
-            apiKey: candidateSession.apiKey ?? null,
-            authenticatedEmail: candidateSession.authenticatedEmail ?? null,
-            expiresAt: candidateSession.expiresAt,
-            cryptoEnabled: candidateSession.cryptoEnabled,
-            keyHint: candidateSession.keyHint,
-          };
-          break;
-        }
-      }
-    }
-
-    if (!session || !session.cryptoEnabled || session.authMode !== 'api_key' || !session.apiKey) {
-      return null;
-    }
-    return new SymmetricSessionCrypto(session.apiKey, sessionId);
   }
 
   revokePublicChatSession(employeeId: string, sessionId: string): boolean {
