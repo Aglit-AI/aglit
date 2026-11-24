@@ -6,6 +6,7 @@ import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { detectMobileEmbed } from '@/utils/mobileEmbed';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
+import { runRouteTransition } from '@/utils/appNavigation';
 
 import React, { useCallback, useRef, useState } from 'react';
 
@@ -112,9 +113,12 @@ export function EmployeePageHeader({
         sessionId: null,
       },
     }, '', path);
-    // Remote Console follows the URL event; the local app follows popstate.
-    window.dispatchEvent(new Event('aglit:remote-url-changed'));
-    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    const state = window.history.state;
+    runRouteTransition(() => {
+      // Remote Console follows the URL event; the local app follows popstate.
+      window.dispatchEvent(new Event('aglit:remote-url-changed'));
+      window.dispatchEvent(new PopStateEvent('popstate', { state }));
+    });
   };
   const moreItems: { id: string; label: string; icon: React.ReactNode; run: () => void; active?: boolean }[] = [];
   moreItems.push({

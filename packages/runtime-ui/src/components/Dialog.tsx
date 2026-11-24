@@ -261,7 +261,7 @@ export const Dialog = memo(function Dialog({
     <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
         data-dialog-root="true"
-        className={`fixed inset-0 ${mobilePage ? 'aglit-dialog-mobile-page bg-white' : `animate-fade-in-up ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
+        className={`fixed inset-0 ${mobilePage ? 'aglit-dialog-mobile-page aglit-motion-page bg-white' : `aglit-motion-fade ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
         style={{
           zIndex: resolvedZIndex,
           backgroundColor: mobilePage ? 'var(--aglit-color-surface)' : undefined,
@@ -301,7 +301,7 @@ export const Dialog = memo(function Dialog({
           <ResponsiveOverlaySurface
             mobileSheet={mobileSheet}
             unstyled={variant !== 'default'}
-            className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
+            className={`relative w-full flex flex-col overflow-hidden ${!mobilePage && !compactFullscreen ? 'aglit-motion-dialog' : ''} ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
               compactFullscreen
                 ? 'h-full max-w-none rounded-none'
                 : mobileSheet

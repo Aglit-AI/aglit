@@ -285,3 +285,60 @@ html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat
   outline-offset: 1px;
 }
 
+/* Motion: one easing curve, 120–240ms, nothing for reduced-motion users. */
+:root { --aglit-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes aglit-pop-in {
+  from { opacity: 0; transform: translateY(var(--aglit-pop-y, -4px)) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aglit-pop-out { to { opacity: 0; transform: scale(0.97); } }
+@keyframes aglit-page-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aglit-page-out { to { opacity: 0; transform: translateX(24px); } }
+@keyframes aglit-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes aglit-route-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aglit-route-out { to { opacity: 0; } }
+@keyframes aglit-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+.aglit-motion-pop { animation: aglit-pop-in 170ms var(--aglit-ease-out) both; }
+.aglit-motion-pop[data-motion-state='closed'] { animation: aglit-pop-out 120ms ease-in both; }
+.aglit-motion-page { animation: aglit-page-in 220ms var(--aglit-ease-out) both; }
+.aglit-motion-page[data-motion-state='closed'] { animation: aglit-page-out 160ms ease-in both; }
+.aglit-motion-fade { animation: aglit-fade-in 200ms ease-out both; }
+.aglit-motion-dialog { animation: aglit-pop-in 200ms var(--aglit-ease-out) both; --aglit-pop-y: 6px; }
+/* Desktop previews fade over the device icon once a frame has painted. */
+.aglit-motion-thumb { opacity: 0; transition: opacity 220ms ease-out; }
+.aglit-motion-thumb[data-painted='true'] { opacity: 1; }
+.aglit-skeleton-bar {
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--aglit-sunken, #eceef1) 25%, color-mix(in srgb, var(--aglit-sunken, #eceef1) 55%, transparent) 50%, var(--aglit-sunken, #eceef1) 75%);
+  background-size: 200% 100%;
+  animation: aglit-shimmer 1.4s linear infinite;
+}
+/* Header buttons press in like native controls. */
+html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) {
+  transition: background-color 160ms ease-out, color 160ms ease-out, transform 160ms var(--aglit-ease-out);
+}
+html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):active {
+  transform: scale(0.92);
+  transition-duration: 80ms;
+}
+/* Page switches cross-fade under a fixed header (View Transitions). */
+html .aglit-remote-workspace-header { view-transition-name: aglit-header; }
+::view-transition-group(aglit-header) { animation: none; }
+::view-transition-old(aglit-header), ::view-transition-new(aglit-header) { animation: none; }
+html.aglit-route-transition::view-transition-old(root) { animation: aglit-route-out 120ms ease-in both; }
+html.aglit-route-transition::view-transition-new(root) { animation: aglit-route-in 220ms var(--aglit-ease-out) both; }
+@media (prefers-reduced-motion: reduce) {
+  .aglit-motion-pop, .aglit-motion-page, .aglit-motion-fade, .aglit-motion-dialog,
+  .aglit-motion-pop[data-motion-state='closed'], .aglit-motion-page[data-motion-state='closed'],
+  .aglit-skeleton-bar { animation: none; }
+  .aglit-motion-thumb { transition: none; }
+  html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button) { transition: none; }
+  html .aglit-header-segment :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):active { transform: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

@@ -207,14 +207,14 @@ export function EmployeeStreamThumbnail({
         <PlatformFallback platform={platform} />
       </div>
       {cachedFrameSrc ? <img data-device-preview-cache="true" src={cachedFrameSrc} alt="" aria-hidden="true"
-        className="absolute inset-0 h-full w-full object-cover" draggable={false} /> : null}
+        className="aglit-motion-fade absolute inset-0 h-full w-full object-cover" draggable={false} /> : null}
       {src && hasEnteredViewport && refreshedSrc ? (
         <SecureImage
           key={previewKey ?? src}
           src={refreshedSrc}
           loading="eager"
           alt=""
-          className="absolute inset-0 h-full w-full object-cover"
+          className="aglit-motion-thumb absolute inset-0 h-full w-full object-cover"
           draggable={false}
           fallback={<></>}
           onError={onError}
@@ -222,6 +222,7 @@ export function EmployeeStreamThumbnail({
             latestDataFrameRef.current = readySrc;
           }}
           onLoad={event => {
+            event.currentTarget.dataset.painted = 'true';
             if (!previewKey) return;
             const loaded = event.currentTarget.currentSrc || event.currentTarget.src;
             const image = loaded.startsWith('blob:') ? latestDataFrameRef.current ?? '' : loaded;
