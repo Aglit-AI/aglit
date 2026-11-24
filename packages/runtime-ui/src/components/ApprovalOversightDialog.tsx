@@ -110,7 +110,7 @@ const cardKinds = {
   approval: { label: 'Needs approval', dot: 'bg-amber-500' },
   clarification: { label: 'Question', dot: 'bg-sky-500' },
   reply: { label: 'Reply', dot: 'bg-sky-500' },
-  stuck: { label: 'Stopped early', dot: 'bg-red-500' },
+  stuck: { label: 'Employee is stuck', dot: 'bg-red-500' },
   review: { label: 'Ready for review', dot: 'bg-emerald-500' },
 } as const;
 

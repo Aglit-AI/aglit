@@ -133,7 +133,12 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   const [showChat, setShowChat] = useState(false);
   const [chatOpened, setChatOpened] = useState(false);
   const toggleChat = () => { setChatOpened(true); setShowChat(value => !value); };
-  return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-neutral-900 ${className}`}>
+  // With no screen to show (none recorded, or it could not load), the chat itself is
+  // the background instead of an empty dark panel.
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const noScreen = data?.kind === 'none' || (data?.kind === 'image' && failedSrc === data.src) || (!data && screen.isError);
+  const chatShown = showChat || noScreen;
+  return <div className={`relative isolate h-[min(46rem,calc(100dvh-10.5rem))] min-h-[32rem] overflow-hidden rounded-2xl bg-[var(--aglit-color-surface)] ${className}`}>
     <a href={screenHref} data-managed-chat-link aria-label="Open the live screen" title="Open the live screen"
       className="absolute inset-0 block cursor-pointer"
       onClick={event => {
@@ -144,28 +149,34 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
       }}>
       {data?.kind === 'terminal' ? <pre style={{ paddingBottom: cardHeight + 20 }} className="h-full overflow-hidden whitespace-pre-wrap break-all bg-[#111214] px-4 pt-16 font-mono text-[11px] leading-5 text-neutral-300 [display:flex] [flex-direction:column] [justify-content:flex-end]">{data.text}</pre>
         : data?.kind === 'image' ? <SecureImage src={data.src} alt="" className="h-full w-full object-cover object-top" loading="eager"
-          errorFallback={<div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />} />
-          : <div className="h-full w-full bg-gradient-to-b from-neutral-800 to-neutral-900" />}
+          errorFallback={<ScreenFailed onFail={() => setFailedSrc(data.src)} />} />
+          : <div className="h-full w-full" />}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/35 to-transparent" />
     </a>
-    {chatOpened && <section aria-label="Chat timeline" hidden={!showChat} className="absolute inset-0 z-[5]">
+    {(chatOpened || noScreen) && <section aria-label="Chat timeline" hidden={!chatShown} className="absolute inset-0 z-[5]">
       <ChatTimelinePane scope={scope} active topInset={56} bottomInset={cardHeight + 60} />
     </section>}
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-2 p-3">
       <div className="pointer-events-auto">{top}</div>
     </div>
     {notice && <div role="status" className={`pointer-events-none absolute left-1/2 top-16 z-10 max-w-[90%] -translate-x-1/2 rounded-full px-3 py-1.5 text-center text-xs font-medium ${glassPillClass}`}>{notice}</div>}
-    <button type="button" onClick={toggleChat} aria-expanded={showChat}
+    {!noScreen && <button type="button" onClick={toggleChat} aria-expanded={showChat}
       aria-label={showChat ? 'Back to the screen' : 'Show the chat'} style={{ bottom: cardHeight + 20 }}
       className={`absolute left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center gap-1 rounded-full px-3.5 text-xs font-medium ${glassPillClass}`}>
       {showChat ? <><ChevronDown size={14} aria-hidden="true" /> Screen</> : <><ChevronUp size={14} aria-hidden="true" /> Chat</>}
-    </button>
+    </button>}
     <div ref={cardBox} className="absolute inset-x-3 bottom-3 z-10">
       {swipe ? <SwipeDecision {...swipe} disabled={swipe.disabled} className="rounded-[1.4rem]" surfaceClassName="" showHint={false}>
         <CardSurface>{card}</CardSurface>
       </SwipeDecision> : <CardSurface>{card}</CardSurface>}
     </div>
   </div>;
+}
+
+/** Reports a screenshot that could not load, so the stage shows the chat instead. */
+function ScreenFailed({ onFail }: { onFail: () => void }) {
+  useEffect(() => { onFail(); }, [onFail]);
+  return null;
 }
 
 function CardSurface({ children }: { children: ReactNode }) {
