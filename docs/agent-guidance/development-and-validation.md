@@ -4,6 +4,8 @@ Before choosing a local checkout or SSH destination, verify [development environ
 
 This guide now lives in the [aglit-development-validation skill](../../skills/aglit-development-validation/SKILL.md). Its [maintained reference](../../skills/aglit-development-validation/references/guidance.md) preserves the detailed guidance.
 
+Independent tasks can verify in parallel. Check host load before starting heavy work and reuse a healthy, compatible stack. If you need another instance, use separate ports and keep ownership explicit. Do not restart another task's service or change its routing. Capture proof from the exact background tab or device you used, and clean up only your own temporary resources.
+
 ## Fast Desktop iteration
 
 Keep the existing signed sandbox Host, original VM, signed native helpers,

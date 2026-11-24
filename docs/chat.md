@@ -14,6 +14,8 @@ An open chat owns its agent, session, and device. Page-level employee selection 
 
 Saved dock entries restore layout, not access. Wait for sign-in and check the saved chat's scope before restoring it across devices.
 
+The web and mobile chat dock consumes backend attention events for task chats and chat activity. Deliver events only to their authenticated scope, deduplicate replays by event identity, and open the exact authorized chat rather than inferring it from the current page. Dock visibility does not start or stop a task run.
+
 An explicit follow-up can resume a task chat through its scheduler lease. The composer follows live session state, not historical summaries. Finalization ends the turn; tool completion alone does not. A pending send can start the next turn optimistically, but a newer stop or finalization wins and a failed delivery restores the previous state.
 
 An active turn does not prove a follow-up was delivered. Human follow-ups use [native provider input](provider-runtime.md#complete-human-input-delivery) and remain pending until the provider confirms receipt. The active-session stream follows the authenticated device and workspace; switching agents within that scope does not restart it.
@@ -30,8 +32,12 @@ Recent Chats defaults to All employees and Me. Filters are saved per signed-in a
 
 Web and mobile share chat settings. Renaming updates the existing chat or linked task rather than creating a replacement. Approval settings belong to the exact chat: Smart approval is the default, Auto-approve read-only asks for other actions, and Manually approve all asks for every action. The backend enforces the policy.
 
+For a floating task chat, select its title and edit the name in Task settings → Name.
+
 The stream rail opens the selected stream in the chat's viewer. Settings → Audit opens recorded frames and actions separately. Thumbnails keep their order by creation time; frame updates do not move them.
+
+Tool previews show saved proof for that execution, not a newer live frame. Opening an image or a tool detail does not focus the source. Offer a separate focus control only when the backend supplies both proof and an exact target; do not infer the target from the title or URL. The tool pill opens details when the timeline preview is clipped.
 
 Animate newly appended messages and transitions between tool previews, not initial or backfilled history. Respect reduced motion.
 
-See [Chat in the project wiki](../.aglit/wiki/product/chat.md) and [current runtime tools](agent-guidance/current-runtime-tools.md).
+See [Chat](../.aglit/wiki/product/chat.md) and [Proof](../.aglit/wiki/product/proof.md) in the project wiki, and [current runtime tools](agent-guidance/current-runtime-tools.md).

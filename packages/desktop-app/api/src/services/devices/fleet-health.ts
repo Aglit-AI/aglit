@@ -25,7 +25,7 @@ type FleetDevice = {
   free_disk_bytes?: number;
   last_error?: string;
   controller_lease?: PipelineHealth['lease'];
-  staging_pipelines?: Omit<PipelineHealth, 'lease'>;
+  staging_pipelines?: Omit<PipelineHealth, 'lease' | 'lastError'>;
 };
 type Registration = Awaited<ReturnType<typeof privateEmployeeDevices>>[number];
 type FleetSnapshot = {
@@ -71,21 +71,20 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
   if (scope) await scope.scope.assertCurrent();
   context.abortSignal?.throwIfAborted();
   const assigned = scope ? resolveEmployeeDeviceInventory(scope.registry, scope.assignments, scope.scope).devices : [];
-  const { lease: stagingLease, ...stagingPipelines } = catalog;
+  const { lease: stagingLease, lastError: stagingError, ...stagingPipelines } = catalog;
   const issues: Issue[] = [];
   const freeDisk = disk ? disk.bavail * disk.bsize : undefined;
   if (freeDisk !== undefined && freeDisk < LOW_DISK_BYTES) issues.push('low_disk');
   if (current.catalogStatus === 'available' && current.lease === 'unheld') issues.push('stale_lease');
   if (catalog.steps.some(step => step.status === 'interrupted' || step.waitReason?.startsWith('Blocked:')))
     issues.push('stuck_step');
-  const error = [...catalog.pipelines, ...catalog.repositories].find(entry => entry.hasError);
   const row: FleetDevice = {
     device_id: deviceId, name: assigned.find(device => device.deviceId === deviceId)?.displayName ?? name ?? 'This computer',
     availability: 'online', profile, version: app.getVersion(), free_disk_bytes: freeDisk,
     anywhere_access: config ? config.enableAnywhereAccess ? 'enabled' : 'disabled' : 'unknown',
     controller_lease: profile === 'staging' ? stagingLease : current.lease, staging_pipelines: stagingPipelines, issues,
     last_error: catalog.catalogStatus === 'unavailable' ? 'Staging Pipeline catalog could not be read' :
-      error ? `Pipeline catalog reports an error for ${error.id}` : undefined,
+      stagingError ?? current.lastError,
   };
   const peripherals: FleetDevice[] = assigned.filter(device => device.deviceId !== deviceId).map(device => ({
     device_id: device.deviceId, name: device.displayName,

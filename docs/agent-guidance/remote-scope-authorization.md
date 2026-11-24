@@ -18,4 +18,4 @@ Managed devices use current consistent team policy, including when an old owned-
 
 Explicit login at the app root ignores its stale implicit device cookie, preserving a metadata-free login shell. Signed employee and managed-device principals keep the exact scope established by the existing signature boundary. Public session sync, health, branding and preflight exceptions keep their existing narrow contracts.
 
-`packages/public-api/src/worker/security-remote-scope.test.ts` covers real parent and standalone routing with synthetic sessions and KV/team-policy bindings. Denial cases assert zero asset and tunnel calls; allowed cases inspect the emitted bootstrap and employee identity. The Node HTML fixture uses a DOM parser to apply the production shell callbacks.
+In Staging, verify that a denied remote scope cannot select a device tunnel and that an allowed scope opens the intended employee's device.

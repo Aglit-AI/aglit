@@ -25,8 +25,3 @@ sequenceDiagram
         Native->>Chat: Existing terminal failure handling
     end
 ```
-
-Focused regression coverage includes the bundled Codex subprocess against a
-local incomplete-SSE fixture, sanitized retry updates, resumed responses,
-terminal failure, and adapter persistence without session finalization.
-Fixture success does not establish recovery on an already deployed employee.

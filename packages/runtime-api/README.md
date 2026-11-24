@@ -213,12 +213,7 @@ exchange returning HTTP 403 does not establish a subscription limitation.
 Provider fixtures are SDK
 translation evidence, not live subscription or complete native-guest acceptance.
 
-Focused local checks:
-
-```sh
-node --import tsx --test packages/runtime-api/src/node/providers/model-account-pool.test.ts
-AGLIT_TEST_LITELLM_PYTHON=/absolute/path/to/litellm/bin/python node --import tsx --test packages/runtime-api/src/node/providers/litellm-account-transport.test.ts
-```
+Compile the affected package and verify an authorized model request through the configured account pool in Staging.
 
 ## Current extraction
 

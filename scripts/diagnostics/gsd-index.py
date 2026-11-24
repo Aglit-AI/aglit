@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""GSD index: how well each model gets tasks done with little human help.
+"""GSD index: does a model's work ship, and how much human effort does it take?
 
-Reads one Aglit desktop profile read-only (storage-v2.sqlite + agents/*/sessions/*)
-and prints aggregates per model. It never prints task or message text.
-See docs/benchmarks/gsd-index.md for metric definitions and caveats.
+Joins one Aglit desktop profile (storage-v2.sqlite + agents/*/sessions/*) to the
+repository's git history via the Codex-Thread-Id commit trailer. Everything is
+read-only. Human message text is classified in-process; only counts are printed.
+See docs/benchmarks/gsd-index.md for definitions and caveats.
 
 Usage:
-  python3 scripts/diagnostics/gsd-index.py [--profile DIR] [--min-tasks N] [--by family]
+  python3 scripts/diagnostics/gsd-index.py [--profile DIR] [--repo DIR] [--min-coverage 0.6]
 """
 import argparse
 import collections
@@ -14,19 +15,33 @@ import datetime
 import glob
 import json
 import os
+import re
 import sqlite3
+import subprocess
 
 DEFAULT_PROFILE = "~/Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)"
-# User-message sources written by a person. Everything else (todo automation,
-# manager follow-ups, agent coordination) is the system talking to itself.
 HUMAN_SOURCES = {"p1_chat", "queued_user_message", "native_user_input", "waiting_user_reply",
                  "tool_rejection_reason", "approval_oversight_decision"}
 DONE_RESOLUTIONS = {"completed", "merged"}
 EXCLUDED_RESOLUTIONS = {"duplicate", "other"}
+CODE_TOOL = re.compile(r"terminal|shell|exec|command|edit|patch|write|git")
+# A follow-up that says the agent got something wrong. Everything else (more work,
+# go-aheads, status checks) is a person steering, not a person repairing.
+CORRECTION = re.compile(
+    r"\b(no|not|wrong|still|doesn'?t|didn'?t|isn'?t|broken|again|instead|undo|revert|incorrect|fail(ed|s)?)\b")
 
 
 def parse_ts(value):
     return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+
+
+def message_text(entry):
+    content = entry.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return ""
 
 
 def is_human(entry):
@@ -37,18 +52,32 @@ def is_human(entry):
     return source in HUMAN_SOURCES or (source is None and bool(meta.get("author")) and not meta.get("excludeFromLLM"))
 
 
-def tool_family(tool_id):
-    t = (tool_id or "").lower()
-    if any(k in t for k in ("browser", "web", "tab", "navigate")):
-        return "browser"
-    if any(k in t for k in ("screen", "desktop", "computer", "mouse", "keyboard", "app_", "window")):
-        return "desktop"
-    if any(k in t for k in ("terminal", "shell", "bash", "exec", "command", "file", "edit", "write", "read", "patch", "git")):
-        return "code"
-    return "other"
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout
 
 
-def load(profile, gap_cap_s, batch_size):
+def load_commits(repo, since):
+    """Codex thread -> commit hashes, the set of commits on master, and daily trailer coverage."""
+    log = git(repo, "log", "--all", f"--since={since}", "--date=short",
+              "--format=%H%x1f%ad%x1f%(trailers:key=Codex-Thread-Id,valueonly,separator=%x2C)%x1e")
+    by_thread = collections.defaultdict(list)
+    per_day = collections.defaultdict(lambda: [0, 0])
+    for record in log.split("\x1e"):
+        parts = record.strip("\n").split("\x1f")
+        if len(parts) < 3:
+            continue
+        sha, day, threads = parts
+        threads = [t.strip() for t in threads.split(",") if t.strip()]
+        per_day[day][0] += 1
+        per_day[day][1] += bool(threads)
+        for thread in threads:
+            by_thread[thread].append(sha)
+    on_master = set(git(repo, "rev-list", "master", f"--since={since}").split())
+    coverage = {day: linked / total for day, (total, linked) in per_day.items() if total}
+    return by_thread, on_master, coverage
+
+
+def load_sessions(profile, gap_cap_s, batch_size):
     db = sqlite3.connect(f"file:{profile}/storage-v2.sqlite?mode=ro", uri=True)
     tasks = {}
     for (value,) in db.execute(
@@ -60,26 +89,18 @@ def load(profile, gap_cap_s, batch_size):
         tasks[task.get("id")] = task
     scheduled = {tid for (tid,) in db.execute(
         "select distinct task_id from task_runtime_runs where trigger_kind in ('time', 'scenario')")}
-    # Many tasks created in the same hour = a scripted batch, reported apart from organic use.
     per_hour = collections.Counter(str(t.get("createdAt"))[:13] for t in tasks.values())
-    now = datetime.datetime.now(datetime.timezone.utc).timestamp()
 
-    rows = []
     for cfg_path in glob.glob(f"{profile}/agents/*/sessions/*/session-config.json"):
         try:
             cfg = json.load(open(cfg_path))
         except (OSError, ValueError):
             continue
-        task_id = cfg.get("taskId")
-        task = tasks.get(task_id)
-        if not task or task.get("resolution") in EXCLUDED_RESOLUTIONS or task_id in scheduled:
+        task = tasks.get(cfg.get("taskId"))
+        if not task or task.get("resolution") in EXCLUDED_RESOLUTIONS or cfg.get("taskId") in scheduled:
             continue
-        try:
-            created = parse_ts(task["createdAt"])
-        except (KeyError, ValueError):
-            continue
-        events = []
-        families = collections.Counter()
+        events, code_tools, corrections, other_follow_ups, human_chars = [], 0, 0, 0, 0
+        seen_request = False
         for chunk in sorted(glob.glob(os.path.join(os.path.dirname(cfg_path), "timeline", "*.jsonl"))):
             for line in open(chunk, errors="ignore"):
                 try:
@@ -87,93 +108,89 @@ def load(profile, gap_cap_s, batch_size):
                     ts = parse_ts(entry["timestamp"])
                 except (ValueError, KeyError):
                     continue
-                if entry.get("role") == "tool":
-                    families[tool_family((entry.get("metadata") or {}).get("resolvedToolId"))] += 1
-                events.append((ts, is_human(entry), entry.get("role")))
+                human = is_human(entry)
+                if human:
+                    if seen_request:
+                        text = message_text(entry)
+                        human_chars += len(text)
+                        if CORRECTION.search(text.lower()):
+                            corrections += 1
+                        else:
+                            other_follow_ups += 1
+                    seen_request = True
+                elif entry.get("role") == "tool" and CODE_TOOL.search(
+                        str((entry.get("metadata") or {}).get("resolvedToolId", "")).lower()):
+                    code_tools += 1
+                events.append((ts, human))
         if not events:
             continue
         events.sort()
-        start = next((i for i, e in enumerate(events) if e[1]), 0)  # the request itself
-        events = events[start:]
-        touches = sum(1 for e in events[1:] if e[1])
         active_s = sum(min(b[0] - a[0], gap_cap_s) for a, b in zip(events, events[1:]) if not b[1])
-        done_at = None
-        if task.get("status") == "completed" and task.get("resolution") in DONE_RESOLUTIONS:
-            try:
-                done_at = parse_ts(task.get("latestRunFinishedAt") or task["updatedAt"])
-            except (KeyError, ValueError):
-                pass
-        rows.append(dict(
+        yield dict(
             model=(cfg.get("providerSettings") or {}).get("chatModel") or "unknown",
-            family=families.most_common(1)[0][0] if families else "chat",
-            done=done_at is not None,
-            touches=touches,
-            active_min=active_s / 60,
-            tools=sum(1 for e in events if e[2] == "tool"),
-            hours=(done_at - created) / 3600 if done_at else (now - created) / 3600,
+            thread=(cfg.get("nativeCodexHistory") or {}).get("threadId"),
+            day=str(task.get("createdAt"))[:10],
             batch=per_hour[str(task.get("createdAt"))[:13]] >= batch_size,
-        ))
-    return rows
-
-
-def km_time_to_done(rows, quantile):
-    """Kaplan-Meier: not-done tasks (open or cancelled) are censored at their current age."""
-    survival, at_risk = 1.0, len(rows)
-    for hours, done in sorted((r["hours"], r["done"]) for r in rows):
-        if done:
-            survival *= 1 - 1 / at_risk
-            if 1 - survival >= quantile:
-                return hours
-        at_risk -= 1
-    return None
-
-
-def fmt_hours(h):
-    if h is None:
-        return "never"
-    return f"{h * 60:.0f}m" if h < 1 else f"{h:.1f}h" if h < 48 else f"{h / 24:.1f}d"
+            code=code_tools >= 20,
+            done=task.get("status") == "completed" and task.get("resolution") in DONE_RESOLUTIONS,
+            corrections=corrections, follow_ups=corrections + other_follow_ups,
+            human_chars=human_chars, active_min=active_s / 60,
+        )
 
 
 def pct(part, whole):
     return f"{100 * part / whole:.0f}%" if whole else "-"
 
 
-def report(rows, key, min_tasks):
+def report(rows, min_tasks):
     groups = collections.defaultdict(list)
     for r in rows:
-        suffix = " [batch]" if r["batch"] else ""
-        groups[("organic" if not r["batch"] else "scripted batches") + " (all models)"].append(r)
-        groups[key(r) + suffix].append(r)
-    print("| group | tasks | min / intervention | fire & forget | GSD (<=2 touches) | ghost | t50 to done | median tools |")
+        groups["all models" + (" [batch]" if r["batch"] else "")].append(r)
+        groups[r["model"] + (" [batch]" if r["batch"] else "")].append(r)
+    print("| group | sessions | measurable code sessions | shipped to master | human chars / shipped session "
+          "| corrections share of follow-ups | agent min / correction | ghost |")
     print("|---|---|---|---|---|---|---|---|")
-    for name, rs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-        n = len(rs)
-        if n < min_tasks:
+    for name, rs in sorted(groups.items(), key=lambda kv: (kv[0].endswith("[batch]"), -len(kv[1]))):
+        if len(rs) < min_tasks:
             continue
-        touches = sum(r["touches"] for r in rs)
+        code = [r for r in rs if r["code"] and r["measurable"]]
+        shipped = [r for r in code if r["shipped"]]
+        corrections = sum(r["corrections"] for r in rs)
+        follow_ups = sum(r["follow_ups"] for r in rs)
         active = sum(r["active_min"] for r in rs)
-        mpi = f"{active / touches:.0f}" if touches else f">{active:.0f}"
-        tools = sorted(r["tools"] for r in rs)[n // 2]
-        print(f"| {name} | {n} | {mpi} "
-              f"| {pct(sum(r['done'] and r['touches'] == 0 for r in rs), n)} "
-              f"| {pct(sum(r['done'] and r['touches'] <= 2 for r in rs), n)} "
-              f"| {pct(sum(not r['done'] and r['touches'] == 0 for r in rs), n)} "
-              f"| {fmt_hours(km_time_to_done(rs, 0.5))} | {tools} |")
+        ghosts = sum(1 for r in rs if not r["done"] and not r["shipped"] and r["follow_ups"] == 0)
+        effort = f"{sum(r['human_chars'] for r in shipped) / len(shipped):.0f}" if shipped else "-"
+        per_correction = f"{active / corrections:.0f}" if corrections else f">{active:.0f}"
+        print(f"| {name} | {len(rs)} | {len(code)} | {pct(len(shipped), len(code))} | {effort} "
+              f"| {pct(corrections, follow_ups)} | {per_correction} | {pct(ghosts, len(rs))} |")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--profile", default=DEFAULT_PROFILE, help="desktop app userData profile directory")
-    parser.add_argument("--min-tasks", type=int, default=10, help="hide groups with fewer tasks")
-    parser.add_argument("--by", choices=("model", "family"), default="model",
-                        help="group by model, or by model x dominant tool family")
+    parser.add_argument("--repo", default="~/Projects/monorepo", help="git checkout the sessions committed to")
+    parser.add_argument("--min-coverage", type=float, default=0.6,
+                        help="skip days where fewer commits than this carry a Codex-Thread-Id trailer")
+    parser.add_argument("--min-tasks", type=int, default=10, help="hide groups with fewer sessions")
     parser.add_argument("--gap-cap-min", type=float, default=5, help="longer gaps count as waiting, not agent work")
     parser.add_argument("--batch-size", type=int, default=10, help="tasks created in one hour that mark a scripted batch")
     args = parser.parse_args()
-    rows = load(os.path.expanduser(args.profile), args.gap_cap_min * 60, args.batch_size)
-    key = (lambda r: r["model"]) if args.by == "model" else (lambda r: f"{r['model']} / {r['family']}")
-    print(f"{len(rows)} tasks from {os.path.expanduser(args.profile)}\n")
-    report(rows, key, args.min_tasks)
+
+    profile, repo = os.path.expanduser(args.profile), os.path.expanduser(args.repo)
+    rows = list(load_sessions(profile, args.gap_cap_min * 60, args.batch_size))
+    since = min((r["day"] for r in rows), default="2026-01-01")
+    by_thread, on_master, coverage = load_commits(repo, since)
+    for r in rows:
+        commits = by_thread.get(r["thread"], []) if r["thread"] else []
+        r["shipped"] = any(sha in on_master for sha in commits)
+        r["measurable"] = coverage.get(r["day"], 0) >= args.min_coverage
+
+    good_days = sorted(d for d, c in coverage.items() if c >= args.min_coverage)
+    print(f"{len(rows)} sessions from {profile}")
+    print(f"trailer coverage >= {args.min_coverage:.0%} on {len(good_days)} of {len(coverage)} days"
+          + (f" ({good_days[0]} .. {good_days[-1]})" if good_days else "")
+          + "; shipped rate only counts sessions created on those days\n")
+    report(rows, args.min_tasks)
 
 
 if __name__ == "__main__":

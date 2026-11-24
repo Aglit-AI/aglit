@@ -1,15 +1,33 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
 import { getRemoteSessionClientId, getRemoteUserEmail } from '../../config/api';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import { DeferredSettingsDialog } from '../chat/dialog/DeferredSettingsDialog';
 import { isElectronDesktopContext } from '../../config/app-execution-context';
 import { useAuth } from '../../hooks/useAuth';
+import { executeTool } from '../../hooks/useToolsAPI';
+import { useAgentSettingsDeviceId } from './agent-settings-action';
+import { FleetHealthSettings } from './FleetHealthSettings';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
 
 const loadSettings = () => import('./SettingsDialog').then(module => ({ default: module.SettingsDialog }));
 const loadVerification = () => import('../../pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage }));
+
+function RuntimeFleetHealthSettings() {
+  const deviceId = useAgentSettingsDeviceId();
+  const load = useCallback(async (signal: AbortSignal) => {
+    const reply = await executeTool({ toolName: 'p1_employee', deviceId, args: { action: 'fleet_health' },
+      persistExecution: false, signal, x_aglit_ai_tool_reason: 'Read team device health' });
+    const snapshot = reply.data as P1EmployeeFleetHealthOutput | undefined;
+    if (!reply.success || reply.isError || snapshot?.action !== 'fleet_health' || !Array.isArray(snapshot.devices)) {
+      throw Error('Fleet health is unavailable from this computer. It may need a runtime update.');
+    }
+    return snapshot;
+  }, [deviceId]);
+  return <FleetHealthSettings load={load} />;
+}
 
 function LocalAccountSettings({ onClose, children }: { onClose(): void; children: ReactNode }) {
   const auth = useAuth();
@@ -57,7 +75,8 @@ export function RemoteAccountSettings() {
     onClose();
   } : undefined;
   const settings = <DeferredSettingsDialog title="Settings" onClose={onClose} load={loadSettings}
-    dialogProps={{ isOpen, onClose, remoteAccountLabel, onRemoteAccountLogout, onVerifyConnection: verifyConnection }} />;
+    dialogProps={{ isOpen, onClose, remoteAccountLabel, onRemoteAccountLogout, onVerifyConnection: verifyConnection,
+      fleetHealth: <RuntimeFleetHealthSettings /> }} />;
   return <>
     {isOpen && !verificationScope
       ? import.meta.env.DEV && isAccountTab && isElectronDesktopContext() && !remoteAccountLabel

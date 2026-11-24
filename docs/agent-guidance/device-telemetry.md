@@ -40,7 +40,5 @@ refreshes immediately, overlapping requests are deduplicated, and hiding,
 backgrounding, logout or unmount releases the timer. List equivalence includes
 specs and `lastSeen`, allowing metadata-only updates to reach the selector.
 
-Focused coverage lives in `device-heartbeat.test.ts`,
-`device-metadata-refresh.test.ts` and `registered-device-info.unit.test.ts`.
 Deployment validation should confirm successive fresh samples and visible selector
 updates on an authorized managed device after both API and runtime updates.

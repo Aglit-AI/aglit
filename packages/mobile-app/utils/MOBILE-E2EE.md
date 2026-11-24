@@ -31,13 +31,7 @@ sequenceDiagram
   N-->>W: Correlated result (no private key)
 ```
 
-Run the bounded dependency-free behavioral coverage with a Node version supporting
-`node:module.stripTypeScriptTypes`:
-
-`node --test packages/mobile-app/utils/mobileWebViewSecurity.test.mjs`
-
-The tests exercise the generated bridge, actual navigation/message callbacks and
-native crypto scoping. Physical-device validation remains necessary before release.
+On a physical Staging device, verify pairing, authenticated app navigation, and native voice on the selected device.
 
 `commitBootstrap` is the only session adoption operation. It awaits native
 verification of the device's signed bootstrap transcript, local client keys,
@@ -54,16 +48,6 @@ context before signing. Successful remote JSON and preview responses must be
 encrypted; unsigned server-key headers cannot replace paired keys. Native Voice
 requires E2EE and encrypts config, control and transcript JSON in addition to
 binary audio.
-
-Additional focused checks:
-
-- `node --test packages/mobile-app/utils/mobileE2eeProtocol.test.mjs`
-- On macOS, `node --test packages/mobile-app/utils/mobileNativeVoiceEncryption.test.mjs`
-
-The protocol tests execute the production TypeScript functions with real RSA and
-AES-GCM test data. The voice test extracts the actual Swift crypto helpers and
-runs them with CryptoKit, checking interoperability, tampering and fail-closed
-behavior. It does not build the iOS app or Android application.
 
 All native HTTP callers now use the shared response decoder from
 `packages/crypto/src/remote-session-crypto.ts`, which captures the request's own

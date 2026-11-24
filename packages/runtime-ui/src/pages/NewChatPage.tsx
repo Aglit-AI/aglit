@@ -4815,6 +4815,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
       !fullscreenLiveStreamId &&
       !isMobileEmbeddedNewChat
   );
+  // A chat expanded beside the stream is the focus: windowed chats move left of it.
+  useExpandedChatDockInset(
+    chatDrawerElementRef,
+    isChatPageActive &&
+      rightChatPanelOpen &&
+      !showConversationTextOnly &&
+      !(pendingSubmission && !pendingSubmission.windowed) &&
+      !fullscreenLiveStreamId &&
+      !isMobileEmbeddedNewChat
+  );
   const hasVisibleStreamSurface =
     showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly;
   const showNewChatComposer =

@@ -8,4 +8,4 @@ Results appear as clickable titles in a compact shared web/mobile Results sectio
 
 The shared validator rejects unknown artifact properties, unsafe schemes, embedded URL credentials, control characters, invalid kinds and oversized inputs before persistence. Existing task authorization and canonical ticket resolution govern result reads and writes. Artifact links are informational: they do not replace completion proof, employee delivery, or manager acceptance.
 
-Focused coverage exercises validation, completion without links, canonical-ticket updates, fresh service readback, reopen/clear behavior, missing authenticated-store records, requester preservation and manager acceptance semantics. `TaskResults.test.tsx` verifies clickable links and explicit image loading. These source checks do not establish deployed cross-account or desktop/narrow product acceptance.
+On an owned Staging task, verify that results survive reopening the chat and that links and images open on desktop and narrow layouts.

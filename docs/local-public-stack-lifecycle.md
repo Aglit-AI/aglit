@@ -30,12 +30,7 @@ origin returned HTTP 200, and the separate model proxy, packaged app, Chrome, an
 SSH forwards remained alive. Low CPU and ordinary JS heap size do not establish
 that streaming network buffers are healthy.
 
-Focused real-socket regression tests cover aborted streaming responses, aborts
-before upstream headers, complete ordinary responses, and disconnects from either
-side of upgraded connections in
-`packages/public-api/infra/scripts/local-proxy-lifecycle.test.js`. Product validation
-must additionally exercise the authenticated hosted UI and verify socket counts
-settle after closing its owned stream.
+In the authenticated Staging UI, open and close an owned stream and verify that socket counts settle afterward.
 
 The existing `scripts/dev/run-public-api-stack.sh` owns the shared public/model stack lock. `packages/public-api/infra/scripts/dev-local.js` owns the public listeners and its individual Wrangler workers. Desktop/Electron readiness and watcher handoff remain separate responsibilities.
 

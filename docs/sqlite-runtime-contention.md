@@ -36,13 +36,4 @@ flowchart TD
   E --> F[Claim atomically or return if another generation won]
 ```
 
-Focused regression check:
-
-```sh
-node --test --test-concurrency=1 packages/desktop-app/api/src/services/core/sqlite-storage-contention.test.cjs
-```
-
-The test holds a real writer transaction on a second connection, checks idle polls
-with future and leased work, races two generation workers for a single claim, and
-checks actual expiry recovery. This change reduces avoidable writer contention;
-it does not release another process's active transaction or establish fleet recovery.
+In Staging, verify that one queued task is claimed once and that an expired lease becomes eligible again. The scheduler does not release another process's active transaction.

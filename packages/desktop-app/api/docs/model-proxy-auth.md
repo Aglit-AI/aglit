@@ -36,4 +36,4 @@ flowchart TD
 
 An absent OAuth session reports `missing_active_desktop_oauth_session`; refresh failure reports `desktop_oauth_token_unavailable`. Managed fallback denial also reports `managed_device_identity_is_not_model_proxy_credential`. The result has a null token and source, rather than a syntactically valid bearer signed with an unrelated device key. Diagnostics never contain credential material. Recover the existing desktop OAuth session or supply an authorized request bearer; do not copy the worker signing key to managed devices.
 
-Focused regression coverage lives in `model-proxy-token.unit.test.ts` and the token-resolution cases in `provider-request-handler.test.ts`. Runtime acceptance additionally requires resolving against real packaged OAuth storage and completing the autonomous wake through the product; unit tests alone do not establish that gate.
+On the installed Staging runtime, verify that an autonomous wake completes using the existing desktop OAuth session.

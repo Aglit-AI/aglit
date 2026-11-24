@@ -19,15 +19,7 @@ request unless a newer native session owns the bridge. Failed startup releases
 ownership and stops any partially started native session, allowing a subsequent
 deliberate retry.
 
-Run the focused supporting checks from the repository root:
-
-```sh
-node --test packages/desktop-app/scripts/voice-native-handoff.test.cjs
-```
-
-These mocked transport checks exercise the actual shared store. They do not
-prove physical-device background microphone capture or audible playback.
-Native acceptance requires an existing authenticated chat, a fresh spoken
+On a physical device running Staging, verify an existing authenticated chat, a fresh spoken
 foreground prompt and audible reply, a second spoken prompt and audible reply
 while the app is on Home/in background, return to the same persisted chat, and
 explicit End stopping microphone/playback activity. Record the installed

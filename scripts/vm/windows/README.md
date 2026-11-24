@@ -90,8 +90,7 @@ pwsh -File \\10.0.2.4\qemu\scripts\vm\windows\provision.ps1 `
   -InstallPrereqs `
   -SyncRepo `
   -InstallBuildTools `
-  -WorkingDir 'C:\workspace\aglit-ai' `
-  -RunExamplePhrases
+  -WorkingDir 'C:\workspace\aglit-ai'
 ```
 
 What the script can do:
@@ -102,15 +101,8 @@ What the script can do:
 2. **Sync the repo** (`-SyncRepo`):
    - Mounts the `\\10.0.2.4\qemu` SMB share, copies the repo into
      `C:\workspace\aglit-ai`, and restores dependencies with `pnpm install`.
-3. **Run example-phrase smoke tests** (`-RunExamplePhrases`):
-   - Expects the desktop app/backend to be running on the guest (port 49217 by
-     default) and executes `tests/integration/software-engineer-phrases-real.test.ts`
-     to validate the hero flows.
-
 You can opt into any subset of the switches, e.g. run the script once with
-`-InstallPrereqs -InstallBuildTools`, then re-run with `-SyncRepo` when the host
-repo changes, and finally pass `-RunExamplePhrases` whenever you want full E2E
-verification.
+`-InstallPrereqs -InstallBuildTools`, then re-run with `-SyncRepo` when the host repo changes.
 
 ---
 
@@ -121,8 +113,7 @@ verification.
 3. **Log in** (`Aglit VM` / `REDACTED_GUEST_PASSWORD`), confirm screen recording is
    allowed, and launch `Aglit AI` installer or copy the latest build from the share.
 4. **Start the Aglit backend** (`pnpm dev` or the packaged exe).
-5. **Run `provision.ps1 -RunExamplePhrases`** to execute the scripted smoke
-   tests (they fail fast if the backend is unreachable).
+5. **Verify the changed flow in Staging** on the running Windows guest.
 6. **Collect screenshots/logs** from `C:\workspace\aglit-ai\logs` (or wherever the
    desktop app stores artifacts) for CI evidence.
 

@@ -32,6 +32,3 @@ sequenceDiagram
     Gmail->>API: Send once with authorized token
     Gmail->>Browser: Open sent-mail proof search
 ```
-
-Focused regression coverage lives in `google-workspace-oauth-recovery.unit.test.ts` and
-`google-token-recovery.unit.test.ts` under `packages/default-workspace/src/tools/shared/`.

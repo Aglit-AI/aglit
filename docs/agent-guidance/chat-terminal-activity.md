@@ -15,4 +15,4 @@ flowchart LR
     B -->|Explicit follow-up or accepted new turn| A
 ```
 
-Focused regression coverage is in `sessionStreamingStore.unit.test.ts` and `sseSubscriptionManager.test.ts`. Include resident providers, both event transports, missed terminal events, stale composer flags, and follow-up activation when changing this boundary.
+In Staging, verify that terminal activity ends on completion and resumes on a follow-up. Include a resident provider and check both event transports when changing this boundary.

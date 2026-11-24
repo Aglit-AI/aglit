@@ -294,10 +294,6 @@ metadata-free 410; workspace and employee IDs are the supported routing inputs.
 Public login/static/branding responses cannot select a desktop tunnel. Managed
 device tunnel aliases remain transport addresses after authorization.
 
-The focused `security-remote-scope.test.ts` matrix exercises both workers,
-pre-dispatch denial, actual shell/auth metadata, credential provenance, CSRF,
-WebSocket Origin, signed publisher conflicts, and Pipeline session handoff.
-
 `viewerAuthorized` describes account permission to reach the selected device.
 `authenticated` describes the runtime session, and only a complete runtime
 session/key response may set it true. Full GET/HEAD auth requests reach the approved
@@ -609,7 +605,7 @@ Compact approval actions also use the neutral icon/hover colors of adjacent cont
 
 Attachment picker siblings must have distinct stable React keys, including app, camera, audio, video and sketch dialogs. Reusing one storage key across different picker types leaks dialog portals during composer redraws and repeats native window-list requests. Preserve the storage-key reset by prefixing each picker identity.
 
-Recent chats uses ApprovalOversightLauncher for its request inventory; keep its neutral icon and hover surface aligned with PendingApprovalsButton.
+Recent chats uses `ApprovalOversightLauncher` for its request inventory. Match its icon and hover colors to adjacent controls.
 
 The responsive chat-open and narrow/short mobile-stream frame overrides must also use overflow: clip; overflow: hidden there overrides the base rule and reintroduces focus-driven horizontal scrolling. Fullscreen viewer clipping remains independent.
 

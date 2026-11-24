@@ -27,12 +27,6 @@ sequenceDiagram
 
 The consolidated authentication/authorization middleware remains the security boundary. Neither transport source nor session/run identifiers confer access. No new HTTP route or first-party tool parameter was added.
 
-## Evidence and remaining limits
-
-On September 7 UTC, the existing local Agle session `51459fe3-9c49-4697-a7cc-3e4198451c8e` resumed the same native thread with `historyReplay=false` and `memories=false`, recalled CLI version 0.153.4 and 17 × 23 = 391, and did not run memory inventory searches in the observed continuation. A queue-only request stayed persisted across a same-session SDK task read, and the SDK result was not replaced by the queued message. Explicit continuation was then requested with the same message identity. Runtime evidence is retained in `~/.aglit-ai/maintenance/astra-upgrade-20260906/` and `/tmp/astra-observer-*.json`.
-
-The adapter test file passed 67 tests. The inactive-resume policy passed four tests. The tool-provider file passed 21 tests, including the new observer and existing provider-delivery checks; two unrelated expectations failed (semantic embedding warmup and exact oversized-result presentation metadata). These supporting checks are not substitutes for live product validation.
-
 ## Next consolidation, not implemented here
 
 1. **One run owner.** Extend the existing durable task-run lease to cover ordinary task chats as well. Resume uses the recorded run/session/provider identity; it must not infer completeness from process presence, a task status field, or a successful tool call.
@@ -365,29 +359,4 @@ sequenceDiagram
     Scheduler->>Provider: Resume same native session with validated run identity
 ```
 
-Observed pre-fix failures: Agle original run launched providers84834,85313,1120
-with isRecoverySession:true and no taskRunIdentity; the scheduler adopted them
-later. This candidate has not passed the real same-task recovery/mailbox/pause
-acceptance gate and must not be described as deployed or complete.
-
-
-### September 12 local runtime gate follow-up
-
-The existing AGLI-47 run `941d0aed-4e2d-4873-99e2-865cc0146415`
-and chat `5db1d082-5d02-479e-a4e3-0cb161a584dc` exposed three additional
-recovery defects: documentation text was misclassified as provider quota failure;
-a short live invocation left its startup reservation pending; and an earlier turn's
-terminal tool result could finalize a newer request. Provider failure classification
-now reads failure events from the current invocation, live registration settles the
-existing reservation accounting, and terminal evidence uses the latest visible
-request/completion boundary. The duplicate-completion guard remains intact.
-
-Natural exit recovered through the scheduler into the same run/session with durable
-ownership attached. Reviewer mailbox receipt is execution
-`50b8221c-7ccf-44e5-8361-e789f9daf06b`. Final response succeeded at
-19:32:59 UTC, execution `c69e26e3-1171-4726-a52f-461f68a4a1b5`, after
-inspecting the existing proof and completed todo. The canonical get_run result
-reports both run and durable status succeeded; get_active_count reports zero
-providers and zero reservations. Explicit pause had preserved the same run until
-canonical continue. This is real local runtime evidence, not production or UI proof.
-Managed deployment and production recovery validation remain outstanding.
+Classify provider failures from the current invocation's failure events, not its text. Live registration settles the startup reservation. Completion evidence must belong to the latest visible request, and duplicate completion remains guarded.

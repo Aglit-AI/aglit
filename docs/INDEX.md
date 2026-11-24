@@ -51,7 +51,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Filtering diagnostic logs](agent-guidance/logging-context.md) — Desktop API tool execution carries sessionId, taskId, employeeId, and userId through AsyncLocalStorage.
 - [Aglit guidance](agent-guidance/managed-deploy-and-device-identity.md) — Managed Mac startup runs Tart with --no-graphics; the Aglit host app owns the visible device view and input.
 - [Administrative legacy Mac VM config pin recovery](agent-guidance/managed-mac-config-pin-recovery.md) — Normal enrollment still requires the original raw config pin, or an already installed matching canonical pin.
-- [Task-session image loading](agent-guidance/manager-session-image-access.md) — p1_chat get retains message attachment sessionAssetUri values and, when requested, full tool execution proof metadata.
 - [MCP input discovery and validation](agent-guidance/mcp-schema-registration.md) — The local stdio catalog builds permitted first-party action contracts with exactActionSchema; SSE decorates the generated catalog with addFrameworkParamsToSc…
 - [Agent memories (durable facts)](agent-guidance/memories.md) — Short, verified facts that save the next agent time.
 - [Microsoft Store English (US) listing draft](agent-guidance/microsoft-store-listing.md) — Prepared for product 9NXF276M579P, candidate 5.0.16081, source addaf9507e99b44b17be35ff1d143c53fd37af8b.
@@ -85,7 +84,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Automatic Package CD controller adoption](agent-guidance/package-cd-controller.md) — The canonical Mac LaunchAgent keeps its existing finite invocation of package-cd.cjs --config <original-private-config>.
 - [Retained mobile candidate identity](agent-guidance/package-cd-mobile-candidate.md) — readMobileCandidate(target, sourceCommit, state) is an optional read-only native report projection.
 - [Stable Package CD entry lifetime](agent-guidance/package-cd-stable-entry.md) — The Mac installer registers its actual source root and package-cd.cjs path.
-- [package-cd](agent-guidance/package-cd.md) — > Host GitHub publication/canary stages have been retired in the package-owned > definition.
 - [Package-owned automatic command retry](agent-guidance/package-command-automatic-retry.md) — A package may opt a replay-safe script into automatic retry with aglitPipeline: { retryScripts: ["deploy:verify-production"] } in its committed package.json.
 - [Package command results](agent-guidance/package-command-results.md) — Package CD advances a stage when its configured package command exits zero.
 - [Package pipeline Windows handoff and parity](agent-guidance/package-pipelines-windows-handoff.md) — This is an implementation map, not a deployment or adoption receipt.
@@ -170,7 +168,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native managed Windows VirtualBox adoption](architecture/managed-windows-vbox-adoption.md) — The administrative adoption record uses the separate aglit-managed-windows-vbox-enrollment-v1 schema.
 - [Mobile pipeline caches and timing](architecture/mobile-build-performance.md) — Pipeline jobs share compiler/task caches under the configured artifact cache directory, outside each job's source checkout and immutable release outputs.
 - [Model-visible tool images](architecture/model-visible-tool-images.md) — Tool proof has two consumers with different requirements:
-- [Historical Codex browser runtime and authentication relay](architecture/native-browser-auth-relay.md) — This document records the retired Codex browser integration.
 - [Native terminal, file and search execution](architecture/native-io-backend.md) — Aglit registry tools authorize requests and resolve agent/session/profile and canonical paths before calling the replaceable NativeIoBackend interface.
 - [Office automation retirement](architecture/office-automation-retirement.md) — The first-party p1_office automation surface is retired.
 - [Pipeline build performance TODO](architecture/pipeline-build-performance-todo.md) — - [ ] Scope Worker release dependencies to their actual web/Worker prerequisites instead of the desktop/native installer closure.
@@ -197,7 +194,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 ## benchmarks
 
-- [GSD index](benchmarks/gsd-index.md) — A content-free, non-pairwise way to compare models on real Aglit work: how much gets done, and how often a person has to step in.
+- [GSD index](benchmarks/gsd-index.md) — A non-pairwise way to compare models on real Aglit work: does the work ship, and how much human effort does it take?
 
 ## chrome-extension
 
@@ -266,7 +263,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [Android native computer](mobile/android-native-computer.md) — Android runs packaged ARM64 Bash and Node.js directly on Android's Linux kernel.
 - [Mobile employee route identity bridge](mobile/employee-route-identity-bridge.md) — The mobile app embeds the shared remote web product in a native WebView.
-- [Physical iPhone continuous video and input](mobile/iphone-continuous-video.md) — The registered iPhone source captures the exact USB device through AVFoundation and encodes its sample buffers with VideoToolbox hardware H.264.
 - [Linux on the mobile computer](mobile/linux-computer.md) — This document describes the iOS Linux guest and historical evaluation results.
 - [Local mobile origin and schema loading](mobile/local-origin-and-schema-loading.md) — Development clients select the local hosted surface using the same origin resolver on physical iPhone and other devices.
 - [One Metro for physical Android and iPhone](mobile/metro-device-development.md) — Run pnpm --filter @aglit-ai/mobile-app run dev:metro-only --port 8081 in the existing dev session.
@@ -288,7 +284,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 ## performance
 
 - [Desktop stream scaling](performance/desktop-stream-scaling.md) — Desktop streaming uses one persistent publisher and capture per device/stream source.
-- [Focused test harness](performance/focused-test-harness.md) — Use pnpm test:focused -- <test-file> for a single Jest test or a small group of tests from the same package.
 - [Runtime and session loading performance](performance/runtime-session-loading.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 
 ## remote-access
@@ -337,13 +332,9 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 ## (top level)
 
-- [AGLI-2583 contextual naming correction](AGLI-2583-contextual-naming.md) — Opening settings selects the contextual Chat, Task, or Project tab.
 - [Agent reasoning and independent execution](agent-reasoning-defaults.md) — Agent and new-task reasoning defaults are medium.
-- [Shared development verification](agent-verification-resource-policy.md) — Independent tasks may implement and verify concurrently.
-- [Android continuous video](android-continuous-video.md) — The Android adapter exposes internal AndroidTool.openRegisteredVideo(connection, signal): Promise<ReadableStream<Uint8Array>> for the shared registered-devic…
 - [Shared Apple app identity](apple-shared-identity.md) — The App Store iOS and macOS apps use bundle ID ai.aglit.mobile, Apple team JXF6MR68Q8, and App Store Connect record 6754395814.
 - [HTTP approval dependency cancellation](approval-dependency-cancellation.md) — A tool request can wait behind an existing session approval without owning that approval.
-- [Manager and employee task execution](assigned-device-execution.md) — Status: implementation in AGLE-2203.
 - [Generated audio playback](audio-playback.md) — > Readable guide: Voice.
 - [Authorized credential consumption](authorized-credential-consumption.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Background browser ownership and capture](background-browser-ownership.md) — Background browser actions operate only on an explicit Chrome extension tab owned by the current agent session.
@@ -351,9 +342,8 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Cloudflare KV operation budget](cloudflare-kv-operation-budget.md) — The USER_SESSIONS namespace was the dominant hot namespace on 2026-07-22.
 - [Codex native session lifecycle](codex-native-session-lifecycle.md) — Remote and mobile Aglit surfaces dispatch through the original device's admitted native history binding.
 - [Codex OAuth realtime voice investigation](codex-oauth-realtime-voice.md) — > Readable guide: Voice.
-- [Codex quota investigation (AGLE-2166)](codex-quota-overhead.md) — The native log for AGLE-1962 reports the codex limit at 47% used at 11:22:41 UTC, with primary.window_minutes: 10080 (weekly).
 - [Signed Codex proxy upstream lifecycle](codex-signed-proxy-upstream-lifecycle.md) — The local signer snapshots an upstream generation when it accepts an HTTP request.
-- [Codex terminal failure recovery](codex-turn-failure-recovery.md) — AGLI-30 owns terminal turn.failed handling in the Codex adapter and its request-handler exit path.
+- [Codex terminal failure recovery](codex-turn-failure-recovery.md) — A terminal provider failure must remain a failure even if the native process exits with code zero.
 - [Aglit Computer Use CLI reference](computer-use-cli-reference.md) — See the quick start and feature guide.
 - [Computer Use CLI and host onboarding](computer-use.md) — > Readable guide: Computer Use.
 - [Cross-device tool approval routing](cross-device-tool-approval-routing.md) — Approval decisions belong to the chat that produced the pending tool request, not the employee currently selected in the web UI.
@@ -362,16 +352,13 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Deploy disk and Git snapshot safety](deploy-disk-snapshot-safety.md) — Managed deploy preflight checks generated workspace outputs and prospective npm, Gradle, and macOS pnpm/CocoaPods/Xcode caches against the nearest enclosing…
 - [Desktop background input and focus ownership](desktop-background-input.md) — Desktop automation treats application activation as an explicit user-visible side effect.
 - [Electron 43 desktop runtime](desktop-electron-43-runtime.md) — The desktop app uses Electron 43.4.1, electron-builder 26.15.3, and electron-updater 6.8.9.
-- [Desktop recording tool preview routing](desktop-recording-tool-preview-routing.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Cross-device development Squad](development-squad.md) — Run the real manager and employee workflow against isolated development runtimes before releasing it.
 - [Email routing storage and runtime recovery](email-routing-storage.md) — Inbound email routing uses the shared storage worker and storage-v2.sqlite.
 - [Employee communication authentication](employee-communication-auth.md) — Employee discovery, capacity reads, task reads, run inspection, creation, and follow-ups authenticate the registered device key and explicit squad membership…
-- [Employee device registration](employee-device-registration.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Employees and devices](employees.md) — One delegation has one canonical task ID.
 - [Google connector authorization recovery](google-connector-recovery.md) — Google Workspace connector recovery uses the executing device's browser context.
 - [Hourly report tasks](hourly-report-chat.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Isolated physical Mac setup shell](isolated-local-host-shell.md) — The production customer entry now mounts electron/customer-host-session.ts from the existing electron/main.ts service composition.
-- [Mac host protected account custody](local-account-host-custody.md) — This is an unmounted host-only adapter checkpoint.
 - [Local development resource use](local-development-performance.md) — Keep physical-device mobile tooling enabled.
 - [Unmanaged Mac local guest](local-mac-guest.md) — The physical Mac runs the existing Electron application as a local bridge.
 - [Local public-stack ownership and recovery](local-public-stack-lifecycle.md) — The hosted development proxy owns both sides of each forwarded connection.
@@ -385,12 +372,12 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Native mobile voice transport ownership](native-mobile-voice-lifecycle.md) — > Readable guide: Voice.
 - [New-chat voice capture](new-chat-voice-capture.md) — > Readable guide: Voice.
 - [Notifications](notifications.md) — The authenticated attention stream is per user, not per device.
-- [Physical Mobile Stream Release Evidence](physical-mobile-stream-release-evidence.md) — Physical mobile stream evidence is an optional QA artifact for release confidence and regression investigation.
 - [Pipeline dashboard](pipeline-dashboard.md) — packages/public-api/src/worker/pipeline-shell.ts serves the authenticated release operations UI.
 - [Provider dispatch resource guard](provider-dispatch-resource-guard.md) — The email relay's diagnostic append path now uses the existing in-place log rotation at 8 MiB.
 - [Provider generation handoff lifecycle](provider-generation-handoff-lifecycle.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Provider homes on customer and managed devices](provider-home-discovery.md) — PathManager.getProviderHomes() resolves the provider directories from the runtime's OS user and app data root before a provider receives a session-specific H…
 - [Provider runtime configuration](provider-runtime.md) — Current workflow and tool replacements: runtime tools and chat continuity.
+- [Registered devices](registered-devices.md) — Each employee has a registered primary laptop and may have assigned phones, tablets, printers, or other peripherals.
 - [Remote access worker architecture](remote-access-worker-architecture.md) — worker-app.ts is a composition root, not an application layer.
 - [Remote OAuth callback failures](remote-oauth-callback-errors.md) — The hosted remote app must finish its OAuth callback before resolving devices and workspaces.
 - [Remote tab resource lifecycle](remote-tab-resource-lifecycle.md) — Remote web tabs use a visibility-owned lifecycle so inactive Aglit pages do not retain the full chat application, media decoders, polling loops, or stream vi…
@@ -404,15 +391,10 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Standup project email updates](standup-project-email-updates.md) — Manager standups may send proactive project/task digests under the user's existing notification authorization.
 - [Task execution and resource recovery](task-runtime-recovery.md) — > Readable guide: Tasks.
 - [Task chats and lifecycle](tasks.md) — The task definition owns task identity.
-- [Team invitation web acceptance](team-invitation-web-acceptance.md) — > Readable guide: Invitations.
 - [Terminal sessions](terminal.md) — p1_terminal with action: "type" sends text literally.
-- [Todo mobile image contract](todo-mobile-image-contract.md) — > Readable guide: Tasks.
 - [Tool approval visual context](tool-approval-visual-context.md) — Approval-gated tools use one deny-by-default visual-context boundary in the desktop API before a pending approval is persisted, rendered, or relayed to notif…
-- [Tool Preview Proof and Focus Contract](tool-preview-focus-controls.md) — Tool previews are evidence surfaces, not implicit navigation controls.
 - [Custom tool runtime dependencies](tool-runtime-dependency-packaging.md) — Tools exported under action-tools/tools must load outside the repository.
 - [Unmanaged local employee setup](unmanaged-local-employee-setup.md) — The responsive UnmanagedEmployeeSetup form in @aglit-ai/shared-ui is intended for the host Electron web shell and web/mobile-sized viewports.
-- [User-facing proof cards](user-facing-proof-cards.md) — > Readable guide: Proof.
-- [Web chat attention event ownership](web-chat-attention-events.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 
 ## Skills (`skills/`)
 

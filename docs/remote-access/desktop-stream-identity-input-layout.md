@@ -421,7 +421,6 @@ primary stream surfaces mounted. Clicking Desktop mounted one fullscreen primary
 Exit live stream restored the thumbnail row and zero primary surfaces. The thumbnail showed
 Connecting during this check; advancing video was not part of the layout proof. Screenshot:
 `/session-assets/root-agent/codex-cli-aglit/browsers/ext-codex-cli-aglit/screenshots/view-1788912989486.png`.
-The two focused narrow-layout/thumbnail-selection Jest checks passed.
 
 Thumbnail media uses `object-fit: contain` on a black surface. Any aspect-ratio letterboxing is
 therefore black, never inherited white page chrome.

@@ -39,19 +39,4 @@ Derived skill folders are not an editable second store. Refresh touches only the
 `aglit-saved-*` namespace and preserves native/system/project skills. Existing explicit
 model/tool permissions remain unchanged; saving a skill does not grant capabilities.
 
-Validation: focused materializer tests cover recipe boundaries, fresh-session reuse,
-updates, unassignment, native-skill preservation, and symlink handling. The adapter test
-covers refresh after the preparation marker and reuse in a fresh child session.
-The live acceptance check is an Agle task saving a proven method through p1_agent,
-followed by an independent task loading it from native discovery and producing the
-expected output, with saved provider settings and user-visible chat/Skills evidence.
-
-## Live acceptance (2026-09-29)
-
-In isolated Agle development, AGLI-25 saved a website recipe through the existing
-agent skill store. Fresh AGLI-26 invocations read its projected native SKILL.md
-before fetching a different example-domain page. Recorded provider settings confirm
-GPT-6 Astra/low for the final run (07:04:31.896–07:05:39.408 UTC, 68 seconds).
-The preceding Astra/medium run took 50 seconds. These single-page checks prove
-discovery and reuse, not tax-task speed or a general low-versus-medium advantage.
-The existing task complexity setting explicitly overrides employee reasoning defaults.
+For changes to skill projection, save a skill in Staging and verify that a separate Codex task discovers and uses it. Edit or unassign it and check that the next invocation sees the change without an app restart.

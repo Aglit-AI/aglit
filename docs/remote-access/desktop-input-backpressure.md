@@ -49,10 +49,6 @@ sequenceDiagram
 
 ## Validation status
 
-Three focused Jest checks pass: a 1,000-packet burst preserves its total distance;
-different scopes/coordinates/modifiers do not share lanes; clicks, keys and drag
-events do not enter coalescing. No test workers remain running.
-
 AGLE-2200 remains open. This source change has not been loaded into the running
 supervisor. The existing local setup delegates persistent publishing to the
 managed supervisor, so renderer/API HMR alone does not exercise this code. The

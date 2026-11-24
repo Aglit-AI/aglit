@@ -102,8 +102,6 @@ Cartesia API synthesis, STT, warmup, replay and dictation execution paths remain
 
 Focused checks:
 
-- `node --test packages/types/scripts/realtime-voice-selection.test.cjs`
-- `node --test packages/public-api/src/worker/__tests__/realtime-call-contract.test.cjs`
 - `tsc -p packages/types/scripts/realtime-voice-selection.tsconfig.json`
 
 Regenerate API/tool/public client contracts from the edited schemas. Keep generated output and compiler caches in the owning task worktree. No direct provider fallback is allowed.
