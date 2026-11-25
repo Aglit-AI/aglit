@@ -38,7 +38,9 @@ const METRICS: Metric[] = [
   { id: 'touches', label: 'Human touches per task done', hint: 'Questions plus approvals for each completed task.', better: -1,
     value: g => ratio(g.questions + g.approvals_requested, g.tasks_completed), format: per },
   { id: 'stops', label: 'Quit with open todos', hint: 'Ordinary turns (not system errors) the model ended while todos were still open, per 100 turns.', better: -1,
-    value: g => ratio(g.model_stops * 100, g.turns), format: per, detail: g => `${g.model_stops} of ${g.turns} turns` },
+    // Quits are rebuilt from history like turn times; live turn counts start later, so divide by timed turns.
+    value: g => ratio(g.model_stops * 100, Math.max(g.timed_turns, g.turns)), format: per,
+    detail: g => `${g.model_stops} of ${Math.max(g.timed_turns, g.turns)} turns` },
   { id: 'gaveup', label: 'Todos given up', hint: 'Todos cancelled as not possible, an error or other; dropping a todo that is no longer needed does not count.', better: -1,
     value: g => ratio(g.todos_cancelled, g.todos), format: pct, detail: g => `${g.todos_cancelled} of ${g.todos} · ${g.todos_reopened} reopened` },
   { id: 'userstop', label: 'Stopped by a person', hint: 'Turns a person stopped while the model was working, per 100 turns.', better: -1,
