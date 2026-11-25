@@ -3,9 +3,9 @@
 // Commit from any computer that has the project open. Git runs only on the
 // project's home computer (the leader); never clone the repository elsewhere.
 //
-//   node scripts/dev/commit-via-leader.cjs -F message.txt -- path/a.ts path/b.ts
+//   node scripts/dev/commit-via-leader.cjs --branch dev-swarm -F message.txt -- path/a.ts path/b.ts
 //   node scripts/dev/commit-via-leader.cjs status|diff|log|blame -- path/a.ts
-//   options: --branch <name> (default master)  --base <commit>  -m <message>
+//   options: --base <commit> (default: the leader checkout's HEAD)  -m <message>
 //
 // On the leader (this folder has .git) it runs commit-owned-paths.cjs or git
 // directly. Anywhere else it sends the leader the paths, the message, your chat
@@ -23,7 +23,7 @@ const { fileHash, DIR, ROOT, OPERATIONS } = require('./commit-request-server.cjs
 
 const SESSION_KEYS = ['AGLIT_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID'];
 const ANSWER_WAIT_MS = 6 * 60 * 1000;
-const SERVER_STALE_MS = 30_000;
+const SERVER_STALE_MS = 90_000;
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 function parseArgs(argv) {
@@ -46,6 +46,7 @@ function parseArgs(argv) {
     return relative;
   });
   if (!opts.paths.length) throw Error('List the paths after --');
+  if (opts.operation === 'commit' && !opts.branch) throw Error('--branch <name> is required');
   if (opts.operation === 'commit' && !opts.message?.trim()) throw Error('A commit message (-m or -F) is required');
   return opts;
 }
@@ -60,7 +61,7 @@ function onLeader(opts) {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-commit-via-leader-'));
     const messageFile = path.join(folder, 'message.txt');
     fs.writeFileSync(messageFile, opts.message);
-    const result = spawnSync(process.execPath, [path.join(__dirname, 'commit-owned-paths.cjs'), '--branch', opts.branch ?? 'master',
+    const result = spawnSync(process.execPath, [path.join(__dirname, 'commit-owned-paths.cjs'), '--branch', opts.branch,
       ...(opts.base ? ['--base', opts.base] : []), '-F', messageFile, '--', ...opts.paths], { cwd: ROOT, stdio: 'inherit' });
     fs.rmSync(folder, { recursive: true, force: true });
     process.exit(result.status ?? 1);
@@ -71,9 +72,10 @@ function onLeader(opts) {
   run('git', ['--no-pager', 'blame', '--date=short', base, '--', ...opts.paths]);
 }
 
+// How long ago the leader's service last said it was alive; 0 when that cannot be read right now.
 function serverAge() {
-  try { return Date.now() - Date.parse(JSON.parse(fs.readFileSync(path.join(DIR, 'server.json'), 'utf8')).alive_at); }
-  catch { return Infinity; }
+  try { return Date.now() - Date.parse(JSON.parse(fs.readFileSync(path.join(DIR, 'server.json'), 'utf8')).alive_at) || 0; }
+  catch (error) { return error.code === 'ENOENT' ? Infinity : 0; }
 }
 
 function askLeader(opts) {
@@ -83,7 +85,7 @@ function askLeader(opts) {
     ...(opts.base ? { base: opts.base } : {}) };
   if (opts.operation === 'commit') {
     if (!Object.keys(session).length) throw Error('This shell names no chat session (AGLIT_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID), so the commit could not be linked to your chat.');
-    Object.assign(request, { message: opts.message, session, ...(opts.branch ? { branch: opts.branch } : {}),
+    Object.assign(request, { message: opts.message, session, branch: opts.branch,
       sha256: Object.fromEntries(opts.paths.map(file => [file, fileHash(path.join(ROOT, file))])) });
   }
   const id = randomUUID();
@@ -100,13 +102,14 @@ function askLeader(opts) {
     catch (error) {
       if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
       const waited = Date.now() - (deadline - ANSWER_WAIT_MS);
-      if (waited > SERVER_STALE_MS && serverAge() > SERVER_STALE_MS || Date.now() > deadline) {
+      const stopped = waited > SERVER_STALE_MS && serverAge() > SERVER_STALE_MS;
+      if (stopped || Date.now() > deadline) {
         fs.rmSync(requestFile, { force: true });
-        throw Error(serverAge() > SERVER_STALE_MS
+        throw Error(stopped
           ? 'Nothing was committed: the leader is not answering commit requests. On the project\'s home computer, start `node scripts/dev/commit-request-server.cjs`.'
           : 'Nothing is confirmed: the leader did not answer in time. Ask for `log` on these paths before retrying.');
       }
-      sleep(1000);
+      sleep(2000);
     }
   }
   fs.rmSync(requestFile, { force: true });

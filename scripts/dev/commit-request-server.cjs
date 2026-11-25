@@ -91,8 +91,8 @@ function waitForMatch(paths, hashes) {
 }
 
 function commit(request, paths) {
-  const branch = request.branch ?? 'master';
-  if (!REF.test(branch)) throw Error('Invalid branch name.');
+  const branch = request.branch;
+  if (typeof branch !== 'string' || !REF.test(branch)) throw Error('Name the branch to commit to.');
   if (request.base != null && !REF.test(request.base)) throw Error('Invalid base.');
   if (typeof request.message !== 'string' || !request.message.trim() || request.message.length > 100_000) throw Error('A commit message is required.');
   const env = { ...process.env };
@@ -164,9 +164,14 @@ function main() {
   if (git(['check-ignore', '-q', 'tmp/commit-requests/x']).ok !== true) throw Error('tmp/ must stay git-ignored.');
   fs.mkdirSync(DIR, { recursive: true });
   const once = process.argv.includes('--once');
+  let beat = 0;
   for (;;) {
-    // Requesters read this to tell a stopped service from a slow one.
-    writeJson(path.join(DIR, 'server.json'), { host: os.hostname(), pid: process.pid, alive_at: new Date().toISOString() });
+    // Requesters read this to tell a stopped service from a slow one. Written in
+    // place and seldom: the project share cannot open a file that keeps being replaced.
+    if (Date.now() - beat > 15_000) {
+      fs.writeFileSync(path.join(DIR, 'server.json'), JSON.stringify({ host: os.hostname(), pid: process.pid, alive_at: new Date().toISOString() }) + '\n');
+      beat = Date.now();
+    }
     serveWaiting();
     if (once) return;
     sleep(1000);
