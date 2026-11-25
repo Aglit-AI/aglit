@@ -7,6 +7,14 @@ const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-
 
 export type TaskReassignScope = { deviceId: string; employeeId: string; sessionId: string };
 
+/** Why a computer that did not answer the employee list cannot take work, in plain words. */
+const unavailableReason = (advisory: unknown) => {
+  const text = typeof advisory === 'string' ? advisory : '';
+  if (text.includes('enrollment_pairing_required')) return 'needs pairing with this computer again';
+  if (/HTTP 40[13]|denied/i.test(text)) return 'did not accept this computer';
+  return 'not reachable right now';
+};
+
 /**
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
@@ -56,7 +64,17 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
         if (current && current.deviceId !== entry.device_id) ambiguous.add(entry.employee_id);
         candidates.set(entry.employee_id, { name: entry.name, deviceId: entry.device_id });
       }
-      return [...candidates].filter(([id]) => !ambiguous.has(id)).sort((left, right) => left[1].name.localeCompare(right[1].name));
+      // Computers that did not answer are listed disabled with the reason, never hidden.
+      const unavailable = new Map<string, { name: string; reason: string }>();
+      const reported = (result.data as { unavailable_devices?: Array<{ device_id?: string; device_name?: string; advisory?: string }> }).unavailable_devices;
+      for (const entry of reported ?? []) {
+        if (!entry.device_id || entry.device_id === deviceId || !entry.device_name?.trim()) continue;
+        unavailable.set(entry.device_id, { name: entry.device_name.trim(), reason: unavailableReason(entry.advisory) });
+      }
+      return {
+        employees: [...candidates].filter(([id]) => !ambiguous.has(id)).sort((left, right) => left[1].name.localeCompare(right[1].name)),
+        unavailable: [...unavailable].sort((left, right) => left[1].name.localeCompare(right[1].name)),
+      };
     },
   });
   const report = (message: string) => onError ? onError(message) : setError(message);
@@ -117,11 +135,13 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       <select className={selectClass} value={destination} disabled={locked || pending || directory.isPending}
         onChange={event => setDestination(event.target.value)} required>
         <option value="">{directory.isPending ? 'Loading employees…' : 'Choose an employee'}</option>
-        {directory.data?.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
+        {directory.data?.employees.map(([id, employee]) => <option key={id} value={id}>{employee.name}</option>)}
+        {directory.data?.unavailable.map(([id, computer]) =>
+          <option key={'unavailable:' + id} value="" disabled>{computer.name} ({computer.reason})</option>)}
       </select>
     </label>
     {directory.isError && <p role="alert" className="text-xs text-red-700 dark:text-red-400">Could not load employees.</p>}
-    {directory.data?.length === 0 && <p className="text-xs text-neutral-600 dark:text-neutral-400">No other enrolled employees are available.</p>}
+    {directory.data?.employees.length === 0 && <p className="text-xs text-neutral-600 dark:text-neutral-400">No other enrolled employees are available.</p>}
     <div className="grid grid-cols-2 gap-2">
       <label className="min-w-0 text-xs font-medium text-neutral-700 dark:text-neutral-300">Model
         <input className={selectClass} value={model} maxLength={120} placeholder="Default model"
