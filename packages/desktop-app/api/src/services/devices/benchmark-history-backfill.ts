@@ -24,6 +24,10 @@ type Quit = { employeeId: string; sessionId: string; eventId: string; at: number
 type ToolCall = { employeeId: string; sessionId: string; executionId: string; tool: string; action?: string; failed: boolean };
 type Entry = { t: number; role?: string; m: Record<string, any>; tool?: string; action?: string; id?: string; isError?: boolean };
 
+export type EvaluationTurn = { turnId: string; startedAt: number; endedAt: number; state: string };
+export type EvaluationQuestion = { turnId: string; itemId: string };
+type EvaluationCounts = { stoppedForWrongWork: number; questionsAsked: number; questionsInEvaluatedTurns: number; evaluatedTurns: number };
+
 const timeOf = (value: unknown) => {
   const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? parsed : undefined;
@@ -47,6 +51,54 @@ async function readTimeline(sessionPath: string): Promise<Entry[]> {
     }
   }
   return entries.sort((left, right) => left.t - right.t);
+}
+
+export async function readEvaluationHistory(
+  sessionPath: string, turns: EvaluationTurn[], liveQuestions: EvaluationQuestion[], explicitStops: number[], since: number,
+): Promise<EvaluationCounts> {
+  const entries = await readTimeline(sessionPath);
+  const turnsById = new Map(turns.map(turn => [turn.turnId, turn]));
+  const questionKey = (turnId: string, itemId: string) => `${turnId}\u0000${itemId}`;
+  const questions = new Map(liveQuestions.filter(question => turnsById.has(question.turnId))
+    .map(question => [questionKey(question.turnId, question.itemId), question.turnId] as const));
+  const stopped = new Set<string>();
+  const finalAt = new Map<string, number>();
+  const finalQuestions = new Set<string>();
+  const nativeWaits = new Map<string, Set<string>>();
+  let turnIndex = 0;
+  for (const { t: at, role, m } of entries) {
+    if (at < since && !turnsById.has(m.nativeTurnId) && !turnsById.has(m.providerTurnId)) continue;
+    if (m.source === 'native_user_input' && typeof m.nativeTurnId === 'string' && typeof m.nativeUserInputItemId === 'string') {
+      const key = questionKey(m.nativeTurnId, m.nativeUserInputItemId);
+      const waiting = nativeWaits.get(m.nativeTurnId) ?? new Set<string>();
+      if (role === 'assistant') {
+        questions.set(key, m.nativeTurnId);
+        waiting.add(key);
+      } else if (role === 'user') waiting.delete(key);
+      nativeWaits.set(m.nativeTurnId, waiting);
+      continue;
+    }
+    if (role === 'assistant' && m.fromProviderFinalAnswer === true && typeof m.providerTurnId === 'string') {
+      finalAt.set(m.providerTurnId, at);
+      if (m.evaluationEndsWithQuestion === true && turnsById.get(m.providerTurnId)?.state === 'completed')
+        finalQuestions.add(m.providerTurnId);
+      else finalQuestions.delete(m.providerTurnId);
+      continue;
+    }
+    if (role !== 'user' || m.author?.kind !== 'user' || m.source || at < since) continue;
+    while (turns[turnIndex + 1] && turns[turnIndex + 1].startedAt < at) turnIndex += 1;
+    const turn = turns[turnIndex];
+    if (turn && turn.startedAt < at && at < turn.endedAt && !nativeWaits.get(turn.turnId)?.size && !finalAt.has(turn.turnId))
+      stopped.add(turn.turnId);
+  }
+  for (const turn of turns) {
+    if (turn.state === 'stopped' && explicitStops.some(at => at >= turn.startedAt && at <= turn.endedAt))
+      stopped.add(turn.turnId);
+  }
+  let questionsInEvaluatedTurns = finalQuestions.size;
+  for (const turnId of questions.values()) if (turnsById.has(turnId)) questionsInEvaluatedTurns += 1;
+  return { stoppedForWrongWork: stopped.size, questionsAsked: questions.size + finalQuestions.size,
+    questionsInEvaluatedTurns, evaluatedTurns: turns.length };
 }
 
 function sessionHistory(employeeId: string, sessionId: string, entries: Entry[], since: number) {

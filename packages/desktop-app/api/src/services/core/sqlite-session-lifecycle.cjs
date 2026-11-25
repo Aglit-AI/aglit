@@ -140,6 +140,15 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
         SUM(MIN(turns.waiting_ms, 3600000)) AS waitingMs FROM chat_session_turn_time AS turns
         JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
         WHERE turns.ended_at IS NOT NULL GROUP BY turns.employee_id, turns.session_id`),
+      turnWindows: database.prepare(`SELECT turns.employee_id AS employeeId, turns.session_id AS sessionId,
+        turns.turn_id AS turnId, turns.started_at AS startedAt, turns.ended_at AS endedAt, turns.state
+        FROM chat_session_turn_time AS turns JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        WHERE turns.ended_at >= @since AND turns.turn_id NOT LIKE 'backfill:%'
+        ORDER BY turns.started_at`),
+      questionEvents: database.prepare(`SELECT events.employee_id AS employeeId, events.session_id AS sessionId,
+        events.turn_id AS turnId, events.event_id AS itemId
+        FROM chat_session_usage_events AS events JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        WHERE events.kind = 'question'`),
       stuck: database.prepare(`SELECT runs.session_id AS sessionId, COUNT(*) AS count FROM task_runtime_runs AS runs
         WHERE runs.session_id IN (SELECT session_id FROM (${benchmarkSessions})) AND (runs.state = 'failed' OR EXISTS (
           SELECT 1 FROM task_runtime_events AS events WHERE events.run_id = runs.id AND events.type IN
@@ -159,6 +168,8 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       events: benchmarkQueries.events.all(scope),
       usage: benchmarkQueries.usage.all(scope),
       time: benchmarkQueries.time.all(scope),
+      turnWindows: benchmarkQueries.turnWindows.all(scope),
+      questionEvents: benchmarkQueries.questionEvents.all(scope),
       stuck: benchmarkQueries.stuck.all(scope),
       tools: benchmarkQueries.tools.all(scope),
     };

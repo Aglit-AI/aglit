@@ -62,7 +62,10 @@ class CodexInvocationRuntime {
                     providerThreadId: event.message.params.threadId,
                     providerTurnId: event.message.params.turnId,
                     messageType: reasoning ? 'thought' : 'message',
-                    ...(response.phase === 'final_answer' ? { fromProviderFinalAnswer: true } : {}),
+                    ...(response.phase === 'final_answer' ? {
+                        fromProviderFinalAnswer: true,
+                        evaluationEndsWithQuestion: /[?？]\s*$/u.test(text),
+                    } : {}),
                 };
                 logAssistantMessage(text, { timestamp, metadata });
                 safeWrite({ type: 'message_added', message: {

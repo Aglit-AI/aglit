@@ -8,11 +8,12 @@ import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
 type Device = P1EmployeeFleetHealthOutput['devices'][number];
 type Day = NonNullable<Device['model_benchmark_days']>[number];
 export type GsdCounts = Pick<Day, 'tasks' | 'tasks_completed' | 'turns' | 'timed_turns' | 'model_stops' |
-  'questions' | 'approvals_requested' | 'tool_calls' | 'tool_failures'>;
+  'questions' | 'approvals_requested' | 'tool_calls' | 'tool_failures' | 'stopped_for_wrong_work' | 'evaluated_turns'>;
 
-export const GSD_FORMULA = 'GSD = 100 × Finish × Follow-through × Autonomy × Tool reliability: out of 100 tasks, how many get done start to finish on their own.\n'
+export const GSD_FORMULA = 'GSD = 100 × Finish × Follow-through × Autonomy × Tool reliability × Human takeover penalty.\n'
   + 'Finish = (done + 1) ÷ (tasks + 2)\nFollow-through = 1 − (quits + 1) ÷ (turns + 2)\n'
-  + 'Autonomy = 1 ÷ (1 + (questions + approvals + 1) ÷ (done + 1))\nTool reliability = 1 − (failed + 1) ÷ (calls + 2)';
+  + 'Autonomy = 1 ÷ (1 + (native input cards + approvals + 1) ÷ (done + 1))\nTool reliability = 1 − (failed + 1) ÷ (calls + 2)\n'
+  + 'Human takeover penalty = 1 ÷ (1 + 4 × stopped for wrong work ÷ measured turns); no penalty without measured turns.';
 
 export function gsdFactors(g: GsdCounts) {
   const done = g.tasks_completed, turns = Math.max(g.timed_turns, g.turns);
@@ -21,17 +22,18 @@ export function gsdFactors(g: GsdCounts) {
     follow: Math.max(0, 1 - (g.model_stops + 1) / (turns + 2)),
     autonomy: 1 / (1 + (g.questions + g.approvals_requested + 1) / (done + 1)),
     tools: Math.max(0, 1 - (g.tool_failures + 1) / (g.tool_calls + 2)),
+    takeover: 1 / (1 + 4 * (g.stopped_for_wrong_work ?? 0) / Math.max(g.evaluated_turns ?? 0, 1)),
   };
 }
 /** No linked tasks means nothing to score. */
 export function gsdScore(g: GsdCounts): number | undefined {
   if (!g.tasks) return undefined;
   const f = gsdFactors(g);
-  return Math.round(100 * f.finish * f.follow * f.autonomy * f.tools);
+  return Math.round(100 * f.finish * f.follow * f.autonomy * f.tools * f.takeover);
 }
 export function gsdDetail(g: GsdCounts): string {
   const f = gsdFactors(g), p = (value: number) => `${Math.round(value * 100)}%`;
-  return `Finish ${p(f.finish)} × Follow-through ${p(f.follow)} × Autonomy ${p(f.autonomy)} × Tools ${p(f.tools)}`;
+  return `Finish ${p(f.finish)} × Follow-through ${p(f.follow)} × Autonomy ${p(f.autonomy)} × Tools ${p(f.tools)} × Takeovers ${p(f.takeover)}`;
 }
 
 // Categorical slots in fixed order (reference palette); series take slots by name so a color always means the same row.
@@ -67,8 +69,8 @@ export function GsdTrend({ devices, series, keyOf }: {
     const sums = new Map<string, GsdCounts>();
     for (const device of devices) for (const day of device.model_benchmark_days ?? []) {
       const id = `${keyOf(day, device)}\u0001${day.day}`;
-      const total = sums.get(id) ?? { tasks: 0, tasks_completed: 0, turns: 0, timed_turns: 0, model_stops: 0, questions: 0, approvals_requested: 0, tool_calls: 0, tool_failures: 0 };
-      for (const field of Object.keys(total) as Array<keyof GsdCounts>) total[field] += day[field];
+      const total = sums.get(id) ?? { tasks: 0, tasks_completed: 0, turns: 0, timed_turns: 0, model_stops: 0, questions: 0, approvals_requested: 0, tool_calls: 0, tool_failures: 0, stopped_for_wrong_work: 0, evaluated_turns: 0 };
+      for (const field of Object.keys(total) as Array<keyof GsdCounts>) total[field] = (total[field] ?? 0) + (day[field] ?? 0);
       sums.set(id, total);
     }
     return new Map(shown.map(item => [item.key, dates.map((date): Point => {
