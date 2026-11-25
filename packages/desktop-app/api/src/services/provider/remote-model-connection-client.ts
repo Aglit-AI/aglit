@@ -4,7 +4,7 @@ import path from 'node:path';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { PathManager } from '../../utils/path-manager';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
-import { createECDH, createPrivateKey, createPublicKey, type KeyObject, randomBytes, randomUUID, sign } from 'node:crypto';
+import { createECDH, createHash, createPrivateKey, createPublicKey, type KeyObject, randomBytes, randomUUID, sign } from 'node:crypto';
 import { verifyDeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
 import { startDevicePairingClient, verifyDevicePairingConfirmation } from '@aglit-ai/crypto/remote-device-pairing';
 import { prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, deriveRemoteSessionAesKeyFromEcdh, decryptRemoteSessionPayload, isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
@@ -40,6 +40,8 @@ function remoteChallengeExpiry(expiresAt: unknown, now = Date.now()): number {
 // Native process memory only. No provider credentials or viewer private keys are
 // written to the model registry. A source OAuth session change drops old clients.
 const clients = new Map<string, ClientSession>();
+// One error line per refused key and computer every ten minutes (the log keeps errors only).
+const deniedLogAt = new Map<string, number>();
 let currentScope: string | undefined;
 type PrivateTransferPhase = 'identity' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total' | 'entered';
 let privateTimingWindow = 0, privateTimingCount = 0;
@@ -180,7 +182,16 @@ export async function requestPrivateDevice(deps: {
           }
           const reason = raw?.reason ?? raw?.code ?? raw?.error;
           const detail = typeof reason === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,95}$/.test(reason) ? ': '+reason : '';
-          throw Error('Private device authentication denied (HTTP '+bootstrap.status+detail+')');
+          // Name the refused key (public fingerprint) so it matches the destination's log line.
+          const presented = createHash('sha256').update(Buffer.from(signingPublicKey, 'base64')).digest('hex').slice(0, 16);
+          const logKey = deps.endpoint.device_id + ':' + presented + ':' + bootstrap.status;
+          if ((deniedLogAt.get(logKey) ?? 0) < Date.now() - 10 * 60 * 1000) {
+            if (deniedLogAt.size > 64) deniedLogAt.clear();
+            deniedLogAt.set(logKey, Date.now());
+            console.error('[PrivateDevice] authentication denied', { status: bootstrap.status, reason: detail.slice(2) || undefined,
+              target: deps.endpoint.device_id, keyFingerprint: presented, enrollment: Boolean(verification?.enrollment) });
+          }
+          throw Error('Private device authentication denied (HTTP '+bootstrap.status+detail+') key '+presented);
         }
         if (raw?.authenticated === false) return raw;
         return openRemoteBootstrapEnvelope(raw, {
