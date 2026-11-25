@@ -467,6 +467,10 @@ const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS = 45_000;
 const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_MIN_SPAN_MS = 90_000;
 const ACTIVE_GENERATION_HEALTH_MONITOR_INTERVAL_MS = 10_000;
+// A first-run setup generation is spawned moments before the startup probe and
+// can need several seconds to listen (longer inside a cold VM).
+const PENDING_SETUP_STARTUP_HEALTH_DEADLINE_MS = 90_000;
+const PENDING_SETUP_STARTUP_HEALTH_RETRY_MS = 1_000;
 const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PROMOTE_TIMEOUT_MS +
   CANDIDATE_VERIFY_TIMEOUT_MS +
@@ -3075,11 +3079,27 @@ export class RuntimeGenerationSupervisor {
       // cannot leave clients using an omitted or stale HTTP endpoint indefinitely.
       this.publishActiveGenerationSdkConfig(activeOnStart, 'startup reattachment');
       setTimeout(() => {
-        this.checkGenerationHealth(activeOnStart, {
+        const probeOnStart = () => this.checkGenerationHealth(activeOnStart, {
           includePublicAlias: false,
           timeoutMs: 8000,
           recoveryMode: 'threshold',
-        })
+        });
+        // Retry only a pending first-run setup generation until its listeners
+        // answer or the deadline passes, so one refused connection from a child
+        // that is still booting is not kept as its health. A ready generation
+        // keeps the single probe and its sustained recovery threshold.
+        const startupDeadline = now() + PENDING_SETUP_STARTUP_HEALTH_DEADLINE_MS;
+        const probeUntilListening = async (): Promise<RuntimeHealth> => {
+          let health = await probeOnStart();
+          while ((!health.mainOk || !health.remoteOk) && activeOnStart.initialSetup?.state === 'pending' &&
+              !this.isClosing && !this.ordinaryQuitReserved() && this.getActiveGeneration() === activeOnStart &&
+              activeOnStart.pid === activeOnStartPid && isPidAlive(activeOnStart.pid) && now() < startupDeadline) {
+            await sleep(PENDING_SETUP_STARTUP_HEALTH_RETRY_MS);
+            health = await probeOnStart();
+          }
+          return health;
+        };
+        probeUntilListening()
           .then(async health => {
             if (health && !health.remoteOk) {
               console.warn(
@@ -3131,7 +3151,22 @@ export class RuntimeGenerationSupervisor {
           return;
         }
         this.activeHealthMonitorInFlight = true;
-        void this.qualifyInitialDesktopSetup(active).catch(() => {
+        // Deadlock guard for a customer guest mid-setup: its configuration
+        // receipt is written only after the Host reaches the guest model
+        // service, that service selects this generation only from current
+        // health, and qualification below probes health only once the receipt
+        // exists. The receipt needed health and health needed the receipt, so
+        // the first startup probe stayed frozen. Observe the pending generation
+        // here on every tick instead. Observation only: no recovery, no
+        // promotion, and every selection condition still has to hold.
+        const observed = this.options.customerGuestServiceFactory
+          ? this.checkGenerationHealth(active, {
+              includePublicAlias: false,
+              timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+              recoveryMode: 'none',
+            }).then(() => undefined, () => undefined)
+          : Promise.resolve();
+        void observed.then(() => this.qualifyInitialDesktopSetup(active)).catch(() => {
           // Pending permission/login setup is not a crashed application. Keep its
           // visible original child alive; ordinary update gates stay unchanged.
         }).finally(() => { this.activeHealthMonitorInFlight = false; });
