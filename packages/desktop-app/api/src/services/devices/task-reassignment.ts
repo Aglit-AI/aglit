@@ -23,7 +23,7 @@ import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment } from './task-reassignment-state';
 
-import { readReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
+import { requireReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
 
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function saveState(storage: FileStorageManager, value: TaskReassignment) {
@@ -195,7 +195,9 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     if (!native.binding)
       throw Error('This task needs persisted Codex history before it can be reassigned without losing its conversation.');
     const sourcePath = resolveSessionPath(storage, { employeeId: context.employeeId, sessionId: sourceSessionId });
-    const project = await readReassignmentProject(storage, context.employeeId, sourcePath);
+    // A chat with a real project folder never hands off without its synced project:
+    // this throws before the destination is contacted or the source is paused.
+    const project = await requireReassignmentProject(storage, context.employeeId, sourcePath);
     const owner = await currentModelOwner(storage);
     const value: TaskReassignment = { version: 1, requestId: args.request_id as string, taskId: task.id,
       sourceEmployeeId: context.employeeId, sourceDeviceId: getLocalSessionDeviceId(), sourceSessionId,

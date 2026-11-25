@@ -1,4 +1,5 @@
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { parseSessionConfigPayload, getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -26,16 +27,110 @@ export function parseReassignmentProject(value: unknown): ReassignmentProject | 
 
 const inside = (relative: string) => relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 
-export async function readReassignmentProject(storage: FileStorageManager, employeeId: string, sessionPath: string) {
+async function readSessionProject(sessionPath: string) {
   let raw: string;
   try { raw = await readFile(path.join(sessionPath, 'session-config.json'), 'utf8'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
   const { value: config } = parseSessionConfigPayload<{
     project?: string; workingDirectory?: string; syncedProject?: unknown; reassignedProject?: unknown;
   }>(raw);
-  const saved = parseReassignmentProject(config?.syncedProject ?? config?.reassignedProject);
-  const directory = config?.workingDirectory || config?.project;
-  return saved ?? (directory ? findSyncedProjectForDirectory(storage, employeeId, directory) : undefined);
+  return { saved: parseReassignmentProject(config?.syncedProject ?? config?.reassignedProject),
+    directory: config?.workingDirectory || config?.project };
+}
+
+export async function readReassignmentProject(storage: FileStorageManager, employeeId: string, sessionPath: string) {
+  const session = await readSessionProject(sessionPath);
+  if (!session) return;
+  return session.saved ?? (session.directory ? findSyncedProjectForDirectory(storage, employeeId, session.directory) : undefined);
+}
+
+const nameKey = (value: string) => value.normalize('NFC').trim().toLowerCase();
+
+/** The chat's folder when it is a real project folder. The filesystem root, the
+ * home folder and the app's own data (employee root, session folders) are not. */
+async function realProjectFolder(storage: FileStorageManager, directory: string) {
+  if (!path.isAbsolute(directory)) return null;
+  const selected = await realpath(directory).catch(() => null);
+  if (!selected || !(await stat(selected).catch(() => null))?.isDirectory()) return null;
+  const home = await realpath(os.homedir()).catch(() => os.homedir());
+  const data = await realpath(storage.userDataPath).catch(() => storage.userDataPath);
+  if (selected === path.parse(selected).root || path.relative(home, selected) === '' || inside(path.relative(data, selected)))
+    return null;
+  return { selected, home };
+}
+
+/** The Git checkout that holds a folder: its top folder and its origin repository name. */
+async function findCheckout(selected: string, home: string) {
+  for (let current = selected; current !== path.parse(current).root && path.relative(home, current) !== '';) {
+    const marker = await lstat(path.join(current, '.git')).catch(() => null);
+    if (marker) {
+      const config = marker.isDirectory() ? await readFile(path.join(current, '.git', 'config'), 'utf8').catch(() => '') : '';
+      const url = /^\[remote "origin"\][^[]*?^\s*url\s*=\s*(.+?)\s*$/m.exec(config)?.[1] ?? '';
+      const repository = url.replace(/[\\/]+$/, '').split(/[\\/:]/).pop()?.replace(/\.git$/i, '') ?? '';
+      return { root: current, repository };
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+/** The project a hand-off must start in. A chat inside a synced project uses it.
+ * A chat in another copy of a synced project (for example a local Git clone of
+ * the same repository) maps to that project when exactly one enabled project has
+ * the folder's or repository's name. A real project folder that matches no synced
+ * project stops the hand-off: the destination would have no files to start in. */
+export async function requireReassignmentProject(storage: FileStorageManager, employeeId: string, sessionPath: string) {
+  const session = await readSessionProject(sessionPath);
+  if (!session) return;
+  if (session.saved) return session.saved;
+  if (!session.directory) return;
+  const found = await findSyncedProjectForDirectory(storage, employeeId, session.directory);
+  if (found) return found;
+  const folder = await realProjectFolder(storage, session.directory);
+  if (!folder) return;
+  const notSynced = 'This chat works in ' + folder.selected + ', which is not a synced project on this computer. ';
+
+  const checkout = await findCheckout(folder.selected, folder.home);
+  const base = checkout?.root ?? folder.selected;
+  const names = new Set([path.basename(base), checkout?.repository ?? ''].map(nameKey).filter(Boolean));
+  const sync = folderSync(storage);
+  const scope = await sync.scope(employeeId, getLocalSessionDeviceId()).catch(error => {
+    if (error instanceof Error && error.message === 'Model account owner sign-in required') return null;
+    throw error;
+  });
+  const records = scope ? identityRecords(await sync.engine.records(), scope)
+    .filter(record => record.folder.account_group_id && record.folder.enabled) : [];
+  const registry = records.length ? await sync.account.snapshot() : { groups: [] };
+  const matches = new Map<string, { record: typeof records[number]; root: string }>();
+  for (const record of records) {
+    const group = registry.groups.find(candidate => candidate.id === record.folder.account_group_id &&
+      candidate.team_id === record.folder.team_id && candidate.enabled && !candidate.deleted);
+    if (!group) continue;
+    const directory = sync.mounts.supports(record) ? sync.mounts.status(record).directory :
+      record.folder.path || sync.engine.locations(record.employeeId, record.folder.id).source;
+    const root = directory && await realpath(directory).catch(() => null);
+    if (!root) continue;
+    if ([record.folder.name, group.name, path.basename(root)].some(name => typeof name === 'string' && names.has(nameKey(name))))
+      matches.set(group.id + '\0' + (group.team_id ?? ''), { record, root });
+  }
+  if (!matches.size)
+    throw Error(notSynced + 'Add it to Sync, or move the work into a synced project, so the other computer has the same files. Then reassign again.');
+  if (matches.size > 1)
+    throw Error(notSynced + 'More than one synced project is named like it, so the right one cannot be chosen. Open the chat in the synced project folder, then reassign again.');
+  const [match] = matches.values();
+  if (match.record.folder.role === 'follow' && !await sync.engine.appliedProjectPath(match.record))
+    throw Error('The selected synced repo has no usable snapshot. Check Sync and try again.');
+  const relative = path.relative(base, folder.selected);
+  if (relative && !(await stat(path.join(match.root, relative)).catch(() => null))?.isDirectory())
+    throw Error(notSynced + 'The synced project ' + match.record.folder.name + ' has no ' + relative.split(path.sep).join('/') +
+      ' folder yet. Check Sync, then reassign again.');
+  return parseReassignmentProject({
+    groupId: match.record.folder.account_group_id,
+    teamId: match.record.folder.team_id,
+    directory: relative.split(path.sep).join('/'),
+  });
 }
 
 export async function findSyncedProjectForDirectory(storage: FileStorageManager, employeeId: string, directory: string) {
