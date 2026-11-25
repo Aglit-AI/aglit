@@ -44,15 +44,44 @@ async function accountFolderTeams(c: Context, ownerId: string, email: string|und
   return (await accountTeams(c.env,{userId:ownerId,email})).filter(team=>team.ownerUserId===ownerId)
     .map(team=>({team_id:team.teamId,device_ids:team.deviceIds.filter(device=>enrolled.has(device))}));
 }
-export async function listAccountFolders(c: Context, ownerId: string, ids: string[], email?: string) {
-  const devices=await accountFolderRoster(c,ownerId,ids),teams=await accountFolderTeams(c,ownerId,email,devices);
-  const groups: AccountFolderRegistry['groups']=[],prefix=accountFolderKey(ownerId,'');let cursor:string|undefined;
+// Group records are never deleted (deletion is a tombstone write), so an owner's set
+// of group IDs only grows. One index record replaces a KV list on every registry read.
+// The index is only a key directory: each group record is still read fresh, and all
+// device, team and source checks below are unchanged. A sampled re-list (and a re-list
+// whenever the index is missing) adds IDs a concurrent save may have dropped.
+const accountFolderIndexKey = (owner: string) => 'folder-sync-index:v1:'+encodeURIComponent(owner);
+const FOLDER_INDEX_RELIST_RATE = 1/20, FOLDER_INDEX_LIMIT = 4096;
+async function listedAccountFolderIds(env: Context['env'], ownerId: string): Promise<string[]> {
+  const prefix=accountFolderKey(ownerId,''),ids:string[]=[];let cursor:string|undefined;
   do {
-    const page=await c.env.USER_TUNNELS.list({prefix,cursor});
-    const rows=await Promise.all(page.keys.map((k:{name:string})=>c.env.USER_TUNNELS.get(k.name,'json')));
-    for(const row of rows)if(row&&uuid(row.id)&&validAccountFolderGroup(Object.fromEntries(Object.entries(row).filter(([k])=>!['id','updated_at'].includes(k))))&&acceptedFolderTeam(row,teams))groups.push(row);
+    const page=await env.USER_TUNNELS.list({prefix,cursor});
+    for(const k of page.keys as {name:string}[]){const group=k.name.slice(prefix.length);if(uuid(group))ids.push(group);}
     cursor=page.list_complete?undefined:page.cursor;
   }while(cursor);
+  return ids;
+}
+async function accountFolderIds(env: Context['env'], ownerId: string, saved?: string): Promise<string[]> {
+  const raw=await env.USER_TUNNELS.get(accountFolderIndexKey(ownerId),'json') as unknown;
+  const indexed=Array.isArray(raw)&&raw.length<=FOLDER_INDEX_LIMIT&&raw.every(uuid)?raw as string[]:null;
+  if(indexed&&(saved?indexed.includes(saved):Math.random()>=FOLDER_INDEX_RELIST_RATE))return indexed;
+  let listed:string[]=[];
+  // A save adds its own ID; only a missing index needs the list there.
+  if(!indexed||!saved){
+    try{listed=await listedAccountFolderIds(env,ownerId);}
+    catch(error){if(!indexed)throw error;return indexed;}
+  }
+  const ids=[...new Set([...(indexed??[]),...listed,...(saved?[saved]:[])])].sort();
+  if(ids.length>FOLDER_INDEX_LIMIT)throw Error('Account folder index is too large');
+  if(!indexed||ids.length!==indexed.length)await env.USER_TUNNELS.put(accountFolderIndexKey(ownerId),JSON.stringify(ids));
+  return ids;
+}
+export async function listAccountFolders(c: Context, ownerId: string, ids: string[], email?: string) {
+  const devices=await accountFolderRoster(c,ownerId,ids),teams=await accountFolderTeams(c,ownerId,email,devices);
+  const groups: AccountFolderRegistry['groups']=[],groupIds=await accountFolderIds(c.env,ownerId);
+  for(let offset=0;offset<groupIds.length;offset+=50){
+    const rows=await Promise.all(groupIds.slice(offset,offset+50).map(group=>c.env.USER_TUNNELS.get(accountFolderKey(ownerId,group),'json')));
+    for(const row of rows)if(row&&uuid(row.id)&&validAccountFolderGroup(Object.fromEntries(Object.entries(row).filter(([k])=>!['id','updated_at'].includes(k))))&&acceptedFolderTeam(row,teams))groups.push(row);
+  }
   return c.json({groups,devices,teams});
 }
 export async function saveAccountFolder(c: Context, ownerId: string, ids: string[], email?: string) {
@@ -71,6 +100,9 @@ export async function saveAccountFolder(c: Context, ownerId: string, ids: string
   if(!acceptedFolderTeam(input,teams))return c.json({error:'original_owned_team_source_required'},403);
   const key=accountFolderKey(ownerId,groupId),previous=await c.env.USER_TUNNELS.get(key,'json');
   if(previous&&(JSON.stringify(previous.source)!==JSON.stringify(input.source)||previous.employee_id!==input.employee_id||previous.team_id!==input.team_id))return c.json({error:'create_new_group_for_new_source'},409);
+  // Index before the unchanged-save return, so retrying a save repairs a failed index write.
+  // An indexed ID without a record yet is skipped on read.
+  await accountFolderIds(c.env,ownerId,groupId);
   const group:AccountFolderGroup={...input,id:groupId,name:input.name.trim(),updated_at:new Date().toISOString()};
   if(previous?.id===groupId&&previous.name===group.name&&previous.enabled===group.enabled&&previous.deleted===group.deleted&&
     JSON.stringify(previous.excludes)===JSON.stringify(group.excludes))return c.json(previous);

@@ -55,12 +55,20 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
       const type = options === undefined ? 'text' : typeof options === 'string' ? options :
         options && typeof options === 'object' ? (options as { type?: string }).type ?? 'text' : '';
       const simple = options === undefined || typeof options === 'string' ||
-        options && typeof options === 'object' && Object.keys(options).every(key => key === 'type' || key === 'cacheTtl' || scope.dev && key === 'cacheTtlBypass');
+        options && typeof options === 'object' && Object.keys(options).every(key => key === 'type' || key === 'cacheTtl' || key === 'cacheTtlBypass');
       // Streams and metadata-bearing reads retain the original one-shot behavior.
       if (operation !== 'get' || !READ_BINDINGS.has(binding) || !simple || !['text','json'].includes(type)) {
         count(scope, binding, operation, args[0]); return Reflect.apply(original, target, args);
       }
-      const key = JSON.stringify([args[0], type, typeof options === 'object' ? (options as { cacheTtl?: number })?.cacheTtl : null]);
+      // One fetch per key and freshness class serves both text and JSON readers:
+      // authorization and identity checks re-read the same device record within a
+      // request (several times per device on list routes). Fresh (cacheTtlBypass)
+      // reads never reuse an edge-cached read; nothing outlives the request.
+      const freshness = typeof options === 'object' && options
+        ? (options as { cacheTtlBypass?: unknown }).cacheTtlBypass ? 'bypass' : (options as { cacheTtl?: number }).cacheTtl ?? null : null;
+      const textArgs = [args[0], typeof options === 'object' && options ? { ...options, type: 'text' } : 'text'];
+      const decode = (raw: unknown) => type === 'json' && typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const key = JSON.stringify([args[0], freshness]);
       if (scope.dev) {
         let shared = devReads.get(wrapped);
         if (!shared) devReads.set(wrapped, shared = new Map());
@@ -70,22 +78,22 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
           if (shared!.size >= DEV_ENTRIES) shared!.clear();
           shared!.set(key, { value, at: Date.now() });
         };
-        const read = () => { count(scope, binding, operation, args[0]); return Promise.resolve(Reflect.apply(original, target, args)); };
+        const read = () => { count(scope, binding, operation, args[0]); return Promise.resolve(Reflect.apply(original, target, textArgs)); };
         const hit = shared.get(key), age = hit ? Date.now() - hit.at : Infinity;
         if (hit && age < DEV_MAX_AGE_MS) {
           if (age >= DEV_FRESH_MS && !hit.refreshing) {
             hit.refreshing = true;
             void read().then(store, () => { hit.refreshing = false; });
           }
-          return type === 'json' ? structuredClone(hit.value) : hit.value;
+          return decode(hit.value);
         }
         const value = await read(); store(value);
-        return type === 'json' ? structuredClone(value) : value;
+        return decode(value);
       }
       let pending = cache.get(key);
       if (!pending) {
         count(scope, binding, operation, args[0]);
-        pending = Promise.resolve().then(() => Reflect.apply(original, target, args));
+        pending = Promise.resolve().then(() => Reflect.apply(original, target, textArgs));
         if (cache.size < 64) {
           cache.set(key, pending);
           const entry = pending;
@@ -95,14 +103,14 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
           }, () => { if (cache!.get(key) === entry) cache!.delete(key); });
         }
       } else count(scope, binding, 'deduplicated', args[0]);
-      const result = await pending;
-      return type === 'json' ? structuredClone(result) : result;
+      return decode(await pending);
     };
   } }) as KVNamespace;
   byName.set(binding, wrapped); wrappedBindings.set(wrapped, binding); return wrapped;
 }
 
-/** No authorization TTL outside development: each HTTP request starts with a fresh authoritative read. */
+/** No authorization TTL outside development: each HTTP request starts with a fresh authoritative read,
+ * and repeated reads of one key inside that request share it. */
 export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
   if (scopes.getStore() && !scopes.getStore()!.closed) return next();
   const scope: Scope = { reads: new Map(), counts: new Map(), closed: false, dev: c.env?.ENVIRONMENT === 'development' };
