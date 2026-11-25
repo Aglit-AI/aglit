@@ -4,7 +4,7 @@ import { container } from 'tsyringe';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
-import { ensureBenchmarkHistory } from './benchmark-history-backfill';
+import { ensureBenchmarkHistory, readEvaluationHistory, type EvaluationQuestion, type EvaluationTurn } from './benchmark-history-backfill';
 import { summarizeModelUsage, type ModelUsageRow } from '../task/task-session-lifecycle';
 
 // GSD benchmark per model + reasoning effort, computed on this computer only from counters
@@ -22,6 +22,8 @@ export type ModelBenchmark = {
   questions: number; approvals_requested: number; approvals_approved: number; approvals_rejected: number;
   tool_calls: number; tool_failures: number;
   failed_turns: number; stuck_sessions: number; model_stops: number; user_stops: number;
+  stopped_for_wrong_work: number; questions_asked: number; turn_questions_asked: number; task_questions_asked: number;
+  evaluated_turns: number; evaluated_tasks: number;
   todos: number; todos_completed: number; todos_cancelled: number; todos_reopened: number;
   tasks: number; tasks_completed: number; rated_good: number; rated_bad: number;
   tools: Array<{ tool: string; action?: string; calls: number; failures: number }>;
@@ -30,7 +32,7 @@ export type ModelBenchmark = {
 /** The counters the daily GSD trend needs, per model, effort and employee, on the day each chat was last active. */
 export type ModelBenchmarkDay = { day: string; model: string; effort: string; employee_id: string } & Record<DayField, number>;
 const DAY_FIELDS = ['sessions', 'tasks', 'tasks_completed', 'turns', 'timed_turns', 'working_ms', 'model_stops',
-  'questions', 'approvals_requested', 'tool_calls', 'tool_failures'] as const;
+  'questions', 'approvals_requested', 'tool_calls', 'tool_failures', 'stopped_for_wrong_work', 'evaluated_turns'] as const;
 type DayField = typeof DAY_FIELDS[number];
 const MAX_DAY_ROWS = 1000;
 
@@ -40,6 +42,8 @@ type BenchmarkRows = {
   events: Array<Key & { kind: string; count: number }>;
   usage: Array<Key & ModelUsageRow>;
   time: Array<Key & { timedTurns: number; workingMs: number; waitingMs: number }>;
+  turnWindows: Array<Key & EvaluationTurn>;
+  questionEvents: Array<Key & EvaluationQuestion>;
   stuck: Array<{ sessionId: string; count: number }>;
   tools?: Array<Key & { tool: string; action: string | null; calls: number; failures: number }>;
 };
@@ -64,6 +68,7 @@ type TodoFacts = { total: number; completed: number; cancelled: number; reopened
 // What a chat's own files say: its model setting, effort override, linked task and todo counts.
 type SessionFacts = {
   chatModel?: string; effortOverride?: string; hasOverrideKey: boolean; legacyEffort?: string; taskId?: string; todos?: TodoFacts;
+  explicitStops: number[];
 };
 type CachedFacts = { configMtime: number; todoMtime: number; facts: SessionFacts };
 const factsCache = new Map<string, CachedFacts>();
@@ -98,6 +103,9 @@ async function sessionFacts(sessionPath: string): Promise<SessionFacts> {
     chatModel: text(settings.chatModel), effortOverride: text(config?.reasoningEffortOverride),
     hasOverrideKey: Object.prototype.hasOwnProperty.call(config ?? {}, 'reasoningEffortOverride'),
     legacyEffort: text(settings.reasoningEffort), taskId: text(config?.taskId), todos,
+    explicitStops: (Array.isArray(config.stopAudit) ? config.stopAudit : [])
+      .filter(stop => stop?.routeToolOrigin === 'chat_stop_route' && stop.explicitUserActionSource === 'stop_button')
+      .map(stop => Date.parse(stop.timestamp)).filter(Number.isFinite),
   };
   factsCache.set(sessionPath, { configMtime, todoMtime, facts });
   return facts;
@@ -118,6 +126,8 @@ function emptyGroup(model: string, effort: string, employee_id: string, employee
     input_tokens: 0, output_tokens: 0, cached_input_tokens: 0,
     questions: 0, approvals_requested: 0, approvals_approved: 0, approvals_rejected: 0,
     tool_calls: 0, tool_failures: 0, failed_turns: 0, stuck_sessions: 0, model_stops: 0, user_stops: 0,
+    stopped_for_wrong_work: 0, questions_asked: 0, turn_questions_asked: 0, task_questions_asked: 0,
+    evaluated_turns: 0, evaluated_tasks: 0,
     todos: 0, todos_completed: 0, todos_cancelled: 0, todos_reopened: 0,
     tasks: 0, tasks_completed: 0, rated_good: 0, rated_bad: 0, tools: [],
   };
@@ -153,10 +163,27 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
   const time = new Map(rows.time.map(row => [id(row), row] as const));
   const stuck = new Map(rows.stuck.map(row => [row.sessionId, row.count] as const));
   const sessions = rows.sessions.slice(-MAX_SESSIONS);
-  const facts = await mapLimit(sessions, READ_CONCURRENCY,
-    session => sessionFacts(getAgentSessionPath(storage as any, session.employeeId, session.sessionId)));
+  const indexSessions = <T extends Key>(items: T[]) => {
+    const bySession = new Map<string, T[]>();
+    for (const item of items) {
+      const key = id(item);
+      const existing = bySession.get(key);
+      if (existing) existing.push(item);
+      else bySession.set(key, [item]);
+    }
+    return bySession;
+  };
+  const turnWindows = indexSessions(rows.turnWindows ?? []);
+  const questionEvents = indexSessions(rows.questionEvents ?? []);
+  const sessionEvidence = await mapLimit(sessions, READ_CONCURRENCY, async session => {
+    const sessionPath = getAgentSessionPath(storage as any, session.employeeId, session.sessionId);
+    const fact = await sessionFacts(sessionPath);
+    const evaluation = await readEvaluationHistory(sessionPath, turnWindows.get(id(session)) ?? [],
+      questionEvents.get(id(session)) ?? [], fact.explicitStops, since);
+    return { fact, evaluation };
+  });
   // Linked tasks' status and rating, read in SQL rather than loading every task.
-  const taskIds = [...new Set(facts.map(fact => fact.taskId).filter((value): value is string => Boolean(value)))];
+  const taskIds = [...new Set(sessionEvidence.map(({ fact }) => fact.taskId).filter((value): value is string => Boolean(value)))];
   const tasks = new Map((taskIds.length
     ? await storage.taskRuntime<TaskFacts[]>('session.lifecycle.benchmarkTasks', { taskIds }).catch(() => [] as TaskFacts[])
     : []).map(task => [task.id, task] as const));
@@ -165,7 +192,7 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
   const groups = new Map<string, ModelBenchmark>();
   const days = new Map<string, ModelBenchmarkDay>();
   sessions.forEach((session, index) => {
-    const fact = facts[index];
+    const { fact, evaluation } = sessionEvidence[index];
     const sessionUsage = usage.get(id(session)) ?? [];
     // The model that did most of the work; a session that switched models counts once, under it.
     const dominant = [...sessionUsage].sort((left, right) => right.outputTokens - left.outputTokens)
@@ -187,6 +214,10 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
     const before = { ...row };
 
     row.sessions += 1;
+    row.stopped_for_wrong_work += evaluation.stoppedForWrongWork;
+    row.questions_asked += evaluation.questionsAsked;
+    row.turn_questions_asked += evaluation.questionsInEvaluatedTurns;
+    row.evaluated_turns += evaluation.evaluatedTurns;
     const totals = summarizeModelUsage(sessionUsage);
     row.input_tokens += totals.inputTokens;
     row.output_tokens += totals.outputTokens;
@@ -224,6 +255,10 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
     const task = fact.taskId ? tasks.get(fact.taskId) : undefined;
     if (task && !task.system) {
       row.tasks += 1;
+      if (evaluation.evaluatedTurns || evaluation.questionsAsked) {
+        row.evaluated_tasks += 1;
+        row.task_questions_asked += evaluation.questionsAsked;
+      }
       if (task.status === 'completed' && COMPLETED_RESOLUTIONS.has(task.resolution)) row.tasks_completed += 1;
       if (task.good) row.rated_good += 1;
       else if (task.bad) row.rated_bad += 1;

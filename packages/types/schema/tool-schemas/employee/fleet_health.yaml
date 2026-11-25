@@ -106,6 +106,12 @@ $defs:
             stuck_sessions: {type: integer, minimum: 0}
             model_stops: {type: integer, minimum: 0}
             user_stops: {type: integer, minimum: 0}
+            stopped_for_wrong_work: {type: integer, minimum: 0}
+            questions_asked: {type: integer, minimum: 0}
+            turn_questions_asked: {type: integer, minimum: 0}
+            task_questions_asked: {type: integer, minimum: 0}
+            evaluated_turns: {type: integer, minimum: 0}
+            evaluated_tasks: {type: integer, minimum: 0}
             todos: {type: integer, minimum: 0}
             todos_completed: {type: integer, minimum: 0}
             todos_cancelled: {type: integer, minimum: 0}
@@ -139,6 +145,8 @@ $defs:
           required: [day, model, effort, employee_id, sessions, tasks, tasks_completed, turns, timed_turns, working_ms, model_stops, questions, approvals_requested, tool_calls, tool_failures]
           properties:
             day: {type: string, description: Local date YYYY-MM-DD}
+            stopped_for_wrong_work: {type: integer, minimum: 0}
+            evaluated_turns: {type: integer, minimum: 0}
             model: {type: string}
             effort: {type: string}
             employee_id: {type: string}

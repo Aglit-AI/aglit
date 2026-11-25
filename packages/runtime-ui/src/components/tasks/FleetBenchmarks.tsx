@@ -39,10 +39,21 @@ const METRICS: Metric[] = [
     detail: g => `${g.approvals_rejected} rejected of ${g.approvals_requested}` },
   { id: 'touches', label: 'Human touches per task done', hint: 'Questions plus approvals for each completed task.', better: -1,
     value: g => ratio(g.questions + g.approvals_requested, g.tasks_completed), format: per },
+  { id: 'wrongwork', label: 'Stopped for wrong work', hint: 'Turns a person stopped or sent a message to redirect while the employee was still working, per 100 measured turns. Replies to questions or approvals and system retries do not count.', better: -1,
+    value: g => ratio((g.stopped_for_wrong_work ?? 0) * 100, g.evaluated_turns ?? 0), format: per,
+    detail: g => `${g.stopped_for_wrong_work ?? 0} of ${g.evaluated_turns ?? 0} measured turns` },
   { id: 'stops', label: 'Quit with open todos', hint: 'Ordinary turns (not system errors) the model ended while todos were still open, per 100 turns.', better: -1,
     // Quits are rebuilt from history like turn times; live turn counts start later, so divide by timed turns.
     value: g => ratio(g.model_stops * 100, Math.max(g.timed_turns, g.turns)), format: per,
     detail: g => `${g.model_stops} of ${Math.max(g.timed_turns, g.turns)} turns` },
+  { id: 'interruptions', label: 'Total interruptions', hint: 'Human stops or corrections, questions, and tool approval requests added together.',
+    value: g => g.questions_asked === undefined ? undefined : (g.stopped_for_wrong_work ?? 0) + g.questions_asked + g.approvals_requested,
+    format: value => value.toLocaleString() },
+  { id: 'questionsTurn', label: 'Questions per turn', hint: 'Input cards and final replies that end in a question, divided by measured turns. Questions without a matching turn record are counted in totals only. Older final replies were not marked.',
+    value: g => g.turn_questions_asked === undefined ? undefined : ratio(g.turn_questions_asked, g.evaluated_turns ?? 0), format: per,
+    detail: g => `${g.turn_questions_asked ?? 0} questions in ${g.evaluated_turns ?? 0} measured turns` },
+  { id: 'questionsTask', label: 'Questions per task', hint: 'The same questions, divided by linked tasks with measured activity, not only tasks that finished.',
+    value: g => ratio(g.task_questions_asked ?? 0, g.evaluated_tasks ?? 0), format: per },
   { id: 'gaveup', label: 'Todos given up', hint: 'Todos cancelled as not possible, an error or other; dropping a todo that is no longer needed does not count.', better: -1,
     value: g => ratio(g.todos_cancelled, g.todos), format: pct, detail: g => `${g.todos_cancelled} of ${g.todos} · ${g.todos_reopened} reopened` },
   { id: 'userstop', label: 'Stopped by a person', hint: 'Turns a person stopped while the model was working, per 100 turns.', better: -1,
@@ -124,7 +135,7 @@ function combine(devices: Device[], view: View): Row[] {
     if (!total) { const tools: ToolCount[] = []; addTools(tools, row.tools); groups.set(label.key, { ...row, ...label, tools }); continue; }
     addTools(total.tools ??= [], row.tools);
     for (const [field, value] of Object.entries(row) as Array<[keyof Group, unknown]>)
-      if (typeof value === 'number' && field !== 'cost_usd') (total[field as Counter] as number) += value;
+      if (typeof value === 'number' && field !== 'cost_usd') (total[field as Counter] as number) = ((total[field as Counter] as number | undefined) ?? 0) + value;
     if (row.cost_usd !== undefined) total.cost_usd = (total.cost_usd ?? 0) + row.cost_usd;
     total.cost_partial ||= row.cost_partial;
   }
@@ -134,7 +145,8 @@ function combine(devices: Device[], view: View): Row[] {
 // The scoreboard's shaded columns: the metrics that say most about getting work done.
 const BOARD: Array<{ id: string; short: string; mobile?: boolean }> = [
   { id: 'done', short: 'Done', mobile: true }, { id: 'rating', short: 'Liked' },
-  { id: 'touches', short: 'Asks/task', mobile: true }, { id: 'stops', short: 'Quits', mobile: true },
+  { id: 'wrongwork', short: 'Wrong work', mobile: true }, { id: 'stops', short: 'Quits', mobile: true },
+  { id: 'interruptions', short: 'Interruptions' }, { id: 'questionsTurn', short: 'Questions/turn' }, { id: 'questionsTask', short: 'Questions/task' },
   { id: 'gaveup', short: 'Gave up' }, { id: 'throughput', short: 'Done/h' }, { id: 'tools', short: 'Tool fails' },
 ];
 const BOARD_COLUMNS: ScoreColumn<Row>[] = BOARD.map(column => {
@@ -203,6 +215,9 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     {filling.length > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
       Filling in history from chat timelines on {filling.join(', ')}. Refresh in a minute for working time and quits before this update.
     </p>}
+    <p className="text-xs text-neutral-600 dark:text-neutral-400">
+      A person stopping or redirecting a working employee has the biggest impact on the score. Question counts show how often an employee asked, not whether it needed to ask. Older turns without reliable event records are not inferred from chat text.
+    </p>
     <div role="radiogroup" aria-label="Compare by" className="flex flex-wrap gap-1">
       {VIEWS.map(option => <button key={option.id} type="button" role="radio" aria-checked={view === option.id} onClick={() => setView(option.id)}
         className={`h-9 rounded-lg border px-3 text-sm font-medium ${view === option.id
