@@ -79,21 +79,30 @@ async function build(context) {
   await prepareStagingDependencies();
   await files.privateDirectory(outputRoot, true);
   const output = require('./mobile-preparation-lifecycle.cjs').createLifecycle().pipelineOutput('staging-android');
-  await prepare(output, {
-    sourceRef: context.source,
-    build: reserveVersionCode(),
-    platform: 'android',
-    registration,
-  }, {
-    pipelineSource: true,
-    consume: async () => {
-      await require('./build-android-channel-client.cjs')
-        .build(output, {registration, signing, sdk, java}, {completePreparation: false});
-      // The builder has independently checked the signed APK and copied it out
-      // of the frozen source projection. Production uses its own checkout.
-      fs.rmSync(path.join(output, 'source'), {recursive: true});
-    },
-  });
+  try {
+    await prepare(output, {
+      sourceRef: context.source,
+      build: reserveVersionCode(),
+      platform: 'android',
+      registration,
+    }, {
+      pipelineSource: true,
+      consume: async () => {
+        await require('./build-android-channel-client.cjs')
+          .build(output, {registration, signing, sdk, java}, {completePreparation: false});
+        // The builder has independently checked the signed APK and copied it out
+        // of the frozen source projection. Production uses its own checkout.
+        fs.rmSync(path.join(output, 'source'), {recursive: true});
+      },
+    });
+  } catch (error) {
+    // Only a completed build removed its source projection, so a failed or
+    // interrupted one left about 6 GB in the slot (Mike, 2026-11-24). Nothing
+    // reuses a projection without a completed build beside it.
+    if (!fs.existsSync(path.join(output, 'android-build-completed.json')))
+      try { fs.rmSync(path.join(output, 'source'), {recursive: true, force: true}); } catch { /* The storage budget collects it later. */ }
+    throw error;
+  }
   const held = files.read(path.join(output, 'android-build-completed.json'));
   if (!held) throw Error('Original signed Android staging result required');
   const value = {run: context.run, receipt: JSON.parse(held.bytes)};

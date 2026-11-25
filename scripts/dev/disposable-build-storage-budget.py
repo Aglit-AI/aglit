@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 7
+VERSION = 8
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -59,7 +59,12 @@ RETENTION = [
     ('.aglit-ai/pipelines/staging/npm-runtime-mac/staging-native-*', 5, 'staged-runtime-production'),
     # Android Rust git checkouts (3.3 GB on Mike); cargo re-creates them from its git db.
     ('.aglit-ai/pipelines/mobile-native-android/cargo-cache/git/checkouts/*', 0, 'cargo-git-checkout'),
+    # The source projection of an Android Staging slot whose build never completed
+    # (about 6 GB); the builder now removes it on failure, this covers a killed one.
+    ('.aglit-ai/pipelines/mobile-staging-android/slot-*/source', 0, 'android-slot-source'),
 ]
+# A match is left alone while this file sits beside it (its build completed and still owns it).
+RETENTION_SKIP_BESIDE = {'android-slot-source': 'android-build-completed.json'}
 DAY = 86400
 # Families removed only after this long without writes (others use QUIET_SECONDS).
 RETENTION_MIN_AGE = {'broken-reusable-lane': DAY, 'operator-source': DAY, 'android-run-output': DAY,
@@ -282,6 +287,9 @@ def candidates(deadline):
         for text in glob.glob(str(home / pattern))[:1000]:
             p = pathlib.Path(text)
             if p.is_dir() and not p.is_symlink() and p.resolve() == p:
+                beside = RETENTION_SKIP_BESIDE.get(family)
+                if beside and (p.parent / beside).exists():
+                    continue
                 keep_names = RETENTION_KEEP_NAMES.get(family)
                 # A folder already reduced to its receipts and logs has nothing left to collect.
                 if keep_names and all(keep_names.search(child.name) and child.is_file() for child in p.iterdir()):
