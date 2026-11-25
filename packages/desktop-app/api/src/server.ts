@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { createLocalModelConnectionsRouter } from './routers/local-model-connections-router';
+import { createFolderSyncCatalogRouter } from './routers/folder-sync-catalog-router';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 /**
  * server.ts
@@ -196,6 +197,7 @@ export function buildRouterFactories(services: RouterServices): RouterFactoryEnt
 
   return [
     { sourceFile: path.join(__dirname, 'routers/local-model-connections-router.ts'), path: '/models', name: 'Local Model Settings', build: () => createLocalModelConnectionsRouter(storageManager) },
+    { sourceFile: path.join(__dirname, 'routers/folder-sync-catalog-router.ts'), path: '/folder-sync', name: 'Account Folder Catalog', build: () => createFolderSyncCatalogRouter(storageManager) },
     { sourceFile: path.join(__dirname, 'routers/sessions-router.ts'), path: '/sessions', name: 'Sessions', aliases: ['/api/sessions'], build: buildSessionsRouter },
     { sourceFile: path.join(__dirname, 'routers/agent-router.ts'), path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
     { sourceFile: path.join(__dirname, 'routers/user-settings-router.ts'), path: '/user/settings', name: 'User Settings', build: buildUserSettingsRouter },

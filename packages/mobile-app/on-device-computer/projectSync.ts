@@ -1,6 +1,4 @@
 import {mobileProjectFile} from './mobileSsh';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
-import { API_BASE_URL } from '../config/mobileRuntimeConfig';
 import { recordNativeComputerSync, recordNativePeerInventory } from './nativeComputerDiagnostics';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
@@ -188,24 +186,6 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       recordNativeComputerSync('discovery-started');
       const folders:RuntimeApi.FolderSyncFolderView[]=[];
       let unavailable=false;
-      // Only the authenticated account registry can prove project deletion.
-      // Peer inventories may be incomplete while a computer is offline.
-      const registryController = new AbortController(), registryTimer = setTimeout(()=>registryController.abort(),12000);
-      const registryCurrent = () => {
-        const now=getContext();
-        if(!account.accountId || now.accountId!==account.accountId || now.scopeId!==account.scopeId ||
-            now.accountScopeId!==account.accountScopeId || now.runtimeBaseUrl!==account.runtimeBaseUrl ||
-            nativeComputerIssuer()!==new URL(API_BASE_URL).origin || new URL(account.runtimeBaseUrl).origin!==nativeComputerIssuer()) throw Error('Project synchronization account changed');
-      };
-      const registered = (async () => {
-        registryCurrent();
-        const registry=await createMobilePublicApiClient(API_BASE_URL,{headers:account.headers}).invoke('/users/me/folder-sync/groups',{}, {signal:registryController.signal});
-        registryCurrent();
-        if(!Array.isArray(registry.groups)||registry.groups.length>256)throw Error('Registered project catalog unavailable');
-        type RegisteredGroup={id:string;deleted:boolean;team_id?:string};
-        if(registry.groups.some((group:RegisteredGroup)=>!group||typeof group.id!=='string'||typeof group.deleted!=='boolean'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(group.id))||group.team_id!==undefined&&typeof group.team_id!=='string'))throw Error('Registered project catalog unavailable');
-        return (registry.groups as RegisteredGroup[]).filter(group=>!group.deleted&&group.team_id===teamId).map(group=>group.id).sort();
-      })().catch(()=>undefined).finally(()=>clearTimeout(registryTimer));
       const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),12000);
       const devices=roster().slice(0,64);
       const accountKey=JSON.stringify([account.accountId,account.scopeId]);
@@ -224,13 +204,12 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
         }
       };
       try { await Promise.all([discover(),discover(),discover()]); if(controller.signal.aborted||next<queue.length)unavailable=true; } finally { clearTimeout(timer); }
-      const registeredProjectIds=await registered; registryCurrent();
       const current=getContext();
       if(!account.accountId || current.accountId!==account.accountId || current.scopeId!==account.scopeId) throw Error('Project synchronization account changed');
       const unique=new Map<string,RuntimeApi.FolderSyncFolderView>();
       for(const folder of folders) if(!unique.has(folder.account_group_id!) || folder.role==='share') unique.set(folder.account_group_id!,folder);
       recordNativeComputerSync(unique.size ? 'discovery-found' : 'discovery-empty');
-      return {employee_id:employeeId,folders:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),...(registeredProjectIds?{registered_project_ids:registeredProjectIds}:{}),...(unavailable?{account_error:'Some project source computers are unavailable. Existing copies are retained.'}:{})};
+      return {employee_id:employeeId,folders:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),...(unavailable?{account_error:'Some project source computers are unavailable. Existing copies are retained.'}:{})};
     },
   };
 }

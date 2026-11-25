@@ -1,16 +1,19 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { executeTool } from '../../hooks/useToolsAPI';
-import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+import { getRuntimeAPI } from '../../api/runtime-api';
 import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 
 type Team = components['schemas']['TeamManagementTeam'];
-type Folder = components['schemas']['AccountFolderSyncGroup'];
+type Folder = RuntimeApi.AccountFolderGroup;
 
-export async function readTeamFolderGroups(signal: AbortSignal) {
-  const registry = await createDesktopPublicApiClient().invoke('/users/me/folder-sync/groups', {},
-    { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
-  return registry.groups.filter(group => group.team_id && !group.deleted);
+/** Project definitions come from this computer, which holds its own projects and the
+ * catalogs its enrolled computers sent it end to end. The account service has none. */
+export async function readTeamFolderGroups(signal: AbortSignal): Promise<Folder[]> {
+  const catalog = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
+    input: {}, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+  return catalog.groups.filter(group => group.team_id && !group.deleted);
 }
 
 export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSignal) {

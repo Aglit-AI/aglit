@@ -3,7 +3,6 @@ import { isDeviceDirectoryInventory } from '@aglit-ai/types/device-registration'
 import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
 import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from '../auth/deployment';
-import { accountFolderDeviceIds, listAccountFolders, saveAccountFolder } from './account-folder-sync-registry';
 import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
 import { accountPasskeyPolicy, accountSessionCutoff, listObservedAccountSessions, revokeOtherAccountSessions, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
@@ -105,7 +104,7 @@ import {
 
 // Import Cloudflare Workers types
 import type { D1Database, DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
-import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
+import { notificationEventStub, publishAccountRevision, type NotificationEventEnv } from './notification-event-state';
 
 const isLocalDevHost = (hostname: string): boolean =>
   hostname === 'localhost' ||
@@ -6330,6 +6329,8 @@ const listAccountDevices = async (c: WorkerContext, subject: AuthenticatedContex
       return {
       deviceId: d.deviceId,
       ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
+      // Enrolled by this account's own identity; another member's computer is never owned.
+      owned: identity?.ownerUserId === subject.id,
       employeeTeam: teamFor(d.deviceId),
       employeeId: teams.find(team => team.deviceIds.includes(d.deviceId))?.deviceEmployeeIds?.[d.deviceId] ??
         teams.find(team => team.managerDeviceId === d.deviceId)?.managerEmployeeId ?? d.employeeId,
@@ -6360,21 +6361,17 @@ const listAccountDevices = async (c: WorkerContext, subject: AuthenticatedContex
  * GET /me/devices
  * List all registered devices for the user.
  */
-// Account folder metadata never stores absolute paths or file contents.
-const accountFolderHandler = (save: boolean) => async (c: WorkerContext) => {
+// Account project definitions live only on the enrolled computers and travel between
+// them inside the encrypted private device channel. This notice carries no project
+// data and stores nothing: it only wakes the account's computers to re-read peers.
+app.post('/me/folder-sync/changed', requireAuth, async c => {
   const user=c.get('authenticatedUser') as AuthenticatedContextUser|undefined;
   const auth=c.get('authContext') as AuthContext|undefined;
-  // requireAuth already validates the original account session and requires CSRF
-  // for mutations. Self-hosted native login uses that origin-pinned session,
-  // rather than a hosted provider bearer token.
   if(!user?.id||(!extractBearerCredential(c.req.raw.headers)&&auth?.source!=='session'))return c.json({error:'auth_required'},401);
   if(auth?.actor&&auth?.subject&&auth.actor.id!==auth.subject.id)return c.json({error:'account_owner_required'},403);
-  const record=await c.env.USER_TUNNELS.get(user.id,'json') as UserTunnelRecord|null;
-  const ids=await accountFolderDeviceIds(c.env,user.id,user.email,record?getEnabledDevices(record).map(d=>d.deviceId):[]);
-  return save?saveAccountFolder(c,user.id,ids,user.email):listAccountFolders(c,user.id,ids,user.email);
-};
-app.get('/me/folder-sync/groups', requireAuth, accountFolderHandler(false));
-app.put('/me/folder-sync/groups/:groupId', requireAuth, accountFolderHandler(true));
+  await publishAccountRevision(c.env as NotificationEventEnv,user.id,'folders');
+  return c.body(null,204);
+});
 
 app.get('/me/devices', requireAuth, async c => {
   try {

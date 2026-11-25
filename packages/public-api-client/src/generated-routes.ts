@@ -603,15 +603,9 @@ export interface GeneratedPublicApiRoutes {
   "success": boolean;
 };
   };
-  '/users/me/folder-sync/groups': {
+  '/users/me/folder-sync/changed': {
     input: {};
-    output: components['schemas']['AccountFolderSyncRegistry'];
-  };
-  '/users/me/folder-sync/groups/:groupId': {
-    input: {
-  "groupId": string;
-} & components['schemas']['AccountFolderSyncGroupInput'];
-    output: components['schemas']['AccountFolderSyncGroup'];
+    output: unknown;
   };
   '/users/me/logout': {
     input: {};
@@ -973,15 +967,9 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['GenericObject'];
   };
-  '/me/folder-sync/groups': {
+  '/me/folder-sync/changed': {
     input: {};
-    output: components['schemas']['AccountFolderSyncRegistry'];
-  };
-  '/me/folder-sync/groups/:groupId': {
-    input: {
-  "groupId": string;
-} & components['schemas']['AccountFolderSyncGroupInput'];
-    output: components['schemas']['AccountFolderSyncGroup'];
+    output: unknown;
   };
   '/me/logout': {
     input: {};
@@ -1923,21 +1911,13 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["attachedDevices","platform","specs"],
   },
-  '/users/me/folder-sync/groups': {
-    pathTemplate: '/users/me/folder-sync/groups',
-    method: 'GET',
-    methods: ["GET"],
+  '/users/me/folder-sync/changed': {
+    pathTemplate: '/users/me/folder-sync/changed',
+    method: 'POST',
+    methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
-  },
-  '/users/me/folder-sync/groups/:groupId': {
-    pathTemplate: '/users/me/folder-sync/groups/:groupId',
-    method: 'PUT',
-    methods: ["PUT"],
-    target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes","team_id"],
   },
   '/users/me/logout': {
     pathTemplate: '/users/me/logout',
@@ -2307,21 +2287,13 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
-  '/me/folder-sync/groups': {
-    pathTemplate: '/me/folder-sync/groups',
-    method: 'GET',
-    methods: ["GET"],
+  '/me/folder-sync/changed': {
+    pathTemplate: '/me/folder-sync/changed',
+    method: 'POST',
+    methods: ["POST"],
     target: 'root',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
-  },
-  '/me/folder-sync/groups/:groupId': {
-    pathTemplate: '/me/folder-sync/groups/:groupId',
-    method: 'PUT',
-    methods: ["PUT"],
-    target: 'root',
-    responseKind: 'json',
-    requestBodyKeys: ["name","employee_id","enabled","deleted","source","excludes","team_id"],
   },
   '/me/logout': {
     pathTemplate: '/me/logout',

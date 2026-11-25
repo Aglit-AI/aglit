@@ -6,6 +6,7 @@ import { normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '.
 import { NativeHistoryAccessError } from '../services/provider/codex-session-history';
 import { createCodexMemoryRouter } from './codex-memory-router';
 import { createTaskReassignmentRouter } from './task-reassignment-router';
+import { createFolderSyncCatalogRouter } from './folder-sync-catalog-router';
 import { createModelConnectionsRouter } from './model-connections-router';
 import { createNativePipelinesRouter } from './native-pipelines-router';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
@@ -984,6 +985,8 @@ const createSurfaceApiRouter = (): Router => {
   // Express only exposes URL selectors after matching the custom route.
   router.param('sessionId', (req, res, next) => { void admitNativeHistoryRoute(req, res, next); });
   router.use('/agents', lazyMount(() => createRemoteAgentFolderSyncRouter(
+    container.resolve<FileStorageManager>('StorageManager'))));
+  router.use('/folder-sync', lazyMount(() => createFolderSyncCatalogRouter(
     container.resolve<FileStorageManager>('StorageManager'))));
   router.use('/ssh', lazyMount(createSshTunnelRouter));
   router.use('/models', lazyMount(() => createTaskReassignmentRouter(container.resolve<FileStorageManager>('StorageManager'))));
