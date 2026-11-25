@@ -27,6 +27,57 @@ const TERMINAL_TASK_STATUSES = new Set([
   'canceled',
 ]);
 
+const EXECUTING_CHAT_STATUSES = new Set(['running', 'resuming', 'blocked']);
+const FINISHED_CHAT_STATUSES = new Set(['completed', 'complete', 'succeeded', 'ended']);
+
+/**
+ * The chat is executing right now. `resolveTaskAdmissionBannerState` shows nothing for
+ * these statuses whatever the task, its runs or capacity say, so nothing needs reading.
+ */
+export const chatExecutionHidesTaskAdmission = (executionStatus?: string | null): boolean =>
+  EXECUTING_CHAT_STATUSES.has(executionStatus?.trim().toLowerCase() ?? '');
+
+/** A closed task shows no admission state and stays closed until this chat runs again. */
+export const isTerminalTaskAdmissionStatus = (taskStatus?: string | null): boolean =>
+  TERMINAL_TASK_STATUSES.has(taskStatus?.trim().toLowerCase() ?? '');
+
+/**
+ * Whether the task's runs, durable state and capacity can change what
+ * `resolveTaskAdmissionBannerState` returns. When this is false the task record alone
+ * already proves the banner is hidden. Keep in step with that function.
+ */
+export const taskAdmissionNeedsRunDetail = ({
+  executionStatus,
+  userStopped,
+  awaitingClarification,
+  taskStatus,
+  nextRunAt,
+  now = Date.now(),
+}: {
+  executionStatus?: string | null;
+  userStopped?: boolean;
+  awaitingClarification?: boolean;
+  taskStatus?: string | null;
+  nextRunAt?: string | null;
+  now?: number;
+}): boolean => {
+  if (userStopped || awaitingClarification) return false;
+  const normalizedTaskStatus = taskStatus?.trim().toLowerCase();
+  if (normalizedTaskStatus === 'paused' || isTerminalTaskAdmissionStatus(normalizedTaskStatus)) {
+    return false;
+  }
+  const normalizedStatus = executionStatus?.trim().toLowerCase();
+  if (!normalizedStatus || ['queued', 'interrupted', 'unfinished'].includes(normalizedStatus)) {
+    return true;
+  }
+  // Any other chat status hides the banner, except a finished turn between scheduled runs.
+  return (
+    normalizedTaskStatus === 'active' &&
+    hasFutureTaskRun(nextRunAt, now) &&
+    FINISHED_CHAT_STATUSES.has(normalizedStatus)
+  );
+};
+
 // Only use activity that the backend bound to this exact task-run session.
 export const resolveTaskAdmissionRunActivity = ({
   activity,
