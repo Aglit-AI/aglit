@@ -36,11 +36,13 @@ function LocationMap({ latitude, longitude }: { latitude: number; longitude: num
     }
   return (
     <div className="relative h-32 overflow-hidden bg-[var(--aglit-color-surface)]">
+      {/* OpenStreetMap tiles are light only: in dark mode invert them, keeping hues, so the map matches the window. */}
+      <style>{'html.dark .aglit-sign-in-map-tile{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9) saturate(.7)}'}</style>
       {tiles.map(({ tx, ty }) => (
         <img key={`${tx}:${ty}`} alt="" draggable={false} referrerPolicy="strict-origin-when-cross-origin"
           src={`https://tile.openstreetmap.org/${ZOOM}/${((tx % scale) + scale) % scale}/${ty}.png`}
           onError={() => setFailed(true)}
-          className="pointer-events-none absolute max-w-none select-none"
+          className="aglit-sign-in-map-tile pointer-events-none absolute max-w-none select-none"
           style={{ width: TILE, height: TILE, left: `calc(50% + ${(tx - x) * TILE}px)`, top: `calc(50% + ${(ty - y) * TILE}px)` }} />
       ))}
       <span className="absolute left-1/2 top-1/2 h-20 w-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#0a84ff]/40 bg-[#0a84ff]/15" />
@@ -49,10 +51,10 @@ function LocationMap({ latitude, longitude }: { latitude: number; longitude: num
       <button type="button" aria-label="Map data © OpenStreetMap contributors" aria-expanded={creditOpen}
         onClick={() => setCreditOpen(open => !open)}
         className="group absolute bottom-1 right-1 flex items-center">
-        <span className={`mr-1 whitespace-nowrap rounded bg-white/85 px-1 text-[9px] leading-4 text-neutral-700 ${creditOpen ? 'inline' : 'hidden group-hover:inline group-focus-visible:inline'}`}>
+        <span className={`mr-1 whitespace-nowrap rounded bg-[var(--aglit-color-surface)]/85 px-1 text-[9px] leading-4 text-[var(--aglit-color-secondary)] ${creditOpen ? 'inline' : 'hidden group-hover:inline group-focus-visible:inline'}`}>
           © OpenStreetMap contributors
         </span>
-        <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white/70 text-[9px] font-semibold leading-none text-neutral-600">i</span>
+        <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--aglit-color-surface)]/70 text-[9px] font-semibold leading-none text-[var(--aglit-color-secondary)]">i</span>
       </button>
     </div>
   );
