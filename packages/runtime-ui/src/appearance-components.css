@@ -131,6 +131,13 @@ html .aglit-new-chat-composer-surface .aglit-new-chat-composer { background: tra
 :root .stream-preview-label svg { color: inherit; }
 :root .stream-preview-title { color: var(--aglit-color-text); }
 :root .stream-preview-subtitle { color: var(--aglit-color-secondary); }
+:root .stream-preview-frame {
+  /* One quiet edge for every thumbnail, in both themes. The slate border plus drop shadow
+     read as a bright outline on some screens and as nothing on others. */
+  border-color: var(--aglit-color-border);
+  border-radius: 0.5rem;
+  box-shadow: none;
+}
 :root .stream-preview-card[aria-pressed='true'] .stream-preview-frame {
   /* A quiet selection edge: full-strength focus reads as a white frame in dark mode. */
   border-color: color-mix(in srgb, var(--aglit-color-focus) 55%, var(--aglit-color-border));
