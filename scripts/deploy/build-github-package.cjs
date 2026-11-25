@@ -9,13 +9,20 @@ const {parseWaitingFrame}=require('./heavy-deploy-lease-disk-admission.cjs');
 const runningCapacity=require('./package-output-build-capacity.cjs');
 const root=path.resolve(__dirname,'../..');
 function need(value,message='Native package build validation failed'){if(!value)throw Error(message);}
+// A failed child build used to surface only the generic sentence above. Say how it
+// ended and show the last lines it wrote, minus disk-capacity frames handled elsewhere.
+function childFailure(label,result){
+ const ended=result.error?(result.error.code||result.error.message):result.signal?'signal '+result.signal:'exit '+result.status;
+ const tail=String(result.stderr||'').split(/\r?\n/).filter(line=>line.trim()&&!line.includes('heavy-deploy-disk-capacity-v1')).slice(-12).join('\n').slice(-2000);
+ return label+' failed ('+ended+')'+(tail?':\n'+tail:'; it wrote nothing to stderr');
+}
 function signingPolicy(packageName,platform,policy=platform==='win'?'unsigned-user-accepted':'signed'){
  need(['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)&&
   (policy==='signed'||platform==='win'));return policy;
 }
 function buildInside(packageName,platform,policy,reservation){
  // Store packaging is a separate admitted child after the original Host build.
- need(process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE===undefined&&process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES===undefined);
+ need(process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE===undefined&&process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES===undefined,'Package build refused: Windows Store packaging variables are set; Store packaging runs as its own step');
  policy=signingPolicy(packageName,platform,policy);const unsigned=policy!=='signed';
  need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -34,7 +41,7 @@ function buildInside(packageName,platform,policy,reservation){
  if(packageName==='host-app'&&platform==='mac')require('./customer-macos-app-icon.cjs').materializeMacAppIcon(root,source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));
  const operation=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
- need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation));
+ need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation),'Package build refused: AGLIT_PIPELINE_RESOURCE_JOB_ID is not a job id');
  const reserved=reservation?receiptCustody.assertBuildReservation(reservation,packageName,platform,root,source,operation):null;
  const suffix=operation??(reserved?reserved.outputSuffix:crypto.randomUUID());
  need(platform!=='mac'||reserved);
@@ -100,13 +107,13 @@ function buildInside(packageName,platform,policy,reservation){
    env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY='1';
    if(unsigned){
     const signerNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT',...require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').ENVIRONMENT_NAMES];
-    need(!signerNames.some(name=>Boolean(env[name])));
+    need(!signerNames.some(name=>Boolean(env[name])),'Unsigned Windows build refused: signing variables are set ('+signerNames.filter(name=>Boolean(env[name])).join(', ')+')');
     Object.assign(env,{AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:policy,SKIP_CODE_SIGNING:'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
    }
    run(['packages/desktop-app/scripts/deploy.js','--build-only','--no-bump','--no-pull','--skip-startup-cleanup','--skip-checks',unsigned?'--no-sign':'--sign'],env);
    return env.AGLIT_RELEASE_DIR;
   }
-  need(!process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED);
+  need(!process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED,'Package build refused: AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED is set');
   const vendor=Object.hasOwn(env,'AGLIT_CUSTOMER_SETUP_SOURCE');
   need(!vendor||platform==='mac'&&env.AGLIT_CUSTOMER_SETUP_SOURCE==='official-vendor-image');
   need(!vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST'));
@@ -151,12 +158,12 @@ function legacyBuild(packageName,platform,policy,reservation){
  const result=spawnSync(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--inside',packageName,platform,'--windows-signing-policy',policy],{cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:65536});
  const capacity=terminalCapacityFailure(result);
  if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
- need(!result.error&&result.status===0);
+ need(!result.error&&result.status===0,childFailure('The package build',result));
  const records=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
- need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));return records[0].releaseDirectory;
+ need(records.length===1&&path.isAbsolute(records[0].releaseDirectory),'The package build reported '+records.length+' release directories; exactly one absolute path is required');return records[0].releaseDirectory;
 }
 async function ownedWindowsBuild(packageName,platform,policy,reservation){
- need(platform==='win'&&process.platform==='win32'&&process.arch==='x64');
+ need(platform==='win'&&process.platform==='win32'&&process.arch==='x64','A Windows package build needs a Windows x64 host (this is '+process.platform+' '+process.arch+', building '+platform+')');
  let operation;
  const source=receiptCustody.sourceHead(root),continuous=require('./package-release-version.cjs').continuousSource(source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,continuous);
@@ -170,7 +177,8 @@ async function ownedWindowsBuild(packageName,platform,policy,reservation){
   const result=require('./windows-build-output-custody.cjs').runBuild(reservation,policy);
   // Preserve the original allocating capacity frame and its native exit code.
   const capacity=terminalCapacityFailure(result);if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
-  need(!result.error&&!result.signal&&result.status===0&&receiptCustody.sourceHead(root)===source);
+  need(!result.error&&!result.signal&&result.status===0,childFailure('The Windows package build',result));
+   need(receiptCustody.sourceHead(root)===source,'The build source moved from '+source.slice(0,10)+' while the Windows package was building');
   const records=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
   need(records.length===1&&Object.keys(records[0]).join(',')==='releaseDirectory'&&records[0].releaseDirectory===original.outputs.outputDirectory);
   const directory=records[0].releaseDirectory;
