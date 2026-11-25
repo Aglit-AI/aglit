@@ -71,6 +71,11 @@ interface DialogProps {
   contentScrollable?: boolean;
   /** Expand to the full viewport in compact/mobile layouts. */
   fullScreenOnCompact?: boolean;
+  /**
+   * At the phone layout, open as a bottom sheet instead of a full page with a back
+   * button: the strip above the sheet stays visible, and tapping it closes the dialog.
+   */
+  sheetOnCompact?: boolean;
   /** Fill the viewport at every breakpoint. */
   fullScreen?: boolean;
   /** Native utility windows use a dialog header rather than mobile Back navigation. */
@@ -100,6 +105,7 @@ export const Dialog = memo(function Dialog({
   footerClassName,
   contentScrollable = true,
   fullScreenOnCompact = false,
+  sheetOnCompact = false,
   fullScreen = false,
   compactNavigation = true,
 }: DialogProps) {
@@ -184,11 +190,11 @@ export const Dialog = memo(function Dialog({
   // when the rest of the app switches to its phone layout.
   const isNarrow = isMobileLayoutViewport({ innerWidth: viewportSize.width, innerHeight: viewportSize.height });
   const mobileEmbed = isMobileWebViewEmbed();
-  const mobilePage = (isNarrow && compactNavigation) || mobileEmbed;
+  const mobileSheet = sheetOnCompact && !fullScreen && (isNarrow || mobileEmbed);
+  const mobilePage = !mobileSheet && ((isNarrow && compactNavigation) || mobileEmbed);
   // Full page at the phone-layout width, like everything else; wider windows
   // keep the glass modal.
-  const compactFullscreen = fullScreen || mobilePage || (isNarrow && fullScreenOnCompact);
-  const mobileSheet = false;
+  const compactFullscreen = fullScreen || mobilePage || (!mobileSheet && isNarrow && fullScreenOnCompact);
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
     () => ({ isCompact, isMobilePage: mobilePage }),
     [isCompact, mobilePage]
@@ -318,7 +324,7 @@ export const Dialog = memo(function Dialog({
             mobilePage
               ? 'items-stretch p-0'
               : mobileSheet
-                ? 'items-end px-0 pt-[calc(env(safe-area-inset-top)+0.75rem)]'
+                ? 'items-end px-0 pt-[calc(var(--aglit-native-safe-area-top,env(safe-area-inset-top))+0.75rem)]'
                 : `items-center ${
                     compactFullscreen
                       ? 'px-0 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]'
@@ -336,7 +342,7 @@ export const Dialog = memo(function Dialog({
                 : mobileSheet
                   ? 'max-w-none rounded-b-none rounded-t-[28px] border-b-0'
                   : maxWidthClass
-            } ${className || ''} pointer-events-auto`.trim()}
+            } ${className || ''} ${mobileSheet ? '!mt-0 !self-end' : ''} pointer-events-auto`.trim()}
             style={{
               height: mobilePage ? viewportSize.height : undefined,
               maxHeight: mobilePage
@@ -395,7 +401,7 @@ export const Dialog = memo(function Dialog({
                 contentClassName ?? 'px-4 py-4 sm:px-6 sm:py-6'
               }`.trim()}
               style={
-                mobilePage
+                mobilePage || mobileSheet
                   ? {
                       paddingBottom:
                         'calc(1rem + var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom)))',

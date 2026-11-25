@@ -440,7 +440,7 @@ export function ApprovalOversightDialog({
   const close = () => { if (!inFlight.current) onClose(); };
   return (
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
-      showHeaderIcon={false} maxWidth="xl" zIndex={100140} fullScreenOnCompact
+      showHeaderIcon={false} maxWidth="xl" zIndex={100140} sheetOnCompact
       // Anchored to the top: the dialog hugs each card, and a taller or shorter card
       // only moves the bottom edge, so the tabs and pager stay put while paging.
       className="sm:mt-[8vh] sm:self-start"

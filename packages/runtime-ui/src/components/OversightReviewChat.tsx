@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ThumbsDown } from 'lucide-react';
 import { RuntimeAPI, runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { p1_todoTools } from '../generated/tool-client';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
@@ -13,28 +12,22 @@ import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
-import { resolveCompletedTodoProofItemFromTodo } from './chat/text/completedTodoProofItems';
 import { resolveMessageContentText } from './chat/text/TextMessageItem';
-import { TodoProofMedia, proofMediaKind } from './tasks/TodoProofMedia';
-import type { CompletedTodoProofItem } from './chat/text/completedTodoProofItems';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
 import { ReviewRating, ReviewVerify, ratingNote } from './tasks/TaskReviewCompletion';
 
-const changeRequest = (reason: string, flagged: string[]) => [
+const changeRequest = (reason: string) => [
   'I reviewed your results and they are not right yet.',
   '',
   reason,
-  ...(flagged.length ? ['', 'These to-dos need to be redone:', ...flagged.map(item => `- ${item}`)] : []),
   '',
   'Reopen or add to-dos for this, fix it, verify it in the real product, and mark each to-do done with new proof.',
 ].join('\n');
 
 /**
- * One Ready for Review task as a rubric: the Employee's summary, then each to-do
- * with the proof it was marked done with. Complete accepts the work, then a thumbs
- * up or down rates it and moves on; typing in the chat input sends what should
- * change (and any flagged to-dos) back to the chat. Both first check the task
- * again, so two reviewers do not both act on it.
+ * One Ready for Review task with the employee's summary. Complete accepts the
+ * work, then a thumbs up or down rates it and moves on; the chat input sends what
+ * should change back to the chat. Both first check that the task is still open.
  */
 export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend }: {
   row: ReviewChat;
@@ -51,11 +44,9 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   // Complete runs at once; the rating that follows waits for it, then moves to the next card.
   const completion = useRef<Promise<boolean> | null>(null);
   const [verified, setVerified] = useState(false);
-  const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [openProof, setOpenProof] = useState<string | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
@@ -100,7 +91,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const replyPending = replyText === undefined && lastMessage.isPending;
   const replyFailed = replyText === undefined && lastMessage.isError;
   const checklist = (todoItems ?? []).filter(item => !item.type || item.type === 'todo');
-  const done = checklist.filter(item => item.status === 'completed');
   const reviewable = hasReviewableTodos(checklist);
   const todosKnown = Boolean(todoItems);
   useEffect(() => {
@@ -159,7 +149,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     const files = await readComposerAttachments(attachmentKey);
     if (!text && !files.attachments.length) return;
     const attachments: SendMessageAttachmentInput[] = files.attachments;
-    const message = changeRequest(text, checklist.filter(item => flagged.has(item.id)).map(item => item.content.trim()));
+    const message = changeRequest(text);
     if (request.current?.text !== message) request.current = { text: message, id: crypto.randomUUID() };
     const submission = request.current;
     if (onSend) {
@@ -192,16 +182,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       setSending(false);
     }
   };
-  const toggleFlag = (id: string) => setFlagged(previous => {
-    const next = new Set(previous);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
-
-  const proofs = done.map(item => ({ item, proof: resolveCompletedTodoProofItemFromTodo(item) }));
-  // The first proof shows until another is picked.
-  const shown = proofs.find(entry => entry.item.id === openProof)
-    ?? proofs.find(entry => entry.proof && proofMediaKind(entry.proof)) ?? proofs[0];
   const scope = { deviceId, employeeId, sessionId };
   const canDecide = Boolean(taskId && reviewable);
 
@@ -214,14 +194,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
             : <p className="text-[var(--aglit-color-secondary)]">The employee did not write a summary.</p>}
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
-    {proofs.length > 1 && <div className="flex items-center" aria-label="Proofs">
-      {proofs.map(({ item }, position) => <button key={item.id} type="button" onClick={() => setOpenProof(item.id)}
-        aria-pressed={shown?.item.id === item.id} aria-label={`Proof ${position + 1}: ${item.content}`} title={item.content}
-        className="inline-flex size-6 items-center justify-center">
-        <span className={`size-2 rounded-full ${flagged.has(item.id) ? 'bg-red-500'
-          : shown?.item.id === item.id ? 'bg-[var(--aglit-color-text)]' : 'bg-[var(--aglit-color-secondary)] opacity-40'}`} />
-      </button>)}
-    </div>}
     {canDecide && verified && <ReviewRating onRate={rate} />}
     {canDecide && !verified && <div className="space-y-2">
       <ReviewVerify busy={busy} onComplete={complete} />
@@ -229,38 +201,11 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
       onSendClick={() => void sendChanges()}
       followUpDisabled={busy} isLoadingOverride={busy}
-      placeholder={flagged.size ? `What is wrong with the ${flagged.size} flagged ${flagged.size === 1 ? 'to-do' : 'to-dos'}?` : 'What should change?'} /></div>
+      placeholder="What should change?" /></div>
     </div>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </>;
 
-  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen}
-    card={card} background={shown ? insets => <ProofBackground entry={shown} scope={scope} bottom={insets.bottom}
-      flagged={flagged.has(shown.item.id)} disabled={busy} onFlag={() => toggleFlag(shown.item.id)} /> : undefined} />;
-}
-
-/** The selected to-do's proof, full size behind the card, with its title and a flag for a wrong result. */
-function ProofBackground({ entry, scope, bottom, flagged, disabled, onFlag }: {
-  entry: { item: { id: string; content: string; completionSummary?: string }; proof: CompletedTodoProofItem | null | undefined };
-  scope: { deviceId: string; employeeId: string; sessionId: string };
-  bottom: number; flagged: boolean; disabled: boolean; onFlag: () => void;
-}) {
-  const hasProof = Boolean(entry.proof && proofMediaKind(entry.proof));
-  return <div className="flex h-full flex-col gap-2 px-3 pt-3" style={{ paddingBottom: bottom }}>
-    <div className="flex items-start gap-2">
-      <p className="min-w-0 flex-1 line-clamp-2 text-sm font-medium text-[var(--aglit-color-text)]" title={entry.item.completionSummary || entry.item.content}>
-        <span className="font-normal text-[var(--aglit-color-secondary)]">Proof · </span>{entry.item.content}
-      </p>
-      <button type="button" aria-pressed={flagged} onClick={onFlag} disabled={disabled}
-        className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium ${flagged
-          ? 'border-red-500/60 bg-red-500/15 text-[var(--aglit-color-danger)]' : 'border-[var(--aglit-line-soft)] text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-danger)]'}`}>
-        <ThumbsDown size={11} aria-hidden="true" /> {flagged ? 'Not right' : 'Wrong?'}
-      </button>
-    </div>
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl">
-      {hasProof && entry.proof ? <TodoProofMedia item={entry.proof} scope={scope} />
-        : <p className="inline-flex items-center gap-1 text-xs text-amber-500"><AlertTriangle size={12} aria-hidden="true" /> No proof attached</p>}
-    </div>
-  </div>;
+  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} card={card} cardOnly />;
 }
