@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, X } from 'lucide-react';
 
+import { useChatCardOnScreen } from '../../hooks/useChatCardOnScreen';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useTaskScheduleClock } from '../../hooks/useTaskScheduleClock';
 import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
@@ -71,17 +72,22 @@ export function TaskTriggerSettingsCard({
   const queryKey = [
     'chat-task-triggers', identity.key, deviceId || 'local-device', employeeId, sessionId, taskId,
   ];
-  // Trigger settings change rarely; refresh from the task stream at most every 30s.
+  // Every dock card mounts this card and each read is a tool call on the device. Trigger
+  // settings change rarely: read only for a chat that is on screen, and refresh from the
+  // task stream at most once a minute. A card that comes back on screen reads again
+  // once its last answer is a minute old.
+  const onScreen = useChatCardOnScreen(sessionId);
+  const canRead = Boolean(taskId) && identity.ready && onScreen;
   useLiveTaskChanges(
-    Boolean(taskId) && identity.ready,
+    canRead,
     identity.key,
-    [{ deviceId: deviceId || '', queryKey, minIntervalMs: 30_000 }],
+    [{ deviceId: deviceId || '', queryKey, minIntervalMs: 60_000 }],
     queryClient
   );
   const query = useQuery({
     queryKey,
-    enabled: Boolean(taskId) && identity.ready,
-    staleTime: 15_000,
+    enabled: canRead,
+    staleTime: 60_000,
     retry: 1,
     refetchInterval: false,
     queryFn: async () => {
