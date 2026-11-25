@@ -52,10 +52,39 @@ function deleteUploadedArtifacts({ directory, payloads, upload, log = line => co
     removed: [...previous, ...removed], bytes: [...previous, ...removed].reduce((sum, row) => sum + (row.bytes || 0), 0),
     ...(skipped.length ? { skipped } : {}),
   };
-  fs.writeFileSync(file + '.partial', JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(file + '.partial', file);
+  const bytes = Buffer.from(JSON.stringify(receipt, null, 2) + '\n');
+  if (process.platform === 'win32' && writePrivateWindowsReceipt(root, file, bytes)) { /* written privately */ }
+  else {
+    fs.writeFileSync(file + '.partial', bytes, { mode: 0o600 });
+    fs.renameSync(file + '.partial', file);
+  }
   log(JSON.stringify({ kind: 'aglit-uploaded-artifacts-deleted-v1', directory: root, removed: removed.length, bytes: removed.reduce((s, r) => s + r.bytes, 0), skipped: skipped.length }));
   return receipt;
+}
+
+// Windows: mode 0o600 means nothing there, so a plain write inherits the folder's
+// access list. Later builds read this receipt as a private record and refused it,
+// which failed every Windows Desktop build after the first deletion
+// ("native-private-child-file", Eglit, 2026-11-25). When every payload is gone the
+// folder is empty: harden it in place, then create the receipt with this user and
+// SYSTEM only. The previous receipt's rows are already merged into this one.
+function writePrivateWindowsReceipt(root, file, bytes) {
+  const custody = require('./customer-controller-windows-custody.cjs');
+  const others = fs.readdirSync(root).filter(name => name !== RECEIPT);
+  if (others.length) {
+    console.warn('Upload deletion receipt written without private custody: ' + others.length + ' item(s) could not be removed; the next build will refuse it until they are gone.');
+    return false;
+  }
+  try {
+    if (fs.existsSync(file)) fs.rmSync(file);
+    custody.protectEmptyPrivateWindowsDirectory(root);
+    custody.writePrivateWindowsFile(file, bytes);
+    return true;
+  } catch (error) {
+    // An unexpected folder access list: keep the audit receipt rather than lose it.
+    console.warn('Upload deletion receipt written without private custody: ' + (error.custodyDetail || error.message));
+    return false;
+  }
 }
 
 function deletedAfterUpload(directory) {

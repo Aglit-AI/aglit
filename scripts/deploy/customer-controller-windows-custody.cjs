@@ -494,15 +494,47 @@ function holdBytesForNativeProof(file,maximum){
   },close:()=>fs.closeSync(fd)};
  }catch(error){fs.closeSync(fd);throw error;}
 }
+// The step log names where a refused file lives, not its full path (which holds
+// the user's name). error.message stays exact: inspectors match it to the byte.
+function custodyLocation(file){
+ try{
+  const roots=[[repo,'the build source'],[path.win32.join(os.homedir(),'.aglit-ai','pipelines'),'the Pipeline work folder'],
+   ...(process.env.APPDATA?[[path.win32.join(process.env.APPDATA,'Aglit Computer Use (Staging)'),'the Staging app profile']]:[])];
+  for(const [root,label] of roots){
+   const relative=path.win32.relative(root,file);
+   if(!relative||relative.startsWith('..')||path.win32.isAbsolute(relative))continue;
+   return relative.split('\\').map(part=>part.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{12,}/gi,'*').replace(/[^\w.*-]/g,'_').slice(0,80)).join('\\')+' under '+label;
+  }
+  return 'a file outside the build source and Pipeline folders';
+ }catch{return 'a file whose location could not be described';}
+}
+function noteCustodyLocation(error,file,privacy){
+ try{
+  if(error&&typeof error==='object'&&error.custodyDetail===undefined&&/^Native Windows build custody (?:unavailable \(|required$)/.test(error.message))
+   error.custodyDetail='Windows build custody refused '+custodyLocation(file)+(error.message==='Native Windows build custody required'?
+    ': it is missing, empty, too large, linked or not a plain file.':privacy?
+    ': it, or the folder that holds it, is not private. Both must be owned by this user, with a protected access list (no inherited entries) that allows only this user and SYSTEM.':
+    ': it is not owned by this user or others may change it.');
+ }catch{/* A diagnostic never replaces the original failure. */}
+ return error;
+}
 function readHeldBytes(file,maximum,privacy,privateChild=true){
- const held=holdBytesForNativeProof(file,maximum);
- try{return held.verify(native(privacy&&privateChild?'private-child-file':'file',file,maximum,privacy),privacy);}
- finally{held.close();}
+ let held;
+ try{held=holdBytesForNativeProof(file,maximum);return held.verify(native(privacy&&privateChild?'private-child-file':'file',file,maximum,privacy),privacy);}
+ catch(error){throw noteCustodyLocation(error,file,privacy);}
+ finally{held?.close();}
 }
 async function heldPrivateWindowsBytesAsync(file,maximum){
- const held=holdBytesForNativeProof(file,maximum);
- try{return held.verify(await nativeAsync('private-child-file',file,maximum,true),true);}
- finally{held.close();}
+ let held;
+ try{held=holdBytesForNativeProof(file,maximum);return held.verify(await nativeAsync('private-child-file',file,maximum,true),true);}
+ catch(error){throw noteCustodyLocation(error,file,true);}
+ finally{held?.close();}
+}
+// Sync form of admitOrProtectEmptyPrivateWindowsDirectoryAsync, for writers that
+// must finish a private record before they return.
+function protectEmptyPrivateWindowsDirectory(file){
+ need(arguments.length===1);absolute(file);
+ const proof=fileProof(native('protect-private-directory',file,1,true),true);need(proof.bytes===0&&proof.sha256===null);return Object.freeze(proof);
 }
 async function admitOrProtectEmptyPrivateWindowsDirectoryAsync(file){
  need(arguments.length===1);absolute(file);
@@ -539,7 +571,9 @@ function heldPrivateWindowsBatch(files,maximum=65536){
    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),row={file,before,fd};held.push(row);need(stamp(fs.fstatSync(fd))===stamp(before));
    const bounded=Buffer.alloc(before.size+1);let size=0;while(size<bounded.length){const count=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!count)break;size+=count;}need(size===before.size);row.bytes=bounded.subarray(0,size);
   }
-  const result=native('private-child-files',files,maximum,true),shape=schema.$defs.privateFilesProof;closed(result,shape.required);
+  let result;try{result=native('private-child-files',files,maximum,true);}
+  catch(error){if(noteCustodyLocation(error,files[0],true).custodyDetail)error.custodyDetail=error.custodyDetail.replace('refused ','refused one of '+files.length+' files; the first is ');throw error;}
+  const shape=schema.$defs.privateFilesProof;closed(result,shape.required);
   need(result.kind===shape.properties.kind.const&&Array.isArray(result.files)&&result.files.length===held.length);
   for(const [index,row]of held.entries()){const proof=fileProof(result.files[index],true);need(proof.sid===result.files[0].sid&&proof.bytes===row.bytes.length&&proof.sha256===hash(row.bytes)&&stamp(fs.fstatSync(row.fd))===stamp(row.before)&&stamp(fs.lstatSync(row.file))===stamp(row.before));}
   return held.map(row=>row.bytes);
@@ -612,4 +646,4 @@ function admitWindowsReceiptSelectionFile(file){
  need(arguments.length===1&&file.toLowerCase()===path.join(repo,'.deploy-state/desktop-receipt-selection.sqlite').toLowerCase());
  const proof=fileProof(native('source-lease-file',file,65536,true),true);need(proof.bytes===4096);return proof;
 }
-module.exports={admitWindowsReceiptSelectionFile,admitOrProtectEmptyPrivateWindowsDirectoryAsync,admitPrivateWindowsDirectoryAsync,createPrivateWindowsChildAsync,heldPrivateWindowsBytesAsync,writePrivateWindowsFileAsync,createPrivateWindowsDirectories,privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,replacePrivateWindowsReceipt,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
+module.exports={protectEmptyPrivateWindowsDirectory,admitWindowsReceiptSelectionFile,admitOrProtectEmptyPrivateWindowsDirectoryAsync,admitPrivateWindowsDirectoryAsync,createPrivateWindowsChildAsync,heldPrivateWindowsBytesAsync,writePrivateWindowsFileAsync,createPrivateWindowsDirectories,privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,replacePrivateWindowsReceipt,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
