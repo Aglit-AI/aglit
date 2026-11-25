@@ -14,6 +14,7 @@ import {
 } from '../config/api';
 import { buildRemoteDeviceAuthQuery } from './remoteWorkspaceAuthParams';
 import { deviceCooldownRemaining, noteDeviceResponse } from './deviceReachability';
+import { remoteSignInDeviceLabelHeaders } from './remoteSignInDeviceLabel';
 
 export type RemoteSurfaceAuthPayload = {
   authenticated?: boolean;
@@ -111,6 +112,7 @@ export const buildRemoteSurfaceAuthHeaders = (
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...getRemotePublicApiAuthHeaders(),
+    ...remoteSignInDeviceLabelHeaders(),
     'X-Requested-With': 'XMLHttpRequest',
     ...explicitHeaders,
   };

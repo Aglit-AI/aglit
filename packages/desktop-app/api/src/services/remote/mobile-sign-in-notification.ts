@@ -1,4 +1,5 @@
 import type { PushNotificationPayload, RemoteSessionSummary } from '@aglit-ai/types';
+import { resolveSignInDeviceLabel } from './sign-in-device-label';
 
 /** Subscribe once per runtime. The push service encrypts only to mobile keys
  * enrolled through an existing verified session on this destination computer. */
@@ -17,11 +18,13 @@ export function subscribeMobileSignInNotifications(
     for (const challenge of challenges) {
       if (sent.has(challenge.challengeId)) continue;
       sent.add(challenge.challengeId);
-      const deviceLabel = Array.from(challenge.deviceLabel || challenge.userAgentSummary || 'New device').slice(0, 96).join('');
+      const label = resolveSignInDeviceLabel(challenge);
+      const deviceLabel = label ? Array.from(label).slice(0, 96).join('') : null;
       // Approximate place, only in the encrypted body, like the desktop prompt.
       const tailnetDevice = challenge.location?.tailnetDevice?.name;
       const near = [challenge.location?.city, challenge.location?.regionCode || challenge.location?.region]
         .filter(Boolean).join(', ') || challenge.location?.country || '';
+      const location = tailnetDevice ? ` on ${tailnetDevice}` : near ? ` near ${near}` : '';
       // Keep the code out of banner text, routing metadata and notification logs.
       void send({
         type: 'sign_in_requested', title: 'Approve sign-in',
@@ -29,10 +32,12 @@ export function subscribeMobileSignInNotifications(
         data: { preferenceCategory: 'approvals' },
       }, {
         title: 'Approve sign-in',
-        body: `${deviceLabel}${tailnetDevice ? ` on ${tailnetDevice}` : near ? ` near ${near}` : ''} is trying to sign in as ${challenge.userEmail}. Open Aglit to review the request.`,
+        body: deviceLabel
+          ? `${deviceLabel}${location} is trying to sign in as ${challenge.userEmail}. Open Aglit to review the request.`
+          : `There’s a sign-in request${location} for ${challenge.userEmail}. Open Aglit to review the request.`,
         signInChallenge: {
           challengeId: challenge.challengeId, userEmail: challenge.userEmail,
-          deviceLabel,
+          deviceLabel: deviceLabel ?? 'New device',
           code: challenge.code, expiresAt: challenge.expiresAt,
         },
       }, {

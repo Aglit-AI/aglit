@@ -182,16 +182,6 @@ interface RemoteChatConfigPayload {
   scenarios?: AgentScenario[];
 }
 
-interface RemoteChatBootstrapPayload {
-  availableDevices?: Array<{
-    deviceId?: unknown;
-    deviceName?: unknown;
-    isHealthy?: unknown;
-    lastSeen?: unknown;
-  }>;
-  selectedDeviceId?: unknown;
-  selectedDeviceName?: unknown;
-}
 
 const resolveScenarioIdCandidates = (scenarioId: string | null): string[] => {
   if (typeof scenarioId !== 'string') {
@@ -667,25 +657,15 @@ const mapPlatformLabel = (platform: string): string | null => {
 
 const detectBrowserLabel = (userAgent: string): string | null => {
   const value = userAgent.toLowerCase();
-  if (value.includes('edg/')) return 'Edge';
-  if (value.includes('crios/')) return 'Chrome iOS';
-  if (value.includes('fxios/')) return 'Firefox iOS';
-  if (value.includes('firefox/')) return 'Firefox';
-  if (value.includes('chrome/')) return 'Chrome';
+  if (/\bedg(?:a|ios)?\//.test(value)) return 'Microsoft Edge';
+  if (value.includes('opr/')) return 'Opera';
+  if (value.includes('samsungbrowser/')) return 'Samsung Internet';
+  if (value.includes('fxios/') || value.includes('firefox/')) return 'Mozilla Firefox';
+  if (value.includes('crios/') || value.includes('chrome/')) return 'Google Chrome';
   if (value.includes('safari/')) return 'Safari';
-  if (value.includes('opera') || value.includes('opr/')) return 'Opera';
   return null;
 };
 
-const readInjectedRemoteChatBootstrap = (): RemoteChatBootstrapPayload | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const payload = (window as any).__AGLIT_REMOTE_BOOTSTRAP__;
-  return payload && typeof payload === 'object' && !Array.isArray(payload)
-    ? (payload as RemoteChatBootstrapPayload)
-    : null;
-};
 
 const readInjectedRemoteChatConfig = (): RemoteChatConfigPayload | null => {
   if (typeof window === 'undefined') {
@@ -723,10 +703,8 @@ const readInjectedEmployeeId = (): string | null => {
     : null;
 };
 
-const buildDefaultDeviceLabel = (preferredLabel?: string | null): string => {
-  if (typeof preferredLabel === 'string' && preferredLabel.trim().length > 0) {
-    return preferredLabel.trim();
-  }
+const buildDefaultDeviceLabel = (): string => {
+  if (detectMobileEmbed()) return 'Aglit Mobile';
   if (typeof navigator === 'undefined') {
     return 'Remote Device';
   }
@@ -741,12 +719,7 @@ const buildDefaultDeviceLabel = (preferredLabel?: string | null): string => {
       : null;
   const browserLabel = detectBrowserLabel(userAgent);
 
-  const parts = [platformLabel, browserLabel].filter(
-    (part): part is string => typeof part === 'string' && part.trim().length > 0
-  );
-
-  const unique = Array.from(new Set(parts));
-  return unique.length > 0 ? unique.join(' · ') : 'Remote Device';
+  return browserLabel ? `Aglit Browser · ${browserLabel}` : platformLabel || 'Remote Device';
 };
 
 /**
@@ -1436,7 +1409,7 @@ function ResolvedRemoteChatPage({
   const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
   const [verifyingTwoFactor, setVerifyingTwoFactor] = useState(false);
   const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState<string>(() =>
-    buildDefaultDeviceLabel(readInjectedRemoteChatBootstrap()?.selectedDeviceName as string | null)
+    buildDefaultDeviceLabel()
   );
   const clientInstanceIdRef = useRef<string>(getRemoteSessionClientId());
   const deviceLabelRef = useRef(twoFactorDeviceLabel);

@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { RemoteRequestReplayGuard } from './remote-request-replay-guard';
 import { ClientKeyUseRecorder, recordClientKeyAudit } from './client-key-audit';
 import { closeRemoteResponses } from './live-remote-responses';
+import { resolveSignInDeviceLabel } from './sign-in-device-label';
 import { verifyRemoteRequestProof, type RemoteRequestProofContext } from '@aglit-ai/crypto';
 import {
   EncryptionKeyAlgorithm,
@@ -986,7 +987,6 @@ export class RemoteSessionService {
 
     const normalizedEmail = this.normalizeEmail(context.userEmail);
     const summary = context.userAgentSummary ?? this.inferUserAgentSummary(context.userAgent);
-    const label = this.buildDeviceLabel(context.deviceLabel ?? summary);
     const sanitizedUA = this.sanitizeUserAgent(context.userAgent);
 
     const clientInstanceId = context.clientInstanceId?.trim() || undefined;
@@ -995,7 +995,13 @@ export class RemoteSessionService {
       ((clientInstanceId && challenge.clientInstanceId === clientInstanceId) ||
         challenge.deviceFingerprint === context.deviceFingerprint)
     ).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-    const pending = options.reset === true ? undefined : matching[0];
+    const previous = matching[0];
+    const label = resolveSignInDeviceLabel({
+      deviceLabel: context.deviceLabel,
+      userAgent: sanitizedUA ?? previous?.userAgent,
+      userAgentSummary: summary ?? previous?.userAgentSummary,
+    }, previous?.deviceLabel) ?? '';
+    const pending = options.reset === true ? undefined : previous;
     const nowIso = this.now();
     // Keep one existing code and its expiry/attempt budget. Only an explicit
     // resend replaces it; reconnects do not create additional approvals.

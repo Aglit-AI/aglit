@@ -4,6 +4,7 @@ import { getApiUrl } from '../config/api';
 import type { SessionConversation } from '@aglit-ai/types';
 import { getRemoteSessionClientId } from '../config/api-auth-storage';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
+import { remoteSignInDeviceLabelHeaders } from '../utils/remoteSignInDeviceLabel';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import {
   authenticateRemoteDevicePairing,
@@ -266,6 +267,7 @@ async function authenticate(
       method: body ? 'POST' : 'GET',
       credentials: browserAccountServerRequestCredentials(), signal: AbortSignal.timeout(30_000),
       headers: { ...publicHeaders(), 'Content-Type': 'application/json',
+        ...remoteSignInDeviceLabelHeaders(),
         'X-Aglit-Client-Instance': clientInstanceId,
         ...(requestNonce ? { 'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': requestNonce } : {}),
         ...(runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': runtimeSessionId } : {}),
