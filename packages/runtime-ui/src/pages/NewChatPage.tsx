@@ -1,6 +1,6 @@
 import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
-import { EXPAND_DEVICE_DESKTOP_EVENT, readDeviceViewLaunchIntent } from '@/utils/deviceViewLaunchIntent';
+import { EXPAND_DEVICE_DESKTOP_EVENT, readDeviceViewLaunchIntent, updateDeviceViewFullscreen } from '@/utils/deviceViewLaunchIntent';
 import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
 import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopStream';
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
@@ -4739,6 +4739,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     liveStreamId: desktopStageTarget?.stream.streamId ?? expandedLiveStream?.streamId,
     placeholderStreamId: compactDesktopStream?.streamId,
   });
+  const fullscreenDesktopStream = [participantPrimaryStream, expandedLiveStream, compactDesktopStream].find(
+    stream => stream?.streamId === fullscreenLiveStreamId && isDesktopLiveStream(stream),
+  );
+  const fullscreenDesktopDeviceId = fullscreenDesktopStream?.streamId === desktopStageTarget?.stream.streamId
+    ? desktopStageTarget?.deviceId : undefined;
   const openChatDesktopFullscreen = React.useCallback<NonNullable<ChatDialogProps['onRequestStreamSelect']>>(owner => {
     if (!compactDesktopStream) return;
     if (!owner && openNativeMobileDesktop(compactDesktopStream)) return;
@@ -4771,31 +4776,52 @@ export const NewChatPage = React.memo(function NewChatPage() {
     window.addEventListener(EXPAND_DEVICE_DESKTOP_EVENT, expand);
     return () => window.removeEventListener(EXPAND_DEVICE_DESKTOP_EVENT, expand);
   }, [compactDesktopStream, activeChatEmployeeId, runtimeDeviceId, participantDesktopScope]);
-  // Apply the URL launch intent once per route; closing fullscreen stays closed.
-  const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string } | null>(null);
+  const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string | null } | null>(null);
   React.useEffect(() => {
-    if (!readDeviceViewLaunchIntent({ employeeId: activeChatEmployeeId, deviceId: runtimeDeviceId }).fullscreen) return;
-    const launchScope = `${window.location.pathname}:${participantDesktopScope}`;
-    if (!compactDesktopStream) return;
+    if (!isChatPageActive) return;
+    const deviceScope = { employeeId: activeChatEmployeeId, deviceId: runtimeDeviceId };
+    const launchScope = JSON.stringify([window.location.pathname, routeSessionId, activeChatEmployeeId, runtimeDeviceId]);
+    const launchRequested = readDeviceViewLaunchIntent(deviceScope).fullscreen;
     const previous = desktopFullscreenLaunchRef.current;
-    if (previous?.scope === launchScope) {
-      // A placeholder can be replaced by its live stream after the initial link
-      // opens. Carry expansion to that exact replacement, while leaving an
-      // explicitly closed view closed.
-      if (fullscreenLiveStreamId === previous.streamId &&
-          compactDesktopStream.streamId !== previous.streamId) {
-        desktopFullscreenLaunchRef.current = { scope: launchScope, streamId: compactDesktopStream.streamId };
+    if (launchRequested && previous?.scope !== launchScope) {
+      if (!compactDesktopStream) return;
+      if (fullscreenLiveStreamId !== compactDesktopStream.streamId) {
+        if (openNativeMobileDesktop(compactDesktopStream)) {
+          desktopFullscreenLaunchRef.current = { scope: launchScope, streamId: compactDesktopStream.streamId };
+          return;
+        }
+        setDesktopStageTarget(null);
+        setParticipantDesktopOpenScope(participantDesktopScope);
         setFocusedLiveStreamId(compactDesktopStream.streamId);
         setFullscreenLiveStreamId(compactDesktopStream.streamId);
+        setVmDisplayVisible?.(true);
+        return;
       }
+      desktopFullscreenLaunchRef.current = { scope: launchScope, streamId: compactDesktopStream.streamId };
+    }
+    if (isMobileNativeRuntimeView()) return;
+    if (launchRequested && fullscreenLiveStreamId && fullscreenLiveStreamId === previous?.streamId &&
+        previous.scope === launchScope && compactDesktopStream &&
+        compactDesktopStream.streamId !== previous.streamId && !fullscreenDesktopStream) {
+      desktopFullscreenLaunchRef.current = { scope: launchScope, streamId: compactDesktopStream.streamId };
+      setFocusedLiveStreamId(compactDesktopStream.streamId);
+      setFullscreenLiveStreamId(compactDesktopStream.streamId);
       return;
     }
-    desktopFullscreenLaunchRef.current = { scope: launchScope, streamId: compactDesktopStream.streamId };
-    if (openNativeMobileDesktop(compactDesktopStream)) return;
-    setParticipantDesktopOpenScope(participantDesktopScope);
-    setFocusedLiveStreamId(compactDesktopStream.streamId);
-    setFullscreenLiveStreamId(compactDesktopStream.streamId);
-  }, [participantDesktopScope, compactDesktopStream, fullscreenLiveStreamId, activeChatEmployeeId, runtimeDeviceId]);
+    if (fullscreenDesktopStream && fullscreenDesktopStream.employeeId === activeChatEmployeeId) {
+      if (!launchRequested) {
+        desktopFullscreenLaunchRef.current = {
+          scope: launchScope,
+          streamId: fullscreenDesktopStream.streamId === compactDesktopStream?.streamId ? fullscreenDesktopStream.streamId : null,
+        };
+      }
+      updateDeviceViewFullscreen(deviceScope, true, fullscreenDesktopDeviceId);
+    } else {
+      desktopFullscreenLaunchRef.current = null;
+      updateDeviceViewFullscreen(deviceScope, false);
+    }
+  }, [isChatPageActive, routeSessionId, participantDesktopScope, compactDesktopStream, fullscreenLiveStreamId,
+    fullscreenDesktopStream, fullscreenDesktopDeviceId, activeChatEmployeeId, runtimeDeviceId, setVmDisplayVisible]);
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
       <>
