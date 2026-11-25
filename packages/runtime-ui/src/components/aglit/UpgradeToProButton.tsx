@@ -57,5 +57,5 @@ export function UpgradeToProButton() {
   }, [billingEnabled, isAuthResolved, user?.id, settingsOpen]);
 
   if ((companyOrigin && companyBilling !== true) || !billingEnabled || !isAuthResolved || (user && (subscription?.userId !== user.id || subscription.active))) return null;
-  return <UpgradePlanButton className="hidden lg:inline-flex" onClick={() => openSettings('account', 'billing-overview')} />;
+  return <UpgradePlanButton onClick={() => openSettings('account', 'billing-overview')} />;
 }
