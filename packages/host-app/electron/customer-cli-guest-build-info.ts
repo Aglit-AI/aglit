@@ -29,7 +29,8 @@ export async function readCustomerCliGuestBuildInfo(profile:string,nativeControl
   canonical(installation.executable);
   const resources=process.platform==='darwin'?path.resolve(path.dirname(installation.executable),'../Resources'):path.join(path.dirname(installation.executable),'resources');
   const infoFile=path.join(resources,'app.asar.unpacked/dist-electron/desktop-app/build-info.json');
-  const info=JSON.parse(read(infoFile,65536).toString('utf8'));
+  // The manifest lists every packaged file and is well over 64 KiB (about 170 KiB today).
+  const info=JSON.parse(read(infoFile,1048576).toString('utf8'));
   need(info.dirty===false&&info.runtimeMinified===true&&info.miniComputerBootstrapVersion===1&&info.gitCommit===installation.sourceCommit&&info.version===installation.version&&/^[a-f0-9]{64}$/.test(info.fingerprint));
   const config=path.join(profile,'ipc/sdk-ipc.json');privateItem(config,false);
   const live=await nativeControl(config,'status');
