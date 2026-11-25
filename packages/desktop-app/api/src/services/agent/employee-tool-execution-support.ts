@@ -21,12 +21,16 @@ import type { EmployeeNotifications } from './employee-notifications';
 import { SystemSettingsServiceLike, normalizeToolIdentifier } from './employee-tool-support';
 
 export async function isEnrolledEmployeeTaskSource(req: RemoteAccessRequest, storage: FileStorageManager) {
+  return (await enrolledEmployeeTaskSourceDeviceId(req, storage)) !== null;
+}
+/** The enrolled computer of this team that signed the request, or null. */
+export async function enrolledEmployeeTaskSourceDeviceId(req: RemoteAccessRequest, storage: FileStorageManager): Promise<string | null> {
   if (
     getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' ||
     !req.encryptionKey ||
     !req.remoteSession?.signingPublicKey ||
     !req.remoteUser?.email
-  ) return false;
+  ) return null;
 
   const deviceId = getLocalSessionDeviceId();
   const owner = await currentModelOwner(storage);
@@ -34,14 +38,14 @@ export async function isEnrolledEmployeeTaskSource(req: RemoteAccessRequest, sto
   if (!team ||
       owner.email.trim().toLowerCase() !== req.remoteUser.email.trim().toLowerCase() ||
       owner.email.trim().toLowerCase() !== team.account.trim().toLowerCase())
-    return false;
+    return null;
   const signingKey = crypto.createPublicKey({
     key: Buffer.from(req.remoteSession.signingPublicKey, 'base64'),
     format: 'der',
     type: 'spki',
   }).export({ type: 'spki', format: 'pem' }).toString();
   const peers = team.computers.filter(peer => peer.publicKey === signingKey);
-  return peers.length === 1 && peers[0].deviceId !== deviceId;
+  return peers.length === 1 && peers[0].deviceId !== deviceId ? peers[0].deviceId : null;
 }
 
 export class DuplicateToolExecutionIdError extends Error {

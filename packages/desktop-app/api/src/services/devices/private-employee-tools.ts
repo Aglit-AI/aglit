@@ -12,21 +12,41 @@ import { omitToolExecutionEnvelope } from '../tool/tool-input-schema-validation'
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { readReassignmentProject } from './task-reassignment-project';
 import { REQUIRED_SYNCED_PROJECT_ARGUMENT } from './employee-task-project-binding';
+import { readTaskReassignment } from './task-reassignment-state';
+import { reassignedTaskCancelId } from '../agent/delegated-task-cancel';
 
 export type PrivateEmployee = {
   employeeId: string; name: string; deviceId: string; fingerprint?: string; local: boolean;
 };
 type Device = EnrolledAccountDevice;
 export const privateEmployeeDevices = readEnrolledAccountDevices;
+/** A refused request keeps the receiving computer's own reason and a stable code in
+ * square brackets, so the person sees why instead of a bare HTTP status. The reply
+ * was already authenticated and decrypted; only its bounded error text is kept. */
+async function refusal(response: Response, receiver?: string) {
+  let reason = '';
+  try {
+    const reply = await response.json() as { error?: unknown; message?: unknown } | null;
+    const value = typeof reply?.error === 'string' ? reply.error
+      : (reply?.error as { message?: unknown } | undefined)?.message ?? reply?.message;
+    if (typeof value === 'string') reason = value.replace(/\s+/g, ' ').trim().slice(0, 300);
+  } catch { await response.body?.cancel().catch(() => undefined); }
+  // A change sent without a chat cannot show the receiving computer's approval card.
+  const code = /without a durable session path/.test(reason) ? 'receiver_approval_required'
+    : response.status >= 500 ? 'receiver_failed' : 'receiver_refused';
+  const who = receiver?.replace(/[\[\]\s]+/g, ' ').trim().slice(0, 80) || 'The other computer';
+  return Error(`${who} did not accept the request (HTTP ${response.status}) [${code}]${reason ? ': ' + reason : ''}`);
+}
 async function request(storage: FileStorageManager, device: Device, employeeId: string | undefined,
-  operation: 'listAgents' | 'executeAgentTool', body: unknown, signal?: AbortSignal, team?: EnrollmentTeam | null) {
+  operation: 'listAgents' | 'executeAgentTool', body: unknown, signal?: AbortSignal, team?: EnrollmentTeam | null,
+  receiver?: string) {
   if (typeof device.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(device.publicKeyFingerprint))
     throw Error('Registered device identity fingerprint is unavailable');
   const endpoint = { device_id: device.deviceId, identity_fingerprint: device.publicKeyFingerprint };
   const channel = privateAccountDeviceChannel(storage, endpoint, employeeId ? { employeeId } : undefined,
     team === undefined ? undefined : async () => team, team ? [device] : undefined);
   const response = await requestPrivateDevice(channel, operation, body, signal);
-  if (!response.ok) throw Error(`Private employee request denied (HTTP ${response.status})`);
+  if (!response.ok) throw await refusal(response, receiver);
   const value: unknown = await response.json();
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid private employee response');
   return value as Record<string, any>;
@@ -97,6 +117,15 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
         employeeId: context.employeeId, sessionId: context.sessionId,
       }))
     : undefined;
+  // A cancel of a task this computer handed to exactly this employee says so; the
+  // receiver checks its own transfer record before it skips its approval. Any other
+  // change, and a cancel of any other task, is sent as before.
+  const cancelledTaskId = name === 'p1_task' ? reassignedTaskCancelId(args) : null;
+  const handedOver = cancelledTaskId ? readTaskReassignment(storage.userDataPath, cancelledTaskId) : null;
+  const delegatedCancel = handedOver && (handedOver.status === 'committed' || handedOver.status === 'completed') &&
+    handedOver.destination.employeeId === employee.employeeId && handedOver.destination.deviceId === employee.deviceId
+    ? { privateEmployeeTaskCancel: true, privateEmployeeTaskCancelSource: { employeeId: handedOver.sourceEmployeeId } }
+    : undefined;
   // Older receivers reject the unknown argument rather than silently ignore
   // the required project in the signed metadata and launch from a fallback.
   if (scopedProject) forwarded[REQUIRED_SYNCED_PROJECT_ARGUMENT] = true;
@@ -107,9 +136,9 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
         privateEmployeeTaskCreate: true,
         privateEmployeeTaskAudience: audience,
         ...(scopedProject ? { privateEmployeeTaskProject: scopedProject } : {}),
-      } } : {}),
+      } } : delegatedCancel ? { _meta: delegatedCancel } : {}),
       params: { name, arguments: forwarded },
-    }, context.abortSignal, team);
+    }, context.abortSignal, team, employee.name);
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');
   const result = reply.result ?? reply;
   if (!Array.isArray(result.content)) throw Error('Invalid private employee tool response');

@@ -32,11 +32,13 @@ import {
   inferCustomToolIdFromBrowserTarget,
   toolListIncludesIdentifier,
   isEnrolledEmployeeTaskSource,
+  enrolledEmployeeTaskSourceDeviceId,
   isConciseApprovalQuestion,
   MAX_APPROVAL_REQUEST_LENGTH,
   isExplicitHighRiskApprovalRequest,
   resolveSessionPath,
 } from './employee-tool-execution-support';
+import { admitReassignedTaskCancel, reassignedTaskCancelId, recordReassignedTaskCancel } from './delegated-task-cancel';
 
 export type ToolExecutionRequestContext = {
   extractToolContext: EmployeeToolExecution['extractToolContext'];
@@ -420,6 +422,46 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
             timezone: 'UTC',
             runOnNextAvailability: true,
           }];
+        }
+      }
+      // A task's original computer may cancel it here without this computer's
+      // approval, and only that: see delegated-task-cancel.ts for the exact limits.
+      const delegatedCancel = _meta.privateEmployeeTaskCancel === true;
+      if (delegatedCancel) {
+        const cancelSource = (_meta as { privateEmployeeTaskCancelSource?: { employeeId?: unknown } }).privateEmployeeTaskCancelSource;
+        const sourceEmployeeId = typeof cancelSource?.employeeId === 'string' ? cancelSource.employeeId : '';
+        if (delegatedCreate || stableId !== 'p1_task' || requestSessionId || requestSessionPathHint ||
+            !sourceEmployeeId || !reassignedTaskCancelId(args)) {
+          return res.status(400).json({ error: 'Invalid private employee task cancel request' });
+        }
+        const sourceDeviceId = await enrolledEmployeeTaskSourceDeviceId(req as RemoteAccessRequest, this.ports.storageManager)
+          .catch(() => null);
+        if (!sourceDeviceId) {
+          return res.status(403).json({ error: 'Enrolled employee computer required' });
+        }
+        const admission = await admitReassignedTaskCancel(this.ports.storageManager, employeeId, args,
+          { deviceId: sourceDeviceId, employeeId: sourceEmployeeId });
+        recordReassignedTaskCancel(this.ports.storageManager.userDataPath, {
+          outcome: admission.outcome, taskId: admission.taskId, employeeId, sourceDeviceId, sourceEmployeeId,
+          requester: (req as RemoteAccessRequest).remoteUser?.email ?? '',
+          ...(admission.outcome === 'admitted' ? {}
+            : admission.outcome === 'already_closed' ? { detail: 'already ' + (admission.task.resolution ?? admission.task.status) }
+            : { detail: admission.message }),
+        });
+        if (admission.outcome === 'already_closed') {
+          // The source adopts this result for its own record; nothing changes here.
+          const outcome = { success: true, action: 'update', taskId: admission.taskId, alreadyClosed: true, task: admission.task };
+          return res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,
+            result: { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }], isError: false,
+              _meta: { toolName: 'p1_task', result: outcome } } });
+        }
+        if (admission.outcome === 'missing') {
+          // A tool result, not a failure: the source closes its own record on this answer.
+          return res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,
+            result: { content: [{ type: 'text', text: admission.message }], isError: true } });
+        }
+        if (admission.outcome === 'refused') {
+          return res.status(admission.status).json({ error: admission.message });
         }
       }
       const generatedInputValidation = stableId.startsWith('p1_')
@@ -829,7 +871,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
       // Delegation authenticates who may operate the employee task; it must not
       // authorize consequential tool actions on the requester's behalf. Explicit
       // high-risk approval requests still publish a native approval card and wait.
-      const requiresRuntimeApproval = !delegatedCreate && shouldRequireRuntimeToolApproval({
+      const requiresRuntimeApproval = !delegatedCreate && !delegatedCancel && shouldRequireRuntimeToolApproval({
         credentialConsumption,
         consumerApprovalMode: consumerMode ?? undefined,
         authenticatedEmployeeTaskDelegation: false,
