@@ -289,6 +289,8 @@ interface ProviderInvocationRegistryEntry {
   pausedAt?: number;
   /** Suppress session_stop emission on exit (pause -> resume cleanup) */
   suppressStopEvent?: boolean;
+  /** Why a started turn has produced nothing yet, in plain words. */
+  startupStatus?: ActiveSessionSnapshot['startupStatus'];
   /** Latest preview/proof frame for active task/session cards */
   recentPreviewFramePath?: string | null;
   previewFramePath?: string | null;
@@ -2946,6 +2948,7 @@ export function getActiveProviderInvocations(
       // Keep physical process accounting in getResidentProviderInvocations.
       providerProcessAlive:
         !terminalReason && entry.status !== 'released' && isProcessAlive(entry.pid),
+      ...(entry.startupStatus && !terminalReason ? { startupStatus: entry.startupStatus } : {}),
       prewarm: entry.prewarm,
       awaitingUserMessage: entry.awaitingUserMessage ?? false,
       hasPendingApproval: entry.hasPendingApproval ?? false,
@@ -3663,6 +3666,29 @@ export function emitEventToProcess(streamId: string, event: Record<string, unkno
   }
 
   return emitted;
+}
+
+/**
+ * A turn that has started but shown nothing says why, through the chat's existing
+ * `session_activity` event. `null` clears it once the model has replied.
+ */
+export function setProviderStartupStatus(
+  sessionId: string,
+  employeeId: string,
+  status: Pick<NonNullable<ActiveSessionSnapshot['startupStatus']>, 'code' | 'text'> | null
+): void {
+  try {
+    for (const [streamId, entry] of activeProviderInvocations) {
+      if (entry.sessionId !== sessionId || entry.employeeId !== employeeId) continue;
+      if ((entry.startupStatus?.text ?? null) === (status?.text ?? null)) return;
+      entry.startupStatus = status ? { ...status, since: Date.now() } : undefined;
+      const snapshot = getActiveProviderInvocations(true).find(item => item.streamId === streamId);
+      if (snapshot) emitEventToSession(sessionId, { type: 'session_activity', sessionId, snapshot }, employeeId);
+      return;
+    }
+  } catch {
+    // A status line must never change provider execution.
+  }
 }
 
 export function emitEventToSession(
@@ -4738,9 +4764,22 @@ export class ChatOrchestratorService {
     const nativeHistoryStorage = container.resolve<FileStorageManager>('StorageManager');
     const { assertSessionNotReassigning } = await import('../devices/task-reassignment-state');
     assertSessionNotReassigning(nativeHistoryStorage.userDataPath, sessionPath, request.taskRunId);
-    const nativeHistory = await prepareNativeSessionHistory(nativeHistoryStorage, employeeId, sessionId, request.codexResumeSessionId);
+    const visibleStart = request.isSubInvocation !== true;
+    if (visibleStart) setProviderStartupStatus(sessionId, employeeId, { code: 'starting', text: 'Starting…' });
+    const historyAdmissionStartedAt = Date.now();
+    const nativeHistory = await prepareNativeSessionHistory(nativeHistoryStorage, employeeId, sessionId, request.codexResumeSessionId, {
+      // This read belongs to a turn: it goes ahead of reads that only show a chat.
+      turnStart: true,
+      onWait: ahead => {
+        appendProviderStartupStage(sessionPath, 'history_reader_wait_started', { ahead });
+        if (visibleStart) setProviderStartupStatus(sessionId, employeeId, { code: 'waiting_history',
+          text: ahead > 0 ? `Waiting to open this chat’s history (${ahead} ahead)` : 'Waiting to open this chat’s history' });
+      },
+      onWaited: waitedMs => appendProviderStartupStage(sessionPath, 'history_reader_wait_finished', { waitedMs }),
+    });
     request.codexResumeSessionId = nativeHistory.binding?.threadId ?? null;
     appendProviderStartupStage(sessionPath, 'native_history_admitted', {
+      elapsedMs: Date.now() - historyAdmissionStartedAt,
       deviceNativeExecution: nativeHistory.scope.nativeExecution === true,
       sourceSessionId: nativeHistory.scope.sourceSessionId,
       hasOriginalRollout: Boolean(nativeHistory.binding?.rolloutPath),
@@ -5332,6 +5371,13 @@ configEnv.OPENAI_MODEL = requestedModel;
 
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
+    const visibleSpawn = request.isSubInvocation !== true;
+    // Past a few seconds the launch is waiting for this chat's history to be released.
+    const slowSpawnNotice = setTimeout(() => {
+      if (visibleSpawn) setProviderStartupStatus(sessionId, employeeId, { code: 'waiting_history',
+        text: 'Waiting for this chat’s history to be free' });
+    }, 5000);
+    slowSpawnNotice.unref?.();
     if (commandSpec.codexNativeInput) {
       commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
       commandSpec.codexNativeInput.clientUserMessageId = request.clientUserMessageId;
@@ -5359,13 +5405,21 @@ configEnv.OPENAI_MODEL = requestedModel;
       displayCommand,
       codexNative: {
         onProtocolTiming: (stage, elapsedMs) => {
-          if (process.env.NODE_ENV === 'development' && [
+          // Launch waits, thread resume and the first model reply are recorded on every
+          // computer: a slow start hides in one of them. Voice stages stay development-only.
+          if ([
+            'runtime-tools', 'previous-process-close', 'history-home-reserve', 'resident-reattach',
             'initialize', 'thread/start', 'thread/resume', 'thread-ready',
-            'turn-submit', 'turn/start', 'turn-started', 'turn-first-model-text',
+            'turn-submit', 'turn/start', 'turn-started', 'turn-first-model-text', 'model-retry',
+          ].includes(stage) || process.env.NODE_ENV === 'development' && [
             'voice-start-submit', 'voice-start-ack', 'voice-sdp-answer',
           ].includes(stage)) {
             appendProviderStartupStage(sessionPath, stage, { elapsedMs });
           }
+          if (!visibleSpawn) return;
+          if (stage === 'turn-started') setProviderStartupStatus(sessionId, employeeId, { code: 'waiting_model', text: 'Waiting for the model’s first reply…' });
+          else if (stage === 'model-retry') setProviderStartupStatus(sessionId, employeeId, { code: 'model_retry', text: 'Model unavailable, retrying…' });
+          else if (stage === 'turn-first-model-text') setProviderStartupStatus(sessionId, employeeId, null);
         },
         onHistoryBinding: params.onHistoryBinding,
               sessionId,
@@ -5413,6 +5467,7 @@ configEnv.OPENAI_MODEL = requestedModel;
               },
               mailbox: container.resolve(PendingUserMessageService),
               onTurnCompleted: async () => {
+                setProviderStartupStatus(sessionId, employeeId, null);
                 clearCodexTurnFailure(sessionPath);
                 const { getFollowUpDispatcher } = await import('./follow-up-dispatch-runtime');
                 await queuePendingTodoFollowUp({ employeeId, sessionId, sessionPath,
@@ -5451,7 +5506,8 @@ configEnv.OPENAI_MODEL = requestedModel;
           await terminateCallback(signal);
         }
       },
-    });
+    }).finally(() => clearTimeout(slowSpawnNotice));
+    if (visibleSpawn) setProviderStartupStatus(sessionId, employeeId, { code: 'starting', text: 'Starting the assistant…' });
     appendProviderStartupStage(sessionPath, 'spawn_invocation_finished', {
       provider,
       hasPid: typeof handle.pid === 'number',

@@ -30,12 +30,22 @@ const retryState = globalThis as typeof globalThis & {
   __aglitFollowUpRetryTimers?: Map<string, ReturnType<typeof setTimeout>>;
 };
 const retryTimers = retryState.__aglitFollowUpRetryTimers ??= new Map();
+/**
+ * One input that keeps asking for a launch means its chat cannot start here (its task
+ * moved to another computer, or a launch is already in flight). Unpaced, one such chat
+ * relaunched 4,086 times in an hour. Wait before attempt 2, 3, 4 and every later one.
+ */
+const LAUNCH_SPACING_MS = [5_000, 15_000, 60_000, 300_000];
+const pacingState = globalThis as typeof globalThis & {
+  __aglitFollowUpLaunchPacing?: Map<string, { attempts: number; nextAt: number }>;
+};
+const launchPacing = pacingState.__aglitFollowUpLaunchPacing ??= new Map();
 
 /** Wake metadata only. The existing mailbox and provider acknowledgement still own the input. */
 export class FollowUpDispatcher {
   constructor(private readonly deps: FollowUpDispatchDependencies) {}
 
-  private retry(sessionId: string): void {
+  private retry(sessionId: string, delayMs = 5000): void {
     if (retryTimers.has(sessionId)) return;
     const timer = setTimeout(() => {
       retryTimers.delete(sessionId);
@@ -43,7 +53,7 @@ export class FollowUpDispatcher {
         console.warn('[FollowUpDispatcher] Pending input retry failed', error);
         this.retry(sessionId);
       });
-    }, 5000);
+    }, Math.max(1000, delayMs));
     timer.unref?.();
     retryTimers.set(sessionId, timer);
   }
@@ -90,8 +100,20 @@ export class FollowUpDispatcher {
         // A prepare without a mailbox entry can still be an in-flight acceptance. Never
         // delete it here: a crash after publication but before ready must also recover.
         if (record.ready) await storage.taskRuntime('follow-up.delete', { id: record.id });
+        launchPacing.delete(record.id);
         return false;
       }
+      const now = Date.now();
+      const pace = launchPacing.get(record.id);
+      if (pace && now < pace.nextAt) {
+        this.retry(intent.sessionId, pace.nextAt - now);
+        return false;
+      }
+      const attempts = (pace?.attempts ?? 0) + 1;
+      launchPacing.delete(record.id);
+      launchPacing.set(record.id, { attempts,
+        nextAt: now + LAUNCH_SPACING_MS[Math.min(attempts, LAUNCH_SPACING_MS.length) - 1] });
+      if (launchPacing.size > 2000) launchPacing.delete(launchPacing.keys().next().value!);
       try {
         const started = await this.deps.launch(intent);
         if (!started) this.retry(intent.sessionId);

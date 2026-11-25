@@ -6,6 +6,16 @@ exports.reserveCodexHistoryHomeForLaunch = reserveCodexHistoryHomeForLaunch;
 exports.holdClosingCodexHistoryHome = holdClosingCodexHistoryHome;
 exports.releaseCodexHistoryHomeLaunch = releaseCodexHistoryHomeLaunch;
 const lanes = new Map();
+/** True while a reader or a launch holds the home. */
+exports.isCodexHistoryHomeBusy = (home) => lanes.has(home);
+/** Resolves once no reader or launch holds the home. It does not join the lane. */
+exports.whenCodexHistoryHomeIdle = async (home) => {
+    for (let lane = lanes.get(home); lane; lane = lanes.get(home)) {
+        await lane.launching;
+        await lane.cold;
+        await new Promise(resolve => setImmediate(resolve));
+    }
+};
 const coldClosers = new Map();
 const memoryClosers = new Map();
 exports.registerCodexMemoryMaintenanceCloser = (home, close) => {

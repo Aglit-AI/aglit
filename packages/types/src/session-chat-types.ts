@@ -163,6 +163,12 @@ export interface ActiveSessionSnapshot {
   awaitingUserMessage?: boolean;
   /** Whether the session is paused awaiting user input */
   pausedByUser?: boolean;
+  /** Why a started turn has produced nothing yet, in plain words. Absent once output arrives. */
+  startupStatus?: {
+    code: 'starting' | 'waiting_history' | 'waiting_model' | 'model_retry';
+    text: string;
+    since: number;
+  };
   /** Latest preview/proof frame for active task/session cards */
   recentPreviewFramePath?: string | null;
   previewFramePath?: string | null;

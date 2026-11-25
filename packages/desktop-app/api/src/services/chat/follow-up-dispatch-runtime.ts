@@ -6,6 +6,10 @@ import { FollowUpDispatcher } from './follow-up-dispatcher';
 import { ChatHistoryService, readSessionConfig } from './chat-history-service';
 import { queueProviderFollowUp } from '../provider/queue-provider-follow-up';
 import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
+import { hasProviderSessionLaunchClaim } from '../provider/provider-session-launch-claim';
+import { assertSessionNotReassigning } from '../devices/task-reassignment-state';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   hasProviderInvocationOwnerForSession,
   emitEventToSession,
@@ -36,6 +40,26 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
     },
     launch: async intent => {
       if (!(await isCurrentManagedGenerationProcess())) return false;
+      // Two answers are known without building a whole provider request: the chat is
+      // already starting, or its task moved to another computer and cannot start here.
+      // The input stays pending either way; the dispatcher asks again later, spaced out.
+      let skipped: string | null = hasProviderSessionLaunchClaim(intent.sessionId) ? 'launch_in_flight' : null;
+      if (!skipped) {
+        try {
+          assertSessionNotReassigning(
+            container.resolve<FileStorageManager>('StorageManager').userDataPath, intent.sessionPath);
+        } catch (error) {
+          if ((error as { code?: string } | null)?.code === 'task_reassigned') skipped = 'task_reassigned';
+        }
+      }
+      if (skipped) {
+        try {
+          fs.appendFileSync(path.join(intent.sessionPath, 'provider-routing-debug.jsonl'), `${JSON.stringify({
+            timestamp: new Date().toISOString(), event: 'follow_up_launch_skipped', reason: skipped,
+          })}\n`, 'utf8');
+        } catch { /* diagnostics only */ }
+        return false;
+      }
       // Canonical request handling resolves provider/model and enforces native writer ownership.
       // No mailbox consumption or copied provider-selection ladder at the sending boundary.
       // This continuation is deliberately unlogged, so the request handler does not classify

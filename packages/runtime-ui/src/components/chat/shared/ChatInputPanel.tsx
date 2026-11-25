@@ -177,6 +177,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const activeSessionHasRun = useSessionStreamingStore(
     state => state.getActivityState(sessionId).isRunActive
   );
+  // A turn that has started but shown nothing says why, so the chat never looks dead.
+  const startupStatusText = activeSessionHasRun ? activeSessionEntry?.startupStatus?.text : undefined;
   const pendingAttachments = useAttachmentStore(state =>
     normalizePendingAttachments(state.attachments[attachmentStorageKey])
   );
@@ -874,6 +876,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         >
           {notSent ? (
             <span role="alert" title={`Not sent. ${notSent.reason}`}>Not sent. {notSent.reason}</span>
+          ) : startupStatusText ? (
+            <span role="status" data-startup-status className="text-neutral-500 dark:text-neutral-400" title={startupStatusText}>{startupStatusText}</span>
           ) : null}
         </div>
       </div>

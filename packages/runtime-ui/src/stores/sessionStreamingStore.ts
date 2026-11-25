@@ -50,6 +50,8 @@ interface ActiveSessionMetadata {
   turnEnded?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
+  /** Why a started turn has produced nothing yet, in plain words. */
+  startupStatus?: ActiveSessionSnapshot['startupStatus'] | null;
   showInRecentConversations?: boolean;
   awaitingUserMessage?: boolean;
   pausedAction?: SessionPausedAction | null;
@@ -468,6 +470,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         pausedAction: snapshot.pausedAction ?? null,
         awaitingUserMessage: snapshot.awaitingUserMessage === true || hasPendingNativeUserInput(snapshot.pausedAction),
         prewarm: snapshot.prewarm === true,
+        startupStatus: active ? (snapshot.startupStatus ?? null) : null,
       });
       if (!active) {
         set(state => ({

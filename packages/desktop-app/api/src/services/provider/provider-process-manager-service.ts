@@ -139,20 +139,30 @@ export class ProviderProcessManagerService {
 
     if (options.codexNative) {
       const { createCodexRuntimeTools } = await import('./codex-runtime-tools');
+      // Each wait before the process exists is timed: a slow start used to show as one opaque gap.
+      const timed = async <T>(stage: string, work: () => Promise<T>): Promise<T> => {
+        const startedAt = Date.now();
+        try { return await work(); }
+        finally {
+          try { options.codexNative.onProtocolTiming?.(stage, Date.now() - startedAt); }
+          catch { /* Timing observation cannot change the launch. */ }
+        }
+      };
+      const runtimeTools = await timed('runtime-tools', () => createCodexRuntimeTools(options.codexNative.employeeId, options.codexNative.sessionId, options.codexNative.taskRunIdentity,
+        { nativeRead: env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1' && env.AGLIT_CODEX_NATIVE_IO_ENABLED !== '1' }));
       const nativeOptions: CodexNativeInvocationOptions = {
         command, args, cwd, displayCommand, cleanupFn, terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
         ...options.codexNative,
-        tools: await createCodexRuntimeTools(options.codexNative.employeeId, options.codexNative.sessionId, options.codexNative.taskRunIdentity,
-          { nativeRead: env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1' && env.AGLIT_CODEX_NATIVE_IO_ENABLED !== '1' }),
+        tools: runtimeTools,
         guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
       };
       if (!options.codexNative.resident) {
         const previousKey = env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : null;
         const previous = previousKey ? this.residentCodex.get(previousKey) : undefined;
-        if (previous) { await this.retireResident(previousKey!, previous); }
+        if (previous) { await timed('previous-process-close', () => this.retireResident(previousKey!, previous)); }
         if (!previousKey) throw Error('Original Codex home required');
-        const release = await reserveCodexHistoryHomeForLaunch(previousKey);
+        const release = await timed('history-home-reserve', () => reserveCodexHistoryHomeForLaunch(previousKey));
         try { return this.spawnNative(nativeOptions); }
         catch (error) { release(); throw error; }
       }
@@ -190,7 +200,7 @@ export class ProviderProcessManagerService {
       }
       const key = path.resolve(home), fingerprint = digest.digest('hex');
       let previous = this.residentCodex.get(key);
-      if (previous?.retiring) { await previous.retiring; previous = this.residentCodex.get(key); }
+      if (previous?.retiring) { const retiring = previous.retiring; await timed('previous-process-close', () => retiring); previous = this.residentCodex.get(key); }
       if (previous) previous.adopting = true;
       try {
         void this.evictOtherIdle(key);
@@ -202,7 +212,8 @@ export class ProviderProcessManagerService {
           if (previous.employeeId === options.codexNative.employeeId && previous.fingerprint === fingerprint && previous.threadId === options.codexNative.input.resumeSessionId && previous.handle.canRetainNative()) {
             this.assertProviderAdmission();
             try {
-              const handle = await previous.handle.reattachNative(nativeOptions);
+              const reattaching = previous;
+              const handle = await timed('resident-reattach', () => reattaching.handle.reattachNative(nativeOptions));
               this.assertProviderAdmission();
               previous.handle = handle;
               return handle;
@@ -222,7 +233,8 @@ export class ProviderProcessManagerService {
               throw new Error(`Original native owner could not be reattached: ${reason}${code}`);
             }
           }
-          await this.retireResident(key, previous);
+          const stale = previous;
+          await timed('previous-process-close', () => this.retireResident(key, stale));
         }
       } finally { if (previous) previous.adopting = false; }
       let nativePid: number | undefined;
@@ -235,7 +247,7 @@ export class ProviderProcessManagerService {
       nativeOptions.onNativeClosed = () => {
         if (this.residentCodex.get(key)?.handle.pid === nativePid) this.residentCodex.delete(key);
       };
-      const release = await reserveCodexHistoryHomeForLaunch(home);
+      const release = await timed('history-home-reserve', () => reserveCodexHistoryHomeForLaunch(home));
       let handle: CodexNativeInvocationHandle;
       try { handle = this.spawnNative(nativeOptions); }
       catch (error) { release(); throw error; }

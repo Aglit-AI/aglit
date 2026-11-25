@@ -83,6 +83,9 @@ export const claimProviderSessionLaunch = (sessionId: string, now = Date.now()):
   return null;
 };
 
+/** True while this runtime is already launching or running the chat's provider. */
+export const hasProviderSessionLaunchClaim = (sessionId: string): boolean => claims.has(sessionId);
+
 export const releaseProviderSessionLaunch = (sessionId: string, token: symbol): boolean => {
   const existing = claims.get(sessionId);
   if (!existing || existing.token !== token) return false;

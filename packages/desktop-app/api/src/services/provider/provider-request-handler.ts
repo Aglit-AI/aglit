@@ -201,6 +201,7 @@ import {
   markSessionAsClarificationRequested,
   clearFinalizedFlag,
   emitEventToSession,
+  setProviderStartupStatus,
   readCodexNativeSessionId,
   getActiveProviderInvocations,
   getActiveToolCount,
@@ -2885,6 +2886,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!recordedFirstTextDelta && eventType === 'text_delta' &&
             typeof event.delta === 'string' && event.delta.length > 0) {
           recordedFirstTextDelta = true;
+          setProviderStartupStatus(actualSessionId, employeeId, null);
           appendSessionProviderDebugLog(sessionPath, 'provider_first_text_delta', {
             sessionId: actualSessionId,
             requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
@@ -2894,6 +2896,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!recordedFirstAssistantMessage && eventType === 'message_added' &&
             streamedMessage?.role === 'assistant') {
           recordedFirstAssistantMessage = true;
+          setProviderStartupStatus(actualSessionId, employeeId, null);
           appendSessionProviderDebugLog(sessionPath, 'provider_first_assistant_message', {
             sessionId: actualSessionId, messageType: streamedMessage.messageType,
             chatDelivery: (streamedMessage.metadata as Record<string, unknown> | undefined)?.chatDelivery,

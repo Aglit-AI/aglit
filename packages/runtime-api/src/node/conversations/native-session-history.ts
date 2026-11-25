@@ -15,7 +15,7 @@ import { fenceToolUseWrite } from '../approvals/native-mcp-approval-projection';
 import type { HistoryStorage as FileStorageManager } from './history-runtime-bindings';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveSessionPath } from './session-path-resolver';
-import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from '../../../provider/codex-history-custody.cjs';
+import { withColdCodexHistoryHome, registerColdCodexHistoryCloser, isCodexHistoryHomeBusy, whenCodexHistoryHomeIdle } from '../../../provider/codex-history-custody.cjs';
 import { createCodexHistoryIndexReader, createCodexHistoryListProjection } from '../../../provider/codex-history-index.cjs';
 import { readNativeTaskCreationMessage } from './native-task-lifecycle';
 import { countSessionTimelineToolExecutions, readRecentSessionTimelineEntries } from './session-timeline-log';
@@ -396,16 +396,23 @@ type ColdHistoryOwner = { reader: NativeImportReader; namespace: string; unregis
 const readers = new Map<string, ColdHistoryOwner>();
 let coldCount = 0;
 const coldWaiters: Array<() => void> = [];
-async function acquireColdSlot(): Promise<() => void> {
+const turnWaiters: Array<() => void> = [];
+/** `turnStart`: the read belongs to a turn that is starting, not to someone looking at a chat. */
+type ColdReadOptions = { turnStart?: boolean; onWait?: (ahead: number) => void; onWaited?: (waitedMs: number) => void };
+async function acquireColdSlot(options: ColdReadOptions = {}): Promise<() => void> {
   if (coldCount >= 2) {
     // Two cold readers bound the spawned processes. Further reads wait their turn:
     // rejecting them failed every chat open on a busy device without saving work.
-    await new Promise<void>(resolve => coldWaiters.push(resolve));
+    // A starting turn takes the next free reader; reads that only show a chat follow.
+    const startedAt = Date.now();
+    try { options.onWait?.(turnWaiters.length + (options.turnStart ? 0 : coldWaiters.length)); } catch { /* observation only */ }
+    await new Promise<void>(resolve => (options.turnStart ? turnWaiters : coldWaiters).push(resolve));
+    try { options.onWaited?.(Date.now() - startedAt); } catch { /* observation only */ }
   } else coldCount++;
   let released = false;
   return () => {
     if (released) return; released = true;
-    const next = coldWaiters.shift();
+    const next = turnWaiters.shift() ?? coldWaiters.shift();
     if (next) next(); else coldCount--;
   };
 }
@@ -425,9 +432,23 @@ function nativeHistoryExecutable(): string {
 }
 
 /** One bounded, shared cold owner per original home; real turns reclaim it before spawn. */
-async function withNativeSessionHistory<T>(scope: NativeSessionHistoryScope, operation: (history: CodexHistory, owner: CodexHistoryOwner) => Promise<T>): Promise<T> {
+async function withNativeSessionHistory<T>(scope: NativeSessionHistoryScope, operation: (history: CodexHistory, owner: CodexHistoryOwner) => Promise<T>, read: ColdReadOptions = {}): Promise<T> {
   await scope.assertCurrent();
-  return withColdCodexHistoryHome(scope.originalCodexHome, async () => {
+  // A read that only shows a chat gets its reader before it joins the chat's lane. Parked
+  // inside the lane it made that chat's next turn wait behind every other chat's read:
+  // with thirty chats messaged at once, turns started up to 49 minutes late.
+  let early: (() => void) | undefined;
+  if (!read.turnStart) {
+    for (;;) {
+      await whenCodexHistoryHomeIdle(scope.originalCodexHome);
+      if (bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome)) break;
+      early = await acquireColdSlot(read);
+      // No await between this test and joining the lane below.
+      if (!isCodexHistoryHomeBusy(scope.originalCodexHome)) break;
+      early(); early = undefined;
+    }
+  }
+  try { return await withColdCodexHistoryHome(scope.originalCodexHome, async () => {
     await scope.assertCurrent();
     let owner: CodexHistoryOwner;
     let cold: ColdHistoryOwner | undefined;
@@ -440,7 +461,7 @@ async function withNativeSessionHistory<T>(scope: NativeSessionHistoryScope, ope
       let entry = readers.get(scope.originalCodexHome);
       if (entry && entry.namespace !== scope.accountNamespace) { await closeReader(scope.originalCodexHome); entry = undefined; }
       if (!entry) {
-        releaseSlot = await acquireColdSlot();
+        releaseSlot = early ?? await acquireColdSlot(read); early = undefined;
         let reader: NativeImportReader;
         try { reader = createNativeImportReader(nativeHistoryExecutable(), scope.foreignProfile
           ? path.join(os.homedir(), '.codex') : scope.originalCodexHome); }
@@ -481,7 +502,7 @@ async function withNativeSessionHistory<T>(scope: NativeSessionHistoryScope, ope
       try { if (cold && readers.get(scope.originalCodexHome) === cold) await closeReader(scope.originalCodexHome); }
       finally { releaseSlot?.(); }
     }
-  });
+  }); } finally { early?.(); }
 }
 
 async function persistNativeSessionHistory(storage: FileStorageManager, scope: NativeSessionHistoryScope, binding: CodexHistoryBinding, selected = true): Promise<void> {
@@ -883,7 +904,7 @@ async function importLegacyGrok(storage: FileStorageManager, scope: NativeSessio
 /** Read the provider from the original admitted thread, never saved labels or request claims.
  * Reuse the live read-only history lease; one read returns both binding and provider. */
 async function prepareNativeResume(scope: NativeSessionHistoryScope, threadId: string,
-  binding?: CodexHistoryBinding): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding }> {
+  binding?: CodexHistoryBinding, read: ColdReadOptions = {}): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding }> {
   if (scope.nativeExecution && scope.nativeModelProvider && binding) return { scope, binding };
   return withNativeSessionHistory(scope, async (_history, owner) => {
     const result = await owner.request('thread/read', { threadId, includeTurns: false });
@@ -895,11 +916,11 @@ async function prepareNativeResume(scope: NativeSessionHistoryScope, threadId: s
       throw scopeDenied('Original native rollout changed');
     return { scope: Object.freeze({ ...scope, nativeModelProvider: result.thread.modelProvider }),
       binding: binding ?? nativeThreadBinding(scope, threadId, typeof result.thread.path === 'string' ? result.thread.path : undefined) };
-  });
+  }, read);
 }
 
 /** The existing dispatch path calls this before choosing resume/start. */
-async function prepareNativeSessionHistory(storage: FileStorageManager, employeeId: string, sessionId: string, selectedThreadId?: string | null): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding | null }> {
+async function prepareNativeSessionHistory(storage: FileStorageManager, employeeId: string, sessionId: string, selectedThreadId?: string | null, read: ColdReadOptions = {}): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding | null }> {
   const scope = await admitNativeSessionHistory(storage, employeeId, sessionId);
   if (scope.deviceNative) throw scopeDenied('Device-native chats are read-only');
   const config = readConfig(path.join(scope.sessionPath, 'session-config.json'))!;
@@ -909,22 +930,22 @@ async function prepareNativeSessionHistory(storage: FileStorageManager, employee
       if (pointer.scope.sourceSessionId !== sessionId) throw Error('Native resume thread has not been admitted');
       if (!isNativeHistoryDeliveryTarget(scope, pointer.binding))
         throw scopeDenied('This native fork is read-only because another thread owns its delivery alias');
-      return prepareNativeResume(scope, pointer.binding.threadId, pointer.binding);
+      return prepareNativeResume(scope, pointer.binding.threadId, pointer.binding, read);
     }
-    const prepared = await prepareNativeResume(scope, selectedThreadId);
+    const prepared = await prepareNativeResume(scope, selectedThreadId, undefined, read);
     await persistNativeSessionHistory(storage, prepared.scope, prepared.binding);
     return prepared;
   }
   if (config.nativeCodexHistory) {
     const binding = validateCodexHistoryBinding(config.nativeCodexHistory, scope);
-    return prepareNativeResume(scope, binding.threadId, binding);
+    return prepareNativeResume(scope, binding.threadId, binding, read);
   }
   if (fs.existsSync(path.join(scope.originalCodexHome, 'sessions')) || fs.existsSync(path.join(scope.originalCodexHome, 'state_5.sqlite'))) {
-    const result = await withNativeSessionHistory(scope, history => history.list({ limit: 50 }));
+    const result = await withNativeSessionHistory(scope, history => history.list({ limit: 50 }), read);
     if (result.summaries.length > 1 || result.hasMore) throw Error('Select the original native thread in Recent Chats before continuing');
     const threadId = result.summaries[0]?.id;
     if (typeof threadId === 'string') {
-      const prepared = await prepareNativeResume(scope, threadId);
+      const prepared = await prepareNativeResume(scope, threadId, undefined, read);
       await persistNativeSessionHistory(storage, prepared.scope, prepared.binding);
       return prepared;
     }
