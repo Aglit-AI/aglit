@@ -1359,7 +1359,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     });
   const shouldRotateMobileFullscreenLayout =
     mobileClient && shouldUseTinyLandscapeStreamLayout && isFullscreenLike;
-  const useDesktopBottomActionRail = !mobileClient && isFullscreenLike;
+  const useDesktopBottomActionRail = isFullscreenLike && (!mobileClient || streamType === 'desktop');
+  const hasSeparateMobileActionRail =
+    mobileClient && Boolean(floatingRightContent) && !useDesktopBottomActionRail;
   const [minimizedActionsOpen, setMinimizedActionsOpen] = useState(false);
   const showMinimizedActions = !isFullscreenLike && !isPreview && showControls && Boolean(floatingRightContent);
   useEffect(() => {
@@ -1367,32 +1369,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       setMinimizedActionsOpen(false);
     }
   }, [showMinimizedActions]);
-  const [desktopRailVisible, setDesktopRailVisible] = useState(false);
-  const desktopRailPointerHeld = useRef(false);
-  const desktopRailIdleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const revealDesktopRail = useCallback(() => {
-    setDesktopRailVisible(true);
-    clearTimeout(desktopRailIdleTimer.current);
-    if (!desktopRailPointerHeld.current) {
-      desktopRailIdleTimer.current = setTimeout(() => setDesktopRailVisible(false), 2000);
-    }
-  }, []);
-  const releaseDesktopRailPointer = () => {
-    if (desktopRailPointerHeld.current) {
-      desktopRailPointerHeld.current = false;
-      revealDesktopRail();
-    }
-  };
-  useEffect(() => {
-    if (!useDesktopBottomActionRail) {
-      desktopRailPointerHeld.current = false;
-      setDesktopRailVisible(false);
-      return;
-    }
-    revealDesktopRail();
-    return () => clearTimeout(desktopRailIdleTimer.current);
-  }, [revealDesktopRail, useDesktopBottomActionRail]);
-  const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 0) : 0;
+  const fullscreenActionRailWidth = hasSeparateMobileActionRail ? 48 : 0;
   const mobilePortraitActionRailHeight =
     'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))';
   const mobileLandscapeCutoutInset =
@@ -1414,7 +1391,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             maxWidth: '100%',
           }
       : usesViewportFullscreen
-        ? mobileClient && floatingRightContent
+        ? hasSeparateMobileActionRail
           ? {
               height: isPhysicalLandscapeViewport
                 ? '100dvh'
@@ -1429,7 +1406,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               minHeight: 0,
               width: '100dvw',
             }
-        : mobileClient && floatingRightContent
+        : hasSeparateMobileActionRail
           ? {
               height: isPhysicalLandscapeViewport
                 ? '100%'
@@ -1451,14 +1428,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     : null;
   const alignedFullscreenMediaViewportStyle =
     fullscreenMediaViewportStyle &&
-    mobileClient &&
-    floatingRightContent &&
+    hasSeparateMobileActionRail &&
     isPhysicalLandscapeViewport &&
     mobileLandscapeActionRailSide === 'left'
       ? { ...fullscreenMediaViewportStyle, marginLeft: '48px' }
       : fullscreenMediaViewportStyle &&
-          mobileClient &&
-          floatingRightContent &&
+          hasSeparateMobileActionRail &&
           isPhysicalLandscapeViewport &&
           mobileLandscapeActionRailSide === 'right'
         ? { ...fullscreenMediaViewportStyle, marginLeft: mobileLandscapeCutoutInset }
@@ -1573,7 +1548,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     const stopControlEvent = (event: SyntheticEvent<HTMLDivElement>) => {
       event.stopPropagation();
     };
-    if (mobileClient && controlsContent) {
+    if (mobileClient && controlsContent && !useDesktopBottomActionRail) {
       return (
         <>
           {hideWindowChrome && onBack && !isMobileNativeRuntimeView() ? (
@@ -1603,7 +1578,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         </>
       );
     }
-    if (shouldUseTinyLandscapeStreamLayout) {
+    if (shouldUseTinyLandscapeStreamLayout && !useDesktopBottomActionRail) {
       return (
         <>
           {onBack && !isMobileNativeRuntimeView() ? (
@@ -1664,11 +1639,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             data-dock-action="true"
             data-testid="webrtc-live-stream-action-rail"
             data-aglit-fixed-action-rail="true"
-            className={`pointer-events-none z-[70] touch-none max-h-[calc(100%-4.5rem)] ${
+            className={`pointer-events-none z-[70] ${
               usesViewportFullscreen ? 'fixed' : 'absolute'
             } ${useDesktopBottomActionRail
-              ? `bottom-0 left-0 right-0 h-14 motion-safe:transition-transform motion-safe:duration-200 ${desktopRailVisible ? 'translate-y-0' : 'translate-y-full focus-within:translate-y-0'}`
-              : dockPositionClassName}`}
+              ? 'bottom-[max(0.25rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))] left-[max(0.5rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(0.5rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))]'
+              : `touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`}`}
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
             onClick={stopControlEvent}
@@ -1678,12 +1653,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onTouchCancel={stopControlEvent}
             onMouseDown={stopControlEvent}
             onMouseUp={stopControlEvent}
+            onWheel={useDesktopBottomActionRail ? stopControlEvent : undefined}
           >
             <div
-              className={`aglit-material-dock flex items-center justify-center text-white ${
+              className={`pointer-events-auto text-white ${
                 useDesktopBottomActionRail
-                  ? `mx-auto mt-1 h-12 w-fit max-w-[calc(100%-1rem)] flex-row rounded-[18px] px-1 [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-h-full [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-x-auto [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-y-hidden ${desktopRailVisible ? 'pointer-events-auto' : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100'}`
-                  : 'pointer-events-auto max-h-[inherit] w-14 flex-col overflow-visible rounded-2xl px-1 py-1'
+                  ? 'mx-auto w-fit max-w-full touch-pan-x overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-2xl bg-slate-950/75 px-1 backdrop-blur-sm [scrollbar-width:auto] [scrollbar-color:auto] [&_[data-testid=webrtc-live-stream-header-controls]]:!w-max [&_[data-testid=webrtc-live-stream-header-control-list]]:!max-w-none [&_[data-testid=webrtc-live-stream-header-control-list]]:!flex-row [&_[data-testid=webrtc-live-stream-header-control-list]]:!overflow-visible [&_[data-testid=webrtc-live-stream-header-control-list]]:![mask-image:none] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-white/50'
+                  : 'aglit-material-dock flex max-h-[inherit] w-14 flex-col items-center justify-center overflow-visible rounded-2xl px-1 py-1'
               }`}
             >
               {controlsContent}
@@ -1705,7 +1681,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isFullscreenLike,
     usesViewportFullscreen,
     useDesktopBottomActionRail,
-    desktopRailVisible,
     t,
   ]);
 
@@ -1905,28 +1880,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           : {}),
         ...(zIndex !== undefined ? { zIndex } : {}),
       }}
-      onPointerMoveCapture={useDesktopBottomActionRail ? event => {
-        if (event.pointerType === 'touch') return;
-        const bottomOffset = event.currentTarget.getBoundingClientRect().bottom - event.clientY;
-        const overRail = event.target instanceof Element &&
-          event.target.closest('[data-aglit-fixed-action-rail]') !== null;
-        if (overRail || (event.buttons === 0 && bottomOffset >= 0 && bottomOffset <= 16)) {
-          desktopRailPointerHeld.current = true;
-          revealDesktopRail();
-        } else {
-          releaseDesktopRailPointer();
-        }
-      } : undefined}
-      onPointerLeave={useDesktopBottomActionRail ? releaseDesktopRailPointer : undefined}
-      onPointerUpCapture={useDesktopBottomActionRail ? event => {
-        if (event.pointerType === 'touch') {
-          revealDesktopRail();
-        }
-      } : undefined}
-      onFocusCapture={useDesktopBottomActionRail ? revealDesktopRail : undefined}
-      onBlurCapture={useDesktopBottomActionRail ? event => {
-        if (event.target.closest('[data-aglit-fixed-action-rail]')) revealDesktopRail();
-      } : undefined}
     >
       {floatingDesktopControls}
       {webAuthnPanel}
