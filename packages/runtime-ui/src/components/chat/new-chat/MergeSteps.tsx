@@ -4,7 +4,8 @@
 // it. 4. A chat merges and tells the other chats to resume. Nothing is locked.
 import { type ReactNode, useState } from 'react';
 import { Check, GitMerge, Play, ScanEye } from 'lucide-react';
-import { MergeCoordinatorUnsupported, startMergeCoordinator } from './mergeCoordinator';
+import { p1_chatTools } from '../../../generated/tool-client';
+import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
 
 export type ReviewFeature = { title: string; overview: string; files: { path: string }[] };
 type Props = {
@@ -17,10 +18,13 @@ type Props = {
 
 const action = 'inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
-// Computers whose Aglit predates the coordinator action get the same steps as a plain project chat.
+// The merge chat is a plain project chat, not a task, so it skips goals and checklists,
+// and one chat per project is reused so it stays easy to find.
+const NOT_A_TASK = 'This is coordination, not a task. Do not create or update a goal, a task or a to-do checklist, and do not mark anything complete or ask for a review. Do the steps and report in plain messages.';
 function freezeMessage(path: string) {
   return [
     `Start a code freeze for the project checkout at ${path} so its features can be merged. Nothing is locked: the project's chats cooperate when you ask them.`,
+    NOT_A_TASK,
     '1. Find every chat that worked in this project in the last 24 hours (p1_system list_project_chats with this path if it is available, otherwise p1_chat list and keep the chats whose working directory is this project). Skip this chat.',
     '2. Ask each one, with p1_chat queue_message for a running chat or send_message with completion_mode=queued for an idle one (never wait for a chat to finish inside the send; with many chats that fails): "Code freeze: get your work for this project into a mergeable state now. Commit your own paths with node scripts/dev/commit-owned-paths.cjs (Guide block required) and push them to the integration branch. Then reply READY with your commit SHAs, or BLOCKED with the reason, and make no further edits in this project until you are told to continue."',
     '3. Collect replies for up to 30 minutes by reading the chats (p1_chat get), a few minutes apart. A send that returned an error may still have been delivered: check that chat\u2019s history before sending again. Each time you check, list the project chats again and send the same request to any chat that started after your first list. Then report READY, BLOCKED and unresponsive chats and any leftover local changes. The next step is the Review tab of the Projects page.',
@@ -32,6 +36,7 @@ function freezeMessage(path: string) {
 function mergeMessage(path: string) {
   return [
     `The features in the project checkout at ${path} are reviewed and verified. Merge them, then let the project's other chats resume.`,
+    NOT_A_TASK,
     '1. Check first (p1_system inspect_dev_swarm_checkout with this path if it is available, otherwise git status and git log against the base branch). If uncommitted changes or unpublished commits remain, list them with the chats they likely belong to and ask me before going on. Never commit another chat\u2019s files.',
     '2. Merge the reviewed integration branch into the base branch: p1_system check_dev_swarm_range then merge_dev_swarm_range with this path if they are available, otherwise this project\u2019s own documented merge procedure. Never force-push, rebase or rewrite published history. If the merge or its checks fail, stop and report what failed.',
     '3. Tell every chat that worked in this project in the last 24 hours, including any that started during the freeze (p1_system list_project_chats with this path, otherwise p1_chat list; skip this chat). Use p1_chat queue_message for a running chat or send_message with completion_mode=queued for an idle one: "Merge coordinator: the merge is done at <commit>. Sync from the base branch, then continue your work."',
@@ -48,7 +53,7 @@ function demoMessage(path: string, feature: ReviewFeature) {
   ].filter(Boolean).join('\n\n');
 }
 
-export function MergeSteps({ employeeId, deviceId, teamId, path, features, sync, onStartProjectChat }: Props) {
+export function MergeSteps({ employeeId, deviceId, path, features, sync, onStartProjectChat }: Props) {
   const [busy, setBusy] = useState('');
   const [started, setStarted] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState('');
@@ -63,15 +68,28 @@ export function MergeSteps({ employeeId, deviceId, teamId, path, features, sync,
     if (!onStartProjectChat) throw Error('Open this project on the Projects page to start its chats.');
     return onStartProjectChat(path, message);
   };
-  const freeze = () => run('freeze', async () => {
-    try { await startMergeCoordinator({ employeeId, deviceId, teamId, path }); }
-    catch (failure) {
-      // Whatever stopped the coordinator (an older Aglit, an approval it could not ask for),
-      // the same steps still work as a plain project chat.
-      if (!(failure instanceof MergeCoordinatorUnsupported) && !onStartProjectChat) throw failure;
-      await projectChat(freezeMessage(path));
+  // Freeze and merge go to the same chat for this project; a new one starts if that chat
+  // cannot take the message. Whichever employee the page is on runs it.
+  const chatKey = `aglit.merge-chat:${deviceId ?? ''}:${employeeId}:${path}`;
+  const mergeChat = async (message: string) => {
+    let existing: string | null = null;
+    try { existing = window.localStorage.getItem(chatKey); } catch { /* Storage can be unavailable. */ }
+    if (existing) {
+      try {
+        const reply = await p1_chatTools.chat({ action: 'send_message', employee_id: employeeId, session_id: existing, message, completion_mode: 'queued' } as unknown as Parameters<typeof p1_chatTools.chat>[0],
+          'Continue the project merge chat', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false });
+        if (!reply.success) throw Error(reply.error ? String(reply.error) : 'The merge chat did not take the message.');
+        navigateToRemoteScopedChatSession(existing, { mode: 'text', employeeId, deviceId: deviceId ?? null,
+          fullScreen: /^\/projects\/*$/.test(window.location.pathname) });
+        return;
+      } catch { try { window.localStorage.removeItem(chatKey); } catch { /* Start a new chat below. */ } }
     }
-  });
+    await projectChat(message);
+    // The new chat opens with its session in the URL; remember it for the next step.
+    const started = new URLSearchParams(window.location.search).get('sessionId');
+    if (started) try { window.localStorage.setItem(chatKey, started); } catch { /* Not remembered; the next step starts a chat. */ }
+  };
+  const freeze = () => run('freeze', () => mergeChat(freezeMessage(path)));
   const label = (key: string, idle: string) => busy === key ? 'Starting…' : started.has(key) ? 'Started' : idle;
   const icon = (key: string, Idle: typeof Play) => started.has(key) && busy !== key ? <Check size={14} aria-hidden="true" /> : <Idle size={14} aria-hidden="true" />;
   const step = (number: number, title: string, text: string) => <div className="flex min-w-0 flex-1 basis-60 gap-3">
@@ -107,7 +125,7 @@ export function MergeSteps({ employeeId, deviceId, teamId, path, features, sync,
       </li>
       <li className="flex flex-wrap items-center gap-3">
         {step(sync ? 4 : 3, 'Merge and resume', 'Once everything is verified, a chat merges the features and tells the other chats they can continue.')}
-        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => projectChat(mergeMessage(path)))}>{icon('merge', GitMerge)}{label('merge', 'Ask a chat to merge')}</button>
+        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => mergeChat(mergeMessage(path)))}>{icon('merge', GitMerge)}{label('merge', 'Ask a chat to merge')}</button>
       </li>
     </ol>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
