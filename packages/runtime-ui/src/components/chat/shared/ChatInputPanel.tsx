@@ -21,6 +21,7 @@ import { ChatComposerSendIcon } from './ChatComposerSendIcon';
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_QUEUE_BUTTON_DEBUG_LOGS } from '../../../utils/debugFlags';
@@ -42,6 +43,7 @@ import {
 } from './chatInputAttachmentUtils';
 import { resolveChatInputPlaceholder } from './chatInputPlaceholder';
 import { resolveChatInputPrimaryActionMode, shouldShowComposerVoiceAction } from './chatInputPrimaryAction';
+import { notifyChatSendFailure, subscribeChatSendFailure } from './chatSendFailure';
 import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
 
@@ -158,6 +160,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const composerRef = useRef<HTMLDivElement>(null);
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const [submissionVersion, setSubmissionVersion] = useState(0);
+  // "Not sent" line below the input. A submitted draft either leaves the input because the
+  // send path took it, or it stays (or comes back) with the reason shown here.
+  const [notSent, setNotSent] = useState<{ reason: string; text: string } | null>(null);
+  const submittedDraftRef = useRef<{ text: string; taken: boolean; at: number } | null>(null);
+  const submitCheckTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const draftRef = useRef(followUpMessage);
+  draftRef.current = followUpMessage;
+  const submitDraftRef = useRef<(source: 'enter_key' | 'send_button', latestMessage: string) => void>(() => {});
   const audioLevel = Math.max(voiceState.micAudioLevel, voiceState.isTTSPlaying ? voiceState.ttsAudioLevel : 0);
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   useMobileVoiceComposerFocus(composerRef, isVoiceActive);
@@ -331,22 +341,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
-        if (!followUpDisabled) {
-          const latestMessage = event.currentTarget.textContent ?? followUpMessage;
-          flushSync(() => {
-            onMessageChange(latestMessage);
-          });
-          analyticsService.trackEvent('chat_send_key_submit', {
-            session_id: sessionId,
-            key: 'enter',
-            message_length: latestMessage.trim().length,
-          });
-          setSubmissionVersion(version => version + 1);
-          onSendClick(latestMessage);
-        }
+        submitDraftRef.current('enter_key', event.currentTarget.textContent ?? followUpMessage);
       }
     },
-    [followUpDisabled, followUpMessage, onMessageChange, onSendClick, sessionId]
+    [followUpMessage]
   );
   const handleCloseQueueDialog = useCallback(() => {
     analyticsService.trackEvent('chat_queue_dialog_closed', {
@@ -413,6 +411,100 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
+  const isSendingRef = useRef(isSending);
+  isSendingRef.current = isSending;
+  const failSend = useCallback((reason: string, text: string, alreadyLogged = false) => {
+    clearTimeout(submitCheckTimerRef.current);
+    submittedDraftRef.current = null;
+    setNotSent({ reason, text: text.trim() });
+    if (alreadyLogged) return;
+    // The dock and the expanded pane both mark their chat with its device and employee.
+    let identity: unknown[] = [];
+    try {
+      identity = JSON.parse(composerRef.current?.closest<HTMLElement>('[data-chat-identity]')?.dataset.chatIdentity ?? '[]');
+    } catch { /* Ids are optional in the log line. */ }
+    const conversation = useSessionConversationStore.getState().getConversation(sessionId);
+    notifyChatSendFailure({
+      sessionId,
+      deviceId: typeof identity[0] === 'string' ? identity[0] : conversation?.sessionContext?.deviceId ?? null,
+      employeeId: typeof identity[1] === 'string' ? identity[1]
+        : conversation?.employeeId ?? useSessionStreamingStore.getState().activeSessions[sessionId]?.employeeId ?? null,
+    }, reason);
+  }, [sessionId]);
+  // Enter and the send button both submit through here, so they cannot disagree about
+  // whether a follow-up is sent now or queued behind the running turn.
+  const queueFollowUp = primaryActionMode === 'enqueue' && Boolean(enqueuePendingMessage);
+  const submitDraft = useCallback((source: 'enter_key' | 'send_button', latestMessage: string) => {
+    // iOS can deliver the tap before React has acknowledged the latest input event, so
+    // draft clearing must compare against the text being sent.
+    flushSync(() => {
+      onMessageChange(latestMessage);
+    });
+    const text = latestMessage.trim();
+    if (!text && pendingAttachments.length === 0) return;
+    if (queueFollowUp ? todo?.queueDisabled === true : followUpDisabled) {
+      failSend('This chat cannot take a message right now. Try again in a moment.', text);
+      return;
+    }
+    analyticsService.trackEvent(
+      source === 'enter_key' ? 'chat_send_key_submit' : queueFollowUp ? 'chat_enqueue_button_clicked' : 'chat_send_button_clicked',
+      {
+        session_id: sessionId,
+        message_length: text.length,
+        ...(source === 'enter_key' ? { key: 'enter' } : {}),
+        has_attachment: pendingAttachments.length > 0 ? 1 : 0,
+        attachment_count: pendingAttachments.length,
+      }
+    );
+    setSubmissionVersion(version => version + 1);
+    setNotSent(null);
+    clearTimeout(submitCheckTimerRef.current);
+    submittedDraftRef.current = text ? { text, taken: false, at: Date.now() } : null;
+    if (queueFollowUp) void enqueuePendingMessage?.(latestMessage);
+    else onSendClick(latestMessage);
+    if (!text) return;
+    // A send path that returns without taking the draft and without reporting leaves the
+    // text in the input. Say so instead of leaving the person to guess.
+    let checks = 0;
+    const check = () => {
+      const submitted = submittedDraftRef.current;
+      if (!submitted || submitted.taken || submitted.text !== text || draftRef.current.trim() !== text) return;
+      if (isSendingRef.current && ++checks < 10) {
+        submitCheckTimerRef.current = setTimeout(check, 1500);
+        return;
+      }
+      if (!isSendingRef.current) failSend('This chat was not ready for the message. Press Enter to try again.', text);
+    };
+    submitCheckTimerRef.current = setTimeout(check, 1500);
+  }, [pendingAttachments.length, enqueuePendingMessage, failSend, followUpDisabled, onMessageChange, onSendClick,
+    queueFollowUp, sessionId, todo?.queueDisabled]);
+  submitDraftRef.current = submitDraft;
+  useEffect(() => subscribeChatSendFailure(sessionId, reason => {
+    const submitted = submittedDraftRef.current;
+    const text = submitted?.text ?? draftRef.current.trim();
+    // The send path normally restores the draft itself; never leave the input empty after a failure.
+    if (submitted && !draftRef.current.trim()) onMessageChange(submitted.text);
+    failSend(reason, text, true);
+  }), [failSend, onMessageChange, sessionId]);
+  useEffect(() => {
+    const draft = followUpMessage.trim();
+    const submitted = submittedDraftRef.current;
+    if (submitted) {
+      if (!draft) submitted.taken = true;
+      else if (submitted.taken && draft === submitted.text && Date.now() - submitted.at < 60_000) {
+        // Taken, then handed back: the send failed without naming a reason.
+        failSend('The computer did not confirm the message.', submitted.text);
+        return;
+      }
+    }
+    setNotSent(current => (current && current.text !== draft ? null : current));
+  }, [failSend, followUpMessage]);
+  useEffect(() => {
+    clearTimeout(submitCheckTimerRef.current);
+    submittedDraftRef.current = null;
+    setNotSent(null);
+    return () => clearTimeout(submitCheckTimerRef.current);
+  }, [sessionId]);
   const actionButtonSizeClass = isInlineLayout
     ? 'h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 overflow-visible'
     : 'h-8 w-8 min-h-8 min-w-8 shrink-0 overflow-visible';
@@ -437,7 +529,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       };
     });
   }, [pendingAttachments]);
-  const attachmentCount = pendingAttachments.length;
 
   const handleDroppedFiles = useCallback(
     (files: File[]) => {
@@ -554,28 +645,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     else requestVoiceStart(sessionId);
   }, [isVoiceActive, requestVoiceStart, requestVoiceStop, sessionId, voiceAvailable, showError]);
   const handlePrimaryActionClick = useCallback(() => {
-    const latestMessage = composerRef.current?.textContent ?? followUpMessage;
-    // iOS can deliver the tap before React has acknowledged the latest input event.
-    // Match keyboard submission so draft clearing compares against the text being sent.
-    flushSync(() => {
-      onMessageChange(latestMessage);
-    });
-    analyticsService.trackEvent('chat_send_button_clicked', {
-      session_id: sessionId,
-      message_length: followUpMessage.trim().length,
-      has_attachment: pendingAttachment ? 1 : 0,
-      attachment_count: attachmentCount,
-    });
-    setSubmissionVersion(version => version + 1);
-    onSendClick(latestMessage);
-  }, [
-    attachmentCount,
-    followUpMessage,
-    onMessageChange,
-    onSendClick,
-    pendingAttachment,
-    sessionId,
-  ]);
+    submitDraft('send_button', composerRef.current?.textContent ?? followUpMessage);
+  }, [followUpMessage, submitDraft]);
   const voiceModeButton = (<VoiceWaveButton
               onClick={handleVoiceActionClick}
               disabled={false}
@@ -756,15 +827,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               <>
                 {primaryActionMode === 'enqueue' ? (
                   <button
-                    onClick={() => {
-                      analyticsService.trackEvent('chat_enqueue_button_clicked', {
-                        session_id: sessionId,
-                        message_length: trimmedMessage.length,
-                      });
-                      void enqueuePendingMessage?.(
-                        composerRef.current?.textContent ?? followUpMessage
-                      );
-                    }}
+                    onClick={handlePrimaryActionClick}
                     disabled={todo?.queueDisabled}
                     className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60`}
                     type="button"
@@ -802,6 +865,16 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               </>
             )}
           </div>
+        </div>
+        {/* Reserved line: a failed send is explained below the input without moving it. */}
+        <div
+          className="h-4 truncate px-2 text-xs leading-4 text-red-600 dark:text-red-300"
+          style={{ marginTop: 2, marginBottom: -4 }}
+          data-send-state={notSent ? 'failed' : 'idle'}
+        >
+          {notSent ? (
+            <span role="alert" title={`Not sent. ${notSent.reason}`}>Not sent. {notSent.reason}</span>
+          ) : null}
         </div>
       </div>
       {/* Todo List Dialog */}

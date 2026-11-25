@@ -6,6 +6,9 @@
  *   [aglit-action-failed] {...}  a control a person pressed did not do what it said
  *                                (Cancel task, Reassign, Approve…); written by the card that ran it
  *
+ *   [aglit-send-failed] {...}    a typed chat message did not reach the device; its composer
+ *                                keeps the text and shows "Not sent" with the same reason
+ *
  * After the prefix comes one JSON object on the same line:
  *   what     stable name of the surface or action: "chat-pane", "dock-chat", "cancel-task"
  *   reason   why, in plain words, when known
@@ -19,12 +22,13 @@
  */
 export const LOAD_FAILED_PREFIX = '[aglit-load-failed]';
 export const ACTION_FAILED_PREFIX = '[aglit-action-failed]';
+export const SEND_FAILED_PREFIX = '[aglit-send-failed]';
 
 export type FailureIds = {
   ticket?: string | null; deviceId?: string | null; employeeId?: string | null; sessionId?: string | null;
 };
 export type FailureDetail = FailureIds & { what: string; reason?: string; waitedMs?: number };
-export type FailureRecord = { kind: 'load' | 'action'; what: string; reason: string; at: string; waitedMs?: number } & {
+export type FailureRecord = { kind: 'load' | 'action' | 'send'; what: string; reason: string; at: string; waitedMs?: number } & {
   [Id in keyof FailureIds]?: string;
 };
 
@@ -55,3 +59,6 @@ function report(kind: FailureRecord['kind'], prefix: string, detail: FailureDeta
 export const reportLoadFailure = (detail: FailureDetail) => report('load', LOAD_FAILED_PREFIX, detail);
 /** A control a person pressed did not do what it said. Call once per failed attempt. */
 export const reportActionFailure = (detail: FailureDetail) => report('action', ACTION_FAILED_PREFIX, detail);
+/** A typed chat message did not reach the device. Call once per failed send. */
+export const reportSendFailure = (detail: FailureIds & { reason?: string }) =>
+  report('send', SEND_FAILED_PREFIX, { what: 'chat-message', ...detail });

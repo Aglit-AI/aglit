@@ -23,6 +23,7 @@ import { resolveInvocationEmployeeId, resolveSessionActionEmployeeId } from './r
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
+import { notifyChatSendFailure } from '../shared/chatSendFailure';
 
 // A send that fails in transport (dropped connection, network change, release swap,
 // busy gateway) is re-posted with the same message ID. The owning device recognizes
@@ -152,11 +153,23 @@ export const useChatInputStream = (
       } = payload;
       let deliveryFailureReported = false;
       let rollbackLocalTurn: (() => void) | undefined;
-      const reportDeliveryFailure = () => {
+      // With a reason, the chat's composer shows it below its input ("Not sent"); a toast is
+      // the fallback when no composer for that chat is on screen. Paths that hand the message
+      // to the queue pass no reason here because the queue reports its own.
+      const reportDeliveryFailure = (
+        failure?: { reason: string; sessionId?: string | null; employeeId?: string | null }
+      ) => {
         if (deliveryFailureReported) return;
         deliveryFailureReported = true;
         rollbackLocalTurn?.();
         onDeliveryFailure?.();
+        if (!failure) return;
+        const shown = notifyChatSendFailure({
+          sessionId: failure.sessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null,
+          employeeId: failure.employeeId ?? currentSession?.employeeId ?? employeeId ?? null,
+          deviceId: deviceId ?? null,
+        }, failure.reason);
+        if (!shown) showError(failure.reason);
       };
       const trimmed = resolveChatSendText(userMessage, Boolean(attachments?.length));
       if (!trimmed) {
@@ -182,8 +195,7 @@ export const useChatInputStream = (
       );
       const isPublicRemoteContext = runtimeAPI.isSharedRemoteContext() || isScopedRemoteContext;
       if (isPublicRemoteContext && activeSessionId && !invocationDeviceId) {
-        showError('Unable to send message because the session device could not be resolved.');
-        reportDeliveryFailure();
+        reportDeliveryFailure({ reason: 'The computer for this chat could not be resolved.' });
         return;
       }
       const isKnownEndedSession = Boolean(activeSessionId && endedSessionsMap[activeSessionId]);
@@ -529,10 +541,9 @@ export const useChatInputStream = (
           console.error('❌ Failed to initialise session', error);
           setLoading(false);
           isSendingRef.current = false;
-          showError(
-            error instanceof Error ? error.message : 'Unable to start session. Please try again.'
-          );
-          reportDeliveryFailure();
+          reportDeliveryFailure({
+            reason: error instanceof Error && error.message ? error.message : 'The chat could not be started.',
+          });
           return;
         }
       }
@@ -540,7 +551,7 @@ export const useChatInputStream = (
       if (!resolvedSessionId) {
         setLoading(false);
         isSendingRef.current = false;
-        reportDeliveryFailure();
+        reportDeliveryFailure({ reason: 'The chat could not be started.' });
         return;
       }
 
@@ -566,8 +577,10 @@ export const useChatInputStream = (
       if (!normalizedInvocationEmployeeId) {
         setLoading(false);
         isSendingRef.current = false;
-        showError('Unable to send message because the session agent could not be resolved.');
-        reportDeliveryFailure();
+        reportDeliveryFailure({
+          reason: 'The employee for this chat could not be resolved.',
+          sessionId: resolvedSessionId,
+        });
         return;
       }
       const normalizedInvocationAgentName =
@@ -1025,11 +1038,21 @@ export const useChatInputStream = (
                     }
                   : previous
               );
-              reportDeliveryFailure();
+              reportDeliveryFailure({
+                reason: error instanceof Error && error.message ? error.message : 'The computer rejected the message.',
+                sessionId: resolvedSessionId,
+                employeeId: normalizedInvocationEmployeeId,
+              });
             }
             const hasRetryRemaining = !explicitlyRejected && attempt < maxRetries;
             if (!hasRetryRemaining) {
-              if (!receivedStreamEvent) reportDeliveryFailure();
+              if (!receivedStreamEvent) {
+                reportDeliveryFailure({
+                  reason: error instanceof Error && error.message ? error.message : 'The computer did not answer.',
+                  sessionId: resolvedSessionId,
+                  employeeId: normalizedInvocationEmployeeId,
+                });
+              }
               handleError(error);
               break;
             }

@@ -21,6 +21,7 @@ import {
 import { resolveSessionActionEmployeeId } from './resolveInvocationEmployeeId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
+import { type ChatSendFailureIds, notifyChatSendFailure } from '../shared/chatSendFailure';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS = 15000;
@@ -138,13 +139,22 @@ export const useChatInputQueue = (runtime: any) => {
       if (!trimmed) {
         return false;
       }
+      // The chat's composer shows the reason below its input; a toast is the fallback
+      // when no composer for that chat is on screen.
+      const reportNotSent = (reason: string, ids: ChatSendFailureIds) => {
+        if (options.replayingPersistedMessage) return;
+        if (!notifyChatSendFailure(ids, reason)) showError(reason);
+      };
 
       const activeSessionId =
         options.sessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
       if (!activeSessionId) {
         console.warn('[ChatDialogController] Queue message aborted: missing session id', {
         });
-        showError(options.noSessionMessage ?? 'Start the session before queuing a message.');
+        reportNotSent(options.noSessionMessage ?? 'Start the session before queuing a message.', {
+          employeeId: options.employeeId,
+          deviceId,
+        });
         return false;
       }
 
@@ -154,6 +164,11 @@ export const useChatInputQueue = (runtime: any) => {
         if (!isQueueSubmissionLatchStale(queueStartedAt, queueClockNow)) {
           console.warn('[ChatDialogController] Queue message skipped: submission in progress', {
             sessionId: activeSessionId,
+          });
+          reportNotSent('The previous message is still being sent. Try again in a moment.', {
+            sessionId: activeSessionId,
+            employeeId: options.employeeId,
+            deviceId,
           });
           return false;
         }
@@ -179,7 +194,10 @@ export const useChatInputQueue = (runtime: any) => {
         (runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) &&
         !actionDeviceId
       ) {
-        showError('Unable to send message because the session device could not be resolved.');
+        reportNotSent('The computer for this chat could not be resolved.', {
+          sessionId: activeSessionId,
+          employeeId: options.employeeId,
+        });
         return false;
       }
       const activeEmployeeId = resolveSessionActionEmployeeId(
@@ -189,7 +207,10 @@ export const useChatInputQueue = (runtime: any) => {
         null
       );
       if (!activeEmployeeId) {
-        showError('Unable to send message because the session agent could not be resolved.');
+        reportNotSent('The employee for this chat could not be resolved.', {
+          sessionId: activeSessionId,
+          deviceId: actionDeviceId,
+        });
         return false;
       }
       const actionCacheKey =
@@ -352,7 +373,10 @@ export const useChatInputQueue = (runtime: any) => {
         });
         rollbackLocalTurn();
         console.error('❌ [ChatDialog] Queued message retry exhausted:', error);
-        showError('Failed to send follow-up message. Please try again.');
+        reportNotSent(
+          error instanceof Error && error.message ? error.message : 'The computer did not accept the message.',
+          { sessionId: activeSessionId, employeeId: activeEmployeeId, deviceId: actionDeviceId }
+        );
       };
 
       const markQueuedMessageDelivered = (toast?: string) => {

@@ -83,7 +83,8 @@ export const ToastContainer = memo(function ToastContainer({
   if (toasts.length === 0) return null;
 
   const content = (
-    <div className="fixed bottom-10 right-6 lg:right-6 pointer-events-none z-[100010]">
+    // Sits above the chat composer row: a toast over the input takes the click meant for it.
+    <div className="fixed bottom-28 right-6 lg:right-6 pointer-events-none z-[100010]">
       <div className="pointer-events-auto space-y-2">
         {toasts.map(toast => (
           <ToastNotification key={toast.id} toast={toast} onClose={() => onRemoveToast(toast.id)} />

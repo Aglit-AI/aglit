@@ -60,7 +60,8 @@ export const ErrorToastContainer = memo(function ErrorToastContainer({
   if (errors.length === 0) return null;
 
   return (
-    <div className="fixed bottom-10 right-6 z-50 space-y-2">
+    // Sits above the chat composer row: a toast over the input takes the click meant for it.
+    <div className="fixed bottom-28 right-6 z-50 space-y-2">
       {errors.map(error => (
         <ErrorToast
           key={error.id}
