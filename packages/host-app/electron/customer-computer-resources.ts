@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
-import { parseComputerSetupResources, type ComputerSetupResourceOffer } from '../../host-setup-shared/src/contracts/customer-computer-resources';
+import { computerSetupDefaultDiskGB, parseComputerSetupResources, type ComputerSetupResourceOffer } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 
 /** Re-read native capacity immediately before creation; the renderer grants no authority. */
 export async function readComputerSetupResources(profile: string): Promise<ComputerSetupResourceOffer> {
@@ -16,7 +16,7 @@ export async function readComputerSetupResources(profile: string): Promise<Compu
   const defaults = {
     cpuCount: Math.min(maximum.cpuCount, Math.max(2, Math.floor(os.cpus().length / 4))),
     memoryMiB: Math.min(maximum.memoryMiB, Math.max(4096, Math.floor(freeMemoryMiB / 4 / 1024) * 1024)),
-    diskGB: Math.min(maximum.diskGB, 64),
+    diskGB: Math.max(minimum.diskGB, Math.min(maximum.diskGB, computerSetupDefaultDiskGB)),
   };
   return { defaults, minimum, maximum };
 }
