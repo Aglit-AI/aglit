@@ -1,5 +1,6 @@
 import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Bell, ChevronLeft, ChevronRight, Inbox, Rocket, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
@@ -17,7 +18,7 @@ import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
-import { ChatScreenStage, glassPillClass, type StageChrome } from './notifications/ChatScreenStage';
+import { ChatScreenStage, glassPillClass, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
 import { ChatTodoButton } from './notifications/ChatTodoButton';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
@@ -108,14 +109,46 @@ function NotificationPager({ index, total, disabled, onNavigate }: {
 }
 
 /** The card's first line: the original chat and its to-dos. */
-function StageHeader({ chat, error, todos }: {
+/** How long ago, short: "Just now", "12m ago", "3h ago", "2d ago". */
+export function ageLabel(at: string | undefined, now = Date.now()) {
+  const time = at ? Date.parse(at) : NaN;
+  if (Number.isNaN(time)) return null;
+  const minutes = Math.floor(Math.max(0, now - time) / 60_000);
+  return minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes}m ago`
+    : minutes < 1_440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1_440)}d ago`;
+}
+
+/**
+ * The card's age; refreshes each minute while shown. The full date and time is on hover.
+ * A computer that does not send the time yet: the chat's last activity stands in.
+ */
+function NotificationAge({ at, scope }: { at?: string; scope?: { deviceId: string; employeeId: string; sessionId: string } }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
+  const activity = useQuery({
+    queryKey: ['notification-chat-age', scope?.deviceId, scope?.employeeId, scope?.sessionId],
+    queryFn: ({ signal }) => readChatActivity(scope!, signal),
+    enabled: !at && Boolean(scope), staleTime: 60_000, retry: false,
+  });
+  const time = at ?? (activity.data || undefined);
+  const label = ageLabel(time, now);
+  if (!label || !time) return null;
+  return <time dateTime={time} title={new Date(time).toLocaleString()} className="shrink-0 whitespace-nowrap tabular-nums">{label}</time>;
+}
+
+function StageHeader({ chat, error, todos, at, scope }: {
   chat: ReactNode; error?: string;
   /** The chat's to-do checklist, to see what was done before answering. */
   todos?: ReactNode;
+  /** When this needed the person: the request time, or the Employee's last message. */
+  at?: string;
+  /** The chat, to read its last activity when the computer sent no time. */
+  scope?: { deviceId: string; employeeId: string; sessionId: string };
 }) {
   return <div className="space-y-1">
     <div className="flex min-h-7 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
       <div className="min-w-0 flex-1">{chat}</div>
+      <NotificationAge at={at} scope={scope} />
       {todos}
     </div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
@@ -466,7 +499,7 @@ export function ApprovalOversightDialog({
             };
             return <OversightReviewChat key={currentKey} row={current.row}
               onUnavailable={() => hide(false)} onCompleted={() => hide(true)} onSend={sendReview}
-              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat}
+              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} at={current.row.lastReplyAt} scope={current.row}
                 todos={<ChatTodoButton deviceId={current.row.deviceId} employeeId={current.row.employeeId} sessionId={current.row.sessionId} />} /> }} />;
           }
           if (selected.kind === 'stuck') {
@@ -482,12 +515,12 @@ export function ApprovalOversightDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat}
+              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} at={stuck.row.lastReplyAt} scope={stuck.row}
                 todos={<ChatTodoButton deviceId={stuck.row.deviceId} employeeId={stuck.row.employeeId} sessionId={stuck.row.sessionId} />} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error}
+            chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error} at={selected.row.requestedAt}
               todos={<ChatTodoButton deviceId={selected.row.deviceId} employeeId={selected.row.employeeId} sessionId={selected.row.sessionId} />} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;

@@ -27,7 +27,7 @@ export type AttentionTodo = Pick<SessionTodoItem,
  * Absent fields mean the device did not include them (old device, failed or slow read,
  * frame budget); the client then reads them itself.
  */
-type CardDetail = { lastReply?: string; lastReplyTruncated?: boolean };
+type CardDetail = { lastReply?: string; lastReplyTruncated?: boolean; lastReplyAt?: string };
 export type TodoAttention = {
   openTodoChats: Array<TodoCandidate & CardDetail & { openTodoCount: number; openTodos?: AttentionTodo[] }>;
   reviewChats: Array<TodoCandidate & CardDetail & { todos?: AttentionTodo[] }>;
@@ -88,7 +88,7 @@ export class TodoAttentionProjection {
   private memo?: { generation: number; value: Promise<TodoAttention> };
   private readonly todoReads = new Map<string, CachedRead<unknown>>();
   private readonly owners = new Map<string, CachedRead<boolean>>();
-  private readonly replies = new Map<string, CachedRead<string | null>>();
+  private readonly replies = new Map<string, CachedRead<{ text: string; at?: string } | null>>();
   private readonly listeners = new Set<() => void>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
 
@@ -208,7 +208,7 @@ export class TodoAttentionProjection {
   }
 
   /** The Employee's latest visible reply; null when the chat has none. */
-  private latestReply(employeeId: string, sessionId: string): Promise<string | null> {
+  private latestReply(employeeId: string, sessionId: string): Promise<{ text: string; at?: string } | null> {
     return this.cachedRead(this.replies, `${employeeId}\0${sessionId}`, async () => {
       const conversation = await this.deps.conversations.getConversationById(sessionId, employeeId, {
         includeMessages: true, includeToolExecutions: false, includeFullToolData: false,
@@ -217,10 +217,15 @@ export class TodoAttentionProjection {
       if (conversation?.employeeId !== employeeId) throw new Error('Chat owner changed');
       const messages = conversation.messages ?? [];
       for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const message = messages[index] as { role?: string; hidden?: boolean; messageType?: string; content?: unknown };
+        const message = messages[index] as { role?: string; hidden?: boolean; messageType?: string; content?: unknown;
+          timestamp?: unknown; createdAt?: unknown };
         if (message?.role !== 'assistant' || message.hidden || (message.messageType && message.messageType !== 'message')) continue;
         const text = messageText(message.content);
-        if (text) return text;
+        if (!text) continue;
+        // When the Employee last spoke: the card's age.
+        const stamp = message.timestamp ?? message.createdAt;
+        const time = typeof stamp === 'number' || typeof stamp === 'string' ? new Date(stamp) : null;
+        return { text, ...(time && !Number.isNaN(time.getTime()) ? { at: time.toISOString() } : {}) };
       }
       // An older page may still hold the reply; let the client page through it.
       if (conversation.sessionContext?.hasOlderMessages) throw new Error('Reply is on an older page');
@@ -241,8 +246,9 @@ export class TodoAttentionProjection {
         read.then(() => this.invalidate(), () => undefined);
         return {};
       }
-      const text = reply ?? '';
-      return { lastReply: clip(text, REPLY_MAX_CHARS), ...(text.length > REPLY_MAX_CHARS ? { lastReplyTruncated: true } : {}) };
+      const text = reply?.text ?? '';
+      return { lastReply: clip(text, REPLY_MAX_CHARS), ...(text.length > REPLY_MAX_CHARS ? { lastReplyTruncated: true } : {}),
+        ...(reply?.at ? { lastReplyAt: reply.at } : {}) };
     } catch {
       return {};
     } finally {
