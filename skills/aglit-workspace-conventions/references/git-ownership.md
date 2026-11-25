@@ -15,8 +15,8 @@ Allen's November 6, 2026 [Agentic Dev Swarm setup](../../agentic-dev-swarm/SKILL
 ## Staging Monorepo SMB Access
 
 - Agle hosts the canonical checkout at `/Users/allen/Projects/monorepo`. On another team device, open the active Monorepo registration in `aglit-ai-staging` by project identity and verify that the path is the SMB mount. A similarly named local folder, retained copy, or separate clone is not the shared checkout.
-- All SMB clients edit the same files and Git metadata on Agle. Use path ownership to avoid overlapping writes; a Git lock does not reserve working files for an agent.
-- Publish owned paths with `node scripts/dev/commit-owned-paths.cjs --branch dev-swarm -F msg.txt -- <paths>`. Do not use a separate `lockf` window or move the checked-out branch by hand. Before a handoff, verify that the recipient can open the same mounted checkout.
+- All SMB clients edit the same files on Agle. Git metadata stays on Agle: the share hides `.git`, and nobody clones the repository on another device. Use path ownership to avoid overlapping writes; a Git lock does not reserve working files for an agent.
+- Publish owned paths from any device with `node scripts/dev/commit-via-leader.cjs --branch dev-swarm -F msg.txt -- <paths>`. On Agle it runs `commit-owned-paths.cjs`; elsewhere Agle commits for you when its copy of each path matches yours, and `commit-via-leader.cjs status|diff|log|blame -- <paths>` answers Git questions. Do not use a separate `lockf` window or move the checked-out branch by hand. Before a handoff, verify that the recipient can open the same mounted checkout.
 
 ## Keep dev-swarm aligned with GitHub
 
