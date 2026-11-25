@@ -15,6 +15,8 @@
 //                           schemas (packages/host-app/scripts/check-managed-viewer-policy.cjs)
 //   mobile-interface-prep   packages/types generate:interfaces runs a command the
 //                           mobile build source refuses (scripts/mobile/prepare-build-source.cjs)
+//   cli-release-files       a file the CLI publishes requires a CLI file its closed
+//                           list leaves out (scripts/deploy/npm-package-release.cjs)
 //
 // Reads Git objects only (no checkout, install or build), so it takes seconds.
 // Build and type checks of the merged tree are verify-merge-tree.cjs.
@@ -236,6 +238,41 @@ function mobileInterfacePrepGuard(context) {
   return findings;
 }
 
+// The npm CLI publishes a closed file list. Its publication check refuses a
+// shipped file whose relative require does not resolve inside that list
+// (RELEASE_LOCAL_MODULE_MISSING; e40f660221 failed so at publish-staging).
+// Same rule, read from the pushed commit, so the missing file is named here.
+const CLI_RELEASE = 'scripts/deploy/npm-package-release.cjs';
+const CLI_REQUIRE = /\brequire\s*\(\s*(['"])(\.\.?\/[^'"\r\n]+)\1\s*\)/g;
+function cliReleaseFilesGuard(context) {
+  if (![...context.diff.keys()].some(file => file === CLI_RELEASE || file.startsWith('packages/cli/'))) return [];
+  const text = context.git.blob(context.commit, CLI_RELEASE);
+  if (text === null) return [];
+  // The list is plain arrays and pushes between these two lines of the script.
+  const start = text.indexOf('\nconst files = ['), end = text.indexOf('\nfunction sourceFiles(');
+  if (start < 0 || end < start) throw Error(`${CLI_RELEASE}: closed file list not found`);
+  const { files, featureFiles } = new Function(`'use strict';${text.slice(start, end)}\nreturn { files, featureFiles };`)();
+  const tree = context.tree(), present = name => tree.has(`packages/cli/${name}`);
+  // sourceFiles(): later additions ship only when the revision has them.
+  const shipped = new Set(files.filter(name => !featureFiles.has(name) || present(name)));
+  const findings = new Set();
+  for (const name of [...shipped].filter(name => name.endsWith('.cjs'))) {
+    const source = context.git.blob(context.commit, `packages/cli/${name}`);
+    if (source === null) { findings.add(`${CLI_RELEASE} ships packages/cli/${name}, which does not exist`); continue; }
+    for (const [, , specifier] of source.matchAll(CLI_REQUIRE)) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(name), specifier));
+      if (target === '..' || target.startsWith('../')) continue; // Source-only adapters outside packages/cli are not shipped.
+      const candidates = [target, ...['.js', '.json', '.node'].map(ext => target + ext), ...['js', 'json', 'node'].map(ext => `${target}/index.${ext}`)];
+      if (candidates.some(candidate => shipped.has(candidate))) continue;
+      const exists = candidates.find(present);
+      findings.add(exists
+        ? `packages/cli/${name} requires ${JSON.stringify(specifier)}, but the CLI publication leaves out packages/cli/${exists}; add it to the closed file list in ${CLI_RELEASE}`
+        : `packages/cli/${name} requires ${JSON.stringify(specifier)}, which does not exist in packages/cli`);
+    }
+  }
+  return [...findings];
+}
+
 const GUARDS = [
   ['revert', revertGuard],
   ['sdk-private-text', sdkPrivateTextGuard],
@@ -243,6 +280,7 @@ const GUARDS = [
   ['release-input-coverage', releaseInputCoverageGuard],
   ['viewer-policy-pins', viewerPolicyPinsGuard],
   ['mobile-interface-prep', mobileInterfacePrepGuard],
+  ['cli-release-files', cliReleaseFilesGuard],
 ];
 
 function runMergeGuards({ source, base, commit, allow = process.env.AGLIT_MERGE_GUARD_ALLOW ?? '' }) {
