@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import { Trophy } from 'lucide-react';
+import { GSD_FORMULA } from './FleetGsd';
 
 // At-a-glance comparison: one row per group, a 0–100 GSD score bar, and one cell per key metric
 // shaded on a single blue ramp where darker means better than the other rows (dark mode: brighter).
@@ -13,17 +14,15 @@ export type ScoreColumn<T> = {
   format(value: number): string;
 };
 type ScoreRow = { title: string; subtitle?: string; sessions: number };
-export type ScoredRow<T> = { row: T; score?: number; cells: Array<{ value?: number; level?: number }> };
+export type ScoredRow<T> = { row: T; score?: number; detail?: string; cells: Array<{ value?: number; level?: number }> };
 
 const LIGHT = ['bg-[#cde2fb]', 'bg-[#9ec5f4]', 'bg-[#6da7ec]', 'bg-[#2a78d6]', 'bg-[#184f95]'];
 const DARK = ['dark:bg-[#0d366b]', 'dark:bg-[#184f95]', 'dark:bg-[#256abf]', 'dark:bg-[#3987e5]', 'dark:bg-[#6da7ec]'];
 const INK = ['text-neutral-900 dark:text-white', 'text-neutral-900 dark:text-white', 'text-neutral-900 dark:text-white',
   'text-white dark:text-neutral-950', 'text-white dark:text-neutral-950'];
-// A score needs at least this many metrics with data, so one lucky column cannot top the board.
-const MIN_SCORED_CELLS = 3;
-
-/** Places each comparable row between the worst (0) and best (1) row on every column; the score is the average. */
-export function scoreRows<T extends ScoreRow>(rows: T[], columns: ScoreColumn<T>[], comparable: (row: T) => boolean): ScoredRow<T>[] {
+/** Shades each cell by where it sits between the worst and best comparable row; the score itself is absolute (see FleetGsd). */
+export function scoreRows<T extends ScoreRow>(rows: T[], columns: ScoreColumn<T>[], comparable: (row: T) => boolean,
+  score: (row: T) => number | undefined, detail: (row: T) => string): ScoredRow<T>[] {
   const ranges = columns.map(column => {
     const values = rows.filter(comparable).map(row => column.value(row)).filter((value): value is number => value !== undefined);
     return values.length > 1 ? { min: Math.min(...values), max: Math.max(...values) } : undefined;
@@ -37,8 +36,8 @@ export function scoreRows<T extends ScoreRow>(rows: T[], columns: ScoreColumn<T>
       const position = spread > 0 ? (value - range.min) / spread : 0.5;
       return { value, level: column.better === 1 ? position : 1 - position };
     });
-    const levels = cells.map(cell => cell.level).filter((level): level is number => level !== undefined);
-    return { row, cells, score: levels.length >= MIN_SCORED_CELLS ? Math.round(100 * levels.reduce((sum, level) => sum + level, 0) / levels.length) : undefined };
+    const value = comparable(row) ? score(row) : undefined;
+    return { row, cells, score: value, detail: value === undefined ? undefined : detail(row) };
   }).sort((left, right) => (right.score ?? -1) - (left.score ?? -1) || right.row.sessions - left.row.sessions);
 }
 
@@ -55,11 +54,11 @@ export function FleetScoreboard<T extends ScoreRow>({ scored, columns, heading }
       <div role="row" className={`${gridClass} pb-1.5 text-[11px] font-semibold leading-tight text-neutral-600 dark:text-neutral-300`}>
         <span role="columnheader">{heading}</span>
         <span role="columnheader" className="cursor-help underline decoration-dotted decoration-neutral-400 underline-offset-2"
-          title={`GSD score = 100 × average over the columns of (value − worst) ÷ (best − worst).\nWorst and best are taken across rows with 10+ chats, so 100 means best on every column and 0 worst on every one.\nColumns: ${columns.map(column => column.short).join(', ')}. A row needs 3+ columns with data to get a score.`}>GSD score</span>
+          title={`${GSD_FORMULA}\nRows need 10+ chats and linked tasks. Cell shading compares rows; the score does not.`}>GSD score</span>
         {columns.map(column => <span key={column.id} role="columnheader" title={`${column.label}: ${column.hint}`}
           className={`cursor-help truncate text-center underline decoration-dotted decoration-neutral-400 underline-offset-2 ${column.mobile ? '' : 'hidden sm:block'}`}>{column.short}</span>)}
       </div>
-      {scored.map(({ row, score, cells }) => {
+      {scored.map(({ row, score, detail, cells }) => {
         const leader = score !== undefined && score === leaderScore;
         return <div role="row" key={`${row.title}:${row.subtitle ?? ''}`} className={`${gridClass} border-t border-neutral-100 py-1.5 dark:border-neutral-800`}>
           <span role="cell" className="min-w-0">
@@ -71,7 +70,7 @@ export function FleetScoreboard<T extends ScoreRow>({ scored, columns, heading }
               {row.subtitle ? `${row.subtitle} · ` : ''}{row.sessions} chats
             </span>
           </span>
-          <span role="cell" className="flex min-w-0 items-center gap-1.5" title={score === undefined ? 'Too few chats or metrics to score' : `GSD score ${score} of 100`}>
+          <span role="cell" className="flex min-w-0 items-center gap-1.5" title={score === undefined ? 'Too few chats or no linked tasks to score' : `GSD ${score}: about ${score} of 100 tasks done on their own.\n${detail}`}>
             <span className="hidden h-2 min-w-0 flex-1 overflow-hidden rounded-full sm:block bg-neutral-200 dark:bg-neutral-700">
               {score !== undefined && <span className="block h-full rounded-full bg-[#2a78d6] dark:bg-[#3987e5]" style={{ width: `${Math.max(score, 3)}%` }} />}
             </span>

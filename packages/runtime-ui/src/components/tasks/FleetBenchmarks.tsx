@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
 import { FleetScoreboard, scoreRows, type ScoreColumn } from './FleetScoreboard';
+import { GsdTrend, gsdDetail, gsdScore } from './FleetGsd';
 
 type Device = P1EmployeeFleetHealthOutput['devices'][number];
 type Group = NonNullable<Device['model_benchmarks']>[number];
+type Day = NonNullable<Device['model_benchmark_days']>[number];
 type Counter = Exclude<keyof Group, 'model' | 'effort' | 'cost_usd' | 'cost_partial'>;
 
 // A group needs this many chats before it is compared with the others.
@@ -68,7 +70,7 @@ const METRICS: Metric[] = [
     format: value => `$${value.toFixed(2)}` },
 ];
 
-type Row = Group & { title: string; subtitle?: string };
+type Row = Group & { key: string; title: string; subtitle?: string };
 type ToolCount = NonNullable<Group['tools']>[number];
 
 // Adds tool + action counts from one more computer or employee into a group's list.
@@ -169,7 +171,12 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     return [metric.id, values.length > 1 ? (metric.better === 1 ? Math.max(...values) : Math.min(...values)) : undefined] as const;
   })), [compared]);
   const reporting = devices.filter(device => device.model_benchmarks).length;
-  const scored = useMemo(() => scoreRows(shown, BOARD_COLUMNS, group => group.sessions >= MIN_SESSIONS), [shown]);
+  const scored = useMemo(() => scoreRows(shown, BOARD_COLUMNS, group => group.sessions >= MIN_SESSIONS, gsdScore, gsdDetail), [shown]);
+  // The trend follows the same rows as the board: the largest few that have a score.
+  const trendSeries = useMemo(() => scored.filter(item => item.score !== undefined).sort((a, b) => b.row.sessions - a.row.sessions)
+    .map(item => ({ key: item.row.key, title: item.row.title })), [scored]);
+  const trendKey = useCallback((day: Day, device: Device) => view === 'employee' ? `${device.device_id}\u0000${day.employee_id}`
+    : view === 'model' ? day.model : `${day.model}\u0000${day.effort}`, [view]);
   const leader = scored[0]?.score !== undefined ? scored[0] : undefined;
   const filling = devices.filter(device => device.benchmark_history === 'running').map(device => device.name);
   const work = useMemo(() => {
@@ -187,7 +194,7 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
   return <div className="min-w-0 space-y-3">
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Tile label="Top score" value={leader ? leader.row.title : '–'}
-        detail={leader ? `GSD score ${leader.score} of 100` : `Needs ${MIN_SESSIONS}+ chats each`} />
+        detail={leader ? `GSD ${leader.score}: ~${leader.score} of 100 tasks done solo` : `Needs ${MIN_SESSIONS}+ chats each`} />
       <Tile label="Chats, past 7 days" value={totals.chats.toLocaleString()} detail={`${reporting} ${reporting === 1 ? 'computer' : 'computers'} reporting`} />
       <Tile label="Model working time" value={minutes(work.working)} detail={`+ ${minutes(work.waiting)} waiting on people`} />
       <Tile label="Hit a system failure" value={pct(totals.interrupted / totals.chats)} tone={totals.interrupted / totals.chats > 0.2 ? 'warn' : undefined}
@@ -212,6 +219,7 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     </div>
     {!shown.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">Nothing has {MIN_SESSIONS} chats yet.</p>}
     {shown.length > 0 && <FleetScoreboard scored={scored} columns={BOARD_COLUMNS} heading={VIEWS.find(option => option.id === view)?.heading ?? 'Model'} />}
+    {trendSeries.length > 0 && <GsdTrend devices={devices} series={trendSeries} keyOf={trendKey} />}
     {shown.length > 0 && <details>
       <summary className="cursor-pointer text-sm font-medium text-neutral-800 dark:text-neutral-200">
         Details per group <span className="font-normal text-neutral-500 dark:text-neutral-400">· every metric and tool mix; green is the best</span>

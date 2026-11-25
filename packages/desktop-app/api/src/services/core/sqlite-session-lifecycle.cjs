@@ -150,7 +150,8 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
         JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
         GROUP BY tools.employee_id, tools.session_id, tools.tool, tools.action`),
       // Same chats as the joins above, named the way the reader expects (employeeId, sessionId).
-      sessions: database.prepare(`SELECT employee_id AS employeeId, session_id AS sessionId FROM (${benchmarkSessions})`),
+      sessions: database.prepare(`SELECT employee_id AS employeeId, session_id AS sessionId, updated_at AS updatedAt
+        FROM chat_session_lifecycle WHERE updated_at >= @since`),
     };
     const scope = { since };
     return {

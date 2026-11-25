@@ -9,7 +9,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { TaskService } from '../task/task-service';
 import { readTaskListModelUsage } from '../task/task-session-lifecycle';
-import { readModelBenchmarks, type ModelBenchmark } from './model-benchmarks';
+import { readModelBenchmarks, type ModelBenchmark, type ModelBenchmarkDay } from './model-benchmarks';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { customerPhoneScope } from './customer-phone-scope';
@@ -33,6 +33,7 @@ type FleetDevice = {
   tasks?: { running: number; queued: number };
   employees?: EmployeeWeek[];
   model_benchmarks?: ModelBenchmark[];
+  model_benchmark_days?: ModelBenchmarkDay[];
   benchmark_history?: 'running' | 'done';
   free_disk_bytes?: number;
   last_error?: string;
@@ -186,7 +187,7 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     device_id: deviceId, name: assigned.find(device => device.deviceId === deviceId)?.displayName ?? name ?? 'This computer',
     availability: 'online', profile, version: app.getVersion(), free_disk_bytes: freeDisk,
     anywhere_access: config ? config.enableAnywhereAccess ? 'enabled' : 'disabled' : 'unknown', signed_in_accounts: accounts,
-    metrics: localMetrics(), tasks: taskStats?.tasks, employees: taskStats?.employees, model_benchmarks: benchmarks?.rows, benchmark_history: benchmarks?.history,
+    metrics: localMetrics(), tasks: taskStats?.tasks, employees: taskStats?.employees, model_benchmarks: benchmarks?.rows, model_benchmark_days: benchmarks?.days, benchmark_history: benchmarks?.history,
     controller_lease: profile === 'staging' ? stagingLease : current.lease, staging_pipelines: stagingPipelines, issues,
     last_error: catalog.catalogStatus === 'unavailable' ? 'Staging Pipeline catalog could not be read' :
       stagingError ?? current.lastError,
