@@ -36,6 +36,7 @@ function workerStartupFailure(phase: WorkerStartupPhase, error: unknown): void {
       'Actual native guest resources required': 'native-resources-unavailable',
       'Reviewed native guest Codex unavailable': 'native-codex-unavailable',
       'Native Mac VM required': 'native-mac-required',
+      'Current native capture setup required; run setup for this computer': 'capture-setup-required',
       'Fixed native guest profile required': 'guest-profile-mismatch',
       'Original native guest enrollment changed': 'guest-owner-changed',
       'Native guest models unavailable': 'model-worker-unavailable',
