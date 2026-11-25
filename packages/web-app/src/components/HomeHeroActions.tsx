@@ -44,20 +44,37 @@ export function DownloadPlatformLinks() {
   );
 }
 
-export function HomeHeroNavigation({ consoleHref, onConsoleClick }: { consoleHref: string; onConsoleClick: () => void }) {
+export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleIntent, onConsoleClick }: {
+  consoleHref: string;
+  consolePending: boolean;
+  onConsoleIntent: () => void;
+  onConsoleClick: () => void;
+}) {
   return (
     <div className="home-hero-navigation">
       <a href="/docs" className="home-hero-action-button">
         <BookOpen size={16} aria-hidden="true" />
         Docs
       </a>
-      <a href={consoleHref} className="home-hero-action-button home-hero-console-button" data-analytics-skip="true" onClick={event => {
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        onConsoleClick();
-      }}>
+      <a
+        href={consolePending ? undefined : consoleHref}
+        role="link"
+        tabIndex={0}
+        aria-busy={consolePending || undefined}
+        aria-disabled={consolePending || undefined}
+        className="home-hero-action-button home-hero-console-button"
+        data-analytics-skip="true"
+        onPointerEnter={onConsoleIntent}
+        onPointerDown={onConsoleIntent}
+        onFocus={onConsoleIntent}
+        onClick={event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          onConsoleClick();
+        }}
+      >
         <Terminal size={16} aria-hidden="true" />
-        Console
+        {consolePending ? 'Opening Console…' : 'Console'}
       </a>
     </div>
   );

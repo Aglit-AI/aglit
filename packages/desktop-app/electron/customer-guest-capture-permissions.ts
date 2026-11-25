@@ -1,4 +1,5 @@
 import {admittedCustomerDevelopmentSource} from './customer-development-control';
+import {miniComputerCliRuntime} from './mini-computer-environment';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -26,6 +27,11 @@ export async function ensureCustomerGuestCapturePermissions(deps: {
   if(process.platform!=='darwin'||deps.profile!==path.join(root,'profile'))throw Error('Native capture setup scope required');
   const live=async()=>{if(deps.signal.aborted)throw Error('Native capture setup cancelled');await deps.assertLive();};
   await live();
+  // A CLI-installed mini computer runs the ordinary Computer Use runtime. Host
+  // setup grants that signed runtime directly (managed-macos-customer-cli-permissions.py)
+  // and Screen Control reports its own readiness, so the packaged Desktop receipt,
+  // consent helper and baseline Node checked below do not exist there.
+  if(miniComputerCliRuntime){if(miniComputerCliRuntime.profile!==deps.profile)throw Error('Native capture setup scope required');return;}
   const development=admittedCustomerDevelopmentSource();
   if(development&&(development.guestUid!==deps.owner.guestUid||development.vmId!==deps.owner.vmId))throw Error('Original source permission owner required');
   development?.assertCurrent();

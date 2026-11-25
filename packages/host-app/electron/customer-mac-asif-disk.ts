@@ -7,9 +7,11 @@ const integer=(value:bigint)=>{need(value>=0n&&value<=BigInt(Number.MAX_SAFE_INT
 function read(fd:number,length:number,offset:number){const value=Buffer.alloc(length);let done=0;while(done<length){const n=fs.readSync(fd,value,done,length-done,offset+done);need(n>0);done+=n}return value}
 function write(fd:number,value:Buffer,offset:number){let done=0;while(done<value.length){const n=fs.writeSync(fd,value,done,value.length-done,offset+done);need(n>0);done+=n}}
 
-/** The admitted standalone ASIF v1 profile (512-byte sectors, 1-MiB chunks). All disk mutations retain the original
- * directory and data chunks until a new directory is durable. Only the stopped
- * original-VM custodian may open this with a writable descriptor.
+/** The admitted standalone ASIF v1 profile (512-byte sectors, 1-MiB chunks). Growth appends new data chunks and
+ * leaves the original data chunks in place; its commit then rewrites the active directory's existing chunk
+ * tables where they are, as Apple's driver does. The caller's verified recovery copy, not a second directory
+ * generation, is what protects an interrupted commit. Only the stopped original-VM custodian may open this
+ * with a writable descriptor.
  * Format reference: https://github.com/huven/asif-format (CC0), header version 1.
  * Unknown flags/sector states fail closed. No device attachment or private API. */
 export class OriginalAsifDisk {
@@ -72,8 +74,14 @@ export class OriginalAsifGrowth {
   }
   commit(){
     need(!this.committed);const original=this.original,directory=Buffer.from(original.directory);
-    for(const [index,table]of this.tables)directory.writeBigUInt64BE(BigInt(this.append(table)),8+index*8);
-    fs.fsyncSync(original.fd);directory.writeBigUInt64BE(original.sequence+1n,0);write(original.fd,directory,original.directoryOffsets[1-original.activeDirectory]);fs.fsyncSync(original.fd);
+    // Apple's driver keeps one live directory and updates its tables in place. A new generation in the other
+    // slot, with tables appended at the end of the file, made that driver move chunks and switch slots during the
+    // next guest session; when that session's close was cut short the newest directory pointed at chunks it had
+    // already released and the image lost its partition map (seen on macOS 27.2.1). Keep the single live
+    // generation instead: new data chunks are durable first, then each existing table is rewritten where it is.
+    fs.fsyncSync(original.fd);let moved=false;
+    for(const [index,table]of this.tables){const at=integer(directory.readBigUInt64BE(8+index*8));if(at)write(original.fd,table,at*original.chunkBytes);else{directory.writeBigUInt64BE(BigInt(this.append(table)),8+index*8);moved=true}}
+    fs.fsyncSync(original.fd);if(moved){write(original.fd,directory,original.directoryOffsets[original.activeDirectory]);fs.fsyncSync(original.fd)}
     const header=Buffer.from(original.header);header.writeBigUInt64BE(BigInt(this.targetBytes/original.sectorBytes),48);Buffer.from(randomUUID().replace(/-/g,''),'hex').copy(header,32);write(original.fd,header,0);fs.fsyncSync(original.fd);this.committed=true;
   }
 }

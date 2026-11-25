@@ -613,6 +613,9 @@ function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
 const HomeProductTour = lazy(() => import('./HomeProductTour').then(module => ({ default: module.HomeProductTour })));
 const HomeSandboxPreview = lazy(() => import('./HomeProductTour').then(module => ({ default: module.HomeSandboxPreview })));
 
+const requestConsoleEligibility = () => webPublicApiClient.invoke('/users/me/demo-eligibility', {});
+const CONSOLE_ELIGIBILITY_TTL_MS = 10_000;
+
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
   const {
@@ -626,6 +629,13 @@ function MarketingHomePage() {
     signOut,
     checkAuth,
   } = useAuth();
+  const [consolePending, setConsolePending] = useState(false);
+  const consolePendingRef = useRef(false);
+  const consoleEligibilityRef = useRef<{
+    user: typeof user;
+    request: ReturnType<typeof requestConsoleEligibility>;
+    expiresAt: number;
+  } | null>(null);
   useStartupSplash(!authLoading);
   useWebPushNotifications(!authLoading && isAuthenticated);
   const navigate = useNavigate();
@@ -1614,11 +1624,59 @@ function MarketingHomePage() {
     setDemoRequestSuccess(null);
   }, [isDemoRequestSubmitting]);
 
+  const getConsoleEligibility = useCallback(() => {
+    const cached = consoleEligibilityRef.current;
+    if (user && cached?.user === user && performance.now() < cached.expiresAt) {
+      return cached.request;
+    }
+    const request = requestConsoleEligibility();
+    if (user) {
+      const entry = { user, request, expiresAt: Infinity };
+      consoleEligibilityRef.current = entry;
+      void request.then(() => {
+        entry.expiresAt = performance.now() + CONSOLE_ELIGIBILITY_TTL_MS;
+      }, () => {
+        if (consoleEligibilityRef.current === entry) consoleEligibilityRef.current = null;
+      });
+    }
+    return request;
+  }, [user]);
+
+  const prefetchConsoleEligibility = useCallback(() => {
+    if (!authLoading && user && new URL(APP_ORIGIN).pathname === '/') {
+      void getConsoleEligibility().catch(() => {});
+    }
+  }, [authLoading, getConsoleEligibility, user]);
+
+  useEffect(() => {
+    prefetchConsoleEligibility();
+    return () => { consoleEligibilityRef.current = null; };
+  }, [prefetchConsoleEligibility]);
+
+  const finishConsolePress = useCallback(() => {
+    consolePendingRef.current = false;
+    setConsolePending(false);
+  }, []);
+
+  useEffect(() => {
+    const resetConsolePress = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        consoleEligibilityRef.current = null;
+        finishConsolePress();
+      }
+    };
+    window.addEventListener('pageshow', resetConsolePress);
+    return () => window.removeEventListener('pageshow', resetConsolePress);
+  }, [finishConsolePress]);
+
   const handleConsoleClick = useCallback(async () => {
+    if (consolePendingRef.current) return;
     const authenticated = Boolean(user || isAuthenticated);
     const appEntryUrl = new URL(getAppEntryUrl());
     const pathBasedConsole = new URL(APP_ORIGIN).pathname !== '/';
     if (pathBasedConsole && (authenticated || appEntryUrl.origin !== window.location.origin)) {
+      consolePendingRef.current = true;
+      setConsolePending(true);
       window.location.assign(appEntryUrl.href);
       return;
     }
@@ -1632,14 +1690,17 @@ function MarketingHomePage() {
       return;
     }
 
+    consolePendingRef.current = true;
+    setConsolePending(true);
     try {
-      const eligibility = await webPublicApiClient.invoke('/users/me/demo-eligibility', {});
+      const eligibility = await getConsoleEligibility();
       if ('eligible' in eligibility && eligibility.eligible === false) {
         setDemoEmail(user?.email ?? '');
         setDemoModalMode('ineligible');
         setDemoRequestError(null);
         setDemoRequestSuccess(null);
         setIsDemoModalOpen(true);
+        finishConsolePress();
         return;
       }
     } catch (error) {
@@ -1664,11 +1725,12 @@ function MarketingHomePage() {
           ? 'Your session expired. Sign in again to open the Console.'
           : 'We could not verify Console access. Please retry or sign in again.'
       );
+      finishConsolePress();
       return;
     }
 
     window.location.assign(getAppEntryUrl());
-  }, [isAuthenticated, openMarketingLoginDialog, signOut, user]);
+  }, [finishConsolePress, getConsoleEligibility, isAuthenticated, openMarketingLoginDialog, signOut, user]);
 
   const openRequestDemoFlow = useCallback(() => {
     trackEvent('request_demo_click', {
@@ -1918,7 +1980,12 @@ function MarketingHomePage() {
               </p>
               <HomeHeroInstallCommand />
             </div>
-            <HomeHeroNavigation consoleHref={getAppEntryUrl()} onConsoleClick={() => { void handleConsoleClick(); }} />
+            <HomeHeroNavigation
+              consoleHref={getAppEntryUrl()}
+              consolePending={consolePending}
+              onConsoleIntent={prefetchConsoleEligibility}
+              onConsoleClick={() => { void handleConsoleClick(); }}
+            />
             <HomeHeroTerrain />
           </div>
           {showProductTour && <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />}
