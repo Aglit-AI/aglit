@@ -24,6 +24,7 @@ import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, readReassignmentModel, type TaskReassignment } from './task-reassignment-state';
 
 import { requireReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
+import { notifyTaskHandoff } from './task-reassignment-notifications';
 
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function saveState(storage: FileStorageManager, value: TaskReassignment) {
@@ -206,11 +207,17 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       sourceName: roster.employees.find(entry => entry.local)?.name,
       destinationName: matches[0].name,
       fingerprint: matches[0].fingerprint, reason: args.reason as string, status: 'pending',
-      originalStatus: task.status, updatedAt: Date.now(), ...(project ? { project } : {}),
+      originalStatus: task.status, startedAt: Date.now(), updatedAt: Date.now(), ...(project ? { project } : {}),
       ...(modelSettings ? { modelSettings } : {}) };
     // Unsupported/old/offline destinations fail before touching the source.
-    const ready = await exchange(storage, value, 'preflight');
-    if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
+    let ready: Record<string, unknown>;
+    try {
+      ready = await exchange(storage, value, 'preflight');
+      if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
+    } catch (error) {
+      await notifyTaskHandoff(storage, { ...value, error: error instanceof Error ? error.message : 'Receiver unavailable' }, 'refused');
+      throw error;
+    }
     if (modelSettings && ready.model_settings_supported !== true)
       throw Error('The destination does not support reassignment with model and effort overrides.');
     await assertSource(storage, value);
@@ -218,6 +225,7 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     // Persist the fence before pausing, so another direct chat or scheduler launch
     // cannot race the transfer. A restart recovers this same durable intent.
     await saveState(storage, value);
+    await notifyTaskHandoff(storage, value, 'requested');
     await container.resolve(TaskExecutionService).pauseTaskRunForProviderRelease(sourceSessionId, 'Reassigning task: ' + value.reason);
     await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: 'Reassigning task: ' + value.reason });
     await releaseProviderInvocationsForSession(sourceSessionId, {
@@ -308,6 +316,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         if (activated.status !== 'activated') throw Error('Destination activation is not yet confirmed');
         current = { ...current, status: 'completed', updatedAt: Date.now(), retryAt: undefined, error: undefined };
         await saveState(storage, current);
+        await notifyTaskHandoff(storage, current, 'transferred');
         const snapshotFile = taskReassignmentPath(storage.userDataPath, current.taskId) + '.snapshot.gz';
         if (fs.existsSync(snapshotFile) && fs.realpathSync(snapshotFile) === snapshotFile &&
             fs.lstatSync(snapshotFile).isFile() && digest(fs.readFileSync(snapshotFile)) === current.snapshotSha256)
@@ -315,8 +324,12 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
       }
     } catch (error) {
       // Never unfreeze an uncertain transfer: the receiver may already own it.
-      if (current) await saveState(storage, { ...current, updatedAt: Date.now(),
-        retryAt: Date.now() + 30000, error: error instanceof Error ? error.message : 'Task reassignment pending recovery' });
+      if (current) {
+        current = { ...current, startedAt: current.startedAt ?? current.updatedAt, updatedAt: Date.now(),
+          retryAt: Date.now() + 30000, error: error instanceof Error ? error.message : 'Task reassignment pending recovery' };
+        await saveState(storage, current);
+        if (Date.now() - current.startedAt! >= 3 * 60_000) await notifyTaskHandoff(storage, current, 'overdue');
+      }
       throw error;
     }
   })().finally(() => { if (inFlight.get(key) === work) inFlight.delete(key); });
@@ -343,10 +356,14 @@ export async function recoverTaskReassignments(storage: FileStorageManager): Pro
     const value = readTaskReassignment(storage.userDataPath, taskId);
     if (!value) continue;
     if (value.status !== 'completed') {
+      if (Date.now() - (value.startedAt ?? value.updatedAt) >= 3 * 60_000)
+        await notifyTaskHandoff(storage, value, 'overdue');
       if ((value.retryAt ?? 0) > Date.now()) continue;
       await advanceTaskReassignment(storage, value).catch(() => undefined);
       return; // Bound recovery to one transfer per scheduler pass.
     }
+    await notifyTaskHandoff(storage, value, 'transferred');
+    if (value.sourceSettledAt) await notifyTaskHandoff(storage, value, 'settled');
     if (value.sourceSettledAt || (value.settleCheckAt ?? 0) > Date.now()) continue;
     await writeTaskReassignment(storage.userDataPath, { ...value, settleCheckAt: Date.now() + SETTLE_CHECK_INTERVAL_MS });
     await settleReassignedSourceTask(storage, value).catch(() => undefined);
@@ -370,20 +387,22 @@ async function resolveSourceRecord(storage: FileStorageManager, value: TaskReass
   resolution: unknown, note: string) {
   const tasks = container.resolve(TaskService);
   const source = await tasks.getTaskForLifecycle(value.taskId);
-  if (source && source.status !== 'completed') {
+  if (source && source.status !== 'completed' && source.status !== 'cancelled') {
     await tasks.updateTask(value.taskId, { status: 'completed', nextRunAt: null,
       resolution: typeof resolution === 'string' && RESOLUTIONS.has(resolution) ? resolution : 'completed',
       resolutionNote: note.slice(0, 2000) } as Parameters<TaskService['updateTask']>[1]);
   }
   const current = readTaskReassignment(storage.userDataPath, value.taskId);
-  if (current?.status === 'completed' || current?.status === 'committed')
+  if (current?.status === 'completed' || current?.status === 'committed') {
     await writeTaskReassignment(storage.userDataPath, { ...current, sourceSettledAt: Date.now() });
+    await notifyTaskHandoff(storage, current, 'settled');
+  }
 }
 
 /** Mirror the receiving task's terminal state onto the original record. */
 export async function settleReassignedSourceTask(storage: FileStorageManager, value: TaskReassignment): Promise<boolean> {
   const source = await container.resolve(TaskService).getTaskForLifecycle(value.taskId);
-  if (!source || source.status === 'completed') {
+  if (!source || source.status === 'completed' || source.status === 'cancelled') {
     await resolveSourceRecord(storage, value, undefined, '');
     return true;
   }
@@ -392,8 +411,8 @@ export async function settleReassignedSourceTask(storage: FileStorageManager, va
     x_aglit_ai_tool_reason: 'Mirror a reassigned task outcome onto its original record',
   }, { id: randomUUID(), abortSignal: AbortSignal.timeout(30000) });
   const task = (result.isError ? undefined : result._meta?.result?.task) as ForwardedTask | undefined;
-  if (task?.status !== 'completed') return false;
-  await resolveSourceRecord(storage, value, task.resolution, typeof task.resolutionNote === 'string' &&
+  if (task?.status !== 'completed' && task?.status !== 'cancelled') return false;
+  await resolveSourceRecord(storage, value, task.status === 'cancelled' ? 'cancelled' : task.resolution, typeof task.resolutionNote === 'string' &&
     task.resolutionNote.trim() ? task.resolutionNote : 'Resolved by ' + destinationLabel(value) + ' after reassignment.');
   return true;
 }
@@ -455,7 +474,7 @@ export async function abandonTaskReassignment(storage: FileStorageManager, taskI
     const tasks = container.resolve(TaskService);
     await tasks.recordTaskReassignment(taskId, null);
     const task = await tasks.getTaskForLifecycle(taskId);
-    if (task && task.status !== 'completed')
+    if (task && task.status !== 'completed' && task.status !== 'cancelled')
       await tasks.updateTask(taskId, { status: current.originalStatus === 'draft' ? 'draft' : 'paused',
         waitingReason: 'Task reassignment was cancelled' });
   })();

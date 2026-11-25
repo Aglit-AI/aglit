@@ -18,6 +18,8 @@ export type TaskReassignment = {
   /** After the cutover the receiver owns the lifecycle. The source record mirrors its
    * terminal state; `sourceSettledAt` ends the bounded recovery checks. */
   sourceSettledAt?: number; settleCheckAt?: number;
+  /** Stable age across retries/restarts; legacy records adopt their last saved age. */
+  startedAt?: number;
 };
 
 export function readReassignmentModel(model: unknown, effort: unknown): ReassignmentModel | undefined {
