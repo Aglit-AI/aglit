@@ -3186,7 +3186,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           )) &&
         (!taskColumns || taskColumns.includes(getTaskStatusBucket(summary))) &&
         // The calendar has its own week; list and board show work inside the chosen range.
-        (tasksView === 'timeline' || (() => {
+        // Backlog is an undated to-do pile: a draft has no run activity, so the range would hide it.
+        (tasksView === 'timeline' || getTaskStatusBucket(summary) === 'draft' || (() => {
           const activityMs = getSummaryActivityMs(summary);
           return activityMs >= taskRangeStartMs && activityMs < taskRangeEndMs;
         })())
