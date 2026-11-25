@@ -108,9 +108,13 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   }
   if(pending>=maximum&&options.retireSuperseded){
     let current;try{current=sourceHead(sourceRoot,false);}catch{}
-    for(const candidate of candidates.sort((a,b)=>a.modified-b.modified)){
+    // Only as many as free one selection, oldest first. Production-scope candidates can be
+    // waiting at the Production gate, so the newest two there are never retired.
+    candidates.sort((a,b)=>a.modified-b.modified);
+    const kept=new Set(environment?[]:candidates.slice(-2));
+    for(const candidate of candidates){
       if(pending<maximum)break;
-      if(!current||candidate.built.source===current||Date.now()-candidate.modified<SUPERSEDED_MS)continue;
+      if(!current||kept.has(candidate)||candidate.built.source===current||Date.now()-candidate.modified<SUPERSEDED_MS)continue;
       retireSupersededCandidate(directory,candidate);pending--;
     }
   }
