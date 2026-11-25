@@ -4,6 +4,7 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 import { AnchoredMenu } from '../../AnchoredMenu';
 import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
 import { nativeDeviceLabel, useNativeLocalDeviceId } from '../../../hooks/useNativeLocalDeviceId';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 
 /** App-owned options keep the mobile keyboard open instead of opening an OS select sheet. */
 export function AssignedDevicePicker({ devices, selectedId, onSelect, children, notice, onRetry, pending }: {
@@ -16,6 +17,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
   pending?: boolean;
 }) {
   const localDeviceId = useNativeLocalDeviceId();
+  const registeredComputers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const options = useRef(new Map<string, HTMLButtonElement>());
@@ -47,21 +49,27 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
       widthClassName="w-72" bodyClassName="p-1">
       <div id={listId} role="listbox" aria-label="Assigned devices"
         onPointerDownCapture={preserveEditableFocus} onMouseDownCapture={preserveEditableFocus}>
-        {devices.map(device => <button key={device.deviceId} type="button" role="option"
-          ref={node => { if (node) options.current.set(device.deviceId, node); else options.current.delete(device.deviceId); }}
-          aria-selected={device.deviceId === selectedId} disabled={device.availability === 'offline'}
-          className={`block min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm text-neutral-900 hover:bg-neutral-100 disabled:opacity-40 ${device.deviceId === selectedId ? 'bg-neutral-100 font-semibold' : ''}`}
-          onClick={() => { onSelect(device.deviceId); setOpen(false); if (keyboardOpen.current) anchor.current?.focus(); }}
-          onKeyDown={event => {
-            const available = devices.filter(item => item.availability !== 'offline');
-            const index = available.findIndex(item => item.deviceId === device.deviceId);
-            const next = event.key === 'ArrowDown' ? (index + 1) % available.length :
-              event.key === 'ArrowUp' ? (index - 1 + available.length) % available.length :
-              event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : -1;
-            if (next >= 0) { event.preventDefault(); options.current.get(available[next].deviceId)?.focus(); }
-          }}>
-          {nativeDeviceLabel(device.displayName, device.deviceId, localDeviceId)}{device.availability === 'offline' ? ' · Offline' : ''}
-        </button>)}
+        {devices.map(device => {
+          const appVersion = device.kind === 'laptop'
+            ? registeredComputers.find(computer => computer.deviceId === device.deviceId)?.appVersion
+            : undefined;
+          return <button key={device.deviceId} type="button" role="option"
+            ref={node => { if (node) options.current.set(device.deviceId, node); else options.current.delete(device.deviceId); }}
+            aria-selected={device.deviceId === selectedId} disabled={device.availability === 'offline'}
+            className={`block min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm text-neutral-900 hover:bg-neutral-100 disabled:opacity-40 ${device.deviceId === selectedId ? 'bg-neutral-100 font-semibold' : ''}`}
+            onClick={() => { onSelect(device.deviceId); setOpen(false); if (keyboardOpen.current) anchor.current?.focus(); }}
+            onKeyDown={event => {
+              const available = devices.filter(item => item.availability !== 'offline');
+              const index = available.findIndex(item => item.deviceId === device.deviceId);
+              const next = event.key === 'ArrowDown' ? (index + 1) % available.length :
+                event.key === 'ArrowUp' ? (index - 1 + available.length) % available.length :
+                event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : -1;
+              if (next >= 0) { event.preventDefault(); options.current.get(available[next].deviceId)?.focus(); }
+            }}>
+            {nativeDeviceLabel(device.displayName, device.deviceId, localDeviceId)}{device.availability === 'offline' ? ' · Offline' : ''}
+            {appVersion && <span className="block text-xs font-normal text-neutral-600">Runtime {appVersion}</span>}
+          </button>;
+        })}
       </div>
       {notice ? <div className="border-t border-neutral-200 px-3 py-2 text-xs text-neutral-600">
         <p role="status">{notice}</p>
