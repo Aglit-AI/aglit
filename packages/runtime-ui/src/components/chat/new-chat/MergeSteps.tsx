@@ -53,13 +53,15 @@ export function MergeSteps({ employeeId, deviceId, teamId, path, features, onSta
   const freeze = () => run('freeze', async () => {
     try { await startMergeCoordinator({ employeeId, deviceId, teamId, path }); }
     catch (failure) {
-      if (!(failure instanceof MergeCoordinatorUnsupported)) throw failure;
+      // Whatever stopped the coordinator (an older Aglit, an approval it could not ask for),
+      // the same steps still work as a plain project chat.
+      if (!(failure instanceof MergeCoordinatorUnsupported) && !onStartProjectChat) throw failure;
       await projectChat(freezeMessage(path));
     }
   });
   const label = (key: string, idle: string) => busy === key ? 'Starting…' : started.has(key) ? 'Started' : idle;
   const icon = (key: string, Idle: typeof Play) => started.has(key) && busy !== key ? <Check size={14} aria-hidden="true" /> : <Idle size={14} aria-hidden="true" />;
-  const step = (number: number, title: string, text: string) => <div className="flex min-w-0 flex-1 gap-3">
+  const step = (number: number, title: string, text: string) => <div className="flex min-w-0 flex-1 basis-60 gap-3">
     <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--aglit-color-raised)] text-xs font-semibold">{number}</span>
     <div className="min-w-0"><h3 className="text-sm font-semibold">{title}</h3><p className="text-xs text-[var(--aglit-color-secondary)]">{text}</p></div>
   </div>;

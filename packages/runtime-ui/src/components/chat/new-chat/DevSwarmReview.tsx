@@ -500,6 +500,11 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             </>}
           </details>}
           {!local && !review.commits.length && <p className="text-sm text-[var(--aglit-color-secondary)]">No published changes on {review.integration_branch ?? 'dev-swarm'} since the base branch.</p>}
+          {embedded && !local && !!review.local_changes?.files.length && <p className="flex flex-wrap items-center gap-2 text-sm">
+            <span>{review.local_changes.files.length}{review.local_changes.files_limited ? '+' : ''} uncommitted {review.local_changes.files.length === 1 ? 'file' : 'files'} on this computer {review.local_changes.files.length === 1 ? 'is' : 'are'} not in this review.</span>
+            <button type="button" className="min-h-10 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+              onClick={() => setRevision('local')}>Show uncommitted changes</button>
+          </p>}
           {local && <p className="text-sm text-[var(--aglit-color-secondary)]">{review.files.length ? 'Includes uncommitted work on this computer. Line feedback is only available for published reviews.' : 'The working tree matches the base.'}</p>}
           <section key={JSON.stringify([employeeId, deviceId, teamId, path, review.base, review.head])} id="project-review-changes" aria-label="Files changed" className="scroll-mt-4 space-y-2">
             {!embedded && <h3 className="text-sm font-semibold">Published changes {revision && <code>through {revision.slice(0, 8)}</code>}</h3>}
