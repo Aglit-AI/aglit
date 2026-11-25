@@ -106,7 +106,13 @@ export function configureMobileNotificationSetup(refresh = false): void {
     opensAppToForeground: replyOpensApp,
     isAuthenticationRequired: !replyOpensApp,
   };
+  const continueAction = {
+    identifier: 'view_session',
+    buttonTitle: 'Continue',
+    options: { opensAppToForeground: true, isAuthenticationRequired: true },
+  };
   void setMobileNotificationCategoryAsync('session_reply', [
+    continueAction,
     {
       identifier: 'reply',
       buttonTitle: 'Reply',
@@ -119,6 +125,7 @@ export function configureMobileNotificationSetup(refresh = false): void {
   ]);
 
   void setMobileNotificationCategoryAsync('task_actions', [
+    continueAction,
     {
       identifier: 'reply',
       buttonTitle: 'Reply',
@@ -140,6 +147,7 @@ export function configureMobileNotificationSetup(refresh = false): void {
   ]);
 
   void setMobileNotificationCategoryAsync('todo_actions', [
+    continueAction,
     {
       identifier: 'reopen_todo',
       buttonTitle: 'Request changes',
