@@ -8,6 +8,8 @@ import type { managementComponents } from '../../../../shared-ui/src/management/
 
 type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
 type Team = components['schemas']['TeamManagementTeam'];
+type Squad = { id: string; name: string; memberEmails: string[] };
+type SquadSnapshot = { squads: Squad[]; eligibleMembers: string[]; canManage: boolean; revision: number };
 export type TeamPasswordCount = { count: number; incomplete: boolean };
 type TeamNavigation = {
   selected: string | null;
@@ -234,7 +236,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return { field, load };
   };
 
-  type DetailTab = 'members' | 'folders' | 'models' | 'passwords' | 'security';
+  type DetailTab = 'members' | 'squads' | 'folders' | 'models' | 'passwords' | 'security';
   let activeTab: DetailTab = 'members';
   let detailRender: AbortController | undefined;
   const mountPasswords = (team: Team, container: HTMLElement, countLabel?: HTMLElement) => {
@@ -489,6 +491,75 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const panel = addTab(id, label);
         lazyTabs.set(id, () => mountSection(panel, mount));
       };
+      addManagedTab('squads', 'Squads', (host, squadTeam, squadSignal) => {
+        const contents = el('div');
+        const status = el('p');
+        status.setAttribute('role', 'status');
+        append(host, el('h3', 'Squads'), contents, status);
+        const run = async (operation: object) => {
+          status.textContent = 'Loading squads…';
+          contents.inert = true;
+          try {
+            const result = await request({ ...operation, teamId: squadTeam.teamId }, '/api/team/squads') as unknown as SquadSnapshot;
+            if (squadSignal.aborted) return;
+            renderSquads(result);
+            status.textContent = '';
+          } catch (error) {
+            if (squadSignal.aborted) return;
+            status.textContent = error instanceof Error ? error.message : 'Squads unavailable';
+            append(status, action('Refresh', () => run({ action: 'list_squads' })));
+          } finally { contents.inert = false; }
+        };
+        const renderSquads = (result: SquadSnapshot) => {
+          contents.replaceChildren();
+          const edit = (squad?: Squad) => {
+            const form = el('form', undefined, 'team-roster');
+            const label = el('label', 'Squad name');
+            const name = el('input');
+            name.value = squad?.name ?? '';
+            name.required = true;
+            name.maxLength = 80;
+            append(label, name);
+            const members = el('fieldset');
+            append(members, el('legend', 'Team members'));
+            for (const email of result.eligibleMembers) {
+              const member = el('label');
+              const checkbox = el('input');
+              checkbox.type = 'checkbox';
+              checkbox.name = 'member';
+              checkbox.value = email;
+              checkbox.checked = squad?.memberEmails.includes(email) ?? false;
+              append(member, checkbox, el('span', email));
+              const choice = el('div');
+              append(choice, member);
+              append(members, choice);
+            }
+            const save = el('button', 'Save squad');
+            save.type = 'submit';
+            save.className = 'primary';
+            form.onsubmit = event => {
+              event.preventDefault();
+              void run({ action: 'save_squad', expectedRevision: result.revision, squadId: squad?.id,
+                name: name.value, memberEmails: new FormData(form).getAll('member') });
+            };
+            append(form, label, members, save, action('Cancel', async () => renderSquads(result)));
+            contents.replaceChildren(form);
+            name.focus();
+          };
+          if (result.canManage) append(contents, action('Add squad', async () => edit()));
+          if (!result.squads.length) append(contents, el('p', 'No squads to show.'));
+          for (const squad of result.squads) {
+            const row = el('section', undefined, 'team-roster');
+            append(row, el('h4', squad.name), el('p', squad.memberEmails.join(', ') || 'No members'));
+            if (result.canManage) append(row, action('Edit squad', async () => edit(squad)), action('Delete squad', async () => {
+              if (await confirm('Delete ' + squad.name + '?', el('p', 'This removes the squad, not its team members.'), 'Delete squad'))
+                await run({ action: 'delete_squad', squadId: squad.id, expectedRevision: result.revision });
+            }));
+            append(contents, row);
+          }
+        };
+        void run({ action: 'list_squads' });
+      });
       addManagedTab('folders', 'Folders', navigation?.mountFolders);
       addManagedTab('models', 'Models', navigation?.mountModels);
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;

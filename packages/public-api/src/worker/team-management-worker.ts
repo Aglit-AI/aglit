@@ -250,6 +250,35 @@ teamManagementApp.post('/api/team/retire', async c => {
   }
   return c.json({ teamId: body.teamId, status: 'absent' as const });
 });
+teamManagementApp.post('/api/team/squads', async c => {
+  if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin squad management required' }, 403);
+  const text = await c.req.text();
+  if (text.length > 28000) return c.json({ error: 'Squad update too large' }, 400);
+  let body: Record<string, unknown> | null;
+  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid squad request' }, 400); }
+  const action = body?.action;
+  if (!body || !['list_squads', 'save_squad', 'delete_squad'].some(value => value === action) ||
+      typeof body.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(body.teamId) ||
+      Object.keys(body).some(key => !['action', 'teamId', ...(action === 'list_squads' ? [] :
+        ['expectedRevision', 'squadId', ...(action === 'save_squad' ? ['name', 'memberEmails'] : [])])].includes(key)) ||
+      (action !== 'list_squads' && (!Number.isSafeInteger(body.expectedRevision) || Number(body.expectedRevision) < 0)) ||
+      (body.squadId !== undefined && (typeof body.squadId !== 'string' || !/^[0-9a-f-]{36}$/.test(body.squadId))))
+    return c.json({ error: 'Invalid squad request' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const team = await teamDefinition(c.env, body.teamId);
+  if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
+  if (action === 'save_squad' || action === 'delete_squad') {
+    await requestTeamPolicy(c.env, team, {
+      action,
+      email: actor.email,
+      expectedRevision: Number(body.expectedRevision),
+      squadId: body.squadId as string | undefined,
+      name: typeof body.name === 'string' ? body.name : undefined,
+      memberEmails: Array.isArray(body.memberEmails) ? body.memberEmails : undefined,
+    });
+  }
+  return c.json(await requestTeamPolicy(c.env, team, { action: 'list_squads', email: actor.email }));
+});
 teamManagementApp.post('/api/team/membership', async c => {
   const origin = c.req.header('Origin');
   const auth = (c as import('hono').Context).get('authContext') as { source?: string };

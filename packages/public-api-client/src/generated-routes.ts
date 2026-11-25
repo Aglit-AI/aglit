@@ -512,6 +512,26 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['AccountTeamSetup'];
     output: components['schemas']['TeamManagementTeam'];
   };
+  '/team/squads': {
+    input: {
+  "action": "list_squads" | "save_squad" | "delete_squad";
+  "teamId": string;
+  "expectedRevision"?: number;
+  "squadId"?: string;
+  "name"?: string;
+  "memberEmails"?: string[];
+};
+    output: {
+  "squads": {
+  "id": string;
+  "name": string;
+  "memberEmails": string[];
+}[];
+  "eligibleMembers": string[];
+  "canManage": boolean;
+  "revision": number;
+};
+  };
   '/users/auth/passkeys/complete': {
     input: {
   "ticket": string;
@@ -1790,6 +1810,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["requestId","teamId","companyId","teamName","managerEmployeeId","managerDeviceId","deviceIds"],
+  },
+  '/team/squads': {
+    pathTemplate: '/team/squads',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","teamId","expectedRevision","squadId","name","memberEmails"],
   },
   '/users/auth/passkeys/complete': {
     pathTemplate: '/users/auth/passkeys/complete',

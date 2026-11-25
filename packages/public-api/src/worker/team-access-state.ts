@@ -115,6 +115,7 @@ export type TeamMember = {
   deliveryAttempt?: string;
   deliveryStartedAt?: number;
 };
+export type TeamSquad = { id: string; name: string; memberEmails: string[] };
 export type TeamPolicy = {
   retiredBy?: string;
   companyId?: string;
@@ -123,6 +124,7 @@ export type TeamPolicy = {
   managerName: string;
   managerEmail: string;
   members: TeamMember[];
+  squads?: TeamSquad[];
   invitationRequests?: TeamInvitationRequest[];
   accessRevision?: number;
   /** Retired persisted fields, removed on the next policy operation. */
@@ -145,6 +147,9 @@ export type TeamInvitationRequest = {
 export type TeamOperation = {
   action:
     | 'view'
+    | 'list_squads'
+    | 'save_squad'
+    | 'delete_squad'
     | 'authorize'
     | 'authorize_devices'
     | 'authorize_notification'
@@ -171,6 +176,8 @@ export type TeamOperation = {
   deviceId?: string;
   deviceIds?: string[];
   expectedRevision?: number;
+  squadId?: string;
+  memberEmails?: string[];
   attempt?: string;
   delivery?: 'sent' | 'failed' | 'uncertain';
   error?: string;
@@ -314,10 +321,51 @@ export function applyTeamOperation(
     throw new TeamPolicyError('Prior device access does not grant team management');
   const teamMember = accepted;
   if (!teamMember) throw new TeamPolicyError('Accepted team membership required');
+  if (op.action === 'list_squads' || op.action === 'save_squad' || op.action === 'delete_squad') {
+    const eligibleMembers = policy.members.filter(hasAcceptedTeamAccess).map(entry => entry.email);
+    const eligible = new Set(eligibleMembers);
+    const squads = (policy.squads ?? []).map(squad => ({
+      ...squad,
+      memberEmails: squad.memberEmails.filter(recipient => eligible.has(recipient)),
+    }));
+    if (op.action === 'list_squads') {
+      return {
+        squads: administrator || !team.isDemo ? squads : squads.filter(squad => squad.memberEmails.includes(email))
+          .map(squad => ({ ...squad, memberEmails: [email] })),
+        eligibleMembers: administrator ? eligibleMembers : [],
+        canManage: administrator,
+        revision: policy.accessRevision ?? 0,
+      };
+    }
+    if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
+    if (op.expectedRevision !== (policy.accessRevision ?? 0))
+      throw new TeamPolicyError('Team membership changed. Refresh and try again.', 409);
+    const index = squads.findIndex(squad => squad.id === op.squadId);
+    if (op.squadId !== undefined && index < 0) throw new TeamPolicyError('Squad no longer exists', 409);
+    if (op.action === 'delete_squad') {
+      if (index < 0) throw new TeamPolicyError('Squad ID required', 400);
+      squads.splice(index, 1);
+    } else {
+      const name = typeof op.name === 'string' ? op.name.trim() : '';
+      if (!name || name.length > 80 || !Array.isArray(op.memberEmails) || op.memberEmails.length > 100 ||
+          op.memberEmails.some(recipient => typeof recipient !== 'string'))
+        throw new TeamPolicyError('Enter a squad name and select up to 100 team members', 400);
+      const memberEmails = [...new Set(op.memberEmails.map(normalizedEmail))].sort();
+      if (memberEmails.some(recipient => !eligible.has(recipient)))
+        throw new TeamPolicyError('Squads can only include accepted members of this team', 409);
+      if (index < 0 && squads.length >= 50) throw new TeamPolicyError('Squad limit reached', 409);
+      const squad = { id: op.squadId ?? crypto.randomUUID(), name, memberEmails };
+      if (index < 0) squads.push(squad);
+      else squads[index] = squad;
+    }
+    policy.squads = squads;
+    return { updated: true };
+  }
   if (op.action === 'view') {
     const activePolicy = { ...policy };
     delete activePolicy.patterns;
     delete activePolicy.accessMigration;
+    delete activePolicy.squads;
     return {
       ...activePolicy,
       canManage: administrator,
@@ -865,7 +913,11 @@ export class TeamAccessState {
         };
         const priorInvitation = pendingInvitation();
         let result = applyTeamOperation(policy, body.team, body.operation);
-        if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
+        if (policy.squads && ['revoke', 'leave'].includes(operation.action)) {
+          const eligibleMembers = new Set(policy.members.filter(hasAcceptedTeamAccess).map(entry => entry.email));
+          for (const squad of policy.squads) squad.memberEmails = squad.memberEmails.filter(email => eligibleMembers.has(email));
+        }
+        if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation', 'save_squad', 'delete_squad'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: operation.action, actor: normalizedEmail(operation.email), at: new Date().toISOString(),
             previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),
@@ -899,7 +951,7 @@ export class TeamAccessState {
           policy.accessRevision = (existing?.accessRevision ?? 0) + 1;
           await transaction.put('policy', policy);
         }
-        if (operation.action === 'view')
+        if (operation.action === 'view' || operation.action === 'list_squads')
           result = applyTeamOperation(policy, body.team, operation);
         const changed = priorInvitation !== pendingInvitation();
         return Response.json(result, changed ? { headers: { 'x-invitation-changed': '1' } } : undefined);

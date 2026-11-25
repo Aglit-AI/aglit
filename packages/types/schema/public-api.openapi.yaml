@@ -40,6 +40,7 @@ x-aglit-public-api-client:
     - /api/team/setup
     - /api/team/account-pool
     - /api/team/sessions
+    - /api/team/squads
     - /api/team/enrollment
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
@@ -720,6 +721,62 @@ paths:
         '400': { description: Invalid team selector }
         '401': { description: Human authentication required }
         '403': { description: Accepted team administrator required }
+        '503': { description: Team storage unavailable }
+  /api/team/squads:
+    post:
+      operationId: team_squads
+      summary: List or manage squads within a team
+      description: Accepted members can list visible squads. Only accepted administrators can change squad rosters. This endpoint does not grant chat or task access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, teamId]
+              properties:
+                action: { type: string, enum: [list_squads, save_squad, delete_squad] }
+                teamId: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+                expectedRevision: { type: integer, minimum: 0, description: Required for writes }
+                squadId: { type: string, format: uuid, description: Required to edit or delete an existing squad }
+                name: { type: string, minLength: 1, maxLength: 80, description: Required when saving }
+                memberEmails:
+                  type: array
+                  maxItems: 100
+                  description: Accepted team members to include; required when saving
+                  items: { type: string, format: email }
+      responses:
+        '200':
+          description: Current squad roster snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [squads, eligibleMembers, canManage, revision]
+                properties:
+                  squads:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, name, memberEmails]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        memberEmails:
+                          type: array
+                          items: { type: string, format: email }
+                  eligibleMembers:
+                    type: array
+                    items: { type: string, format: email }
+                  canManage: { type: boolean }
+                  revision: { type: integer, minimum: 0 }
+        '400': { description: Invalid squad request }
+        '401': { description: Human authentication required }
+        '403': { description: Trusted origin and accepted team access required }
+        '409': { description: Squad or team membership no longer matches the update }
         '503': { description: Team storage unavailable }
   /api/team/account-pool:
     get:
