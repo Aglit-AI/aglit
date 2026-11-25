@@ -53,7 +53,7 @@ export function FleetScoreboard<T extends ScoreRow>({ scored, columns }: { score
   return <div className="min-w-0 rounded-xl border border-neutral-200 bg-white p-2 dark:border-neutral-700 dark:bg-neutral-900 sm:p-3">
     <div role="table" aria-label="GSD scoreboard" style={style} className="min-w-0">
       <div role="row" className={`${gridClass} pb-1.5 text-[11px] font-semibold leading-tight text-neutral-600 dark:text-neutral-300`}>
-        <span role="columnheader">Group</span>
+        <span role="columnheader">Model · effort</span>
         <span role="columnheader" title="Average position across the shaded columns: 100 means best on every one.">GSD score</span>
         {columns.map(column => <span key={column.id} role="columnheader" title={`${column.label}: ${column.hint}`}
           className={`truncate text-center ${column.mobile ? '' : 'hidden sm:block'}`}>{column.short}</span>)}

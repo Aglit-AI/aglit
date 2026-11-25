@@ -66,11 +66,6 @@ const METRICS: Metric[] = [
     format: value => `$${value.toFixed(2)}` },
 ];
 
-type Dimension = 'model_effort' | 'model' | 'effort' | 'employee' | 'computer';
-const DIMENSIONS: Array<{ id: Dimension; label: string }> = [
-  { id: 'model_effort', label: 'Model + effort' }, { id: 'model', label: 'Model' }, { id: 'effort', label: 'Effort' },
-  { id: 'employee', label: 'Employee' }, { id: 'computer', label: 'Computer' },
-];
 type Row = Group & { title: string; subtitle?: string };
 type ToolCount = NonNullable<Group['tools']>[number];
 
@@ -104,21 +99,13 @@ function ToolBreakdown({ group }: { group: Row }) {
   </details>;
 }
 
-function rowLabel(row: Group, device: Device, by: Dimension): { key: string; title: string; subtitle?: string } {
-  switch (by) {
-    case 'model': return { key: row.model, title: row.model };
-    case 'effort': return { key: row.effort, title: effortLabel(row.effort) };
-    case 'employee': return { key: `${device.device_id}:${row.employee_id}`, title: row.employee_name, subtitle: device.name };
-    case 'computer': return { key: device.device_id, title: device.name };
-    default: return { key: `${row.model}\u0000${row.effort}`, title: row.model, subtitle: effortLabel(row.effort) };
-  }
-}
-
-function combine(devices: Device[], by: Dimension, includeInterrupted: boolean): Row[] {
+// One row per model + reasoning effort, summed across computers and employees.
+function combine(devices: Device[]): Row[] {
   const groups = new Map<string, Row>();
   for (const device of devices) for (const row of device.model_benchmarks ?? []) {
-    if (row.interrupted && !includeInterrupted) continue;
-    const label = rowLabel(row, device, by);
+    // System failures (CPU starvation, crashed runs, restarts) are the harness, not the model.
+    if (row.interrupted) continue;
+    const label = { key: `${row.model}\u0000${row.effort}`, title: `${row.model} · ${effortLabel(row.effort)}` };
     const total = groups.get(label.key);
     if (!total) { const tools: ToolCount[] = []; addTools(tools, row.tools); groups.set(label.key, { ...row, ...label, tools }); continue; }
     addTools(total.tools ??= [], row.tools);
@@ -149,14 +136,10 @@ function Tile({ label, value, detail, tone }: { label: string; value: string; de
   </div>;
 }
 
-/** Evaluation tab: the GSD index, summed across every computer that answered, broken down by a chosen dimension. */
+/** Evaluation tab: the GSD index, summed across every computer that answered, one row per model + reasoning effort. */
 export function FleetBenchmarks({ devices }: { devices: Device[] }) {
   const [showSmall, setShowSmall] = useState(false);
-  const [by, setBy] = useState<Dimension>('model_effort');
-  // System failures (CPU starvation, crashed runs, restarts) are the harness, not the model, so
-  // model comparisons leave those chats out unless asked.
-  const [includeInterrupted, setIncludeInterrupted] = useState(false);
-  const groups = useMemo(() => combine(devices, by, includeInterrupted), [devices, by, includeInterrupted]);
+  const groups = useMemo(() => combine(devices), [devices]);
   const totals = useMemo(() => {
     let chats = 0, interrupted = 0;
     for (const device of devices) for (const row of device.model_benchmarks ?? []) {
@@ -179,11 +162,11 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
   const work = useMemo(() => {
     let working = 0, waiting = 0;
     for (const device of devices) for (const row of device.model_benchmarks ?? []) {
-      if (row.interrupted && !includeInterrupted) continue;
+      if (row.interrupted) continue;
       working += row.working_ms; waiting += row.waiting_ms;
     }
     return { working, waiting };
-  }, [devices, includeInterrupted]);
+  }, [devices]);
 
   if (!totals.chats) return <p className="text-sm text-neutral-600 dark:text-neutral-400">
     No evaluation counters yet. Computers report them once they run this version.
@@ -191,43 +174,28 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
   return <div className="min-w-0 space-y-3">
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Tile label="Top score" value={leader ? leader.row.title : '–'}
-        detail={leader ? `${leader.score} of 100${leader.row.subtitle ? ` · ${leader.row.subtitle}` : ''}` : `Needs ${MIN_SESSIONS}+ chats per group`} />
+        detail={leader ? `GSD score ${leader.score} of 100` : `Needs ${MIN_SESSIONS}+ chats per model`} />
       <Tile label="Chats, past 7 days" value={totals.chats.toLocaleString()} detail={`${reporting} ${reporting === 1 ? 'computer' : 'computers'} reporting`} />
       <Tile label="Model working time" value={minutes(work.working)} detail={`+ ${minutes(work.waiting)} waiting on people`} />
       <Tile label="Hit a system failure" value={pct(totals.interrupted / totals.chats)} tone={totals.interrupted / totals.chats > 0.2 ? 'warn' : undefined}
-        detail={`${totals.interrupted.toLocaleString()} chats${includeInterrupted ? ', included below' : ', left out below'}`} />
+        detail={`${totals.interrupted.toLocaleString()} chats, left out below`} />
     </div>
     {filling.length > 0 && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
       Filling in history from chat timelines on {filling.join(', ')}. Refresh in a minute for working time and quits before this update.
     </p>}
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div role="radiogroup" aria-label="Compare by" className="flex flex-wrap gap-1">
-        {DIMENSIONS.map(dimension => <button key={dimension.id} type="button" role="radio" aria-checked={by === dimension.id}
-          onClick={() => setBy(dimension.id)}
-          className={`h-9 rounded-lg border px-2.5 text-sm font-medium ${by === dimension.id
-            ? 'border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900'
-            : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800'}`}>
-          {dimension.label}
-        </button>)}
-      </div>
-    </div>
     <div className="flex flex-col gap-1.5 text-sm text-neutral-700 dark:text-neutral-300">
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={includeInterrupted} onChange={event => setIncludeInterrupted(event.target.checked)} className="h-4 w-4" />
-        Include {totals.interrupted.toLocaleString()} chats interrupted by system failures
-      </label>
       {groups.length > compared.length && <label className="flex items-center gap-2">
         <input type="checkbox" checked={showSmall} onChange={event => setShowSmall(event.target.checked)} className="h-4 w-4" />
-        Show {groups.length - compared.length} groups with fewer than {MIN_SESSIONS} chats
+        Show {groups.length - compared.length} more with fewer than {MIN_SESSIONS} chats
       </label>}
     </div>
-    {!shown.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">No group has {MIN_SESSIONS} chats yet.</p>}
+    {!shown.length && <p className="text-sm text-neutral-600 dark:text-neutral-400">No model + effort has {MIN_SESSIONS} chats yet.</p>}
     {shown.length > 0 && <FleetScoreboard scored={scored} columns={BOARD_COLUMNS} />}
     {shown.length > 0 && <details>
       <summary className="cursor-pointer text-sm font-medium text-neutral-800 dark:text-neutral-200">
-        Details per group <span className="font-normal text-neutral-500 dark:text-neutral-400">· every metric and tool mix; green is the best group</span>
+        Details per group <span className="font-normal text-neutral-500 dark:text-neutral-400">· every metric and tool mix; green is the best</span>
       </summary>
-    <ul className="mt-2 space-y-3" aria-label={`Evaluation by ${DIMENSIONS.find(dimension => dimension.id === by)?.label}`}>
+    <ul className="mt-2 space-y-3" aria-label="Evaluation by model and effort">
       {shown.map(group => <li key={`${group.title}:${group.subtitle ?? ''}`}
         className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-700 dark:bg-neutral-900">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
@@ -258,7 +226,6 @@ export function FleetBenchmarks({ devices }: { devices: Device[] }) {
     </details>}
     <p className="text-xs text-neutral-500 dark:text-neutral-400">
       Questions, approvals and tokens are counted from Nov 23. Working time and quits with open todos before this update are rebuilt from chat timelines (approval waits are estimated); person stops count from this update.
-      Compare by Computer or Employee to see whether a gap comes from the model or from where it ran.
     </p>
     <details className="text-sm text-neutral-700 dark:text-neutral-300">
       <summary className="cursor-pointer">What each metric means</summary>
