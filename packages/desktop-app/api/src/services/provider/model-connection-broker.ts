@@ -148,7 +148,10 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         result=await service.dispatch({...body,input,...(connectionId ? {connection_id:connectionId} : {})},caller.signal);
         response = result.response;
       }
-      res.writeHead(response.status,{'content-type':response.headers.get('content-type')??'application/json'});
+      // The provider's own retry-after reaches the chat's model client with its answer.
+      const retryAfter = response.headers.get('retry-after');
+      res.writeHead(response.status,{'content-type':response.headers.get('content-type')??'application/json',
+        ...(retryAfter && /^[\x20-\x7e]{1,64}$/.test(retryAfter) ? {'retry-after':retryAfter} : {})});
       if(!response.body)throw Error('Model response missing');
       for await(const bytes of response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{
         const done=()=>{res.off('drain',drain);res.off('close',close)},drain=()=>{done();resolve()},close=()=>{done();reject(Error('Closed'))};res.once('drain',drain);res.once('close',close);

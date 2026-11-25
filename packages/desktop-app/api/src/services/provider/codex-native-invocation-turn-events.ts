@@ -751,7 +751,7 @@ export const nativeTurnEventMethods = {
       } else if (message.method === 'error') {
         if (!params.willRetry) this.fail(new Error(params.error?.message ?? 'Codex native error'));
         // The model call failed and Codex is trying again by itself. That used to be silent.
-        else { try { this.options.protocolTiming?.('model-retry', 0); } catch { /* observation only */ } }
+        else { try { this.options.protocolTiming?.('model-retry', 0, typeof params.error?.message === 'string' ? params.error.message.slice(0, 400) : undefined); } catch { /* observation only */ } }
       }
     } catch (error) {
       this.fail(error);

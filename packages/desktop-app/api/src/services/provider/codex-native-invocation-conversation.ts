@@ -147,7 +147,7 @@ export class CodexNativeConversation {
       beforeTurnSubmission?: () => Promise<void>;
       memoryTemplate?: { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; ownerBinding: string };
       startupDiagnostics?: () => NativeStartupDiagnostics;
-      protocolTiming?: (method: string, elapsedMs: number) => void;
+      protocolTiming?: (method: string, elapsedMs: number, detail?: string) => void;
       mcpStartupTiming?: (status: string, elapsedMs: number) => void;
     }
   ) {}

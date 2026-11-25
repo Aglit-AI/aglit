@@ -80,14 +80,20 @@ export function createModelAccountPool(deps: {
       for (let attempt = 0; attempt < 128; attempt++) {
         signal.throwIfAborted();
         const accounts = await read();
-        const index = selectAccountIndex({ count: accounts.length, hash,
+        // An account that just answered 429 or 5xx is tried after the others, never refused by
+        // us: with one account, a single provider error used to fail every chat's request for
+        // 60 seconds with "pool unavailable". A rejected sign-in (401/403) stays excluded.
+        const pick = (afterCoolDown: boolean): number => selectAccountIndex({ count: accounts.length, hash,
           sticky: pinned ? accounts.findIndex(value => value.id === pinned) : undefined,
-          available: index => {
-            const account = accounts[index], failure = failures.get(account.id);
+          available: (candidate: number): boolean => {
+            const account = accounts[candidate], failure = failures.get(account.id);
             return account.available && account.models.includes(requestedModel) && (account.expiresAt ?? Infinity) > now() &&
               !attempted.has(account.id) && (!previousResponseId || account.id === pinned) &&
-              (!failure || failure.revision !== account.revision || failure.retryAt <= now());
+              (!failure || failure.revision !== account.revision || failure.retryAt <= now() ||
+                afterCoolDown && failure.retryAt !== Infinity);
           } });
+        let index = pick(false);
+        if (index < 0) index = pick(true);
         if (index < 0) throw unavailable();
         const account = accounts[index]; attempted.add(account.id);
         const transport = deps.transport(account);
@@ -102,7 +108,19 @@ export function createModelAccountPool(deps: {
           if ([401, 403, 429, 500, 502, 503, 504].includes(status) && !previousResponseId) {
             failures.set(account.id, { revision: account.revision,
               retryAt: status === 401 || status === 403 ? Infinity : accountRetryAt(result.response.headers.get('retry-after'), now(), 60000, status === 429) });
-            await result.release(); transport.close(); continue;
+            const another = pick(false) >= 0 || pick(true) >= 0;
+            const retryAfter = result.response.headers.get('retry-after');
+            console.warn(`[ModelAccountPool] The model provider answered ${status}${retryAfter ? ` (retry-after ${retryAfter.slice(0, 32)})` : ''} for ${requestedModel}; ` +
+              (another ? 'trying another account' : `no other account of ${accounts.length} can take it, so the provider's answer goes to the chat`));
+            if (another) { await result.release(); transport.close(); continue; }
+            // The last account's answer is the provider's own (rate limit, outage). Hand it
+            // to the chat as it is instead of replacing it with "pool unavailable".
+            let handedBack = false;
+            const refused = result;
+            return { response: refused.response, release: async () => {
+              if (handedBack) return; handedBack = true;
+              try { await refused.release(); } finally { transport.close(); }
+            } };
           }
           if (!current.available) throw unavailable();
           if (result.response.ok && affinity) {

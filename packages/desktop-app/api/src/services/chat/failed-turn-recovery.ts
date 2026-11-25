@@ -11,9 +11,11 @@ import type { FollowUpDispatcher } from './follow-up-dispatcher';
 import { TODO_AUTOMATION_SOURCE, queuePendingTodoFollowUp } from './pending-todo-follow-up';
 
 export const TRANSIENT_RETRY_SOURCE_DETAIL = 'transient_failure_retry';
-// About 30 minutes in all, so a short team-pool or provider outage clears before the
-// task is declared stuck. Jitter keeps a fleet-wide outage from retrying in lockstep.
-const RETRY_BACKOFF_MS = [30_000, 2 * 60_000, 8 * 60_000, 20 * 60_000];
+// The first retries start within seconds: a turn used to sit 30 seconds, then 2 minutes,
+// after one temporary model error. Still about 30 minutes in all, so a real provider
+// outage clears before the task is declared stuck. Jitter keeps a fleet-wide outage
+// from retrying in lockstep.
+const RETRY_BACKOFF_MS = [5_000, 20_000, 60_000, 3 * 60_000, 8 * 60_000, 18 * 60_000];
 const FAILURE_MAX_AGE_MS = 5 * 60_000;
 const RETRY_FILE = 'transient-turn-retry.json';
 

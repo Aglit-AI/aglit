@@ -5404,7 +5404,10 @@ configEnv.OPENAI_MODEL = requestedModel;
       cwd,
       displayCommand,
       codexNative: {
-        onProtocolTiming: (stage, elapsedMs) => {
+        onProtocolTiming: (stage, elapsedMs, detail) => {
+          // What the model provider said, without account identifiers.
+          const said = (detail ?? '').replace(/\b(?:org|acct|user|proj|key|sk)[-_][A-Za-z0-9_-]{6,}/g, '[id]')
+            .replace(/[^\s@]+@[^\s@]+/g, '[address]').replace(/\s+/g, ' ').trim().slice(0, 160);
           // Launch waits, thread resume and the first model reply are recorded on every
           // computer: a slow start hides in one of them. Voice stages stay development-only.
           if ([
@@ -5414,11 +5417,12 @@ configEnv.OPENAI_MODEL = requestedModel;
           ].includes(stage) || process.env.NODE_ENV === 'development' && [
             'voice-start-submit', 'voice-start-ack', 'voice-sdp-answer',
           ].includes(stage)) {
-            appendProviderStartupStage(sessionPath, stage, { elapsedMs });
+            appendProviderStartupStage(sessionPath, stage, { elapsedMs, ...(said ? { detail: said } : {}) });
           }
           if (!visibleSpawn) return;
           if (stage === 'turn-started') setProviderStartupStatus(sessionId, employeeId, { code: 'waiting_model', text: 'Waiting for the model’s first reply…' });
-          else if (stage === 'model-retry') setProviderStartupStatus(sessionId, employeeId, { code: 'model_retry', text: 'Model unavailable, retrying…' });
+          else if (stage === 'model-retry') setProviderStartupStatus(sessionId, employeeId, { code: 'model_retry',
+            text: said ? `The model provider answered: ${said} Retrying…` : 'Model unavailable, retrying…' });
           else if (stage === 'turn-first-model-text') setProviderStartupStatus(sessionId, employeeId, null);
         },
         onHistoryBinding: params.onHistoryBinding,

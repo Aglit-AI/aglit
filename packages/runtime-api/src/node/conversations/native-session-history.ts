@@ -396,23 +396,24 @@ type ColdHistoryOwner = { reader: NativeImportReader; namespace: string; unregis
 const readers = new Map<string, ColdHistoryOwner>();
 let coldCount = 0;
 const coldWaiters: Array<() => void> = [];
-const turnWaiters: Array<() => void> = [];
 /** `turnStart`: the read belongs to a turn that is starting, not to someone looking at a chat. */
 type ColdReadOptions = { turnStart?: boolean; onWait?: (ahead: number) => void; onWaited?: (waitedMs: number) => void };
 async function acquireColdSlot(options: ColdReadOptions = {}): Promise<() => void> {
+  // A starting turn is never rationed: its one short read runs at once, however many
+  // chats start together. The limit below applies only to reads that show a chat.
+  if (options.turnStart) return () => {};
   if (coldCount >= 2) {
-    // Two cold readers bound the spawned processes. Further reads wait their turn:
-    // rejecting them failed every chat open on a busy device without saving work.
-    // A starting turn takes the next free reader; reads that only show a chat follow.
+    // Two cold readers bound the processes spawned for chat views. Further views wait
+    // their turn: rejecting them failed every chat open on a busy device without saving work.
     const startedAt = Date.now();
-    try { options.onWait?.(turnWaiters.length + (options.turnStart ? 0 : coldWaiters.length)); } catch { /* observation only */ }
-    await new Promise<void>(resolve => (options.turnStart ? turnWaiters : coldWaiters).push(resolve));
+    try { options.onWait?.(coldWaiters.length); } catch { /* observation only */ }
+    await new Promise<void>(resolve => coldWaiters.push(resolve));
     try { options.onWaited?.(Date.now() - startedAt); } catch { /* observation only */ }
   } else coldCount++;
   let released = false;
   return () => {
     if (released) return; released = true;
-    const next = turnWaiters.shift() ?? coldWaiters.shift();
+    const next = coldWaiters.shift();
     if (next) next(); else coldCount--;
   };
 }

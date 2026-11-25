@@ -33,9 +33,10 @@ const retryTimers = retryState.__aglitFollowUpRetryTimers ??= new Map();
 /**
  * One input that keeps asking for a launch means its chat cannot start here (its task
  * moved to another computer, or a launch is already in flight). Unpaced, one such chat
- * relaunched 4,086 times in an hour. Wait before attempt 2, 3, 4 and every later one.
+ * relaunched 4,086 times in an hour. Wait before attempt 2, 3 and every later one.
+ * The spacing only breaks the loop: it never holds an input longer than 30 seconds.
  */
-const LAUNCH_SPACING_MS = [5_000, 15_000, 60_000, 300_000];
+const LAUNCH_SPACING_MS = [5_000, 10_000, 30_000];
 const pacingState = globalThis as typeof globalThis & {
   __aglitFollowUpLaunchPacing?: Map<string, { attempts: number; nextAt: number }>;
 };

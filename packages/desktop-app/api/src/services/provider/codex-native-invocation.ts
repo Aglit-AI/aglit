@@ -36,7 +36,7 @@ export interface CodexNativeInvocationOptions {
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   onTurnCompleted?: () => Promise<void>;
   onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
-  onProtocolTiming?: (stage: string, elapsedMs: number) => void;
+  onProtocolTiming?: (stage: string, elapsedMs: number, detail?: string) => void;
 
   resident?: boolean;
   assertResidentTurnAuthorized?: () => Promise<void>;
@@ -287,8 +287,8 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     beforeTurnSubmission: () => resident ? admission.promise : Promise.resolve(),
     memoryTemplate: memoryHarness && options.tools.nativeMemoryOwnerBinding ? { ...nativeCommand, cwd: options.cwd, ownerBinding: options.tools.nativeMemoryOwnerBinding } : undefined,
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
-    protocolTiming: (method, elapsedMs) => {
-      try { options.onProtocolTiming?.(method, elapsedMs); }
+    protocolTiming: (method, elapsedMs, detail) => {
+      try { options.onProtocolTiming?.(method, elapsedMs, detail); }
       catch { /* Timing observation cannot change native delivery. */ }
       const line = JSON.stringify({ type: 'native.protocol_timing', timestamp: new Date().toISOString(), method, elapsedMs }) + '\n';
       turn.writeStderr(line);
