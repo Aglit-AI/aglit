@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { primaryApprovalActionClass } from '../approvalActionStyles';
-import { ActionResultLine } from '../notifications/ActionResultLine';
+import { ActionResultLine, actionFailure, failedOutcome, type ActionOutcome } from '../notifications/ActionResultLine';
 
 const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
 
@@ -20,7 +20,7 @@ const unavailableReason = (advisory: unknown) => {
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, onError, onNotice, onSend, className }: {
+export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, ticket, onOutcome, onSend, className }: {
   scope: TaskReassignScope;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
   taskId?: string;
@@ -29,9 +29,10 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
   onBusyChange?: (busy: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
   onCompleted?: () => void;
-  /** When given, errors and notices are shown by the caller instead of inline. */
-  onError?: (message: string) => void;
-  onNotice?: (message: string) => void;
+  /** Named in the result line and its attributes, e.g. "EFTO-276". */
+  ticket?: string;
+  /** When given, progress, result and error are shown by the caller's result line instead of this form's. */
+  onOutcome?: (outcome: ActionOutcome | null) => void;
   /** When given, the handoff runs behind the next card: the caller moves on at once and puts it back on failure. */
   onSend?: (task: () => Promise<void>) => void;
   className?: string;
@@ -42,8 +43,7 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
   const [effort, setEffort] = useState<'' | 'low' | 'medium' | 'high' | 'xhigh'>('');
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const transfer = useRef<{ fingerprint: string; id: string } | null>(null);
   // A plain chat gets its task ID from the first reply; retries then name that task.
   const adoptedTaskId = useRef('');
@@ -78,8 +78,7 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       };
     },
   });
-  const report = (message: string) => onError ? onError(message) : setError(message);
-  const tell = (message: string) => onNotice ? onNotice(message) : setNotice(message);
+  const show = (next: ActionOutcome | null) => onOutcome ? onOutcome(next) : setOutcome(next);
 
   const reassign = async () => {
     if (busy || !destination) return;
@@ -101,7 +100,9 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       return;
     }
     setBusy(true); onBusyChange?.(true);
-    report(''); tell('');
+    const label = ticket ?? `the ${noun}`;
+    const to = directory.data?.employees.find(([id]) => id === destination)?.[1].name;
+    show({ action: 'reassign', result: 'pending', message: `${pending ? 'Checking the transfer of' : 'Reassigning'} ${label}…` });
     try {
       const modelId = model.trim();
       const knownTaskId = taskId || adoptedTaskId.current;
@@ -116,14 +117,15 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       }, ...scope, x_aglit_ai_tool_reason: `Reassign the original ${noun}` });
       if (!result.success || typeof result.data?.task_id !== 'string' || !result.data.task_id ||
           (knownTaskId && result.data.task_id !== knownTaskId) || result.data.request_id !== transfer.current.id)
-        throw new Error(result.error || `The ${noun} reassignment could not be confirmed.`);
+        throw actionFailure(result.error || `The ${noun} reassignment could not be confirmed.`, result.code ?? (result.success ? 'unconfirmed' : undefined));
       adoptedTaskId.current = result.data.task_id;
       const completed = result.data.status === 'completed';
       setPending(!completed); onPendingChange?.(!completed);
-      tell(completed ? (taskId ? 'Task reassigned.' : 'Chat reassigned.') : 'Transfer is pending. Check its status here.');
+      show(completed ? { action: 'reassign', result: 'ok', message: `Reassigned ${label}${to ? ` to ${to}` : ''}.` }
+        : { action: 'reassign', result: 'pending', message: `Transfer of ${label}${to ? ` to ${to}` : ''} is pending. Check its status here.` });
       if (completed) onCompleted?.();
     } catch (failure) {
-      report(failure instanceof Error ? failure.message : 'Could not complete the action.');
+      show(failedOutcome('reassign', 'Reassign failed', failure));
     } finally {
       setBusy(false); onBusyChange?.(false);
     }
@@ -159,6 +161,6 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       {busy ? (pending ? 'Checking transfer…' : 'Reassigning…') : pending ? 'Check status' : `Reassign ${noun}`}
     </button>
     {/* Result and error sit under the button in space that is always reserved. */}
-    {(!onNotice || !onError) && <ActionResultLine notice={onNotice ? '' : notice} error={onError ? '' : error} />}
+    {!onOutcome && <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
   </form>;
 }

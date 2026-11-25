@@ -7,7 +7,7 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
-import { ActionResultLine } from './notifications/ActionResultLine';
+import { ActionResultLine, actionFailure, failedOutcome, type ActionOutcome } from './notifications/ActionResultLine';
 import type { OpenTodoChat } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
@@ -15,6 +15,9 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
+
+/** Progress and failure wording for the result line: "Cancelling EFTO-1…", "Cancel failed: …". */
+const ACTION_WORDS = { send: ['Sending to', 'Send failed'], cancel: ['Cancelling', 'Cancel failed'], reassign: ['Reassigning', 'Reassign failed'] } as const;
 
 /** A cancel may cross to the computer a task moved to, so it gets a generous wait. */
 const CANCEL_ANSWER_MS = 90_000;
@@ -66,8 +69,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   const [busy, setBusy] = useState<'send' | 'cancel' | 'reassign' | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [transferPending, setTransferPending] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const request = useRef<{ text: string; id: string } | null>(null);
   const inFlight = useRef(false);
   const reassignPanel = useId();
@@ -86,16 +88,17 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     window.clearTimeout(leaveTimer.current);
     leave.current.resolved();
   }, []);
-  const confirmThenLeave = (message: string) => {
+  const confirmThenLeave = (confirmation?: ActionOutcome) => {
     playHaptic('success');
-    setError('');
-    setNotice(message);
+    if (confirmation) setOutcome(confirmation);
     setConfirmed(true);
     window.clearTimeout(leaveTimer.current);
     leaveTimer.current = window.setTimeout(() => { leaveTimer.current = undefined; leave.current.moveOn(); }, 1_400);
   };
   const { deviceId, employeeId, sessionId, taskId } = row;
   const scope = { deviceId, employeeId, sessionId };
+  const ticket = row.ticketId?.trim().toUpperCase() || undefined;
+  const label = ticket ?? 'the task';
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   // The computer sends the latest reply with its inventory; read it only when it did not.
   const latestReply = useQuery({
@@ -111,10 +114,9 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(action);
-    setError('');
-    setNotice('');
+    setOutcome({ action, result: 'pending', message: `${ACTION_WORDS[action][0]} ${label}…` });
     try { await work(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not complete the action.'); }
+    catch (failure) { setOutcome(failedOutcome(action, ACTION_WORDS[action][1], failure)); }
     finally { setBusy(null); inFlight.current = false; }
   };
 
@@ -154,7 +156,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     setDraft('');
     request.current = null;
     playHaptic('success');
-    setNotice('Sent. The employee is continuing.');
+    setOutcome({ action: 'send', result: 'ok', message: `Sent to ${label}. The employee is continuing.` });
     onResolved();
   });
 
@@ -171,21 +173,22 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     const noAnswer = new Promise<never>((_, reject) => {
       timer = window.setTimeout(() => {
         abort.abort();
-        reject(new Error('The computer did not answer in time, so the task may not be cancelled. Try again.'));
+        reject(actionFailure('The computer did not answer in time, so the task may not be cancelled. Try again.', 'no_answer'));
       }, CANCEL_ANSWER_MS);
     });
     try {
       const result = await Promise.race([executeTool({ toolName: 'p1_task', args: {
         action: 'cancel', taskId, complete_session_id: sessionId,
       }, ...scope, signal: abort.signal, x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' }), noAnswer]);
-      if (!result.success || result.data?.taskId !== taskId) throw new Error(result.error || 'Task cancellation could not be confirmed.');
+      if (!result.success || result.data?.taskId !== taskId)
+        throw actionFailure(result.error || 'Task cancellation could not be confirmed.', result.code ?? (result.success ? 'unconfirmed' : undefined));
     } finally {
       window.clearTimeout(timer);
     }
   };
   const cancelTask = () => {
     if (!taskId || transferPending || confirmed || inFlight.current) return;
-    void runAction('cancel', async () => { await cancel(); confirmThenLeave('Task cancelled. Its remaining to-dos were cancelled.'); });
+    void runAction('cancel', async () => { await cancel(); confirmThenLeave({ action: 'cancel', result: 'ok', message: `Cancelled ${label}. Its remaining to-dos were cancelled.` }); });
   };
 
   const locked = Boolean(busy || transferPending || confirmed);
@@ -214,11 +217,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       {taskId && expanded && <div id={reassignPanel}>
         <TaskReassignForm scope={scope} taskId={taskId} disabled={Boolean(busy && busy !== 'reassign') || confirmed}
           onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
-          onPendingChange={setTransferPending} onCompleted={() => confirmThenLeave('Task reassigned.')}
-          onError={setError} onNotice={setNotice} />
+          onPendingChange={setTransferPending} onCompleted={() => confirmThenLeave()}
+          ticket={ticket} onOutcome={setOutcome} />
       </div>}
-      <ActionResultLine notice={notice} error={error} />
-    </div> : <ActionResultLine notice={notice} error={error} />}
+      <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />
+    </div> : <ActionResultLine outcome={outcome} ticket={ticket} deviceId={deviceId} />}
   </>;
 
   return <ChatScreenStage scope={scope} top={chrome.top} onOpenScreen={chrome.onOpenScreen}
