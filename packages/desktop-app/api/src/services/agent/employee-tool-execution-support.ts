@@ -160,7 +160,7 @@ export const isConciseApprovalQuestion = (approvalRequest: unknown): boolean =>
 export const isExplicitHighRiskApprovalRequest = (
   riskScore: number | null,
   approvalRequest: unknown
-): boolean => riskScore !== null && riskScore > 75 && isConciseApprovalQuestion(approvalRequest);
+): boolean => riskScore !== null && riskScore >= 85 && isConciseApprovalQuestion(approvalRequest);
 
 export const MIN_TOOL_TIMEOUT_SECONDS = 1;
 

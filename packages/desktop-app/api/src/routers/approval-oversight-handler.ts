@@ -51,7 +51,7 @@ export function createApprovalOversightHandlers(deps: {
               canApprove &&
               typeof action.riskScore === 'number' &&
               action.riskScore >= 0 &&
-              action.riskScore <= 75 &&
+              action.riskScore < 85 &&
               action.tool?.name === 'p1_file' &&
               ['view', 'patch', 'update', 'session_write'].includes(action.tool.arguments.action),
             ...(!canApprove

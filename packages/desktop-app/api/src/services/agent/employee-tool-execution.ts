@@ -80,7 +80,7 @@ export class EmployeeToolExecution {
       return true;
     }
     const riskScore = this.ports.extractToolRiskScore(toolArgs);
-    return riskScore !== null && riskScore > 75;
+    return riskScore !== null && riskScore >= 85;
   }
 
 

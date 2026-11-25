@@ -12,7 +12,7 @@ function consumerToolRequiresApproval(input) {
   // A validated score resolves the intelligent-mode fallback only. Explicit
   // sensitive actions and the user's stricter modes have already taken precedence.
   if (Number.isInteger(input.riskScore) && input.riskScore >= 0 && input.riskScore <= 100) {
-    return input.riskScore > 75;
+    return input.riskScore >= 85;
   }
   return !input.readOnly && input.policyRequiresApproval !== false;
 }

@@ -71,7 +71,7 @@ export function managerApprovalDenial(
   if (!Number.isFinite(entry.riskScore) || entry.riskScore! < 0 || entry.riskScore! > 100)
     return 'Unknown risk requires user approval.';
   if (scope.peerApprovalsEnabled) return '';
-  if (entry.riskScore! > 75) return 'High risk requires user approval in manager-only mode.';
+  if (entry.riskScore! >= 85) return 'High risk requires user approval in manager-only mode.';
   const tool = entry.presentation.resolvedToolId || entry.toolName;
   if (tool !== 'p1_file' || !ROUTINE_FILE_ACTIONS.has(String(entry.arguments.action)))
     return 'This action requires user approval; release and consequential effects are not delegated.';

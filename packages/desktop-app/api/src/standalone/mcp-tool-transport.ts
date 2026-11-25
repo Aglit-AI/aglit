@@ -9,7 +9,7 @@ export function resolveMcpTransportDeadline(
 ): number | undefined {
   if (
     requiresApproval ||
-    (typeof args.x_aglit_ai_risk_score === 'number' && args.x_aglit_ai_risk_score > 75) ||
+    (typeof args.x_aglit_ai_risk_score === 'number' && args.x_aglit_ai_risk_score >= 85) ||
     [args.x_aglit_ai_approval_request, args.x_aglit_approval_request].some(
       value => typeof value === 'string' && value.trim().length > 0
     )

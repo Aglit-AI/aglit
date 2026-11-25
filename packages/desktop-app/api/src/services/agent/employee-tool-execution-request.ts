@@ -558,7 +558,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
       });
       if (
         normalizedToolRiskScore !== null &&
-        normalizedToolRiskScore > 75 &&
+        normalizedToolRiskScore >= 85 &&
         !isConciseApprovalQuestion(args.x_aglit_ai_approval_request)
       ) {
         const errorResponse = {
@@ -567,7 +567,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
           error: {
             code: -32602,
             message:
-              'x_aglit_ai_approval_request must be a concise question for tools with a risk score above 75',
+              'x_aglit_ai_approval_request must be a concise question for tools with a risk score of 85 or above',
             data: {
               requiredParameter: 'x_aglit_ai_approval_request',
               maximumLength: MAX_APPROVAL_REQUEST_LENGTH,

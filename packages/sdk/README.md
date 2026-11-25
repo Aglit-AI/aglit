@@ -278,7 +278,7 @@ socket config.
 
 Supply a user-facing `x_aglit_ai_tool_reason` and an assessed integer
 `x_aglit_ai_risk_score` from 0 to 100 on every tool call. Pass structured arguments
-rather than raw shell strings. In intelligent approval mode, scores above 75 require
+rather than raw shell strings. In intelligent approval mode, scores of 85 or above require
 approval; stricter approval modes and sensitive-action policies still take precedence.
 Assess each action rather than assigning a default low score. A missing score is not
 low risk: an unclassified mutation falls back to approval. The IPC broker enforces
