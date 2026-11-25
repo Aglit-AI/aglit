@@ -512,6 +512,36 @@ function continuity(value, original, runtime) {
   return value?.running && value.version === runtime.version && value.deviceId === original.deviceId && value.email === original.email &&
     value.enabled === original.enabled && value.provider === original.provider;
 }
+function parentPid(pid) {
+  try {
+    let output;
+    if (process.platform === 'win32') {
+      const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+      output = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+        '$ErrorActionPreference="Stop";(Get-CimInstance Win32_Process -Filter ("ProcessId=" + [int]$env:AGLIT_EXPECTED_PID)).ParentProcessId'],
+        {encoding: 'utf8', timeout: 15000, maxBuffer: 65536, windowsHide: true, env: {...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_EXPECTED_PID: String(pid)}});
+    } else output = execFileSync('/bin/ps', ['-o', 'ppid=', '-p', String(pid)], {encoding: 'utf8', timeout: 5000, maxBuffer: 8192});
+    const value = Number(output.trim());
+    return /^\d+$/.test(output.trim()) && Number.isSafeInteger(value) && value > 1 ? value : null;
+  } catch { return null; }
+}
+// Which process answers `status` for the runtime this CLI just launched. Physical
+// Computer Use answers from the launched process itself. A mini computer launches
+// its supervisor, and the control socket is answered by the generation that
+// supervisor starts, so the two pids never match: comparing them reported every
+// healthy mini computer update as a continuity failure. Accept the answering
+// process only when the OS shows it descends from this exact launch.
+function launchedOccurrence(pid, launched) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (pid === launched.pid) return true;
+  if (!installation.miniComputer) return false;
+  for (let current = pid, depth = 0; depth < 4; depth++) {
+    current = parentPid(current);
+    if (current === null) return false;
+    if (current === launched.pid) return true;
+  }
+  return false;
+}
 function activationHold(runtime, original) {
   return {kind: 'aglit-computer-use-update-activation-v1', root: installation.root, profile: installation.profile,
     ...runtime, deviceId: original.deviceId, email: original.email, enabled: original.enabled, provider: original.provider};
@@ -588,7 +618,7 @@ async function recoverActivation(ownedLock = false) {
       if (!cancelled && runtimeStopped(current)) { writeJson(holdFile, activationHold(tx.runtime, tx.original)); launched = installation.start(); }
       const deadline = Date.now() + 120000, config = path.join(installation.profile, 'ipc/sdk-ipc.json');
       if (!cancelled) do {
-        try { const value = await control(config, 'status'); if (continuity(value, tx.original, tx.runtime) && (!launched || value.pid === launched.pid)) { measured = value; break; } }
+        try { const value = await control(config, 'status'); if (continuity(value, tx.original, tx.runtime) && (!launched || launchedOccurrence(value.pid, launched))) { measured = value; break; } }
         catch { /* Account/provider restore may still be in flight. */ }
         await delay(1000);
       } while (Date.now() < deadline && !runtimeStopped(current));
@@ -748,7 +778,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid,
         ...(message ? {stagedUpdate: message} : {}), softwareRetention: collectSoftwareRetention()};
     };
-    let launched = null, switched = false, oldRetired = false, accepted = false;
+    let launched = null, switched = false, oldRetired = false, accepted = false, replacement = null;
     try {
       cancelled();
       if (!runtimeStopped(installed)) {
@@ -790,22 +820,23 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         savePointer({...state(), current: candidate, previous: before.previousCli.current});
       writeStartup();
       cancelled(); launched = installation.start();
-      let replacement; const deadline = Date.now() + 120000;
+      const deadline = Date.now() + 120000;
       do {
         await delay(1000);
         try { const current = await control(config, 'status');
-          if (current.pid === launched.pid && continuity(current, original, runtime)) { replacement = current; break; }
+          if (continuity(current, original, runtime) && launchedOccurrence(current.pid, launched)) { replacement = current; break; }
         } catch { /* Allow the replacement account/provider settings to restore. */ }
       } while (live(launched.pid) && Date.now() < deadline);
       need(replacement, 'Updated Desktop continuity did not match before its readiness deadline'); cancelled();
-      await acceptCandidate(config, launched.pid, runtime, original);
+      // The native acknowledgement names the occurrence that answered status.
+      await acceptCandidate(config, replacement.pid, runtime, original);
       accepted = true;
       let windowRestored = true;
       if (original.mode === 'headed') { try { await control(config, 'window', {mode: 'headed'}); } catch { windowRestored = false; } }
       try { fs.unlinkSync(pendingFile); fs.unlinkSync(transaction); } catch { /* Accepted runtime stays active; next start settles only metadata. */ }
       return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement.pid, windowRestored, softwareRetention: collectSoftwareRetention()};
     } catch (error) {
-      if (accepted) return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: launched.pid, recoveryMetadataPending: true};
+      if (accepted) return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement?.pid ?? launched.pid, recoveryMetadataPending: true};
       // A candidate can be retired only through its own authenticated
       // handoff. Never kill an unproven process or start two profile owners.
       let candidateStopped = runtimeStopped(runtime);
