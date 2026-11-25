@@ -129,6 +129,30 @@ $defs:
                   action: {type: string}
                   calls: {type: integer, minimum: 0}
                   failures: {type: integer, minimum: 0}
+      model_benchmark_days:
+        type: array
+        maxItems: 1000
+        description: Daily counters for the GSD trend, per model, reasoning effort and employee, on the day each chat was last active; excludes chats a system failure interrupted. Raw counters only.
+        items:
+          type: object
+          additionalProperties: false
+          required: [day, model, effort, employee_id, sessions, tasks, tasks_completed, turns, timed_turns, working_ms, model_stops, questions, approvals_requested, tool_calls, tool_failures]
+          properties:
+            day: {type: string, description: Local date YYYY-MM-DD}
+            model: {type: string}
+            effort: {type: string}
+            employee_id: {type: string}
+            sessions: {type: integer, minimum: 0}
+            tasks: {type: integer, minimum: 0}
+            tasks_completed: {type: integer, minimum: 0}
+            turns: {type: integer, minimum: 0}
+            timed_turns: {type: integer, minimum: 0}
+            working_ms: {type: integer, minimum: 0}
+            model_stops: {type: integer, minimum: 0}
+            questions: {type: integer, minimum: 0}
+            approvals_requested: {type: integer, minimum: 0}
+            tool_calls: {type: integer, minimum: 0}
+            tool_failures: {type: integer, minimum: 0}
       benchmark_history:
         type: string
         enum: [running, done]

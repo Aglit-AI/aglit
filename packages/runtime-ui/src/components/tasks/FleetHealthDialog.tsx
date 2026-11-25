@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, ChevronRight, RefreshCw } from 'lucide-react';
+import { Activity } from 'lucide-react';
 import type { P1EmployeeFleetHealthOutput } from '@aglit-ai/types';
 import { Dialog } from '../Dialog';
 import { DialogTabs } from '../DialogTabs';
@@ -17,7 +17,6 @@ const issueLabels: Record<Issue, string> = {
   offline: 'Offline', unavailable: 'No health', low_disk: 'Low disk',
   stale_lease: 'Stale lease', stuck_step: 'Stuck step', version_behind: 'Behind',
 };
-const profileLabels = { production: 'Production', staging: 'Staging', dev: 'Dev' } as const;
 const toneDot: Record<Tone, string> = {
   good: 'bg-emerald-500', warn: 'bg-amber-500', bad: 'bg-red-500', idle: 'bg-neutral-300 dark:bg-neutral-600',
 };
@@ -49,7 +48,6 @@ function deviceTone(device: Device): Tone {
 const percent = (used?: number, total?: number) =>
   used !== undefined && total ? `${Math.round((used / total) * 100)}%` : '–';
 const gigabytes = (bytes?: number) => bytes === undefined ? '–' : `${Math.round(bytes / 1e9)} GB`;
-const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Unknown';
 const usd = (value?: number, partial?: boolean) => value === undefined
   ? partial ? 'Unpriced' : '–'
   : `${value.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: value < 10 ? 2 : 0 })}${partial ? '+' : ''}`;
@@ -130,96 +128,57 @@ function useFleetHealth(deviceId: string | undefined, active: boolean) {
 
 type EmployeeEntry = NonNullable<Device['employees']>[number] & { device: Device };
 
-const OLD_RUNTIME = /action must equal|unknown action|not a valid action/i;
-function failureText(failure: string) {
-  const [name, ...rest] = failure.split(': ');
-  const reason = rest.join(': ');
-  return `${name}: ${OLD_RUNTIME.test(reason) ? 'runs an older app that cannot report health yet'
-    : !reason || reason === '[object Object]' ? 'did not answer' : reason}`;
-}
+const cell = 'px-2 py-2 text-right tabular-nums';
+const head = 'px-2 py-2 text-right font-semibold';
 
-function EmployeeRow({ employee }: { employee: EmployeeEntry }) {
-  const [open, setOpen] = useState(false);
-  const { device } = employee;
-  const metrics = device.metrics;
-  const issues = device.issues.filter(issue => issue !== 'offline' && issue !== 'unavailable');
-  return <li className="border-b border-neutral-100 last:border-b-0 dark:border-neutral-800">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
-      className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_repeat(3,minmax(3rem,auto))_auto] items-center gap-x-3 px-3 py-2.5 text-left hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 dark:hover:bg-neutral-800/60">
-      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${toneDot[deviceTone(device)]}`} />
-      <span className="min-w-0">
-        <span className="block truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">{employee.name}</span>
-        <span className="block truncate text-xs text-neutral-600 dark:text-neutral-400">
-          {device.name}{issues.length > 0 && <span className="text-amber-700 dark:text-amber-400"> · {issues.map(issue => issueLabels[issue]).join(', ')}</span>}
-        </span>
-      </span>
-      <span className="text-right text-sm tabular-nums" title="Tasks running now">
-        <span className={employee.running ? 'font-semibold text-neutral-900 dark:text-neutral-100' : 'text-neutral-500'}>{employee.running ?? '–'}</span>
-      </span>
-      <span className="text-right text-sm font-semibold tabular-nums" title="Tasks completed in the past 7 days">{employee.completed}</span>
-      <span className="text-right text-sm tabular-nums text-neutral-700 dark:text-neutral-300"
-        title={employee.cost_partial ? 'Some tasks used models without a known price; shown cost is a lower bound.' : 'Estimated model spend, past 7 days'}>
-        {usd(employee.cost_usd, employee.cost_partial)}
-      </span>
-      <ChevronRight aria-hidden="true" className={`h-4 w-4 text-neutral-400 transition-transform ${open ? 'rotate-90' : ''}`} />
-    </button>
-    {open && <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-2 px-3 pb-3 pl-8 text-sm text-neutral-700 [overflow-wrap:anywhere] dark:text-neutral-300 sm:grid-cols-3">
-      <div><dt className="font-medium text-neutral-800 dark:text-neutral-200">Queued</dt><dd>{employee.queued ?? '–'}</dd></div>
-      <div><dt className="font-medium text-neutral-800 dark:text-neutral-200">Worked (7 days)</dt><dd>{employee.worked}</dd></div>
-      <div><dt className="font-medium text-neutral-800 dark:text-neutral-200">Computer</dt>
-        <dd>{[device.profile && profileLabels[device.profile], device.version].filter(Boolean).join(' ') || device.name}</dd></div>
-      <div><dt className="font-medium text-neutral-800 dark:text-neutral-200">CPU · Memory</dt>
-        <dd>{metrics?.cpu_percent === undefined ? '–' : `${Math.round(metrics.cpu_percent)}%`} · {percent(metrics?.memory_used_bytes, metrics?.memory_total_bytes)}</dd></div>
-      <div><dt className="font-medium text-neutral-800 dark:text-neutral-200">Disk free</dt><dd>{gigabytes(device.free_disk_bytes)}</dd></div>
-      {device.last_error && <div className="col-span-full"><dt className="font-medium text-neutral-800 dark:text-neutral-200">Last error</dt><dd>{device.last_error}</dd></div>}
-    </dl>}
-  </li>;
-}
-
-function FleetHealthPanel({ snapshot, source, loading, error, failures, refresh }: ReturnType<typeof useFleetHealth>) {
-  const devices = snapshot?.devices ?? [];
-  const employees = useMemo((): EmployeeEntry[] => devices.flatMap(device =>
+/** Health tab: one row per employee with its computer's load. Columns past Active hide on phones except Disk. */
+function FleetHealthPanel({ snapshot, loading, error }: ReturnType<typeof useFleetHealth>) {
+  const employees = useMemo((): EmployeeEntry[] => (snapshot?.devices ?? []).flatMap(device =>
     (device.employees ?? []).map(employee => ({ ...employee, device })))
     .sort((left, right) => (right.running ?? 0) - (left.running ?? 0) || right.completed - left.completed ||
-      (right.cost_usd ?? 0) - (left.cost_usd ?? 0) || left.name.localeCompare(right.name)), [devices]);
-  // Computers that are online but sent no employee list: older app, or no answer at all.
-  const silent = devices.filter(device => device.availability === 'online' && !device.employees);
-  const totals = useMemo(() => employees.reduce((total, employee) => ({
-    running: total.running + (employee.running ?? 0), completed: total.completed + employee.completed,
-    cost: employee.cost_usd === undefined ? total.cost : (total.cost ?? 0) + employee.cost_usd,
-    partial: total.partial || Boolean(employee.cost_partial),
-  }), { running: 0, completed: 0, cost: undefined as number | undefined, partial: false }), [employees]);
-  const status = loading ? snapshot ? 'Refreshing…' : 'Checking employees… this can take up to a minute.'
-    : error ?? (snapshot ? `Checked ${time(snapshot.observed_at)} via ${source ?? 'this computer'}` : '');
-  return <div className="min-w-0 space-y-3 text-neutral-900 dark:text-neutral-100">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0">
-        {snapshot && <p className="text-base text-neutral-900 dark:text-neutral-100">
-          <span className="font-semibold">{employees.length}</span> {employees.length === 1 ? 'employee' : 'employees'} · <span className="font-semibold">{totals.running}</span> running · <span className="font-semibold">{totals.completed}</span> completed · {usd(totals.cost, totals.partial)} <span className="text-neutral-500 dark:text-neutral-400">this week</span>
-        </p>}
-        <p role="status" className={`text-sm ${error ? 'font-medium text-red-700 dark:text-red-400' : 'text-neutral-600 dark:text-neutral-400'}`}>{status}</p>
-      </div>
-      <button type="button" onClick={refresh} disabled={loading} aria-label="Refresh employee health"
-        className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-800 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800">
-        <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh
-      </button>
-    </div>
-    {silent.length > 0 && <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
-      <span className="font-medium">Not reporting: </span>{silent.map(device => device.name).join(', ')}.{' '}
-      {silent.every(device => !device.version) ? 'These computers run an older app that cannot report employees yet; they will appear after they update.'
-        : 'Their employees will appear after these computers update.'}
-    </div>}
-    {failures && failures.length > 0 && <details className="text-sm text-neutral-700 dark:text-neutral-300">
-      <summary className="cursor-pointer">{error ? 'Why it failed' : 'Details'}</summary>
-      <ul className="mt-1 list-disc space-y-0.5 pl-5 [overflow-wrap:anywhere]">{failures.map(failure => <li key={failure}>{failureText(failure)}</li>)}</ul>
-    </details>}
-    {employees.length > 0 && <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900">
-      <div aria-hidden="true" className="grid grid-cols-[auto_minmax(0,1fr)_repeat(3,minmax(3rem,auto))_auto] gap-x-3 border-b border-neutral-200 bg-neutral-50 px-3 py-2 text-xs font-semibold text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-        <span className="w-2" /><span>Employee</span><span className="text-right">Running</span><span className="text-right">Done 7d</span><span className="text-right">Cost 7d</span><span className="w-4" />
-      </div>
-      <ul aria-label="Employees">{employees.map(employee => <EmployeeRow key={`${employee.device.device_id}:${employee.employee_id}`} employee={employee} />)}</ul>
-    </div>}
-    {snapshot && !loading && employees.length === 0 && <p className="text-sm text-neutral-600 dark:text-neutral-400">No computer has reported its employees yet.</p>}
+      left.name.localeCompare(right.name)), [snapshot]);
+  if (!employees.length) return <p role="status" className="text-sm text-neutral-600 dark:text-neutral-400">
+    {loading ? 'Checking employees…' : error ?? 'No computer has reported its employees yet.'}</p>;
+  return <div className="min-w-0 overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900">
+    <table className="w-full table-fixed text-sm text-neutral-900 dark:text-neutral-100">
+      <thead className="border-b border-neutral-200 bg-neutral-50 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+        <tr>
+          <th scope="col" className="w-[40%] px-3 py-2 text-left font-semibold sm:w-[28%]">Employee</th>
+          <th scope="col" className={head} title="Tasks running now">Active</th>
+          <th scope="col" className={`${head} hidden sm:table-cell`} title="Tasks waiting to run">Queued</th>
+          <th scope="col" className={`${head} hidden sm:table-cell`} title="Tasks completed in the past 7 days">Done 7d</th>
+          <th scope="col" className={head} title="Computer CPU use">CPU</th>
+          <th scope="col" className={`${head} hidden sm:table-cell`} title="Computer memory in use">Memory</th>
+          <th scope="col" className={head} title="Free disk on the computer">Disk</th>
+          <th scope="col" className={`${head} hidden sm:table-cell`} title="Estimated model spend, past 7 days">Cost 7d</th>
+        </tr>
+      </thead>
+      <tbody>{employees.map(employee => {
+        const { device } = employee, metrics = device.metrics;
+        const issues = device.issues.map(issue => issueLabels[issue]).join(', ');
+        return <tr key={`${device.device_id}:${employee.employee_id}`} className="border-b border-neutral-100 last:border-b-0 dark:border-neutral-800">
+          <td className="px-3 py-2">
+            <span className="flex min-w-0 items-center gap-2">
+              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${toneDot[deviceTone(device)]}`} />
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{employee.name}</span>
+                <span className="block truncate text-xs text-neutral-600 dark:text-neutral-400" title={issues || undefined}>
+                  {device.name}{issues && <span className="text-amber-700 dark:text-amber-400"> · {issues}</span>}
+                </span>
+              </span>
+            </span>
+          </td>
+          <td className={`${cell} ${employee.running ? 'font-semibold' : 'text-neutral-500'}`}>{employee.running ?? '–'}</td>
+          <td className={`${cell} hidden text-neutral-700 dark:text-neutral-300 sm:table-cell`}>{employee.queued ?? '–'}</td>
+          <td className={`${cell} hidden sm:table-cell`}>{employee.completed}</td>
+          <td className={cell}>{metrics?.cpu_percent === undefined ? '–' : `${Math.round(metrics.cpu_percent)}%`}</td>
+          <td className={`${cell} hidden sm:table-cell`}>{percent(metrics?.memory_used_bytes, metrics?.memory_total_bytes)}</td>
+          <td className={`${cell} ${device.issues.includes('low_disk') ? 'font-semibold text-amber-700 dark:text-amber-400' : ''}`}>{gigabytes(device.free_disk_bytes)}</td>
+          <td className={`${cell} hidden text-neutral-700 dark:text-neutral-300 sm:table-cell`}
+            title={employee.cost_partial ? 'Some models have no known price; this is a lower bound.' : undefined}>{usd(employee.cost_usd, employee.cost_partial)}</td>
+        </tr>;
+      })}</tbody>
+    </table>
   </div>;
 }
 

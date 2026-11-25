@@ -27,9 +27,16 @@ export type ModelBenchmark = {
   tools: Array<{ tool: string; action?: string; calls: number; failures: number }>;
 };
 
+/** The counters the daily GSD trend needs, per model, effort and employee, on the day each chat was last active. */
+export type ModelBenchmarkDay = { day: string; model: string; effort: string; employee_id: string } & Record<DayField, number>;
+const DAY_FIELDS = ['sessions', 'tasks', 'tasks_completed', 'turns', 'timed_turns', 'working_ms', 'model_stops',
+  'questions', 'approvals_requested', 'tool_calls', 'tool_failures'] as const;
+type DayField = typeof DAY_FIELDS[number];
+const MAX_DAY_ROWS = 1000;
+
 type Key = { employeeId: string; sessionId: string };
 type BenchmarkRows = {
-  sessions: Key[];
+  sessions: Array<Key & { updatedAt?: number }>;
   events: Array<Key & { kind: string; count: number }>;
   usage: Array<Key & ModelUsageRow>;
   time: Array<Key & { timedTurns: number; workingMs: number; waitingMs: number }>;
@@ -117,19 +124,20 @@ function emptyGroup(model: string, effort: string, employee_id: string, employee
 }
 
 type TaskFacts = { id: string; status: string | null; resolution: string | null; system: number; good: number; bad: number };
-let cachedResult: { at: number; rows: Promise<ModelBenchmark[]> } | undefined;
+type Benchmarks = { rows: ModelBenchmark[]; days: ModelBenchmarkDay[] };
+let cachedResult: { at: number; rows: Promise<Benchmarks> } | undefined;
 
-export async function readModelBenchmarks(storage: FileStorageManager, since: number): Promise<{ rows: ModelBenchmark[]; history: 'running' | 'done' }> {
+export async function readModelBenchmarks(storage: FileStorageManager, since: number): Promise<Benchmarks & { history: 'running' | 'done' }> {
   const history = ensureBenchmarkHistory(storage);
   if (!cachedResult || Date.now() - cachedResult.at > RESULT_TTL_MS) {
     const rows = computeModelBenchmarks(storage, since);
     cachedResult = { at: Date.now(), rows };
     rows.catch(() => { if (cachedResult?.rows === rows) cachedResult = undefined; });
   }
-  return { history, rows: await cachedResult.rows };
+  return { history, ...await cachedResult.rows };
 }
 
-async function computeModelBenchmarks(storage: FileStorageManager, since: number): Promise<ModelBenchmark[]> {
+async function computeModelBenchmarks(storage: FileStorageManager, since: number): Promise<Benchmarks> {
   const [rows, agents] = await Promise.all([
     storage.taskRuntime<BenchmarkRows>('session.lifecycle.benchmarkRows', { since }),
     container.resolve(EmployeeManagementService).getAllAgents(true).catch(() => []),
@@ -155,6 +163,7 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
   const agentById = new Map(agents.map(agent => [agent.id, agent as typeof agent & { managedSource?: unknown }] as const));
 
   const groups = new Map<string, ModelBenchmark>();
+  const days = new Map<string, ModelBenchmarkDay>();
   sessions.forEach((session, index) => {
     const fact = facts[index];
     const sessionUsage = usage.get(id(session)) ?? [];
@@ -175,6 +184,7 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
     const row = groups.get(key) ?? emptyGroup(model, effort, session.employeeId,
       text(agent?.name) ?? 'Unknown employee', interrupted);
     groups.set(key, row);
+    const before = { ...row };
 
     row.sessions += 1;
     const totals = summarizeModelUsage(sessionUsage);
@@ -218,10 +228,22 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
       if (task.good) row.rated_good += 1;
       else if (task.bad) row.rated_bad += 1;
     }
+    // The daily trend leaves out chats a system failure interrupted, as the comparison does.
+    if (!interrupted && session.updatedAt) {
+      const day = new Date(session.updatedAt).toLocaleDateString('en-CA');
+      const dayKey = [day, model, effort, session.employeeId].join('\u0000');
+      const daily = days.get(dayKey) ?? Object.assign({ day, model, effort, employee_id: session.employeeId },
+        Object.fromEntries(DAY_FIELDS.map(field => [field, 0]))) as unknown as ModelBenchmarkDay;
+      for (const field of DAY_FIELDS) daily[field] += (row[field] as number) - (before[field] as number);
+      days.set(dayKey, daily);
+    }
   });
   for (const [row, byTool] of toolTotals)
     row.tools = [...byTool.values()].sort((left, right) => right.calls - left.calls).slice(0, MAX_TOOLS_PER_GROUP);
-  return [...groups.values()]
-    .map(row => row.cost_usd === undefined ? row : { ...row, cost_usd: Math.round(row.cost_usd * 100) / 100 })
-    .sort((left, right) => right.sessions - left.sessions).slice(0, MAX_GROUPS);
+  return {
+    rows: [...groups.values()]
+      .map(row => row.cost_usd === undefined ? row : { ...row, cost_usd: Math.round(row.cost_usd * 100) / 100 })
+      .sort((left, right) => right.sessions - left.sessions).slice(0, MAX_GROUPS),
+    days: [...days.values()].sort((left, right) => right.day.localeCompare(left.day) || right.sessions - left.sessions).slice(0, MAX_DAY_ROWS),
+  };
 }
