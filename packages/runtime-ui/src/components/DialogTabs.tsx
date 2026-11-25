@@ -2,6 +2,7 @@ import { useId, useRef, type ReactNode } from 'react';
 import { HorizontalScrollbar } from './shared/HorizontalScrollbar';
 
 /**
+ * Tabs only: a dialog that pages between items puts its pager in its own footer.
  * Shared dialog navigation: one row of plain text tabs with an underline on the
  * selected tab. Sized for 4–5 tabs; extra tabs scroll sideways by swipe or
  * trackpad, and mouse users get a hover-revealed, draggable scrollbar.
