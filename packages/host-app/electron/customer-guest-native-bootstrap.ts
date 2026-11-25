@@ -112,6 +112,9 @@ process.stdin.on('end',()=>{try{
   return{app:destination,version,installedByBootstrap:true};
   }finally{fs.closeSync(fd)}
  };
+ // A small guest is saturated for minutes after its first boots (load above 20 on two CPUs was
+ // observed), and the System Settings automation below then fails. Give it up to five minutes to settle.
+ {const settle=Date.now()+300000,idle=new Int32Array(new SharedArrayBuffer(4));while(os.loadavg()[0]>os.cpus().length*2&&Date.now()<settle)Atomics.wait(idle,0,0,5000);}
  progress('vendor-policy');installStep='vendor-policy';
  const managedPermissions=path.join(stage,'managed-permissions.py');fs.writeFileSync(managedPermissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});
  const vendorPolicy=path.join(stage,'vendor-policy.py');fs.writeFileSync(vendorPolicy,${JSON.stringify(customerGuestVendorPolicyProgram)},{flag:'wx',mode:384});
