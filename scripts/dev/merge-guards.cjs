@@ -16,7 +16,9 @@
 //   mobile-interface-prep   packages/types generate:interfaces runs a command the
 //                           mobile build source refuses (scripts/mobile/prepare-build-source.cjs)
 //   cli-release-files       a file the CLI publishes requires a CLI file its closed
-//                           list leaves out (scripts/deploy/npm-package-release.cjs)
+//                           list leaves out (scripts/deploy/npm-package-release.cjs),
+//                           or the npm privacy scan admits no member set equal to
+//                           what it publishes (scripts/deploy/scan-npm-release.py)
 //
 // Reads Git objects only (no checkout, install or build), so it takes seconds.
 // Build and type checks of the merged tree are verify-merge-tree.cjs.
@@ -242,16 +244,38 @@ function mobileInterfacePrepGuard(context) {
 // shipped file whose relative require does not resolve inside that list
 // (RELEASE_LOCAL_MODULE_MISSING; e40f660221 failed so at publish-staging).
 // Same rule, read from the pushed commit, so the missing file is named here.
-const CLI_RELEASE = 'scripts/deploy/npm-package-release.cjs';
+const CLI_RELEASE = 'scripts/deploy/npm-package-release.cjs', CLI_SCAN = 'scripts/deploy/scan-npm-release.py';
+// The scanner's MEMBER_COHORTS, evaluated from the pushed commit's own scripts.
+const COHORT_CHECK = `import json, runpy, sys
+cohorts = [sorted(c) for c in runpy.run_path(sys.argv[1], run_name='merge_guard')['MEMBER_COHORTS']]
+names = sorted(json.load(sys.stdin))
+best = [] if names in cohorts else min(cohorts, key=lambda c: len(set(c) ^ set(names)))
+print(json.dumps({'admitted': names in cohorts, 'extra': sorted(set(names) - set(best)), 'missing': sorted(set(best) - set(names))}))`;
+function cliScanCohortFinding(context, members) {
+  const tree = context.tree();
+  if (!tree.has(CLI_SCAN)) return null;
+  const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'merge-guard-scan-'));
+  try {
+    // The scanner imports its sibling modules, so stage every one from the commit.
+    for (const file of tree) if (/^scripts\/deploy\/[^/]+\.py$/.test(file)) fs.writeFileSync(path.join(directory, path.posix.basename(file)), context.git.blob(context.commit, file) ?? '');
+    const result = spawnSync('python3', ['-c', COHORT_CHECK, path.join(directory, path.posix.basename(CLI_SCAN))],
+      { input: JSON.stringify(members.map(name => 'package/' + name)), encoding: 'utf8', timeout: 30000, cwd: directory });
+    if (result.error || result.status !== 0) throw Error(`${CLI_SCAN} could not be evaluated: ${String(result.error?.message || result.stderr).trim().split('\n').at(-1)}`);
+    const verdict = JSON.parse(result.stdout);
+    if (verdict.admitted) return null;
+    const detail = [verdict.extra.length ? `not admitted: ${verdict.extra.join(', ')}` : '', verdict.missing.length ? `expected but not published: ${verdict.missing.join(', ')}` : ''].filter(Boolean).join('; ');
+    return `${CLI_SCAN} admits no member set equal to what the CLI publishes (${detail}); add a MEMBER_COHORTS entry for it, as 39c62adde5 did, or the publish stops with RELEASE_PRIVACY_NPM_SOURCE_INVENTORY`;
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+}
 const CLI_REQUIRE = /\brequire\s*\(\s*(['"])(\.\.?\/[^'"\r\n]+)\1\s*\)/g;
 function cliReleaseFilesGuard(context) {
-  if (![...context.diff.keys()].some(file => file === CLI_RELEASE || file.startsWith('packages/cli/'))) return [];
+  if (![...context.diff.keys()].some(file => file === CLI_RELEASE || file === CLI_SCAN || file.startsWith('packages/cli/'))) return [];
   const text = context.git.blob(context.commit, CLI_RELEASE);
   if (text === null) return [];
   // The list is plain arrays and pushes between these two lines of the script.
   const start = text.indexOf('\nconst files = ['), end = text.indexOf('\nfunction sourceFiles(');
   if (start < 0 || end < start) throw Error(`${CLI_RELEASE}: closed file list not found`);
-  const { files, featureFiles } = new Function(`'use strict';${text.slice(start, end)}\nreturn { files, featureFiles };`)();
+  const { files, featureFiles, installers, vendorFile } = new Function(`'use strict';${text.slice(start, end)}\nreturn { files, featureFiles, installers, vendorFile };`)();
   const tree = context.tree(), present = name => tree.has(`packages/cli/${name}`);
   // sourceFiles(): later additions ship only when the revision has them.
   const shipped = new Set(files.filter(name => !featureFiles.has(name) || present(name)));
@@ -270,6 +294,12 @@ function cliReleaseFilesGuard(context) {
         : `packages/cli/${name} requires ${JSON.stringify(specifier)}, which does not exist in packages/cli`);
     }
   }
+  // Same members the release hands the scanner: the selected files, plus the
+  // vendor manifest it writes when the installers ship.
+  const members = [...shipped];
+  if (Array.isArray(installers) && typeof vendorFile === 'string' && installers.every(name => shipped.has(name))) members.push(vendorFile);
+  const cohort = cliScanCohortFinding(context, members);
+  if (cohort) findings.add(cohort);
   return [...findings];
 }
 
