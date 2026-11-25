@@ -414,4 +414,5 @@ main().catch(error => { if (error?.exitCode === 75) { process.exitCode = 75; ret
   // The storage budget retires old package payloads and leaves payload-retired.json in their place.
   const payload = error?.code === 'ENOENT' && typeof error.path === 'string' ? /^(.*[\\/]native-packages[\\/]github-build-[^\\/]+)(?:[\\/]|$)/.exec(error.path)?.[1] : undefined;
   if (payload) console.error('Package payload retired; rebuild this commit before promoting it (' + (require('node:fs').existsSync(require('node:path').join(payload, 'artifacts', 'payload-retired.json')) ? 'removed by the storage budget: ' : 'no longer on this computer: ') + payload + ').');
+  if (typeof error?.custodyDetail === 'string') console.error(error.custodyDetail);
   console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; });
