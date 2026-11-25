@@ -2264,9 +2264,10 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       );
       return [];
     }
-    const preferenceCategory: 'taskCompleted' | 'taskUpdates' = isCompleted
-      ? 'taskCompleted'
-      : 'taskUpdates';
+    // Review requests follow their own setting, independently of routine updates.
+    const preferenceCategory: 'reviews' | 'taskCompleted' | 'taskUpdates' =
+      statusLabel.toLowerCase() === 'ready_for_review' ? 'reviews'
+        : isCompleted ? 'taskCompleted' : 'taskUpdates';
     const taskPublicId = options.ticketId?.trim();
     const taskTitle = notificationFallbackBody(options.taskName, 'Task');
     const progressMessage = notificationFallbackBody(options.progressMessage, '');
