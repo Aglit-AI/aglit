@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
+import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useNotificationActionCount, type NotificationDevice } from '../hooks/useNotificationActionCount';
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { CountBadge } from './CountBadge';
@@ -21,9 +22,12 @@ export function ApprovalOversightLauncher({
     const timer = window.setTimeout(() => setMounted(false), 220);
     return () => window.clearTimeout(timer);
   }, [open]);
-  // While the dialog is open, follow each computer live so requests others answer disappear.
+  // Follow each computer live while this window is visible, not only while the dialog is
+  // open: what another window or a teammate clears leaves the bell and the list at once.
+  // A hidden tab lets go and catches up from the first frame when it is shown again.
+  const visible = useDocumentVisibility();
   const { count, items, todoChats, reviewChats, loading, incomplete, hasDevices, refresh, scope } =
-    useNotificationActionCount(devices, { live: open });
+    useNotificationActionCount(devices, { live: open || visible });
   const teamInvitations = useTeamInvitations();
   const actionCount = (count ?? 0) + teamInvitations.invitations.length;
   useEffect(() => setOpen(false), [scope]);
