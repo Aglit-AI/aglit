@@ -4046,6 +4046,207 @@ export const useWebRtcLiveStreamInteractions = ({
     };
   }, [anchoredPanOffset, isInteractive, releaseActiveRemoteMouseButton, setClampedPanOffset, updateZoom]);
 
+  // View-only zoom and pan. Without input control every remote handler above is detached, so a
+  // viewer could not zoom at all. These listeners only move the local media transform; they never
+  // touch the interaction transport. At fit-to-screen, plain wheel and one-finger touches are left
+  // to the page so vertical scrolling around the stream keeps working.
+  // The player can mount its container after this hook's first commit, so track the node itself
+  // instead of reading the ref once.
+  const [viewOnlyContainer, setViewOnlyContainer] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const node = interactiveContainerRef.current;
+    setViewOnlyContainer(previous => (previous === node ? previous : node));
+  });
+  useEffect(() => {
+    const container = viewOnlyContainer;
+    if (!container || isInteractive || isPreview) {
+      return;
+    }
+
+    type Point = { x: number; y: number };
+    let pinch: { distance: number; mid: Point; zoom: number; pan: Point } | null = null;
+    let touchDrag: { start: Point; pan: Point } | null = null;
+    let mouseDrag: { pointerId: number; start: Point; pan: Point } | null = null;
+    let nativeGesture: { zoom: number; pan: Point; anchor: Point | null } | null = null;
+
+    const startsOnControl = (target: EventTarget | null): boolean =>
+      target instanceof Element && Boolean(target.closest('button, a, input, textarea, select'));
+    const currentPan = (): Point => ({ ...panOffsetRef.current });
+
+    const rebaseTouches = (event: globalThis.TouchEvent) => {
+      const [first, second] = [event.touches[0], event.touches[1]];
+      if (first && second) {
+        pinch = {
+          distance: Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY),
+          mid: { x: (first.clientX + second.clientX) / 2, y: (first.clientY + second.clientY) / 2 },
+          zoom: zoomRef.current,
+          pan: currentPan(),
+        };
+        touchDrag = null;
+        preventDefaultIfAllowed(event);
+        return;
+      }
+      pinch = null;
+      touchDrag =
+        first && zoomRef.current > 1 && !startsOnControl(event.target)
+          ? { start: { x: first.clientX, y: first.clientY }, pan: currentPan() }
+          : null;
+    };
+    const handleTouchMove = (event: globalThis.TouchEvent) => {
+      const [first, second] = [event.touches[0], event.touches[1]];
+      if (pinch && first && second) {
+        preventDefaultIfAllowed(event);
+        const distance = Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY);
+        const mid = { x: (first.clientX + second.clientX) / 2, y: (first.clientY + second.clientY) / 2 };
+        const nextZoom =
+          pinch.distance > 0 ? clampViewerZoom(pinch.zoom * (distance / pinch.distance)) : pinch.zoom;
+        updateZoom(nextZoom);
+        setClampedPanOffset(
+          anchoredPanOffset(pinch.mid, mid, pinch.zoom, pinch.pan, nextZoom) ?? {
+            x: pinch.pan.x + mid.x - pinch.mid.x,
+            y: pinch.pan.y + mid.y - pinch.mid.y,
+          },
+          nextZoom
+        );
+        return;
+      }
+      if (touchDrag && first) {
+        preventDefaultIfAllowed(event);
+        setClampedPanOffset({
+          x: touchDrag.pan.x + first.clientX - touchDrag.start.x,
+          y: touchDrag.pan.y + first.clientY - touchDrag.start.y,
+        });
+      }
+    };
+
+    const handleWheel = (event: globalThis.WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) {
+        // Trackpad pinch arrives as ctrl+wheel; cmd/ctrl+wheel is the mouse zoom gesture.
+        preventDefaultIfAllowed(event);
+        const fromZoom = zoomRef.current;
+        const nextZoom = clampViewerZoom(fromZoom * (event.deltaY > 0 ? 0.92 : 1.08));
+        const pointer = { x: event.clientX, y: event.clientY };
+        const nextPan = anchoredPanOffset(pointer, pointer, fromZoom, currentPan(), nextZoom);
+        updateZoom(nextZoom);
+        if (nextPan) setClampedPanOffset(nextPan, nextZoom);
+        return;
+      }
+      if (zoomRef.current <= 1) {
+        return;
+      }
+      preventDefaultIfAllowed(event);
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? container.clientHeight : 1;
+      // A plain mouse wheel has no horizontal axis; shift turns it into one.
+      const horizontal = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
+      const vertical = event.shiftKey && event.deltaX === 0 ? 0 : event.deltaY;
+      const pan = panOffsetRef.current;
+      setClampedPanOffset({ x: pan.x - horizontal * unit, y: pan.y - vertical * unit });
+    };
+
+    const handlePointerDown = (event: globalThis.PointerEvent) => {
+      if (
+        event.pointerType !== 'mouse' ||
+        event.button !== 0 ||
+        zoomRef.current <= 1 ||
+        startsOnControl(event.target)
+      ) {
+        return;
+      }
+      mouseDrag = {
+        pointerId: event.pointerId,
+        start: { x: event.clientX, y: event.clientY },
+        pan: currentPan(),
+      };
+      try {
+        container.setPointerCapture(event.pointerId);
+      } catch {
+        // Capture is best effort; the drag still tracks while the pointer stays inside.
+      }
+      preventDefaultIfAllowed(event);
+    };
+    const handlePointerMove = (event: globalThis.PointerEvent) => {
+      if (!mouseDrag || event.pointerId !== mouseDrag.pointerId) {
+        return;
+      }
+      setClampedPanOffset({
+        x: mouseDrag.pan.x + event.clientX - mouseDrag.start.x,
+        y: mouseDrag.pan.y + event.clientY - mouseDrag.start.y,
+      });
+    };
+    const handlePointerEnd = (event: globalThis.PointerEvent) => {
+      if (mouseDrag && event.pointerId === mouseDrag.pointerId) {
+        mouseDrag = null;
+      }
+    };
+
+    // Safari reports trackpad pinch through gesture events instead of ctrl+wheel. On touch devices
+    // the touch handlers above already own the pinch, so only cancel the page zoom there.
+    const handleGestureStart = (event: Event) => {
+      const gestureEvent = event as Event & { clientX?: number; clientY?: number };
+      preventDefaultIfAllowed(event);
+      const x = Number(gestureEvent.clientX);
+      const y = Number(gestureEvent.clientY);
+      nativeGesture = pinch
+        ? null
+        : {
+            zoom: zoomRef.current,
+            pan: currentPan(),
+            anchor: Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null,
+          };
+    };
+    const handleGestureChange = (event: Event) => {
+      preventDefaultIfAllowed(event);
+      const scale = Number((event as Event & { scale?: number }).scale);
+      if (!nativeGesture || pinch || !Number.isFinite(scale) || scale <= 0) {
+        return;
+      }
+      const nextZoom = clampViewerZoom(nativeGesture.zoom * scale);
+      const nextPan = nativeGesture.anchor
+        ? anchoredPanOffset(
+            nativeGesture.anchor,
+            nativeGesture.anchor,
+            nativeGesture.zoom,
+            nativeGesture.pan,
+            nextZoom
+          )
+        : null;
+      updateZoom(nextZoom);
+      if (nextPan) setClampedPanOffset(nextPan, nextZoom);
+    };
+    const handleGestureEnd = (event: Event) => {
+      preventDefaultIfAllowed(event);
+      nativeGesture = null;
+    };
+
+    const active = { passive: false } as const;
+    container.addEventListener('wheel', handleWheel, active);
+    container.addEventListener('touchstart', rebaseTouches, active);
+    container.addEventListener('touchmove', handleTouchMove, active);
+    container.addEventListener('touchend', rebaseTouches, active);
+    container.addEventListener('touchcancel', rebaseTouches, active);
+    container.addEventListener('pointerdown', handlePointerDown, active);
+    container.addEventListener('pointermove', handlePointerMove);
+    container.addEventListener('pointerup', handlePointerEnd);
+    container.addEventListener('pointercancel', handlePointerEnd);
+    container.addEventListener('gesturestart', handleGestureStart, active);
+    container.addEventListener('gesturechange', handleGestureChange, active);
+    container.addEventListener('gestureend', handleGestureEnd, active);
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      container.removeEventListener('touchstart', rebaseTouches);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', rebaseTouches);
+      container.removeEventListener('touchcancel', rebaseTouches);
+      container.removeEventListener('pointerdown', handlePointerDown);
+      container.removeEventListener('pointermove', handlePointerMove);
+      container.removeEventListener('pointerup', handlePointerEnd);
+      container.removeEventListener('pointercancel', handlePointerEnd);
+      container.removeEventListener('gesturestart', handleGestureStart);
+      container.removeEventListener('gesturechange', handleGestureChange);
+      container.removeEventListener('gestureend', handleGestureEnd);
+    };
+  }, [anchoredPanOffset, isInteractive, isPreview, setClampedPanOffset, updateZoom, viewOnlyContainer]);
+
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
       recordNativeInputStage('touch-end', { interactive: isInteractive, ready: interaction.isReady });
