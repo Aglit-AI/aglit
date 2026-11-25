@@ -12,6 +12,8 @@ import { omitToolExecutionEnvelope } from '../tool/tool-input-schema-validation'
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { readReassignmentProject } from './task-reassignment-project';
 import { REQUIRED_SYNCED_PROJECT_ARGUMENT } from './employee-task-project-binding';
+import { readTaskReassignment } from './task-reassignment-state';
+import { reassignedTaskCancelId } from '../agent/delegated-task-cancel';
 
 export type PrivateEmployee = {
   employeeId: string; name: string; deviceId: string; fingerprint?: string; local: boolean;
@@ -115,6 +117,15 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
         employeeId: context.employeeId, sessionId: context.sessionId,
       }))
     : undefined;
+  // A cancel of a task this computer handed to exactly this employee says so; the
+  // receiver checks its own transfer record before it skips its approval. Any other
+  // change, and a cancel of any other task, is sent as before.
+  const cancelledTaskId = name === 'p1_task' ? reassignedTaskCancelId(args) : null;
+  const handedOver = cancelledTaskId ? readTaskReassignment(storage.userDataPath, cancelledTaskId) : null;
+  const delegatedCancel = handedOver && (handedOver.status === 'committed' || handedOver.status === 'completed') &&
+    handedOver.destination.employeeId === employee.employeeId && handedOver.destination.deviceId === employee.deviceId
+    ? { privateEmployeeTaskCancel: true, privateEmployeeTaskCancelSource: { employeeId: handedOver.sourceEmployeeId } }
+    : undefined;
   // Older receivers reject the unknown argument rather than silently ignore
   // the required project in the signed metadata and launch from a fallback.
   if (scopedProject) forwarded[REQUIRED_SYNCED_PROJECT_ARGUMENT] = true;
@@ -125,7 +136,7 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
         privateEmployeeTaskCreate: true,
         privateEmployeeTaskAudience: audience,
         ...(scopedProject ? { privateEmployeeTaskProject: scopedProject } : {}),
-      } } : {}),
+      } } : delegatedCancel ? { _meta: delegatedCancel } : {}),
       params: { name, arguments: forwarded },
     }, context.abortSignal, team, employee.name);
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');
