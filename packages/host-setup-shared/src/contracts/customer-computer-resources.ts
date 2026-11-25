@@ -1,5 +1,7 @@
 /** Creation-only allocation. Existing computers keep their original resources. */
 export type ComputerSetupResources = { cpuCount: number; memoryMiB: number; diskGB: number };
+/** Disk a new mini computer gets unless the user chooses otherwise. The base images leave too little room for Chrome, the AI app and the runtime. */
+export const computerSetupDefaultDiskGB = 100;
 export type ComputerSetupResourceOffer = {
   defaults: ComputerSetupResources;
   minimum: ComputerSetupResources;
