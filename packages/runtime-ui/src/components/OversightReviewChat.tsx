@@ -54,22 +54,37 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
 
   // The computer sends the summary and to-dos with its inventory; read them only
   // when it did not (older computer, slow read) or cut the summary short.
-  const projectedReply = row.lastReplyTruncated ? undefined : row.lastReply;
+  const projectedReply = row.reviewReply && !row.lastReplyTruncated ? row.lastReply : undefined;
   const projectedTodos = useMemo(() => Array.isArray(row.todos) ? normalizeTodos(row.todos) : undefined, [row.todos]);
   const lastMessage = useQuery({
     queryKey: ['notification-review-last-message', identity.key, deviceId, employeeId, sessionId],
     enabled: identity.ready && projectedReply === undefined, staleTime: 30_000, retry: false,
     queryFn: async ({ signal }) => {
-      const response = await runtimeAPI.instance.getChat(sessionId, employeeId,
-        { includeMessages: true, includeToolExecutions: false, messageLimit: 20, messageOffset: 0 }, deviceId,
-        { revalidateAuthorization: true, signal, timeoutMs: 10_000 });
-      const conversation = response.conversation;
-      if (response.success === false || !conversation || conversation.id !== sessionId) throw new Error('The chat could not be loaded.');
-      const messages = conversation.messages ?? [];
-      for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const message = messages[index];
-        const text = message?.role === 'assistant' ? resolveMessageContentText(message.content).trim() : '';
-        if (text) return text;
+      const pageSize = 20;
+      let legacyReply = '';
+      for (let messageOffset = 0; messageOffset < 5 * pageSize; messageOffset += pageSize) {
+        const response = await runtimeAPI.instance.getChat(sessionId, employeeId,
+          { includeMessages: true, includeToolExecutions: false, messageLimit: pageSize, messageOffset }, deviceId,
+          { revalidateAuthorization: true, signal, timeoutMs: 10_000 });
+        const conversation = response.conversation;
+        if (response.success === false || !conversation || conversation.id !== sessionId) throw new Error('The chat could not be loaded.');
+        const messages = conversation.messages ?? [];
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+          const message = messages[index];
+          if (message?.role === 'user') return legacyReply;
+          if (message?.role !== 'assistant' || (message.messageType && message.messageType !== 'message')) continue;
+          const metadata = message.metadata;
+          const isFinal = metadata?.fromProviderFinalAnswer === true;
+          const isCodex = metadata?.provider === 'codex' || (typeof metadata?.providerItemId === 'string' &&
+            typeof metadata.messageId === 'string' && metadata.messageId.includes(':codex:'));
+          if (metadata?.source === 'todo_completed' || metadata?.fromTodoCompletedTool === true ||
+            (isCodex && !isFinal)) continue;
+          const text = resolveMessageContentText(message.content).trim();
+          if (!text) continue;
+          if (isFinal) return text;
+          legacyReply ||= text;
+        }
+        if (!conversation.sessionContext?.hasOlderMessages) return legacyReply;
       }
       return '';
     },
@@ -88,10 +103,16 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     },
   });
   const todoItems = todos.data ?? projectedTodos;
-  const replyText = lastMessage.data ?? projectedReply ?? (lastMessage.isError ? undefined : row.lastReply);
+  const replyText = projectedReply ?? lastMessage.data ?? (row.reviewReply ? row.lastReply : undefined);
   const replyPending = replyText === undefined && lastMessage.isPending;
   const replyFailed = replyText === undefined && lastMessage.isError;
   const checklist = (todoItems ?? []).filter(item => !item.type || item.type === 'todo');
+  const proofLink = checklist.reduce<{ uri: string; completedAt: string } | undefined>((newest, item) => {
+    const uri = item.proof?.assetUri;
+    if (item.status !== 'completed' || !uri || !/^\/session-assets\/[^\s<>]+$/.test(uri)) return newest;
+    const completedAt = item.completedAt ?? '';
+    return !newest || completedAt >= newest.completedAt ? { uri, completedAt } : newest;
+  }, undefined);
   const reviewable = hasReviewableTodos(checklist);
   const todosKnown = Boolean(todoItems);
   useEffect(() => {
@@ -175,8 +196,10 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     <div data-swipe-ignore className={notificationMessageClass}>
       {replyPending ? <p role="status" className="text-[var(--aglit-color-secondary)]">Loading summary…</p>
         : replyFailed ? <p role="alert" className="text-[var(--aglit-color-danger)]">The summary could not be loaded.</p>
-          : replyText ? <MarkdownRenderer content={replyText} />
-            : <p className="text-[var(--aglit-color-secondary)]">The employee did not write a summary.</p>}
+          : replyText ? <MarkdownRenderer content={replyText} sessionResourceScope={scope} />
+            : <p className="text-[var(--aglit-color-secondary)]">No final reply is available yet.</p>}
+      {proofLink && !replyText?.includes(proofLink.uri) &&
+        <MarkdownRenderer content={`[Open completion proof](<${proofLink.uri}>)`} sessionResourceScope={scope} />}
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
     {canDecide && <div className="space-y-2">

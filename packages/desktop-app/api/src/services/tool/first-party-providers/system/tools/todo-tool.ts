@@ -20,7 +20,7 @@ import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { TODO_COMPLETION_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 import { createManualTodoProof, manualTodoActor } from '../../../../chat/todo-manual-completion';
-import { TASK_COMPLETION_PROOF_HINT } from '../../../../chat/todo-completion-guidance';
+import { TASK_COMPLETION_PROOF_HINT, TASK_FINAL_REPLY_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -675,6 +675,7 @@ export class TodoTool extends BaseTool {
 
       const persistedStatus = updatedItem.status;
       const persistedProof = updatedItem.proof;
+      const remainingTodos = await this.todoService.getSummary(employeeId, sessionId).catch(() => null);
       return this.createSuccessResult(
         {
           todoId: updatedItem.id,
@@ -700,6 +701,9 @@ export class TodoTool extends BaseTool {
             : automaticProof
               ? 'Proof attached automatically.'
               : undefined,
+          persistedStatus === 'completed' && remainingTodos?.allResolved && !manualCompletion
+            ? TASK_FINAL_REPLY_GUIDANCE
+            : undefined,
         ]
           .filter(Boolean)
           .join('\n')

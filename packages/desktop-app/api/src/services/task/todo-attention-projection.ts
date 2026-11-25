@@ -27,7 +27,7 @@ export type AttentionTodo = Pick<SessionTodoItem,
  * Absent fields mean the device did not include them (old device, failed or slow read,
  * frame budget); the client then reads them itself.
  */
-type CardDetail = { lastReply?: string; lastReplyTruncated?: boolean; lastReplyAt?: string };
+type CardDetail = { lastReply?: string; lastReplyTruncated?: boolean; lastReplyAt?: string; reviewReply?: true };
 export type TodoAttention = {
   openTodoChats: Array<TodoCandidate & CardDetail & { openTodoCount: number; openTodos?: AttentionTodo[] }>;
   reviewChats: Array<TodoCandidate & CardDetail & { todos?: AttentionTodo[] }>;
@@ -54,6 +54,8 @@ const CARD_TODO_LIMIT = 30;
 const OPEN_TODO_LIMIT = 8;
 // Clients reject frames over 2 MiB; details stop well before that.
 const DETAIL_BUDGET_CHARS = 900_000;
+const replyKey = (employeeId: string, sessionId: string, review = false) =>
+  `${review ? 'review' : 'latest'}\0${employeeId}\0${sessionId}`;
 
 const clip = (value: string | undefined, max: number) =>
   value && value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -134,7 +136,8 @@ export class TodoAttentionProjection {
         if (typeof sessionId === 'string') {
           for (const key of this.replies.keys()) if (key.endsWith(`\0${sessionId}`)) this.replies.delete(key);
         }
-        if (typeof event.type === 'string' && APPROVAL_EVENT.test(event.type)) this.invalidate();
+        if (typeof event.type === 'string' &&
+          (APPROVAL_EVENT.test(event.type) || event.type === 'session_finalized' || event.type === 'message_added')) this.invalidate();
       });
       for (const namespace of TASK_NAMESPACES) {
         await this.deps.storage.subscribeNamespace(namespace, () => this.invalidate());
@@ -208,34 +211,44 @@ export class TodoAttentionProjection {
   }
 
   /** The Employee's latest visible reply; null when the chat has none. */
-  private latestReply(employeeId: string, sessionId: string): Promise<{ text: string; at?: string } | null> {
-    return this.cachedRead(this.replies, `${employeeId}\0${sessionId}`, async () => {
+  private latestReply(employeeId: string, sessionId: string, review: boolean): Promise<{ text: string; at?: string } | null> {
+    return this.cachedRead(this.replies, replyKey(employeeId, sessionId, review), async () => {
       const conversation = await this.deps.conversations.getConversationById(sessionId, employeeId, {
         includeMessages: true, includeToolExecutions: false, includeFullToolData: false,
         compactHistory: true, messageLimit: 20, messageOffset: 0,
       });
       if (conversation?.employeeId !== employeeId) throw new Error('Chat owner changed');
       const messages = conversation.messages ?? [];
+      let legacyReply: { text: string; at?: string } | null = null;
       for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index] as { role?: string; hidden?: boolean; messageType?: string; content?: unknown;
-          timestamp?: unknown; createdAt?: unknown };
+          timestamp?: unknown; createdAt?: unknown; metadata?: Record<string, unknown> };
+        if (review && message?.role === 'user') return legacyReply;
         if (message?.role !== 'assistant' || message.hidden || (message.messageType && message.messageType !== 'message')) continue;
+        const metadata = message.metadata;
+        const isFinal = metadata?.fromProviderFinalAnswer === true;
+        const isCodex = metadata?.provider === 'codex' || (typeof metadata?.providerItemId === 'string' &&
+          typeof metadata.messageId === 'string' && metadata.messageId.includes(':codex:'));
+        if (review && (metadata?.source === 'todo_completed' || metadata?.fromTodoCompletedTool === true ||
+          (isCodex && !isFinal))) continue;
         const text = messageText(message.content);
         if (!text) continue;
         // When the Employee last spoke: the card's age.
         const stamp = message.timestamp ?? message.createdAt;
         const time = typeof stamp === 'number' || typeof stamp === 'string' ? new Date(stamp) : null;
-        return { text, ...(time && !Number.isNaN(time.getTime()) ? { at: time.toISOString() } : {}) };
+        const reply = { text, ...(time && !Number.isNaN(time.getTime()) ? { at: time.toISOString() } : {}) };
+        if (!review || isFinal) return reply;
+        legacyReply ??= reply;
       }
       // An older page may still hold the reply; let the client page through it.
       if (conversation.sessionContext?.hasOlderMessages) throw new Error('Reply is on an older page');
-      return null;
+      return legacyReply;
     });
   }
 
   /** Latest reply within a short wait; a slower read refreshes followers when it lands. */
-  private async replyDetail(employeeId: string, sessionId: string): Promise<CardDetail> {
-    const read = this.latestReply(employeeId, sessionId);
+  private async replyDetail(employeeId: string, sessionId: string, review = false): Promise<CardDetail> {
+    const read = this.latestReply(employeeId, sessionId, review);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = Symbol('late');
     try {
@@ -247,7 +260,8 @@ export class TodoAttentionProjection {
         return {};
       }
       const text = reply?.text ?? '';
-      return { lastReply: clip(text, REPLY_MAX_CHARS), ...(text.length > REPLY_MAX_CHARS ? { lastReplyTruncated: true } : {}),
+      return { lastReply: clip(text, REPLY_MAX_CHARS), ...(review ? { reviewReply: true } : {}),
+        ...(text.length > REPLY_MAX_CHARS ? { lastReplyTruncated: true } : {}),
         ...(reply?.at ? { lastReplyAt: reply.at } : {}) };
     } catch {
       return {};
@@ -316,7 +330,10 @@ export class TodoAttentionProjection {
       ...eligible.map(row => this.todoKey('summary', row.employeeId, row.sessionId)),
     ]));
     this.pruneReads(this.owners, new Set(eligible.map(row => `${row.employeeId}\0${row.sessionId}`)));
-    this.pruneReads(this.replies, new Set([...reviewChats, ...eligible].map(row => `${row.employeeId}\0${row.sessionId}`)));
+    this.pruneReads(this.replies, new Set([
+      ...reviewChats.map(row => replyKey(row.employeeId, row.sessionId, true)),
+      ...eligible.map(row => replyKey(row.employeeId, row.sessionId)),
+    ]));
     let budget = DETAIL_BUDGET_CHARS;
     const withinBudget = <T extends object>(detail: T): T | Record<string, never> => {
       const size = JSON.stringify(detail).length;
@@ -331,7 +348,7 @@ export class TodoAttentionProjection {
         const [items, reply] = await Promise.all([
           this.todoRead('list', candidate.employeeId, candidate.sessionId,
             () => todos.list(candidate.employeeId, candidate.sessionId)),
-          this.replyDetail(candidate.employeeId, candidate.sessionId),
+          this.replyDetail(candidate.employeeId, candidate.sessionId, true),
         ]);
         const checklist = items.filter(item => !item.type || item.type === 'todo');
         if (!checklist.some(item => item.status !== 'cancelled')) return null;
