@@ -170,11 +170,12 @@ function GuideMarkdown({ text }: { text: string }) {
   return <MarkdownRenderer content={text} className="min-w-0 break-words text-[var(--aglit-color-secondary)]" />;
 }
 
-function FileDiff({ file, local = false, commit, summary }: { file: Review['files'][number]; local?: boolean; commit?: string; summary?: string }) {
-  const [open, setOpen] = useState(!commit);
+function FileDiff({ file, local = false, commit, summary, collapsed = false, area }: { file: Review['files'][number]; local?: boolean; commit?: string; summary?: string;
+  /** Start closed (grouped lists). */ collapsed?: boolean; /** Group the file is listed under; dropped from the shown path. */ area?: string }) {
+  const [open, setOpen] = useState(!commit && !collapsed);
   return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer break-all px-3 py-2 text-xs">
-      {file.path}{' '}
+      {area && file.path.startsWith(area + '/') ? file.path.slice(area.length + 1) : file.path}{' '}
       <span className="font-mono text-emerald-700">+{file.additions}</span>{' '}
       <span className="font-mono text-rose-700">−{file.deletions}</span>
       {commit && <span className="ml-2 font-mono text-[var(--aglit-color-secondary)]">From {commit.slice(0, 8)}</span>}
@@ -188,6 +189,39 @@ function FileDiff({ file, local = false, commit, summary }: { file: Review['file
           : 'Open GitHub to see this file.'}</p>}
     </div>
   </details>;
+}
+
+// Uncommitted work arrives as one alphabetical list. Group it by the part of the project it
+// touches and keep everything closed, so the page reads as a short outline first.
+function LocalChangeGroups({ files }: { files: Review['files'] }) {
+  const groups = useMemo(() => {
+    const byArea = new Map<string, Review['files']>();
+    for (const file of files) {
+      const parts = file.path.split('/');
+      const area = parts.length > 2 && parts[0] === 'packages' ? `${parts[0]}/${parts[1]}` : parts.length > 1 ? parts[0] : 'Top level';
+      byArea.set(area, [...(byArea.get(area) ?? []), file]);
+    }
+    return [...byArea.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  }, [files]);
+  const sum = (list: Review['files'], key: 'additions' | 'deletions') => list.reduce((total, file) => total + (file[key] ?? 0), 0);
+  return <div className="space-y-2">
+    <p className="text-xs text-[var(--aglit-color-secondary)]">
+      {files.length} {files.length === 1 ? 'file' : 'files'} in {groups.length} {groups.length === 1 ? 'area' : 'areas'}{' '}
+      <span className="font-mono text-emerald-700">+{sum(files, 'additions')}</span>{' '}
+      <span className="font-mono text-rose-700">−{sum(files, 'deletions')}</span>. Open an area, then a file, to read its changes.
+    </p>
+    {groups.map(([area, list]) => <details key={area} className="rounded-lg border border-[var(--aglit-color-border)]">
+      <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2 text-sm">
+        <span className="min-w-0 flex-1 break-all font-semibold">{area}</span>
+        <span className="text-xs text-[var(--aglit-color-secondary)]">{list.length} {list.length === 1 ? 'file' : 'files'}</span>
+        <span className="font-mono text-xs text-emerald-700">+{sum(list, 'additions')}</span>
+        <span className="font-mono text-xs text-rose-700">−{sum(list, 'deletions')}</span>
+      </summary>
+      <div className="divide-y divide-neutral-200 border-t border-[var(--aglit-color-border)]">
+        {list.map(file => <FileDiff key={file.path} file={file} local collapsed area={area === 'Top level' ? undefined : area} />)}
+      </div>
+    </details>)}
+  </div>;
 }
 
 function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollapsedChange, onContentHeightChange, feedback }: GuideDiffRendererProps & { feedback?: FeedbackScope }) {
@@ -360,6 +394,13 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
   const current = loaded?.employeeId === employeeId && loaded?.deviceId === deviceId && loaded?.teamId === teamId && loaded?.path === path ? loaded : undefined;
   const review = current?.revision === revision ? current.review : undefined;
   const { onGuideChange } = props;
+  // With nothing waiting to merge, the uncommitted work is what there is to look at: open on it once.
+  const openedLocal = useRef(false);
+  useEffect(() => {
+    if (!embedded || openedLocal.current || revision || !review) return;
+    openedLocal.current = true;
+    if (!review.commits.length && review.local_changes?.files.length) setRevision('local');
+  }, [embedded, revision, review]);
   useEffect(() => { onGuideChange?.(review ? review.guide ?? [] : null); }, [review, onGuideChange]);
   const local = revision === 'local';
   const feedback = embedded && !local && current && review?.number && review.base
@@ -499,13 +540,13 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             </div>
             </>}
           </details>}
-          {!local && !review.commits.length && <p className="text-sm text-[var(--aglit-color-secondary)]">No published changes on {review.integration_branch ?? 'dev-swarm'} since the base branch.</p>}
+          {!local && !review.commits.length && <p className="text-sm text-[var(--aglit-color-secondary)]">Nothing is waiting to merge: everything published on {review.integration_branch ?? 'dev-swarm'} is already in {review.base_branch ?? 'the base branch'}.</p>}
           {embedded && !local && !!review.local_changes?.files.length && <p className="flex flex-wrap items-center gap-2 text-sm">
             <span>{review.local_changes.files.length}{review.local_changes.files_limited ? '+' : ''} uncommitted {review.local_changes.files.length === 1 ? 'file' : 'files'} on this computer {review.local_changes.files.length === 1 ? 'is' : 'are'} not in this review.</span>
             <button type="button" className="min-h-10 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
               onClick={() => setRevision('local')}>Show uncommitted changes</button>
           </p>}
-          {local && <p className="text-sm text-[var(--aglit-color-secondary)]">{review.files.length ? 'Includes uncommitted work on this computer. Line feedback is only available for published reviews.' : 'The working tree matches the base.'}</p>}
+          {local && <p className="text-sm text-[var(--aglit-color-secondary)]">{review.files.length ? 'Work on this computer that is not committed yet. Step 1 above asks the chats that made it to commit; line feedback opens once it is published.' : 'The working tree matches the base.'}</p>}
           <section key={JSON.stringify([employeeId, deviceId, teamId, path, review.base, review.head])} id="project-review-changes" aria-label="Files changed" className="scroll-mt-4 space-y-2">
             {!embedded && <h3 className="text-sm font-semibold">Published changes {revision && <code>through {revision.slice(0, 8)}</code>}</h3>}
             {!embedded && review.base && <p className="text-xs text-[var(--aglit-color-secondary)]">Default branch <code>{review.base.slice(0, 8)}</code> → <code>{review.head.slice(0, 8)}</code></p>}
@@ -514,7 +555,8 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
               Open a file and use the comment icon next to an added line to send feedback to its publishing chat.</p>}
             {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-[var(--aglit-color-secondary)]">No feature chapters were published for this range. Files are still available below.</p>}
             {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} />}
-            {local && <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>}
+            {local && (embedded ? <LocalChangeGroups files={review.files} />
+              : <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>)}
             {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-[var(--aglit-color-border)]">
               <div className="space-y-3 border-b border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-4">
                 <h4 className="text-base font-semibold">{chapter.title}</h4>
