@@ -186,7 +186,8 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
       {taskId && expanded && <div id={reassignPanel}>
         <TaskReassignForm scope={scope} taskId={taskId} disabled={Boolean(busy && busy !== 'reassign')}
           onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
-          onPendingChange={setTransferPending} onCompleted={onResolved} onError={setError} onNotice={setNotice} />
+          onPendingChange={setTransferPending} onCompleted={onResolved} onError={setError} onNotice={setNotice}
+          onSend={onSend ? task => { playHaptic('success'); onSend(task); } : undefined} />
       </div>}
     </div>}
   </>;

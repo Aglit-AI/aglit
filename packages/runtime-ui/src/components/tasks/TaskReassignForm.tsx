@@ -11,7 +11,7 @@ export type TaskReassignScope = { deviceId: string; employeeId: string; sessionI
  * Hands a task, or a plain chat without one, to another employee: pick who,
  * optionally a model and effort. Shared by the stuck-employee notification and chat settings.
  */
-export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, onError, onNotice, className }: {
+export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBusyChange, onPendingChange, onCompleted, onError, onNotice, onSend, className }: {
   scope: TaskReassignScope;
   /** Absent for a plain chat: the chat in scope is reassigned as its own task. */
   taskId?: string;
@@ -23,6 +23,8 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
   /** When given, errors and notices are shown by the caller instead of inline. */
   onError?: (message: string) => void;
   onNotice?: (message: string) => void;
+  /** When given, the handoff runs behind the next card: the caller moves on at once and puts it back on failure. */
+  onSend?: (task: () => Promise<void>) => void;
   className?: string;
 }) {
   const { deviceId, employeeId } = scope;
@@ -62,6 +64,23 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
 
   const reassign = async () => {
     if (busy || !destination) return;
+    if (onSend) {
+      const modelId = model.trim();
+      const request = crypto.randomUUID();
+      onSend(async () => {
+        const result = await executeTool({ toolName: 'p1_employee', args: {
+          action: 'reassign_task', task_id: taskId || undefined, session_id: taskId ? undefined : scope.sessionId,
+          employee_id: destination, request_id: request,
+          reason: reason ?? 'Take over the original chat and continue its remaining to-dos.',
+          ...(modelId ? { model: modelId } : {}), ...(effort ? { reasoning_effort: effort } : {}),
+        }, ...scope, x_aglit_ai_tool_reason: `Reassign the original ${noun}` });
+        // An accepted transfer that is still in flight finishes on the computers; only a refusal comes back.
+        if (!result.success || typeof result.data?.task_id !== 'string' || !result.data.task_id ||
+            (taskId && result.data.task_id !== taskId) || result.data.request_id !== request)
+          throw new Error(result.error || `The ${noun} reassignment could not be confirmed.`);
+      });
+      return;
+    }
     setBusy(true); onBusyChange?.(true);
     report(''); tell('');
     try {
