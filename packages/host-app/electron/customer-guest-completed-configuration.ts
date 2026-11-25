@@ -50,7 +50,10 @@ export async function readCustomerGuestCompletedConfiguration(deps: {
   await deps.assertLive();
   if (deps.signal.aborted || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination))
     throw new Error('Guest model setup unavailable');
-  const output = await new Promise<string>((resolve, reject) => {
+  // This is a read-only probe. Right after a runtime's first start its storage is
+  // still being created and a small guest can be too busy to answer in time, so a
+  // failed read is repeated a few times before setup reports it.
+  const read = () => new Promise<string>((resolve, reject) => {
     const child = spawn('/usr/bin/ssh', ['-F', '/dev/null', ...deps.sshArgs, deps.destination, guestProgram(customerGuestCompletedConfigurationProgram)], { stdio: ['pipe', 'pipe', 'ignore'] });
     let output = '', failed = false, kill: ReturnType<typeof setTimeout> | undefined;
     const stop = () => { failed = true; child.kill('SIGTERM'); kill ??= setTimeout(() => child.kill('SIGKILL'), 2000); };
@@ -64,6 +67,15 @@ export async function readCustomerGuestCompletedConfiguration(deps: {
     child.stdin.end(JSON.stringify({ installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: deps.enrollment.options.vmId, enrollmentRevision: deps.enrollment.revision }));
     if (deps.signal.aborted) stop();
   });
+  let output = '';
+  for (let attempt = 0; ; attempt++) {
+    try { output = await read(); break; }
+    catch (error) {
+      if (attempt >= 5 || deps.signal.aborted) throw error;
+      await new Promise<void>(resolve => { const timer = setTimeout(done, 5000); function done() { clearTimeout(timer); deps.signal.removeEventListener('abort', done); resolve(); } deps.signal.addEventListener('abort', done, { once: true }); });
+      await deps.assertLive();
+    }
+  }
   await deps.assertLive();
   const value = JSON.parse(output);
   if (!value || Object.keys(value).join(',') !== 'employeeId' || value.employeeId !== null && value.employeeId !== 'missing' &&

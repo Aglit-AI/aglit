@@ -274,7 +274,9 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
     const before=await observeSetupBoot(options,deps.privateIp,deps.signal);
     await runCustomerGuestCommand('/usr/bin/ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${deps.privateIp}`,
       'sudo -n /sbin/shutdown -r now'],deps.assertLive,deps.signal,15000);
-    const deadline=performance.now()+120000;
+    // A two-CPU guest is saturated for minutes after a reboot (load above 60 was
+    // observed), so both the wait and each probe need room.
+    const deadline=performance.now()+420000;
     while(performance.now()<deadline){
       await delay(2000,undefined,{signal:deps.signal});await deps.assertLive();await deps.assertConsent();
       let after:string;try{after=await observeSetupBoot(options,deps.privateIp,deps.signal)}catch{deps.signal.throwIfAborted();continue}
@@ -294,7 +296,7 @@ async function observeSetupBoot(options:ReturnType<typeof validateLocalMacGuestO
   return new Promise((resolve,reject)=>{
     const child=spawn('/usr/bin/ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${ip}`,
       '/usr/sbin/sysctl -n kern.boottime'],{stdio:['ignore','pipe','ignore'],signal});
-    let output='';const timer=setTimeout(()=>child.kill('SIGKILL'),8000);
+    let output='';const timer=setTimeout(()=>child.kill('SIGKILL'),30000);
     child.stdout.on('data',bytes=>{output+=bytes;if(output.length>256)child.kill('SIGKILL')});
     child.once('error',error=>{clearTimeout(timer);reject(error)});
     child.once('close',code=>{clearTimeout(timer);const match=/^\{ sec = ([0-9]+), usec = [0-9]+ \}/.exec(output);
