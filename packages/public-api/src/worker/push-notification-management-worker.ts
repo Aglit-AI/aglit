@@ -126,6 +126,15 @@ type PushNotificationPreferences = {
   approvals: boolean;
   clarifications: boolean;
   chatReplies: boolean;
+  taskReassigned: boolean;
+  handoffFailures: boolean;
+  handoffSettled: boolean;
+  stalledChats: boolean;
+  reviews: boolean;
+  teamInvitations: boolean;
+  employeeHealth: boolean;
+  pipelineHealth: boolean;
+  hostHealth: boolean;
   emailNotifications: boolean;
 };
 
@@ -141,6 +150,15 @@ const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
   approvals: true,
   clarifications: true,
   chatReplies: true,
+  taskReassigned: false,
+  handoffFailures: true,
+  handoffSettled: false,
+  stalledChats: true,
+  reviews: true,
+  teamInvitations: true,
+  employeeHealth: true,
+  pipelineHealth: true,
+  hostHealth: true,
   emailNotifications: false,
 };
 
@@ -268,10 +286,10 @@ const isPrivatePushEnvelope = (
     const value = data[key];
     if (value !== undefined && (typeof value !== 'string' || !PRIVATE_PUSH_ID.test(value))) return false;
   }
-  for (const key of ['attentionKind', 'preferenceCategory']) {
-    const value = data[key];
-    if (value !== undefined && (typeof value !== 'string' || !/^[a-z_]{1,40}$/.test(value))) return false;
-  }
+  if (data.attentionKind !== undefined && (typeof data.attentionKind !== 'string' ||
+      !/^[a-z_]{1,40}$/.test(data.attentionKind))) return false;
+  if (data.preferenceCategory !== undefined && (typeof data.preferenceCategory !== 'string' ||
+      !Object.hasOwn(DEFAULT_PUSH_NOTIFICATION_PREFERENCES, data.preferenceCategory))) return false;
   if (data.createdAt !== undefined &&
       (typeof data.createdAt !== 'string' || !Number.isFinite(Date.parse(data.createdAt)) ||
         new Date(data.createdAt).toISOString() !== data.createdAt)) return false;

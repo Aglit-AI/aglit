@@ -12,6 +12,15 @@ export type UserNotificationPreferences = {
   approvals: boolean;
   clarifications: boolean;
   chatReplies: boolean;
+  taskReassigned: boolean;
+  handoffFailures: boolean;
+  handoffSettled: boolean;
+  stalledChats: boolean;
+  reviews: boolean;
+  teamInvitations: boolean;
+  employeeHealth: boolean;
+  pipelineHealth: boolean;
+  hostHealth: boolean;
   emailNotifications: boolean;
 };
 
@@ -27,6 +36,15 @@ export const DEFAULT_USER_NOTIFICATION_PREFERENCES: UserNotificationPreferences 
   approvals: true,
   clarifications: true,
   chatReplies: true,
+  taskReassigned: false,
+  handoffFailures: true,
+  handoffSettled: false,
+  stalledChats: true,
+  reviews: true,
+  teamInvitations: true,
+  employeeHealth: true,
+  pipelineHealth: true,
+  hostHealth: true,
   emailNotifications: false,
 };
 

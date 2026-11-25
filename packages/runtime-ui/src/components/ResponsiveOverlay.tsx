@@ -32,7 +32,7 @@ export function ResponsiveOverlaySurface({
 
 export function ResponsiveOverlayGrabber() {
   return (
-    <div className="flex h-5 flex-none items-center justify-center bg-white" aria-hidden="true" data-responsive-overlay-grabber="true">
+    <div className="flex h-5 flex-none items-center justify-center bg-transparent" aria-hidden="true" data-responsive-overlay-grabber="true">
       <span className="h-1 w-10 rounded-full bg-neutral-300" />
     </div>
   );

@@ -164,7 +164,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
   const teams = [...new Set(challenges.flatMap(challenge => challenge.teamLabel ? [challenge.teamLabel] : []))];
   const hasUnlabeledDevices = challenges.some(challenge => !challenge.teamLabel);
 
-  return <div className={`safe-area-container flex ${embedded ? 'm-auto w-full' : 'min-h-screen'} items-center justify-center bg-[var(--aglit-color-canvas)] px-4 py-8 text-[var(--aglit-color-text)]`}>
+  return <div className={`flex ${embedded ? 'w-full' : 'safe-area-container min-h-screen'} items-center justify-center bg-[var(--aglit-color-canvas)] px-4 py-8 text-[var(--aglit-color-text)]`}>
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
       className="w-full max-w-md space-y-6 rounded-3xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-8"
       onSubmit={event => { event.preventDefault(); void submit(); }}>
@@ -354,7 +354,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
   };
 
   const waiting = stage === 'loading' || stage === 'requesting' || stage === 'opening';
-  return <div className={`safe-area-container flex ${embedded ? 'm-auto w-full' : 'min-h-screen'} items-center justify-center bg-[var(--aglit-color-canvas)] px-4 py-8 text-[var(--aglit-color-text)]`}>
+  return <div className={`flex ${embedded ? 'w-full' : 'safe-area-container min-h-screen'} items-center justify-center bg-[var(--aglit-color-canvas)] px-4 py-8 text-[var(--aglit-color-text)]`}>
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
       className="w-full max-w-md space-y-6 rounded-3xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] p-8"
       onSubmit={event => { event.preventDefault(); void verify(); }}>

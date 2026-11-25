@@ -4,7 +4,6 @@ import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { type ReactNode, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import ReactDOM from 'react-dom';
 
 import {
   LiveStream,
@@ -176,7 +175,7 @@ function ToolDetailDialogComponent({
   deviceId = null,
   initialTab,
   renderInline = false,
-  allowBackgroundInteraction = false,
+  allowBackgroundInteraction: _allowBackgroundInteraction = false,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const parentZIndex = useContext(OverlayLayerContext);
   const overlayZIndex = Math.max(100015, parentZIndex + 1);
@@ -966,7 +965,7 @@ function ToolDetailDialogComponent({
     return (
       <ToolPreviewBodyProvider value={true}>
         <Dialog isOpen onClose={onClose} title={approvalNavigation ? 'Needs Attention' : headerTitle}
-          showHeaderIcon={false} maxWidth="2xl" zIndex={overlayZIndex} fullScreenOnCompact
+          showHeaderIcon={false} maxWidth="2xl" zIndex={overlayZIndex} sheetOnCompact
           footer={footer} footerClassName="px-4 py-3 sm:px-6" contentClassName="px-4 py-3 sm:px-6">
           <OverlayLayerContext.Provider value={overlayZIndex}>
             {approvalNavigation}
@@ -981,28 +980,7 @@ function ToolDetailDialogComponent({
   const dialogContent = (
     <OverlayLayerContext.Provider value={overlayZIndex}>
     <ToolPreviewBodyProvider value={true}>
-    <div
-      style={{ zIndex: overlayZIndex }}
-      className={`fixed inset-0 ${
-        allowBackgroundInteraction ? 'pointer-events-none' : ''
-      }`.trim()}
-    >
-      {allowBackgroundInteraction ? (
-        <div
-          className="pointer-events-none absolute inset-0 bg-black/65 backdrop-blur-[3px] transition-opacity"
-          aria-hidden="true"
-        />
-      ) : (
-        <button
-          type="button"
-          className="absolute inset-0 bg-black/65 backdrop-blur-[3px] transition-opacity"
-          aria-label={t('dialogs.closeDialog')}
-          onClick={onClose}
-        />
-      )}
-      <div className="relative flex h-full items-center justify-center px-3 py-4 sm:px-6 sm:py-8 pointer-events-none">
-        <div className="pointer-events-auto">
-          <AnchoredDialog
+<AnchoredDialog modal={!renderInline} zIndex={overlayZIndex}
             isOpen={true}
             onClose={onClose}
             title={headerTitle}
@@ -1018,9 +996,6 @@ function ToolDetailDialogComponent({
           >
             {body}
           </AnchoredDialog>
-        </div>
-      </div>
-    </div>
     </ToolPreviewBodyProvider>
     </OverlayLayerContext.Provider>
   );
@@ -1028,7 +1003,7 @@ function ToolDetailDialogComponent({
   if (renderInline) {
     return dialogContent;
   }
-  return ReactDOM.createPortal(dialogContent, document.body);
+  return dialogContent;
 }
 
 /**

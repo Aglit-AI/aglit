@@ -1,3 +1,4 @@
+import { Dialog } from '../Dialog';
 import { useEffect, useState, type ReactNode } from 'react';
 import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { getRemoteSessionClientId, getRemoteUserEmail } from '../../config/api';
@@ -64,10 +65,9 @@ export function RemoteAccountSettings() {
         ? <LocalAccountSettings onClose={onClose}>{settings}</LocalAccountSettings>
         : settings
       : null}
-    {verificationScope && verificationScope === currentScope ? <div role="dialog" aria-modal="true" aria-label="Verify connection" data-motion-state="open"
-      className="aglit-motion-page fixed inset-0 z-[100020] overflow-y-auto bg-white">
+    {verificationScope && verificationScope === currentScope ? <Dialog isOpen onClose={() => setVerificationScope(null)} title="Verify connection" zIndex={100020}>
       <DeferredSettingsDialog title="Verify connection" onClose={() => setVerificationScope(null)} load={loadVerification}
-        dialogProps={{ onComplete: () => setVerificationScope(null), onCancel: () => setVerificationScope(null) }} />
-    </div> : null}
+        dialogProps={{ embedded: true, onComplete: () => setVerificationScope(null), onCancel: () => setVerificationScope(null) }} />
+    </Dialog> : null}
   </>;
 }

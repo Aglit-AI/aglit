@@ -735,16 +735,7 @@ export const TodoListDialog = memo(function TodoListDialog({
 
   return ReactDOM.createPortal(
     <OverlayLayerContext.Provider value={zIndex}>
-    <div className="fixed inset-0" style={{ zIndex }}>
-      <button
-        type="button"
-        className="absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"
-        aria-label={t('dialogs.closeDialog')}
-        onClick={onClose}
-      />
-      <div className="pointer-events-none relative flex h-full items-center justify-center px-3 py-4 sm:px-6 sm:py-8">
-        <div className="pointer-events-auto w-full max-w-[min(92vw,42rem)]">
-          <AnchoredDialog
+<AnchoredDialog modal zIndex={zIndex}
             isOpen={true}
             onClose={onClose}
             title={t('chat.sessionTodoList')}
@@ -818,8 +809,6 @@ export const TodoListDialog = memo(function TodoListDialog({
               </div>
             )}
           </AnchoredDialog>
-        </div>
-      </div>
       {selectedToolExecution && (
         <ToolDetailDialog
           execution={selectedToolExecution}
@@ -828,7 +817,6 @@ export const TodoListDialog = memo(function TodoListDialog({
           resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
         />
       )}
-    </div>
     </OverlayLayerContext.Provider>,
     document.body
   );

@@ -332,7 +332,16 @@ export interface PushNotificationPayload {
       | 'todoCancelled'
       | 'approvals'
       | 'clarifications'
-      | 'chatReplies';
+      | 'chatReplies'
+      | 'taskReassigned'
+      | 'handoffFailures'
+      | 'handoffSettled'
+      | 'stalledChats'
+      | 'reviews'
+      | 'teamInvitations'
+      | 'employeeHealth'
+      | 'pipelineHealth'
+      | 'hostHealth';
     /** Follow-up suggestion 1 (only sent when actionable is true) */
     followUp1?: string;
     /** Follow-up suggestion 2 (only sent when actionable is true) */

@@ -23,16 +23,7 @@ export const ChatAutopilotConfirmDialog = ({
   ].map(bullet => bullet.replace(/^\s*•\s*/u, ''));
 
   return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-[100016]">
-      <button
-        type="button"
-        className="absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"
-        aria-label={t('dialogs.closeDialog')}
-        onClick={() => onResolve(false)}
-      />
-      <div className="relative flex h-full items-center justify-center px-3 py-4 sm:px-6 sm:py-8 pointer-events-none">
-        <div className="pointer-events-auto">
-          <AnchoredDialog
+    <AnchoredDialog modal zIndex={100016}
             isOpen={true}
             onClose={() => onResolve(false)}
             title={t('chat.autopilotDialog.title')}
@@ -58,10 +49,7 @@ export const ChatAutopilotConfirmDialog = ({
                 ))}
               </ul>
             </div>
-          </AnchoredDialog>
-        </div>
-      </div>
-    </div>,
+          </AnchoredDialog>,
     document.body
   );
 };

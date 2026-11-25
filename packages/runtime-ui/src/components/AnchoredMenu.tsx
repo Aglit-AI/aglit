@@ -11,7 +11,7 @@ import {
 } from 'react';
 import ReactDOM from 'react-dom';
 
-import { ArrowLeft } from 'lucide-react';
+import { Dialog } from './Dialog';
 
 import {
   ResponsiveOverlayBody,
@@ -98,7 +98,7 @@ export function AnchoredMenu({
   const [isMobileSheet, setIsMobileSheet] = useState(false);
   const parentZIndex = useContext(OverlayLayerContext);
   const resolvedZIndex = Math.max(zIndex, parentZIndex + 1);
-  useEscapeToClose(isOpen, onClose, resolvedZIndex);
+  useEscapeToClose(isOpen && !isMobileSheet, onClose, resolvedZIndex);
 
   useLayoutEffect(() => {
     if (!present || typeof window === 'undefined') {
@@ -192,6 +192,18 @@ export function AnchoredMenu({
     return null;
   }
 
+  if (isMobileSheet) {
+    return (
+      <Dialog isOpen={isOpen} onClose={onClose} title={title || 'Menu'}
+        showHeaderIcon={false} zIndex={resolvedZIndex}
+        description={typeof description === 'string' ? description : undefined}
+        contentClassName={bodyClassName + ' !h-auto !min-h-0'}>
+        {description && typeof description !== 'string' ? description : null}
+        {children}
+      </Dialog>
+    );
+  }
+
   const panel = (
     <ResponsiveOverlaySurface
       mobileSheet={isMobileSheet}
@@ -202,32 +214,6 @@ export function AnchoredMenu({
           : 'rounded-2xl'
       } ${className ?? ''}`}
     >
-      {isMobileSheet ? (
-        <div
-          className="flex flex-none items-center gap-3 border-b border-neutral-200 bg-white px-3 pb-3"
-          style={{
-            paddingTop:
-              'calc(var(--aglit-native-safe-area-top, env(safe-area-inset-top)) + 0.75rem)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-full text-neutral-800 hover:bg-neutral-100"
-            aria-label="Back"
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </button>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-base font-semibold text-neutral-950">
-              {title || 'Menu'}
-            </div>
-            {description ? (
-              <div className="truncate text-xs text-neutral-500">{description}</div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
       {!isMobileSheet && !hideHeader && title ? (
         <ResponsiveOverlayHeader title={title} description={description} compact={compact} />
       ) : null}

@@ -44,6 +44,7 @@ const isMobileWebViewEmbed = (): boolean => {
 };
 
 interface DialogProps {
+  portalContainer?: Element;
   isOpen: boolean;
   onClose: () => void;
   title?: React.ReactNode;
@@ -85,6 +86,7 @@ interface DialogProps {
 export const Dialog = memo(function Dialog({
   isOpen,
   onClose,
+  portalContainer,
   title,
   description,
   showHeaderIcon = true,
@@ -105,7 +107,7 @@ export const Dialog = memo(function Dialog({
   footerClassName,
   contentScrollable = true,
   fullScreenOnCompact = false,
-  sheetOnCompact = false,
+  sheetOnCompact = variant === 'default',
   fullScreen = false,
   compactNavigation = true,
 }: DialogProps) {
@@ -118,7 +120,6 @@ export const Dialog = memo(function Dialog({
     top: typeof window === 'undefined' ? 0 : window.visualViewport?.offsetTop ?? 0,
     left: typeof window === 'undefined' ? 0 : window.visualViewport?.offsetLeft ?? 0,
   }));
-  useEscapeToClose(isOpen, onClose, resolvedZIndex);
   // Stay mounted briefly after closing so the dialog can animate out.
   const [present, setPresent] = useState(isOpen);
   const [closing, setClosing] = useState(false);
@@ -191,8 +192,7 @@ export const Dialog = memo(function Dialog({
   }, [isOpen]);
 
   const isCompact = viewportSize.width < 980 || viewportSize.height < 760;
-  // Same decision as the app's mobile layout, so dialogs go full page exactly
-  // when the rest of the app switches to its phone layout.
+  // Use the app phone-layout breakpoint for the shared mobile drawer.
   const isNarrow = isMobileLayoutViewport({ innerWidth: viewportSize.width, innerHeight: viewportSize.height });
   const mobileEmbed = isMobileWebViewEmbed();
   const mobileSheet = sheetOnCompact && !fullScreen && (isNarrow || mobileEmbed);
@@ -211,6 +211,20 @@ export const Dialog = memo(function Dialog({
     const frame = window.requestAnimationFrame(() => setSheetShown(true));
     return () => window.cancelAnimationFrame(frame);
   }, [mobileSheet, isOpen]);
+  const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (dismissTimer.current) clearTimeout(dismissTimer.current);
+  }, []);
+  const requestClose = () => {
+    if (dismissTimer.current) return;
+    if (!mobileSheet || reduceMotion) { onClose(); return; }
+    setSheetDismissing(true);
+    dismissTimer.current = setTimeout(() => {
+      dismissTimer.current = null;
+      onClose();
+    }, 180);
+  };
+  useEscapeToClose(isOpen, requestClose, resolvedZIndex);
   const sheetHeight = Math.min(viewportSize.height * 0.92, Math.max(320, viewportSize.height - 12));
   const sheetHidden = !reduceMotion && (!sheetShown || closing || sheetDismissing);
   const sheetMotion: React.CSSProperties = !mobileSheet ? {} : {
@@ -246,7 +260,7 @@ export const Dialog = memo(function Dialog({
   const closeButton = showCloseButton ? (
     <button
       type="button"
-      onClick={onClose}
+      onClick={requestClose}
       className={`inline-flex items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950 pointer-events-auto ${
         mobileSheet ? 'h-10 w-10' : 'h-8 w-8'
       }`}
@@ -273,7 +287,7 @@ export const Dialog = memo(function Dialog({
     ) : null
   ) : title ? (
     <div
-      className={`flex flex-shrink-0 items-center justify-between bg-white px-4 sm:px-6 ${
+      className={`flex flex-shrink-0 items-center justify-between bg-transparent px-4 sm:px-6 ${
         mobileSheet ? 'pb-3 pt-2' : 'py-4 sm:py-5'
       }`}
     >
@@ -329,7 +343,7 @@ export const Dialog = memo(function Dialog({
           zIndex: resolvedZIndex,
           backgroundColor: mobilePage ? 'var(--aglit-color-surface)' : undefined,
           ...sheetBackdrop,
-          ...(mobilePage && {
+          ...((mobilePage || mobileSheet) && {
             top: viewportSize.top,
             left: viewportSize.left,
             width: viewportSize.width,
@@ -344,7 +358,7 @@ export const Dialog = memo(function Dialog({
         onTouchStart={event => event.stopPropagation()}
         onClick={event => {
           event.stopPropagation();
-          onClose();
+          requestClose();
         }}
       >
         {/* Inner container for positioning content with topOffset */}
@@ -375,14 +389,14 @@ export const Dialog = memo(function Dialog({
             style={{
               // A phone sheet always reaches up to the strip at the top, like a drawer.
               height: mobilePage ? viewportSize.height
-                : mobileSheet ? `min(92dvh, ${Math.max(320, viewportSize.height - 12)}px)` : undefined,
+                : mobileSheet ? `min(92dvh, calc(${viewportSize.height}px - var(--aglit-native-safe-area-top, env(safe-area-inset-top)) - 0.75rem))` : undefined,
               ...sheetMotion,
               maxHeight: mobilePage
                 ? viewportSize.height
                 : compactFullscreen
                 ? '100%'
                 : mobileSheet
-                  ? `min(92dvh, ${Math.max(320, viewportSize.height - 12)}px)`
+                  ? `min(92dvh, calc(${viewportSize.height}px - var(--aglit-native-safe-area-top, env(safe-area-inset-top)) - 0.75rem))`
                   : topOffset
                     ? `calc(96vh - ${topOffset})`
                     : '96vh',
@@ -395,7 +409,7 @@ export const Dialog = memo(function Dialog({
             aria-modal="true"
             onClick={e => e.stopPropagation()}
             onClickCapture={event => {
-              if (navigatesAwayFromDialog(event, isCompact || mobilePage)) onClose();
+              if (navigatesAwayFromDialog(event, isCompact || mobilePage)) requestClose();
             }}
           >
             {mobileSheet ? (
@@ -417,7 +431,7 @@ export const Dialog = memo(function Dialog({
                   if (!drag || drag.pointerId !== event.pointerId) return;
                   setSheetDrag(null);
                   const speed = drag.dy / Math.max(1, Date.now() - drag.startedAt);
-                  if (drag.dy > 96 || (drag.dy > 24 && speed > 0.6)) { setSheetDismissing(true); onClose(); }
+                  if (drag.dy > 96 || (drag.dy > 24 && speed > 0.6)) { requestClose(); }
                 }}
                 onPointerCancel={() => setSheetDrag(null)}
                 onClick={event => { if (sheetDrag) event.preventDefault(); }}
@@ -436,7 +450,7 @@ export const Dialog = memo(function Dialog({
               >
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={requestClose}
                   className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-full text-neutral-800 hover:bg-neutral-100"
                   aria-label="Back"
                 >
@@ -456,7 +470,7 @@ export const Dialog = memo(function Dialog({
 
             {/* Content */}
             <div
-              className={`${contentScrollable ? 'overflow-y-auto' : 'overflow-hidden'} flex-1 min-h-0 ${
+              className={`${contentScrollable ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden'} flex-1 min-h-0 ${
                 contentClassName ?? 'px-4 py-4 sm:px-6 sm:py-6'
               }`.trim()}
               style={
@@ -472,7 +486,7 @@ export const Dialog = memo(function Dialog({
             </div>
             {footer ? (
               <div
-                className={`flex-shrink-0 border-t border-neutral-200 bg-white ${
+                className={`flex-shrink-0 border-t border-neutral-200 bg-transparent ${
                   footerClassName ?? ''
                 }`.trim()}
                 style={{
@@ -492,7 +506,7 @@ export const Dialog = memo(function Dialog({
   // Render in a portal to ensure it's always on top
   return ReactDOM.createPortal(
     <OverlayLayerContext.Provider value={resolvedZIndex}>{dialogContent}</OverlayLayerContext.Provider>,
-    document.body
+    portalContainer ?? document.body
   );
 });
 

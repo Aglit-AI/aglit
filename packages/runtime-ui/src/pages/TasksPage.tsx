@@ -1,3 +1,4 @@
+import { Dialog } from '../components/Dialog';
 import {
   isMobileNativeRuntimeView,
   isPrivateNativeRuntimeView,
@@ -1164,38 +1165,9 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
   };
 
   return createPortal(
-    <div className="aglit-motion-fade fixed inset-0 z-[100010] flex items-center justify-center bg-black/35 px-2 py-3 sm:px-4 sm:py-6">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-task-dialog-title"
-        data-appearance-surface="dialog"
-        data-dialog-layout="modal"
-        className="aglit-motion-dialog flex max-h-[calc(100vh-1rem)] w-full max-w-[1180px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl sm:max-h-[calc(100vh-2rem)]"
-      >
-        <div className="flex items-start justify-between gap-3 border-b border-neutral-100 px-4 py-3 sm:gap-4 sm:px-6 sm:py-5">
-          <div className="min-w-0">
-            <h2
-              id="new-task-dialog-title"
-              className="text-lg font-semibold leading-6 sm:text-xl sm:leading-7"
-            >
-              New task
-            </h2>
-            <p className="mt-1 text-xs leading-4 text-neutral-500 sm:text-sm sm:leading-5">
-              Compose a task-backed chat for {agentName} in {employeeName}. Target:{' '}
-              {defaultColumnLabel}.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={creating}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-50"
-            aria-label="Close new task dialog"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Dialog isOpen onClose={() => { if (!creating) onClose(); }} title={'New task'} description={`Compose a task-backed chat for ${agentName} in ${employeeName}. Target: ${defaultColumnLabel}.`}
+      showHeaderIcon={false} maxWidth="6xl" zIndex={100010}
+      contentScrollable={false} contentClassName="flex min-h-0 flex-1 flex-col p-0">
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-neutral-50 px-3 py-3 sm:space-y-5 sm:px-6 sm:py-5">
             <div className="rounded-lg border border-neutral-200 bg-white p-3 shadow-sm sm:p-4">
@@ -1707,8 +1679,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
             </button>
           </div>
         </form>
-      </div>
-    </div>,
+    </Dialog>,
     document.body
   );
 });
@@ -1869,37 +1840,9 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
     });
   };
   return createPortal(
-    <div className="aglit-motion-fade fixed inset-0 z-[100010] flex items-center justify-center bg-black/35 px-2 py-3 sm:px-4 sm:py-6">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="task-settings-dialog-title"
-        data-appearance-surface="dialog"
-        data-dialog-layout="modal"
-        className="aglit-motion-dialog flex max-h-[calc(100vh-1rem)] w-full max-w-[900px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl sm:max-h-[calc(100vh-2rem)]"
-      >
-        <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-4 py-4 sm:px-6 sm:py-5">
-          <div className="min-w-0">
-            <h2
-              id="task-settings-dialog-title"
-              className="text-lg font-semibold leading-6 sm:text-xl"
-            >
-              {settingsLabel}
-            </h2>
-            <p className="mt-1 text-xs font-medium text-neutral-500 sm:text-sm">
-              Configure {taskLabel}. Changes are saved to the task definition and its audit history.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isBusy}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50"
-            aria-label={`Close ${settingsLabel.toLowerCase()}`}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Dialog isOpen onClose={() => { if (!isBusy) onClose(); }} title={settingsLabel} description={`Configure ${taskLabel}. Changes are saved to the task definition and its audit history.`}
+      showHeaderIcon={false} maxWidth="4xl" zIndex={100010}
+      contentScrollable={false} contentClassName="flex min-h-0 flex-1 flex-col p-0">
         <nav aria-label="Task settings sections" className="flex gap-2 border-b border-neutral-100 px-4 py-2 sm:px-6">
           {(['settings', 'subtasks'] as const).map(tab => (
             <button
@@ -2162,8 +2105,7 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
           </div>
         </form>
         )}
-      </div>
-    </div>,
+    </Dialog>,
     document.body
   );
 });

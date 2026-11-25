@@ -1,3 +1,4 @@
+import { Dialog } from '../../Dialog';
 import type { DeviceControlAction } from '@aglit-ai/types/device-control';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
@@ -965,8 +966,14 @@ export function WebRtcLiveStreamHeaderControls({
         </div>,
         document.body
       )}
-      {showPasswordPanel && onFillPassword && isInteractive && createPortal(
-        <form role="dialog" aria-label="Passwords" style={{ bottom: 'calc(1rem + var(--aglit-mobile-keyboard-inset, 0px))' }} className="fixed left-4 right-4 z-[100] mx-auto max-w-md rounded-xl border border-white/30 bg-zinc-950 p-4 text-white shadow-xl"
+      {showPasswordPanel && onFillPassword && isInteractive && (
+        <Dialog isOpen title="Passwords" showHeaderIcon={false} maxWidth="md"
+          portalContainer={document.fullscreenElement ?? undefined}
+          onClose={() => {
+            if (passwordInputRef.current) passwordInputRef.current.value = '';
+            passwordScopeRef.current += 1; setShowPasswordPanel(false);
+          }}>
+        <form className="text-[var(--aglit-color-text)]"
           onPointerDown={event => event.stopPropagation()}
           onKeyDown={event => event.stopPropagation()}
           onSubmit={async event => {
@@ -999,7 +1006,7 @@ export function WebRtcLiveStreamHeaderControls({
             }}>Close</button>
             <button type="submit" className="rounded bg-white px-3 py-2 font-medium text-black">Fill remote field</button>
           </div>
-        </form>, document.fullscreenElement ?? document.body)}
+        </form></Dialog>)}
       {isTouchLayout && textInputSupported ? (
         <textarea
           ref={nativeKeyboardInputRef}

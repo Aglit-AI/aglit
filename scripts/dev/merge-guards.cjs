@@ -303,8 +303,25 @@ function cliReleaseFilesGuard(context) {
   return [...findings];
 }
 
+// Modal backdrops belong to Dialog; anchored popovers and immersive viewers
+// remain legitimate, but a newly hand-built dialog/sheet must not ship.
+function responsiveDialogGuard(context) {
+  const findings = [];
+  const primitives = /\/components\/(?:Dialog|AnchoredMenu|ResponsiveOverlay)\.tsx$/;
+  for (const [file, change] of context.diff) {
+    if (!/^packages\/(?:runtime-ui|shared-ui)\/src\/.*\.tsx$/.test(file) || primitives.test(file)) continue;
+    const added = change.added.join('\n');
+    if (!/\b(?:fixed|absolute)\s+inset-0\b/.test(added)) continue;
+    const source = context.git.blob(context.commit, file) ?? '';
+    if (!/(?:role=["']dialog["']|<AnchoredDialog\b)/.test(source)) continue;
+    findings.push(file + ': use Dialog (or AnchoredDialog modal) for modal backdrops and mobile sheets; keep immersive viewers explicit in review');
+  }
+  return findings;
+}
+
 const GUARDS = [
   ['revert', revertGuard],
+  ['responsive-dialog', responsiveDialogGuard],
   ['sdk-private-text', sdkPrivateTextGuard],
   ['email-literal', emailLiteralGuard],
   ['release-input-coverage', releaseInputCoverageGuard],

@@ -464,16 +464,7 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
       return null;
     }
     return (
-      <div className="fixed inset-0 z-[100025]">
-        <button
-          type="button"
-          className="absolute inset-0 bg-slate-950/62 backdrop-blur-[2px] transition-opacity"
-          aria-label="Close attachment preview"
-          onClick={() => setSelectedAsset(null)}
-        />
-        <div className="relative flex h-full items-center justify-center px-3 py-4 sm:px-6 sm:py-8 pointer-events-none">
-          <div className="pointer-events-auto">
-            <AnchoredDialog
+      <AnchoredDialog modal zIndex={100025}
               isOpen={true}
               onClose={() => setSelectedAsset(null)}
               title={getAssetDisplayName(selectedAsset)}
@@ -506,9 +497,6 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
                 </div>
               </div>
             </AnchoredDialog>
-          </div>
-        </div>
-      </div>
     );
   };
 
