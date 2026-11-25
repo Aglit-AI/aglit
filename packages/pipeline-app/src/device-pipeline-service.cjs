@@ -29,6 +29,10 @@ const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
+// A Production stage: manual approval, or "production" in its id or name.
+// Such stages accept only commits on the tracked branch, never a Staging snapshot.
+const productionStep=node=>!node||node.manualApproval===true||/production/i.test(String(node.key||node.id||'')+' '+String(node.name||''));
+
 const now = () => new Date().toISOString();
 // An agent workflow that never reports would otherwise hold its run for hours.
 const DEFAULT_AGENT_TIMEOUT_MINUTES = 5;
@@ -639,7 +643,16 @@ function createDevicePipelineService(options = {}) {
       try{const run=getRunRecord(id,runId);if(run.sourceCommit===input.sourceCommit&&!run.imported&&!run.historicalOnly&&run.nodes?.some(node=>node.key===input.stage)&&run.scriptDefinitions){basis=run;break;}}catch{}
     }
     const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
-    try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}catch{throw conflict('Commit is not on the tracked branch '+record.branch);}
+    // A Staging snapshot (scripts/pipelines/staging-snapshot.cjs) is not on the
+    // tracked branch. It is admitted only from its own pushed ref named for the
+    // exact commit, rebuilt up to the target, and never into a Production stage.
+    let stagingSnapshot=false;
+    try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}catch{
+      const ref='release/staging-'+input.sourceCommit,local=record.directory?'refs/remotes/origin/'+ref:'refs/heads/'+ref;
+      try{await git(record,['fetch','--no-tags','origin','+refs/heads/'+ref+':'+local]);stagingSnapshot=(await git(record,['rev-parse',local])).trim()===input.sourceCommit;}catch{}
+      if(!stagingSnapshot)throw conflict('Commit is not on the tracked branch '+record.branch+' or on a pushed release/staging-<commit> snapshot ref');
+      if(input.rebuild!==true||input.bypass!==true)throw conflict('Deploy a Staging snapshot with --rebuild --bypass and a reason');
+    }
     let definition;
     if(basis)definition={config:basis.config,nodes:basis.nodes,sourcePaths:basis.sourcePaths,packagePath:basis.packagePath,packageName:basis.packageName,configRevision:basis.configRevision,scriptDefinitions:basis.scriptDefinitions};
     else{
@@ -653,9 +666,12 @@ function createDevicePipelineService(options = {}) {
     if(target.manualApproval!==true&&(value.gates[target.key]??target.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
     // The stage and its successors run; with rebuild, its predecessors too.
     const included=new Set([target.key]);let grew=true;
-    while(grew){grew=false;for(const node of definition.nodes)if(!included.has(node.key)&&node.needs.some(key=>included.has(key))){included.add(node.key);grew=true;}}
+    // A snapshot stops at its target: the stages after it (Production) are not included.
+    while(grew&&!stagingSnapshot){grew=false;for(const node of definition.nodes)if(!included.has(node.key)&&node.needs.some(key=>included.has(key))){included.add(node.key);grew=true;}}
     if(input.rebuild){const walk=key=>{for(const need of definition.nodes.find(node=>node.key===key)?.needs||[])if(!included.has(need)){included.add(need);walk(need);}};walk(target.key);}
     const nodes=clone(definition.nodes.filter(node=>included.has(node.key))).map(node=>({...node,needs:node.needs.filter(key=>included.has(key))}));
+    const production=stagingSnapshot&&nodes.find(productionStep);
+    if(production)throw conflict('Production stages accept only commits on '+record.branch+'; '+production.key+' cannot run Staging snapshot '+input.sourceCommit.slice(0,12));
     const runId=crypto.randomUUID(),cacheDirectory=cacheRoot(value),buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
     privateMkdir(path.dirname(buildDirectory));
     if(laneHeld(buildDirectory))throw conflict('Another run\'s local step holds the build source; retry when it finishes');

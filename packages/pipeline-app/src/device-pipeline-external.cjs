@@ -13,6 +13,10 @@ const hex=/^[a-f0-9]{64}$/,device=/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const instant=()=>new Date().toISOString();
+// A Production stage: manual approval, or "production" in its id or name.
+// Such stages accept only commits on the tracked branch, never a Staging snapshot.
+const productionStep=node=>!node||node.manualApproval===true||/production/i.test(String(node.key||node.id||'')+' '+String(node.name||''));
+
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw Error('Invalid native pipeline input');}
 function validScope(value){return value.scopeKind==='owner-account'&&value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId);}
 function createExternalNodeService(deps,options){
@@ -290,7 +294,17 @@ function createExternalNodeService(deps,options){
       }
       const repository=await deps.externalRepository(grant);
       const head=(await deps.git(repository,['rev-parse','refs/heads/'+grant.branch])).trim();
-      await deps.git(repository,['merge-base','--is-ancestor',input.sourceCommit,head]);
+      // A Staging snapshot is not on the granted branch: admit it only from its
+      // own pushed ref named for the exact commit (Production steps refuse it below).
+      let stagingSnapshot=false;
+      try{await deps.git(repository,['merge-base','--is-ancestor',input.sourceCommit,head]);}
+      catch(error){
+        if(!/^[a-f0-9]{40}$/.test(String(input.sourceCommit)))throw error;
+        const ref='refs/heads/release/staging-'+input.sourceCommit;
+        try{await deps.git(repository,['fetch','--no-tags','--no-recurse-submodules','origin','+'+ref+':'+ref]);
+          stagingSnapshot=(await deps.git(repository,['rev-parse',ref])).trim()===input.sourceCommit;}catch{}
+        if(!stagingSnapshot)throw error;
+      }
       const definitions=await deps.discover(repository,input.sourceCommit);
       // Split definitions share a YAML path and revision. Their qualified node
       // keys select the immutable platform plan on the destination runner.
@@ -299,6 +313,7 @@ function createExternalNodeService(deps,options){
       if(matchingDefinitions.length!==1)throw Error('Frozen native configuration differs from the selected repository commit');
       const [definition]=matchingDefinitions;
       const node=definition.nodes.find(item=>item.key===input.nodeKey);
+      if(stagingSnapshot&&productionStep(node))throw Error('Production steps accept only commits on '+grant.branch+'; '+String(input.nodeKey)+' cannot run Staging snapshot '+input.sourceCommit.slice(0,12));
       if(!node||(input.kind==='command'?node.agent||node.command!==input.command:!node.agent||node.command||sha(node.agent)!==input.instructionSha256)||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
       const packagePath = node.packageSource || definition.packagePath;
       if(node.acceptance?.target==='cli'){
