@@ -15,7 +15,8 @@ import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { resolveMessageContentText } from './chat/text/TextMessageItem';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
-import { ReviewRating, ReviewVerify, ratingNote } from './tasks/TaskReviewCompletion';
+import { Check } from 'lucide-react';
+import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 
 const changeRequest = (reason: string) => [
   'I reviewed your results and they are not right yet.',
@@ -27,8 +28,8 @@ const changeRequest = (reason: string) => [
 
 /**
  * One Ready for Review task with the employee's summary. Complete accepts the
- * work, then a thumbs up or down rates it and moves on; the chat input sends what
- * should change back to the chat. Both first check that the task is still open.
+ * work and moves on; the chat input sends what should change back to the chat.
+ * Both first check that the task is still open.
  */
 export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailable, onSend }: {
   row: ReviewChat;
@@ -44,8 +45,6 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const draftKey = `review:${row.sessionId}`;
   const [reason, setReason] = useCardDraft(draftKey);
   // Complete runs at once; the rating that follows waits for it, then moves to the next card.
-  const completion = useRef<Promise<boolean> | null>(null);
-  const [verified, setVerified] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -116,34 +115,18 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     window.setTimeout(onCompleted, 1_200);
     return false;
   };
+  // Complete accepts the work and the card moves on; no rating is asked for here.
   const complete = () => {
-    if (!taskId || busy || completion.current) return;
+    if (!taskId || busy) return;
     playHaptic('success');
     setError('');
-    setVerified(true);
-    const done = (async () => {
-      if (!(await reviewOpen())) return false;
-      await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
-      return true;
-    })();
-    completion.current = done;
-    done.catch(failure => {
-      completion.current = null;
-      setVerified(false);
-      setError(failure instanceof Error ? failure.message : 'The task could not be completed.');
-    });
-  };
-  const rate = (good: boolean) => {
-    const done = completion.current;
-    if (!taskId || !done) return;
     const work = async () => {
-      if (!(await done)) return;
-      await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined,
-        updates: { resolutionNote: ratingNote(good) } } as Parameters<typeof reviewMutation.mutateAsync>[0]);
+      if (!(await reviewOpen())) return;
+      await reviewMutation.mutateAsync({ taskId, employeeId, deviceId: deviceId || undefined, updates: humanReviewCompletion });
       clearCardDraft(draftKey);
     };
     if (onSend) { onSend(work); return; }
-    work().then(onCompleted, failure => setError(failure instanceof Error ? failure.message : 'The rating could not be saved.'));
+    work().then(onCompleted, failure => setError(failure instanceof Error ? failure.message : 'The task could not be completed.'));
   };
   const sendChanges = async () => {
     const text = reason.trim();
@@ -196,14 +179,19 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
             : <p className="text-[var(--aglit-color-secondary)]">The employee did not write a summary.</p>}
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
-    {canDecide && verified && <ReviewRating onRate={rate} />}
-    {canDecide && !verified && <div className="space-y-2">
-      <ReviewVerify busy={busy} onComplete={complete} />
+    {canDecide && <div className="space-y-2">
       <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
       onSendClick={() => void sendChanges()}
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder="What should change?" /></div>
+      {/* The decision this card waits for: last, and the one filled button on the card. */}
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1 text-sm text-[var(--aglit-color-text)]">Looks good? Mark it complete.</span>
+        <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0 gap-1.5`}>
+          <Check size={15} aria-hidden="true" />Mark complete
+        </button>
+      </div>
     </div>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
