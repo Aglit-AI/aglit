@@ -639,7 +639,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       onDrop={handleComposerDrop}
     >
       {attachedInputs.length > 0 ? (
-        <div className="flex gap-2 overflow-x-auto px-2 pb-3">
+        <div className="chat-composer-attachments flex gap-2 overflow-x-auto px-2 pb-3">
           {attachedInputs.map((input, index) => (
             <NewChatAttachmentChip
               key={`${input.name}-${index}`}
@@ -672,7 +672,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             : `Message ${agentDisplayName}`
         }
         placeholderMaxLines={2}
-        className={`aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto border-0 bg-transparent py-[13px] pl-4 ${modelPicker ? 'pr-[15.5rem]' : 'pr-[11.25rem]'} text-[15px] font-normal leading-[1.45] tracking-normal text-[var(--aglit-new-chat-ink)] outline-none ring-0`}
+        className={`aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent py-[13px] pl-4 ${modelPicker ? 'pr-[15.5rem]' : 'pr-[11.25rem]'} text-[15px] border-0 font-normal leading-[1.5] tracking-normal text-[var(--aglit-new-chat-ink)] outline-none ring-0`}
       />
 
       <div className="aglit-new-chat-composer-actions absolute bottom-3 right-3 flex shrink-0 items-center gap-2">
@@ -707,11 +707,21 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             type="button"
             onClick={submitWithLiveDraft}
             disabled={primaryDisabled}
-            className={`inline-flex h-10 w-10 min-h-10 min-w-10 shrink-0 items-center justify-center overflow-visible rounded-full transition-colors duration-150 ${
+            className={`inline-flex h-10 w-10 min-h-10 min-w-10 shrink-0 items-center justify-center overflow-visible rounded-full transition-all duration-200 ${
               primaryDisabled
-                ? 'cursor-not-allowed bg-neutral-500/15 text-neutral-400'
-                : 'bg-neutral-900 text-white dark:bg-[#ececec] dark:text-[#171717]'
+                ? 'cursor-not-allowed border border-neutral-200 bg-neutral-100 text-neutral-400 opacity-70'
+                : 'bg-neutral-950 text-white shadow-[0_12px_28px_-14px_rgba(0,0,0,0.78)] ring-2 ring-neutral-950/10'
             }`}
+            style={
+              primaryDisabled
+                ? undefined
+                : {
+                    boxShadow:
+                      '0 18px 32px -18px rgba(0,0,0,0.82), inset 0 1px 0 rgba(255,255,255,0.18)',
+                    borderColor: 'rgba(0,0,0,0.08)',
+                    ['--tw-ring-color' as any]: 'rgba(0,0,0,0.12)',
+                  }
+            }
             aria-label="Send message"
           >
             <Send className="shrink-0" size={14} />

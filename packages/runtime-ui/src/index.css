@@ -2797,6 +2797,121 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-ope
 .aglit-new-chat-composer,
 [data-testid='chat-context-controls'] button[aria-haspopup],
 button[aria-label='Select employee'] {
+  box-shadow: var(--aglit-new-chat-raised-shadow);
+}
+
+.aglit-new-chat-composer [data-testid='chat-context-controls'] button[aria-haspopup],
+.aglit-new-chat-composer button[aria-label='Select employee'] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.aglit-new-chat-composer {
+  border-color: var(--aglit-new-chat-hairline) !important;
+  background: var(--aglit-new-chat-surface) !important;
+  border-radius: 20px !important;
+}
+
+.aglit-new-chat-composer:focus-within {
+  border-color: var(--aglit-new-chat-hairline-strong) !important;
+  box-shadow: var(--aglit-new-chat-raised-shadow), 0 0 0 1px var(--aglit-new-chat-focus);
+}
+
+.aglit-new-chat-composer-input {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  letter-spacing: normal;
+  font-weight: 400;
+  caret-color: var(--aglit-new-chat-caret);
+  color: var(--aglit-new-chat-ink);
+  -webkit-font-smoothing: auto;
+}
+
+.aglit-new-chat-stream-stage .stream-window-shell,
+.aglit-new-chat-stream-primary .stream-window-shell {
+  border: 0 !important;
+  background: var(--aglit-new-chat-stage) !important;
+  box-shadow: none !important;
+}
+
+.aglit-new-chat-stream-stage .stream-window-header-theme,
+.aglit-new-chat-stream-stage .stream-window-footer-theme,
+.aglit-new-chat-stream-primary .stream-window-header-theme,
+.aglit-new-chat-stream-primary .stream-window-footer-theme {
+  border-color: var(--aglit-new-chat-hairline) !important;
+  background: var(--aglit-new-chat-stage) !important;
+}
+
+.aglit-new-chat-composer-actions > *,
+.aglit-new-chat-composer-actions button {
+  min-height: 40px;
+  min-width: 40px;
+}
+
+.aglit-new-chat-composer-input[contenteditable='false'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.aglit-new-chat-composer-input::selection {
+  background: var(--aglit-new-chat-selection);
+}
+
+.aglit-new-chat-composer-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.aglit-new-chat-composer-input.pasted-content-input:empty::before {
+  color: var(--aglit-new-chat-placeholder, #737373);
+}
+
+[data-testid='chat-context-controls'] button[aria-haspopup],
+button[aria-label='Select employee'] {
+  height: 40px;
+  min-height: 40px;
+  border-radius: 12px;
+  border-color: var(--aglit-new-chat-hairline);
+  background: var(--aglit-new-chat-surface);
+  color: var(--aglit-new-chat-ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+}
+
+.dark {
+  --aglit-new-chat-canvas: #1e1e1e;
+  --aglit-new-chat-stage: #2a2a2a;
+  --aglit-new-chat-surface: #303030;
+  --aglit-new-chat-ink: #ececec;
+  --aglit-new-chat-hairline: rgb(255 255 255 / 0.08);
+  --aglit-new-chat-hairline-strong: rgb(255 255 255 / 0.14);
+  --aglit-new-chat-focus: rgb(255 255 255 / 0.06);
+  --aglit-new-chat-caret: #ececec;
+  --aglit-new-chat-selection: rgb(255 255 255 / 0.18);
+  --aglit-new-chat-placeholder: #a3a3a3;
+  --aglit-new-chat-raised-shadow: 0 1px 1px rgb(0 0 0 / 0.16), 0 8px 20px rgb(0 0 0 / 0.12);
+}
+
+:root {
+  --aglit-new-chat-canvas: #f4f4f5;
+  --aglit-new-chat-stage: #ffffff;
+  --aglit-new-chat-surface: #ffffff;
+  --aglit-new-chat-ink: #171717;
+  --aglit-new-chat-hairline: rgb(0 0 0 / 0.06);
+  --aglit-new-chat-hairline-strong: rgb(0 0 0 / 0.12);
+  --aglit-new-chat-focus: rgb(0 0 0 / 0.05);
+  --aglit-new-chat-caret: #171717;
+  --aglit-new-chat-selection: rgb(0 0 0 / 0.12);
+  --aglit-new-chat-placeholder: #737373;
+  --aglit-new-chat-raised-shadow: 0 1px 1px rgb(0 0 0 / 0.03), 0 8px 20px rgb(0 0 0 / 0.05);
+}
+  display: none;
+}
+
+.aglit-new-chat-composer,
+[data-testid='chat-context-controls'] button[aria-haspopup],
+button[aria-label='Select employee'] {
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.2), 0 1px 3px rgb(0 0 0 / 0.14);
 }
 
