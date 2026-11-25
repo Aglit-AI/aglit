@@ -277,7 +277,7 @@ async function retire(beforePrepare){
    await beforePrepare(pid);
    const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
    if(!result.quitting&&result.activation==='next-launch')throw Object.assign(Error('Native update prepared for next launch; running app preserved'),{code:'AGLIT_NATIVE_UPDATE_DEFERRED'});
-   if(!result.quitting){log('Waiting for executing work before reload');await wait(2000);continue;}
+   if(!result.quitting){log('Native reload deferred: '+(typeof result.busyReason==='string'&&result.busyReason.trim()?result.busyReason:'native update preparation has not confirmed shutdown'));await wait(2000);continue;}
    const deadline=Date.now()+60000;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
   }
  }
