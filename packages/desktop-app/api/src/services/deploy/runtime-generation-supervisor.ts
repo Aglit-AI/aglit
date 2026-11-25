@@ -77,6 +77,11 @@ const generationSpawnsInFlight = new WeakSet<object>();
 const initialDesktopSetups = new WeakSet<object>();
 const initialDesktopSetupChecks = new WeakMap<object, number>();
 const initialDesktopNativeQualifications = new WeakSet<object>();
+// A customer guest generation that announced it is leaving for a CLI update.
+const updateRetirements = new WeakMap<object, { generationId: string; pid: number }>();
+// The generation bounds its own exit at 5 s; allow for slow native cleanup.
+const UPDATE_RETIREMENT_GENERATION_EXIT_TIMEOUT_MS = 30_000;
+const UPDATE_RETIREMENT_SUPERVISOR_EXIT_TIMEOUT_MS = 8_000;
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 type RuntimeUpdaterPolicy = DeploymentControlComponents['schemas']['RuntimeUpdaterPolicy'];
@@ -7014,6 +7019,76 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
   }
 
+  /**
+   * CLI update restart of a customer guest. The updater replaces the installed
+   * executable only once no process runs from it, and this supervisor is the
+   * same executable as its generation; restarting the generation here (the
+   * ordinary reaction to an exited child) kept the update waiting forever.
+   * The selected generation announces its own update exit and the supervisor
+   * then retires with it. Nothing is signalled or killed on this request: an
+   * unsignaled quit of a supervised guest stays vetoed in the generation.
+   */
+  private async handleUpdateRetirement(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    if (this.isStandby || this.options.developmentEntryPath || !this.options.customerGuestServiceFactory ||
+        this.stateWritesFrozen || isManagedRuntimeSupervisor() || !process.versions.electron) {
+      jsonResponse(res, 403, { success: false, error: 'update_retirement_owner_required' }); return;
+    }
+    let body: Record<string, unknown>;
+    try { body = await readRequestBody(req); }
+    catch { jsonResponse(res, 400, { success: false, error: 'invalid_update_retirement_request' }); return; }
+    if (url.search || Object.keys(body).sort().join(',') !== 'generationId,generationPid' ||
+        typeof body.generationId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(body.generationId) ||
+        typeof body.generationPid !== 'number' || !Number.isSafeInteger(body.generationPid) || body.generationPid <= 0) {
+      jsonResponse(res, 400, { success: false, error: 'invalid_update_retirement_request' }); return;
+    }
+    const reserved = updateRetirements.get(this);
+    if (reserved) {
+      const same = reserved.generationId === body.generationId && reserved.pid === body.generationPid;
+      jsonResponse(res, same ? 202 : 409, same ? { success: true, accepted: true }
+        : { success: false, accepted: false, error: 'update_retirement_busy' }); return;
+    }
+    const generation = this.getActiveGeneration();
+    if (this.isClosing || this.ordinaryQuitReserved() || controllerAdoptions.has(this) ||
+        this.promotionInFlightGenerationId || this.activeRecoveryPromise ||
+        !generation || generation.id !== body.generationId || generation.pid !== body.generationPid ||
+        !isPidAlive(generation.pid)) {
+      jsonResponse(res, 409, { success: false, accepted: false, error: 'update_retirement_owner_changed' }); return;
+    }
+    const pid = body.generationPid;
+    // Reserve shutdown before the child leaves so neither its exit handler nor
+    // the health monitor starts a replacement on the executable being updated.
+    updateRetirements.set(this, { generationId: generation.id, pid });
+    this.isClosing = true;
+    console.info(`[DeploySupervisor] Generation ${generation.id} (pid ${pid}) is leaving for a CLI update; supervisor will exit with it`);
+    jsonResponse(res, 202, { success: true, accepted: true });
+    void this.finishUpdateRetirement(generation.id, pid);
+  }
+
+  private async finishUpdateRetirement(generationId: string, pid: number): Promise<void> {
+    await waitForPidsToExit([pid], UPDATE_RETIREMENT_GENERATION_EXIT_TIMEOUT_MS);
+    if (isPidAlive(pid)) {
+      // The generation stayed. Keep supervising it; the updater stages the
+      // update for the next clean start instead.
+      updateRetirements.delete(this);
+      this.isClosing = false;
+      console.warn(`[DeploySupervisor] Update retirement cancelled; generation ${generationId} (pid ${pid}) is still running and supervision resumed`);
+      return;
+    }
+    console.info(`[DeploySupervisor] Generation ${generationId} left for the CLI update; supervisor exiting so the updater can replace the runtime`);
+    const app = require('electron').app;
+    // Storage or media teardown must not hold the installed executable open
+    // past the updater's wait.
+    const exitDeadline = setTimeout(() => app.exit(0), UPDATE_RETIREMENT_SUPERVISOR_EXIT_TIMEOUT_MS);
+    exitDeadline.unref?.();
+    try { await this.persistStateDurably(); } catch { /* The next start re-reads native process state. */ }
+    // Windows Electron helpers share the installed executable's image; join the
+    // exit handler's reap so none outlives this supervisor into the update.
+    try { await reapRetiredGenerationElectronHelpers(generationId); } catch { /* The updater re-checks the executable. */ }
+    try { await this.close(); }
+    catch (error) { console.warn('[DeploySupervisor] Update retirement cleanup did not complete; exiting for the update:', error); }
+    app.exit(0);
+  }
+
   private async handleControlRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse
@@ -7022,6 +7097,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (url.pathname === `${CONTROL_PREFIX}/ordinary-quit` && (method === 'GET' || method === 'POST')) {
       await this.handleOrdinaryQuit(req, res, url); return;
+    }
+    if (url.pathname === `${CONTROL_PREFIX}/update-retirement` && method === 'POST') {
+      await this.handleUpdateRetirement(req, res, url); return;
     }
     if (
       (this.isStandby || this.isClosing || this.stateWritesFrozen) &&

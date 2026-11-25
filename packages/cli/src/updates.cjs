@@ -772,6 +772,12 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         // app acknowledges the restart. Keep waiting for the original process.
         const deadline = Date.now() + 45_000;
         while (!runtimeStopped(installed) && Date.now() < deadline) await delay(250);
+        // The Desktop acknowledged the restart but is still running (a supervised
+        // mini computer older than its update-retirement handoff keeps both of
+        // its processes). Nothing was switched, so stage the candidate: the next
+        // clean start applies it instead of every check timing out here again.
+        if (!runtimeStopped(installed))
+          return stageForNextLaunch({busyReason: 'the running Desktop to exit after its accepted update restart', busySince: new Date().toISOString()});
       }
       need(runtimeStopped(installed), 'Desktop did not exit after the update restart request');
       oldRetired = true; cancelled();

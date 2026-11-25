@@ -13,6 +13,27 @@ import {OAuthStorageHelper,type UnifiedOAuthStorage} from '../api/src/services/c
 import {SystemSettingsService} from '../api/src/services/system-settings-service';
 import {RemoteAccessService} from '../api/src/services/remote/remote-access-service';
 import {getDesktopBuildInfo} from '../api/src/build-info';
+import {getLocalSdkAuthorizationHeaders} from '../api/src/services/sdk/local-sdk-authorization';
+
+// A supervised mini computer runs two roots from the installed executable: this
+// generation and the supervisor that would start it again. Tell the supervisor
+// this exit is the CLI update restart so it retires with the generation;
+// otherwise the updater waits for an executable that never goes idle.
+async function announceUpdateRetirement():Promise<void> {
+  if (process.env.AGLIT_SUPERVISED_GENERATION !== '1') return;
+  const host = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+  const port = Number(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT);
+  const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID || '';
+  if (!['127.0.0.1','localhost'].includes(host) || !Number.isInteger(port) || port < 1 || port > 65535 || !generationId)
+    throw Error('Original local supervisor unavailable');
+  const response = await fetch(`http://${host}:${port}/__aglit/deploy/update-retirement`, {
+    method:'POST', redirect:'error', signal:AbortSignal.timeout(8000),
+    headers:{...getLocalSdkAuthorizationHeaders(),'Content-Type':'application/json'},
+    body:JSON.stringify({generationId,generationPid:process.pid}),
+  });
+  await response.body?.cancel();
+  if (response.status !== 202) throw Error('Supervisor answered ' + response.status);
+}
 
 export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof readInterruptedComputerUseInvocations>):void {
   const runtime = miniComputerCliRuntime;
@@ -46,7 +67,21 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
     drain:getRuntimeDrainStatus,checkpointChats:recovery.checkpoint,
     preparePipelinePromotion:prepareDevicePipelineNativeRetirement,
     stopProviders:checkpoint=>container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
-    quit:()=>app.quit(),
+    quit:()=>{
+      void announceUpdateRetirement().catch(error=>{
+        // Still leave: providers are already stopped for this restart. A
+        // supervisor that kept its role starts a fresh generation and the
+        // updater stages the update for the next clean start.
+        console.warn('[MiniComputerUpdate] Supervisor did not accept the update retirement:',error instanceof Error?error.message:error);
+      }).finally(()=>{
+        // Same signal as physical Computer Use. Main's before-quit vetoes every
+        // unsignaled quit of a supervised guest; only this update quit passes.
+        app.emit('before-quit-for-update');
+        // Cleanup can be blocked on an active tool. Bound the exit transition.
+        setTimeout(()=>app.exit(0),5000);
+        app.quit();
+      });
+    },
   });
   registerMiniComputerNativeControl(async input=>input.action === 'status' ? status() : update(input.action));
 }
