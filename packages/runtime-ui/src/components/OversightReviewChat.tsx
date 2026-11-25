@@ -44,6 +44,8 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const identity = useTaskQueryIdentity(deviceId);
   const draftKey = `review:${row.sessionId}`;
   const [reason, setReason] = useCardDraft(draftKey);
+  // The composer stays out of the way until the person asks for changes; a saved draft reopens it.
+  const [changesOpen, setChangesOpen] = useState(() => Boolean(reason));
   // Complete runs at once; the rating that follows waits for it, then moves to the next card.
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -203,18 +205,21 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
     {canDecide && <div className="space-y-2">
-      <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
-      attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
-      onSendClick={() => void sendChanges()}
-      followUpDisabled={busy} isLoadingOverride={busy}
-      placeholder="What should change?" /></div>
-      {/* The decision this card waits for: last, and the one filled button on the card. */}
-      <div className="flex items-center gap-3">
-        <span className="min-w-0 flex-1 text-sm text-[var(--aglit-color-text)]">Looks good? Mark it complete.</span>
+      {/* The decision this card waits for: two buttons, the filled one completes. */}
+      <div className="flex items-center justify-end gap-2">
+        <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => setChangesOpen(open => !open)}
+          className={`${glassButtonClass} shrink-0`}>
+          Request changes
+        </button>
         <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0 gap-1.5`}>
           <Check size={15} aria-hidden="true" />Mark complete
         </button>
       </div>
+      {changesOpen && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
+        attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
+        onSendClick={() => void sendChanges()}
+        followUpDisabled={busy} isLoadingOverride={busy}
+        placeholder="What should change?" /></div>}
     </div>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
