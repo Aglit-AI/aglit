@@ -361,25 +361,17 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     profile, nativeRoot, publicKey: runtimeReleasePublicKey,
     baseline: development ? {} : JSON.parse(fs.readFileSync(path.join(nativeRoot, 'dist-electron/desktop-app/build-info.json'), 'utf8')),
     drain: getRuntimeDrainStatus,
-    relaunch: () => { setTimeout(() => { void getRuntimeDrainStatus().then(drain => {
-      if (drain.activeProviderInvocations !== 0 || drain.activeWebRtcSessions !== 0) {
-        require('./computer-use-application.cjs').cancelApplicationActivation(profile); return;
-      }
-      return prepareDevicePipelineNativeRetirement().then(promotion => {
-        let quitInvoked = false;
-        try {
-          app.relaunch({ args: ['--computer-use'] });
-          quitInvoked = true;
-          app.quit();
-        } catch (error) {
-          if (!quitInvoked) return Promise.resolve(promotion?.resume()).then(() => {
-            require('./computer-use-application.cjs').cancelApplicationActivation(profile);
-          });
-          // quit() may already have begun retirement; never restore behind it.
-          console.warn('[ComputerUseUpdate] Application quit outcome is unknown; pipeline remains retired', error);
-        }
-      }, () => { require('./computer-use-application.cjs').cancelApplicationActivation(profile); });
-    }).catch(() => { /* Keep the running owner and activation receipt for recovery. */ }); }, 500); },
+    relaunch: () => { setTimeout(() => {
+      // Use the same pipeline hold, durable chat checkpoint and bounded provider
+      // retirement as a CLI update. Active chats and viewers never veto relaunch.
+      void updateControl('update-prepare').then(result => {
+        if ('quitting' in result && result.quitting) app.relaunch({ args: ['--computer-use'] });
+        else require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+      }).catch(error => {
+        console.warn('[ComputerUseUpdate] Application restart preparation failed', error);
+        require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+      });
+    }, 500); },
   });
   let trayTeam: { scope: string; name?: string; expiresAt: number } | undefined;
   readComputerUseTrayState = async () => {

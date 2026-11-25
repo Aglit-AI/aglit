@@ -7369,11 +7369,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         // This retryable refusal is only valid before this request owns staged
         // bytes or a candidate. Never reap or interrupt a serving slot to admit it.
         if(admissionBusy()){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
-        const active=this.getActiveGeneration();
-        if(body.idleOnly){
-          try{if(!active || await countLiveProviderSessionsOwnedByGeneration(active,[])>0){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}}
-          catch{jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
-        }
+        // Active chats do not delay update admission.
         try{
           // Admission counts conversation owners only. Existing promotion and
           // retirement continue protecting persistent native I/O independently.
@@ -7571,12 +7567,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         return;
       }
-      if(body.idleOnly){
-        try{const active=this.getActiveGeneration();if(!active || await countLiveProviderSessionsOwnedByGeneration(active,[])>0){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}}
-        catch{jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
-      }
-      // The idle admission above awaited native inspection. Acquire only after
-      // rechecking the operation owner and exact original active generation.
+      // Recheck the operation owner and exact original active generation.
       if(this.promotionInFlightGenerationId || body.expectedActiveGenerationId!==undefined && this.state.activeGenerationId!==body.expectedActiveGenerationId){jsonResponse(res,409,{success:false,error:'runtime_owner_changed'});return;}
       this.promotionInFlightGenerationId = generationId;
       let generation: RuntimeGeneration | null = null;

@@ -35,13 +35,6 @@ export function createComputerUseUpdateControl(deps: {
   let restartScheduled = false;
   let pipelinePreparationPending = false;
   let retirementHeld = false;
-  // Dev source rebuilds land every few minutes while agents are mid-turn. There,
-  // a reload waits for running provider turns (up to 10 minutes) instead of
-  // stopping them for recovery to requeue; then it proceeds as before.
-  // Staging and Production updates are unchanged.
-  const devSource = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot);
-  const DEV_WORK_WAIT_MS = 10 * 60_000;
-  let devWaitingSince: number | null = null;
   // Name every deferred restart. The CLI stages the update and shows this
   // reason; runtime.log (stderr) records each change of reason once.
   let waiting: { reason: string; since: string } | null = null;
@@ -80,12 +73,6 @@ export function createComputerUseUpdateControl(deps: {
         return { ...state, quitting: false, activation: 'next-launch' };
       if (retirementHeld) return deferred(state, 'pipeline restoration after a failed retirement');
       if (pipelinePreparationPending) return deferred(state, 'pipeline owners to close');
-      if (devSource && !restartScheduled) {
-        const working = state.activeProviderInvocations > 0 || state.activeFolderSyncTransfers > 0;
-        devWaitingSince = working ? devWaitingSince ?? Date.now() : null;
-        if (working && Date.now() - devWaitingSince! < DEV_WORK_WAIT_MS) return deferred(state, 'running agent turns');
-        devWaitingSince = null;
-      }
       if (!restartScheduled) {
         // Close admission and positively release pipeline owners before retiring
         // this API parent. An unstarted/unavailable controller is not an empty one.

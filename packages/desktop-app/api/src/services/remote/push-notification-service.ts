@@ -455,6 +455,11 @@ export class PushNotificationService {
   // Preserve the canonical dedupe reservation after durable in-app delivery even
   // when every OS push is disabled/unavailable. Do not report fake push success.
   private readonly persistedAttentionDeliveries = new WeakSet<PushNotificationDeliveryResult[]>();
+
+  /** Durable in-app delivery remains a success when OS push is off or unavailable. */
+  wasDeliveredInApp(results: PushNotificationDeliveryResult[]): boolean {
+    return this.persistedAttentionDeliveries.has(results);
+  }
   private readonly notificationActionExecutions = new Map<
     string,
     Promise<{ result: Record<string, unknown>; idempotent: boolean }>

@@ -22,7 +22,7 @@ type InterruptedChat = { employeeId: string; sessionId: string; startedAt: numbe
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/;
 const validId = (value: unknown): value is string => typeof value === 'string' && identifier.test(value);
 const providerCooldownMs = 30 * 60 * 1000;
-const recoveryPrompt = 'A Desktop restart interrupted this turn. Continue the unfinished work in this chat. Check the existing conversation and the results of in-progress tools before repeating an operation.';
+const recoveryPrompt = 'A Desktop restart interrupted this turn. Continue the unfinished work in this chat. Check the existing conversation and the results of in-progress tools before repeating an operation. Check current approval and question requests; if a request was lost during restart, ask again. A restart does not grant approval.';
 
 // Capture the old registry before services start pruning providers whose app has exited.
 export function readInterruptedComputerUseInvocations() {
@@ -50,7 +50,7 @@ export function readInterruptedComputerUseInvocations() {
           isHiddenEmployeeId(row.employeeId) || isHiddenSessionId(row.sessionId) ||
           !Number.isFinite(row.startTime) || row.startTime <= 0 ||
           row.hiddenUntilUserMessage || row.prewarm || row.finalized || row.pausedByUser ||
-          row.awaitingUserMessage || row.hasPendingApproval) continue;
+          row.awaitingUserMessage) continue;
       const prior = candidates.get(row.sessionId);
       if (!prior || row.startTime > prior.startedAt) {
         candidates.set(row.sessionId, {
@@ -129,14 +129,14 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     }
   }
 
-  function inspect(chat: Omit<InterruptedChat, 'threadId'>) {
+  function inspect(chat: Omit<InterruptedChat, 'threadId'>, includePending = false) {
     const sessionPath = resolveSessionPath(storage, chat);
     const config = readSessionConfig(sessionPath);
     const terminal = readSessionTerminalReason(chat.sessionId, chat.employeeId, sessionPath, chat.startedAt);
     if (!config || config.pausedByUser || config.awaitingUserMessage ||
         config.hiddenUntilUserMessage || terminal || wasSessionUserCancelled(chat.sessionId) ||
-        wasSessionClarificationRequested(chat.sessionId) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
-        container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId)) return null;
+        (!includePending && wasSessionClarificationRequested(chat.sessionId)) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
+        (!includePending && container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId))) return null;
     return { sessionPath, threadId: readCodexNativeSessionId(sessionPath),
       taskRunId: typeof config.taskRunId === 'string' ? config.taskRunId : null,
       completedAt: config.terminalReason === 'completed' ? config.terminalAt : null };
@@ -195,7 +195,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     for (const chat of chats) {
       if (stopped) return;
       try {
-        const current = inspect(chat);
+        const current = inspect(chat, true);
         if (!current || current.threadId !== chat.threadId) {
           remove(chat);
           continue;
@@ -205,16 +205,18 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         const wait = Math.max(codexFailureCooldownRemaining(current.sessionPath, providerCooldownMs),
           (retryAfter.get(chat.sessionId) ?? 0) - Date.now());
         if (wait > 0) { schedule(wait); continue; }
-        await container.resolve(PausedToolService).ensureStorageLoaded();
-        const pending = await storage.entries<{ sessionId?: string; status?: string }>('tool-approvals');
+        const approvals = container.resolve(PausedToolService);
+        await approvals.ensureStorageLoaded();
         if (stopped) return;
-        const fresh = inspect(chat);
+        const fresh = inspect(chat, true);
         if (fresh?.threadId !== chat.threadId) {
           remove(chat);
           continue;
         }
-        if (pending.some(([, entry]) => entry?.sessionId === chat.sessionId && entry.status === 'pending')) {
-          remove(chat);
+        if (approvals.listPendingApprovalSessionIds().includes(chat.sessionId)) {
+          // Keep the original request visible and retain continuation until its
+          // durable decision arrives. Approval never authorizes replay here.
+          schedule(2000);
           continue;
         }
         if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
@@ -284,9 +286,9 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     for (const turn of getActiveProviderInvocations(false, 'runtime')) {
       if (turn.provider !== 'codex' || !validId(turn.sessionId) || !validId(turn.employeeId) ||
           (turn.status !== 'active' && turn.status !== 'starting') || turn.pausedByUser ||
-          turn.awaitingUserMessage || turn.hasPendingApproval || turn.prewarm) continue;
+          turn.awaitingUserMessage || turn.prewarm) continue;
       const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime };
-      const threadId = inspect(chat)?.threadId;
+      const threadId = inspect(chat, true)?.threadId;
       if (threadId) chats.set(chat.sessionId, { ...chat, threadId });
     }
     write([...chats.values()]);
@@ -304,7 +306,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         const chats = new Map(read().map(chat => [chat.sessionId, chat]));
         for (const chat of interrupted) {
           if ((chats.get(chat.sessionId)?.startedAt ?? 0) >= chat.startedAt) continue;
-          const current = inspect(chat);
+          const current = inspect(chat, true);
           if (current?.threadId) chats.set(chat.sessionId, { ...chat, threadId: current.threadId });
         }
         if (chats.size) write([...chats.values()]);
