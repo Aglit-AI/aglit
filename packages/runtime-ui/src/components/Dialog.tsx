@@ -1,7 +1,7 @@
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { useTypedTranslation } from '../i18n';
 
-import React, { createContext, memo, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { ArrowLeft, Sparkles, X } from 'lucide-react';
@@ -123,7 +123,10 @@ export const Dialog = memo(function Dialog({
   const [present, setPresent] = useState(isOpen);
   const [closing, setClosing] = useState(false);
   // Dragging a phone sheet down by its top bar: past a short distance or a quick flick, it closes.
-  const [sheetDrag, setSheetDrag] = useState<{ pointerId: number; startY: number; dy: number; startedAt: number } | null>(null);
+  const [sheetDrag, setSheetDragState] = useState<{ pointerId: number; startY: number; dy: number; startedAt: number } | null>(null);
+  // Pointer events can arrive faster than renders; the handlers read the live drag from here.
+  const sheetDragRef = useRef<typeof sheetDrag>(null);
+  const setSheetDrag = (value: typeof sheetDrag) => { sheetDragRef.current = value; setSheetDragState(value); };
   useEffect(() => {
     if (isOpen) {
       setPresent(true);
@@ -197,6 +200,29 @@ export const Dialog = memo(function Dialog({
   // Full page at the phone-layout width, like everything else; wider windows
   // keep the glass modal.
   const compactFullscreen = fullScreen || mobilePage || (!mobileSheet && isNarrow && fullScreenOnCompact);
+  // Phone sheet motion: it slides up on open, follows the finger while dragged, and
+  // slides down from wherever it is on close. Reduced motion skips the movement.
+  const reduceMotion = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const [sheetShown, setSheetShown] = useState(false);
+  const [sheetDismissing, setSheetDismissing] = useState(false);
+  useEffect(() => {
+    if (!mobileSheet || !isOpen) { setSheetShown(false); return; }
+    setSheetDismissing(false);
+    const frame = window.requestAnimationFrame(() => setSheetShown(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [mobileSheet, isOpen]);
+  const sheetHeight = Math.min(viewportSize.height * 0.92, Math.max(320, viewportSize.height - 12));
+  const sheetHidden = !reduceMotion && (!sheetShown || closing || sheetDismissing);
+  const sheetMotion: React.CSSProperties = !mobileSheet ? {} : {
+    transform: sheetDrag ? `translateY(${sheetDrag.dy}px)` : sheetHidden ? 'translateY(100%)' : 'translateY(0)',
+    transition: sheetDrag || reduceMotion ? 'none'
+      : closing || sheetDismissing ? 'transform 180ms cubic-bezier(0.4, 0, 1, 1)'
+        : 'transform 360ms cubic-bezier(0.32, 0.72, 0, 1)',
+  };
+  // The backdrop lightens as the sheet is dragged down.
+  const sheetBackdrop = mobileSheet && sheetDrag
+    ? { backgroundColor: `rgb(0 0 0 / ${(0.45 * Math.max(0, 1 - sheetDrag.dy / sheetHeight)).toFixed(3)})` }
+    : {};
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
     () => ({ isCompact, isMobilePage: mobilePage }),
     [isCompact, mobilePage]
@@ -302,6 +328,7 @@ export const Dialog = memo(function Dialog({
           pointerEvents: closing ? 'none' : undefined,
           zIndex: resolvedZIndex,
           backgroundColor: mobilePage ? 'var(--aglit-color-surface)' : undefined,
+          ...sheetBackdrop,
           ...(mobilePage && {
             top: viewportSize.top,
             left: viewportSize.left,
@@ -338,7 +365,7 @@ export const Dialog = memo(function Dialog({
           <ResponsiveOverlaySurface
             mobileSheet={mobileSheet}
             unstyled={variant !== 'default'}
-            className={`relative w-full flex flex-col overflow-hidden ${mobilePage ? '' : compactFullscreen ? 'aglit-motion-page' : 'aglit-motion-dialog'} ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
+            className={`relative w-full flex flex-col overflow-hidden ${mobilePage || mobileSheet ? '' : compactFullscreen ? 'aglit-motion-page' : 'aglit-motion-dialog'} ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
               compactFullscreen
                 ? 'h-full max-w-none rounded-none'
                 : mobileSheet
@@ -349,7 +376,7 @@ export const Dialog = memo(function Dialog({
               // A phone sheet always reaches up to the strip at the top, like a drawer.
               height: mobilePage ? viewportSize.height
                 : mobileSheet ? `min(92dvh, ${Math.max(320, viewportSize.height - 12)}px)` : undefined,
-              ...(mobileSheet && sheetDrag ? { transform: `translateY(${sheetDrag.dy}px)`, transition: 'none' } : {}),
+              ...sheetMotion,
               maxHeight: mobilePage
                 ? viewportSize.height
                 : compactFullscreen
@@ -381,16 +408,16 @@ export const Dialog = memo(function Dialog({
                   setSheetDrag({ pointerId: event.pointerId, startY: event.clientY, dy: 0, startedAt: Date.now() });
                 }}
                 onPointerMove={event => {
-                  const drag = sheetDrag;
+                  const drag = sheetDragRef.current;
                   if (!drag || drag.pointerId !== event.pointerId) return;
                   setSheetDrag({ ...drag, dy: Math.max(0, event.clientY - drag.startY) });
                 }}
                 onPointerUp={event => {
-                  const drag = sheetDrag;
+                  const drag = sheetDragRef.current;
                   if (!drag || drag.pointerId !== event.pointerId) return;
                   setSheetDrag(null);
                   const speed = drag.dy / Math.max(1, Date.now() - drag.startedAt);
-                  if (drag.dy > 96 || (drag.dy > 24 && speed > 0.6)) onClose();
+                  if (drag.dy > 96 || (drag.dy > 24 && speed > 0.6)) { setSheetDismissing(true); onClose(); }
                 }}
                 onPointerCancel={() => setSheetDrag(null)}
                 onClick={event => { if (sheetDrag) event.preventDefault(); }}
