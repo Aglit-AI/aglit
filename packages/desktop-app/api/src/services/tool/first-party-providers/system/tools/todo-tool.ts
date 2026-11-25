@@ -19,6 +19,7 @@ import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-mess
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { TODO_COMPLETION_GUIDANCE } from '../../../../chat/todo-completion-guidance';
+import { excerptTerminalProof } from '../../../../chat/todo-proof-excerpt';
 import { createManualTodoProof, manualTodoActor } from '../../../../chat/todo-manual-completion';
 import { TASK_COMPLETION_PROOF_HINT, TASK_FINAL_REPLY_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -1188,7 +1189,7 @@ export class TodoTool extends BaseTool {
       'p1_browser', 'p1_browser_use', 'p1_desktop', 'p1_computer_use', 'p1_iphone',
       'p1_livestream', 'view_image',
     ]);
-    type Candidate = { id: string; capture: boolean; timestamp: number };
+    type Candidate = { id: string; capture: boolean; terminal: boolean; diff: boolean; timestamp: number };
     const candidates: Candidate[] = [];
     try {
       let offset = 0;
@@ -1207,7 +1208,6 @@ export class TodoTool extends BaseTool {
           const timestamp = new Date(execution.timestamp).getTime();
           if (!Number.isFinite(timestamp) || timestamp <= todoCreatedAt) continue;
           newerThanTodo = true;
-          const action = asRecord(execution.arguments)?.action;
           if (
             execution.id === completionExecutionId ||
             timestamp > completionStartedAt ||
@@ -1223,8 +1223,10 @@ export class TodoTool extends BaseTool {
           ) continue;
           candidates.push({
             id: execution.id,
-            capture: captureTools.has(execution.toolName) ||
-              (execution.toolName === 'p1_terminal' && action === 'snapshot'),
+            capture: captureTools.has(execution.toolName),
+            terminal: execution.toolName === 'p1_terminal',
+            diff: execution.toolName === 'p1_file' &&
+              ['patch', 'update'].includes(String(asRecord(execution.arguments)?.action)),
             timestamp,
           });
         }
@@ -1239,15 +1241,25 @@ export class TodoTool extends BaseTool {
     }
     candidates.sort((left, right) =>
       Number(right.capture) - Number(left.capture) || right.timestamp - left.timestamp);
-    for (const candidate of candidates.slice(0, 4)) {
-      try {
-        const resolved = await this.resolveExecutionProof(
-          employeeId, sessionId, todoId, candidate.id, todoContent, todoCreatedAt,
-          undefined, undefined, completionStartedAt
-        );
-        if (resolved.proof) return resolved;
-      } catch (error) {
-        console.warn('[TodoTool] Automatic proof candidate failed:', error);
+    // Prefer original visual evidence before rendering any source transcript.
+    for (const allowRenderedFallback of [false, true]) {
+      const ordered = allowRenderedFallback
+        ? [...candidates].sort((left, right) =>
+            Number(right.diff) - Number(left.diff) ||
+            Number(left.terminal) - Number(right.terminal) ||
+            right.timestamp - left.timestamp)
+        : candidates;
+      for (const candidate of ordered) {
+        if (!allowRenderedFallback && candidate.terminal) continue;
+        try {
+          const resolved = await this.resolveExecutionProof(
+            employeeId, sessionId, todoId, candidate.id, todoContent, todoCreatedAt,
+            undefined, undefined, completionStartedAt, allowRenderedFallback
+          );
+          if (resolved.proof) return resolved;
+        } catch (error) {
+          console.warn('[TodoTool] Automatic proof candidate failed:', error);
+        }
       }
     }
     return { proof: null };
@@ -1262,7 +1274,8 @@ export class TodoTool extends BaseTool {
     todoCreatedAt: number,
     boundingBox?: { x: number; y: number; width: number; height: number },
     caption?: string,
-    completionStartedAt = Date.now()
+    completionStartedAt = Date.now(),
+    allowRenderedFallback = true
   ): Promise<ProofResolutionResult> {
     const execution = await this.chatHistoryService.getSessionExecutionById(sessionId, employeeId, executionId);
     if (
@@ -1338,7 +1351,9 @@ export class TodoTool extends BaseTool {
     collect(fullToolData?.response);
     const isImage = (uri: string) => /\.(?:png|jpe?g|webp|gif)(?:[?#]|$)/i.test(uri);
     const ordered = [...candidates].sort((a, b) => Number(isImage(b)) - Number(isImage(a)));
-    for (const assetUri of ordered) {
+    // Terminal snapshots are images of transcripts. Render a bounded excerpt instead.
+    for (const assetUri of execution.toolName === 'p1_terminal' ? [] : ordered) {
+      if (/\/(?:terminals?\/|(?:proofs\/)?terminal[-_])/i.test(assetUri)) continue;
       const resolved = await this.resolveProof(
         employeeId,
         sessionId,
@@ -1354,11 +1369,13 @@ export class TodoTool extends BaseTool {
       if (
         resolved.proof &&
         (resolved.proof.mimeType?.startsWith('image/') ||
+          resolved.proof.mimeType?.startsWith('video/') ||
           resolved.proof.thumbnailAssetUri ||
           resolved.proof.framePath)
       )
         return resolved;
     }
+    if (!allowRenderedFallback) return { proof: null };
     const result = resolveAuditedToolPreviewResult(execution);
     if (result === undefined) {
       return {
@@ -1372,7 +1389,7 @@ export class TodoTool extends BaseTool {
     const relative = path.join('proofs', 'tool-executions', name);
     const imagePath = path.join(sessionPath, relative);
     const captureFailure = await captureToolPreviewImageWithReason(
-      { execution: { ...execution, result }, phase: 'response' },
+      { execution: { ...execution, result: execution.toolName === 'p1_terminal' ? excerptTerminalProof(result, todoContent) : result }, phase: 'response' },
       imagePath
     );
     if (captureFailure !== null) {

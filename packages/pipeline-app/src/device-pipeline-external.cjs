@@ -224,8 +224,16 @@ function createExternalNodeService(deps,options){
     index.requests[requestKey]=row.id;if(!cancelBeforeStart)index.active.push(row.id);saveRow(row);save();return row;
   }
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
+  // Ask the step's supervisor to stop (device-pipeline-command.cjs decides
+  // which steps can stop); the receipt then reports the closed outcome.
+  function requestCommandStop(row){
+    if(row.closureConfirmed===true||row.status!=='running'||typeof row.attemptDirectory!=='string')return;
+    try{fs.writeFileSync(path.join(row.attemptDirectory,'cancel-request.json'),JSON.stringify({version:1,requestedAt:instant()}),{mode:0o600,flag:'wx'});}
+    catch{/* Already requested, or the attempt folder is gone. */}
+  }
   async function cancelExternalNode(input,verified){
     const row=bindRequest(input,verified,true);
+    if(row.kind==='command'&&!row.hostExecution&&!row.repair)requestCommandStop(row);
     if(row.kind!=='agent'||row.closureConfirmed===true||row.hostExecution||row.repair)return publicReceipt(row);
     if(row.task){
       if(row.task.runId!==row.id||!options.agentAdapter?.cancelAdmittedWorkflow)return publicReceipt(row);

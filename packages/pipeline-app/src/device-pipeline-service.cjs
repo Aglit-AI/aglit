@@ -687,6 +687,11 @@ function createDevicePipelineService(options = {}) {
     return safePublicPipeline(value);
   }
   const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
+  // A cancelled local step: its supervisor stops it if it can (device-pipeline-command.cjs).
+  const requestLocalCommandStop=(run,attempt)=>{
+    try{fs.writeFileSync(path.join(attemptDirectory(run,attempt),'cancel-request.json'),JSON.stringify({version:1,requestedAt:now()}),{mode:0o600,flag:'wx'});}
+    catch{/* Already requested, or the attempt folder is gone. */}
+  };
   // A rolled-back attempt leaves no record; drop its folder too unless evidence was written into it.
   const dropAttempt=(run,command)=>{const attempt=command.attempts.pop();if(attempt)try{fs.rmdirSync(attemptDirectory(run,attempt));}catch{/* Non-empty: keep written evidence. */}};
   function pendingCommandDelay(run, command) {
@@ -890,6 +895,7 @@ function createDevicePipelineService(options = {}) {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
         if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
         if(receipt?.status==='running')retainResult(run,attempt,receipt);
+        if(receipt?.status==='running'&&cancellationRequested&&!attempt.timeoutRequestedAt)requestLocalCommandStop(run,attempt);
         if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
         else if(receipt?.status==='waiting'&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){retainResult(run,attempt,receipt);command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+pendingCommandDelay(run,command);}
         else if(receipt?.status==='waiting'){command.status='pending';dropAttempt(run,command);command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;

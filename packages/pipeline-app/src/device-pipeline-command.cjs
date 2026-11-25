@@ -16,6 +16,11 @@ function atomic(file, value) {
   fs.writeFileSync(temporary, JSON.stringify(value), {mode:0o600});
   fs.renameSync(temporary, file);
 }
+// A cancelled run stops these steps (POSIX only for now): the origin or the
+// runner writes CANCEL_FILE beside the receipt. Publication, upload and shell
+// steps always run to completion; Windows tree closure is not yet proven here.
+const STOPPABLE_SCRIPTS = new Set(['build', 'build:production']);
+const CANCEL_FILE = 'cancel-request.json';
 async function supervise(file) {
   const plan = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!/^[a-z0-9][a-z0-9:-]{0,127}$/.test(plan.script) || !path.isAbsolute(plan.cwd) || !path.isAbsolute(plan.logPath) ||
@@ -48,12 +53,12 @@ async function supervise(file) {
       environment.AGLIT_SDK_IPC_CONFIG_PATH=plan.cliAcceptanceControlPath;
     }
     const androidCustody = androidIntermediates.begin(plan, environment);
-    let flush,progress;
+    let flush,progress,requestCancel,cancelled=false,cancelWatch;
     const logger=commandLog({environment,onChange:()=>{
       if(!flush){flush=setTimeout(()=>{flush=undefined;atomic(plan.logPath,logger.snapshot());},250);flush.unref();}
     }});
     function finish(status,extra={}){
-      clearInterval(progress);logger.finish(status!=='interrupted');clearTimeout(flush);
+      clearInterval(progress);clearInterval(cancelWatch);logger.finish(status!=='interrupted');clearTimeout(flush);
       const log=logger.snapshot();
       atomic(plan.logPath,log);
       if(status==='failed'&&extra.error){
@@ -79,13 +84,20 @@ async function supervise(file) {
         args=[...manager.args,'--dir',plan.cwd,'run',plan.script];
       }
       const config=storage.configuration(plan.buildDirectory,plan.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY||plan.stateDirectory);
+      const stoppable=process.platform!=='win32'&&!plan.shellCommand&&STOPPABLE_SCRIPTS.has(plan.script)&&plan.cliAcceptanceControlPath===undefined;
+      if(stoppable){
+        const cancelFile=path.join(path.dirname(plan.receiptPath),CANCEL_FILE);
+        cancelWatch=setInterval(()=>{
+          if(!cancelled&&requestCancel&&fs.existsSync(cancelFile))cancelled=requestCancel('Pipeline run cancelled; stopping this build')===true;
+        },2000);cancelWatch.unref();
+      }
       commandAdmissionStarted=true;
       const outcome=await storage.run(executable,args,
         {cwd:plan.cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true,windowsVerbatimArguments},config,undefined,
         (name,data)=>logger.feed(name,data),true,()=>{
           receipt.executionStarted=true;
           atomic(plan.receiptPath,receipt);
-        });
+        },stoppable?{bind:trigger=>{requestCancel=trigger;}}:undefined);
       finish('succeeded',{exitCode:outcome.exitCode});
     } catch(error) {
       // A validated terminal heavy-lease waiting frame (exit 1/75, nothing after it)
@@ -113,6 +125,7 @@ async function supervise(file) {
         ...(error.capacityReason?{capacityReason:error.capacityReason}:{}),
         error:status==='waiting'?'Native disk admission is waiting':status==='interrupted'
           ?'Native command closure is unconfirmed; inspect before retry'
+          :cancelled?'Cancelled: the run was cancelled, so this build was stopped and its processes closed.'
           :`Pipeline command failed${exitCode===undefined?'':` with exit code ${exitCode}`}. Open the execution log for details.`});
     }
   } catch {

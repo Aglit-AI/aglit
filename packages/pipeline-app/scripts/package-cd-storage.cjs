@@ -82,7 +82,11 @@ function assertCapacity(config) {
   try { return budget.assertBuildCapacity(config); }
   catch (error) { throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false }); }
 }
-async function run(command, args, options, config, beforeStart, onOutput, forwardOutput = true, onSpawn) {
+// cancellation, when given, receives requestCancel(reason) once the package
+// command has spawned. It stops the command exactly as disk pressure does:
+// SIGTERM to the detached group, SIGKILL after 10 s, and closure only once the
+// group is gone (a forced kill stays unconfirmed for inspection).
+async function run(command, args, options, config, beforeStart, onOutput, forwardOutput = true, onSpawn, cancellation) {
   if(typeof forwardOutput!=='boolean'||!forwardOutput&&typeof onOutput!=='function')throw Error('Private output capture requires its bounded consumer');
   if(onOutput!==undefined&&(typeof onOutput!=='function'||options.stdio!=='inherit'))throw Error('Command output capture requires an inherited terminal');
   let admission;
@@ -121,6 +125,18 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
       }
     } catch (error) { if (error.code !== 'ESRCH') windowsTreeStop = { error }; }
   };
+  const requestCancel = reason => {
+    if (pressure || closed || !child?.pid) return false;
+    pressureAt = Date.now();
+    pressure = Object.assign(Error(String(reason).slice(0, 200)), { cancelled: true });
+    logPressure(pressure.message);
+    signal('SIGTERM');
+    escalation = setTimeout(() => signal('SIGKILL'), 10000);
+    escalation.unref?.();
+    abort = setTimeout(() => rejectCommand?.(Object.assign(Error('Owned package closure timed out; inspect before retry'), { nativeClosureUnconfirmed: true })), 25000);
+    abort.unref?.();
+    return true;
+  };
   let stop;
   try {
     admission = assertCapacity(config);
@@ -152,6 +168,7 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
       const terminal = options.stdio === 'inherit' ? terminalCapacityObserver() : null;
       child = spawn(command, args, { ...options, ...(terminal ? { stdio: ['inherit', 'pipe', 'pipe'] } : {}), detached: process.platform !== 'win32' });
       if(onSpawn)child.once('spawn',()=>{try{onSpawn();}catch{console.error('Package command start receipt unavailable.');}});
+      if(cancellation)child.once('spawn',()=>{try{cancellation.bind(requestCancel);}catch{console.error('Package command cancellation unavailable.');}});
       if (terminal) for (const name of ['stdout', 'stderr']) {
         child[name].on('data', bytes => {
           terminal.feed(name, bytes);
@@ -182,7 +199,9 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
   } catch (error) {
     error.packageCommandStarted = Boolean(child?.pid);
     // An exited wrapper with a still-live native group cannot admit a retry.
-    if (child?.pid && closed && process.platform !== 'win32' && groupAlive()) error.nativeClosureUnconfirmed = true;
+    // A cancel stop instead waits for that group below (finally), which
+    // throws an unconfirmed closure if it outlives the deadline or needed SIGKILL.
+    if (child?.pid && closed && process.platform !== 'win32' && !pressure?.cancelled && groupAlive()) error.nativeClosureUnconfirmed = true;
     // A reserve refusal before spawn owns no package process. The watcher
     // still closes in finally; an unconfirmed watcher overrides this outcome.
     const sourceRefused = !child && !ready && error.code === 'PACKAGE_SOURCE_READ_REFUSED' && error.nativeClosureUnconfirmed !== true;

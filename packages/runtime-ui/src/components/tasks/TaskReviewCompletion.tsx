@@ -1,4 +1,11 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { executeTool } from '../../hooks/useToolsAPI';
+import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
+import { p1_todoTools } from '../../generated/tool-client';
+import { normalizeTodos } from '../chat/dialog/useChatTodo';
+import { InlineCompletionProof } from './InlineCompletionProof';
+import { preferredCompletionProof } from './completionProofPreference';
 import { Check, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useUpdateTask } from '../../hooks/useTasks';
 import { humanReviewCompletion } from './taskStatus';
@@ -12,7 +19,7 @@ export const ratingNote = (good: boolean) =>
 /** Step 1: the reviewer checks the work and completes the task. */
 export function ReviewVerify({ busy = false, onComplete, className = '' }: { busy?: boolean; onComplete(): void; className?: string }) {
   return <div className={`flex items-center gap-2 ${className}`}>
-    <span className="min-w-0 flex-1 text-sm text-[var(--aglit-color-text)]">Can you verify this task is complete?</span>
+    <span className="min-w-0 flex-1 text-[0.625rem] text-[var(--aglit-color-text)] sm:text-[0.6875rem]">Can you verify this task is complete?</span>
     <button type="button" disabled={busy} onClick={onComplete}
       className={`${pill} h-8 gap-1 px-3 text-xs font-medium text-[var(--aglit-color-text)] hover:enabled:border-emerald-500/60 hover:enabled:bg-emerald-500/10 hover:enabled:text-emerald-600`}>
       <Check size={13} aria-hidden="true" />{busy ? 'Completing…' : 'Complete'}
@@ -52,10 +59,35 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, onVerified,
 }) {
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
   const [verified, setVerified] = useState(false);
+  const identity = useTaskQueryIdentity(deviceId);
+  const proofQuery = useQuery({
+    queryKey: ['task-review-proof', identity.key, deviceId, employeeId, taskId],
+    enabled: identity.ready && !verified, staleTime: 30_000, retry: false,
+    queryFn: async () => {
+      const result = await executeTool({ toolName: 'p1_task', args: { action: 'get', taskId },
+        deviceId: deviceId || undefined, employeeId, persistExecution: false,
+        x_aglit_ai_tool_reason: 'Load the reviewed task proof' });
+      const data = result.success && result.data ? result.data as { task?: { chatSessionId?: string } } : null;
+      const sessionId = data?.task?.chatSessionId;
+      if (!sessionId) return null;
+      const response = await p1_todoTools.todo({ action: 'view' }, 'Load completion proof for review', {
+        deviceId: deviceId || undefined, employeeId, sessionId, source: 'user',
+        userInitiated: true, persistExecution: false,
+      });
+      const todos = response.success && response.data ? response.data as { todos?: unknown[]; items?: unknown[] } : null;
+      const raw = todos?.todos ?? todos?.items;
+      if (!Array.isArray(raw)) throw new Error('Completion proof could not be loaded.');
+      return preferredCompletionProof(normalizeTodos(raw)) ?? null;
+    },
+  });
+
   const update = (updates: Record<string, unknown>, onSuccess: () => void) => reviewMutation.mutate(
     { taskId, employeeId, deviceId: deviceId || undefined, updates } as Parameters<typeof reviewMutation.mutate>[0],
     { onSuccess, onError: error => onError?.(error.message) });
   return <div className={className}>
+    {!verified && proofQuery.data && <InlineCompletionProof key={proofQuery.data.id}
+      proof={proofQuery.data} deviceId={deviceId} employeeId={employeeId} />}
+    {!verified && proofQuery.isError && <p role="alert" className="text-xs">Completion proof could not be loaded.</p>}
     {verified
       ? <ReviewRating busy={reviewMutation.isPending} onRate={good => update({ resolutionNote: ratingNote(good) }, () => onCompleted?.())} />
       : <ReviewVerify busy={reviewMutation.isPending} onComplete={() => update(humanReviewCompletion, () => { setVerified(true); onVerified?.(); })} />}

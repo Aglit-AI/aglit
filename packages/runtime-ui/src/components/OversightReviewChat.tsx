@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useQuery } from '@tanstack/react-query';
-import { RuntimeAPI, runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
+import { RuntimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { p1_todoTools } from '../generated/tool-client';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
-import MarkdownRenderer from './MarkdownRenderer';
+import { InlineCompletionProof } from './tasks/InlineCompletionProof';
+import { preferredCompletionProof } from './tasks/completionProofPreference';
 import { executeTool } from '../hooks/useToolsAPI';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
-import { resolveMessageContentText } from './chat/text/TextMessageItem';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
 import { Check } from 'lucide-react';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
@@ -54,43 +54,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
 
-  // The computer sends the summary and to-dos with its inventory; read them only
-  // when it did not (older computer, slow read) or cut the summary short.
-  const projectedReply = row.reviewReply && !row.lastReplyTruncated ? row.lastReply : undefined;
   const projectedTodos = useMemo(() => Array.isArray(row.todos) ? normalizeTodos(row.todos) : undefined, [row.todos]);
-  const lastMessage = useQuery({
-    queryKey: ['notification-review-last-message', identity.key, deviceId, employeeId, sessionId],
-    enabled: identity.ready && projectedReply === undefined, staleTime: 30_000, retry: false,
-    queryFn: async ({ signal }) => {
-      const pageSize = 20;
-      let legacyReply = '';
-      for (let messageOffset = 0; messageOffset < 5 * pageSize; messageOffset += pageSize) {
-        const response = await runtimeAPI.instance.getChat(sessionId, employeeId,
-          { includeMessages: true, includeToolExecutions: false, messageLimit: pageSize, messageOffset }, deviceId,
-          { revalidateAuthorization: true, signal, timeoutMs: 10_000 });
-        const conversation = response.conversation;
-        if (response.success === false || !conversation || conversation.id !== sessionId) throw new Error('The chat could not be loaded.');
-        const messages = conversation.messages ?? [];
-        for (let index = messages.length - 1; index >= 0; index -= 1) {
-          const message = messages[index];
-          if (message?.role === 'user') return legacyReply;
-          if (message?.role !== 'assistant' || (message.messageType && message.messageType !== 'message')) continue;
-          const metadata = message.metadata;
-          const isFinal = metadata?.fromProviderFinalAnswer === true;
-          const isCodex = metadata?.provider === 'codex' || (typeof metadata?.providerItemId === 'string' &&
-            typeof metadata.messageId === 'string' && metadata.messageId.includes(':codex:'));
-          if (metadata?.source === 'todo_completed' || metadata?.fromTodoCompletedTool === true ||
-            (isCodex && !isFinal)) continue;
-          const text = resolveMessageContentText(message.content).trim();
-          if (!text) continue;
-          if (isFinal) return text;
-          legacyReply ||= text;
-        }
-        if (!conversation.sessionContext?.hasOlderMessages) return legacyReply;
-      }
-      return '';
-    },
-  });
   const todos = useQuery({
     queryKey: ['notification-review-todos', identity.key, deviceId, employeeId, sessionId],
     enabled: identity.ready && !projectedTodos, staleTime: 30_000, retry: false,
@@ -105,16 +69,10 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     },
   });
   const todoItems = todos.data ?? projectedTodos;
-  const replyText = projectedReply ?? lastMessage.data ?? (row.reviewReply ? row.lastReply : undefined);
-  const replyPending = replyText === undefined && lastMessage.isPending;
-  const replyFailed = replyText === undefined && lastMessage.isError;
   const checklist = (todoItems ?? []).filter(item => !item.type || item.type === 'todo');
-  const proofLink = checklist.reduce<{ uri: string; completedAt: string } | undefined>((newest, item) => {
-    const uri = item.proof?.assetUri;
-    if (item.status !== 'completed' || !uri || !/^\/session-assets\/[^\s<>]+$/.test(uri)) return newest;
-    const completedAt = item.completedAt ?? '';
-    return !newest || completedAt >= newest.completedAt ? { uri, completedAt } : newest;
-  }, undefined);
+  const completed = checklist.filter(item => item.status === 'completed');
+  const unfinished = checklist.filter(item => item.status === 'pending' || item.status === 'in_progress');
+  const proof = preferredCompletionProof(checklist);
   const reviewable = hasReviewableTodos(checklist);
   const todosKnown = Boolean(todoItems);
   useEffect(() => {
@@ -196,12 +154,15 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const card = <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
-      {replyPending ? <p role="status" className="text-[var(--aglit-color-secondary)]">Loading summary…</p>
-        : replyFailed ? <p role="alert" className="text-[var(--aglit-color-danger)]">The summary could not be loaded.</p>
-          : replyText ? <MarkdownRenderer content={replyText} sessionResourceScope={scope} />
-            : <p className="text-[var(--aglit-color-secondary)]">No final reply is available yet.</p>}
-      {proofLink && !replyText?.includes(proofLink.uri) &&
-        <MarkdownRenderer content={`[Open completion proof](<${proofLink.uri}>)`} sessionResourceScope={scope} />}
+      {todoItems ? <>
+        <p><strong>Done:</strong> {completed.length === 0 ? 'No to-dos marked complete.' :
+          completed.slice(0, 2).map(item => item.completionSummary || item.content).join('; ')}</p>
+        <p><strong>Left:</strong> {unfinished.length === 0 ? 'No unfinished to-dos.' :
+          unfinished.slice(0, 2).map(item => item.content).join('; ')}
+          {unfinished.length > 2 && `; ${unfinished.length - 2} more`}</p>
+        {canDecide && <p><strong>Needed from you:</strong> Review the result.</p>}
+      </> : !todos.isError && <p role="status">Loading to-do status…</p>}
+      {proof && <InlineCompletionProof key={proof.id} proof={proof} deviceId={deviceId} employeeId={employeeId} />}
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
     {canDecide && <div className="space-y-2">
