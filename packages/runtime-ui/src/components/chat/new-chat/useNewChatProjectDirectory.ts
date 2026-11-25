@@ -3,8 +3,23 @@ import { projectName } from './projectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
+import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 
 const key = (scope: string) => `aglit.new-chat.project:${scope}`;
+const lastUsedProjectKey = (account: string) => `aglit.last-used-project:${account}`;
+export function readLastUsedProject(account: string | null | undefined) {
+  if (!account) return;
+  try {
+    const choice = JSON.parse(localStorage.getItem(lastUsedProjectKey(account)) ?? 'null') as { deviceId?: unknown; path?: unknown } | null;
+    if (typeof choice?.deviceId === 'string' && typeof choice?.path === 'string')
+      return { deviceId: choice.deviceId, path: choice.path };
+  } catch { return; }
+}
+export function rememberLastUsedProject(account: string | null | undefined, deviceId: string, path: string) {
+  if (!account) return;
+  try { localStorage.setItem(lastUsedProjectKey(account), JSON.stringify({ deviceId, path })); }
+  catch { return; }
+}
 const readValue = (scope: string, suffix = ''): string | null => {
   try { return localStorage.getItem(key(scope) + suffix); } catch { return null; }
 };
@@ -49,6 +64,7 @@ const readChoice = (scope: string, reviewOnly: boolean) => ({
 
 export function useNewChatProjectDirectory(scope: string, context?: ProjectContext) {
   const reviewOnly = context?.reviewOnly === true;
+  const account = useWebChatDockStore(state => state.accountScopeKey);
   const [selection, setSelection] = useState<{scope: string; path: string | null; projects: string[]; label?: string}>(() =>
     ({scope, path: readChoice(scope, reviewOnly).path, projects: readProjects(scope), label: readChoice(scope, reviewOnly).name}));
   const [failure, setFailure] = useState({scope, error: ''});
@@ -67,6 +83,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const pending = useRef<{scope: string; next: string; version: number} | null>(null);
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
+  const preferenceDevice = deviceId ?? 'local';
   const identity = JSON.stringify([scope, employeeId, deviceId, teamId, reviewOnly]);
   const activeIdentity = useRef(identity);
   activeIdentity.current = identity;
@@ -144,7 +161,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         catalog.current = {scope, projects: shared};
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (project.id === rememberedId || !rememberedId && !!local && local.includes(project.id)));
-        const selected = remembered?.path ?? (rememberedId ? null : local) ?? defaultProject(shared, readProjects(scope))?.path ?? null;
+        const lastUsed = readLastUsedProject(account);
+        const preferred = lastUsed?.deviceId === preferenceDevice && shared.find(project => project.enabled &&
+          (pathKey(project.path) === pathKey(lastUsed.path) || project.mountedPath === lastUsed.path));
+        const selected = (preferred || remembered)?.path ?? (rememberedId ? null : local) ?? defaultProject(shared, readProjects(scope))?.path ?? null;
         const project = shared.find(item => item.enabled && item.path === selected);
         if (project?.requires_mount) {
           const restoreKey = JSON.stringify([identity, project.id]);
@@ -179,7 +199,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('aglitMobileAppStateChange', visibility);
     return () => { current = false; unsubscribe(); window.removeEventListener('focus', focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
-  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, reviewOnly]);
+  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, reviewOnly, account, preferenceDevice]);
 
   const register = useCallback((next: string, version: number) => {
     if (!employeeId) { pending.current = {scope, next, version}; return; }
@@ -224,16 +244,19 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
       setFailure({scope, error:''});
       refusedRestores.current.delete(JSON.stringify([identity, project.id]));
-      void openShared(project, version).catch(error => {
+      void openShared(project, version).then(() => {
+        if (activeIdentity.current === identity && revision.current === version) rememberLastUsedProject(account, preferenceDevice, next);
+      }).catch(error => {
         if (activeIdentity.current === identity && revision.current === version)
           setFailure({scope, error:error instanceof Error ? error.message : 'The shared project is unavailable.'});
       });
       return;
     }
+    rememberLastUsedProject(account, preferenceDevice, next);
     persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
-  }, [scope, persist, register, identity, openShared]);
+  }, [scope, persist, register, identity, openShared, account, preferenceDevice]);
   const clearDraftProject = useCallback(() => {
     if (reviewOnly || activeIdentity.current !== identity) return;
     revision.current++;
