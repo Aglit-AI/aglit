@@ -16,7 +16,7 @@ function parseCommandLine() {
   const native = require('../src/native-codex.cjs').splitCodexArguments(process.argv.slice(2));
   const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, bypass:{type:'boolean'}, reason:{type:'string'}, rebuild:{type:'boolean'}, 'request-id':{type:'string'},
-    employee:{type:'string'}, task:{type:'string'}, chat:{type:'string'}, choice:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
+    employee:{type:'string',multiple:true}, any:{type:'boolean'}, 'all-employees':{type:'boolean'}, task:{type:'string'}, chat:{type:'string'}, choice:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'}, last:{type:'string'}, timeout:{type:'string'},
     repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, 'smb-share': { type: 'string' }, 'smb-project': { type: 'string' }, 'smb-user': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
@@ -24,6 +24,10 @@ function parseCommandLine() {
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, team: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
+  if (result.values.employee && !result.values.any) {
+    if (result.values.employee.length !== 1) throw Error('Repeat --employee only with chats wait --any.');
+    result.values.employee = result.values.employee[0];
+  }
   return { ...result, nativeCodexArguments: native?.codex };
 }
 let parsedArguments;
@@ -208,7 +212,7 @@ async function main() {
     else process.stdout.write(require('../src/management.cjs').format(command,result));
     if (['messages-send','tasks-send'].includes(command) && !result.queued) process.exitCode = 1;
     if (command === 'tasks-get' && !result.task && result.tasks?.length !== 1) process.exitCode = 1;
-    if (command === 'chats-wait' && !result.forwarded) process.exitCode = {finished:0,blocked_or_failed:2,timeout:124}[result.outcome];
+    if (command === 'chats-wait' && !result.forwarded) process.exitCode = {finished:0,attention:0,blocked_or_failed:2,timeout:124}[result.outcome];
     return;
   }
   if (['desktop-status','desktop-setup'].includes(command)) {

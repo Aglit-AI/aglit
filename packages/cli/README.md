@@ -443,6 +443,9 @@ with the same filters for the next page.
 aglit chats list --employee EMPLOYEE_ID --limit 20
 aglit chats get CHAT_ID --employee EMPLOYEE_ID --last 3 --json
 aglit chats wait CHAT_ID --employee EMPLOYEE_ID --timeout 120 --json
+aglit chats wait --any --timeout 120 --json
+aglit chats wait --any --employee EMPLOYEE_ID --employee OTHER_EMPLOYEE_ID
+aglit chats wait --any --all-employees
 aglit chats send --employee EMPLOYEE_ID --model MODEL_ID --message "Summarize this week’s activity."
 aglit chats send --employee EMPLOYEE_ID --message "Summarize this week’s activity."
 aglit chats send --employee EMPLOYEE_ID --chat CHAT_ID --file follow-up.md
@@ -461,6 +464,21 @@ structured output. Omit `--employee` to read a chat on the local employee.
 listens for execution status changes without sending a message. The timeout
 defaults to 300 seconds. Exit codes: `0` completed, `2` blocked, interrupted, or
 failed, `124` timed out, and `1` for a CLI or connection error.
+
+`chats wait --any [--employee EMPLOYEE_ID ... | --all-employees]`
+returns when a scoped chat is waiting on a question or tool approval, or has
+stopped with open todos. It also returns attention already present when invoked.
+The output includes `sessionId` (chat ID), `title`, `employeeId`, `kind`
+(`question`, `approval`, or `stopped`), and `text`. Without a scope it watches
+this computer's employee. Repeat `--employee` to watch selected employees;
+`--all-employees` discovers the current authorized roster. Other computers use
+the existing private SSH connection and need a CLI supporting `--any`.
+Execution-status events and the todo-attention change feed wake the command;
+it does not poll chat lists. `--timeout` defaults to 300 seconds, and `--json`
+prints one structured result. Exit codes are `0` for attention, `124` for a
+timeout, and `1` for an unavailable employee, connection, or CLI error. A failure
+in any selected employee's watcher fails the command instead of silently
+watching a smaller scope.
 
 Omit `--chat` to create a chat and send its first message. Use an exact chat
 ID to send a follow-up. Chat sends return a queued acknowledgement. Keep the

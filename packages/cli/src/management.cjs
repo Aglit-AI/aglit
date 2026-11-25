@@ -18,7 +18,7 @@ const options = {
   'approvals-reject':['chat','reason','json'],
   'chats-get':['employee','last','json'],
   'chats-view':['employee','chat','json'],
-  'chats-wait':['employee','timeout','json'],
+  'chats-wait':['any','all-employees','employee','timeout','json'],
   'chats-send':['employee','chat','message','file','request-id','provider','model','reasoning-effort','json'],
   'tasks-create':['employee','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
@@ -95,11 +95,18 @@ function validate(command, argument, values) {
     if(values.to!==undefined&&(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)))throw Error('Provide --to STAGE_ID or branch/stage.');
   }
   if (values['request-id'] !== undefined && !requestUuid.test(values['request-id'])) throw Error('Provide a UUID v4 --request-id.');
-  if (values.employee !== undefined) id(values.employee,'employee');
+  if (values.employee !== undefined) {
+    for (const employee of [].concat(values.employee)) id(employee,'employee');
+  }
+  if (command === 'chats-wait') {
+    if (values.any && argument) throw Error('Use CHAT_ID or --any, not both.');
+    if (values['all-employees'] && (!values.any || values.employee !== undefined))
+      throw Error('Use --all-employees with --any and without --employee.');
+  }
   if (values['source-session'] !== undefined && !uuid.test(values['source-session']))
     throw Error('Provide the original local source-session UUID.');
   if (command === 'tasks-get') id(argument,'task');
-  if (['chats-get','chats-wait'].includes(command)) id(argument,'chat');
+  if (command === 'chats-get' || command === 'chats-wait' && !values.any) id(argument,'chat');
   if (values.timeout !== undefined && (!/^[0-9]+$/.test(values.timeout) || Number(values.timeout) < 1 || Number(values.timeout) > 86400))
     throw Error('--timeout must be an integer from 1 to 86400 seconds.');
   if (values.last !== undefined && (!/^[0-9]+$/.test(values.last) || Number(values.last) < 1 || Number(values.last) > 100))
@@ -220,6 +227,17 @@ async function managementCommand(configPath, control, command, argument, values,
   const employee = id(directory.installedEmployeeId,'installed employee');
   let sessionId = values['source-session'];
   const call = (name,args,risk) => callInstalledTool(request,employee,'CLI '+command.replaceAll('-',' '),name,args,risk,sessionId);
+  if (command === 'chats-wait' && values.any) {
+    let employees = [...new Set([].concat(values.employee ?? employee))];
+    if (values['all-employees']) {
+      const roster = await call('p1_employee',{action:'list'});
+      employees = [...new Set([employee,...[roster.self,...(roster.employees ?? []),...(roster.teammates ?? [])]
+        .filter(Boolean).map(row => id(row.employee_id,'employee'))])];
+    }
+    if (employees.length > 1)
+      return require('./chat-attention-wait.cjs').waitForEmployees(employees,Number(values.timeout ?? 300));
+    values = {...values,employee:employees[0]};
+  }
   const target = values.employee || employee;
   async function ensureSourceSession(title) {
     if (sessionId) {
@@ -248,6 +266,7 @@ async function managementCommand(configPath, control, command, argument, values,
       const {name} = require('./environment.cjs').current();
       const launcher = name === 'production' ? 'aglit' : 'aglit-'+name;
       const remote = ['chats',command.slice(6),...(argument ? [argument] : []),'--employee',target];
+      if (values.any) remote.push('--any');
       if (values.last) remote.push('--last',values.last);
       if (values.timeout) remote.push('--timeout',values.timeout);
       if (sending) remote.push('--file','-','--request-id',messageId);
@@ -263,7 +282,9 @@ async function managementCommand(configPath, control, command, argument, values,
       await require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
       return {forwarded:true};
     }
-    if (command === 'chats-wait') return waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));
+    if (command === 'chats-wait') return values.any
+      ? require('./chat-attention-wait.cjs').waitForAnyChat(configPath,request,employee,Number(values.timeout ?? 300),callInstalledTool)
+      : waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));
     if (command === 'chats-view') {
       const {conversation} = await call('p1_chat',{action:'get',employee_id:employee,session_id:values.chat,
         include_tool_executions:false,include_full_tool_data:false,message_limit:20});
@@ -589,7 +610,10 @@ function format(command,value) {
     'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status)];
   else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE\tMODEL\tLAST ERROR',...(value.summaries || []).map(row =>
     [row.id,row.title,row.lastActivity,row.model,row.lastError].map(clean).join('\t'))];
-  else if (command === 'chats-wait') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),'Outcome: '+clean(value.outcome)];
+  else if (command === 'chats-wait') lines = value.kind
+    ? ['Chat: '+clean(value.sessionId),'Title: '+clean(value.title),'Employee: '+clean(value.employeeId),
+      'Kind: '+clean(value.kind),'Text: '+clean(value.text)]
+    : ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),'Outcome: '+clean(value.outcome)];
   else if (command === 'chats-get') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),
     ...(value.waiting ? ['Waiting on '+value.waiting.kind+' '+clean(value.waiting.approvalId)+(value.waiting.tool ? ' ('+clean(value.waiting.tool)+')' : '')+
       (value.waiting.question ? ': '+clean(value.waiting.question) : ''),
