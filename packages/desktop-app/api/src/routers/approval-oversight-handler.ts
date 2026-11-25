@@ -24,6 +24,8 @@ export function createApprovalOversightHandlers(deps: {
   audit: (scope: Scope, id: string, action: 'approve' | 'reject') => Promise<void>;
   confirm: (scope: Scope, id: string, action: 'approve' | 'reject') => Promise<boolean>;
   decide: (scope: Scope, id: string, action: 'approve' | 'reject', reason?: string) => Promise<boolean>;
+  /** Read-only: the decision already recorded for this request, in words, if any. */
+  recorded?: (scope: Scope, id: string) => Promise<string | undefined>;
 }) {
   const scopeFor = (req: Request): Scope | undefined => {
     const scope = (req as RemoteAccessRequest).authorizedApprovalOversight;
@@ -104,6 +106,16 @@ export function createApprovalOversightHandlers(deps: {
         status: RuntimeApi.ApprovalOversightDecisionResult['status'],
         message?: string
       ) => res.json({ id, status, ...(message ? { message } : {}) });
+      const recorded = async () => {
+        try { return await deps.recorded?.(scope, id); } catch { return undefined; }
+      };
+      // A decision for a request that is already decided is a no-op: nothing is consumed,
+      // confirmed or run again; the reply names the decision that stands.
+      const alreadyResolved = async () => outcome('already_resolved', await recorded());
+      const stillPending = async () => (await checkedRead(scope)).actions.some(row =>
+        row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId &&
+        row.status === 'pending');
+      let authorized = false;
       try {
         let snapshot = await checkedRead(scope);
         if (!eligible(scope, snapshot))
@@ -114,7 +126,8 @@ export function createApprovalOversightHandlers(deps: {
         const original = snapshot.actions.find(
           row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );
-        if (!original || original.status !== 'pending') return outcome('already_resolved');
+        authorized = true;
+        if (!original || original.status !== 'pending') return alreadyResolved();
         if (original.type === 'manual')
           return outcome('denied', 'Answer the original question in its chat.');
         await deps.audit(scope, id, action);
@@ -126,7 +139,7 @@ export function createApprovalOversightHandlers(deps: {
           row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );
         if (!beforeConfirmation || beforeConfirmation.status !== 'pending')
-          return outcome('already_resolved');
+          return alreadyResolved();
         if (!sameRequest(beforeConfirmation, original))
           return outcome('denied', 'Original request changed. Refresh before deciding.');
         if (!(await deps.confirm(scope, id, action)))
@@ -138,15 +151,30 @@ export function createApprovalOversightHandlers(deps: {
         const current = snapshot.actions.find(
           row => row.id === id && row.employeeId === scope.employeeId && row.sessionId === scope.sessionId
         );
-        if (!current || current.status !== 'pending') return outcome('already_resolved');
+        if (!current || current.status !== 'pending') return alreadyResolved();
         if (!sameRequest(current, original))
           return outcome('denied', 'Original request changed. Refresh before deciding.');
         const resolved = await deps.decide(scope, id, action, reason?.trim());
+        // Another decision won the race between the last check and this one.
+        if (!resolved && !(await stillPending())) {
+          const decision = await recorded();
+          if (decision) return outcome('already_resolved', decision);
+        }
         return outcome(
           resolved ? (action === 'approve' ? 'approved' : 'rejected') : 'failed',
           resolved ? undefined : 'Native decision remains pending.'
         );
       } catch {
+        // The original resolver refuses a request it no longer holds. When this person may
+        // decide here and a decision is on record, say so instead of reporting a failure.
+        if (authorized) {
+          try {
+            const decision = (await stillPending()) ? undefined : await recorded();
+            if (decision) return outcome('already_resolved', decision);
+          } catch {
+            // Fall through to the unverified failure below.
+          }
+        }
         return outcome(
           'failed',
           'Native decision could not be verified. Refresh the original request.'

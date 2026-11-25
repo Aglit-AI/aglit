@@ -1384,6 +1384,34 @@ export class PausedToolService {
     void this.notifyEmailRelayPendingApproval(entry);
   }
 
+  /**
+   * The decision already written for this exact request, if any. Read-only: it
+   * grants nothing and changes nothing; it only lets a late or repeated decision
+   * report what was decided instead of acting again.
+   */
+  readRecordedDecision(
+    toolExecutionId: string, sessionId: string, employeeId: string
+  ): { status: 'approved' | 'rejected'; resolvedAt?: string } | null {
+    const filePaths = this.findToolUseFilesForExactExecutionId(toolExecutionId, sessionId, employeeId);
+    for (const filePath of [...filePaths].reverse()) {
+      try {
+        const stat = fs.lstatSync(filePath);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 2 * 1024 * 1024) continue;
+        const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, any>;
+        if (!record || typeof record !== 'object' || record.metadata?.employeeId !== employeeId) continue;
+        const status = [record.metadata?.approvalStatus, record.response?.status]
+          .find((value): value is 'approved' | 'rejected' => value === 'approved' || value === 'rejected');
+        if (!status) continue;
+        const resolvedAt = [record.metadata?.resolvedAt, record.response?.resolvedAt]
+          .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        return { status, ...(resolvedAt ? { resolvedAt } : {}) };
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
+
   getPendingApproval(toolExecutionId: string): PendingApprovalEntry | undefined {
     const entry = this.pendingApprovals.get(toolExecutionId);
     if (entry?.sessionId) {

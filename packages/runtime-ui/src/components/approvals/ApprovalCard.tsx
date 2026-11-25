@@ -4,6 +4,7 @@ import { MousePointerClick } from 'lucide-react';
 import { SecureImage } from '../shared/SecureMedia';
 import type { ApprovalPreview } from '../chat/dialog/approvalPreview';
 import { ApprovalActions } from './ApprovalActions';
+import { useApprovalDecision } from './approvalDecisions';
 import { ApprovalToolPreview, useApprovalToolExecution } from './ApprovalToolPreview';
 
 /** The approval's subject in one line: the command, address or path it acts on (never a raw tool id). */
@@ -24,6 +25,11 @@ const muted = 'text-[var(--aglit-color-secondary)]';
  * target marked on the screen it acts on), and Reject (with a reason) or Approve.
  * The same card sits in a chat window and in Notifications; each host gives it a
  * frame (`frame`) that adds the glass surface.
+ *
+ * A decision this window has sent for the request shows here too, whichever surface
+ * sent it: "Approving…" with the buttons off while it is on its way, the final state
+ * once it is recorded, and the reason on the line below the buttons when it failed.
+ * That line is always there, so showing a reason never moves the card.
  */
 export function ApprovalCard({
   approval, question, preview, showPreview = 'always', header, canDecide, busy, denialReason,
@@ -48,7 +54,11 @@ export function ApprovalCard({
 
   const subject = approvalSubject(approval);
   const toolExecution = useApprovalToolExecution(approval);
-  const enabled = canDecide && !busy;
+  const decision = useApprovalDecision(approval.id);
+  const sending = busy ?? (decision?.state === 'sending' ? decision.action : null);
+  const decided = decision?.state === 'decided';
+  const failure = !sending && decision?.state === 'failed' ? decision.error || 'The decision was not recorded.' : '';
+  const enabled = canDecide && !sending && !decided;
   // A screenshot that fails to load is dropped instead of showing an error box.
   const [failedFrame, setFailedFrame] = useState<string>();
   const target = preview?.frameSrc && preview.frameSrc !== failedFrame
@@ -79,8 +89,16 @@ export function ApprovalCard({
     </figure>}
     {!canDecide && denialReason && <p className={`text-xs ${muted}`}>{denialReason}</p>}
     <div>
-      <ApprovalActions rejecting={rejecting} onRejectingChange={next => { if (!next || enabled) setRejecting(next); }}
-        canDecide={canDecide} busy={busy} onApprove={onApprove} onReject={onReject} leading={details} />
+      {decided
+        ? <div className="flex min-h-9 items-center justify-end gap-2">
+          {details}
+          <p role="status" data-testid="tool-approval-final-state" className={`text-sm font-medium ${muted}`}>{decision?.label || 'Decided'}</p>
+        </div>
+        : <ApprovalActions rejecting={rejecting} onRejectingChange={next => { if (!next || enabled) setRejecting(next); }}
+          canDecide={canDecide} busy={sending} onApprove={onApprove} onReject={onReject} leading={details} />}
+      <p role={failure ? 'alert' : undefined} data-action="approval-decision" data-result={failure ? 'failed' : undefined}
+        title={failure || undefined}
+        className="mt-1 min-h-4 truncate text-right text-xs leading-4 text-[var(--aglit-color-danger)]">{failure}</p>
     </div>
   </div>;
 

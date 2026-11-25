@@ -1741,6 +1741,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     };
   const oversight = createApprovalOversightHandlers({
     read: readOversight,
+    recorded: async (scope, id) => {
+      const decision = toolApprovalService.readRecordedDecision(id, scope.sessionId, scope.employeeId);
+      return decision ? `Already ${decision.status}.` : undefined;
+    },
     audit: async (scope, id, action) => {
       await chatHistoryService.logUserMessage(scope.sessionId, scope.employeeId, {
         content: `Requested ${action} for pending tool.`, timestamp: new Date(),

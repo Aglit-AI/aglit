@@ -8,6 +8,7 @@ import { useNotificationActionCount, type NotificationDevice } from '../hooks/us
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { CountBadge } from './CountBadge';
 import { ApprovalOversightDialog } from './ApprovalOversightDialog';
+import { sendApprovalDecision } from './approvals/approvalDecisions';
 
 export function ApprovalOversightLauncher({
   devices,
@@ -68,7 +69,8 @@ export function ApprovalOversightLauncher({
             : loading && !items.length && !todoChats.length ? 'Loading requests…'
               : incomplete ? 'Some computers could not be checked.' : ''
         }
-        onDecision={(row, action, reason) => runtimeAPI.decideApprovalOversight(row, action, reason)}
+        onDecision={(row, action, reason) => sendApprovalDecision(row, action,
+          () => runtimeAPI.decideApprovalOversight(row, action, reason))}
         onResolved={() => void refresh()}
         onTodoChatChanged={() => void refresh()}
       />}

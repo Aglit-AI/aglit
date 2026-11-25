@@ -5,6 +5,7 @@ import { runtimeAPI } from '../api/runtime-api';
 import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
 import type { ActiveSession } from './internal/sseSubscriptionManager';
 import { oversightKey, type OpenTodoChat, type ReviewChat, type OversightItem } from '../components/approvalOversightModel';
+import { isApprovalDecided, useApprovalDecisionsVersion } from '../components/approvals/approvalDecisions';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
@@ -110,9 +111,13 @@ type DeviceInventory = {
  * One computer's requests and to-do inventory, read on its own e2e connection.
  * When the computer does not answer, its last verified rows stay listed (marked
  * incomplete) instead of emptying the list; each card re-verifies before acting.
+ * A row that is `settled` (decided in this window, or shown as no longer pending by a
+ * live frame) is never carried over: a slow computer must not bring back a request
+ * that was already decided.
  */
 async function readDeviceInventory(
-  deviceId: string, targets: readonly PendingTarget[], signal: AbortSignal, previous?: DeviceInventory,
+  deviceId: string, targets: readonly PendingTarget[], signal: AbortSignal, previous: DeviceInventory | undefined,
+  settled: (row: OversightItem) => boolean,
 ): Promise<DeviceInventory> {
   const items = new Map<string, OversightItem>();
   const openTodoChats = new Map<string, OpenTodoChat>();
@@ -184,7 +189,7 @@ async function readDeviceInventory(
     } catch {
       incomplete = true;
       for (const row of previous?.items ?? [])
-        if (row.sessionId === target.sessionId && row.employeeId === target.employeeId) items.set(oversightKey(row), row);
+        if (row.sessionId === target.sessionId && row.employeeId === target.employeeId && !settled(row)) items.set(oversightKey(row), row);
     }
   }));
   return result();
@@ -228,6 +233,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   // One read per computer: each shows its requests as soon as it answers, and an
   // unreachable computer only marks the list incomplete instead of holding it back.
   const queryClient = useQueryClient();
+  // Rows no unverified read may bring back; filled in below, read when a read falls back.
+  const settledRef = useRef<(row: OversightItem) => boolean>(() => false);
   const queries = useQueries({
     queries: deviceScopes.map(({ deviceId }) => ({
       queryKey: ['notification-action-count', account, deviceId, deviceOwners.get(deviceId) ?? null],
@@ -239,7 +246,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       refetchInterval: false as const,
       queryFn: ({ signal, queryKey }: { signal: AbortSignal; queryKey: readonly unknown[] }) =>
         readDeviceInventory(deviceId, targets.filter(target => target.deviceId === deviceId), signal,
-          queryClient.getQueryData<DeviceInventory>(queryKey)),
+          queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row)),
     })),
   });
   const queriesRef = useRef(queries);
@@ -307,6 +314,9 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     });
   }, [dataUpdatedKey]);
   useEffect(() => { setCleared(new Set()); lastUpdated.current = {}; }, [scope]);
+  // A decision recorded from this window removes its request from every list and the count.
+  useApprovalDecisionsVersion();
+  settledRef.current = row => isApprovalDecided(row.id) || cleared.has(oversightKey(row));
   // Pushed per-computer inventories; each replaces that computer's snapshot rows.
   const [liveAttention, setLiveAttention] = useState<Readonly<Record<string, DeviceAttention>>>({});
   const dataRef = useRef(data);
@@ -392,7 +402,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     // deviceScopes is derived from scope.
   }, [live, enabled, scope, scheduleRefresh]);
 
-  const items = (data?.items ?? []).filter(row => !cleared.has(oversightKey(row)));
+  const items = (data?.items ?? []).filter(row => !cleared.has(oversightKey(row)) && !isApprovalDecided(row.id));
   const pushed = Object.values(liveAttention);
   const isPushed = (row: { deviceId: string }) => Object.prototype.hasOwnProperty.call(liveAttention, row.deviceId);
   const chatsWithInput = new Set(items.filter(row => row.kind !== 'approval')
