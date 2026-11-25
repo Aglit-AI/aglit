@@ -20,7 +20,7 @@ const runnerWaitReasons=Object.freeze([
 // reason. The shape is closed: computer name, then plain words and step keys.
 const controllerCannotStart=/^Pipeline controller cannot start on [A-Za-z0-9][A-Za-z0-9 ._-]{0,62}: [A-Za-z0-9][A-Za-z0-9 .,;()\/-]{0,239}$/;
 function controllerCannotStartMessage(computer,reason){
- const name=String(computer||'').replace(/\.(?:local|lan)$/i,'').replace(/[^A-Za-z0-9 ._-]/g,'').slice(0,63)||'this runner';
+ const name=String(computer||'').replace(/\.(?:local|lan|localdomain)$/i,'').replace(/[^A-Za-z0-9 ._-]/g,'').slice(0,63)||'this runner';
  const message='Pipeline controller cannot start on '+name+': '+String(reason||'');
  return controllerCannotStart.test(message)?message:undefined;
 }

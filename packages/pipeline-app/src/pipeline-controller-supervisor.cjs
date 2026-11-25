@@ -10,6 +10,17 @@ const {methods,callbacks,randomUUID,controllerCannotStartMessage}=require('./pip
 // Activation is retried every few seconds; this many failures in a row (about a
 // minute) is no longer "starting".
 const ACTIVATION_FAILURE_LIMIT=12;
+// The name people use for this computer. On a Mac the kernel hostname is often
+// the model ("MacBookAir.localdomain"); its local host name is the fleet name.
+let computerName;
+function localComputerName(){
+ if(computerName)return computerName;
+ let name='';
+ if(process.platform==='darwin'){
+  try{name=require('node:child_process').execFileSync('/usr/sbin/scutil',['--get','LocalHostName'],{encoding:'utf8',timeout:3000,maxBuffer:1024,stdio:['ignore','pipe','ignore']}).trim();}catch{/* Fall back to the hostname. */}
+ }
+ return computerName=name||require('node:os').hostname();
+}
 function readyControllerRelocation(stateRoot,selected,candidate){
  const crypto=require('node:crypto'),files=require('../../../scripts/deploy/package-receipt-files.cjs');
  const {validateManifest}=require('./pipeline-controller-manifest.cjs');
@@ -77,7 +88,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  const unavailable=()=>{
   if(active||stopped||activationFailures<ACTIVATION_FAILURE_LIMIT)return error();
   const steps=bridge.inspect().unrestored||[];
-  const message=controllerCannotStartMessage(require('node:os').hostname(),steps.length
+  const message=controllerCannotStartMessage(localComputerName(),steps.length
    ?'a step that was running before a restart cannot be confirmed closed ('+steps.join(', ')+')'
    :'activation failed '+Math.min(activationFailures,999)+' times in a row; see controller-worker.log on that computer');
   return message?Error(message):error();
