@@ -23,7 +23,27 @@ permission. An ended audio track is unavailable, even when video capture succeed
 See [Electron desktop audio capture](https://www.electronjs.org/docs/latest/api/desktop-capturer/).
 
 Making viewer audio available as an OS microphone requires an installed virtual audio
-cable. WebRTC itself does not create a recording device:
+cable. WebRTC itself does not create a recording device.
+
+**On-demand install.** When a viewer shares their microphone and the remote computer has
+no cable, the host calls `remote-desktop:setup-microphone-cable`
+(`electron/microphone-cable-setup.ts`) and then waits for the device to appear:
+
+- **Mac** installs the bundled, Developer ID-signed **Aglit Microphone** driver into
+  `/Library/Audio/Plug-Ins/HAL` and restarts the CoreAudio server (sound pauses briefly).
+  macOS shows its administrator prompt on the remote computer; the viewer can answer it
+  through the stream.
+- **Windows** downloads the official VB-CABLE pack from vb-audio.com (pinned SHA-256,
+  vendor signature checked) and runs its silent installer elevated. The Windows consent
+  prompt is on the secure desktop, which the stream does not show: someone at the computer
+  must approve it unless Aglit already runs elevated. VB-Audio asks for a restart to finish.
+  VB-CABLE is donationware from www.vb-cable.com; deployments to organizations whose users
+  never see it need a VB-Audio licence.
+- One install runs at a time. A declined or failed attempt is not prompted again for ten
+  minutes. Default audio devices are never changed by Aglit; confirm on Windows that the
+  installer left the default playback and recording devices alone.
+
+Recognized cables:
 
 - On Mac, use a single BlackHole or Soundflower device. Select that device as the input
   in the remote app (or the remote computer's recording settings).

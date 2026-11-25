@@ -395,9 +395,15 @@ function main() {
     const built = ensureSwiftBinary();
     if (built) {
       copyBinaryToDist();
-      // Opt in through the native producer until the signed installer and real
-      // CoreAudio/WebRTC acceptance qualify this new system-wide component.
-      if (process.env.AGLIT_BUNDLE_AUDIO_DRIVER === '1') {
+      // Aglit Microphone ships with the app; the app installs it on request with
+      // administrator approval. A build machine without cmake produces an app
+      // without it (microphone forwarding then needs BlackHole), so say so loudly.
+      const hasCmake = spawnSync('cmake', ['--version'], { stdio: 'ignore' }).status === 0;
+      if (process.env.AGLIT_BUNDLE_AUDIO_DRIVER === '0') {
+        log('Aglit Microphone driver skipped (AGLIT_BUNDLE_AUDIO_DRIVER=0).');
+      } else if (!hasCmake && process.env.AGLIT_BUNDLE_AUDIO_DRIVER !== '1') {
+        console.warn('⚠️ [screen-capture-helper] cmake not found: this build will NOT include the Aglit Microphone driver.');
+      } else {
         require('./build-aglit-audio.cjs').buildAglitAudio({
           outputDirectory: isDevBuild ? devElectronOutputDir : outputDir,
           development: isDevBuild || screenControlIdentity.environment === 'dev',

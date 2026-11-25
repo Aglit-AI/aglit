@@ -26,6 +26,7 @@ import { findAvailablePort, findOperatingSystemPort, isPortAvailable, runtimeLis
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
 import { setupGuestMicrophoneCable } from './guest-microphone-cable-setup';
+import { setupMicrophoneCable } from './microphone-cable-setup';
 import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../api/src/services/user/customer-guest-local-owner';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -6867,6 +6868,30 @@ const registerAppLevelIpcHandlers = () => {
   );
   // A separate read-only channel lets a newer renderer reject older native hosts
   // before invoking the legacy frame handler, which may still capture in Electron.
+  // Installs the virtual microphone device when a viewer shares their microphone
+  // and none exists yet. An administrator on this computer approves the prompt.
+  // The host page's console is not in the app log; record how routing ended.
+  ipcMain.removeHandler('remote-desktop:microphone-route-status');
+  ipcMain.handle('remote-desktop:microphone-route-status', (event: IpcMainInvokeEvent,
+    payload?: { ok?: boolean; device?: string; message?: string }) => {
+    if (!isOriginalCaptureHostFrame(event.sender, event.senderFrame)) throw Error('Original capture host required');
+    const text = (value: unknown) => typeof value === 'string' ? value.slice(0, 200) : '';
+    if (payload?.ok === true) console.info('[ViewerMicrophone] Routed to', text(payload.device));
+    else console.warn('[ViewerMicrophone] Not routed:', text(payload?.message));
+    return { success: true };
+  });
+  ipcMain.removeHandler('remote-desktop:setup-microphone-cable');
+  ipcMain.handle('remote-desktop:setup-microphone-cable', (event: IpcMainInvokeEvent) => {
+    if ((app as any).isQuitting || !isOriginalCaptureHostFrame(event.sender, event.senderFrame))
+      throw Error('Original capture host required');
+    return setupMicrophoneCable({
+      packaged: app.isPackaged,
+      helperPath: () => PathManager.getScreenCaptureHelperPath(),
+    }).then(result => {
+      console.info('[ViewerMicrophone] Device setup', JSON.stringify(result));
+      return result;
+    });
+  });
   ipcMain.removeHandler('remote-desktop:webrtc-capture-capabilities');
   ipcMain.handle('remote-desktop:webrtc-capture-capabilities', (
     event: IpcMainInvokeEvent, payload?: Parameters<typeof assertNativeWebRtcFrameTarget>[0]

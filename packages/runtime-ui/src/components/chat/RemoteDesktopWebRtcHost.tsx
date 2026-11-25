@@ -37,6 +37,7 @@ import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebug
 import { collectWebRtcAudioQualityStats } from './live-stream/webRtcAudioQualityStats';
 import {
   attachRemoteAudioTrack,
+  type MicrophoneCableSetupResult,
   stopRemoteAudioPlayback,
 } from './live-stream/webRtcRemoteAudioPlayback';
 import { nextWebRtcHttpSignalingPollDelayMs } from './live-stream/webRtcSignalingPollDelay';
@@ -4032,7 +4033,18 @@ export function RemoteDesktopWebRtcHostProvider({
             audio,
             isCurrent: () => isCurrentHost() && connection.viewerAudioElement === audio,
             track: event.track,
+            onRouted: deviceLabel => {
+              void getElectronInvoke()?.('remote-desktop:microphone-route-status', { ok: true, device: deviceLabel })?.catch(() => {});
+            },
+            setupCable: async () => {
+              const invokeSetup = getElectronInvoke();
+              if (!invokeSetup) return { success: false };
+              return await invokeSetup('remote-desktop:setup-microphone-cable') as MicrophoneCableSetupResult;
+            },
             onPlayError: error => {
+              void getElectronInvoke()?.('remote-desktop:microphone-route-status', {
+                ok: false, message: error instanceof Error ? error.message : String(error),
+              })?.catch(() => {});
               void reportHostError({
                 code: 'viewer-microphone-unavailable',
                 recoverable: false,

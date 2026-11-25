@@ -14,10 +14,11 @@ the buffer. Nonfinite samples become silence and out-of-range samples are clippe
 
 ## Build and checks
 
-Set `AGLIT_BUNDLE_AUDIO_DRIVER=1` on the existing native producer
-(`build-screen-capture-helper.js`) to invoke `build-aglit-audio.cjs`, or configure
-this target directly with CMake. Distribution remains opt-in until installation
-and device acceptance pass. The producer
+The existing native producer (`build-screen-capture-helper.js`) invokes
+`build-aglit-audio.cjs` by default. Set `AGLIT_BUNDLE_AUDIO_DRIVER=0` to skip it;
+a build machine without `cmake` skips it with a warning (set the variable to `1`
+to make that a hard failure). You can also configure this target directly with
+CMake. The producer
 bundles the driver under `desktop-app/bin/audio` and requires the company's
 Developer ID signature outside Dev. Its binary and metadata enter build provenance.
 The normal app resource mapping keeps that directory outside ASAR.
@@ -31,10 +32,12 @@ or establish real CoreAudio/device acceptance.
 
 ## Installation and acceptance boundary
 
-Bundling does not register a CoreAudio device. A signed installer must place the
-verified bundle in `/Library/Audio/Plug-Ins/HAL/AglitAudio.driver` through normal
-macOS administrator approval. Do not restart CoreAudio or change existing default
-devices to make installation appear ready. Verify both recording and playback
+Bundling does not register a CoreAudio device. The desktop app installs the
+verified bundle into `/Library/Audio/Plug-Ins/HAL/AglitAudio.driver` on request
+(`electron/microphone-cable-setup.ts`), through the normal macOS administrator
+prompt, when a stream viewer first shares their microphone. That install restarts
+the CoreAudio server once so the device loads; it never changes default devices.
+Verify both recording and playback
 endpoints, then a real remote microphone recording, silence after disconnect,
 reconnect, multiple readers and system-sound echo isolation on an authorized Mac.
 Until that installer and device acceptance are qualified, existing BlackHole

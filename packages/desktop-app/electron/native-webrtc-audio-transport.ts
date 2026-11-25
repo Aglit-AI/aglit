@@ -47,7 +47,11 @@ export function createNativeWebRtcAudioTransport() {
         entry.timer = setTimeout(onDestroyed, 15000);
         entry.timer.unref?.();
         return {success:true, audioCaptureId:id};
-      } catch (error) {await entry.close(); throw error;}
+      } catch (error) {
+        // The viewer only sees a generic notice; keep the real cause in the app log.
+        console.warn("[ScreenControlAudio] Speaker capture did not start:", error instanceof Error ? error.message : String(error));
+        await entry.close(); throw error;
+      }
     }
     const entry = payload.audioCaptureId ? captures.get(payload.audioCaptureId) : undefined;
     if (!entry || entry.sender !== event.sender || entry.frame !== event.senderFrame || entry.scope !== scope(payload))
