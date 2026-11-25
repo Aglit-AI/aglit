@@ -881,6 +881,7 @@ export class ChatTool extends ChatInvocationTool {
         }
       }
       let resumedInactiveSession = false;
+      let wakeInBackground = false;
       let deliveredToWaitingClarification = false;
       try {
         // Human composer follow-ups supersede a pending approval. Treat any message other than an
@@ -918,7 +919,16 @@ export class ChatTool extends ChatInvocationTool {
             await dispatcher.ready(dispatchRecord);
             // One attempt for prompt response; lifecycle release and the bounded recovery
             // sweep own subsequent attempts. No sleeps or restart ladder in ingress.
-            resumedInactiveSession = await dispatcher.dispatch(dispatchRecord);
+            if (passiveCoordination) {
+              // Agent-to-agent delivery ends at the mailbox and the ready wake record. Do not
+              // hold the sender for the idle provider's start (30s first-event limit).
+              wakeInBackground = true;
+              void dispatcher.dispatch(dispatchRecord).catch(error => {
+                console.warn('[ChatTool] Coordination follow-up remains durably pending', error);
+              });
+            } else {
+              resumedInactiveSession = await dispatcher.dispatch(dispatchRecord);
+            }
           }
         } catch (error) {
           console.warn('[ChatTool] Failed to update dispatch for accepted follow-up', error);
@@ -953,8 +963,10 @@ export class ChatTool extends ChatInvocationTool {
               ? `Your message was delivered to the waiting request_clarification in session ${sessionId}.`
               : resumedInactiveSession
                 ? `Session ${sessionId} was idle, so your message was sent as a follow-up and execution restarted.`
-                : shouldWake
-                  ? `Message accepted for session ${sessionId}; provider wake requested but not started. It remains queued for the existing owner or guarded dispatch.`
+                : wakeInBackground
+                  ? `Message saved for session ${sessionId}. A running chat reads it at its next step; an idle one is being woken in the background. Do not send it again; read the chat later with p1_chat action="get".`
+                  : shouldWake
+                    ? `Message accepted for session ${sessionId}; provider wake requested but not started. It remains queued for the existing owner or guarded dispatch.`
                   : `Message queued for session ${sessionId} without waking it. No response is expected until the session continues.`,
           },
         ],
@@ -1899,6 +1911,9 @@ export class ChatTool extends ChatInvocationTool {
         `⏱️ [ChatTool] Routed follow-up into active provider session ${sessionId} (${message.length} chars)`
       );
     }
+    // True when the message sits in the target's durable mailbox, so an expired wait below is
+    // a missing reply, never a lost message.
+    const savedForTarget = activeProviderOwnsSession || useDurableMailbox;
 
     if (awaitFinalMessage) {
       const finalization = await this.awaitFinalizedMessage({
@@ -1964,13 +1979,16 @@ export class ChatTool extends ChatInvocationTool {
         emailRelayFinalResponseRequired && !emailRelayFinalResponseDelivered;
 
       return {
-        content: [{ type: 'text', text: summaryText }],
+        content: [
+          { type: 'text', text: this.describeExpiredWait(sessionId, summaryText, savedForTarget) },
+        ],
         isError: emailRelayFinalResponseMissing,
         _meta: {
           employeeId,
           sessionId,
           provider,
           attachmentCount: attachments.length,
+          saved: savedForTarget,
           focusRequested: focusResult.requested,
           focusMode,
           focusOpened: focusResult.opened,
@@ -1990,7 +2008,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     if (!awaitResponse) {
-      let resumedCoordination = false;
+      let wakeRequested = false;
       const reportScope = getEmployeeReportScope(context);
       const acceptedReport = reportScope
         ? isAcceptedEmployeeReport(
@@ -2017,9 +2035,13 @@ export class ChatTool extends ChatInvocationTool {
           userInitiated: false,
         });
         await dispatcher.ready(record);
-        resumedCoordination = await dispatcher.dispatch(record).catch(error => {
+        // The mailbox entry and this ready wake record are the delivery boundary. Starting an
+        // idle provider waits for its first stream event (30s limit, routinely reached on a
+        // busy device), so a queued send never waits for it. The dispatcher retries a start
+        // that fails; the message stays in the mailbox either way.
+        wakeRequested = true;
+        void dispatcher.dispatch(record).catch(error => {
           console.warn('[ChatTool] Coordination follow-up remains durably pending', error);
-          return false;
         });
       }
       if (!passiveCoordination && !activeProviderOwnsSession) {
@@ -2045,9 +2067,11 @@ export class ChatTool extends ChatInvocationTool {
           {
             type: 'text',
             text: passiveCoordination
-              ? resumedCoordination
-                ? `Message accepted for session ${sessionId}; the idle provider was restarted.`
-                : `Message accepted for session ${sessionId}; a provider response has not been observed. It remains queued for the existing owner or guarded dispatch.`
+              ? activeProviderOwnsSession
+                ? `Message saved for session ${sessionId}. The chat is running and reads it at its next step. This send did not wait for a reply: do not send it again; read the chat later with p1_chat action="get".`
+                : wakeRequested
+                  ? `Message saved for session ${sessionId}. The chat was idle and is being woken in the background. This send did not wait for it: do not send it again; read the chat later with p1_chat action="get".`
+                  : `Message saved for session ${sessionId} without waking it. The chat reads it when it next continues; do not send it again.`
               : this.buildQueuedFollowUpSummary(sessionId, message, attachments.length),
           },
         ],
@@ -2060,6 +2084,8 @@ export class ChatTool extends ChatInvocationTool {
           awaitResponse: false,
           completionMode,
           queued: true,
+          saved: true,
+          wakeRequested,
           routedToActiveProvider: activeProviderOwnsSession,
           focusRequested: focusResult.requested,
           focusMode,
@@ -2131,7 +2157,12 @@ export class ChatTool extends ChatInvocationTool {
     const emailRelayFinalResponseMissing =
       emailRelayFinalResponseRequired && !emailRelayFinalResponseDelivered;
 
-    const summary = this.buildFollowUpSummary(sessionId, message, answer, attachments);
+    const summary = this.buildFollowUpSummary(
+      sessionId,
+      message,
+      this.describeExpiredWait(sessionId, answer, savedForTarget),
+      attachments
+    );
 
     return {
       content: [{ type: 'text', text: summary }],
@@ -2142,6 +2173,7 @@ export class ChatTool extends ChatInvocationTool {
         provider,
         attachmentCount: attachments.length,
         completionMode,
+        saved: savedForTarget,
         focusRequested: focusResult.requested,
         focusMode,
         focusOpened: focusResult.opened,
@@ -2275,6 +2307,22 @@ export class ChatTool extends ChatInvocationTool {
       options.persistedAssistantMessage ||
       AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT
     );
+  }
+
+  /**
+   * A wait that ended without a reply is not a delivery failure. Say what is true so the
+   * sender reads the chat later instead of sending the message a second time. The original
+   * line is kept last: task result handling recognises it.
+   */
+  private describeExpiredWait(sessionId: string, text: string, saved: boolean): string {
+    if (text !== AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT || !saved) {
+      return text;
+    }
+    return [
+      `No reply yet from session ${sessionId}. The message was saved for that chat and it has not responded within the wait. This is not a delivery failure: do not send it again; read the chat later with p1_chat action="get".`,
+      '',
+      AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT,
+    ].join('\n');
   }
 
   private getEmailRelayService(): TaskEmailRelayService | null {
