@@ -12,6 +12,7 @@
 const fs = require('fs');
 const { randomUUID } = require('crypto');
 const os = require('os');
+const { isHighRiskScore } = require('@aglit-ai/runtime-api/provider/approval-policy');
 const path = require('path');
 const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
 const operatorRoots=operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../../..'),packagePath:'packages/mobile-app'});
@@ -212,7 +213,7 @@ async function executeBrowserTool(sdk, args, timeoutMs) {
     const response = await Promise.race([
       sdk.executeNativeControl({
         toolName: 'p1_browser_use', employeeId: 'root-agent', sessionId: browserToolSessionId,
-        args: { ...args, ...(Number(args.x_aglit_ai_risk_score ?? 85) >= 76 ? { x_aglit_ai_approval_request: args.x_aglit_ai_approval_request || `Approve this Play Console action: ${args.x_aglit_ai_tool_reason || args.action}?` } : {}) }, reason: args.x_aglit_ai_tool_reason || 'Automate Google Play Console review submission',
+        args: { ...args, ...(isHighRiskScore(Number(args.x_aglit_ai_risk_score ?? 85)) ? { x_aglit_ai_approval_request: args.x_aglit_ai_approval_request || `Approve this Play Console action: ${args.x_aglit_ai_tool_reason || args.action}?` } : {}) }, reason: args.x_aglit_ai_tool_reason || 'Automate Google Play Console review submission',
         timeoutMs,
       }),
       new Promise((_, reject) =>

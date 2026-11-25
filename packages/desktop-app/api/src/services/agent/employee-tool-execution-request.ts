@@ -506,7 +506,6 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         // enforces its own configured-credential lookup and redacts persisted results.
         normalizedToolRiskScore = 20;
         delete args.x_aglit_ai_approval_request;
-        delete args.x_aglit_approval_request;
       }
       if (normalizedToolRiskScore !== null) {
         args.x_aglit_ai_risk_score = normalizedToolRiskScore;

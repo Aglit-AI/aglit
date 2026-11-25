@@ -224,9 +224,7 @@ export const resolveParallelToolReasonSummariesFromArgs = (
         extractReasonFromRecord(toolRecord) ?? extractReasonFromRecord(parameters);
       const approvalRequestCandidate =
         toNonEmptyString(toolRecord.x_aglit_ai_approval_request) ??
-        toNonEmptyString(toolRecord.x_aglit_approval_request) ??
-        toNonEmptyString(parameters.x_aglit_ai_approval_request) ??
-        toNonEmptyString(parameters.x_aglit_approval_request);
+        toNonEmptyString(parameters.x_aglit_ai_approval_request);
 
       return {
         toolName: childToolName,

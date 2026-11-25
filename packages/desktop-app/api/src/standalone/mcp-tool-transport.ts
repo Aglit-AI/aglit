@@ -11,9 +11,7 @@ export function resolveMcpTransportDeadline(
   if (
     requiresApproval ||
     isHighRiskScore(args.x_aglit_ai_risk_score) ||
-    [args.x_aglit_ai_approval_request, args.x_aglit_approval_request].some(
-      value => typeof value === 'string' && value.trim().length > 0
-    )
+    (typeof args.x_aglit_ai_approval_request === 'string' && args.x_aglit_ai_approval_request.trim().length > 0)
   )
     return undefined;
   if (

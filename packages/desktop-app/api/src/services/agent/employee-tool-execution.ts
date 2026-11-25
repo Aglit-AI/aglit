@@ -71,12 +71,9 @@ export class EmployeeToolExecution {
 
   isApprovalGatedToolCall(toolArgs?: Record<string, any> | null): boolean {
     const approvalRequest =
-      (typeof toolArgs?.x_aglit_ai_approval_request === 'string'
+      typeof toolArgs?.x_aglit_ai_approval_request === 'string'
         ? toolArgs.x_aglit_ai_approval_request.trim()
-        : '') ||
-      (typeof toolArgs?.x_aglit_approval_request === 'string'
-        ? toolArgs.x_aglit_approval_request.trim()
-        : '');
+        : '';
     if (approvalRequest.length > 0) {
       return true;
     }

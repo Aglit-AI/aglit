@@ -367,15 +367,6 @@ export class EmployeeToolApprovalPolicy {
     if (!args || typeof args !== 'object') {
       return null;
     }
-    const candidateKeys = ['x_aglit_ai_risk_score', 'x_aglit_risk_score', 'riskScore'];
-    for (const key of candidateKeys) {
-      if (key in args) {
-        const candidate = this.normalizeRiskScoreValue(args[key]);
-        if (candidate !== null) {
-          return candidate;
-        }
-      }
-    }
-    return null;
+    return this.normalizeRiskScoreValue(args.x_aglit_ai_risk_score);
   }
 }

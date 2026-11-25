@@ -441,9 +441,7 @@ export const approvalPreviewMethods = {
           normalizeOptionalString(argumentsRecord.x_aglit_ai_tool_reason);
         const effectiveApprovalRequest =
           normalizeOptionalString(toolRecord.x_aglit_ai_approval_request) ??
-          normalizeOptionalString(toolRecord.x_aglit_approval_request) ??
-          normalizeOptionalString(argumentsRecord.x_aglit_ai_approval_request) ??
-          normalizeOptionalString(argumentsRecord.x_aglit_approval_request);
+          normalizeOptionalString(argumentsRecord.x_aglit_ai_approval_request);
 
         let childResolvedToolId = effectiveToolName;
         let childDisplayName = effectiveToolName;
