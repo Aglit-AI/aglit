@@ -1,4 +1,5 @@
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
+import { isHighRiskScore } from '@aglit-ai/runtime-api/provider/approval-policy';
 import type { RemoteAccessRequest } from '../../middleware/remote-api-access-security-middleware';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 export { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
@@ -160,7 +161,7 @@ export const isConciseApprovalQuestion = (approvalRequest: unknown): boolean =>
 export const isExplicitHighRiskApprovalRequest = (
   riskScore: number | null,
   approvalRequest: unknown
-): boolean => riskScore !== null && riskScore >= 85 && isConciseApprovalQuestion(approvalRequest);
+): boolean => isHighRiskScore(riskScore) && isConciseApprovalQuestion(approvalRequest);
 
 export const MIN_TOOL_TIMEOUT_SECONDS = 1;
 

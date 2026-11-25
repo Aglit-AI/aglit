@@ -18,7 +18,7 @@ import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-r
 import { ProviderTool } from '../tool/tool-provider-types';
 import { buildGeneratedToolInputError } from '../tool/tool-input-error';
 import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
-import { consumerToolApprovalMode, consumerToolRequiresApproval, shouldRequireRuntimeToolApproval } from '@aglit-ai/runtime-api/provider/approval-policy';
+import { consumerToolApprovalMode, consumerToolRequiresApproval, HIGH_RISK_SCORE, isHighRiskScore, shouldRequireRuntimeToolApproval } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { getEffectiveScopedToolExecutionEmployeeId } from '../../routers/remote-access-scoped-tool-execution';
 import { toolInputDeclaresProperty } from '../tool/tool-input-schema-property';
 import { parsePrivateEmployeeTaskProject, REQUIRED_SYNCED_PROJECT_ARGUMENT } from '../devices/employee-task-project-binding';
@@ -557,8 +557,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         args,
       });
       if (
-        normalizedToolRiskScore !== null &&
-        normalizedToolRiskScore >= 85 &&
+        isHighRiskScore(normalizedToolRiskScore) &&
         !isConciseApprovalQuestion(args.x_aglit_ai_approval_request)
       ) {
         const errorResponse = {
@@ -567,7 +566,7 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
           error: {
             code: -32602,
             message:
-              'x_aglit_ai_approval_request must be a concise question for tools with a risk score of 85 or above',
+              `x_aglit_ai_approval_request must be a concise question for tools with a risk score of ${HIGH_RISK_SCORE} or above`,
             data: {
               requiredParameter: 'x_aglit_ai_approval_request',
               maximumLength: MAX_APPROVAL_REQUEST_LENGTH,

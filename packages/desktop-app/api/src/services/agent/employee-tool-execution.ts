@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import { isHighRiskScore } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { Request, Response } from 'express';
 import { AgentConfig, AgentToolContext, CallToolResult } from '@aglit-ai/types';
 import { wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
@@ -80,7 +81,7 @@ export class EmployeeToolExecution {
       return true;
     }
     const riskScore = this.ports.extractToolRiskScore(toolArgs);
-    return riskScore !== null && riskScore >= 85;
+    return isHighRiskScore(riskScore);
   }
 
 

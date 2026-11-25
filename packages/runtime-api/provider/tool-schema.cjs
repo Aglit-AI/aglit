@@ -1,4 +1,5 @@
 "use strict";
+const { HIGH_RISK_SCORE } = require('./approval-policy.cjs');
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.exposeMcpUnionProperties = exposeMcpUnionProperties;
 exports.addOptionalReasonToSchema = addOptionalReasonToSchema;
@@ -54,7 +55,7 @@ function exposeMcpUnionProperties(schema) {
 const DEFAULT_REASON_DESCRIPTION = 'Short generic user-facing activity label (2-4 words), such as "Searching files" or "Checking tasks". Describe only the visible action. Never include model reasoning, implementation details, internal architecture, file paths, identifiers, or debugging strategy.';
 const DEFAULT_APPROVAL_REQUEST_DESCRIPTION = 'Short user-facing approval request aligned with x_aglit_ai_tool_reason. Write it as a direct permission question (for example, "Can I search Google for OpenClaw feedback?"). Avoid tool IDs (e.g., p1_browser); use a human action or display name instead.';
 const DEFAULT_APPROVAL_IMAGE_DESCRIPTION = 'Optional existing /session-assets/<employeeId>/<sessionId>/... image from this exact session. Supply it only when the URI is already available and useful; otherwise omit it. Never invent, reconstruct, search for, or create an image URI just for approval. An invalid optional image is discarded and must not block the normal approval.';
-const DEFAULT_RISK_SCORE_DESCRIPTION = 'Risk score for this action from 0 to 100. Use 0-25 for low-risk reads/drafts/setup-only actions, 26-84 for reversible edits or moderate side effects, and 85-100 for high-risk actions like sending emails, purchases/checkouts, deleting data, publishing, credentials, or security changes.';
+const DEFAULT_RISK_SCORE_DESCRIPTION = `Risk score for this action from 0 to 100. Use 0-25 for low-risk reads/drafts/setup-only actions, 26-${HIGH_RISK_SCORE - 1} for reversible edits or moderate side effects, and ${HIGH_RISK_SCORE}-100 for high-risk actions like sending emails, purchases/checkouts, deleting data, publishing, credentials, or security changes.`;
 const markReasonRequired = (schema) => {
     const properties = schema.properties;
     const reason = properties?.x_aglit_ai_tool_reason;

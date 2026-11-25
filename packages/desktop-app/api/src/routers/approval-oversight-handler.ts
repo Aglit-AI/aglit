@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { isHighRiskScore } from '@aglit-ai/runtime-api/provider/approval-policy';
 import type { RuntimeApi, SessionPausedAction } from '@aglit-ai/types';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { projectApprovalOversight } from '../services/task/approval-oversight-projection';
@@ -51,7 +52,7 @@ export function createApprovalOversightHandlers(deps: {
               canApprove &&
               typeof action.riskScore === 'number' &&
               action.riskScore >= 0 &&
-              action.riskScore < 85 &&
+              !isHighRiskScore(action.riskScore) &&
               action.tool?.name === 'p1_file' &&
               ['view', 'patch', 'update', 'session_write'].includes(action.tool.arguments.action),
             ...(!canApprove

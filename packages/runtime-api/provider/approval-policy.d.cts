@@ -17,6 +17,10 @@ export interface RuntimeToolApprovalPolicyInput {
   executeToolsChildCall: boolean;
 }
 
+/** The one approval cutoff: a scored action at or above it needs the person's approval. */
+export const HIGH_RISK_SCORE: number;
+/** True for a valid risk score at or above the cutoff. */
+export function isHighRiskScore(score: unknown): score is number;
 export function consumerToolApprovalMode(value: unknown): ConsumerToolApprovalMode | null;
 export function consumerToolRequiresApproval(input: {
   mode: ConsumerToolApprovalMode;

@@ -1,6 +1,13 @@
 const { executeToolCall } = require('./tools.cjs');
 
 /** Policy inputs are backend-resolved facts, never provider tool arguments. */
+/** The one approval cutoff: a scored action at or above it needs the person's approval. */
+const HIGH_RISK_SCORE = 85;
+/** True for a valid risk score at or above the cutoff. */
+function isHighRiskScore(score) {
+  return typeof score === 'number' && Number.isFinite(score) && score >= HIGH_RISK_SCORE;
+}
+
 function consumerToolApprovalMode(value) {
   return value === 'intelligent' || value === 'read_only' || value === 'all' ? value : null;
 }
@@ -12,7 +19,7 @@ function consumerToolRequiresApproval(input) {
   // A validated score resolves the intelligent-mode fallback only. Explicit
   // sensitive actions and the user's stricter modes have already taken precedence.
   if (Number.isInteger(input.riskScore) && input.riskScore >= 0 && input.riskScore <= 100) {
-    return input.riskScore >= 85;
+    return isHighRiskScore(input.riskScore);
   }
   return !input.readOnly && input.policyRequiresApproval !== false;
 }
@@ -62,4 +69,4 @@ function codexRuntimeApprovalConfig() {
   };
 }
 
-module.exports = { consumerToolApprovalMode, consumerToolRequiresApproval, shouldRequireRuntimeToolApproval, validateToolRiskScore, executeToolWithApproval, isToolExecutionAuthorized, codexRuntimeApprovalConfig };
+module.exports = { HIGH_RISK_SCORE, isHighRiskScore, consumerToolApprovalMode, consumerToolRequiresApproval, shouldRequireRuntimeToolApproval, validateToolRiskScore, executeToolWithApproval, isToolExecutionAuthorized, codexRuntimeApprovalConfig };
