@@ -2950,21 +2950,50 @@ this.notifyTaskCreated(
     });
     const reason = 'Cancelled from Notifications; remaining work was cancelled.';
     const transfer = await import('../../../../devices/task-reassignment');
-    const forwarded = await transfer.forwardReassignedTaskOperation(storage, task.id, {
-      action: 'update', taskId: task.id, status: 'completed', resolution: 'cancelled', resolutionNote: reason,
-      ...(typeof args.x_aglit_ai_tool_reason === 'string' ? { x_aglit_ai_tool_reason: args.x_aglit_ai_tool_reason } : {}),
-    }, context);
-    if (forwarded.isError) return forwarded;
-    // The receiver confirmed. Its outcome is mirrored here when it can be read back;
-    // otherwise the confirmed cancellation closes the original record directly.
+    // The person cancelled this task on its original computer, after the same checks
+    // as a local cancel. The receiving computer is asked first, for at most 45 s.
+    // Whatever it answers, this original record closes, so the card does not come
+    // back; the result says when the receiving copy was not confirmed closed
+    // (EFTO-276, 2026-11-25: the receiver refused with HTTP 500 and the record stayed open).
+    const wait = AbortSignal.timeout(45_000);
+    let receiverProblem: string | undefined;
+    let forwarded: CallToolResult | undefined;
+    try {
+      forwarded = await transfer.forwardReassignedTaskOperation(storage, task.id, {
+        action: 'update', taskId: task.id, status: 'completed', resolution: 'cancelled', resolutionNote: reason,
+        ...(typeof args.x_aglit_ai_tool_reason === 'string' ? { x_aglit_ai_tool_reason: args.x_aglit_ai_tool_reason } : {}),
+      }, { ...context, id: context?.id ?? task.id,
+        abortSignal: context?.abortSignal ? AbortSignal.any([context.abortSignal, wait]) : wait });
+    } catch (error) {
+      if (context?.abortSignal?.aborted) throw error;
+      receiverProblem = (error instanceof Error ? error.message : '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'no answer';
+    }
+    if (forwarded?.isError) {
+      const text = forwarded.content?.[0]?.type === 'text' ? forwarded.content[0].text : '';
+      receiverProblem = text.replace(/\s+/g, ' ').trim().slice(0, 300) || 'refused';
+    }
+    // A task that already ended on the receiving computer keeps that result here too.
+    const remote = (receiverProblem ? undefined : forwarded?._meta as { result?: { alreadyClosed?: unknown;
+      task?: { resolution?: unknown; resolutionNote?: unknown } } } | undefined)?.result;
+    const adopted = remote?.alreadyClosed === true && typeof remote.task?.resolution === 'string' &&
+      remote.task.resolution !== 'cancelled' ? remote.task : undefined;
     const source = await this.taskService.getTaskForLifecycle(task.id);
     if (source && source.status !== 'completed') {
       await this.taskService.updateTask(task.id, { status: 'completed', nextRunAt: null,
-        resolution: 'cancelled', resolutionNote: reason } as Parameters<TaskService['updateTask']>[1]);
+        resolution: adopted ? adopted.resolution : 'cancelled',
+        resolutionNote: adopted
+          ? (typeof adopted.resolutionNote === 'string' && adopted.resolutionNote.trim()
+            ? adopted.resolutionNote : 'Already resolved on the receiving computer.')
+          : receiverProblem
+            ? reason + ' The receiving computer did not confirm (' + receiverProblem + '), so its copy may still be open.'
+            : reason,
+      } as Parameters<TaskService['updateTask']>[1]);
     }
     const closed = await this.taskService.getTaskForLifecycle(task.id);
     if (closed && closed.status !== 'completed')
-      return this.createErrorResult('The task was cancelled on the receiving employee, but this original record could not be verified as completed.');
+      return this.createErrorResult(receiverProblem
+        ? 'The receiving computer did not confirm the cancel (' + receiverProblem + '), and this original record could not be verified as completed.'
+        : 'The task was cancelled on the receiving employee, but this original record could not be verified as completed.');
     try {
       const todos = container.resolve(SessionTodoService);
       const summary = await todos.getSummary(employeeId, sessionId);
@@ -2976,7 +3005,11 @@ this.notifyTaskCreated(
         (error instanceof Error ? error.message : 'unknown'));
     }
     if (closed) this.notifyTaskUpdated(materializeTaskForOutput(closed), context?.publicApiAccessToken);
-    return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: true });
+    return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: !adopted,
+      ...(adopted ? { alreadyResolved: adopted.resolution,
+        advisory: 'The task had already ended on the receiving computer; this record now shows that result.' } : {}),
+      ...(receiverProblem ? { closedOnThisComputerOnly: true, receiverError: receiverProblem,
+        advisory: 'Only this computer\'s record was closed. The receiving computer did not confirm, so its copy may still be open.' } : {}) });
   }
 
   private async cancelTask(args: TaskToolArgs): Promise<CallToolResult> {

@@ -11,6 +11,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   if (boundedStatusTimeoutMs !== undefined && (!Number.isInteger(boundedStatusTimeoutMs) ||
       boundedStatusTimeoutMs < 1 || boundedStatusTimeoutMs > 30000))
     throw Error('Invalid native read timeout budget');
+  const chatInventory = action === 'chat-inventory-events';
   const chatEvents = action === 'chat-events';
   if (chatEvents && ![fields.sessionId,fields.employeeId].every(value =>
     typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value)))
@@ -32,16 +33,20 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   }
   // The HTTP SDK route binds the authenticated native operator to the installed
   // employee. Generic socket tool dispatch has no operator receipt.
-  if (chatEvents || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
+  if (chatEvents || chatInventory || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
       sdkRequest.body?.params?.arguments?.__userInitiated === true)) {
     const endpoint = new URL(config.httpBaseUrl);
     if (!['http:', 'https:'].includes(endpoint.protocol) ||
         !['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname) ||
         endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash)
       throw Error('The selected Desktop profile must publish a loopback SDK endpoint.');
-    if (chatEvents) {
-      const url = new URL('/chats/'+encodeURIComponent(fields.sessionId)+'/events/stream',endpoint);
-      url.searchParams.set('employeeId',fields.employeeId);
+    if (chatEvents || chatInventory) {
+      const url = new URL(chatInventory ? '/chats/active' : '/chats/'+encodeURIComponent(fields.sessionId)+'/events/stream',endpoint);
+      if (chatInventory && fields.attention) {
+        url.searchParams.set('todoAttention','true');
+        url.searchParams.set('follow','true');
+      }
+      if (chatEvents) url.searchParams.set('employeeId',fields.employeeId);
       return fetch(url,{headers:{accept:'text/event-stream','x-aglit-sdk-authorization':config.token},
         redirect:'error',signal:fields.signal});
     }

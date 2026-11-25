@@ -388,7 +388,7 @@ export async function settleReassignedSourceTask(storage: FileStorageManager, va
     return true;
   }
   const result = await executePrivateEmployeeTool(storage, destinationEmployee(value), 'p1_task', {
-    action: 'get', task_id: value.taskId,
+    action: 'get', taskId: value.taskId,
     x_aglit_ai_tool_reason: 'Mirror a reassigned task outcome onto its original record',
   }, { id: randomUUID(), abortSignal: AbortSignal.timeout(30000) });
   const task = (result.isError ? undefined : result._meta?.result?.task) as ForwardedTask | undefined;
