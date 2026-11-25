@@ -49,6 +49,8 @@ type Props = {
   onStartProjectChat?(path: string, message: string): Promise<void>;
   /** Setup tab: Dev runtime, stress test and the rest of the dev swarm setup. */
   onOpenSetup?(): void;
+  /** Shown inside the Merge features steps: no card of its own. */
+  inStep?: boolean;
 };
 
 const small = 'min-h-9 rounded-md border border-[var(--aglit-color-border)] px-3 text-xs font-medium hover:bg-[var(--aglit-color-raised)] disabled:opacity-50';
@@ -81,7 +83,7 @@ export function ProjectCheckoutSync(props: Props) {
   return <ScopedProjectCheckoutSync key={scope} {...props} authScope={scope} />;
 }
 
-function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStartProjectChat, onOpenSetup, authScope }: Props & { authScope: number }) {
+function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStartProjectChat, onOpenSetup, inStep, authScope }: Props & { authScope: number }) {
   const cacheKey = JSON.stringify([employeeId, deviceId, teamId, path]);
   const [cached, setCached] = useState<{ key: string; status: Status | undefined }>(() => ({ key: cacheKey, status: statusCache.get(authScope, cacheKey) }));
   const status = cached.key === cacheKey ? cached.status : statusCache.get(authScope, cacheKey);
@@ -176,7 +178,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
   const dev = status.dev_runtime;
   const upToDate = onIntegration && !status.behind_base && !status.behind_integration;
   const devTone = dev && (dev.state === 'failed' || dev.serving === 'committed') ? 'bg-[var(--aglit-color-danger)]' : dev?.state === 'building' ? 'bg-[var(--aglit-color-warning)]' : 'bg-[var(--aglit-color-success)]';
-  return <section aria-label="Checkout" className="space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs">
+  return <section aria-label="Checkout" className={inStep ? 'space-y-2 text-xs' : 'space-y-2 rounded-lg border border-[var(--aglit-color-border)] p-3 text-xs'}>
     <div className="flex flex-wrap items-start gap-2">
       <div className="min-w-0 flex-1 space-y-1">
         <p className="text-sm"><span className="font-semibold">{status.branch ?? 'Detached HEAD'}</span>{' '}

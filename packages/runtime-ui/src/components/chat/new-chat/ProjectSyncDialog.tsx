@@ -88,8 +88,8 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
   const error = preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-[var(--aglit-color-danger)]">{preferenceError}</p>;
   const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className={standalone ? 'space-y-4 py-4' : 'space-y-4 px-4 py-4 sm:px-6'}>
       {standalone && <MergeSteps key={`steps:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
-        features={features} onStartProjectChat={onStartProjectChat} />}
-      {standalone && <ProjectCheckoutSync key={`sync:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onStartProjectChat={onStartProjectChat} onOpenSetup={() => setProjectView('Setup')} />}
+        features={features} onStartProjectChat={onStartProjectChat}
+        sync={<ProjectCheckoutSync key={`sync:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onStartProjectChat={onStartProjectChat} onOpenSetup={() => setProjectView('Setup')} inStep />} />}
       <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges={standalone} onCommitLocalChanges={standalone ? onCommitLocalChanges : undefined} onGuideChange={standalone ? setFeatures : undefined} />
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
