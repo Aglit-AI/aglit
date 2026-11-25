@@ -3,6 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useEffect, useRef } from 'react';
 
 import { X } from 'lucide-react';
+import { Dialog } from './Dialog';
 import { glassSecondaryClass } from './glass/LiquidGlass';
 
 export const anchoredDialogTopSectionClassName = 'border-b border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)]';
@@ -19,6 +20,9 @@ export interface AnchoredDialogAction {
 }
 
 interface AnchoredDialogProps {
+  /** Standalone overlays delegate gestures, safe areas and scrolling to Dialog. */
+  modal?: boolean;
+  zIndex?: number;
   isOpen: boolean;
   onClose: () => void;
   title: React.ReactNode;
@@ -44,6 +48,8 @@ interface AnchoredDialogProps {
 export const AnchoredDialog = memo(function AnchoredDialog({
   isOpen,
   onClose,
+  modal = false,
+  zIndex,
   title,
   description,
   headerExtra,
@@ -66,7 +72,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || modal) {
       return;
     }
 
@@ -87,9 +93,9 @@ export const AnchoredDialog = memo(function AnchoredDialog({
 
     document.addEventListener('mousedown', handlePointerDown);
     return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, modal]);
 
-  if (!isOpen) {
+  if (!isOpen && !modal) {
     return null;
   }
 
@@ -120,6 +126,18 @@ export const AnchoredDialog = memo(function AnchoredDialog({
         ) : null}
       </div>
     ) : null);
+
+  if (modal) {
+    return (
+      <Dialog isOpen={isOpen} onClose={onClose} title={title}
+        description={description} showHeaderIcon={false} zIndex={zIndex}
+        maxWidth="3xl" contentClassName={bodyClassName}
+        footer={resolvedFooter} footerClassName={footerClassName ?? 'px-4 py-3'}>
+        {headerExtra}
+        {resolvedContent}
+      </Dialog>
+    );
+  }
 
   return (
     <div

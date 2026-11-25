@@ -1,3 +1,4 @@
+import { Dialog } from '../../../Dialog';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import { memo, useState } from 'react';
@@ -9,7 +10,6 @@ import {
   Radio,
   Smartphone,
   TabletSmartphone,
-  X,
 } from 'lucide-react';
 
 import { ScreenshotPreview } from '../../tool-previews/screenshot-preview';
@@ -199,43 +199,9 @@ const IPhoneControlDialog = memo(function IPhoneControlDialog({
   }
 
   return (
-    <div
-      className="aglit-motion-fade fixed inset-0 z-[100020] flex items-center justify-center bg-black/35 px-3 py-4 sm:px-6 sm:py-8"
-      role="presentation"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="iphone-controls-title"
-        data-appearance-surface="dialog"
-        data-dialog-layout="modal"
-        className="aglit-motion-dialog flex max-h-[92vh] w-[min(94vw,32rem)] flex-col overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)]"
-      >
-        <header className="relative border-b border-neutral-200 px-4 py-3">
-          <h2
-            id="iphone-controls-title"
-            className="inline-flex items-center gap-2 pr-10 text-sm font-semibold"
-          >
-            <Smartphone className="h-4 w-4" aria-hidden="true" />
-            iPhone controls
-          </h2>
-          <p className="mt-1 text-[11px] leading-4 text-neutral-600">
-            Interact with the connected iPhone without leaving the chat.
-          </p>
-          <button
-            type="button"
-            className="absolute right-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950"
-            onClick={onClose}
-            aria-label="Close iPhone controls"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </header>
+    <Dialog isOpen={isOpen} onClose={onClose} title="iPhone controls"
+      description="Interact with the connected iPhone without leaving the chat."
+      maxWidth="lg" zIndex={100020} contentClassName="min-h-0 flex-1 bg-neutral-950 p-2">
         <div className="min-h-0 flex-1 bg-neutral-950 p-2">
           <iframe
             title="iPhone live controls"
@@ -245,8 +211,7 @@ const IPhoneControlDialog = memo(function IPhoneControlDialog({
             referrerPolicy="no-referrer"
           />
         </div>
-      </section>
-    </div>
+    </Dialog>
   );
 });
 

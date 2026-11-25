@@ -1,8 +1,9 @@
+import { Dialog } from '../Dialog';
 import { useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
+import { ArrowUp, Loader2, Play } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useChatCardOnScreen } from '../../hooks/useChatCardOnScreen';
@@ -420,40 +421,8 @@ export function TaskAdmissionBanner({
   const detailDialog =
     reviewOpen && typeof document !== 'undefined'
       ? ReactDOM.createPortal(
-          <div className="fixed inset-0 z-[100015] flex items-end justify-center p-4 sm:items-center">
-            <button
-              type="button"
-              aria-label="Close task admission details"
-              className="aglit-motion-fade absolute inset-0 bg-black/35"
-              onClick={() => setReviewOpen(false)}
-            />
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="task-admission-title"
-              data-appearance-surface="dialog"
-              data-dialog-layout="modal"
-              className="aglit-motion-dialog relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
-            >
-              <div className="flex items-start gap-3">
-                <Clock3 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <h2 id="task-admission-title" className="text-sm font-semibold">
-                    {bannerState.title}
-                  </h2>
-                  {bannerState.description ? (
-                    <p className="mt-1 text-xs text-neutral-600">{bannerState.description}</p>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close"
-                  className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950"
-                  onClick={() => setReviewOpen(false)}
-                >
-                  <X className="h-4 w-4" aria-hidden />
-                </button>
-              </div>
+<Dialog isOpen onClose={() => setReviewOpen(false)} title={bannerState.title} description={bannerState.description} showHeaderIcon={false} maxWidth="lg" zIndex={100015}>
+
               {blockedForCapacity && query.data?.maxConcurrentProviders ? (
                 <p className="mt-3 text-xs text-neutral-600">
                   {query.data.activeProviderCount} of {query.data.maxConcurrentProviders} task slots
@@ -521,8 +490,7 @@ export function TaskAdmissionBanner({
                   </button>
                 </div>
               ) : null}
-            </section>
-          </div>,
+</Dialog>,
           document.body
         )
       : null;

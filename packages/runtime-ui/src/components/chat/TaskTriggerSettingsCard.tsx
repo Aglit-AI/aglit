@@ -1,8 +1,9 @@
+import { Dialog } from '../Dialog';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, X } from 'lucide-react';
+import { CalendarClock } from 'lucide-react';
 
 import { useChatCardOnScreen } from '../../hooks/useChatCardOnScreen';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
@@ -200,37 +201,8 @@ export function TaskTriggerSettingsView({
       />
       {open && typeof document !== 'undefined'
         ? createPortal(
-            <div className="fixed inset-0 z-[100030] flex items-end justify-center p-4 sm:items-center">
-              <button
-                type="button"
-                className="aglit-motion-fade absolute inset-0 bg-black/35"
-                aria-label="Close task triggers"
-                onClick={() => setOpen(false)}
-              />
-              <section
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="task-triggers-title"
-                data-appearance-surface="dialog"
-                data-dialog-layout="modal"
-                className="aglit-motion-dialog relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h2 id="task-triggers-title" className="text-sm font-semibold">
-                      Active triggers
-                    </h2>
-                    <p className="mt-1 text-xs text-neutral-600">{task.name}</p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Close"
-                    onClick={() => setOpen(false)}
-                    className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950"
-                  >
-                    <X className="h-4 w-4" aria-hidden />
-                  </button>
-                </div>
+<Dialog isOpen onClose={() => setOpen(false)} title={'Active triggers'} description={task.name} showHeaderIcon={false} maxWidth="lg" zIndex={100030}>
+
                 <ul className="mt-4 space-y-2">
                   {activeTriggers.map((trigger, index) => (
                     <li
@@ -279,8 +251,7 @@ export function TaskTriggerSettingsView({
                     </button>
                   </div>
                 ) : null}
-              </section>
-            </div>,
+</Dialog>,
             document.body
           )
         : null}

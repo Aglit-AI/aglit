@@ -68,13 +68,13 @@ export function AssistantReasoningDialog({
   const stepCount = useMemo(() => messages.length + toolCount, [messages.length, toolCount]);
 
   const resolvedTimelineClassName =
-    timelineClassName ?? (compact ? 'max-h-[70vh]' : 'max-h-[78vh] sm:max-h-[82vh]');
+    [timelineClassName, 'h-full !max-h-none min-h-0 overscroll-contain'].filter(Boolean).join(' ');
   const headerTitleClass = compact
-    ? 'text-sm font-semibold text-neutral-950'
-    : 'text-xs font-semibold text-neutral-950';
+    ? 'text-sm font-semibold text-[var(--aglit-color-text)]'
+    : 'text-xs font-semibold text-[var(--aglit-color-text)]';
   const badgeClass = compact
-    ? 'inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-neutral-700'
-    : 'inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700';
+    ? 'inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-[var(--aglit-color-secondary)]'
+    : 'inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-[var(--aglit-color-secondary)]';
 
   return (
     <Dialog
@@ -82,14 +82,9 @@ export function AssistantReasoningDialog({
       onClose={onClose}
       maxWidth={compact ? 'xl' : '3xl'}
       showCloseButton={false}
-      headerContent={null}
-      overlayPaddingClassName="px-2 sm:px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]"
-      contentClassName="p-0"
-      className="overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_60px_-34px_rgba(15,23,42,0.42)]"
-    >
-      {/* Header with close button */}
+      headerContent={(
       <div
-        className={`flex items-center gap-2 border-b border-neutral-200 bg-white ${compact ? 'px-4 py-2.5' : 'px-3 py-2'}`}
+        className={`flex items-center gap-2 border-b border-[var(--aglit-line-soft)] bg-transparent ${compact ? 'px-4 py-2.5' : 'px-3 py-2'}`}
       >
         <p className={`flex-1 min-w-0 ${headerTitleClass}`}>
           {t('common.assistantReasoningDialog.title')}
@@ -107,7 +102,7 @@ export function AssistantReasoningDialog({
             <button
               type="button"
               onClick={onOpenTodoDialog}
-              className={`inline-flex items-center justify-center gap-1 rounded-md border border-neutral-200 bg-white text-neutral-800 transition-colors hover:bg-neutral-50 ${
+              className={`inline-flex items-center justify-center gap-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent text-neutral-800 transition-colors hover:bg-neutral-50 ${
                 compact ? 'px-2.5 py-1 text-xs font-semibold' : 'px-2 py-1 text-[10px] font-medium'
               }`}
             >
@@ -118,13 +113,19 @@ export function AssistantReasoningDialog({
           <button
             type="button"
             onClick={onClose}
-            className={`rounded-full border border-neutral-200 bg-white text-neutral-700 transition-colors hover:bg-neutral-50 ${compact ? 'p-1.5' : 'p-1'}`}
+            className={`rounded-full border border-[var(--aglit-line-soft)] bg-transparent text-[var(--aglit-color-secondary)] transition-colors hover:bg-neutral-50 ${compact ? 'p-1.5' : 'p-1'}`}
             aria-label={t('common.assistantReasoningDialog.closeAriaLabel')}
           >
             <X size={compact ? 16 : 14} />
           </button>
         </div>
       </div>
+      )}
+      contentScrollable={false}
+      contentClassName="flex min-h-0 flex-1 flex-col p-0"
+      className="text-[var(--aglit-color-text)]"
+
+    >
 
       {quotaNotice ? (
         <button
@@ -139,7 +140,7 @@ export function AssistantReasoningDialog({
       ) : null}
 
       {/* Timeline content */}
-      <div className={compact ? 'px-3 py-3' : 'px-3 py-3'}>
+      <div className="min-h-0 flex-1 px-3 py-3">
         {isOpen ? (
           <AssistantReasoningTimeline
             messages={messages}
