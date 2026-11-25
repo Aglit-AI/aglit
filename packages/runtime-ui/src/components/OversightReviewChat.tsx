@@ -209,5 +209,5 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </>;
 
-  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} card={card} cardOnly />;
+  return <ChatScreenStage scope={scope} top={chrome.top} card={card} cardOnly />;
 }

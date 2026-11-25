@@ -279,7 +279,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   // A request is one card: approvals carry the tool's own preview (and the click
   // target on the screen, when there is one), so no screen sits above it.
   const stage = (card: ReactNode) =>
-    <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen} card={card} cardOnly />;
+    <ChatScreenStage scope={scope} top={chrome.top} onOpenScreen={chrome.onOpenScreen} card={card} cardOnly />;
 
   if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} /></>);
   if (error) return stage(<>{chrome.header}<div className="space-y-2">
@@ -442,8 +442,12 @@ export function ApprovalOversightDialog({
       className="sm:mt-[8vh] sm:self-start"
       contentScrollable={false} contentClassName="flex flex-col px-4 pb-4 sm:px-6"
       // Paging sits centred at the bottom, out of the crowded tab row.
-      footer={tab === 'attention' && selected && attention.length > 1 ? <NotificationPager index={selectedIndex} total={attention.length}
-        disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} /> : undefined}
+      // A passing notice ("Not sent…") takes the pager's place for a moment, below the card,
+      // so the card and its title never move when it comes and goes.
+      footer={tab !== 'attention' || !selected ? undefined
+        : attentionNotice.notice ? <p role="status" className="flex min-h-7 max-w-full items-center truncate px-2 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>
+        : attention.length > 1 ? <NotificationPager index={selectedIndex} total={attention.length}
+          disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} /> : undefined}
       footerClassName="flex justify-center !border-t-0 !bg-transparent pb-3 pt-1">
       <DialogTabs compact scrollPanel label="Notifications" value={tab} onChange={value => {
         setTab(value as typeof tab);
@@ -477,7 +481,6 @@ export function ApprovalOversightDialog({
         {selected ? (() => {
           const chat = <NotificationChatLink compact {...selected.row} onOpen={close} href={selected.kind === 'request' ? selected.row.chatPath
             : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />;
-          const teammate = attentionNotice.notice || undefined;
           if (selected.kind === 'review') {
             const current = selected;
             const hide = (completed: boolean) => {
@@ -496,7 +499,7 @@ export function ApprovalOversightDialog({
             };
             return <OversightReviewChat key={currentKey} row={current.row}
               onUnavailable={() => hide(false)} onCompleted={() => hide(true)} onSend={sendReview}
-              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} at={current.row.lastReplyAt} scope={current.row} /> }} />;
+              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} at={current.row.lastReplyAt} scope={current.row} /> }} />;
           }
           if (selected.kind === 'stuck') {
             const stuck = selected;
@@ -511,11 +514,11 @@ export function ApprovalOversightDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} at={stuck.row.lastReplyAt} scope={stuck.row} /> }}
+              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} at={stuck.row.lastReplyAt} scope={stuck.row} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error} at={selected.row.requestedAt} /> }}
+            chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} error={error} at={selected.row.requestedAt} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">

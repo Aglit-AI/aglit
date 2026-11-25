@@ -110,14 +110,14 @@ export async function readComposerAttachments(key: string) {
  * card; the full interactive viewer (with its shared-control arbitration) is opened
  * by the caller.
  */
-/** What the dialog puts around every card: the pager, the card's header and a passing notice. */
-export type StageChrome = { top?: ReactNode; header?: ReactNode; notice?: ReactNode; onOpenScreen?: () => void };
+/** What the dialog puts around every card: anything above it and the card's header. */
+export type StageChrome = { top?: ReactNode; header?: ReactNode; onOpenScreen?: () => void };
 
 export type StageSwipe = {
   onApprove: () => void; onReject: () => void; disabled?: boolean; approveLabel?: string; rejectLabel?: string;
 };
 
-export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen, background, cardOnly, className = '' }: {
+export function ChatScreenStage({ scope, top, card, swipe, onOpenScreen, background, cardOnly, className = '' }: {
   scope: ChatScope;
   /** No screen above the card: questions and replies are about the conversation. */
   cardOnly?: boolean;
@@ -130,7 +130,6 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   employeeName?: string;
   top?: ReactNode;
   card: ReactNode;
-  notice?: ReactNode;
   className?: string;
 }) {
   const visible = useDocumentVisibility();
@@ -155,10 +154,7 @@ export function ChatScreenStage({ scope, top, card, notice, swipe, onOpenScreen,
   const [engaged, setEngaged] = useState(false);
   const engage = () => setEngaged(true);
   return <div className={`flex flex-col gap-2 ${className}`}>
-    {(notice || top) && <div className="relative flex min-h-9 items-center justify-end gap-2">
-      {notice && <div role="status" className="mr-auto min-w-0 truncate text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</div>}
-      {top}
-    </div>}
+    {top && <div className="relative flex min-h-9 items-center justify-end gap-2">{top}</div>}
     {!hidePreview && <div onPointerDown={engage} onTouchStart={engage} onFocus={engage}
       className={`relative isolate h-[clamp(7rem,24dvh,14rem)] overflow-hidden rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] transition-[opacity,filter] duration-200 ${engaged ? '' : 'opacity-50 saturate-50 hover:opacity-100 hover:saturate-100'}`}>
       {background ? <div className="absolute inset-0">{background({ bottom: 12 })}</div>
