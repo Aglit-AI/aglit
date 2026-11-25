@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-export type CardAction = 'cancel' | 'reassign' | 'complete' | 'approve' | 'reject' | 'send';
+export type CardAction = 'cancel' | 'reassign' | 'complete' | 'approve' | 'reject' | 'send' | 'remove-project';
 /** What an action on a card is doing or did, in plain words that name the ticket. */
 export type ActionOutcome = { action: CardAction; result: 'pending' | 'ok' | 'failed'; message: string; code?: string };
 
