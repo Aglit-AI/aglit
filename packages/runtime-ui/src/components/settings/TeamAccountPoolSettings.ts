@@ -20,7 +20,7 @@ type Detection = {
 
 const key = ({ deviceId, connectionId }: Reference) => JSON.stringify([deviceId, connectionId]);
 const maxAccounts = 128;
-const accountsPerPage = 8;
+const employeesPerPage = 8;
 
 function saveError(error: unknown, fallback: string) {
   if (!(error instanceof Error)) return fallback;
@@ -39,9 +39,8 @@ function quotaWindowLabel(seconds: number) {
 // A team computer that is offline or slow must not stall the tab.
 const INVENTORY_TIMEOUT_MS = 8000;
 
-export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: AbortSignal, custom = false) {
-  const includes = ({ connectionId }: { connectionId: string }) => connectionId.startsWith('local:custom:') === custom;
-  const title = custom ? 'Custom Models' : 'Model Account Pool';
+export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: AbortSignal,
+  openSetup: (device: Team['agents'][number], onClose: () => void) => Promise<void>) {
   host.classList.add('team-account-pool');
   const { element: el, append, confirmDialog, dialogFrame, dialogActions } = managementComponents(host);
   const client = createDesktopPublicApiClient();
@@ -50,7 +49,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   const list = el('div');
   const pagination = el('div', undefined, 'team-pagination');
   pagination.setAttribute('role', 'group');
-  pagination.setAttribute('aria-label', 'Model account pages');
+  pagination.setAttribute('aria-label', 'Employee model pages');
   pagination.hidden = true;
   const previous = el('button', 'Previous');
   const nextPage = el('button', 'Next');
@@ -59,10 +58,10 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   previous.type = nextPage.type = 'button';
   append(pagination, previous, pageStatus, nextPage);
   const header = el('div', undefined, 'team-settings-heading');
-  const addButton = el('button', custom ? 'Add Model' : 'Add Account', 'primary');
+  const addButton = el('button', 'Add custom model', 'primary');
   addButton.type = 'button';
   addButton.hidden = true;
-  append(header, el('h3', title), addButton);
+  append(header, el('h3', 'Employee models and accounts'), addButton);
   append(host, header, status, list, pagination);
 
   let snapshot: Snapshot | undefined;
@@ -88,43 +87,70 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
 
   function renderAccounts() {
     list.replaceChildren();
-    const rows = team.agents.flatMap(device => {
-      const registered = snapshot?.accounts.filter(account => account.deviceId === device.deviceId && includes(account)) ?? [];
-      const visible = new Map<string, Detection | undefined>();
-      for (const account of registered) visible.set(account.connectionId, undefined);
-      for (const account of inventory.get(device.deviceId) ?? []) {
-        if (includes(account) && (visible.has(account.connectionId) || custom && canManage())) visible.set(account.connectionId, account);
-      }
-      return [...visible].map(([connectionId, detection]) => ({ device, connectionId, detection }));
-    });
-    const pages = custom ? 1 : Math.max(1, Math.ceil(rows.length / accountsPerPage));
+    const pages = Math.max(1, Math.ceil(team.agents.length / employeesPerPage));
     page = Math.min(page, pages - 1);
     pagination.hidden = pages <= 1;
     previous.disabled = page === 0;
     nextPage.disabled = page + 1 === pages;
     pageStatus.textContent = 'Page ' + (page + 1) + ' of ' + pages;
-    const shown = custom ? rows : rows.slice(page * accountsPerPage, (page + 1) * accountsPerPage);
-    let lastDevice: string | undefined;
-    let accounts: HTMLUListElement | undefined;
-    for (const { device, connectionId, detection } of shown) {
-      if (!accounts || lastDevice !== device.deviceId) {
-        accounts = el('ul');
-        append(list, el('h4', device.name), accounts);
-        lastDevice = device.deviceId;
+    const shown = team.agents.slice(page * employeesPerPage, (page + 1) * employeesPerPage);
+    for (const device of shown) {
+      const registered = snapshot?.accounts.filter(account => account.deviceId === device.deviceId) ?? [];
+      const visible = new Map<string, Detection | undefined>();
+      for (const account of registered) visible.set(account.connectionId, undefined);
+      for (const account of inventory.get(device.deviceId) ?? []) {
+        if (visible.has(account.connectionId) || canManage()) visible.set(account.connectionId, account);
       }
+      const heading = el('div', undefined, 'team-settings-heading');
+      append(heading, el('h4', device.name));
+      if (canManage()) {
+        const setup = el('button', 'Add accounts or models', 'team-pool-row-action');
+        setup.type = 'button';
+        setup.setAttribute('aria-label', 'Add accounts or models for ' + device.name);
+        setup.onclick = async () => {
+          if (busy || !current()) return;
+          busy = true;
+          updateActions();
+          try {
+            await openSetup(device, () => { if (current()) void load(); });
+          } catch (error) {
+            if (current()) status.textContent = saveError(error, 'Unable to open model setup.');
+          } finally {
+            busy = false;
+            if (current()) updateActions();
+          }
+        };
+        append(heading, setup);
+      }
+      append(list, heading);
+      if (!visible.size) {
+        append(list, el('p', canManage() ? 'No accounts or models found.' : 'No accounts or models shared.', 'muted'));
+        continue;
+      }
+      const accounts = el('ul');
+      append(list, accounts);
+      for (const [connectionId, detection] of visible) append(accounts, accountRow(device, connectionId, detection));
+    }
+    if (!team.agents.length) append(list, el('p', 'No employees are enrolled on this team.'));
+    updateActions();
+  }
+
+  function accountRow(device: Team['agents'][number], connectionId: string, detection?: Detection) {
+      const custom = connectionId.startsWith('local:custom:');
       const reference = { deviceId: device.deviceId, connectionId };
       const referenceKey = key(reference);
+      const shared = snapshot?.accounts.some(account => key(account) === referenceKey) ?? false;
       const fallbackName = (custom ? 'Shared model (' : 'Shared account (') + connectionId.slice(-12) + ')';
       const providers = detection?.providers.map(provider => {
         const known = normalizeProviderInput(provider);
         return known ? providerDisplayLabel(known) : provider;
       }) ?? [];
       const models = custom ? detection?.models?.map(value => value.id) ?? [] : providers;
-      const description = [...new Set(models), detection?.available === true ? 'Available' : 'Unavailable'].join(' · ');
+      const description = [...new Set(models), shared ? 'Shared' : 'Not shared', detection?.available === true ? 'Available' : 'Unavailable'].join(' · ');
       const item = el('li', undefined, 'team-pool-entry');
       const container = el('div', undefined, 'team-pool-account');
       const copy = el('span');
-      const label = custom ? detection?.name || fallbackName : detection?.email || 'Email unavailable';
+      const label = custom ? detection?.name || fallbackName : detection?.email || detection?.name || fallbackName;
       append(copy, el('strong', label), el('small', description));
       if (!custom && detection?.quota) {
         for (const window of detection.quota.windows) {
@@ -138,7 +164,6 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       append(container, copy);
       append(item, container);
       if (canManage() && snapshot) {
-        const shared = snapshot.accounts.some(account => key(account) === referenceKey);
         const action = el('button', shared ? 'Delete' : 'Share', 'team-pool-row-action');
         action.type = 'button';
         action.setAttribute('aria-label', (shared ? 'Delete ' : 'Share ') + label);
@@ -155,74 +180,19 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
           } else if (base.accounts.length >= maxAccounts) {
             status.textContent = 'The team can share up to 128 accounts and custom endpoints in total.';
           } else {
-            await persistAccounts([...base.accounts, reference], 'Model shared.');
+            await persistAccounts([...base.accounts, reference], custom ? 'Model shared.' : 'Account shared.');
           }
         };
         append(item, action);
       }
-      append(accounts, item);
-    }
-    updateActions();
+      return item;
   }
 
   addButton.onclick = async () => {
     if (busy || !current()) return;
     if (!snapshot) await load();
     if (!snapshot || !canManage() || !current()) return;
-    if (custom) { openModelEditor(); return; }
-    const base = snapshot;
-    const existing = new Set(base.accounts.map(key));
-    const choices = new Map<string, Reference>();
-    const { dialog, content } = dialogFrame('Add Account');
-    dialog.setAttribute('aria-label', 'Add Account');
-    const form = el('form');
-    const picker = el('select');
-    picker.required = true;
-    const placeholder = el('option', 'Choose an account');
-    placeholder.value = '';
-    append(picker, placeholder);
-    for (const device of team.agents) {
-      for (const account of inventory.get(device.deviceId) ?? []) {
-        const reference = { deviceId: device.deviceId, connectionId: account.connectionId };
-        const id = key(reference);
-        if (!includes(account) || existing.has(id)) continue;
-        choices.set(id, reference);
-        const providers = account.providers.map(provider => {
-          const known = normalizeProviderInput(provider);
-          return known ? providerDisplayLabel(known) : provider;
-        }).join(' / ');
-        const option = el('option', [account.email ?? 'Email unavailable', providers, device.name].filter(Boolean).join(' · '));
-        option.value = id;
-        append(picker, option);
-      }
-    }
-    const cancel = el('button', choices.size ? 'Cancel' : 'Close');
-    cancel.type = 'button';
-    cancel.onclick = () => dialog.close();
-    if (choices.size) {
-      const label = el('label', 'Detected account');
-      append(label, picker);
-      const submit = el('button', 'Add to pool', 'primary');
-      submit.type = 'submit';
-      const error = el('p');
-      error.setAttribute('role', 'alert');
-      append(form, label, error, dialogActions(cancel, submit));
-      form.onsubmit = async event => {
-        event.preventDefault();
-        const account = choices.get(picker.value);
-        if (!account || busy || !current() || snapshot !== base) return;
-        if (base.accounts.length >= maxAccounts) {
-          error.textContent = 'The team can share up to 128 accounts and custom endpoints in total.';
-          return;
-        }
-        picker.disabled = submit.disabled = true;
-        const added = await persistAccounts([...base.accounts, account], 'Account added to pool.');
-        if (dialog.open) dialog.close();
-        if (!added && current()) addButton.focus();
-      };
-      append(content, form);
-    } else append(content, el('p', 'No additional model accounts were detected on this team’s computers.'), dialogActions(cancel));
-    showDialog(dialog, choices.size ? picker : cancel);
+    openModelEditor();
   };
 
   previous.onclick = () => { page--; renderAccounts(); };
@@ -247,7 +217,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       renderAccounts();
       updateActions();
       const devices = canManage() ? team.agents
-        : team.agents.filter(device => next.accounts.some(account => account.deviceId === device.deviceId && includes(account)));
+        : team.agents.filter(device => next.accounts.some(account => account.deviceId === device.deviceId));
       const failures: string[] = [];
       for (let offset = 0; offset < devices.length && current(); offset += 4) {
         await Promise.all(devices.slice(offset, offset + 4).map(async device => {
@@ -275,16 +245,13 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       renderAccounts();
       updateActions();
       status.textContent = failures.length
-        ? 'Detection unavailable on ' + failures.join(', ') + '. Saved entries are still listed.'
-        : list.childElementCount ? ''
-        : custom ? 'No custom models are shared with this team.'
-        : 'No accounts are shared with this team.';
+        ? 'Detection unavailable on ' + failures.join(', ') + '. Saved entries are still listed.' : '';
     } catch {
       if (!current()) return;
       snapshot = undefined;
       inventory.clear();
       renderAccounts();
-      status.textContent = title + ' unavailable.';
+      status.textContent = 'Team models are unavailable.';
     } finally {
       endLoading();
       busy = false;
@@ -297,7 +264,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
     const device = team.agents.find(agent => agent.deviceId === team.managerDeviceId) ?? team.agents[0];
     if (!device) return;
     busy = true;
-    status.textContent = 'Saving ' + title + '…';
+    status.textContent = 'Saving team models…';
     updateActions();
     try {
       const result = await executeTool({
@@ -306,7 +273,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         args: { action: 'model_proxy', model_action: 'team_pool_replace', team_id: team.teamId,
           expected_revision: snapshot.revision, accounts },
         persistExecution: true,
-        x_aglit_ai_tool_reason: custom ? 'Update the team’s custom models' : 'Update the team model account pool',
+        x_aglit_ai_tool_reason: 'Update the team model account pool',
       });
       if (!current()) return;
       if (!result.success || result.isError || result.deferred)
@@ -330,8 +297,8 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
     }
   }
   function openModelEditor() {
-    const { dialog, content } = dialogFrame('Add Model');
-    dialog.setAttribute('aria-label', 'Add Model');
+    const { dialog, content } = dialogFrame('Add custom model');
+    dialog.setAttribute('aria-label', 'Add custom model');
     const form = el('form', undefined, 'team-custom-model-form');
     const target = el('select');
     target.required = true;

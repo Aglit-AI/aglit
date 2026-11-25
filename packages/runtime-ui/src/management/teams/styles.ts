@@ -29,7 +29,7 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-back-control{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:5px 10px;border:1px solid var(--line);border-radius:7px;font-weight:600;color:var(--ink)}
 .team-back-control:hover{background:var(--aglit-color-raised);text-decoration:none}
 .team-pairing-action:not([hidden]){margin-bottom:8px}.team-pairing-action .team-connection-warning{margin-inline:0 4px}
-.team-detail-tabs{display:flex;flex-wrap:nowrap;gap:8px;min-width:0;overflow-x:auto;border-bottom:1px solid var(--line);padding:2px 2px 5px}
+.team-detail-tabs{display:flex;flex-wrap:wrap;gap:8px;min-width:0;border-bottom:1px solid var(--line);padding:2px 2px 5px}
 .team-detail-tabs button{flex:none;white-space:nowrap;min-height:34px;margin:0;border:1px solid transparent;background:transparent;border-radius:6px;color:var(--muted);padding:5px 9px;text-align:left}
 .team-detail-tabs button:hover{background:var(--aglit-color-raised);color:var(--ink)}
 .team-detail-tabs button[aria-selected=true]{color:var(--ink);border-color:var(--line);background:var(--aglit-color-raised);font-weight:650}

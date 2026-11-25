@@ -14,8 +14,7 @@ type TeamNavigation = {
   select: (id: string | null) => void;
   connect?: (id: string, teamName: string) => void;
   connectionWarning?: (deviceId: string) => string | undefined;
-  mountAccountPool?: TeamMount;
-  mountCustomModels?: TeamMount;
+  mountModels?: TeamMount;
   mountFolders?: TeamMount;
   mountSessions?: TeamMount;
   loadFolderCount?: (team: Team, signal: AbortSignal) => number | Promise<number>;
@@ -235,7 +234,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return { field, load };
   };
 
-  type DetailTab = 'members' | 'computers' | 'folders' | 'account-pool' | 'custom-models' | 'task-prefix' | 'passwords' | 'sessions' | '2fa';
+  type DetailTab = 'members' | 'folders' | 'models' | 'passwords' | 'security';
   let activeTab: DetailTab = 'members';
   let detailRender: AbortController | undefined;
   const mountPasswords = (team: Team, container: HTMLElement, countLabel?: HTMLElement) => {
@@ -453,6 +452,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const cards: { controls: HTMLElement; table: HTMLElement; empty: HTMLElement; rows: { node: HTMLElement; text: string }[] }[] = [];
     for (const team of [selectedTeam]) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
+      const teamControls = el('section', undefined, 'access-team');
+      teamControls.setAttribute('aria-label', 'Team settings');
       const tabList = el('div', undefined, 'team-detail-tabs');
       tabList.setAttribute('role', 'tablist');
       tabList.setAttribute('aria-label', 'Team sections');
@@ -475,26 +476,27 @@ export async function teamManagementBrowser(management: typeof managementCompone
         return panel;
       };
       append(card, tabList);
-      const membersPanel = addTab('members', 'Humans');
-      const computersPanel = addTab('computers', 'AI Employees');
+      const membersPanel = addTab('members', 'Members');
       const lazyTabs = new Map<DetailTab, () => void>();
       const renderSignal = signal ? AbortSignal.any([signal, detailRender.signal]) : detailRender.signal;
+      const mountSection = (panel: HTMLElement, mount: TeamMount) => {
+        const host = el('section', undefined, 'team-roster');
+        append(panel, host);
+        mount(host, team, renderSignal);
+      };
       const addManagedTab = (id: DetailTab, label: string, mount?: TeamMount) => {
         if (!mount) return;
         const panel = addTab(id, label);
-        lazyTabs.set(id, () => {
-          const host = el('section', undefined, 'team-roster');
-          append(panel, host);
-          mount(host, team, renderSignal);
-        });
+        lazyTabs.set(id, () => mountSection(panel, mount));
       };
       addManagedTab('folders', 'Folders', navigation?.mountFolders);
-      addManagedTab('account-pool', 'Model Account Pool', navigation?.mountAccountPool);
-      addManagedTab('custom-models', 'Custom Models', navigation?.mountCustomModels);
-      const prefixPanel = addTab('task-prefix', 'Task Prefix');
+      addManagedTab('models', 'Models', navigation?.mountModels);
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
-      addManagedTab('sessions', 'Sessions', navigation?.mountSessions);
-      const securityPanel = addTab('2fa', '2FA');
+      const securityPanel = addTab('security', navigation?.mountSessions ? '2FA & Sessions' : '2FA');
+      if (navigation?.mountSessions) {
+        const mountSessions = navigation.mountSessions;
+        lazyTabs.set('security', () => mountSection(securityPanel, mountSessions));
+      }
       const security = deviceSecurityControl(team);
       const activate = (id: DetailTab, moveFocus = false) => {
         if (activeTab === 'passwords' && id !== 'passwords') passwords?.clear();
@@ -506,7 +508,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
           tab.panel.hidden = !selected;
           if (selected && moveFocus) tab.button.focus();
         }
-        if (id === '2fa') void security.load();
+        if (id === 'security') void security.load();
         const mount = lazyTabs.get(id);
         if (mount) {
           lazyTabs.delete(id);
@@ -560,7 +562,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
             } finally { saving = false; save.textContent = 'Save task prefix'; prefix.disabled = false; }
           };
         } else append(taskSettings, el('p', 'Task ID settings are unavailable on this server.'));
-        append(prefixPanel, taskSettings);
+        const teamSettings = el('details', undefined, 'team-roster');
+        append(teamSettings, el('summary', 'Task Prefix'), taskSettings);
+        append(teamControls, teamSettings);
       }
       append(securityPanel, el('h3', 'Device two-factor authentication'),
         el('p', 'We recommend keeping 2FA on to protect access to your team’s computers. After accepting an invitation, a new member needs a one-time code shown on an enrolled team computer before their first connection.'),
@@ -572,10 +576,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const peopleTools = el('div', undefined, 'team-human-tools');
       search.placeholder = 'Find by email';
       append(peopleTools, search);
-      append(peopleHeader, el('h3', 'Members'), peopleTools);
+      append(peopleHeader, el('h3', 'Humans'), peopleTools);
       append(people, peopleHeader);
       append(membersPanel, people);
-      append(computersPanel, aiRoster(team));
+      append(membersPanel, aiRoster(team));
       if (navigation?.connect) {
         const pairing = action(TEAM_PAIRING_REQUIRED_WARNING, async () => {
           if (!pairing.hidden) navigation.connect!(team.teamId, team.teamName);
@@ -588,7 +592,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         pairingActions.set(pairing, team.agents);
         card.insertBefore(pairing, tabList);
       }
-      if (team.canManage) append(card, action('Delete team', async () => {
+      if (team.canManage) append(teamControls, action('Delete team', async () => {
         const details = el('p', 'This removes the team from the registry and ends team access for everyone. When an enrolled computer reconnects, its user can erase the local Drive, keys and sessions.');
         if (!await confirm('Delete ' + team.teamName + '?', details, 'Delete team')) return;
         await request({ teamId: team.teamId, expectedRevision: team.revision }, '/api/team/retire');
@@ -596,7 +600,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (navigation) navigation.select(null);
         else { location.hash = ''; await load(); }
       }));
-      if (team.canLeave) append(card, action('Leave team', async () => {
+      if (team.canLeave) append(teamControls, action('Leave team', async () => {
         if (!await confirm('Leave ' + team.teamName + '?', el('p', 'You will lose access to this team and its computers.'), 'Leave team')) return;
         await request({ action: 'leave', teamId: team.teamId, expectedRevision: team.revision }, '/api/team/membership');
         if (!current()) return;
@@ -640,10 +644,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const save = el('button', invitationLabel); save.type = 'submit'; save.className = 'primary';
         const address = el('label', 'Email address');
         append(address, email);
+        const accessWarning = el('p');
+        accessWarning.id = 'team-access-warning-' + team.teamId;
+        append(accessWarning, el('strong', 'Adding this person gives them full control of the team’s virtual employees and devices.'));
         const accessCodeNotice = el('p', 'After accepting, invitees need a one-time code from a team computer if 2FA is enabled.');
         accessCodeNotice.className = 'muted'; accessCodeNotice.id = 'team-access-code-' + team.teamId;
-        email.setAttribute('aria-describedby', accessCodeNotice.id);
-        append(form, address, save, accessCodeNotice);
+        email.setAttribute('aria-describedby', accessWarning.id + ' ' + accessCodeNotice.id);
+        append(form, accessWarning, address, save, accessCodeNotice);
         append(people, form);
         invite.onclick = () => {
           form.hidden = !form.hidden;
@@ -701,7 +708,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const empty = el('p');
       empty.setAttribute('role', 'status');
       append(people, empty, controls);
-      append(root, card);
+      append(root, card, teamControls);
       cards.push({ rows, controls, table: tableWrap, empty });
       activate(tabs.some(tab => tab.id === activeTab) ? activeTab : 'members');
     }

@@ -3,6 +3,7 @@ import { create } from 'zustand';
 export type SettingsTab =
   | 'menu'
   | 'account'
+  | 'teams'
   | 'billing'
   | 'company'
   | 'devices'
@@ -29,8 +30,8 @@ export const useSettingsStore = create<SettingsState>()(set => ({
   openSettings: (tab?: SettingsTab, section?: string | null) =>
     set({
       isOpen: true,
-      defaultTab: tab ?? 'menu',
-      defaultSection: section ?? null,
+      defaultTab: tab === 'account' && section === 'account-teams' ? 'teams' : tab ?? 'menu',
+      defaultSection: tab === 'account' && section === 'account-teams' ? null : section ?? null,
     }),
   closeSettings: () => set({ isOpen: false, defaultSection: null }),
 }));

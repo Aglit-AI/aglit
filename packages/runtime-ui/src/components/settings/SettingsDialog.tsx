@@ -5,8 +5,6 @@ import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
-import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
-import { EmployeeConnectionWarning } from '../aglit/EmployeeConnectionWarning';
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
 import {
   LANGUAGE_METADATA,
@@ -325,7 +323,6 @@ export const SettingsDialog = memo(function SettingsDialog({
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
   const { defaultTab, defaultSection } = useSettingsStore();
-  const teamConnectionWarning = useEmployeeConnectionWarnings().size ? 'Some computers need attention in Teams.' : undefined;
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const {
     user,
@@ -985,7 +982,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Manage access from your other devices.', Icon: Monitor,
           }] : []),
           { id: 'appearance', label: 'Appearance', description: '', Icon: Palette },
-          { id: 'account-teams', label: 'Teams', description: '', Icon: Users },
           ...(billingPresentationEnabled && (!companyServerCustom || companyBillingEnabled) ? [{
             id: 'billing-overview',label:'Billing',description:'Your plan and subscription.',Icon:CreditCard,status:undefined,
           }]:[]),
@@ -1787,8 +1783,6 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const renderActiveSettingsContent = () => {
     switch (activeSettingsSectionId) {
-      case 'account-teams':
-        return <ManagementSettings view="teams" />;
       case 'appearance':
         return <AppearanceSettings />;
       case 'account-management-profile':
@@ -2884,11 +2878,17 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   return (
     <>
+      {isOpen && !isLoginDialogOpen && defaultTab === 'teams' && (
+        <Dialog isOpen onClose={onClose} maxWidth="6xl" className="settings-appearance-dialog"
+          title="Teams" headerIcon={<Users className="h-[18px] w-[18px]" />}>
+          <ManagementSettings view="teams" />
+        </Dialog>
+      )}
       <Dialog
-        isOpen={isOpen && !isLoginDialogOpen}
+        isOpen={isOpen && !isLoginDialogOpen && defaultTab !== 'teams'}
         zIndex={defaultSection === 'account-model-sharing' ? 100030 : undefined}
         onClose={onClose}
-        maxWidth={['billing-overview', 'account-teams'].includes(selectedSettingsSectionMeta?.id ?? '') ? '6xl' : '3xl'}
+        maxWidth={selectedSettingsSectionMeta?.id === 'billing-overview' ? '6xl' : '3xl'}
         className="settings-appearance-dialog"
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
         headerIcon={<SettingsHeaderIcon className="h-[18px] w-[18px]" />}
@@ -2896,7 +2896,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         <DialogTabs label="Settings sections" value={selectedSettingsSectionMeta?.id ?? ''}
           onChange={setActiveSettingsSectionId}
           items={settingsSectionItems.map(({ id, label, Icon }) => ({
-            id, label: <>{label}{id === 'account-teams' && teamConnectionWarning && <EmployeeConnectionWarning message={teamConnectionWarning} />}</>,
+            id, label,
             icon: <Icon className="h-3.5 w-3.5 shrink-0" />,
           }))}>
           {renderActiveSettingsContent()}

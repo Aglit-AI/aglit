@@ -40,6 +40,36 @@ class ModelSetupBoundary extends Component<{ children: ReactNode; onRetry(): voi
   }
 }
 
+export function ModelAccountSetup({ employeeId, deviceId, remoteDevice, onRemoteSignInOpened }: {
+  employeeId: string;
+  deviceId?: string;
+  remoteDevice: boolean;
+  onRemoteSignInOpened: () => void;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const AgentModelsSettings = useMemo(() => lazy(loadAgentModelsSettings), [attempt]);
+  return <AgentSettingsDeviceContext.Provider value={deviceId}>
+    <ModelSetupBoundary key={attempt} onRetry={() => setAttempt(value => value + 1)}>
+      <Suspense fallback={<p role="status">Loading model settings…</p>}>
+        <AgentModelsSettings employeeId={employeeId} startWithLocalAccounts remoteDevice={remoteDevice}
+          onRemoteSignInOpened={onRemoteSignInOpened} />
+      </Suspense>
+    </ModelSetupBoundary>
+  </AgentSettingsDeviceContext.Provider>;
+}
+
+export function openModelAccountSetupDesktop(employeeId: string, deviceId: string) {
+  const url = new URL(buildEmployeeChatPath(employeeId), window.location.origin);
+  url.searchParams.set('deviceId', deviceId);
+  url.searchParams.set('desktopFullscreen', '1');
+  const path = `${url.pathname}${url.search}`;
+  window.setTimeout(() => {
+    const expanded = !window.dispatchEvent(new CustomEvent(EXPAND_DEVICE_DESKTOP_EVENT,
+      { cancelable: true, detail: { employeeId, deviceId } }));
+    if (!expanded && !navigateWithinApp(path)) window.location.assign(path);
+  }, 180);
+}
+
 export interface ChatModelPickerProps {
   employeeId: string;
   deviceId?: string | null;
@@ -242,30 +272,30 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
         </div>
         {status ? <div className={`px-2 py-1.5 text-xs ${secondaryText}`}>{status}</div> : !models.size ? <p role="status" className={`px-2 py-1.5 text-xs ${secondaryText}`}>No available models.</p> : null}
       </div>
-      {accounts && accounts.length > 0 ? <details className="border-b border-[var(--aglit-line-soft)] px-3 py-2 text-xs">
+      {accounts?.length || provider === 'codex' ? <details className="px-3 py-2 text-xs">
         <summary className="cursor-pointer text-[var(--aglit-color-secondary)]">Advanced</summary>
-        <label className="mt-2 flex items-center gap-2">
-        <span className={secondaryText}>Account</span>
-        <select className="min-w-0 flex-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent px-2 py-1 text-sm text-current" value={preferredAccount?.key ?? ''}
-          disabled={disabled || saving} onChange={event => selectModel(event.target.value)}>
-          {!preferredAccount ? <option value="" disabled>Account Pool</option> : null}
-          {accounts.map(option => <option key={option.key} value={option.key}>{option.pool && poolCount === 1 ? 'Account Pool' : option.accountName}</option>)}
-        </select>
-        </label>
+        {accounts && accounts.length > 0 ? <label className="mt-2 flex items-center gap-2">
+          <span className={secondaryText}>Account</span>
+          <select className="min-w-0 flex-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent px-2 py-1 text-sm text-current" value={preferredAccount?.key ?? ''}
+            disabled={disabled || saving} onChange={event => selectModel(event.target.value)}>
+            {!preferredAccount ? <option value="" disabled>Account Pool</option> : null}
+            {accounts.map(option => <option key={option.key} value={option.key}>{option.pool && poolCount === 1 ? 'Account Pool' : option.accountName}</option>)}
+          </select>
+        </label> : null}
+        {provider === 'codex' ? <div className="mt-2" role="group" aria-label="Reasoning effort">
+          <p className={`mb-1 text-xs ${secondaryText}`}>Reasoning effort</p>
+          <div className="flex flex-wrap gap-0.5">
+            {PROVIDER_REASONING_EFFORTS.map(effort => {
+              const selected = effectiveEffort(value, defaults) === effort;
+              return <button type="button" key={effort} aria-pressed={selected} disabled={disabled || saving} onClick={() => selectEffort(effort)}
+                className={`min-h-8 rounded-md px-1.5 text-xs focus-visible:outline focus-visible:outline-2 disabled:opacity-50 ${selected ? 'bg-[var(--aglit-color-raised)] font-medium' : `${secondaryText} hover:bg-[var(--aglit-color-raised)]`}`}>
+                {effortLabel(effort)}
+              </button>;
+            })}
+          </div>
+          {value?.reasoningEffort ? <button type="button" className={`mt-1 text-xs ${secondaryText}`} disabled={disabled || saving} onClick={() => selectEffort('')}>Reset effort</button> : null}
+        </div> : null}
       </details> : null}
-      {provider === 'codex' ? <div className="px-3 py-2" role="group" aria-label="Reasoning effort">
-        <p className={`mb-1 text-xs ${secondaryText}`}>Reasoning effort</p>
-        <div className="flex flex-wrap gap-0.5">
-          {PROVIDER_REASONING_EFFORTS.map(effort => {
-            const selected = effectiveEffort(value, defaults) === effort;
-            return <button type="button" key={effort} aria-pressed={selected} disabled={disabled || saving} onClick={() => selectEffort(effort)}
-              className={`min-h-8 rounded-md px-1.5 text-xs focus-visible:outline focus-visible:outline-2 disabled:opacity-50 ${selected ? 'bg-[var(--aglit-color-raised)] font-medium' : `${secondaryText} hover:bg-[var(--aglit-color-raised)]`}`}>
-              {effortLabel(effort)}
-            </button>;
-          })}
-        </div>
-        {value?.reasoningEffort ? <button type="button" className={`mt-1 text-xs ${secondaryText}`} disabled={disabled || saving} onClick={() => selectEffort('')}>Reset effort</button> : null}
-      </div> : null}
       {error ? <p role="alert" className="px-3 pb-2 text-xs text-red-600">{error}</p> : null}
       <div className="border-t border-[var(--aglit-line-soft)] p-1.5">
         <button type="button" className={rowClass} disabled={disabled || saving} onClick={onAddModels}>
@@ -301,9 +331,6 @@ function ChatModelFieldsContent({ value, defaults, disabled, onChange, catalog, 
 export function ChatModelPicker(props: ChatModelPickerProps) {
   const [open, setOpen] = useState(false);
   const [setupTarget, setSetupTarget] = useState<string | null>(null);
-  const [setupAttempt, setSetupAttempt] = useState(0);
-  // A failed lazy import is cached by React, so each retry needs its own loader.
-  const AgentModelsSettings = useMemo(() => lazy(loadAgentModelsSettings), [setupAttempt]);
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const setupScope = JSON.stringify([props.employeeId, props.deviceId, routeDeviceId, epoch]);
@@ -351,33 +378,14 @@ export function ChatModelPicker(props: ChatModelPickerProps) {
       className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950"
       onClose={() => { setSetupTarget(null); catalog.retry(); close(); }}>
       <div className="p-5">
-        {setupTarget === setupScope ? <AgentSettingsDeviceContext.Provider value={props.deviceId ?? routeDeviceId ?? undefined}>
-          <ModelSetupBoundary key={setupAttempt} onRetry={() => setSetupAttempt(value => value + 1)}>
-          <Suspense fallback={<p role="status">Loading model settings…</p>}>
-            <AgentModelsSettings employeeId={props.employeeId} startWithLocalAccounts remoteDevice={!setupMatchesRoute || (!isMobileNativeRuntimeView() && !isElectronDesktopContext())}
-              onRemoteSignInOpened={() => {
-                // Close this dialog and open that computer's desktop full screen, where the
-                // provider page is waiting. New accounts appear in the picker when it reopens,
-                // since opening it re-reads the catalog.
-                const deviceId = props.deviceId ?? routeDeviceId;
-                setAwaitingAccount({ known: accountIds, until: Date.now() + 600_000 });
-                setSetupTarget(null); catalog.retry(); close();
-                if (!deviceId) return;
-                const url = new URL(buildEmployeeChatPath(props.employeeId), window.location.origin);
-                url.searchParams.set('deviceId', deviceId);
-                url.searchParams.set('desktopFullscreen', '1');
-                const path = `${url.pathname}${url.search}`;
-                window.setTimeout(() => {
-                  // The page already streaming that desktop expands it in place; a route
-                  // change would reconnect the stream and show black until it returns.
-                  const expanded = !window.dispatchEvent(new CustomEvent(EXPAND_DEVICE_DESKTOP_EVENT,
-                    { cancelable: true, detail: { employeeId: props.employeeId, deviceId } }));
-                  if (!expanded && !navigateWithinApp(path)) window.location.assign(path);
-                }, 180);
-              }} />
-          </Suspense>
-          </ModelSetupBoundary>
-        </AgentSettingsDeviceContext.Provider> : <p role="status">The selected computer changed. Reopen this to add accounts or models.</p>}
+        {setupTarget === setupScope ? <ModelAccountSetup employeeId={props.employeeId} deviceId={props.deviceId ?? routeDeviceId ?? undefined}
+          remoteDevice={!setupMatchesRoute || (!isMobileNativeRuntimeView() && !isElectronDesktopContext())}
+          onRemoteSignInOpened={() => {
+            const deviceId = props.deviceId ?? routeDeviceId;
+            setAwaitingAccount({ known: accountIds, until: Date.now() + 600_000 });
+            setSetupTarget(null); catalog.retry(); close();
+            if (deviceId) openModelAccountSetupDesktop(props.employeeId, deviceId);
+          }} /> : <p role="status">The selected computer changed. Reopen this to add accounts or models.</p>}
       </div>
     </Dialog> : null}
   </div>;

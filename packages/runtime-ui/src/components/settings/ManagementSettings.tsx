@@ -26,12 +26,15 @@ import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnection
 import type { RemoteHeaderDeviceOption } from '../aglit/RemoteDeviceSelector';
 import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 import { beginTopLoading } from '../ui/top-loading-bar';
+import { ModelAccountSetup, openModelAccountSetupDesktop } from '../chat/shared/ChatModelPicker';
+import { Dialog } from '../Dialog';
 
 /** The existing administration views share the app's origin, session and device-key store. */
 export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
   const [securityChange,setSecurityChange] = useState<{snapshot:TeamSecuritySnapshot;required:boolean;teamName:string;resolve:(value:TeamSecuritySnapshot)=>void;reject:(error:Error)=>void}|null>(null);
   const container = useRef<HTMLDivElement>(null);
   const [enrollingTeam, setEnrollingTeam] = useState<{ id: string; name: string } | null>(null);
+  const [modelSetup, setModelSetup] = useState<{ deviceId: string; employeeId: string; close: () => void } | null>(null);
   const account = getRemoteUserEmail();
   const [teamDevices, setTeamDevices] = useState<{ account: typeof account; devices: RemoteHeaderDeviceOption[] } | null>(null);
   const connectionWarnings = useEmployeeConnectionWarnings(teamDevices?.account === account ? teamDevices?.devices : undefined);
@@ -155,8 +158,20 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
             return value;
           });
         },
-        mountAccountPool: mountTeamAccountPool,
-        mountCustomModels: (host, team, signal) => mountTeamAccountPool(host, team, signal, true),
+        mountModels: (host, team, signal) => mountTeamAccountPool(host, team, signal, async (device, refreshModels) => {
+          const inventory = await loadRemoteDeviceInventory();
+          if (signal.aborted || !countsCurrent()) return;
+          const target = inventory.devices.find(item => item.deviceId === device.deviceId);
+          if (!target?.employeeId) throw Error('This employee is unavailable. Refresh Teams and try again.');
+          const clear = () => setModelSetup(value => value?.close === close ? null : value);
+          const close = () => {
+            signal.removeEventListener('abort', clear);
+            clear();
+            refreshModels();
+          };
+          signal.addEventListener('abort', clear, { once: true });
+          setModelSetup({ deviceId: target.deviceId, employeeId: target.employeeId, close });
+        }),
         mountPasswords: (host, team, signal, onCount) => mountPasswordList(host, {
           sharedOnly: true, signal, onCount: (count, incomplete) => {
             if (count !== null && countsCurrent()) rememberPasswordCount(team, { count, incomplete });
@@ -231,6 +246,16 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     };
   }, [view]);
   return <div className="space-y-4">
+    {modelSetup && <Dialog isOpen title="Add accounts or models" maxWidth="lg" zIndex={100016} showHeaderIcon={false}
+      className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950" onClose={modelSetup.close}>
+      <div className="p-5">
+        <ModelAccountSetup employeeId={modelSetup.employeeId} deviceId={modelSetup.deviceId} remoteDevice
+          onRemoteSignInOpened={() => {
+            modelSetup.close();
+            openModelAccountSetupDesktop(modelSetup.employeeId, modelSetup.deviceId);
+          }} />
+      </div>
+    </Dialog>}
     {securityChange&&<TeamSecurityChange snapshot={securityChange.snapshot} required={securityChange.required}
       teamLabel={teamLabel(securityChange.snapshot.teamId, securityChange.teamName)}
       onClose={()=>{securityChange.reject(Error('Security change dialog closed. Any verified request remains pending.'));setSecurityChange(null);}}

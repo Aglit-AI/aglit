@@ -11,7 +11,7 @@ import { runRouteTransition } from '@/utils/appNavigation';
 import React, { useCallback, useRef, useState } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User } from 'lucide-react';
+import { FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User, Users } from 'lucide-react';
 import { requestConversationSearch } from '@/utils/conversationSearchHandoff';
 import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 
@@ -138,6 +138,10 @@ export function EmployeePageHeader({
   moreItems.push({
     id: 'account', label: 'Account',
     icon: <User className="h-4 w-4" aria-hidden="true" />, run: openAccount,
+  });
+  moreItems.push({
+    id: 'teams', label: 'Teams',
+    icon: <Users className="h-4 w-4" aria-hidden="true" />, run: () => openSettings('teams'),
   });
   if (onNewTask || newTaskHref) {
     moreItems.push({
