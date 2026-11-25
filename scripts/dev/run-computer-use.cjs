@@ -161,15 +161,18 @@ if(!values['prepare-only']) void (async()=>{
     const command=execFileSync('/bin/ps',['-ww','-p',String(original.pid),'-o','args='],{encoding:'utf8',timeout:5000});
     if(command.trim()!==[executable,app,'--computer-use'].join(' '))throw Error('Source process changed');
    }
-   let warned=false;
+   let waitingReason;
    for(;;){
     const ready=await control(config,'update-status');
     if(ready.pid!==original.pid)throw Error('Source process changed');
-    if(!ready.busy){const result=await control(config,'update-prepare');
-     if(result.pid!==original.pid)throw Error('Source process changed');
-     if(result.quitting)break;
-    }
-    if(!warned){console.error('[dev] Waiting for executing work to finish before normal source shutdown.');warned=true;}
+    // Native preparation checkpoints chats and owns pipeline retirement holds.
+    // A caller-side busy check can prevent that recovery path from ever running.
+    const result=await control(config,'update-prepare');
+    if(result.pid!==original.pid)throw Error('Source process changed');
+    if(result.quitting)break;
+    if(result.activation==='next-launch')throw Error('Native checkpointed restart unavailable; update prepared for next launch');
+    const reason=typeof result.busyReason==='string'?result.busyReason:'native retirement readiness';
+    if(reason!==waitingReason){console.error('[dev] Source shutdown waiting for '+reason+'.');waitingReason=reason;}
     await new Promise(resolve=>setTimeout(resolve,2000));
    }
   }catch{console.error('Could not confirm normal source shutdown; existing work was preserved.');stopping=false;}
