@@ -302,7 +302,7 @@ function latestSourceAdmission(packageName,platform,source,admission){
       if(current!==source){
         // Fetch immutable objects only; preserve the runner's frozen branch,
         // index, working tree and FETCH_HEAD. Rewritten/unrelated master fails.
-        git(['fetch','--no-tags','--no-write-fetch-head','origin','refs/heads/master']);
+        git(['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','--refmap=','origin',current]);
         let base;
         try{base=git(['merge-base',source,current]);}
         catch(error){if(error.status===1)throw Error('release-source-superseded');throw error;}
