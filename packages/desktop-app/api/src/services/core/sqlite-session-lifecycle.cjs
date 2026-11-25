@@ -136,7 +136,8 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
         GROUP BY usage.employee_id, usage.session_id, model`),
       time: database.prepare(`SELECT turns.employee_id AS employeeId, turns.session_id AS sessionId,
         COUNT(*) AS timedTurns, SUM(MAX(0, turns.ended_at - turns.started_at - turns.waiting_ms)) AS workingMs,
-        SUM(turns.waiting_ms) AS waitingMs FROM chat_session_turn_time AS turns
+        -- A reply that takes longer than an hour means nobody was there; count at most an hour of waiting per turn.
+        SUM(MIN(turns.waiting_ms, 3600000)) AS waitingMs FROM chat_session_turn_time AS turns
         JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
         WHERE turns.ended_at IS NOT NULL GROUP BY turns.employee_id, turns.session_id`),
       stuck: database.prepare(`SELECT runs.session_id AS sessionId, COUNT(*) AS count FROM task_runtime_runs AS runs
