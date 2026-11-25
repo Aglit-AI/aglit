@@ -254,9 +254,16 @@ export const nextRemoteDesktopInputControlUiState = (input: {
   return { state: input.incoming, takeControlRequestedAt: null };
 };
 
+// compactWarning is the short line phones show under the Take control button.
+export type RemoteDesktopControlBanner = {
+  showTakeControl: boolean;
+  warning: string | null;
+  compactWarning: string | null;
+};
+
 export const formatRemoteDesktopControlBanner = (
   state: RemoteDesktopInputControlUiState
-): { showTakeControl: boolean; warning: string | null } => {
+): RemoteDesktopControlBanner => {
   const connectedEmails = uniqueRemoteDesktopViewerEmails(state.connectedEmails);
   const owner = normalizeRemoteDesktopViewerEmail(state.ownerEmail);
   const connectedViewerCount = Math.max(
@@ -275,33 +282,37 @@ export const formatRemoteDesktopControlBanner = (
       return {
         showTakeControl: true,
         warning: `${owner} is controlling this desktop`,
+        compactWarning: `${owner} is in control`,
       };
     }
     if (connectedViewerCount > 1) {
       return {
         showTakeControl: true,
         warning: 'This desktop is being controlled from another session',
+        compactWarning: 'Another session is in control',
       };
     }
     return {
       showTakeControl: true,
       warning: 'Take control to use this desktop',
+      compactWarning: null,
     };
   }
   if (viewerOwnsControl && connectedEmails.length >= 2) {
     return {
       showTakeControl: false,
       warning: `Multiple accounts are connected: ${connectedEmails.join(', ')}`,
+      compactWarning: `${connectedEmails.length} accounts connected`,
     };
   }
-  return { showTakeControl: false, warning: null };
+  return { showTakeControl: false, warning: null, compactWarning: null };
 };
 
 export const resolveRemoteDesktopControlBanner = (input: {
   canTakeControl: boolean;
   connected: boolean;
   state?: RemoteDesktopInputControlUiState;
-}): { showTakeControl: boolean; warning: string | null } => {
+}): RemoteDesktopControlBanner => {
   if (input.state) {
     return formatRemoteDesktopControlBanner(input.state);
   }
@@ -309,9 +320,10 @@ export const resolveRemoteDesktopControlBanner = (input: {
     return {
       showTakeControl: true,
       warning: 'Take control to use this desktop',
+      compactWarning: null,
     };
   }
-  return { showTakeControl: false, warning: null };
+  return { showTakeControl: false, warning: null, compactWarning: null };
 };
 
 export const isDemoDesktopStreamDevice = (input: {
@@ -333,6 +345,7 @@ export const DEMO_DEVICE_HIRE_TEAM_CTA_LABEL = 'Ask Milly about hiring a team';
 export type PrimaryDesktopStreamBanner = {
   showTakeControl: boolean;
   warning: string | null;
+  compactWarning: string | null;
   demoWarning: string | null;
   showAskMillyCta: boolean;
 };
