@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const {isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
+const {supervisorLostToRestart}=require('./device-pipeline-closure-inspector.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 // Windows rename over an open file fails transiently (EPERM/EACCES/EBUSY) while
 // antivirus, indexers or our own readers hold a handle. Retry briefly, then remove
@@ -33,6 +34,8 @@ function readPrivate(file){
  * policy leases and TaskService/remote adapters, never grants from child IDs. */
 function createControllerParentBridge(options){
  const handles=new Map(),contexts=new Map(),references=new Map(),proofs=new Map(),supervisors=new Map();
+ // Node keys whose lease the last resume could not restore; diagnostics only.
+ let unrestored=[];
  const stateRoot=path.resolve(options.stateRoot);
  const proofRoot=path.join(stateRoot,'controller-parent-transfers');
  // The worker owns creation of its state directory. A parent mkdir here
@@ -145,6 +148,32 @@ function createControllerParentBridge(options){
       (receipt.exitCode===undefined||Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0);
   }catch{return false;}
  }
+ // A machine restart kills a running command's supervisor before it can write
+ // its terminal receipt, and the lease it ran under lived only in the previous
+ // parent process. Without a terminal receipt no handle can be rebuilt, so the
+ // controller could never activate again. Record that closure once, the way the
+ // supervisor records a command that died: failed, original outcome unknown.
+ // This never takes over a lease: it requires the exact original launch and
+ // receipt, a supervisor born before the current OS boot AND gone from the
+ // process table. A supervisor that may be alive leaves everything untouched.
+ function closeCommandLostToRestart(owner){
+  try{
+   const row=readExternalOwner(owner);
+   if(row?.kind!=='command'||row.task||owner.reference.task||!['running','interrupted'].includes(row.status)||row.closureConfirmed===true)return false;
+   const receipt=originalExternalCommandReceipt(owner,row)?.receipt,identity=receipt?.supervisorIdentity;
+   if(receipt?.status!=='running'||receipt.closureConfirmed===true||receipt.completedAt!==undefined||
+      !identity||identity.pid!==receipt.supervisorPid)return false;
+   const proof=supervisorLostToRestart(identity);
+   if(!proof)return false;
+   const file=path.join(owner.reference.attemptDirectory,'receipt.json'),temporary=file+'.'+crypto.randomUUID()+'.tmp';
+   // The dead supervisor was the only writer; still refuse if the receipt moved.
+   if(hash(readPrivate(file))!==hash(receipt))return false;
+   fs.writeFileSync(temporary,JSON.stringify({...receipt,status:'failed',closureConfirmed:true,completedAt:new Date().toISOString(),
+    error:'This computer restarted at '+proof.bootTime+' while the command was running; the original outcome is unknown.'}),{flag:'wx',mode:0o600});
+   replaceFileSync(temporary,file);
+   return true;
+  }catch{return false;}
+ }
  function liveExternalBuild(owner){
   if(process.platform==='win32')return false;
   try{
@@ -199,6 +228,7 @@ function createControllerParentBridge(options){
    const opaque=reference.parentCustodyReference;
    const match=[...references].find(([,id])=>id===opaque);
    if(!match){
+    closeCommandLostToRestart(owner);
     const mode=closedExternalCommand(owner)?'closed':liveExternalBuild(owner)?'retained':'held-unknown';
     return {mode,binding:hash(reference)};
    }
@@ -254,11 +284,13 @@ function createControllerParentBridge(options){
    else proof=readPrivate(file);
   }catch{}}
   if(!proof||proof.ownersSha256!==input.ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256))throw Error('Same canonical parent ownership transfer proof unavailable');
-  const custodyHandles=[];
+  const custodyHandles=[],missing=[];
   for(const owner of input.owners){
    if(owner.kind!=='external')continue;
    const reference=owner.reference,match=[...references].find(([,id])=>id===reference.parentCustodyReference);
    if(!match){
+    closeCommandLostToRestart(owner);
+    const restored=custodyHandles.length;
     if(closedExternalCommand(owner)||liveExternalBuild(owner))custodyHandles.push({
      attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,
      close:()=>{if(!closedExternalCommand(owner))throw Error('Original terminal native receipt changed');},
@@ -276,15 +308,20 @@ function createControllerParentBridge(options){
       },
      });
     }
+    if(custodyHandles.length===restored&&reference.parentCustodyReference){
+     const nodeKey=reference.request?.nodeKey;
+     missing.push(typeof nodeKey==='string'&&/^[a-z0-9][a-z0-9/-]{0,127}$/.test(nodeKey)?nodeKey:'unknown step');
+    }
     continue;
    }
    const selected=bind(handles.get(match[0]),match[0]);
    custodyHandles.push({attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,close:selected.close,...(selected.revalidate?{revalidate:selected.revalidate}:{})});
   }
+  unrestored=missing.slice(0,3);
   return {...clone(proof),custodyHandles};
  };
  return {options:workerOptions,registerGeneration(verified){
   for(const file of verified.manifest.files)if(/(?:^|\/)device-pipeline-command\.(?:cjs|js)$/.test(file.path))supervisors.set(path.join(verified.root,file.path),file.sha256);
- },inspect:()=>({operations,heldExternalHandles:handles.size})};
+ },inspect:()=>({operations,heldExternalHandles:handles.size,unrestored:[...unrestored]})};
 }
 module.exports={createControllerParentBridge};

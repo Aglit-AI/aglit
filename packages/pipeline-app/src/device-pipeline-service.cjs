@@ -1327,7 +1327,10 @@ function createDevicePipelineService(options = {}) {
   // An interrupted local build (controller crash or OS reboot) keeps its
   // pipeline waiting until native closure is proven. Prove it automatically
   // with the trusted inspector; the original outcome stays unknown and nothing
-  // is replayed. Deploys and other nodes are never touched here.
+  // is replayed. Any other local command (a deploy included) is closed only when
+  // its supervisor was provably lost to a machine restart; without that proof
+  // deploys and other nodes are never touched here.
+  const lostToRestart=options.supervisorLostToRestart||require('./device-pipeline-closure-inspector.cjs').supervisorLostToRestart;
   const closureInspections=new Map();
   async function recoverInterruptedBuilds(value){
     if(typeof inspectBuildClosure!=='function')return;
@@ -1336,13 +1339,16 @@ function createDevicePipelineService(options = {}) {
     if(run.imported||run.historicalOnly)continue;
     for(const command of run.commands){
       const node=run.nodes.find(item=>item.key===command.id),attempt=command.attempts.at(-1);
-      if(!require('./device-pipeline-command-recovery.cjs').BUILD_COMMANDS.has(node?.command)||node.agent||command.status!=='interrupted'||attempt?.kind!=='command'||attempt.closureConfirmed===true)continue;
+      const recovery=require('./device-pipeline-command-recovery.cjs'),build=recovery.BUILD_COMMANDS.has(node?.command)&&command.status==='interrupted';
+      if(!node||node.agent||!['running','interrupted'].includes(command.status)||attempt?.kind!=='command'||attempt.closureConfirmed===true)continue;
       const key=run.id+'\0'+attempt.id,last=closureInspections.get(key);
       if(last&&Date.now()-last<60000)continue;
       closureInspections.set(key,Date.now());
       if(closureInspections.size>256)closureInspections.delete(closureInspections.keys().next().value);
       try{
-        await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input:{pipelineId:value.id,runId:run.id,commandId:command.id,attemptId:attempt.id},attemptDirectory,read,atomic,inspect:inspectBuildClosure,now});
+        const input={pipelineId:value.id,runId:run.id,commandId:command.id,attemptId:attempt.id};
+        if(build)await recovery.recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect:inspectBuildClosure,now});
+        else await recovery.recoverCommandLostToRestart({run,input,attemptDirectory,read,atomic,lost:lostToRestart,now});
         saveRun(run);save();closureInspections.delete(key);
       }catch{/* Unproven closure stays visible as interrupted; retried later. */}
     }

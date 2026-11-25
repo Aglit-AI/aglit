@@ -21,6 +21,11 @@ export function createNativePipelinesRouter(): Router {
         console.warn('[NativePipelines] Runner controller is not active yet', error.message);
         return res.status(503).json({ error: 'The runner Pipeline controller is starting' });
       }
+      // Activation has failed repeatedly: tell the waiting run why, in the controller's own fixed wording.
+      if (typeof error?.message === 'string' && /^Pipeline controller cannot start on [^:]{1,63}: /.test(error.message) && error.message.length <= 320) {
+        console.warn('[NativePipelines] Runner controller cannot start', error.message);
+        return res.status(503).json({ error: error.message });
+      }
       console.error('[NativePipelines] Protected operation denied', error);
       return res.status(403).json({ error: 'Native pipeline authorization or custody denied' });
     }); };
