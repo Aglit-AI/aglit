@@ -404,10 +404,17 @@ function main() {
       } else if (!hasCmake && process.env.AGLIT_BUNDLE_AUDIO_DRIVER !== '1') {
         console.warn('⚠️ [screen-capture-helper] cmake not found: this build will NOT include the Aglit Microphone driver.');
       } else {
-        require('./build-aglit-audio.cjs').buildAglitAudio({
-          outputDirectory: isDevBuild ? devElectronOutputDir : outputDir,
-          development: isDevBuild || screenControlIdentity.environment === 'dev',
-        });
+        try {
+          require('./build-aglit-audio.cjs').buildAglitAudio({
+            outputDirectory: isDevBuild ? devElectronOutputDir : outputDir,
+            development: isDevBuild || screenControlIdentity.environment === 'dev',
+          });
+        } catch (error) {
+          // The driver is optional at run time (the app reports that it is not
+          // included). Only an explicit AGLIT_BUNDLE_AUDIO_DRIVER=1 makes it required.
+          if (process.env.AGLIT_BUNDLE_AUDIO_DRIVER === '1') throw error;
+          console.warn('⚠️ [screen-capture-helper] Aglit Microphone driver build failed; this build will NOT include it:', error && error.message);
+        }
       }
       log('Screen capture helper ready.');
     }
