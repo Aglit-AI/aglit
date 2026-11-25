@@ -32,7 +32,11 @@ function aglitConsentProtected(file,uid,directory) {
 function aglitConsentStart() {
  const home=aglitConsentUser().homedir,uid=process.getuid();
  const root=aglitConsentJoin(home,'Library/Application Support/Aglit Customer Guest');
- const node=aglitConsentJoin(root,'Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node');
+ // A CLI-installed mini computer has no packaged baseline: its resolver runs beneath the installed
+ // runtime's signed Node, which Host setup admits for Accessibility by code requirement.
+ const packaged=aglitConsentJoin(root,'Aglit AI.app');
+ const node=aglitConsentJoin(aglitConsentFs.existsSync(packaged)?packaged:aglitConsentJoin(root,'cli-installation/runtime/Aglit AI.app'),
+  'Contents/Resources/app.asar.unpacked/dist-electron/runtime/node');
  const helper='/Library/Application Support/Aglit AI/managed/native-capture-consent.py';
  for(const file of ['/Library','/Library/Application Support','/Library/Application Support/Aglit AI',aglitConsentDirname(helper)])
   aglitConsentProtected(file,0,true);

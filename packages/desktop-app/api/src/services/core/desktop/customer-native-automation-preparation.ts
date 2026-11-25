@@ -32,7 +32,13 @@ export async function prepareCustomerNativeAutomation(): Promise<void> {
     const development = admittedCustomerDevelopmentSource();
     const executable = development
       ? path.join(development.workspace, 'packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app/Contents/MacOS/Electron')
-      : path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/MacOS/Aglit AI');
+      : (() => {
+        // A CLI-installed mini computer runs the installed runtime, not a packaged baseline.
+        const root = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest');
+        const packaged = path.join(root, 'Aglit AI.app');
+        return path.join(fs.existsSync(packaged) ? packaged : path.join(root, 'cli-installation/runtime/Aglit AI.app'),
+          'Contents/MacOS/Aglit AI');
+      })();
     const assertCurrent = () => {
       development?.assertCurrent();
       if (closing || fs.realpathSync(process.execPath) !== executable ||

@@ -22,6 +22,11 @@ from pathlib import Path
 APP_BUNDLE_ID = "ai.aglit.desktop"
 HELPER_BUNDLE_ID = "ai.aglit.desktop.screen-capture-helper"
 RENDERER_HELPER_BUNDLE_ID = "ai.aglit.desktop.helper.Renderer"
+PACKAGED_PUBLISHER_TEAM_ID = "8DVJD3J343"
+# A CLI-installed mini computer runs the ordinary Computer Use runtime from its
+# own publisher, with the Screen Control helper instead of the packaged one.
+CLI_PUBLISHER_TEAM_ID = "JXF6MR68Q8"
+CLI_HELPER_BUNDLE_ID = "ai.aglit.screen-control"
 CAPTURE_SERVICES = (
     "kTCCServiceScreenCapture",
     "kTCCServiceAudioCapture",
@@ -755,16 +760,17 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         checked_owner, checked_bytes, app, capture_requirement = customer_guest_capture_scope()
         if checked_owner != owner_file or checked_bytes != owner_bytes:
             raise RuntimeError('Customer prompt enrollment changed')
+        helper_bundle_id, publisher = customer_guest_publisher(app)
         verify_permissions(customer_capture_tcc_database(),
-                           [('kTCCServiceScreenCapture', HELPER_BUNDLE_ID, capture_requirement)])
+                           [('kTCCServiceScreenCapture', helper_bundle_id, capture_requirement)])
         if app.is_dir():
             run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
-                 '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(app)], timeout=None)
+                 '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "' + publisher + '"', str(app)], timeout=None)
             node = app / 'Contents/Resources/app.asar.unpacked/dist-electron/runtime/node'
             if node.resolve() != node or node.stat().st_uid != 501 or node.stat().st_mode & 0o022:
                 raise RuntimeError('Original installed customer launcher required')
             run(['/usr/bin/codesign', '--verify', '--strict', '-R',
-                 '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(node)])
+                 '=anchor apple generic and certificate leaf[subject.OU] = "' + publisher + '"', str(node)])
         else:
             node, _ = customer_development_launcher()
         customer_bootstrap_launcher_ancestor(node)
@@ -1431,6 +1437,31 @@ def ensure_guest_keepawake():
     return {"success": True, "mode": "guest-keepawake-only", "installed": installed}
 
 
+def customer_cli_runtime_app(home=None, uid=None):
+    """The CLI-installed runtime of a guest without a packaged Desktop baseline, or None."""
+    home, uid = home or Path.home(), os.getuid() if uid is None else uid
+    root = home / "Library/Application Support/Aglit Customer Guest"
+    if (root / "Aglit AI.app").exists() or (root / "Aglit AI.app").is_symlink():
+        return None
+    app = root / "cli-installation/runtime/Aglit AI.app"
+    if not app.is_dir():
+        return None
+    for directory in (app.parent.parent, app.parent, app):
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022
+                or directory.resolve() != directory):
+            raise RuntimeError("Original installed CLI runtime required")
+    return app
+
+
+def customer_guest_publisher(app, home=None, uid=None):
+    """Capture helper bundle id and publisher team of this installed guest runtime."""
+    cli = customer_cli_runtime_app(home, uid)
+    if cli is not None and app == cli:
+        return CLI_HELPER_BUNDLE_ID, CLI_PUBLISHER_TEAM_ID
+    return HELPER_BUNDLE_ID, PACKAGED_PUBLISHER_TEAM_ID
+
+
 def customer_capture_tcc_database():
     """OS 27 customer capture keeps its existing system grants; never open the
     relocated protected per-user database. Effective capture/input is verified
@@ -1465,6 +1496,8 @@ def customer_guest_capture_scope(home=None, uid=None):
             or any(c not in "aglit-0123456789abcdef" for c in owner["vmId"])):
         raise RuntimeError("Original customer VM enrollment required")
     app = profile.parent / "Aglit AI.app"
+    if not app.is_dir():
+        app = customer_cli_runtime_app(home, uid) or app
     if app.is_dir():
         helper = app / "Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app"
     else:
@@ -1473,7 +1506,8 @@ def customer_guest_capture_scope(home=None, uid=None):
     if helper.resolve() != helper:
         raise RuntimeError("Canonical customer capture helper required")
     run(["/usr/bin/codesign", "--verify", "--strict", str(helper)])
-    _, requirement = signing_details(helper, HELPER_BUNDLE_ID, "8DVJD3J343")
+    helper_bundle_id, publisher = customer_guest_publisher(app, home, uid)
+    _, requirement = signing_details(helper, helper_bundle_id, publisher)
     return owner_file, owner_bytes, app, requirement
 
 
@@ -1603,7 +1637,7 @@ def customer_development_capture_grants(owner_file, owner_bytes):
 def customer_capture_consent_launcher_grant(app):
     """Initial setup only: the protected prompt resolver runs beneath this Node."""
     owner_file, owner_bytes, original_app, _ = customer_guest_capture_scope()
-    if app != original_app or not app.is_dir() or app.resolve() != app:
+    if app != original_app or not app.is_dir() or app.resolve() != app or app == customer_cli_runtime_app():
         raise RuntimeError('Original installed customer consent launcher required')
     run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
          '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(app)], timeout=None)
@@ -1760,6 +1794,8 @@ def inspect_customer_capture_scope():
 
 def bootstrap_customer_guest_permissions(development=False):
     owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
+    if app == customer_cli_runtime_app():
+        raise RuntimeError("CLI customer guest uses its own permission bootstrap")
     ensure_guest_keepawake()
     # Guest power policy is scoped to the verified VM. Never apply it to
     # the physical Host or weaken password/remote-login policy.
@@ -2129,9 +2165,9 @@ def main():
     if args.resolve_customer_capture_prompts_only:
         if len(sys.argv) != 2:
             parser.error("customer capture consent requires its own mode")
-        owner_file, owner_bytes, _, requirement = customer_guest_capture_scope()
+        owner_file, owner_bytes, scope_app, requirement = customer_guest_capture_scope()
         verify_permissions(customer_capture_tcc_database(),
-                           [("kTCCServiceScreenCapture", HELPER_BUNDLE_ID, requirement)])
+                           [("kTCCServiceScreenCapture", customer_guest_publisher(scope_app)[0], requirement)])
         result = resolve_managed_capture_prompts(include_native_codex=True, customer_capture=True)
         if owner_file.read_bytes() != owner_bytes:
             raise RuntimeError("Customer capture enrollment changed")
