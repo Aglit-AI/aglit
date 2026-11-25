@@ -9,6 +9,12 @@ the provider-terminated fanout paths stay disabled by `remote-media-transport-po
   video-only capture instead of only unmuting an element with no audio track. Playback
   starts in the button gesture so browsers can authorize sound. Native capture requests
   `restrictOwnAudio` to avoid sending forwarded microphone playback back to the viewer.
+  The host admits one native system-audio capture at a time, bound to the WebRTC session
+  that started it. Every connection that wants sound for the same display shares that
+  capture (`nativeScreenControlAudio.ts`) and gets its own clone of the track. When the
+  connection that owns the capture closes or reconnects, ownership passes to another
+  connection that still wants sound, so a second viewer or a reconnect does not silence
+  the others.
 - **Viewer microphone** requests local microphone permission only after the viewer enables
   sharing. The host accepts the track only for that explicitly authorized session and
   routes it with `setSinkId` to one installed, recognized virtual cable output. It never
