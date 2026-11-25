@@ -2292,16 +2292,6 @@ const makeRequest = async <T>(
       if (requestEmployeeId && payload && typeof payload === 'object' && !Array.isArray(payload)) {
         (payload as { employeeId?: string }).employeeId = requestEmployeeId;
       }
-      console.debug('[RuntimeAPI] remote request encrypted', {
-        method,
-        path,
-        hasOriginalPayload: originalPayload !== undefined,
-        encrypted: payload?._aglitEncrypted === true,
-        hasEmployeeIdMetadata: Boolean(requestEmployeeId),
-        context,
-        requestSessionId,
-        tokenSnapshotPresent: Boolean(remoteSessionTokenForEncryptedPayload),
-      });
     } catch (encryptError) {
       assertRequestScope();
       throwIfRequestAborted(options?.signal);
@@ -2380,24 +2370,6 @@ const makeRequest = async <T>(
         remoteCredentialDriftRecoveryAttempted: true,
       });
     }
-  }
-  if (isRemoteSessionContext) {
-    console.debug('[RuntimeAPI] remote request headers', {
-      method,
-      path,
-      encryptedHeader: headers['X-Aglit-Encrypted'] ?? headers['x-aglit-encrypted'] ?? null,
-      hasRemoteSessionHeader: Boolean(
-        headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session']
-      ),
-      hasRequestNonce: Boolean(
-        headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce']
-      ),
-      hasRequestSignature: Boolean(
-        headers['x-aglit-request-signature'] ?? headers['X-Aglit-Request-Signature']
-      ),
-      context,
-      requestSessionId,
-    });
   }
   const url = buildUrlForContext(context, path, options);
   // Public pairing/bootstrap creates the session and cannot depend on its AES key.
