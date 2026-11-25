@@ -1,3 +1,4 @@
+import os from 'node:os';
 import type { ComputerMetricsSnapshot } from '@aglit-ai/types';
 
 export type ProviderDispatchResourceGuardMode = 'off' | 'warn' | 'block';
@@ -94,7 +95,15 @@ export const evaluateProviderDispatchResourcePressure = (
   // still swapped out (Agle: 19 of 20 GB swap at load 48-83 read "normal"), so a
   // nearly full swap file is pressure on its own.
   const highSwap = typeof swapPercent === 'number' && swapPercent >= thresholds.swapPercent;
-  const pressured = (highSystemCpu && highCpuCoreSaturation) || highMemory || kernelMemoryPressure || highSwap;
+  // CPU percentages miss a machine that is thrashing on many short-lived processes:
+  // Agle ran eleven chats at load average 59 on 10 cores while reading 74% CPU and
+  // "nominal", so no chat handed work off. A sustained run queue of two runnable
+  // tasks per core is overload by itself. Windows reports no load average.
+  const loadPerCore = process.platform === 'win32' ? null
+    : os.loadavg()[0] / Math.max(1, typeof cpuCoreCount === 'number' && cpuCoreCount > 0 ? cpuCoreCount : os.cpus().length);
+  const highRunQueue = typeof loadPerCore === 'number' &&
+    loadPerCore >= readFiniteNumber(process.env.AGLIT_PROVIDER_DISPATCH_LOAD_PER_CORE, 2);
+  const pressured = (highSystemCpu && highCpuCoreSaturation) || highRunQueue || highMemory || kernelMemoryPressure || highSwap;
   const shouldAlert = mode !== 'off' && pressured;
   const shouldBlock = mode === 'block' && pressured;
   const cpuText =
