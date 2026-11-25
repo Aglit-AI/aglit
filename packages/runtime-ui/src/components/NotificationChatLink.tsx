@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ExternalLink } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { runtimeAPI } from '../api/runtime-api';
 import { usePersistedTaskMetadata } from '../hooks/usePersistedTaskTitle';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
@@ -38,14 +38,18 @@ export function NotificationChatLink({ deviceId, employeeId, sessionId, href, ta
 export function NotificationChatTitleLink({ href, label, onOpen, compact }: {
   href: string; label: string; onOpen?: () => void; compact?: boolean;
 }) {
+  // Compact is a card's title row: the whole row opens the chat, like a list row, with a
+  // hover and pressed background and a trailing chevron.
   return <a href={href} data-managed-chat-link
-    className={`group inline-flex min-w-0 max-w-full items-start gap-1 ${compact ? 'text-xs font-medium' : 'text-sm font-semibold'} leading-5 text-[var(--aglit-color-text)] hover:underline underline-offset-4 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400`}
+    className={`group min-w-0 max-w-full gap-1 leading-5 text-[var(--aglit-color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 ${compact
+      ? '-mx-2 flex w-[calc(100%+1rem)] items-center rounded-lg px-2 py-1 text-xs font-medium transition-colors hover:bg-neutral-500/10 active:bg-neutral-500/15'
+      : 'inline-flex items-start text-sm font-semibold underline-offset-4 hover:underline focus-visible:rounded'}`}
     onClick={event => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       navigateEmployeeChatLink(href, event);
       onOpen?.();
     }}>
-    <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]" title={label}>{label}</span>
-    <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--aglit-color-secondary)] group-hover:text-[var(--aglit-color-text)]" aria-hidden="true" />
+    <span className={`min-w-0 whitespace-normal [overflow-wrap:anywhere] ${compact ? 'flex-1' : ''}`} title={label}>{label}</span>
+    <ChevronRight className={`h-4 w-4 shrink-0 text-[var(--aglit-color-secondary)] transition-transform group-hover:text-[var(--aglit-color-text)] ${compact ? 'group-hover:translate-x-0.5' : 'mt-0.5'}`} aria-hidden="true" />
   </a>;
 }

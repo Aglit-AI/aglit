@@ -132,7 +132,7 @@ function NotificationAge({ at, scope }: { at?: string; scope?: { deviceId: strin
   const time = at ?? (activity.data || undefined);
   const label = ageLabel(time, now);
   if (!label || !time) return null;
-  return <time dateTime={time} title={new Date(time).toLocaleString()} className="shrink-0 whitespace-nowrap tabular-nums">{label}</time>;
+  return <time dateTime={time} title={new Date(time).toLocaleString()} className="block whitespace-nowrap tabular-nums">{label}</time>;
 }
 
 function StageHeader({ chat, error, at, scope }: {
@@ -143,8 +143,8 @@ function StageHeader({ chat, error, at, scope }: {
   scope?: { deviceId: string; employeeId: string; sessionId: string };
 }) {
   return <div className="space-y-1">
-    <div className="flex min-h-7 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
-      <div className="min-w-0 flex-1">{chat}</div>
+    <div className="text-xs text-[var(--aglit-color-secondary)]">
+      {chat}
       <NotificationAge at={at} scope={scope} />
     </div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
