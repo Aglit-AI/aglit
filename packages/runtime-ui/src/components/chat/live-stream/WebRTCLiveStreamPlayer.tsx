@@ -1312,7 +1312,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           state: desktopInputControl,
           isDemoComputer,
         })
-      : { showTakeControl: false, warning: null, demoWarning: null, showAskMillyCta: false };
+      : { showTakeControl: false, warning: null, compactWarning: null, demoWarning: null, showAskMillyCta: false };
   useEffect(() => {
     if (!isFullscreenLike || typeof document === 'undefined') {
       return;
@@ -1777,6 +1777,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const showDesktopControlWarning = Boolean(
     desktopControlBanner.warning && (isFullscreenLike || showEmbeddedDesktopControl)
   );
+  const mobileTakeControlVisible = Boolean(
+    desktopControlBanner.showTakeControl && onTakeDesktopControl && isFullscreenLike
+  );
+  // With the button visible the short line only says who holds control;
+  // without it, the line carries the whole message.
+  const mobileDesktopControlNote = mobileTakeControlVisible
+    ? desktopControlBanner.compactWarning
+    : (desktopControlBanner.compactWarning ?? desktopControlBanner.warning);
   const showDesktopControlStatusRow = Boolean(
     showDesktopControlWarning ||
     (desktopControlBanner.showTakeControl &&
@@ -2129,8 +2137,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 </div>
               ) : null}
               {showDesktopControlStatusRow ? (
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 aglit-stream-status-pill rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm">
-                  {showDesktopControlWarning ? <span>{desktopControlBanner.warning}</span> : null}
+                <div
+                  className={`${
+                    mobileClient
+                      ? 'flex max-w-[min(16rem,calc(100vw-13.5rem))] flex-col items-center gap-1'
+                      : 'flex flex-wrap items-center justify-center gap-x-3 gap-y-1'
+                  } aglit-stream-status-pill rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm`}
+                >
+                  {showDesktopControlWarning && !mobileClient ? <span>{desktopControlBanner.warning}</span> : null}
                   {desktopControlBanner.showTakeControl &&
                   onTakeDesktopControl &&
                   (!mobileClient || isFullscreenLike) ? (
@@ -2170,6 +2184,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     >
                       Take control
                     </button>
+                  ) : null}
+                  {/* Phones: the button first, then a short line that fits between the Back and Annotate controls. */}
+                  {showDesktopControlWarning && mobileClient && mobileDesktopControlNote ? (
+                    <span className="block max-w-full truncate text-[11px] font-normal opacity-80">
+                      {mobileDesktopControlNote}
+                    </span>
                   ) : null}
                 </div>
               ) : null}
