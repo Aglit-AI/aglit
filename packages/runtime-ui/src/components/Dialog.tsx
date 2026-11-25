@@ -122,6 +122,8 @@ export const Dialog = memo(function Dialog({
   // Stay mounted briefly after closing so the dialog can animate out.
   const [present, setPresent] = useState(isOpen);
   const [closing, setClosing] = useState(false);
+  // Dragging a phone sheet down by its top bar: past a short distance or a quick flick, it closes.
+  const [sheetDrag, setSheetDrag] = useState<{ pointerId: number; startY: number; dy: number; startedAt: number } | null>(null);
   useEffect(() => {
     if (isOpen) {
       setPresent(true);
@@ -344,7 +346,10 @@ export const Dialog = memo(function Dialog({
                   : maxWidthClass
             } ${className || ''} ${mobileSheet ? '!mt-0 !self-end' : ''} pointer-events-auto`.trim()}
             style={{
-              height: mobilePage ? viewportSize.height : undefined,
+              // A phone sheet always reaches up to the strip at the top, like a drawer.
+              height: mobilePage ? viewportSize.height
+                : mobileSheet ? `min(92dvh, ${Math.max(320, viewportSize.height - 12)}px)` : undefined,
+              ...(mobileSheet && sheetDrag ? { transform: `translateY(${sheetDrag.dy}px)`, transition: 'none' } : {}),
               maxHeight: mobilePage
                 ? viewportSize.height
                 : compactFullscreen
@@ -366,7 +371,34 @@ export const Dialog = memo(function Dialog({
               if (navigatesAwayFromDialog(event, isCompact || mobilePage)) onClose();
             }}
           >
-            {mobileSheet ? <ResponsiveOverlayGrabber /> : null}
+            {mobileSheet ? (
+              <div
+                className="flex-none cursor-grab touch-none select-none active:cursor-grabbing"
+                data-sheet-drag-handle="true"
+                onPointerDown={event => {
+                  if (event.button !== 0 || (event.target as Element).closest('button, a, input, select, textarea')) return;
+                  try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* capture is best effort */ }
+                  setSheetDrag({ pointerId: event.pointerId, startY: event.clientY, dy: 0, startedAt: Date.now() });
+                }}
+                onPointerMove={event => {
+                  const drag = sheetDrag;
+                  if (!drag || drag.pointerId !== event.pointerId) return;
+                  setSheetDrag({ ...drag, dy: Math.max(0, event.clientY - drag.startY) });
+                }}
+                onPointerUp={event => {
+                  const drag = sheetDrag;
+                  if (!drag || drag.pointerId !== event.pointerId) return;
+                  setSheetDrag(null);
+                  const speed = drag.dy / Math.max(1, Date.now() - drag.startedAt);
+                  if (drag.dy > 96 || (drag.dy > 24 && speed > 0.6)) onClose();
+                }}
+                onPointerCancel={() => setSheetDrag(null)}
+                onClick={event => { if (sheetDrag) event.preventDefault(); }}
+              >
+                <ResponsiveOverlayGrabber />
+                {renderHeader}
+              </div>
+            ) : null}
             {mobilePage ? (
               <div
                 className="flex flex-none items-center gap-3 bg-white px-3 pb-3"
@@ -390,7 +422,7 @@ export const Dialog = memo(function Dialog({
               </div>
             ) : null}
             {/* Header */}
-            {renderHeader}
+            {mobileSheet ? null : renderHeader}
             {!mobilePage && !renderHeader && closeButton ? (
               <div className="absolute top-3 right-3 z-10">{closeButton}</div>
             ) : null}
