@@ -76,19 +76,21 @@ export function TaskAdmissionBanner({
   const reassigning = ['pending', 'staged'].includes(
     record(record(queryClient.getQueryData(queryKey)).task?.reassignment).status
   );
-  // Three p1_task reads per refresh in every visible dock card: refresh from the
-  // task stream at most every 10s.
+  // Three or four p1_task reads per refresh in every dock card. With about twenty
+  // restored cards and a busy task stream, a 10s floor measured about 2,000 p1_task
+  // reads every ten minutes on Agle, most taking over 2s, and approvals queued behind
+  // them. Refresh from the task stream at most once a minute.
   useLiveTaskChanges(
     Boolean(taskId) && identity.ready,
     identity.key,
     // A pending reassignment re-reads on the next task notice instead of every 2.5s.
-    [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 10_000 }],
+    [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 60_000 }],
     queryClient
   );
   const query = useQuery({
     queryKey,
     enabled: Boolean(taskId) && identity.ready,
-    staleTime: 15_000,
+    staleTime: 60_000,
     retry: 1,
     queryFn: async () => {
       if (!taskId) return null;
