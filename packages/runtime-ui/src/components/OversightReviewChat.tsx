@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useQuery } from '@tanstack/react-query';
 import { RuntimeAPI, runtimeAPI, type SendMessageAttachmentInput } from '../api/runtime-api';
 import { p1_todoTools } from '../generated/tool-client';
@@ -37,6 +38,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
+  const todo = useNotificationTodo(row);
   const { deviceId, employeeId, sessionId, taskId } = row;
   const identity = useTaskQueryIdentity(deviceId);
   const draftKey = `review:${row.sessionId}`;
@@ -197,7 +199,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     {canDecide && verified && <ReviewRating onRate={rate} />}
     {canDecide && !verified && <div className="space-y-2">
       <ReviewVerify busy={busy} onComplete={complete} />
-      <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+      <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
       onSendClick={() => void sendChanges()}
       followUpDisabled={busy} isLoadingOverride={busy}

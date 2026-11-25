@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useQuery } from '@tanstack/react-query';
 import { Hand } from 'lucide-react';
 import { RuntimeAPI } from '../api/runtime-api';
@@ -55,6 +56,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
+  const todo = useNotificationTodo(row);
   const draftKey = `stuck:${row.sessionId}`;
   const [draft, setDraft] = useCardDraft(draftKey);
   const [busy, setBusy] = useState<'send' | 'cancel' | 'reassign' | null>(null);
@@ -167,7 +169,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     {replyText && !latestReply.isError && <div data-swipe-ignore className={notificationMessageClass}>
       <MarkdownRenderer content={replyText} />
     </div>}
-    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+    <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
       onSendClick={() => void send()}
       followUpDisabled={locked} isLoadingOverride={busy === 'send'} placeholder="Tell it what to do…" /></div>
