@@ -148,7 +148,8 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
         tools.action AS action, COUNT(*) AS calls, SUM(tools.failed) AS failures FROM chat_session_tool_usage AS tools
         JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
         GROUP BY tools.employee_id, tools.session_id, tools.tool, tools.action`),
-      sessions: database.prepare(benchmarkSessions),
+      // Same chats as the joins above, named the way the reader expects (employeeId, sessionId).
+      sessions: database.prepare(`SELECT employee_id AS employeeId, session_id AS sessionId FROM (${benchmarkSessions})`),
     };
     const scope = { since };
     return {
