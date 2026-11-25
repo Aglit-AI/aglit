@@ -2013,7 +2013,7 @@ export class ChatTool extends ChatInvocationTool {
           employeeId,
           sessionId,
           sessionPath,
-          messageId: args.client_message_id?.trim() || `${sessionId}:timeline:${persistedMessage.sequence}`,
+          messageId: deliveryId,
           userInitiated: false,
         });
         await dispatcher.ready(record);
