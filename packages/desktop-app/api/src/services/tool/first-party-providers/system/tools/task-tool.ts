@@ -844,6 +844,8 @@ export class TaskTool extends BaseTool {
         if (['committed', 'completed'].includes(requestedTask.reassignment.status)) {
           if (!validateGeneratedToolInput('p1_task', args).ok)
             return this.createErrorResult('Invalid forwarded task input.');
+          if (action === 'cancel' && typeof args.complete_session_id === 'string')
+            return await this.cancelReassignedTask(requestedTask, args, context, storage);
           return transfer.forwardReassignedTaskOperation(storage, requestedTask.id, args, context);
         }
         // Before the cutover this computer still owns the task. The same authority
@@ -2923,6 +2925,58 @@ this.notifyTaskCreated(
       action.label.trim()
       ? `${action.label.trim()} finishes`
       : 'The blocking action finishes';
+  }
+
+  /**
+   * Cancel task from Notifications for a task that already moved to another employee.
+   * The receiver owns the execution, and this chat's id means nothing there, so the
+   * receiving task is resolved as cancelled; this computer then closes its fenced
+   * original record. (Forwarding the cancel unchanged was refused by the receiver and
+   * the original stayed active, so the card came back: EFTO-276, 2026-11-24.)
+   */
+  private async cancelReassignedTask(task: Task, args: Record<string, unknown>,
+    context: ToolExecutionContext | undefined, storage: FileStorageManager): Promise<CallToolResult> {
+    const sessionId = args.complete_session_id as string;
+    const employeeId = context?.employeeId;
+    if (!employeeId || context?.sessionId !== sessionId || getTaskDefinitionEmployeeId(task) !== employeeId ||
+        task.isSystemTask || task.kind === 'project' || task.delegatedExecution?.role === 'manager' ||
+        ![task.chatSessionId, task.latestRunChatSessionId].includes(sessionId)) {
+      return this.createErrorResult('The original employee and task chat are required to terminate this task.');
+    }
+    assertCanonicalChatScope({
+      userDataPath: storage.userDataPath,
+      sessionId, authorizedEmployeeId: employeeId,
+      requiredTaskId: task.id, requirePersistedScope: true,
+    });
+    const reason = 'Cancelled from Notifications; remaining work was cancelled.';
+    const transfer = await import('../../../../devices/task-reassignment');
+    const forwarded = await transfer.forwardReassignedTaskOperation(storage, task.id, {
+      action: 'update', taskId: task.id, status: 'completed', resolution: 'cancelled', resolutionNote: reason,
+      ...(typeof args.x_aglit_ai_tool_reason === 'string' ? { x_aglit_ai_tool_reason: args.x_aglit_ai_tool_reason } : {}),
+    }, context);
+    if (forwarded.isError) return forwarded;
+    // The receiver confirmed. Its outcome is mirrored here when it can be read back;
+    // otherwise the confirmed cancellation closes the original record directly.
+    const source = await this.taskService.getTaskForLifecycle(task.id);
+    if (source && source.status !== 'completed') {
+      await this.taskService.updateTask(task.id, { status: 'completed', nextRunAt: null,
+        resolution: 'cancelled', resolutionNote: reason } as Parameters<TaskService['updateTask']>[1]);
+    }
+    const closed = await this.taskService.getTaskForLifecycle(task.id);
+    if (closed && closed.status !== 'completed')
+      return this.createErrorResult('The task was cancelled on the receiving employee, but this original record could not be verified as completed.');
+    try {
+      const todos = container.resolve(SessionTodoService);
+      const summary = await todos.getSummary(employeeId, sessionId);
+      for (const item of summary.unresolvedItems) {
+        if (item.type !== 'message') await todos.markCancelled(employeeId, sessionId, item.id, 'no_longer_needed', reason);
+      }
+    } catch (error) {
+      console.warn('[TaskTool] To-dos of the original chat were not cancelled for ' + task.id + ': ' +
+        (error instanceof Error ? error.message : 'unknown'));
+    }
+    if (closed) this.notifyTaskUpdated(materializeTaskForOutput(closed), context?.publicApiAccessToken);
+    return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id, cancelled: true });
   }
 
   private async cancelTask(args: TaskToolArgs): Promise<CallToolResult> {
