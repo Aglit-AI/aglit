@@ -18,11 +18,20 @@ const runnerWaitReasons=Object.freeze([
  // Lets a publication step wait out an update drain instead of failing on a generic refusal.
  'Original controller is draining',
 ]);
+// A runner whose controller keeps failing to activate names itself and a fixed
+// reason. The shape is closed: computer name, then plain words and step keys.
+const controllerCannotStart=/^Pipeline controller cannot start on [A-Za-z0-9][A-Za-z0-9 ._-]{0,62}: [A-Za-z0-9][A-Za-z0-9 .,;()\/-]{0,239}$/;
+function controllerCannotStartMessage(computer,reason){
+ const name=String(computer||'').replace(/\.(?:local|lan|localdomain)$/i,'').replace(/[^A-Za-z0-9 ._-]/g,'').slice(0,63)||'this runner';
+ const message='Pipeline controller cannot start on '+name+': '+String(reason||'');
+ return controllerCannotStart.test(message)?message:undefined;
+}
 function runnerWaitReason(error){
  const message=typeof error?.message==='string'?error.message:'';
  // Runner replies arrive wrapped by the managed-device transport with their HTTP status.
  const relayed=/^Managed-device Realtime request failed \(503\): (.+)$/.exec(message)?.[1];
- return runnerWaitReasons.includes(message)?message:runnerWaitReasons.includes(relayed)?relayed:undefined;
+ const allowed=value=>typeof value==='string'&&(runnerWaitReasons.includes(value)||controllerCannotStart.test(value));
+ return allowed(message)?message:allowed(relayed)?relayed:undefined;
 }
 // Promotion conflicts contain only fixed policy text and validated plan keys.
 // Keep arbitrary controller exceptions and private native output off IPC.
@@ -75,4 +84,4 @@ function parseMessage(input,channel){
  if(input.type==='return'&&(Object.hasOwn(input,'value')===Object.hasOwn(input,'error')||input.error!==undefined&&(typeof input.error!=='string'||input.error.length>512)))throw Error('Invalid controller IPC response');
  return input;
 }
-module.exports={VERSION,MAX_BYTES,MAX_PENDING_BYTES,MAX_PENDING,methods,controls,callbacks,parseMessage,randomUUID,runnerWaitReason,promotionConflictMessage};
+module.exports={VERSION,MAX_BYTES,MAX_PENDING_BYTES,MAX_PENDING,methods,controls,callbacks,parseMessage,randomUUID,runnerWaitReason,controllerCannotStartMessage,promotionConflictMessage};

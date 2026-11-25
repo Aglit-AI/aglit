@@ -6,7 +6,21 @@ const {createControllerParentBridge}=require('./pipeline-controller-parent-bridg
 const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
 const {createControllerParentRetention}=require('./pipeline-controller-custody.cjs');
 const {createControllerSelection}=require('./pipeline-controller-selection.cjs');
-const {methods,callbacks,randomUUID}=require('./pipeline-controller-protocol.cjs');
+const {methods,callbacks,randomUUID,controllerCannotStartMessage}=require('./pipeline-controller-protocol.cjs');
+// Activation is retried every few seconds; this many failures in a row (about a
+// minute) is no longer "starting".
+const ACTIVATION_FAILURE_LIMIT=12;
+// The name people use for this computer. On a Mac the kernel hostname is often
+// the model ("MacBookAir.localdomain"); its local host name is the fleet name.
+let computerName;
+function localComputerName(){
+ if(computerName)return computerName;
+ let name='';
+ if(process.platform==='darwin'){
+  try{name=require('node:child_process').execFileSync('/usr/sbin/scutil',['--get','LocalHostName'],{encoding:'utf8',timeout:3000,maxBuffer:1024,stdio:['ignore','pipe','ignore']}).trim();}catch{/* Fall back to the hostname. */}
+ }
+ return computerName=name||require('node:os').hostname();
+}
 function readyControllerRelocation(stateRoot,selected,candidate){
  const crypto=require('node:crypto'),files=require('../../../scripts/deploy/package-receipt-files.cjs');
  const {validateManifest}=require('./pipeline-controller-manifest.cjs');
@@ -68,6 +82,17 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  const bridge=createControllerParentBridge({...options,stateRoot});
  let active,resident,transition=Promise.resolve(),stopped=false,phase='idle',inFlight=0,pendingClose,parentDrain,pendingRetirement,retainedOwners=false;
  const error=()=>Error('Pipeline controller unavailable during verified handoff; inspect durable execution evidence');
+ // Callers waiting on this runner get the reason once activation keeps failing.
+ // Only fixed text and validated step keys are reported; the cause stays in the log.
+ let activationFailures=0;
+ const unavailable=()=>{
+  if(active||stopped||activationFailures<ACTIVATION_FAILURE_LIMIT)return error();
+  const steps=bridge.inspect().unrestored||[];
+  const message=controllerCannotStartMessage(localComputerName(),steps.length
+   ?'a step that was running before a restart cannot be confirmed closed ('+steps.join(', ')+')'
+   :'activation failed '+Math.min(activationFailures,999)+' times in a row; see controller-worker.log on that computer');
+  return message?Error(message):error();
+ };
  const selection=nativeMetadata?.selection||createControllerSelection(selectionFile);
  const persist=(value,expected)=>selection.write(value,expected);
 
@@ -138,13 +163,14 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   phase='activating';
   let actual;next.activationCallState='pending';
   try{actual=await next.peer.call('activate',[{binding,receipt:receipt||null}]);next.activationCallState='settled';}
-  catch(cause){next.activationCallState=isControllerReturnedError(cause)?'settled':'unknown';throw cause;}
+  catch(cause){next.activationCallState=isControllerReturnedError(cause)?'settled':'unknown';activationFailures++;throw cause;}
   if(!actual||!/^[a-f0-9]{64}$/.test(actual.stateSha256)||actual.previousStateSha256!==binding.previousStateSha256||
    JSON.stringify(actual.binding)!==JSON.stringify(binding)||actual.occurrence?.pid!==next.child.pid||
    actual.occurrence.birth!==(nativeMetadata?await nativeMetadata.identity(next.child.pid):nativeProcessIdentity(next.child.pid)).birth)
    throw Error('Exact durable activation, catalog and actual worker occurrence required');
   next.revision={stateSha256:actual.stateSha256};
   await persist({version:1,phase:'ready',candidate,activation:binding,stateSha256:actual.stateSha256,occurrence:actual.occurrence});
+  activationFailures=0;
   return next.revision;
  }
  async function reconcilePrepared(selected,replacement){
@@ -470,7 +496,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  }
  const readMethods=new Set(['listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','getNativeAuthorization','getNativeBinding','getExternalNodeReceipt','getExternalNodeLog','getCommittedPhysicalHostOwner','getLegacyAdoptionReceipt','getNativeSupervisorCustody']);
  const facade={};
- for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(error());const callId=Symbol();parentCalls.set(callId,Date.now());inFlight++;return active.peer.call(method,args).finally(()=>{parentCalls.delete(callId);inFlight--;});};
+ for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(unavailable());const callId=Symbol();parentCalls.set(callId,Date.now());inFlight++;return active.peer.call(method,args).finally(()=>{parentCalls.delete(callId);inFlight--;});};
  // The API's existing synchronous lifecycle start is intentionally passive: the
  // selected immutable worker begins only through readiness-checked adopt().
  facade.start=()=>{};

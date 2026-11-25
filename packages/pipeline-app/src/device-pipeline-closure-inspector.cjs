@@ -54,4 +54,38 @@ async function inspectInterruptedBuildClosure(input){
     return {closed:true,evidenceSha256:sha({...evidence,method:'pid-reused',currentBirth:actual.birth}),observedAt};
   return refuse('supervisor may be alive');
 }
-module.exports={inspectInterruptedBuildClosure,currentBootTime};
+// Boot instant for the restart proof below. Windows has no boot-time file to read,
+// so it is derived from the kernel uptime and given a wide margin by the caller.
+function restartBootTime(){
+  if(process.platform!=='win32')return currentBootTime();
+  try{
+    const uptime=require('node:os').uptime(),boot=Date.now()-Math.round(uptime*1000);
+    return Number.isFinite(uptime)&&uptime>0&&Number.isSafeInteger(boot)&&boot>0?boot:null;
+  }catch{return null;}
+}
+/**
+ * Proves a recorded supervisor occurrence was lost to a machine restart. BOTH
+ * facts are required, so a live process is never reported lost:
+ *  - its recorded birth predates the current OS boot (1 s margin; 2 min on
+ *    Windows, where boot is derived from uptime), and
+ *  - its pid no longer exists, or now belongs to a different native birth.
+ * Returns {bootTime} or null. Unknown boot time, unknown birth, an unreadable
+ * process table and every other doubt return null.
+ */
+function supervisorLostToRestart(recorded){
+  try{
+    if(!recorded||typeof recorded!=='object'||!Number.isSafeInteger(recorded.pid)||recorded.pid<=1||recorded.pid===process.pid||recorded.pid===process.ppid)return null;
+    const born=birthTime(recorded.birth),boot=restartBootTime();
+    if(!Number.isFinite(born)||boot===null||born+(process.platform==='win32'?120000:1000)>=boot)return null;
+    if(process.platform==='win32'){
+      const qualified=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}0Z$/.test(value);
+      const actual=require('./windows-process-native.cjs').processInfo(recorded.pid);
+      if(actual.alive!==false&&!(actual.alive===true&&qualified(actual.birth)&&qualified(recorded.birth)&&actual.birth!==recorded.birth))return null;
+    }else if(processExists(recorded.pid)){
+      const actual=nativeProcessIdentity(recorded.pid);
+      if(typeof actual.birth!=='string'||!actual.birth||actual.birth===recorded.birth)return null;
+    }
+    return {bootTime:new Date(boot).toISOString()};
+  }catch{return null;}
+}
+module.exports={inspectInterruptedBuildClosure,currentBootTime,supervisorLostToRestart};
