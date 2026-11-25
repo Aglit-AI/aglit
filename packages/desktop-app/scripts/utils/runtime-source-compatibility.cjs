@@ -106,7 +106,8 @@ const SHIPPED_ELSEWHERE = new Set(['chrome-extension', 'desktop-app', 'host-app'
 function laneDefaultNeedsNative(file) {
   if (/^packages\/(?:host-app\/electron|public-api\/company-assets)\//.test(file)) return true;
   if (file.startsWith('packages/')) return changedSourceNeedsNativeRelease(file);
-  return !(file.startsWith('docs/') || file.startsWith('scripts/staging/') || file === 'AGENTS.md');
+  // nx.json is task-graph and cache configuration; it is never packaged.
+  return !(file.startsWith('docs/') || file.startsWith('scripts/staging/') || file === 'AGENTS.md' || file === 'nx.json');
 }
 // Real native artifacts and the retained supervisor/publisher closure. Unlike
 // IMMUTABLE_BOUNDARY this does not match a bare "native" in a JS file name.
@@ -225,6 +226,7 @@ function retainedWorkspacePackages(baselineRoot) {
 // rule), the bundled Python venv requirements, types branding/scripts and
 // schemas (the retained SDK bundles generated schema copies), and native leaves.
 const OVERLAY_NATIVE = /^packages\/runtime-api\/python\/[^/]*requirements[^/]*$|^packages\/types\/(?:assets|scripts|schema)\//;
+const PACKAGE_DOCUMENT = /^packages\/[^/]+\/(?:README|CHANGELOG)\.md$/;
 function stagingLaneNativeInputs({ repo, from, to, baselineRoot }) {
   const { execFileSync } = require('node:child_process');
   if (![from, to].every(value => /^[a-f0-9]{40}$/.test(value || ''))) throw Error('Exact lane sources required');
@@ -239,6 +241,10 @@ function stagingLaneNativeInputs({ repo, from, to, baselineRoot }) {
   };
   return file => {
     if (!releaseInput(file) || /(?:^|\/)\.aglit\//.test(file)) return false;
+    // A package's own README/CHANGELOG is inert text even where npm keeps it in
+    // a retained node_modules copy. Other Markdown (skills, prompts) can be read
+    // at runtime and keeps the rules below.
+    if (PACKAGE_DOCUMENT.test(file)) return false;
     if (/(?:^|\/)package\.json$/.test(file)) return manifestChangeIsNative(show(from, file), show(to, file));
     if (file.startsWith('scripts/')) {
       if (file.startsWith('scripts/install/')) return true;
