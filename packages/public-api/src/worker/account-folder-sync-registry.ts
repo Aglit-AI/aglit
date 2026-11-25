@@ -72,7 +72,11 @@ async function accountFolderIds(env: Context['env'], ownerId: string, saved?: st
   }
   const ids=[...new Set([...(indexed??[]),...listed,...(saved?[saved]:[])])].sort();
   if(ids.length>FOLDER_INDEX_LIMIT)throw Error('Account folder index is too large');
-  if(!indexed||ids.length!==indexed.length)await env.USER_TUNNELS.put(accountFolderIndexKey(ownerId),JSON.stringify(ids));
+  // The index is only an optimization: a failed write (for example an exhausted daily
+  // write quota) must not fail the read that already has a fresh list.
+  if(!indexed||ids.length!==indexed.length)
+    await env.USER_TUNNELS.put(accountFolderIndexKey(ownerId),JSON.stringify(ids)).catch((error: unknown)=>
+      console.warn("[AccountFolderIndex] Index write failed",{error:error instanceof Error?error.name:"unknown"}));
   return ids;
 }
 export async function listAccountFolders(c: Context, ownerId: string, ids: string[], email?: string) {
