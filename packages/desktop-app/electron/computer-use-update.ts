@@ -35,13 +35,6 @@ export function createComputerUseUpdateControl(deps: {
   let restartScheduled = false;
   let pipelinePreparationPending = false;
   let retirementHeld = false;
-  // Dev source rebuilds land every few minutes while agents are mid-turn. There,
-  // a reload waits for running provider turns (up to 10 minutes) instead of
-  // stopping them for recovery to requeue; then it proceeds as before.
-  // Staging and Production updates are unchanged.
-  const devSource = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot);
-  const DEV_WORK_WAIT_MS = 10 * 60_000;
-  let devWaitingSince: number | null = null;
   // Name every deferred restart. The CLI stages the update and shows this
   // reason; runtime.log (stderr) records each change of reason once.
   let waiting: { reason: string; since: string } | null = null;
@@ -80,12 +73,6 @@ export function createComputerUseUpdateControl(deps: {
         return { ...state, quitting: false, activation: 'next-launch' };
       if (retirementHeld) return deferred(state, 'pipeline restoration after a failed retirement');
       if (pipelinePreparationPending) return deferred(state, 'pipeline owners to close');
-      if (devSource && !restartScheduled) {
-        const working = state.activeProviderInvocations > 0 || state.activeFolderSyncTransfers > 0;
-        devWaitingSince = working ? devWaitingSince ?? Date.now() : null;
-        if (working && Date.now() - devWaitingSince! < DEV_WORK_WAIT_MS) return deferred(state, 'running agent turns');
-        devWaitingSince = null;
-      }
       if (!restartScheduled) {
         // Close admission and positively release pipeline owners before retiring
         // this API parent. An unstarted/unavailable controller is not an empty one.
@@ -100,6 +87,10 @@ export function createComputerUseUpdateControl(deps: {
           // reason the updater shows (it stays stable while the same hold lasts).
           const message = error instanceof Error ? error.message : '';
           const held = /held since (\S+?)[ ;)]/.exec(message)?.[1], retry = /retrying at (\S+)$/.exec(message)?.[1];
+          // The controller defers an update, without holding anything, while a
+          // release is running. Say so: the device is behind on purpose.
+          const releasing = /deferred while \d+ pipeline run\(s\) are working; installs when idle \(deferred since (\S+?),/.exec(message)?.[1];
+          if (releasing) return deferred(state, `a running release to finish (update deferred since ${releasing}; installs when idle)`, error);
           return deferred(state, held && !retry ? `pipeline owners to close (new steps held since ${held})`
             : retry ? `queued pipeline work before the next attempt at ${retry}` : 'pipeline owners to close', error);
         }

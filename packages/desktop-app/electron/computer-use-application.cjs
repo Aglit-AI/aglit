@@ -124,10 +124,7 @@ function createApplicationControl(options) {
     }
     if (input.action !== 'application-activate' || prepared?.archive !== input.archive_sha256)
       throw Error('Prepare this signed application before activation');
-    const drain = await options.drain();
-    // Viewers reconnect after the signed application restarts.
-    if (drain.activeProviderInvocations !== 0)
-      return { activated: false, busy: true };
+    // The native relaunch checkpoints and retires active turns for recovery.
     // Reverify every byte against the sealed key/native baseline immediately
     // before committing the selector. A failed candidate leaves the current one.
     const selection = await prepareApplication({ ...options, archive });
