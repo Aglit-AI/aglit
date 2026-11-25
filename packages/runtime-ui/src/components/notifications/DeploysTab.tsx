@@ -8,7 +8,9 @@ import { p1_systemTools } from '../../generated/tool-client';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
+import { useWebChatDockStore } from '../../stores/webChatDockStore';
 import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
+import { readLastUsedProject, rememberLastUsedProject } from '../chat/new-chat/useNewChatProjectDirectory';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
 type Project = Computer & { key: string; projectName: string; path: string };
@@ -26,10 +28,10 @@ const outcomeOf = (status: string): StepRow['outcome'] | null =>
   status === 'succeeded' ? 'succeeded' : status === 'failed' || status === 'interrupted' ? 'failed'
     : status === 'running' || status === 'preparing' ? 'running' : status === 'blocked' || status === 'queued' ? 'waiting' : null;
 const verb: Record<StepRow['outcome'], string> = { succeeded: 'succeeded', failed: 'failed', running: 'running', waiting: 'waiting' };
-const lastProjectKey = 'aglit.notifications.deploys.project';
 const action = 'flex min-h-14 w-full items-center gap-3 rounded-2xl border border-[var(--aglit-color-border)] px-3 py-2 text-left hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
 export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
+  const account = useWebChatDockStore(state => state.accountScopeKey);
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const computers: Computer[] = devices.flatMap(device => device.employeeId
     ? [{ deviceId: device.deviceId, employeeId: device.employeeId, name: device.deviceName?.trim() || device.deviceId }] : []);
@@ -55,14 +57,17 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
   })) });
   const projects = catalogs.flatMap(query => query.data ?? []);
   const loadingProjects = catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
-  const [selectedKey, setSelectedKey] = useState<string | undefined>(() => {
-    try { return localStorage.getItem(lastProjectKey) ?? undefined; } catch { return undefined; }
-  });
+  const [selection, setSelection] = useState<{ account: typeof account; key: string }>();
   const choose = (key: string) => {
-    setSelectedKey(key);
-    try { localStorage.setItem(lastProjectKey, key); } catch { /* remembered for this visit only */ }
+    const project = projects.find(project => project.key === key);
+    if (!project) return;
+    setSelection({ account, key });
+    rememberLastUsedProject(account, project.deviceId, project.path);
   };
-  const selected = projects.find(project => project.key === selectedKey) ?? projects[0];
+  const preferred = readLastUsedProject(account);
+  const selectedKey = selection?.account === account && selection ? selection.key
+    : preferred && `${preferred.deviceId}:${preferred.path}`;
+  const selected = projects.find(project => project.key === selectedKey) ?? (loadingProjects ? undefined : projects[0]);
 
   const histories = useQueries({ queries: computers.map(computer => ({
     queryKey: ['deploys-steps', identity.key, computer.deviceId, computer.employeeId],
