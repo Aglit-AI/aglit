@@ -59,14 +59,38 @@ function consumingUpload(built,marker,selectedReceiptSha256) {
     (u.runtimeVersion===undefined||typeof u.runtimeVersion==='string'&&u.runtimeVersion.length<=256&&!/[\x00-\x1f\x7f]/.test(u.runtimeVersion))&&
     archive&&u.archiveSha256===archive.sha256&&built.assets.every(a=>marker.removed.some(r=>r.path===a.name));
 }
-function pendingSelectorBudget(sourceRoot,platform,environment) {
+// A candidate whose publication never happened (a failed, cancelled or superseded
+// run, or a stage nobody promoted) used to hold its output selection for ever, so
+// four of them stopped every later build. When all selections are taken, the
+// oldest candidates that are not this build's own source and have been untouched
+// for SUPERSEDED_MS give theirs up: the payload goes, receipts and logs stay beside
+// payload-retired.json, and the selector moves to .deploy-state/retired-selectors.
+// Promoting such a candidate later needs a rebuild of that commit.
+const SUPERSEDED_MS=90*60_000;
+function retireSupersededCandidate(directory,candidate){
+  const {file,held,built}=candidate;
+  need(/[\\/](?:github-build-|customer-)[^\\/]+(?:[\\/]artifacts)?$/.test(built.directory),'Reserved package output directory required');
+  files.unchanged(file,held);
+  const retiredAt=new Date().toISOString(),note={kind:'aglit-superseded-candidate-retired-v1',retiredAt,sourceCommit:built.source,version:built.version,
+    selector:path.basename(file),buildReceiptSha256:held.sha256,reason:'All Desktop output selections were pending; this superseded candidate released its selection. Rebuild this commit before promoting it.'};
+  if(fs.existsSync(built.directory)){
+    for(const name of fs.readdirSync(built.directory))if(!/\.(?:json|ya?ml|log|blockmap)$/.test(name))fs.rmSync(path.join(built.directory,name),{recursive:true,force:true});
+    fs.writeFileSync(path.join(built.directory,'payload-retired.json'),JSON.stringify(note)+'\n',{mode:0o600});
+  }
+  const retired=path.join(directory,'retired-selectors');fs.mkdirSync(retired,{recursive:true,mode:0o700});
+  const stamp=retiredAt.replace(/[^0-9]/g,'').slice(0,14);
+  fs.writeFileSync(path.join(retired,path.basename(file)+'.'+stamp+'.note.json'),JSON.stringify(note)+'\n',{mode:0o600});
+  fs.renameSync(file,path.join(retired,path.basename(file)+'.'+stamp));
+  console.warn('Released the output selection of superseded Desktop candidate '+built.source.slice(0,10)+' ('+built.version+'); rebuild it before promoting.');
+}
+function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   const directory=path.join(sourceRoot,'.deploy-state'),suffix=(environment?'-'+environment.environment:'')+'-package.json';
   const maximum=require('./package-output-slots.cjs').MAX,deadline=Date.now()+30000;
   need(Number.isInteger(maximum)&&maximum>0&&maximum<=32,'Closed native package output bound required');
   const entries=[],inventory=fs.opendirSync(directory);let observed=0;
   try{for(let entry;(entry=inventory.readSync())!==null;){need(++observed<=65536&&Date.now()<deadline,'Bounded Desktop selector inventory required');entries.push(entry.name);}}
   finally{inventory.closeSync();}
-  entries.sort();let pending=0;
+  entries.sort();let pending=0;const candidates=[];
   for(const name of entries){
     need(Date.now()<deadline,'Desktop selector inventory deadline reached; preserve pending candidates');
     if(!new RegExp('^desktop-app-[a-f0-9]{40}'+suffix.replaceAll('.','\\.')+'$').test(name))continue;
@@ -80,7 +104,17 @@ function pendingSelectorBudget(sourceRoot,platform,environment) {
       try{fs.lstatSync(asset);return false;}catch(error){if(error.code!=='ENOENT')throw error;return true;}
     });
     files.unchanged(file,held);if(marker)files.unchanged(path.join(built.directory,'uploaded-artifacts-deleted.json'),marker);
-    if(!consumed)pending++;
+    if(!consumed){pending++;candidates.push({file,held,built,modified:fs.statSync(file).mtimeMs});}
+  }
+  if(pending>=maximum&&options.retireSuperseded){
+    let current;try{current=sourceHead(sourceRoot,false);}catch{}
+    for(const candidate of candidates.sort((a,b)=>a.modified-b.modified)){
+      if(pending<maximum)break;
+      if(!current||candidate.built.source===current||Date.now()-candidate.modified<SUPERSEDED_MS)continue;
+      retireSupersededCandidate(directory,candidate);pending--;
+    }
+  }
+  {
     if(pending>=maximum)throw Object.assign(Error('Pending Desktop source candidates occupy all '+maximum+' output selections; preserve their bytes until consuming publication or legitimate owner resolution'),{code:'DESKTOP_PENDING_SELECTOR_CAPACITY',capacityReason:'pending-selectors',pending,maximum});
   }
   return {pending,maximum};
@@ -140,8 +174,8 @@ async function reserveSelectorBudget(sourceRoot,packageName,platform,environment
     original=check();db=new DatabaseSync(file);
     db.exec('PRAGMA busy_timeout=0; PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE');locked=true;check();
     need(db.prepare('SELECT name FROM sqlite_schema LIMIT 1').get()===undefined,'Desktop selection lock must contain no application schema');
-    const budget=pendingSelectorBudget(sourceRoot,platform,environment);
-    for(const scope of additionalEnvironments)pendingSelectorBudget(sourceRoot,platform,scope);
+    const budget=pendingSelectorBudget(sourceRoot,platform,environment,{retireSuperseded:true});
+    for(const scope of additionalEnvironments)pendingSelectorBudget(sourceRoot,platform,scope,{retireSuperseded:true});
     check();
     return {close,check,budget};
   }catch(error){try{close();}catch{}throw error;}
