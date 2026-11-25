@@ -10,6 +10,8 @@ export function TaskLifecycleCard({ metadata, employeeName }: { metadata: unknow
       (event.action !== 'created' && event.action !== 'paused') ||
       typeof event.actorLabel !== 'string' || !event.actorLabel ||
       typeof event.eventId !== 'string') return null;
+  // A pause the runtime made by itself is not a person's action; the task's status shows it.
+  if (event.action === 'paused' && event.actorLabel === 'System') return null;
   const Icon = event.action === 'created' ? GitBranch : PauseCircle;
   const actorLabel = event.action === 'created' && event.actorLabel === 'System'
     ? employeeName?.trim() || event.actorLabel : event.actorLabel;
