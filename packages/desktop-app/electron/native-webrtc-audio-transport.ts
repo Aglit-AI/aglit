@@ -49,7 +49,7 @@ export function createNativeWebRtcAudioTransport() {
         return {success:true, audioCaptureId:id};
       } catch (error) {
         // The viewer only sees a generic notice; keep the real cause in the app log.
-        console.warn("[ScreenControlAudio] Speaker capture did not start:", error instanceof Error ? error.message : String(error));
+        console.error("[ScreenControlAudio] Speaker capture did not start:", error instanceof Error ? error.message : String(error));
         await entry.close(); throw error;
       }
     }

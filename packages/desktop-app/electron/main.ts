@@ -6877,7 +6877,7 @@ const registerAppLevelIpcHandlers = () => {
     if (!isOriginalCaptureHostFrame(event.sender, event.senderFrame)) throw Error('Original capture host required');
     const text = (value: unknown) => typeof value === 'string' ? value.slice(0, 200) : '';
     if (payload?.ok === true) console.info('[ViewerMicrophone] Routed to', text(payload.device));
-    else console.warn('[ViewerMicrophone] Not routed:', text(payload?.message));
+    else console.error('[ViewerMicrophone] Not routed:', text(payload?.message));
     return { success: true };
   });
   ipcMain.removeHandler('remote-desktop:setup-microphone-cable');
