@@ -8,7 +8,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {execFile,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {FileStorageManager} from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import type {ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
+import {computerSetupDefaultDiskGB,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {customerVmResourceLimits,parseCustomerVmResources} from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-store-guest.schema.json';
 import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
@@ -171,7 +171,7 @@ export class CustomerMacStoreConsumer {
           await fs.promises.writeFile(zip,fs.readFileSync(this.deps.admission.bootstrapArchive),{flag:'wx',mode:0o600});
         }
         if(digest(this.held(zip,1048832))!==(next.bootstrapStarted?configuration.bootstrapArchiveSha256:this.deps.admission.bootstrapArchiveSha256))throw denied();
-        next.state='bootstrapping';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Starting your mini computer…'});await this.start(next);await this.enroll(next,owner);
+        next.state='bootstrapping';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Starting your mini computer…'});await this.start(next);await this.enroll(next,owner);await this.growNewDisk(next);
         return{vmId:next.vmId,restoreId:next.nativeVmId};
       }catch(error){next.state='interrupted';await this.save(next,this.cancellation.signal.aborted);throw error}
     })();this.pending=operation;
@@ -211,6 +211,28 @@ export class CustomerMacStoreConsumer {
     return{options,address,guestUuid,assertLive:live};
   }
   async queueDiskGrowth(diskGB:number,operationId:string){if(this.diskOperation)throw denied();this.diskOperation=true;try{const record=await this.current();if(!record||record.state!=='enrolled'||!this.vm)throw Error('Start your mini computer before resizing its disk');const guest=await this.diskGuest(record);await assertOriginalGuestDiskAdmin(guest);const geometry=await readOriginalGuestDisk(guest);return await queueOriginalMacDiskGrowth(this.diskOwner(record),diskGB,operationId,geometry);}finally{this.diskOperation=false}}
+  /**
+   * A new mini computer starts at the vendor image's size (50 GB, under 1 GB free
+   * once macOS settles), so installing its apps fails. Grow it once, right after
+   * enrollment, through the same journaled path as a manual resize. Any failure
+   * keeps the original size and leaves setup to continue; a queued request is
+   * applied on the next start.
+   */
+  private async growNewDisk(record:Readonly<MacStoreGuestRecord>){
+    try{
+      const state=await this.diskState();
+      if(!state.canResize||state.pendingDiskGB||state.diskGB>=computerSetupDefaultDiskGB)return;
+      // The image is sparse, but never promise more than the host can hold with 20 GB to spare.
+      if((await this.physicalCapacity()).freeBytes<(computerSetupDefaultDiskGB-state.diskGB+20)*1000**3)return;
+      this.deps.progress({vmId:record.vmId,phase:'Making room for your apps…'});
+      await this.queueDiskGrowth(computerSetupDefaultDiskGB,randomUUID());
+      const guest=await this.diskGuest(record);
+      await this.coldCloseOriginal(record,issued=>shutdownOriginalGuestForResize(guest,issued));
+      await this.start(record);
+    }catch{
+      if(!this.vm&&!this.closed&&!this.cancellation.signal.aborted)try{await this.start(record)}catch{ /* Activation starts the preserved mini computer. */ }
+    }
+  }
   private async finishDiskGrowth(record:Readonly<MacStoreGuestRecord>){
     const owner=this.diskOwner(record),operationId=pendingMacDiskFilesystem(owner);if(!operationId)return;
     if(this.diskOperation)throw denied();this.diskOperation=true;
