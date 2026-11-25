@@ -273,6 +273,9 @@ const USER_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS = readPositiveIntegerEnv(
   10_000
 );
 const USER_REMOTE_ACCESS_PRESENCE_REFRESH_MS = 60_000;
+// Telemetry is sent when the device's identity-bearing fields change. Otherwise only
+// presence is refreshed, well inside the Worker's 10 minute healthy window.
+const USER_REMOTE_ACCESS_UNCHANGED_TELEMETRY_MS = 5 * 60_000;
 const USER_REMOTE_ACCESS_REGISTRATION_RETRY_BASE_MS = 15_000;
 const USER_REMOTE_ACCESS_REGISTRATION_RETRY_MAX_MS = 60 * 60 * 1000;
 const USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED =
@@ -553,7 +556,7 @@ export class RemoteAccessService extends EventEmitter {
   }
   public async prepareAccountServerChange(): Promise<void> {
     await this.stopUserRemoteAccessRuntime();
-    this.userRemoteAccessRegistrationSignature=null;
+    this.userRemoteAccessRegistrationSignature=null;this.userRemoteAccessTelemetry=null;
     this.userRemoteAccessRegistrationAt=null;
     const settings=await this.resolveSystemSettingsService();
     if(settings)await settings.updateSettings({enableAnywhereAccess:false});
@@ -614,6 +617,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessRegistrationSignature: string | null = null;
+  private userRemoteAccessTelemetry: { digest: string; at: number } | null = null;
   private userRemoteAccessRegistrationRetryAt: number | null = null;
   private userRemoteAccessRegistrationFailureCount = 0;
   // Successful registration receipts only: access decisions remain on each request.
@@ -7052,13 +7056,9 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessMonitorRunning = true;
 
     try {
-      try { await this.assertAnywhereAccessSubscription(userId); }
-      catch (error) {
-        await this.cleanupUserRemoteAccessTunnel();
-        await this.clearUserTunnelState(userId);
-        this.agentTunnelProvisioningAllowed = false;
-        throw error;
-      }
+      // Entitlement is checked when a tunnel starts (ensureUserRemoteAccessTunnelInitialized).
+      // A running tunnel needs no recheck: the Worker enforces Anywhere Access on every
+      // viewer request and disables the device's tunnel when the subscription ends.
       this.logUserTunnelDiagnostics('monitor-start');
       if (!this.remoteGatewayReady) {
         verboseLog('[UserRemoteAccess] Remote gateway not ready; skipping heartbeat run');
@@ -7121,6 +7121,11 @@ export class RemoteAccessService extends EventEmitter {
               verboseLog(
                 `⏳ [UserRemoteAccess] Tunnel ${tunnelUrl} started ${Date.now() - startedAt}ms ago; skipping health check while it warms up`
               );
+              needsNewTunnel = false;
+            } else if (tunnelProcessAlive && !this.userRemoteAccessPendingReachabilityVerification) {
+              // A live connector is retained even when a probe fails (cloudflared recovers its
+              // HA connections itself), so probing it through the Worker decides nothing.
+              // Probe only an untracked or exited connector, or one awaiting first verification.
               needsNewTunnel = false;
             } else {
               const reachable = await this.checkTunnelReachability(
@@ -7276,7 +7281,7 @@ export class RemoteAccessService extends EventEmitter {
             ? Date.now() - this.userRemoteAccessRegistrationAt
             : null,
         });
-        await this.refreshUserRemoteAccessDevice(userId);
+        await this.refreshUserRemoteAccessDevice(userId, undefined, { periodic: true });
       }
       if (!tunnelHealthCheckFailed) {
         await this.reconcileSharedTunnelMappings(tunnelUrl);
@@ -7613,6 +7618,7 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessUserId = null;
     this.userRemoteAccessRegistrationAt = null;
     this.userRemoteAccessRegistrationSignature = null;
+    this.userRemoteAccessTelemetry = null;
     this.userRemoteAccessMonitorRunning = false;
   }
 
@@ -7639,6 +7645,7 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessUserId = null;
     this.userRemoteAccessRegistrationAt = null;
     this.userRemoteAccessRegistrationSignature = null;
+    this.userRemoteAccessTelemetry = null;
     this.userRemoteAccessMonitorRunning = false;
     this.agentTunnelProvisioningAllowed = false;
   }
@@ -7775,7 +7782,8 @@ export class RemoteAccessService extends EventEmitter {
 
   private async refreshUserRemoteAccessDevice(
     userId: string,
-    registeredDevice?: RegisteredRemoteAccessDeviceInfo
+    registeredDevice?: RegisteredRemoteAccessDeviceInfo,
+    options: { periodic?: boolean } = {}
   ): Promise<void> {
     const { deviceId, deviceName, platform, specs } =
       registeredDevice ?? (await this.getRegisteredDeviceInfo());
@@ -7806,6 +7814,14 @@ export class RemoteAccessService extends EventEmitter {
     const needsRegistration = !managedRuntime && this.userRemoteAccessRegistrationSignature !== signature;
     if (needsRegistration) {
       this.log(`📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}`);
+    }
+    // Free storage and battery move constantly; they ride along with the next send.
+    const { storageFreeGb: _storageFreeGb, battery: _battery, ...stableSpecs } = specs;
+    const telemetryDigest = JSON.stringify([signature, platform, stableSpecs, attachedDevices ?? null]);
+    if (options.periodic && !needsRegistration && this.userRemoteAccessTelemetry?.digest === telemetryDigest &&
+        Date.now() - this.userRemoteAccessTelemetry.at < USER_REMOTE_ACCESS_UNCHANGED_TELEMETRY_MS) {
+      this.userRemoteAccessRegistrationAt = Date.now();
+      return;
     }
 
     try {
@@ -7848,6 +7864,7 @@ export class RemoteAccessService extends EventEmitter {
           this.log('✅ Successfully registered device with public API');
         }
         this.userRemoteAccessRegistrationAt = Date.now();
+        this.userRemoteAccessTelemetry = { digest: telemetryDigest, at: Date.now() };
         this.userRemoteAccessRegistrationRetryAt = null;
         this.userRemoteAccessRegistrationFailureCount = 0;
       }
@@ -7896,6 +7913,7 @@ export class RemoteAccessService extends EventEmitter {
       this.log(`✅ Successfully deregistered device from public API`);
       this.userRemoteAccessRegistrationAt = null;
       this.userRemoteAccessRegistrationSignature = null;
+      this.userRemoteAccessTelemetry = null;
       return;
     } catch (error) {
       if (
@@ -7922,6 +7940,7 @@ export class RemoteAccessService extends EventEmitter {
       this.log(`✅ Successfully deregistered user remote access from public API (legacy)`);
       this.userRemoteAccessRegistrationAt = null;
       this.userRemoteAccessRegistrationSignature = null;
+      this.userRemoteAccessTelemetry = null;
     } catch (error) {
       this.log(
         `⚠️ Failed to deregister from public API (non-critical): ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -7979,6 +7998,7 @@ export class RemoteAccessService extends EventEmitter {
     // enrolled key so a later authenticated retry can recover this same device.
     this.userRemoteAccessRegistrationAt = null;
     this.userRemoteAccessRegistrationSignature = null;
+    this.userRemoteAccessTelemetry = null;
   }
 
   destroy(): void {
@@ -7991,6 +8011,7 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessUserId = null;
     this.userRemoteAccessRegistrationAt = null;
     this.userRemoteAccessRegistrationSignature = null;
+    this.userRemoteAccessTelemetry = null;
     this.userRemoteAccessMonitorRunning = false;
     this.shutdownRemoteChatServer();
 

@@ -22,6 +22,11 @@ type Folder = RuntimeApi.FolderSyncFolder;
 type FolderChangeIntent = {folderId:string;registration:boolean};
 const config=(f:Folder):Folder=>({id:f.id,name:f.name,role:f.role,enabled:f.enabled,excludes:f.excludes,
   ...(f.team_id?{team_id:f.team_id}:{}),...(f.path?{path:f.path}:{}),...(f.source?{source:f.source}:{}),...(f.account_group_id?{account_group_id:f.account_group_id}:{})});
+// Without the account stream's revisions, metadata is re-read every 5 minutes, the
+// same cadence that renews provider grants while the stream is connected. Local
+// drive changes and pushed revisions still refresh at once. A failed read backs off
+// from 30 s to the same bound instead of retrying every 30 s.
+const ACCOUNT_FALLBACK_MS=5*60_000,RETRY_BASE_MS=30_000;
 const keyFingerprint=(key:string)=>createHash('sha256').update(createPublicKey(key).export({type:'spki',format:'der'})).digest('hex');
 
 const portableProjectKey=(name:string)=>projectFolderName(name).normalize('NFC').toLowerCase();
@@ -297,6 +302,7 @@ export class AccountFolderSync {
     const coalesce = (refresh: () => Promise<unknown>) => {
       let running = false;
       let pending = false;
+      let failures = 0;
       let retry: ReturnType<typeof setTimeout> | undefined;
       const request = () => {
         if (stopped) return;
@@ -307,15 +313,16 @@ export class AccountFolderSync {
         void (async () => {
           while (pending && !stopped) {
             pending = false;
-            try { await refresh(); }
+            try { await refresh(); failures = 0; }
             catch {
+              failures = Math.min(failures + 1, 5);
               // A revision invalidates a read; it does not acknowledge a failed read.
               if (!stopped) {
                 retry = setTimeout(() => {
                   retryTimers.delete(retry!);
                   retry = undefined;
                   request();
-                }, 30_000 + Math.floor(Math.random() * 5_000));
+                }, Math.min(ACCOUNT_FALLBACK_MS, RETRY_BASE_MS * 2 ** (failures - 1)) + Math.floor(Math.random() * 5_000));
                 retryTimers.add(retry);
                 retry.unref();
               }
@@ -334,7 +341,7 @@ export class AccountFolderSync {
       fallback = setInterval(() => {
         if (foldersRevision === undefined) refreshFolders();
         if (providersRevision === undefined) refreshProviders();
-      }, 30_000 + Math.floor(Math.random() * 5_000));
+      }, ACCOUNT_FALLBACK_MS + Math.floor(Math.random() * 20_000));
       fallback.unref();
     };
     const unsubscribe = followAccountRevisions(this.storage, notice => {
