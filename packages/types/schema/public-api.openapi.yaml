@@ -7264,6 +7264,15 @@ components:
         - approvals
         - clarifications
         - chatReplies
+        - taskReassigned
+        - handoffFailures
+        - handoffSettled
+        - stalledChats
+        - reviews
+        - teamInvitations
+        - employeeHealth
+        - pipelineHealth
+        - hostHealth
         - emailNotifications
       properties:
         notificationsFromICs:
@@ -7292,6 +7301,15 @@ components:
         approvals: { type: boolean, default: true }
         clarifications: { type: boolean, default: true }
         chatReplies: { type: boolean, default: true }
+        taskReassigned: { type: boolean, default: false }
+        handoffFailures: { type: boolean, default: true }
+        handoffSettled: { type: boolean, default: false }
+        stalledChats: { type: boolean, default: true }
+        reviews: { type: boolean, default: true }
+        teamInvitations: { type: boolean, default: true }
+        employeeHealth: { type: boolean, default: true }
+        pipelineHealth: { type: boolean, default: true }
+        hostHealth: { type: boolean, default: true }
         emailNotifications:
           type: boolean
           default: false
@@ -7318,6 +7336,15 @@ components:
             approvals: { type: boolean }
             clarifications: { type: boolean }
             chatReplies: { type: boolean }
+            taskReassigned: { type: boolean }
+            handoffFailures: { type: boolean }
+            handoffSettled: { type: boolean }
+            stalledChats: { type: boolean }
+            reviews: { type: boolean }
+            teamInvitations: { type: boolean }
+            employeeHealth: { type: boolean }
+            pipelineHealth: { type: boolean }
+            hostHealth: { type: boolean }
             emailNotifications: { type: boolean }
     PublicApiPushNotificationPreferencesResponse:
       type: object
