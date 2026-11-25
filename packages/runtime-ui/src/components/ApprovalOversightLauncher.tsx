@@ -6,8 +6,7 @@ import { runtimeAPI } from '../api/runtime-api';
 import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useNotificationActionCount, type NotificationDevice } from '../hooks/useNotificationActionCount';
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
-import { CountBadge } from './CountBadge';
-import { ApprovalOversightDialog } from './ApprovalOversightDialog';
+import { NotificationAttentionDialog, useNotificationAttention } from './ApprovalOversightDialog';
 import { sendApprovalDecision } from './approvals/approvalDecisions';
 
 export function ApprovalOversightLauncher({
@@ -27,10 +26,11 @@ export function ApprovalOversightLauncher({
   // open: what another window or a teammate clears leaves the bell and the list at once.
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
-  const { count, items, todoChats, reviewChats, loading, incomplete, hasDevices, refresh, scope } =
+  const { items, todoChats, reviewChats, loading, incomplete, hasDevices, refresh, scope } =
     useNotificationActionCount(devices, { live: open || visible });
   const teamInvitations = useTeamInvitations();
-  const actionCount = (count ?? 0) + teamInvitations.invitations.length;
+  const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open });
+  const { actionCount } = attentionState;
   useEffect(() => setOpen(false), [scope]);
   return (
     <>
@@ -51,16 +51,20 @@ export function ApprovalOversightLauncher({
           void teamInvitations.refresh();
         }}
       >
-        <Bell size={16} aria-hidden="true" />
-        <CountBadge count={actionCount ?? 0} className="aglit-notification-count-badge absolute -right-1 -top-1" />
+        <span className="relative inline-flex" aria-hidden="true">
+          <Bell size={16} />
+          {actionCount ? (
+            <span className="aglit-count-badge aglit-notification-count-badge">
+              {actionCount > 99 ? '99+' : actionCount}
+            </span>
+          ) : null}
+        </span>
       </button>
-      {(open || mounted) && <ApprovalOversightDialog
+      {(open || mounted) && <NotificationAttentionDialog
         key={scope}
         isOpen={open}
         onClose={() => setOpen(false)}
-        items={items}
-        todoChats={todoChats}
-        reviewChats={reviewChats}
+        attentionState={attentionState}
         loading={loading}
         teamInvitations={teamInvitations}
         notice={

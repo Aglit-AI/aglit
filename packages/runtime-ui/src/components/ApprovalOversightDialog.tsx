@@ -180,6 +180,7 @@ function useTeammateNotice(keys: readonly string[], currentKey: string | undefin
 }
 
 type AttentionEntry =
+  | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] }
   | { kind: 'request'; key: string; row: OversightItem }
   | { kind: 'stuck'; key: string; row: OpenTodoChat }
   | { kind: 'review'; key: string; row: ReviewChat };
@@ -196,11 +197,12 @@ const HOLD_MS = 2_500;
  * out without this person acting, it stays for HOLD_MS: a blip in a computer's
  * feed comes back in place; one a teammate cleared then disappears.
  */
-function useSteadyQueue<T extends { key: string }>(entries: readonly T[], handled: { current: Set<string> }) {
+function useSteadyQueue<T extends { key: string }>(entries: readonly T[], handled: { current: Set<string> }, isOpen: boolean) {
   const arrival = useRef(new Map<string, number>());
   for (const entry of entries) if (!arrival.current.has(entry.key)) arrival.current.set(entry.key, arrival.current.size);
   /** The card on screen; the caller records it after choosing. */
   const shown = useRef<T | undefined>(undefined);
+  if (!isOpen) shown.current = undefined;
   const missing = useRef<{ key: string; since: number } | null>(null);
   const [, recheck] = useState(0);
   const queue = [...entries];
@@ -310,30 +312,10 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   </>;
 }
 
-export function ApprovalOversightDialog({
-  isOpen, onClose, items, todoChats = [], reviewChats = [], loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged,
-}: ApprovalOversightDialogProps) {
-  const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
-  const [settingsOpened, setSettingsOpened] = useState(false);
+export function useNotificationAttention(
+  { items, todoChats = [], reviewChats = [], teamInvitations, isOpen }: Pick<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats' | 'teamInvitations' | 'isOpen'>,
+) {
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
-  // Decisions run behind the next card, so no card waits on a send.
-  const busy: 'approve' | 'reject' | null = null;
-  const [error, setError] = useState('');
-  const inFlight = useRef(false);
-  const [sendingReply, setSendingReply] = useState(false);
-  const [invitationBusy, setInvitationBusy] = useState<string | null>(null);
-  const [invitationError, setInvitationError] = useState('');
-  const invitations = teamInvitations?.invitations ?? [];
-  const decideInvitation = async (teamId: string, action: 'accept' | 'reject') => {
-    if (inFlight.current || !teamInvitations) return;
-    inFlight.current = true;
-    setInvitationBusy(teamId);
-    setInvitationError('');
-    try { await teamInvitations.decide(teamId, action); }
-    catch { setInvitationError('Unable to resolve this invitation. Reopen Notifications and try again.'); }
-    finally { inFlight.current = false; setInvitationBusy(null); }
-  };
-
   const requests = items.filter(item => !resolved.has(oversightKey(item)))
     .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
   const [hiddenStuck, setHiddenStuck] = useState<Set<string>>(() => new Set());
@@ -351,15 +333,49 @@ export function ApprovalOversightDialog({
   // person must decide; anything arriving later joins the end.
   const handled = useRef(new Set<string>());
   const arrived: AttentionEntry[] = [
+    ...(teamInvitations?.invitations ?? []).map(row => ({ kind: 'invitation' as const, key: JSON.stringify(['invitation', row.teamId]), row })),
     ...requests.filter(row => !undecidable(row)).map(request),
     ...todoChats.filter(row => !hiddenStuck.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
     ...reviewChats.filter(row => !hiddenReviews.has(reviewKey(row))).map(row => ({ kind: 'review' as const, key: reviewKey(row), row })),
     ...requests.filter(undecidable).map(request),
   ];
-  const { queue: attention, shown: onScreen } = useSteadyQueue(arrived, handled);
+  const { queue: attention, shown: onScreen } = useSteadyQueue(arrived, handled, isOpen);
+  return { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, actionCount: attention.length };
+}
+
+export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...props }: ApprovalOversightDialogProps) {
+  const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations: props.teamInvitations, isOpen: props.isOpen });
+  return <NotificationAttentionDialog {...props} attentionState={attentionState} />;
+}
+
+export function NotificationAttentionDialog({
+  isOpen, onClose, loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged, attentionState,
+}: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
+  const { attention, onScreen, handled, setResolved, setHiddenReviews, setHiddenStuck, actionCount } = attentionState;
+  const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
+  const [settingsOpened, setSettingsOpened] = useState(false);
+  // Decisions run behind the next card, so no card waits on a send.
+  const busy: 'approve' | 'reject' | null = null;
+  const [error, setError] = useState('');
+  const inFlight = useRef(false);
+  const [sendingReply, setSendingReply] = useState(false);
+  const [invitationBusy, setInvitationBusy] = useState<string | null>(null);
+  const [invitationError, setInvitationError] = useState('');
+  const decideInvitation = async (teamId: string, action: 'accept' | 'reject') => {
+    if (inFlight.current || !teamInvitations) return;
+    inFlight.current = true;
+    setInvitationBusy(teamId);
+    setInvitationError('');
+    try {
+      await teamInvitations.decide(teamId, action);
+      handled.current.add(JSON.stringify(['invitation', teamId]));
+    }
+    catch { setInvitationError('Unable to resolve this invitation. Reopen Notifications and try again.'); }
+    finally { inFlight.current = false; setInvitationBusy(null); }
+  };
   const { selected, index: selectedIndex, currentKey, adjacent: adjacentRequest, select: setSelectedKey } =
     usePagedSelection(attention);
-  onScreen.current = selected;
+  onScreen.current = isOpen ? selected : undefined;
 
   // Load the neighbouring requests while this one is read, so Next shows them at once.
   const neighbours = selectedIndex >= 0 && attention.length > 1
@@ -456,7 +472,7 @@ export function ApprovalOversightDialog({
         setTab(value as typeof tab);
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
-        { id: 'attention', label: <span className="inline-flex items-center gap-2">For You <CountBadge count={attention.length + invitations.length} /></span>, icon: <Inbox className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'attention', label: <span className="inline-flex items-center gap-2">For You <CountBadge count={actionCount} /></span>, icon: <Inbox className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'deploys', label: 'Deploys', icon: <Rocket className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
@@ -471,17 +487,20 @@ export function ApprovalOversightDialog({
         {tab === 'updates' && <NotificationUpdates />}
       </div>
       <div hidden={tab !== 'attention'} className={`${tab === 'attention' ? 'flex' : 'hidden'} min-h-full flex-col gap-3 pt-1`}>
-        {invitations.map(invitation => <section key={invitation.teamId} className="space-y-3 rounded-xl border border-[var(--aglit-color-border)] p-4">
-          <h3 className="text-sm font-semibold">Invitation to {invitation.teamName}</h3>
-          <p className="text-sm text-[var(--aglit-color-secondary)]">{invitation.managerName} invited you to join this team.</p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>Accept invitation</button>
-            <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
-          </div>
-          {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
-        </section>)}
         {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>}
         {selected ? (() => {
+          if (selected.kind === 'invitation') {
+            const invitation = selected.row;
+            return <section key={selected.key} className="space-y-3 rounded-xl border border-[var(--aglit-color-border)] p-4">
+              <h3 className="text-sm font-semibold">Invitation to {invitation.teamName}</h3>
+              <p className="text-sm text-[var(--aglit-color-secondary)]">{invitation.managerName} invited you to join this team.</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>Accept invitation</button>
+                <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
+              </div>
+              {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
+            </section>;
+          }
           const chat = <NotificationChatLink compact {...selected.row} onOpen={close} href={selected.kind === 'request' ? selected.row.chatPath
             : buildEmployeeChatPath(selected.row.employeeId, selected.row)} />;
           if (selected.kind === 'review') {
@@ -524,7 +543,7 @@ export function ApprovalOversightDialog({
             chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
-        })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
+        })() : !notice && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">
           {attentionNotice.notice || (loading ? 'Loading…' : 'Nothing needs you right now.')}
         </p>}
         {/* A loading or partial-check notice only matters when the queue looks empty. */}
