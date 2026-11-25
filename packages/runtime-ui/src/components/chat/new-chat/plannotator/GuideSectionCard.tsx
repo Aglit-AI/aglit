@@ -433,6 +433,7 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
             )}
 
             {narrativeAction && <div className="mt-3 md:flex-none">{narrativeAction}</div>}
+            {host.renderSectionAction?.(index, { title: section.title }) ? <div className="mt-3 md:flex-none">{host.renderSectionAction(index, { title: section.title })}</div> : null}
 
             {section.diffs.length > 0 && (
               <div className="mt-5 space-y-1.5 md:min-h-[84px] md:overflow-y-auto md:overflow-x-hidden">

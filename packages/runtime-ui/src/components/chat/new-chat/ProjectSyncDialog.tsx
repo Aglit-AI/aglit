@@ -8,7 +8,7 @@ import { DevSwarmReview } from './DevSwarmReview';
 import { ProjectCheckoutSync } from './ProjectCheckoutSync';
 import { ProjectWiki } from './ProjectWiki';
 import { DevSwarmSetup } from './DevSwarmSetup';
-import { MergeSteps, type ReviewFeature } from './MergeSteps';
+import { demoMessage, MergeSteps } from './MergeSteps';
 import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { projectName } from './projectDirectory';
@@ -42,7 +42,6 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     return 'Review';
   });
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
-  const [features, setFeatures] = useState<ReviewFeature[] | null>(null);
   useEffect(() => {
     // /projects?project=<path> (from Notifications → Deploys) opens that project once.
     if (!standalone || !employeeId) return;
@@ -88,9 +87,11 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
   const error = preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-[var(--aglit-color-danger)]">{preferenceError}</p>;
   const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className={standalone ? 'space-y-4 py-4' : 'space-y-4 px-4 py-4 sm:px-6'}>
       {standalone && <MergeSteps key={`steps:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
-        features={features} onStartProjectChat={onStartProjectChat}
+        onStartProjectChat={onStartProjectChat}
+        review={<DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges onCommitLocalChanges={onCommitLocalChanges}
+          onDemonstrate={onStartProjectChat ? feature => onStartProjectChat(path, demoMessage(path, feature)) : undefined} />}
         sync={<ProjectCheckoutSync key={`sync:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onStartProjectChat={onStartProjectChat} onOpenSetup={() => setProjectView('Setup')} inStep />} />}
-      <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges={standalone} onCommitLocalChanges={standalone ? onCommitLocalChanges : undefined} onGuideChange={standalone ? setFeatures : undefined} />
+      {!standalone && <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded />}
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
       <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}

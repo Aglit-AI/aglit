@@ -3,16 +3,17 @@
 // 3. Review the code below and verify each feature with a one-click chat that demonstrates
 // it. 4. A chat merges and tells the other chats to resume. Nothing is locked.
 import { type ReactNode, useState } from 'react';
-import { Check, GitMerge, Play, ScanEye } from 'lucide-react';
+import { Check, GitMerge, Play } from 'lucide-react';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
 
 export type ReviewFeature = { title: string; overview: string; files: { path: string }[] };
 type Props = {
   employeeId: string; deviceId?: string; teamId?: string; path: string;
-  features: ReviewFeature[] | null;
   /** Step 2: the checkout status with its sync action. */
   sync?: ReactNode;
+  /** Step 3: the review itself, so the page reads straight down from the freeze. */
+  review?: ReactNode;
   onStartProjectChat?(path: string, message: string): Promise<void>;
 };
 
@@ -35,7 +36,7 @@ function freezeMessage(path: string) {
 
 function mergeMessage(path: string) {
   return [
-    `The features in the project checkout at ${path} are reviewed and verified. Merge them, then let the project's other chats resume.`,
+    `Looks good to merge. The features in the project checkout at ${path} are reviewed and verified. Merge them, then let the project's other chats resume.`,
     NOT_A_TASK,
     '1. Check first (p1_system inspect_dev_swarm_checkout with this path if it is available, otherwise git status and git log against the base branch). If uncommitted changes or unpublished commits remain, list them with the chats they likely belong to and ask me before going on. Never commit another chat\u2019s files.',
     '2. Merge the reviewed integration branch into the base branch: p1_system check_dev_swarm_range then merge_dev_swarm_range with this path if they are available, otherwise this project\u2019s own documented merge procedure. Never force-push, rebase or rewrite published history. If the merge or its checks fail, stop and report what failed.',
@@ -44,7 +45,7 @@ function mergeMessage(path: string) {
   ].join('\n\n');
 }
 
-function demoMessage(path: string, feature: ReviewFeature) {
+export function demoMessage(path: string, feature: ReviewFeature) {
   return [
     `Demonstrate the feature "${feature.title}" from the project checkout at ${path}, so I can verify it before merging.`,
     feature.overview ? `What it should do:\n${feature.overview}` : '',
@@ -53,7 +54,7 @@ function demoMessage(path: string, feature: ReviewFeature) {
   ].filter(Boolean).join('\n\n');
 }
 
-export function MergeSteps({ employeeId, deviceId, path, features, sync, onStartProjectChat }: Props) {
+export function MergeSteps({ employeeId, deviceId, path, sync, review, onStartProjectChat }: Props) {
   const [busy, setBusy] = useState('');
   const [started, setStarted] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState('');
@@ -107,25 +108,13 @@ export function MergeSteps({ employeeId, deviceId, path, features, sync, onStart
         {step(2, 'Sync from the base branch', 'Bring in what has already merged, so the review shows only new work.')}
         <div className="sm:pl-9">{sync}</div>
       </li>}
-      <li className="space-y-2">
-        <div className="flex flex-wrap items-center gap-3">
-          {step(sync ? 3 : 2, 'Review and verify', 'Read the changes below and leave feedback on any line. Then start a chat that demonstrates each feature where it runs.')}
-          <button type="button" className={action} onClick={() => document.getElementById('project-review-changes')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
-            <ScanEye size={14} aria-hidden="true" />Go to changes</button>
-        </div>
-        {features === null && <p role="status" className="text-xs text-[var(--aglit-color-secondary)] sm:pl-9">Loading features…</p>}
-        {features?.length === 0 && <p className="text-xs text-[var(--aglit-color-secondary)] sm:pl-9">No feature chapters were published for these changes.</p>}
-        {!!features?.length && <ul className="space-y-1 sm:pl-9">
-          {features.map(feature => { const key = 'demo:' + feature.title; return <li key={key} className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg px-2 hover:bg-[var(--aglit-color-raised)]">
-            <span className="min-w-0 flex-1 truncate text-sm">{feature.title}</span>
-            <button type="button" className={action} disabled={Boolean(busy)} aria-label={`Demonstrate ${feature.title}`}
-              onClick={() => void run(key, () => projectChat(demoMessage(path, feature)))}>{icon(key, Play)}{label(key, 'Demonstrate')}</button>
-          </li>; })}
-        </ul>}
+      <li className="space-y-3">
+        {step(sync ? 3 : 2, 'Review and verify', 'Read each feature here and leave feedback on any line. Use Demonstrate in a feature to start a chat that shows it working.')}
+        {review && <div className="min-w-0">{review}</div>}
       </li>
       <li className="flex flex-wrap items-center gap-3">
-        {step(sync ? 4 : 3, 'Merge and resume', 'Once everything is verified, a chat merges the features and tells the other chats they can continue.')}
-        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => mergeChat(mergeMessage(path)))}>{icon('merge', GitMerge)}{label('merge', 'Ask a chat to merge')}</button>
+        {step(sync ? 4 : 3, 'Merge and resume', 'When the review looks right, this tells the same chat to merge and to let the other chats continue.')}
+        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => mergeChat(mergeMessage(path)))}>{icon('merge', GitMerge)}{label('merge', 'Looks good to merge')}</button>
       </li>
     </ol>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}

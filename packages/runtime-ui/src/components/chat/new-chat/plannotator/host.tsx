@@ -156,6 +156,8 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    * sits on `--background`, as it does in every host.
    */
   renderSectionTab?: (index: number, card: { folded: boolean; diffs: number; title: string }) => React.ReactNode | null;
+  /** Aglit: an action for one chapter, drawn under its overview (the project review's Demonstrate button). */
+  renderSectionAction?: (index: number, card: { title: string }) => React.ReactNode | null;
   /**
    * Controls a host draws on a file card's summary row, at its right (the VS
    * Code extension: Open in editor, Diff). Answering null (or absent) leaves

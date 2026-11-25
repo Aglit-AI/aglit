@@ -25,6 +25,8 @@ type Props = {
   onCommitLocalChanges?(path: string): Promise<void>;
   /** Feature chapters of the loaded review; null while loading. */
   onGuideChange?(guide: NonNullable<Review['guide']> | null): void;
+  /** Starts a chat that shows one feature working; draws a Demonstrate button in each feature section. */
+  onDemonstrate?(feature: NonNullable<Review['guide']>[number]): Promise<void>;
 };
 
 class ReviewLoadError extends Error {}
@@ -257,7 +259,14 @@ function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollap
   </details>;
 }
 
-function PublishedGuide({ review, feedback }: { review: Review; feedback?: FeedbackScope }) {
+function PublishedGuide({ review, feedback, onDemonstrate }: { review: Review; feedback?: FeedbackScope; onDemonstrate?: Props['onDemonstrate'] }) {
+  const [demo, setDemo] = useState<{ title: string; state: 'starting' | 'started' | 'failed'; message?: string }>();
+  const demonstrate = async (feature: NonNullable<Review['guide']>[number]) => {
+    if (!onDemonstrate || demo?.state === 'starting') return;
+    setDemo({ title: feature.title, state: 'starting' });
+    try { await onDemonstrate(feature); setDemo({ title: feature.title, state: 'started' }); }
+    catch (failure) { setDemo({ title: feature.title, state: 'failed', message: failure instanceof Error ? failure.message : 'Couldn’t start the chat.' }); }
+  };
   const [reviewed, setReviewed] = useState<boolean[]>([]);
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
   const [requestStatus, setRequestStatus] = useState('');
@@ -286,7 +295,19 @@ function PublishedGuide({ review, feedback }: { review: Review; feedback?: Feedb
     flushFiles: true,
     renderProse: (text: string) => <GuideMarkdown text={text} />,
     getDiffRendererProps: () => ({ feedback }),
-  }), [review.files, feedback]);
+    renderSectionAction: onDemonstrate ? (index: number) => {
+      const feature = review.guide?.[index];
+      if (!feature) return null;
+      const mine = demo?.title === feature.title ? demo : undefined;
+      return <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <button type="button" disabled={demo?.state === 'starting'} aria-label={`Demonstrate ${feature.title}`} onClick={() => void demonstrate(feature)}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50">
+          <Play size={14} aria-hidden="true" />{mine?.state === 'starting' ? 'Starting…' : mine?.state === 'started' ? 'Started' : 'Demonstrate'}</button>
+        <span className="text-xs text-[var(--aglit-color-secondary)]">{mine?.state === 'failed' ? mine.message : 'Starts a chat that shows this feature working.'}</span>
+      </div>;
+    } : undefined,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [review.files, review.guide, feedback, onDemonstrate, demo]);
 
   const regroupRequest = async () => {
     const request = [
@@ -554,7 +575,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             {embedded && !local && review.files.length > 0 && feedback && <p className="text-xs text-[var(--aglit-color-secondary)]">
               Open a file and use the comment icon next to an added line to send feedback to its publishing chat.</p>}
             {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-[var(--aglit-color-secondary)]">No feature chapters were published for this range. Files are still available below.</p>}
-            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} />}
+            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} onDemonstrate={props.onDemonstrate} />}
             {local && (embedded ? <LocalChangeGroups files={review.files} />
               : <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>)}
             {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-[var(--aglit-color-border)]">
