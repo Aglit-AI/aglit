@@ -71,14 +71,19 @@ function isParkedRun(value, run, {isRunPromoted, isRepairActive}) {
 }
 /** Platform branches (root parallel lanes) a run still works in: a step that is
  * running, retrying, unclosed or under repair, or pending outside a closed gate.
- * A lane whose steps are all finished or parked at a gate is closed. Returns
- * null when the run holds as a whole: a common (branchless) step is active, or
- * the run is cancelling, imported, historical or a deployment. */
+ * A lane whose steps are all finished or parked at a gate is closed. A
+ * cancelling run starts nothing new, so it holds only the lanes where admitted
+ * work is still running, unclosed or under repair; a newer commit can start its
+ * other lanes while that work closes. Returns null when the run holds as a
+ * whole: a common (branchless) step is active, or the run is imported,
+ * historical or a deployment. */
 function busyBranches(value, run, {isRunPromoted, isRepairActive}) {
-  if (run.cancelRequestedAt || run.imported || run.historicalOnly || run.deployment) return null;
+  if (run.imported || run.historicalOnly || run.deployment) return null;
   const nodes = new Map(run.nodes.map(node => [node.key, node])), held = gatedSteps(value, run, isRunPromoted), busy = new Set();
+  const closing = command => command.status === 'running' || command.attempts.some(attempt => attempt.closureConfirmed !== true) || isRepairActive(command.repair);
   for (const command of run.commands) {
-    if (!activeStep(command, isRepairActive) && !(command.status === 'pending' && !held.has(command.id))) continue;
+    if (run.cancelRequestedAt ? !closing(command) :
+      !activeStep(command, isRepairActive) && !(command.status === 'pending' && !held.has(command.id))) continue;
     const branch = nodes.get(command.id)?.branch;
     if (!branch) return null;
     busy.add(branch);

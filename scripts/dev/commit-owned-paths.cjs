@@ -49,7 +49,7 @@ function parseArgs(argv) {
   if (!opts.message?.trim()) throw Error('A commit message (-m or -F) is required');
   if (!opts.paths.length) throw Error('List the owned paths after --');
   // commit-tree runs no hooks: link the commit to this chat here (Chat-Session-Id etc.).
-  try { opts.message = withSessionTrailers(opts.message); } catch (error) { console.log(`  session trailer skipped: ${error.message}`); }
+  opts.message = withSessionTrailers(opts.message);
   if (opts.guide) {
     const { problems, warnings } = checkGuide(opts.message, opts.paths);
     for (const warning of warnings) console.log(`  guide: ${warning}`);

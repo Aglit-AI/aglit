@@ -37,7 +37,7 @@ Options:
 ## Definitions in the data
 
 - **Session → model:** `providerSettings.chatModel` in each session's `session-config.json`.
-- **Session → commits:** the commit trailer `Codex-Thread-Id` matched to `nativeCodexHistory.threadId`.
+- **Session → commits:** Codex-Thread-Id matched to nativeCodexHistory.threadId, or Aglit-Chat-Id matched to the chat session directory ID. Legacy Chat-Session-Id remains supported; duplicate matches count once.
 - **Human message:** a user timeline message whose `metadata.source` is a person (`p1_chat`, `queued_user_message`, `native_user_input`, `waiting_user_reply`, `tool_rejection_reason`, `approval_oversight_decision`). Todo automation, manager follow-ups and agent coordination are excluded.
 - **Correction:** a human follow-up matching a keyword rule (no, not, wrong, still, broken, again, instead, undo, …). This is a rough heuristic, so treat it as directional.
 - **Excluded:** scheduled (`time`/`scenario`) tasks, duplicates, and resolution `other`.
@@ -45,7 +45,7 @@ Options:
 
 ## Caveats
 
-- **Trailer coverage gates the shipped rate.** Agent commits only carried `Codex-Thread-Id` reliably on Nov 15–18, 2026, with about 5–17% coverage from Nov 20. Days below `--min-coverage` are left out of the shipped rate, so models used only on those days show `-`. Restoring the trailer on every agent commit is the prerequisite for comparing models.
+- **Trailer coverage gates the shipped rate.** Agent commits only carried `Codex-Thread-Id` reliably on Nov 15–18, 2026, with about 5–17% coverage from Nov 20. Days below `--min-coverage` are left out of the shipped rate, so models used only on those days show `-`. The helper now adds Aglit-Chat-Id from AGLIT_SESSION_ID for every provider and keeps Codex-Thread-Id when available. The supported commit-via-leader.cjs forwards the chat environment; raw SSH does not. Historical missing attribution is not backfilled.
 - **Not randomized:** each model was used in a different period, so differences also include changes in the app and in the work.
 - **Two people:** requests come from two people, one of them about 70%.
 - **One profile per run:** each device keeps its own Staging data.
@@ -76,3 +76,5 @@ Groups under 10 chats are hidden by default; green marks the best group per metr
 
 Counters started Nov 23 2026; turn time, model quits and person stops start with the
 release that added this tab, so early numbers cover fewer turns than chats.
+
+Evaluation source also returns git_measured_sessions, linked_commit_sessions and shipped_to_master_sessions. Repository access failures remain unknown and are excluded from git_measured_sessions. These counters do not change the existing Evaluation score or display. The diagnostic's --commit SHA option prints per-commit trailer coverage and matched sessions.

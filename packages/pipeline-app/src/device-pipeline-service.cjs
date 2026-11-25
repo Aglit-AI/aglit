@@ -1421,6 +1421,19 @@ function createDevicePipelineService(options = {}) {
     }
     owners.push(...resourceRepair.owners(state.resourceBlockages),...external().controllerOwnerReferences());return owners;
   }
+  // Release work an installed update would hold behind its drain: open runs
+  // not parked at a gate, plus newest commits still waiting for admission.
+  function workingRunCount(){
+    let count=0;
+    for(const value of Object.values(state.pipelines)){
+      if(value.pendingSourceCommit&&!value.removedSourceCommit&&value.status!=='configuration-error')count++;
+      for(const runId of openRunIds(value)){
+        let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
+        if(!openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive}))count++;
+      }
+    }
+    return count;
+  }
   async function controllerDrainInspection(){
     const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners)),operationInFlight=Boolean(ticking)||mutationsPending>0,drainId=state.controllerDrain?.drainId||null,stateSha256=digest(JSON.stringify(state));
     let proof,transferError;
@@ -1431,7 +1444,7 @@ function createDevicePipelineService(options = {}) {
       if(state.controllerDrain?.drainId!==drainId||ticking||mutationsPending||digest(JSON.stringify(state))!==stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Controller state changed during owner transfer');
       controllerTransfer={drainId,stateSha256,ownersSha256,proofSha256:proof.proofSha256,owners};
     }catch(error){controllerTransfer=undefined;transferError='Original owner references require verified parent custody before controller handoff';}}
-    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length};
+    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length,workingRuns:workingRunCount()};
   }
   function beginControllerDrain(){if(!state.controllerDrain){controllerTransfer=undefined;state.controllerDrain={drainId:crypto.randomUUID(),requestedAt:now()};save();}return clone(state.controllerDrain);}
   function cancelControllerDrain(drainId){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drainId||''))throw Error('Exact original drain identifier required');if(state.controllerDrain?.drainId!==drainId||state.controllerDrain.closedAt||read(path.join(stateRoot,'controller-handoffs',drainId+'.json'),null))throw Error('Only an unclosed original controller drain can be cancelled');delete state.controllerDrain;controllerTransfer=undefined;save();return {stateSha256:digest(JSON.stringify(state))};}

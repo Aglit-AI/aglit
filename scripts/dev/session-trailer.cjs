@@ -4,8 +4,8 @@
 // on the agent remembering a trailer. The environment of the shell that commits
 // names the chat:
 //
-//   AGLIT_SESSION_ID        Aglit chat (Aglit terminals and Codex shells) -> Chat-Session-Id
-//   CODEX_THREAD_ID         Codex shell with no Aglit session          -> Codex-Thread-Id
+//   AGLIT_SESSION_ID        Aglit chat (Aglit terminals and Codex shells) -> Aglit-Chat-Id
+//   CODEX_THREAD_ID         Codex shell                                -> Codex-Thread-Id
 //   CLAUDE_CODE_SESSION_ID  Claude Code session                         -> Claude-Session-Id
 //
 // Exactly one origin claim (Codex-Thread-Id or Chat-Session-Id) is written:
@@ -42,14 +42,16 @@ function clean(value) {
 function sessionTrailers(message, env = process.env) {
   const text = String(message);
   const trailers = [];
+  const session = clean(env.AGLIT_SESSION_ID);
+  const thread = clean(env.CODEX_THREAD_ID).toLowerCase();
+  // Universal attribution is additional to the single Review origin claim.
   if (!CLAIM.test(text)) {
-    const session = clean(env.AGLIT_SESSION_ID);
-    const thread = clean(env.CODEX_THREAD_ID).toLowerCase();
-    if (session) trailers.push(['Chat-Session-Id', session]);
-    else if (UUID.test(thread)) trailers.push(['Codex-Thread-Id', thread]);
+    if (UUID.test(thread)) trailers.push(['Codex-Thread-Id', thread]);
+    else if (session) trailers.push(['Chat-Session-Id', session]);
   }
   const claude = clean(env.CLAUDE_CODE_SESSION_ID);
   if (claude && !CLAUDE.test(text)) trailers.push(['Claude-Session-Id', claude]);
+  if (session && !/^Aglit-Chat-Id[ \t]*:/im.test(text)) trailers.push(['Aglit-Chat-Id', session]);
   return trailers;
 }
 

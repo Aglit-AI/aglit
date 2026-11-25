@@ -401,7 +401,14 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  // force-quit, and a sweep releases it once nobody has asked for
  // PROMOTION_IDLE_MS (no staged update, or a stopped updater) or it is older
  // than PROMOTION_HOLD_MS, so admission never stays closed indefinitely.
- const PROMOTION_HOLD_MS=45*60_000,PROMOTION_BACKOFF_MS=30*60_000,PROMOTION_IDLE_MS=20*60_000;
+ //
+ // A hold delays every release behind the update, including the release that
+ // carries an urgent fix. So a new hold starts only when no release work is in
+ // progress (open runs not parked at a gate, or commits waiting for admission);
+ // until then the update is deferred without draining. A host that is never
+ // idle still updates: after PROMOTION_DEFER_MS of deferral the hold proceeds.
+ const PROMOTION_HOLD_MS=45*60_000,PROMOTION_BACKOFF_MS=30*60_000,PROMOTION_IDLE_MS=20*60_000,PROMOTION_DEFER_MS=3*60*60_000;
+ let promotionDeferredSince=null;
  const PROMOTION_FILE=path.join(stateRoot,'installed-update-drain.json');
  let promotionBackoffUntil=0;
  function readPromotionHold(){
@@ -435,6 +442,17 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    let held=readPromotionHold();
    if(!held&&Date.now()<promotionBackoffUntil)
     throw Error('Installed bootstrap update paused so queued pipeline work can run; retrying at '+new Date(promotionBackoffUntil).toISOString());
+   if(!held){
+    // Read-only: without a drain the inspection changes nothing. A worker that
+    // does not report workingRuns keeps the earlier behaviour.
+    let activity=null;try{activity=await active.peer.call('inspectControllerDrain');}catch{}
+    const working=activity&&!activity.drainId?activity.workingRuns:undefined;
+    if(Number.isSafeInteger(working)&&working>0){
+     promotionDeferredSince??=Date.now();
+     if(Date.now()-promotionDeferredSince<PROMOTION_DEFER_MS)
+      throw Error('Installed bootstrap update deferred while '+working+' pipeline run(s) are working; installs when idle (deferred since '+new Date(promotionDeferredSince).toISOString()+', limit '+PROMOTION_DEFER_MS/3_600_000+' h)');
+    }else if(Number.isSafeInteger(working))promotionDeferredSince=null;
+   }
    phase='draining';
    if(inFlight&&!held){phase='active';throw Error('Waiting for bounded pipeline operations before installed activation');}
    let requested;try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
