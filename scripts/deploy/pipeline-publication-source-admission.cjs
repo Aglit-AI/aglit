@@ -18,7 +18,13 @@ const pipelineMarkers=['AGLIT_PIPELINE_RUN_ID','AGLIT_PIPELINE_SOURCE_COMMIT','A
 // SDK read (75s in cli/src/control.cjs) and for child startup/serialization.
 const nativePublicationReadTimeoutMs=160_000;
 const nativePublicationLastReadBudgetMs=75_000+5_000;
-const nativePublicationReadFailures=new Set(['transport-unavailable','control-rejected','invalid-projection']);
+const nativePublicationReadFailures=new Set(['transport-unavailable','control-rejected','invalid-projection','origin-busy']);
+// The origin refuses this read while its controller drains or restarts, which an
+// installed Desktop update holds for up to 45 minutes. A step that has already
+// uploaded waits that out instead of failing; a real denial still ends it after
+// this bound, exactly as before.
+const nativePublicationOriginBusyMs=55*60_000;
+const originDraining='Original controller is draining';
 function hasPipelineContext(){return pipelineMarkers.some(key=>process.env[key]!==undefined);}
 function record(file,maximum=16*1024**2,privateOnly=true){
   files.canonical(file);
@@ -194,7 +200,7 @@ function remotePublication(input,assertSource,production=false){
  const config=process.env.AGLIT_SDK_IPC_CONFIG_PATH;
  need(typeof config==='string'&&path.isAbsolute(config)&&path.basename(config)==='sdk-ipc.json'&&path.basename(path.dirname(config))==='ipc');
  const heldConfig=files.read(config);need(heldConfig);
- let original,heldLaunch,launchPath;
+ let original,heldLaunch,launchPath,busyUntil;
  const read=()=>{
   let value;
   // Keep the supervised command and its upload receipts while the owner reconnects.
@@ -208,9 +214,12 @@ function remotePublication(input,assertSource,production=false){
     const reason=error.code==='ETIMEDOUT'?'read-timeout':
       nativePublicationReadFailures.has(reported)?reported:'read-failed';
     const detail=error.stderr?.split(/\r?\n/).find(line=>line.startsWith('detail: '))?.slice(8);
-    console.warn(JSON.stringify({phase:'npm-runtime-origin-publication-read',reason,...(detail?{detail}:{})}));
-    // Only an explicitly classified transport outage can start another read.
-    if(reason!=='transport-unavailable')need(false);
+    if(reason==='origin-busy')busyUntil??=Date.now()+nativePublicationOriginBusyMs;
+    const waiting=reason==='origin-busy'&&Date.now()<busyUntil;
+    console.warn(JSON.stringify({phase:'npm-runtime-origin-publication-read',reason,...(detail?{detail}:{}),
+     ...(waiting?{waiting:'The origin Pipeline controller is draining or restarting; asking again until '+new Date(busyUntil).toISOString()}:{})}));
+    // Only an explicitly classified transport outage, or a busy origin within its bound, can start another read.
+    if(reason!=='transport-unavailable'&&!waiting)need(false);
    }
   }
   need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot'&&value.sourceRoot===input.root&&typeof value.launchPath==='string');
@@ -244,13 +253,13 @@ async function readNativePublication(){
   try{value=await read();break;}catch(error){
    // Older controllers mask transient inventory failures behind this exact
    // acknowledgement. A definitive denial or invalid projection never proceeds.
-   const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence';
+   const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence'||error?.message===originDraining;
    // The Desktop updater can temporarily remove this profile's SDK socket.
    const missingSocket = error?.code === 'ENOENT' &&
     ['lstat', 'connect'].includes(error.syscall) && error.path === JSON.parse(held.bytes).endpoint;
    const unavailable=missingSocket || publicationTransportUnavailable(error);
    if(!uncertain&&!unavailable)throw controlRejected(error);
-   if(Date.now()+delay>lastReadAt)throw unavailable?Error('transport-unavailable'):controlRejected(error);
+   if(Date.now()+delay>lastReadAt)throw unavailable?Error('transport-unavailable'):Object.assign(Error('origin-busy'),{detail:controlRejected(error).detail});
    await pause(delay);
    files.unchanged(input.configPath,held);
    delay=Math.min(delay*2,15000);

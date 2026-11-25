@@ -15,6 +15,8 @@ const runnerWaitReasons=Object.freeze([
  'Multiple enrolled devices report the selected Pipeline employee',
  'Installed native authorization does not match the selected employee original laptop',
  'The runner Pipeline controller is starting',
+ // Lets a publication step wait out an update drain instead of failing on a generic refusal.
+ 'Original controller is draining',
 ]);
 function runnerWaitReason(error){
  const message=typeof error?.message==='string'?error.message:'';
