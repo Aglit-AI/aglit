@@ -100,6 +100,10 @@ export function createComputerUseUpdateControl(deps: {
           // reason the updater shows (it stays stable while the same hold lasts).
           const message = error instanceof Error ? error.message : '';
           const held = /held since (\S+?)[ ;)]/.exec(message)?.[1], retry = /retrying at (\S+)$/.exec(message)?.[1];
+          // The controller defers an update, without holding anything, while a
+          // release is running. Say so: the device is behind on purpose.
+          const releasing = /deferred while \d+ pipeline run\(s\) are working; installs when idle \(deferred since (\S+?),/.exec(message)?.[1];
+          if (releasing) return deferred(state, `a running release to finish (update deferred since ${releasing}; installs when idle)`, error);
           return deferred(state, held && !retry ? `pipeline owners to close (new steps held since ${held})`
             : retry ? `queued pipeline work before the next attempt at ${retry}` : 'pipeline owners to close', error);
         }
