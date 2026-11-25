@@ -2794,6 +2794,34 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-ope
   display: none;
 }
 
+:root {
+  --aglit-new-chat-canvas: #f4f4f5;
+  --aglit-new-chat-stage: #ffffff;
+  --aglit-new-chat-surface: #ffffff;
+  --aglit-new-chat-ink: #171717;
+  --aglit-new-chat-hairline: rgb(0 0 0 / 0.06);
+  --aglit-new-chat-hairline-strong: rgb(0 0 0 / 0.12);
+  --aglit-new-chat-focus: rgb(0 0 0 / 0.05);
+  --aglit-new-chat-caret: #171717;
+  --aglit-new-chat-selection: rgb(0 0 0 / 0.12);
+  --aglit-new-chat-placeholder: #737373;
+  --aglit-new-chat-raised-shadow: 0 1px 1px rgb(0 0 0 / 0.03), 0 8px 20px rgb(0 0 0 / 0.05);
+}
+
+.dark {
+  --aglit-new-chat-canvas: #1e1e1e;
+  --aglit-new-chat-stage: #2a2a2a;
+  --aglit-new-chat-surface: #303030;
+  --aglit-new-chat-ink: #ececec;
+  --aglit-new-chat-hairline: rgb(255 255 255 / 0.08);
+  --aglit-new-chat-hairline-strong: rgb(255 255 255 / 0.14);
+  --aglit-new-chat-focus: rgb(255 255 255 / 0.06);
+  --aglit-new-chat-caret: #ececec;
+  --aglit-new-chat-selection: rgb(255 255 255 / 0.18);
+  --aglit-new-chat-placeholder: #a3a3a3;
+  --aglit-new-chat-raised-shadow: 0 1px 1px rgb(0 0 0 / 0.16), 0 8px 20px rgb(0 0 0 / 0.12);
+}
+
 .aglit-new-chat-composer,
 [data-testid='chat-context-controls'] button[aria-haspopup],
 button[aria-label='Select employee'] {
@@ -2877,42 +2905,6 @@ button[aria-label='Select employee'] {
   background: var(--aglit-new-chat-surface);
   color: var(--aglit-new-chat-ink);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-}
-
-.dark {
-  --aglit-new-chat-canvas: #1e1e1e;
-  --aglit-new-chat-stage: #2a2a2a;
-  --aglit-new-chat-surface: #303030;
-  --aglit-new-chat-ink: #ececec;
-  --aglit-new-chat-hairline: rgb(255 255 255 / 0.08);
-  --aglit-new-chat-hairline-strong: rgb(255 255 255 / 0.14);
-  --aglit-new-chat-focus: rgb(255 255 255 / 0.06);
-  --aglit-new-chat-caret: #ececec;
-  --aglit-new-chat-selection: rgb(255 255 255 / 0.18);
-  --aglit-new-chat-placeholder: #a3a3a3;
-  --aglit-new-chat-raised-shadow: 0 1px 1px rgb(0 0 0 / 0.16), 0 8px 20px rgb(0 0 0 / 0.12);
-}
-
-:root {
-  --aglit-new-chat-canvas: #f4f4f5;
-  --aglit-new-chat-stage: #ffffff;
-  --aglit-new-chat-surface: #ffffff;
-  --aglit-new-chat-ink: #171717;
-  --aglit-new-chat-hairline: rgb(0 0 0 / 0.06);
-  --aglit-new-chat-hairline-strong: rgb(0 0 0 / 0.12);
-  --aglit-new-chat-focus: rgb(0 0 0 / 0.05);
-  --aglit-new-chat-caret: #171717;
-  --aglit-new-chat-selection: rgb(0 0 0 / 0.12);
-  --aglit-new-chat-placeholder: #737373;
-  --aglit-new-chat-raised-shadow: 0 1px 1px rgb(0 0 0 / 0.03), 0 8px 20px rgb(0 0 0 / 0.05);
-}
-  display: none;
-}
-
-.aglit-new-chat-composer,
-[data-testid='chat-context-controls'] button[aria-haspopup],
-button[aria-label='Select employee'] {
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.2), 0 1px 3px rgb(0 0 0 / 0.14);
 }
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer,
