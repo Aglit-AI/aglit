@@ -134,6 +134,9 @@ export class PathManager {
       isDirectory: candidate => {
         try { return fs.statSync(candidate).isDirectory(); } catch { return false; }
       },
+      isFile: candidate => {
+        try { return fs.statSync(candidate).isFile(); } catch { return false; }
+      },
     });
   }
 

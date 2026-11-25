@@ -8,6 +8,8 @@ export interface ProviderHomeContext {
   env: Readonly<Record<string, string | undefined>>;
   managed: boolean;
   isDirectory: (candidate: string) => boolean;
+  /** Existence only; never read. */
+  isFile?: (candidate: string) => boolean;
 }
 export interface ProviderHome {
   configDir: string;
@@ -41,6 +43,12 @@ export function discoverProviderHomes(context: ProviderHomeContext): Record<Disc
       if (!value) continue;
       const candidate = absolute(value, `${provider} home`);
       return { configDir: candidate, source: 'override' };
+    }
+    // The app's own Codex sign-in always writes the runtime home. Once that home
+    // holds a login, it is the account chosen here and wins over an older CLI
+    // login in ~/.codex, which may be expired or owned by another Aglit app.
+    if (provider === 'codex' && context.isFile?.(paths.join(runtime.codex, 'auth.json'))) {
+      return { configDir: runtime.codex, source: 'runtime' };
     }
     const candidate = paths.join(context.userHome, native);
     return context.isDirectory(candidate)
