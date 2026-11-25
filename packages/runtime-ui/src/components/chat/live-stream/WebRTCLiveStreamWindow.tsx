@@ -956,7 +956,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     return `${hours}:${minutes}:${seconds}.${ms}`;
   }, []);
 
-  const connectionDetails = useWebRtcLiveStreamViewer({
+  const { connectionDetails, isRelayedConnection } = useWebRtcLiveStreamViewer({
     lastViewerInputAtRef,
     registeredDeviceId,
     employeeId,
@@ -1509,6 +1509,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onToggleAnnotation={collaboration.state ? () => collaboration.setDrawing(value => !value) : undefined}
         onClearAnnotations={collaboration.state ? () => collaboration.send({ type: 'streamClear' }) : undefined}
       />
+      {streamType === 'desktop' && webRtcConnected && isRelayedConnection && (
+        <span className="shrink-0 whitespace-nowrap rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white/80">
+          Relayed connection
+        </span>
+      )}
     </div>
   );
 
