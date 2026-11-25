@@ -8,7 +8,7 @@ import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
 import type { OpenTodoChat } from './approvalOversightModel';
-import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readChatActivity, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
+import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
@@ -78,22 +78,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     gcTime: 0,
     retry: false,
   });
-  // The chat's activity when this card was shown: if it moves, someone else acted.
-  const baseline = useQuery({
-    queryKey: ['stuck-employee-activity', deviceId, employeeId, sessionId],
-    queryFn: ({ signal }) => readChatActivity(scope, signal),
-    gcTime: 0, staleTime: Infinity, retry: false,
-  });
   const replyText = latestReply.data ?? (row.lastReply ? row.lastReply : null);
-  /** False when a teammate already moved this chat on since the card was shown. */
-  const stillStuck = async () => {
-    if (!baseline.isSuccess) return true;
-    const current = await readChatActivity(scope).catch(() => baseline.data);
-    if (current === baseline.data) return true;
-    setNotice('Someone else already got this employee going again.');
-    onResolved();
-    return false;
-  };
 
   const runAction = async (action: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (inFlight.current) return;
