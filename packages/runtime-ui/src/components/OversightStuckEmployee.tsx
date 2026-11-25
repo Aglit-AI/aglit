@@ -147,8 +147,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
   });
 
   // The click is the decision: no extra confirmation, and with a queue the card moves on at once.
+  // Cancelling is the person's decision about the task, so it is never skipped because the
+  // chat showed activity since the card appeared. (That check dismissed the card without
+  // cancelling, and the task came back: EFTO-393, 2026-11-25.)
   const cancel = async () => {
-    if (!taskId || !(await stillStuck())) return;
+    if (!taskId) return;
     const result = await executeTool({ toolName: 'p1_task', args: {
       action: 'cancel', taskId, complete_session_id: sessionId,
     }, ...scope, x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' });
