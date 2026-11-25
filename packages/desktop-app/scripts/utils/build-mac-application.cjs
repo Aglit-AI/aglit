@@ -53,11 +53,17 @@ async function buildMacApplication({source, environment, eligibility}) {
     }
     return {artifact, reused: false};
   } catch (error) {
-    if (error.code === 'runtime_baseline_mismatch') return null;
+    if (error.code === 'runtime_baseline_mismatch') {
+      lastSkip = {reason: error.overlayReason || 'compiled-native-comparison-changed', detail: String(error.message).slice(0, 300)};
+      return null;
+    }
     throw error;
   } finally {
     fs.rmSync(scratch, {recursive: true, force: true});
   }
 }
 
-module.exports = { buildMacApplication };
+// Why the last build returned null (a deliberate skip), for the caller's log.
+let lastSkip = null;
+const lastApplicationSkip = () => lastSkip;
+module.exports = { buildMacApplication, lastApplicationSkip };

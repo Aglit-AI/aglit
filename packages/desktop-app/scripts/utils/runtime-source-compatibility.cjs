@@ -223,9 +223,11 @@ function retainedWorkspacePackages(baselineRoot) {
 }
 // With an overlay-capable baseline, runtime-api and types ship rebuilt in the
 // update's own workspace scope. Still native: their dependencies (manifest
-// rule), the bundled Python venv requirements, types branding/scripts and
-// schemas (the retained SDK bundles generated schema copies), and native leaves.
-const OVERLAY_NATIVE = /^packages\/runtime-api\/python\/[^/]*requirements[^/]*$|^packages\/types\/(?:assets|scripts|schema)\//;
+// rule), the bundled Python venv requirements, types branding/scripts, and
+// native leaves. Types schemas also reach the retained SDK (generated copies);
+// the lane build admits them only when its clean SDK build matches the
+// installed SDK byte for byte (assertRetainedSdkUnchanged).
+const OVERLAY_NATIVE = /^packages\/runtime-api\/python\/[^/]*requirements[^/]*$|^packages\/types\/(?:assets|scripts)\//;
 const PACKAGE_DOCUMENT = /^packages\/[^/]+\/(?:README|CHANGELOG)\.md$/;
 function stagingLaneNativeInputs({ repo, from, to, baselineRoot }) {
   const { execFileSync } = require('node:child_process');

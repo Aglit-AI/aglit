@@ -34,6 +34,9 @@ const MAX_ARCHIVE = 128 * 1024 ** 2;
 const APPLY_WINDOW_MS = 20 * 60 * 1000;
 const log = fields => console.log(JSON.stringify({kind: 'aglit-staging-application-lane-v1', at: new Date().toISOString(), ...fields}));
 const DELIBERATE_SKIPS = new Set(['native-or-unclassified-input-changed', 'baseline-source-unavailable-or-unrelated']);
+// Build-time skips (runtime_baseline_mismatch) exit 0 with their own reason, e.g.
+// retained-sdk-changed when the sealed SDK would go stale. Build errors still fail.
+const BUILD_SKIPS = new Set(['retained-sdk-changed', 'supervisor-closure-changed', 'build-not-reproducible', 'file-set-changed', 'scope-changed', 'unsafe-installed-file', 'compiled-native-comparison-changed']);
 // Agle applies only after the update path was validated on this host (an operator creates this file).
 const ENABLED = path.join(INBOUND, 'enabled');
 const hex40 = value => /^[a-f0-9]{40}$/.test(value || '');
@@ -59,9 +62,13 @@ async function build() {
   }
   const started = Date.now();
   require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
-  const {buildMacApplication} = require('./utils/build-mac-application.cjs');
+  const {buildMacApplication, lastApplicationSkip} = require('./utils/build-mac-application.cjs');
   const result = await buildMacApplication({source, environment: 'staging', eligibility});
-  if (!result) return log({phase: 'skipped', source, reason: 'compiled-native-comparison-changed', ...decision});
+  if (!result) {
+    const skipped = lastApplicationSkip() || {reason: 'compiled-native-comparison-changed'};
+    if (!BUILD_SKIPS.has(skipped.reason)) throw Error('Unrecognized application build skip: ' + JSON.stringify(skipped));
+    return log({phase: 'skipped', source, ...decision, reason: skipped.reason, detail: skipped.detail});
+  }
   const sha256 = crypto.createHash('sha256').update(fs.readFileSync(result.artifact)).digest('hex');
   log({phase: 'built', source, baselineSource: eligibility.baselineSource, baselineFingerprint, sha256,
     bytes: fs.statSync(result.artifact).size, reused: result.reused, buildMs: Date.now() - started});

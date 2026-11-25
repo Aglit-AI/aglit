@@ -57,6 +57,8 @@ async function buildRuntimeRelease(options) {
   // preset only generates contracts, compiles shared code/API/UI and bundles JS.
   // Source generations compile interfaces/dependencies without regenerating native branding.
   run(['run', 'build:deps:source']);
+  // The retained SDK is never replaced; its rebuilt bytes must match the installed ones.
+  if (lane && process.platform === 'darwin') console.log(JSON.stringify({ retainedSdk: applicationOverlay.assertRetainedSdkUnchanged(repo, base) }));
   if (overlay) run(['run', 'build:node'], path.join(repo, 'packages/runtime-api'));
   run(['run', 'build:ui']);
   run(['run', 'build:api']);

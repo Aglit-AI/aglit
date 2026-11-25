@@ -217,9 +217,30 @@ function writeOverlay({ repo, baselineRoot, work, from, to, entries }) {
   } finally { asar.close(); }
 }
 
+// The installed main process resolves @aglit-ai/sdk to the sealed
+// Resources/app.asar.unpacked copy (build-electron-main.js banner), so an
+// update can never replace it. The SDK bundles types, crypto and
+// public-api-client inline, so a change to any of them (types schemas
+// included) is safe here only when this source's clean SDK build is byte
+// identical to the installed one. Its build receipt names the source, and
+// declarations are not packaged; both are left out.
+function assertRetainedSdkUnchanged(repo, baselineRoot) {
+  const built = path.join(repo, 'packages/sdk/dist');
+  const installed = path.join(baselineRoot, 'node_modules/@aglit-ai/sdk/dist');
+  const files = directory => listFiles(directory, 'dist').filter(relative => relative !== 'dist/release-build.json' && !relative.endsWith('.d.ts')).sort();
+  // A missing build or installed copy is an error, never a skip: the lane fails visibly.
+  if (!fs.existsSync(path.join(built, 'index.js'))) throw Error('Lane SDK build produced no dist/index.js');
+  const ours = files(built), theirs = files(installed);
+  if (!theirs.length) throw Error('Installed SDK has no dist files');
+  const differs = ours.length !== theirs.length || ours.some((relative, index) => relative !== theirs[index]) ? ['file set']
+    : ours.filter(relative => !fs.readFileSync(path.join(repo, 'packages/sdk', relative)).equals(fs.readFileSync(path.join(baselineRoot, 'node_modules/@aglit-ai/sdk', relative))));
+  if (differs.length) throw skip('retained-sdk-changed', differs.slice(0, 4).join(', '));
+  return { files: ours.length };
+}
+
 // Clean rebuild of the overlay packages' compiled output inside the lane checkout.
 function cleanRebuiltOutput(repo) {
   for (const name of REBUILT) fs.rmSync(path.join(repo, 'packages', name, 'dist'), { recursive: true, force: true });
 }
 
-module.exports = { OVERLAY_MARKER, REBUILT, baselineSupportsOverlay, overlayRequired, writeOverlay, cleanRebuiltOutput };
+module.exports = { OVERLAY_MARKER, REBUILT, baselineSupportsOverlay, overlayRequired, writeOverlay, cleanRebuiltOutput, assertRetainedSdkUnchanged };
