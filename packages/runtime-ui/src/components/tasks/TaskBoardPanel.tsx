@@ -1481,7 +1481,9 @@ export function TaskBoardPanel({
                         draggable={canMoveTask && !isPhone}
                         onPointerDown={event => {
                           cancelLongPress();
-                          if (!canMoveTask || event.pointerType !== 'touch' || movingTask.current) return;
+                          // The one-column layout has no drag targets, so a mouse or trackpad
+                          // in a narrow window holds (or right-clicks) a card to move it too.
+                          if (!canMoveTask || movingTask.current || (event.pointerType !== 'touch' && (!isPhone || event.button !== 0))) return;
                           const target = event.target;
                           if (target instanceof Element && target.closest('button, a, input') && target.closest('button, a, input') !== event.currentTarget) return;
                           const source = column.id;
@@ -1505,7 +1507,13 @@ export function TaskBoardPanel({
                         onPointerUp={cancelLongPress}
                         onPointerCancel={cancelLongPress}
                         onContextMenu={event => {
-                          if (canMoveTask && (longPress.current || suppressClick.current || moveSheet)) event.preventDefault();
+                          if (canMoveTask && (longPress.current || suppressClick.current || moveSheet)) { event.preventDefault(); return; }
+                          const target = event.target;
+                          if (!canMoveTask || !isPhone || movingTask.current ||
+                            (target instanceof Element && target.closest('button, a, input') && target.closest('button, a, input') !== event.currentTarget)) return;
+                          event.preventDefault();
+                          moveMenuAnchor.current = event.currentTarget;
+                          setMoveSheet({ summary, source: column.id });
                         }}
                         style={canMoveTask ? { WebkitTouchCallout: 'none' } : undefined}
                         onDragStart={event => {
