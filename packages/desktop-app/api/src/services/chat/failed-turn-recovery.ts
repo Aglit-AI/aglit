@@ -67,6 +67,7 @@ type RecoveryOptions = {
   canContinue: () => Promise<boolean>;
   emit: (event: Record<string, unknown>) => void;
   readBlocker?: () => Promise<string | null | undefined>;
+  escalate?: Parameters<typeof queuePendingTodoFollowUp>[0]['escalate'];
 };
 
 /**
@@ -102,7 +103,7 @@ export function recoverFailedTurn(options: RecoveryOptions): 'retry' | 'hint' | 
     employeeId: options.employeeId, sessionId, sessionPath,
     mailbox: options.mailbox, dispatcher: await options.dispatcher(),
     canContinue: options.canContinue, emit: options.emit,
-    readBlocker: options.readBlocker, failure: reason,
+    readBlocker: options.readBlocker, escalate: options.escalate, failure: reason,
   }))().catch(error => console.warn('[FailedTurnRecovery] Hint was not queued', error));
   return 'hint';
 }

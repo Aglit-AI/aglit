@@ -5495,7 +5495,8 @@ configEnv.OPENAI_MODEL = requestedModel;
                       paused: config?.pausedByUser === true || entry?.pausedByUser === true,
                       awaitingInput: entry?.awaitingUserMessage === true ||
                         wasSessionClarificationRequested(sessionId),
-                      pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
+                      pendingApproval: pendingApproval || entry?.hasPendingApproval === true ||
+                        listPendingNativeApprovalSessionIds().has(sessionId),
                       pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
                       subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
                     });
@@ -5529,6 +5530,7 @@ configEnv.OPENAI_MODEL = requestedModel;
           mailbox: container.resolve(PendingUserMessageService),
           dispatcher: async () => (await import('./follow-up-dispatch-runtime')).getFollowUpDispatcher(),
           readBlocker: () => readSessionTaskAttentionReason(sessionId),
+          escalate: input => escalateStalledTaskTodos(employeeId, sessionId, input),
           emit: event => emitEventToSession(sessionId, event),
           canContinue: async () => {
             const { PausedToolService } = await import('../../runtime/desktop-approvals');
@@ -5548,8 +5550,8 @@ configEnv.OPENAI_MODEL = requestedModel;
                 isSessionProviderExplicitlyReleased(sessionId),
               paused: config?.pausedByUser === true || run?.state === 'paused' || task?.status === 'paused',
               awaitingInput: wasSessionClarificationRequested(sessionId),
-              pendingApproval: container.resolve(PausedToolService)
-                .listPendingApprovalSessionIds().includes(sessionId),
+              pendingApproval: listPendingNativeApprovalSessionIds().has(sessionId) ||
+                container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId),
               pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
               subInvocation: false,
             });
