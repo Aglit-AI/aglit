@@ -1,4 +1,5 @@
 import type { NativeUserInputAnswers, SessionPausedAction } from '@aglit-ai/types';
+import { useNotificationTodo } from './notifications/ChatTodoButton';
 import { useRef, useState } from 'react';
 import { glassButtonClass, glassFieldClass, glassSecondaryClass } from './glass/LiquidGlass';
 import { clearCardDraft, notificationComposerClass, notificationComposerProps, readComposerAttachments, useCardDraft } from './notifications/ChatScreenStage';
@@ -17,6 +18,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
+  const todo = useNotificationTodo(row);
   const [busy, setBusy] = useState(false);
   const draftKey = `clarify:${row.sessionId}`;
   const [answer, setAnswer] = useCardDraft(draftKey);
@@ -106,7 +108,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       </label> : null}
       {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}
     </form>
-    {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={row.sessionId}
+    {!question.isSecret && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={row.sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={answer} onMessageChange={setAnswer}
       suggestedFollowUps={options.map(option => option.shown)} onSendClick={override => void submitReply(override ?? answer)}
       followUpDisabled={busy} isLoadingOverride={busy}

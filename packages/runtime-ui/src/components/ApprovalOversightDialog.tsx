@@ -19,7 +19,6 @@ import { OversightReply } from './OversightReply';
 import { OversightReviewChat } from './OversightReviewChat';
 import { OversightStuckEmployee } from './OversightStuckEmployee';
 import { ChatScreenStage, glassPillClass, readChatActivity, type StageChrome } from './notifications/ChatScreenStage';
-import { ChatTodoButton } from './notifications/ChatTodoButton';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
@@ -91,7 +90,7 @@ function readPendingRequest(row: OversightItem, fresh = false): Promise<PendingR
   return promise;
 }
 
-/** One card at a time: previous, position and next, as a small pill at the end of the tab row. */
+/** One card at a time: previous, position and next, as a small pill centred in the footer. */
 function NotificationPager({ index, total, disabled, onNavigate }: {
   index: number; total: number; disabled: boolean; onNavigate: (offset: -1 | 1) => void;
 }) {
@@ -136,10 +135,8 @@ function NotificationAge({ at, scope }: { at?: string; scope?: { deviceId: strin
   return <time dateTime={time} title={new Date(time).toLocaleString()} className="shrink-0 whitespace-nowrap tabular-nums">{label}</time>;
 }
 
-function StageHeader({ chat, error, todos, at, scope }: {
+function StageHeader({ chat, error, at, scope }: {
   chat: ReactNode; error?: string;
-  /** The chat's to-do checklist, to see what was done before answering. */
-  todos?: ReactNode;
   /** When this needed the person: the request time, or the Employee's last message. */
   at?: string;
   /** The chat, to read its last activity when the computer sent no time. */
@@ -149,7 +146,6 @@ function StageHeader({ chat, error, todos, at, scope }: {
     <div className="flex min-h-7 items-center gap-2 text-xs text-[var(--aglit-color-secondary)]">
       <div className="min-w-0 flex-1">{chat}</div>
       <NotificationAge at={at} scope={scope} />
-      {todos}
     </div>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
   </div>;
@@ -444,11 +440,12 @@ export function ApprovalOversightDialog({
       // Anchored to the top: the dialog hugs each card, and a taller or shorter card
       // only moves the bottom edge, so the tabs and pager stay put while paging.
       className="sm:mt-[8vh] sm:self-start"
-      contentScrollable={false} contentClassName="flex flex-col px-4 pb-4 sm:px-6">
-      <DialogTabs compact scrollPanel label="Notifications" value={tab} trailing={tab === 'attention' && selected
-        ? <NotificationPager index={selectedIndex} total={attention.length}
-          disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />
-        : undefined} onChange={value => {
+      contentScrollable={false} contentClassName="flex flex-col px-4 pb-4 sm:px-6"
+      // Paging sits centred at the bottom, out of the crowded tab row.
+      footer={tab === 'attention' && selected && attention.length > 1 ? <NotificationPager index={selectedIndex} total={attention.length}
+        disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} /> : undefined}
+      footerClassName="flex justify-center !border-t-0 !bg-transparent pb-3 pt-1">
+      <DialogTabs compact scrollPanel label="Notifications" value={tab} onChange={value => {
         setTab(value as typeof tab);
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
@@ -499,8 +496,7 @@ export function ApprovalOversightDialog({
             };
             return <OversightReviewChat key={currentKey} row={current.row}
               onUnavailable={() => hide(false)} onCompleted={() => hide(true)} onSend={sendReview}
-              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} at={current.row.lastReplyAt} scope={current.row}
-                todos={<ChatTodoButton deviceId={current.row.deviceId} employeeId={current.row.employeeId} sessionId={current.row.sessionId} />} /> }} />;
+              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} at={current.row.lastReplyAt} scope={current.row} /> }} />;
           }
           if (selected.kind === 'stuck') {
             const stuck = selected;
@@ -515,13 +511,11 @@ export function ApprovalOversightDialog({
               });
             };
             return <OversightStuckEmployee key={currentKey} row={stuck.row} onSend={sendStuck}
-              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} at={stuck.row.lastReplyAt} scope={stuck.row}
-                todos={<ChatTodoButton deviceId={stuck.row.deviceId} employeeId={stuck.row.employeeId} sessionId={stuck.row.sessionId} />} /> }}
+              chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} at={stuck.row.lastReplyAt} scope={stuck.row} /> }}
               onResolved={() => { handled.current.add(stuck.key); onTodoChatChanged?.(); }} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}
-            chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error} at={selected.row.requestedAt}
-              todos={<ChatTodoButton deviceId={selected.row.deviceId} employeeId={selected.row.employeeId} sessionId={selected.row.sessionId} />} /> }}
+            chrome={{ notice: teammate, onOpenScreen: close, header: <StageHeader chat={chat} error={error} at={selected.row.requestedAt} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected.row)}
             onSend={task => sendInBackground(selected.row, task)} />;
         })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-[var(--aglit-color-secondary)]">

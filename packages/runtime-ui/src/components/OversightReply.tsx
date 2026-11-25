@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useNotificationTodo } from './notifications/ChatTodoButton';
 
 import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
 import { glassButtonClass, glassSecondaryClass } from './glass/LiquidGlass';
@@ -35,6 +36,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
   /** Sends behind the next card instead of waiting here. */
   onSend?: (task: () => Promise<void>) => void;
 }) {
+  const todo = useNotificationTodo(row);
   const [ready, setReady] = useState(false);
   const [prompt, setPrompt] = useState('');
   const draftKey = `reply:${row.sessionId}`;
@@ -113,7 +115,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
   return <div className="space-y-3">
     {!ready && !error && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading reply request…</p>}
     {prompt && <div data-swipe-ignore className={notificationMessageClass}><MarkdownRenderer content={prompt} /></div>}
-    {ready && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} sessionId={sessionId}
+    {ready && <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}
       onSendClick={() => void send()} followUpDisabled={busy} isLoadingOverride={busy} placeholder="Reply…" /></div>}
     {ready && onSkip && <button type="button" disabled={busy} onClick={onSkip} className={`${glassButtonClass} ${glassSecondaryClass}`}>Skip</button>}

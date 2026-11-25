@@ -2,11 +2,12 @@ import { useId, useRef, type ReactNode } from 'react';
 import { HorizontalScrollbar } from './shared/HorizontalScrollbar';
 
 /**
+ * Tabs only: a dialog that pages between items puts its pager in its own footer.
  * Shared dialog navigation: one row of plain text tabs with an underline on the
  * selected tab. Sized for 4–5 tabs; extra tabs scroll sideways by swipe or
  * trackpad, and mouse users get a hover-revealed, draggable scrollbar.
  */
-export function DialogTabs({ label, value, onChange, items, children, scrollPanel = false, trailing }: {
+export function DialogTabs({ label, value, onChange, items, children, scrollPanel = false }: {
   label: string;
   value: string;
   onChange(value: string): void;
@@ -14,14 +15,12 @@ export function DialogTabs({ label, value, onChange, items, children, scrollPane
   children: ReactNode;
   compact?: boolean;
   scrollPanel?: boolean;
-  /** A small control at the right end of the tab row (for example a pager), so it costs no extra row. */
-  trailing?: ReactNode;
 }) {
   const id = useId();
   const tablistRef = useRef<HTMLElement>(null);
   return <div className={`settings-section-shell min-w-0 gap-4 ${scrollPanel ? 'flex min-h-0 flex-1 flex-col' : 'grid'}`}>
     <div className={`aglit-dialog-tabs-wrap${scrollPanel ? ' shrink-0' : ''}`}>
-    <nav ref={tablistRef} role="tablist" aria-label={label} className={`aglit-dialog-tabs${scrollPanel ? ' touch-pan-x overflow-y-hidden' : ''}${trailing ? ' pr-32' : ''}`}
+    <nav ref={tablistRef} role="tablist" aria-label={label} className={`aglit-dialog-tabs${scrollPanel ? ' touch-pan-x overflow-y-hidden' : ''}`}
       onKeyDown={event => {
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
         const current = tabs.findIndex(tab => tab === event.target);
@@ -45,7 +44,6 @@ export function DialogTabs({ label, value, onChange, items, children, scrollPane
       </button>)}
     </nav>
     <HorizontalScrollbar target={tablistRef} label={`Scroll ${label}`} />
-    {trailing && <div className="absolute right-0 top-1/2 -translate-y-1/2">{trailing}</div>}
     </div>
     <section id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${value}`}
       className={`min-w-0${scrollPanel ? ' min-h-0 flex-1 overflow-y-auto overscroll-y-contain' : ''}`}>{children}</section>

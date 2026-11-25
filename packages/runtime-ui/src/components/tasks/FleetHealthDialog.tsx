@@ -27,11 +27,12 @@ const toneDot: Record<Tone, string> = {
 type Cached = { deviceId?: string; snapshot: Snapshot; source?: string; at: number };
 const STORAGE_KEY = 'aglit.performance.snapshot.v1';
 let cached: Cached | undefined;
-function storedSnapshot(deviceId: string | undefined): Cached | undefined {
-  if (cached?.deviceId === deviceId) return cached;
+// Every computer answers with the same fleet-wide snapshot, so the last one is shown whichever computer the page is on.
+function storedSnapshot(): Cached | undefined {
+  if (cached) return cached;
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Cached | null;
-    if (stored && stored.deviceId === deviceId && Array.isArray(stored.snapshot?.devices)) return cached = stored;
+    if (stored && Array.isArray(stored.snapshot?.devices)) return cached = stored;
   } catch { /* storage unavailable or torn: just load live */ }
   return undefined;
 }
@@ -99,7 +100,7 @@ async function readFleet(deviceId: string | undefined, signal: AbortSignal) {
 }
 
 function useFleetHealth(deviceId: string | undefined, active: boolean) {
-  const own = storedSnapshot(deviceId);
+  const own = storedSnapshot();
   const [snapshot, setSnapshot] = useState(own?.snapshot);
   const [source, setSource] = useState(own?.source);
   const [state, setState] = useState<{ loading: boolean; error?: string; failures?: string[] }>({ loading: false });
