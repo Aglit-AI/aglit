@@ -74,6 +74,7 @@ module.exports = function createTaskListIndex(database) {
       throw new Error('Invalid task date field');
     const where = ['snapshot = ?'];
     const params = [snapshot];
+    const range = [];
     for (const [name, operator] of [
       ['rangeStart', '>='],
       ['rangeEnd', '<'],
@@ -81,9 +82,16 @@ module.exports = function createTaskListIndex(database) {
       if (query[name] !== undefined) {
         const parsed = Date.parse(query[name]);
         if (!Number.isFinite(parsed)) throw new Error('Invalid task date range');
-        where.push(`${field} ${operator} ?`);
+        range.push(`${field} ${operator} ?`);
         params.push(parsed);
       }
+    }
+    // A draft has no run activity, so an activity range would date it by creation and empty
+    // the Backlog. Created and updated ranges still apply to drafts.
+    if (range.length) {
+      where.push(field === 'activity'
+        ? `(status = 'draft' OR (${range.join(' AND ')}))`
+        : range.join(' AND '));
     }
     if (
       query.rangeStart &&
