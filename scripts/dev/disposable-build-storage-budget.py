@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 6
+VERSION = 7
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -45,11 +45,37 @@ RETENTION = [
     ('.aglit-ai/pipelines/*/operators/*/source', 0, 'operator-source'),
     # and per-run Android Staging outputs (receipts and logs stay; slots are not matched).
     ('.aglit-ai/pipelines/mobile-staging-android/pipeline-*', 0, 'android-run-output'),
+    # Miki, the demo Host and Mac signer, went from 460 GB to 11 GB free by 2026-11-24
+    # (Demo team setup). Nothing removed these per-build leftovers:
+    # Mac Desktop package payloads. Staging publication deletes its own, but a
+    # production-candidate payload (~2.5 GB) stayed after every build whose
+    # production step never ran. Keep the newest three and anything under three
+    # days; receipts, logs and block maps stay beside a payload-retired.json note.
+    ('.aglit-ai/pipelines/artifacts/native-packages/github-build-*/artifacts', 3, 'native-package-payload'),
+    ('.aglit-ai/purgeable-artifacts/native-packages/github-build-*/artifacts', 3, 'native-package-payload'),
+    # Staged npm runtime parts, one folder per commit (~1.3 GB); the published
+    # versions' receipts sit beside them and are not matched.
+    ('.aglit-ai/pipelines/staging/npm-runtime-mac-staging/staging-native-*', 5, 'staged-runtime-staging'),
+    ('.aglit-ai/pipelines/staging/npm-runtime-mac/staging-native-*', 5, 'staged-runtime-production'),
+    # Android Rust git checkouts (3.3 GB on Mike); cargo re-creates them from its git db.
+    ('.aglit-ai/pipelines/mobile-native-android/cargo-cache/git/checkouts/*', 0, 'cargo-git-checkout'),
 ]
-# Families removed only after a day without writes (others use QUIET_SECONDS).
-RETENTION_MIN_AGE = {'broken-reusable-lane': 86400, 'operator-source': 86400, 'android-run-output': 86400}
+DAY = 86400
+# Families removed only after this long without writes (others use QUIET_SECONDS).
+RETENTION_MIN_AGE = {'broken-reusable-lane': DAY, 'operator-source': DAY, 'android-run-output': DAY,
+                     'native-package-payload': 3 * DAY, 'staged-runtime-staging': DAY,
+                     'staged-runtime-production': DAY, 'cargo-git-checkout': DAY}
 # Families whose folder stays: only entries not matching this name pattern go.
-RETENTION_KEEP_NAMES = {'android-run-output': re.compile(r'\.(?:json|log|env|txt)$')}
+RETENTION_KEEP_NAMES = {'android-run-output': re.compile(r'\.(?:json|log|env|txt)$'),
+                        'native-package-payload': re.compile(r'\.(?:json|ya?ml|log|blockmap)$')}
+# A note left where something was retired: (file relative to the matched folder, reason).
+RETENTION_NOTE = {
+    'operator-source': ('../source-retired.json', 'storage budget: operator source checkout unused for a day; logs kept'),
+    'native-package-payload': ('payload-retired.json', 'storage budget: package payload older than three days and not among the newest three; rebuild this commit before promoting it'),
+}
+# After a pass, less free space than this is reported as lowDiskAlarm and written
+# to low-disk-alarm.json. A number of GB in alarm-floor-gb (state folder) overrides it.
+ALARM_FLOOR_BYTES = 25 * 1000 ** 3
 # ~/.aglit-ai/pipelines/mobile-native-ios is never collected here: its cohorts
 # are retired only by scripts/mobile/release-native-inputs.py under build.lock
 # (a non-blocking flock, so a collector holding it would fail a real build).
@@ -357,11 +383,12 @@ def collect(apply, pressure=False):
                                                 capture_output=True, text=True, timeout=180)
                         if result.returncode or target.exists() or target.is_symlink():
                             raise Deferred('removal-incomplete')
-                    if row.get('family') == 'operator-source':
-                        # Leave a note beside the operator's retained logs.
-                        (p.parent / 'source-retired.json').write_text(json.dumps({
+                    note = RETENTION_NOTE.get(row.get('family'))
+                    if note:
+                        # Leave a note beside what was kept, so a later reader can say why it is gone.
+                        (p / note[0]).resolve().write_text(json.dumps({
                             'retiredAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                            'reason': 'storage budget: operator source checkout unused for a day; logs kept'}) + '\n')
+                            'reason': note[1]}) + '\n')
                     outcome['state'] = 'removed'
                 else:
                     outcome['state'] = 'would-remove'
@@ -377,6 +404,20 @@ def collect(apply, pressure=False):
         report['netFreeBytes'] = report['after']['freeBytes'] - before['freeBytes']
         report['eligibleBytesAfter'] = known
         report['pressureUnresolved'] = report['after']['freeBytes'] < report['after']['reserveBytes'] or known > MAX_BYTES
+        floor = ALARM_FLOOR_BYTES
+        with contextlib.suppress(OSError, ValueError):
+            floor = int(float((STATE / 'alarm-floor-gb').read_text().strip()) * 1000 ** 3)
+        alarm = STATE / 'low-disk-alarm.json'
+        if report['after']['freeBytes'] < floor:
+            # Read by device health; never fail a pass because the note could not be written.
+            report['lowDiskAlarm'] = {'freeBytes': report['after']['freeBytes'], 'floorBytes': floor}
+            with contextlib.suppress(OSError):
+                since = json.loads(alarm.read_text()).get('since') if alarm.exists() else None
+                alarm.write_text(json.dumps({'kind': 'aglit-low-disk-alarm-v1', 'since': since or report['checkedAt'],
+                                             'checkedAt': report['checkedAt'], **report['lowDiskAlarm']}) + '\n')
+        else:
+            with contextlib.suppress(OSError):
+                alarm.unlink()
         persist(report)
         return report
 
