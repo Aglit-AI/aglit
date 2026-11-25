@@ -232,6 +232,7 @@ export function SessionResourceLink({
   }, [href, prefetchScopeKey]);
   const busy = useRef(false);
   const [status, setStatus] = useState('');
+  const [openFailed, setOpenFailed] = useState(false);
   const [terminalTarget, setTerminalTarget] = useState<{
     scope: SessionResourceScope;
     stream: LiveStream;
@@ -240,14 +241,21 @@ export function SessionResourceLink({
   const activate = async () => {
     if (busy.current) return;
     busy.current = true;
+    setOpenFailed(false);
+    setStatus('');
+    const describeOpenFailure = (error: unknown) => {
+      console.warn('[SessionResourceLink] Could not open saved stream:', error);
+      return 'Could not open this stream. It may have closed or disconnected.';
+    };
     // A prefetched link resolves at once; only a real wait shows progress.
     const statusTimer = setTimeout(() => setStatus('Opening resource…'), 150);
-    const resolution = await resolveSessionResource(href, scope).finally(() =>
-      clearTimeout(statusTimer)
-    );
+    const resolution = await resolveSessionResource(href, scope)
+      .catch((error: unknown) => ({ ok: false as const, message: describeOpenFailure(error) }))
+      .finally(() => clearTimeout(statusTimer));
     if (!resolution.ok) {
       busy.current = false;
       setStatus(resolution.message);
+      setOpenFailed(true);
       return;
     }
     const { targetScope, stream } = resolution;
@@ -293,8 +301,9 @@ export function SessionResourceLink({
       }, targetScope.employeeId)) throw new Error('The owning device is unavailable.');
       setStatus('');
       onLiveOpened?.();
-    } catch {
-      setStatus('Could not focus this saved target. It may have closed or disconnected.');
+    } catch (error) {
+      setStatus(describeOpenFailure(error));
+      setOpenFailed(true);
     } finally {
       busy.current = false;
     }
@@ -320,6 +329,14 @@ export function SessionResourceLink({
         <span role="status" className="ml-1 text-xs text-neutral-500">
           {status}
         </span>
+      ) : null}
+      {openFailed ? (
+        <button type="button" className="ml-1 text-xs underline" onClick={event => {
+          event.stopPropagation();
+          void activate();
+        }}>
+          Retry
+        </button>
       ) : null}
       {terminalTarget ? (
         <Suspense fallback={<span role="status">Opening terminal…</span>}>
