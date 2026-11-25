@@ -42,7 +42,7 @@ export function scoreRows<T extends ScoreRow>(rows: T[], columns: ScoreColumn<T>
   }).sort((left, right) => (right.score ?? -1) - (left.score ?? -1) || right.row.sessions - left.row.sessions);
 }
 
-export function FleetScoreboard<T extends ScoreRow>({ scored, columns }: { scored: ScoredRow<T>[]; columns: ScoreColumn<T>[] }) {
+export function FleetScoreboard<T extends ScoreRow>({ scored, columns, heading }: { scored: ScoredRow<T>[]; columns: ScoreColumn<T>[]; heading: string }) {
   const mobileCount = columns.filter(column => column.mobile).length;
   const style = {
     '--board-cols': `minmax(5rem,1.3fr) minmax(3rem,0.8fr) repeat(${mobileCount},minmax(2.4rem,1fr))`,
@@ -53,10 +53,10 @@ export function FleetScoreboard<T extends ScoreRow>({ scored, columns }: { score
   return <div className="min-w-0 rounded-xl border border-neutral-200 bg-white p-2 dark:border-neutral-700 dark:bg-neutral-900 sm:p-3">
     <div role="table" aria-label="GSD scoreboard" style={style} className="min-w-0">
       <div role="row" className={`${gridClass} pb-1.5 text-[11px] font-semibold leading-tight text-neutral-600 dark:text-neutral-300`}>
-        <span role="columnheader">Model · effort</span>
+        <span role="columnheader">{heading}</span>
         <span role="columnheader" title="Average position across the shaded columns: 100 means best on every one.">GSD score</span>
         {columns.map(column => <span key={column.id} role="columnheader" title={`${column.label}: ${column.hint}`}
-          className={`truncate text-center ${column.mobile ? '' : 'hidden sm:block'}`}>{column.short}</span>)}
+          className={`cursor-help truncate text-center underline decoration-dotted decoration-neutral-400 underline-offset-2 ${column.mobile ? '' : 'hidden sm:block'}`}>{column.short}</span>)}
       </div>
       {scored.map(({ row, score, cells }) => {
         const leader = score !== undefined && score === leaderScore;
@@ -93,7 +93,7 @@ export function FleetScoreboard<T extends ScoreRow>({ scored, columns }: { score
       <span className="flex items-center gap-1" aria-hidden="true">
         Worse {LIGHT.map((swatch, index) => <span key={swatch} className={`h-3 w-4 rounded-sm ${swatch} ${DARK[index]}`} />)} Better
       </span>
-      <span>Grey: no data, or too few chats to compare. Hover a cell for its definition.</span>
+      <span>Grey: no data, or too few chats to compare. Hover a column name for its definition.</span>
     </div>
   </div>;
 }
