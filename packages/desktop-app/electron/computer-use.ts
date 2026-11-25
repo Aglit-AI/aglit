@@ -471,7 +471,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
       case 'open-web':
       case 'open-console': {
-        const { openComputerUseWeb, resolveComputerUseWebOrigin, transferComputerUseWebSession } = await import('./computer-use-web');
+        const { openComputerUseWeb, openComputerUseWebInChrome, resolveComputerUseWebOrigin, transferComputerUseWebSession } = await import('./computer-use-web');
         return openComputerUseWeb({ profile, origin: () => resolveComputerUseWebOrigin(input.environment, getPublicApiBaseUrl(), getAppBaseUrl(), selectedAccountServerOrigin(), Boolean(development)), account,
           device: async () => {
             const config = await settings.getSettings();
@@ -490,7 +490,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
               throw Error('Account changed during browser authorization');
             return result;
           },
-          sessions: container.resolve(RemoteSessionService), open: url => shell.openExternal(url),
+          sessions: container.resolve(RemoteSessionService), open: url => input.environment === 'dev'
+            ? openComputerUseWebInChrome(profile, url) : shell.openExternal(url),
         }, { employeeId: input.employee_id, deviceId: input.device_id });
       }
       case 'status': return status(input.repair_activity === 'true');
