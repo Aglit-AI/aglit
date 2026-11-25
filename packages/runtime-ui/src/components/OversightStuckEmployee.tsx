@@ -7,7 +7,7 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { playHaptic } from '../utils/haptics';
 import { secondaryApprovalActionClass } from './approvalActionStyles';
 import { TaskReassignForm } from './tasks/TaskReassignForm';
-import { ActionResultLine, actionFailure, failedOutcome, type ActionOutcome } from './notifications/ActionResultLine';
+import { ActionResultLine, actionFailure, failedOutcome, receiverFailure, type ActionOutcome } from './notifications/ActionResultLine';
 import type { OpenTodoChat } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
@@ -181,7 +181,8 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
         action: 'cancel', taskId, complete_session_id: sessionId,
       }, ...scope, signal: abort.signal, x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' }), noAnswer]);
       if (!result.success || result.data?.taskId !== taskId)
-        throw actionFailure(result.error || 'Task cancellation could not be confirmed.', result.code ?? (result.success ? 'unconfirmed' : undefined));
+        throw receiverFailure(result.error, 'the cancel') ??
+          actionFailure(result.error || 'Task cancellation could not be confirmed.', result.code ?? (result.success ? 'unconfirmed' : undefined));
     } finally {
       window.clearTimeout(timer);
     }

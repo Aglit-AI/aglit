@@ -9,6 +9,17 @@ export const failureCode = (code: unknown) =>
   typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(code) ? code : undefined;
 export const actionFailure = (message: string, code?: unknown) =>
   Object.assign(new Error(message), { code: failureCode(code) });
+/** Plain words for a request the receiving computer did not accept, with its code.
+ * Null when the error is not such a refusal. `did` names the action: "the cancel". */
+export const receiverFailure = (error: string | undefined, did: string) => {
+  const match = /(?:^|: )([^:]{1,80}) did not accept the request \(HTTP \d+\) \[([a-z_]+)\](?:: ([\s\S]*))?$/.exec(error ?? '');
+  if (!match) return null;
+  const [, who, code, reason] = match;
+  const why = code === 'receiver_approval_required'
+    ? 'it asks for an approval on that computer, and a request sent from here has no chat to ask in'
+    : reason?.trim() || 'it gave no reason';
+  return actionFailure(`${who} did not accept ${did}: ${why}`, code);
+};
 export const failedOutcome = (action: CardAction, label: string, failure: unknown): ActionOutcome => ({
   action, result: 'failed', code: failureCode((failure as { code?: unknown } | null)?.code),
   message: `${label}: ${failure instanceof Error && failure.message ? failure.message : 'Could not complete the action.'}`,
