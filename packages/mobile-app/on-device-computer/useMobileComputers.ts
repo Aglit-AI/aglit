@@ -273,12 +273,15 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
         }
         const rows = candidates.filter(value => !page.cursor || value.ref.id > page.cursor).sort((a, b) => a.ref.id.localeCompare(b.ref.id));
         const visible = rows.slice(0, 25);
+        // The phone presents one employee: the active one leads the first page.
+        const lead = page.cursor ? -1 : visible.findIndex(value => value.ref.id === active?.id);
+        if (lead > 0) visible.unshift(...visible.splice(lead, 1));
         const computers = await Promise.all(visible.map(async ({ref, source, guest}) => {
           const deleting = await source.isDeleting(ref.id);
           return {id: ref.id, name: ref.name, canDelete: !guest && mobileComputerDeletionAvailable(), canSelect: !deleting,
             ...(deleting ? {} : await source.preview(ref))};
         }));
-        current(); return {computers, ...(rows.length > visible.length ? {nextCursor: visible[visible.length - 1].ref.id} : {})};
+        current(); return {computers, ...(rows.length > visible.length ? {nextCursor: rows[visible.length - 1].ref.id} : {})};
       },
       async edit(input) {
         if (computerAction.current) throw new Error('Finish the current employee action first');

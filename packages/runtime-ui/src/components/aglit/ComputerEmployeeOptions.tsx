@@ -13,6 +13,8 @@ export type ComputerEmployeeOption = { id: string; hostDeviceId?: string; name: 
 export type ComputerEmployeeSource = {
   label: string;
   grouped?: boolean;
+  /** At most one employee: offer setup only while none exists. */
+  single?: boolean;
   removalKind?: 'registration' | 'computer-data';
   list(cursor?: string): Promise<{ computers: ComputerEmployeeOption[]; nextCursor?: string }>;
   create?(): Promise<void>;
@@ -110,7 +112,7 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
     </Dialog>}
     {deleting && <EmployeeRemovalDialog name={deleting.name} removalKind={source.removalKind ?? 'computer-data'} busy={busy} error={error}
       onConfirm={() => void act(deleting.id, 'delete')} onCancel={() => setDeleting(null)} />}
-    {source.create && <button type="button" disabled={busy} onClick={() => void create()} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-[var(--aglit-color-raised)] disabled:opacity-50"><Plus size={18} aria-hidden="true" />New employee</button>}
+    {source.create && !(source.single && (busy || computers.length)) && <button type="button" disabled={busy} onClick={() => void create()} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-[var(--aglit-color-raised)] disabled:opacity-50"><Plus size={18} aria-hidden="true" />New employee</button>}
     {cursor && <button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => void load(cursor)}>More employees</button>}
     {error && <><p role="alert" className="px-3 text-xs text-[var(--aglit-color-danger)]">{error}</p><button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => setRevision(value => value + 1)}>Retry</button></>}
   </section>;

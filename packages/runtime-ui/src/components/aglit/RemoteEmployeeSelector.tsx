@@ -126,6 +126,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const localEmployee = workspace.computers.find(employee => employee.local);
   const effectiveSelectedDeviceId = workspace.peer?.deviceId ?? localEmployee?.deviceId ?? selectedDeviceId;
   const [actionError, setActionError] = useState('');
+  const [actionStatus, setActionStatus] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const deviceInventory = useEmployeeDeviceInventory(isOpen,selectedDeviceId);
   const connectionWarnings = useEmployeeConnectionWarnings(devices);
@@ -477,6 +478,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             </div>
             <div ref={menuListRef} className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
               {actionError && <p role="alert" className="px-3 py-2 text-xs text-[var(--aglit-color-danger)]">{actionError}</p>}
+              {actionStatus && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{actionStatus}</p>}
               {workspace.error && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
               {workspace.switching && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">Connecting…</p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
@@ -569,13 +571,24 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             onClick={event => {
                               event.preventDefault();
                               event.stopPropagation();
-                              setActionError('');
-                              void resolveEmployeeSettingsTarget(device.deviceId).then(target => {
+                              setActionError(''); setActionStatus('');
+                              const openSettings = (employeeId: string, local?: boolean) => {
                                 setIsOpen(false);
-                                onOpenAgentSettings({ employeeId: target.employeeId, agentName: option.label,
-                                  device: target.local ? undefined : device,
+                                onOpenAgentSettings({ employeeId, agentName: option.label,
+                                  device: local ? undefined : device,
                                   onDeleteEmployee: onDeleteDevice ? () => onDeleteDevice(device.deviceId) : undefined });
-                              }).catch(error=>setActionError(error instanceof Error?error.message:'Employee settings unavailable'));
+                              };
+                              // Open from the public-API roster at once; a device handshake can
+                              // take many seconds. The device's own answer still wins if it differs.
+                              // The original desktop resolves over IPC, so it keeps the exact path.
+                              const rosterEmployeeId = typeof window !== 'undefined' && window.electronAPI?.invoke ? '' : device.employeeId?.trim() || option.employeeId.trim();
+                              if (rosterEmployeeId) openSettings(rosterEmployeeId);
+                              else setActionStatus('Opening employee settings…');
+                              void resolveEmployeeSettingsTarget(device.deviceId).then(target => {
+                                if (target.employeeId === rosterEmployeeId && !target.local) return;
+                                openSettings(target.employeeId, target.local);
+                              }).catch(error => { if (!rosterEmployeeId) setActionError(error instanceof Error ? error.message : 'Employee settings unavailable'); })
+                                .finally(() => setActionStatus(''));
                             }}
                             className="absolute right-2 top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-[var(--aglit-color-secondary)] transition hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)] focus:bg-[var(--aglit-color-raised)] focus:text-[var(--aglit-color-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 sm:[@media(hover:hover)]:opacity-0 sm:[@media(hover:hover)]:group-hover:opacity-100 sm:[@media(hover:hover)]:group-focus-within:opacity-100"
                           >
