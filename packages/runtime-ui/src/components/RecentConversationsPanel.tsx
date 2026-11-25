@@ -774,6 +774,14 @@ const resolveLatestVisibleToolReason = (
   return undefined;
 };
 
+// A chat started by another chat opens with a fixed wrapper around the request. The row
+// should preview the request itself, not "You are being invoked via `p1_chat`…".
+const stripInvocationPreamble = (text: string): string => {
+  if (!text.startsWith('You are being invoked via `p1_chat`')) return text;
+  const request = text.indexOf('User Request:');
+  return request >= 0 ? text.slice(request + 'User Request:'.length).trimStart() : text;
+};
+
 const resolveRecentConversationPreviewParts = (
   summary: P1ChatConversationSummary | undefined,
   conversation?: SessionConversation
@@ -3100,7 +3108,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   conversations[summary.id]
                 );
                 const assistantPreviewText = collapseDisplayText(
-                  previewParts.latestMessage ?? previewParts.fallbackText ?? ''
+                  stripInvocationPreamble(previewParts.latestMessage ?? previewParts.fallbackText ?? '')
                 );
                 const isHighlightedConversation =
                   isConversationHighlighted?.(summary, context) === true;
@@ -3153,12 +3161,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             </span>
                           ) : null}
                           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden">
+                            {/* The title gets the whole first line; the ticket and status sit on the
+                                second line with the preview, so a long title is never squeezed to a few letters. */}
                             <div className="flex min-w-0 items-center gap-2">
-                              {taskLabel ? (
-                                <span className="aglit-chat-header-task-id shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-neutral-600">
-                                  {taskLabel}
-                                </span>
-                              ) : null}
                               {displayTitle ? (
                                 <div
                                   className={`min-w-0 flex-1 truncate text-[15px] normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
@@ -3167,7 +3172,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                 </div>
                               ) : null}
                               {isActive ? <ActiveChatIndicator compact /> : null}
-                              {chatStatusFromLabel(attentionLabel) ? <ChatStatusBadge status={chatStatusFromLabel(attentionLabel)!} /> : null}
+                            </div>
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              {taskLabel ? (
+                                <span className="aglit-chat-header-task-id shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-neutral-600">
+                                  {taskLabel}
+                                </span>
+                              ) : null}
+                              {chatStatusFromLabel(attentionLabel) ? <span className="shrink-0"><ChatStatusBadge status={chatStatusFromLabel(attentionLabel)!} /></span> : null}
                               {metadata?.badge ? (
                                 <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
                                   {metadata.badge}
@@ -3175,14 +3187,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
                                 <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
                               ) : null}
+                              {assistantPreviewText ? (
+                                <div
+                                  className={`min-w-0 flex-1 truncate text-[13px] ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : 'text-neutral-500'}`}
+                                >
+                                  {assistantPreviewText}
+                                </div>
+                              ) : null}
                             </div>
-                            {assistantPreviewText ? (
-                              <div
-                                className={`min-w-0 truncate text-[13px] ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : 'text-neutral-500'}`}
-                              >
-                                {assistantPreviewText}
-                              </div>
-                            ) : null}
                           </div>
                         </div>
                       </>
