@@ -498,9 +498,10 @@ const createMacWebRtcSpeakerAudio = async (
       captureSpeakerAudio: true,
     }, () => onUnavailable?.());
   } catch (error) {
-    console.warn('[RemoteDesktopWebRtcHost] Screen Control speaker audio unavailable', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    // Error level: the Staging file log keeps only errors, and this is the only
+    // record of why a viewer that asked for sound got none.
+    console.error('[RemoteDesktopWebRtcHost] Screen Control speaker audio unavailable: '
+      + (error instanceof Error ? error.message : String(error)));
     return undefined;
   }
 };
@@ -4050,11 +4051,11 @@ export function RemoteDesktopWebRtcHostProvider({
                 recoverable: false,
                 message: error instanceof Error ? error.message : 'Remote microphone routing failed. Check the virtual audio cable on the remote computer.',
               });
-              console.warn('[RemoteDesktopWebRtcHost] Failed to route viewer microphone audio', {
+              console.error('[RemoteDesktopWebRtcHost] Failed to route viewer microphone audio: '
+                + (error instanceof Error ? error.message : String(error)), {
                 sessionId: currentSessionId,
                 streamId: request.streamId,
                 webrtcSessionId: request.webrtcSessionId,
-                error: error instanceof Error ? error.message : String(error),
               });
             },
           });
