@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
 const { parentPort, workerData } = require('node:worker_threads');
@@ -842,6 +843,21 @@ const finishRuntimeRun = runTransaction(
 );
 
 const executeSessionLifecycle = require('./sqlite-session-lifecycle.cjs')(database, runTransaction);
+const systemUptimeSeconds = os.uptime();
+if (Number.isFinite(systemUptimeSeconds) && systemUptimeSeconds > 0) {
+  const previousBootCutoff = Math.floor(Date.now() - systemUptimeSeconds * 1000) - 1000;
+  runTransaction(() => {
+    database.prepare(`UPDATE chat_session_turn_time AS turn
+      SET state = 'stopped', ended_at = MAX(turn.started_at, lifecycle.updated_at), waiting_since = NULL,
+          waiting_ms = turn.waiting_ms + COALESCE(MAX(0, lifecycle.updated_at - turn.waiting_since), 0)
+      FROM chat_session_lifecycle AS lifecycle
+      WHERE turn.employee_id = lifecycle.employee_id AND turn.session_id = lifecycle.session_id
+        AND turn.turn_id = lifecycle.turn_id AND turn.ended_at IS NULL
+        AND lifecycle.state = 'running' AND lifecycle.updated_at < ?`).run(previousBootCutoff);
+    database.prepare(`UPDATE chat_session_lifecycle SET state = 'stopped'
+      WHERE state = 'running' AND updated_at < ?`).run(previousBootCutoff);
+  })();
+}
 const executeChatProjectIndex = require('./sqlite-chat-project-index.cjs')(database, runTransaction);
 const executeChatStars = require('./sqlite-chat-stars.cjs')(database, runTransaction);
 
