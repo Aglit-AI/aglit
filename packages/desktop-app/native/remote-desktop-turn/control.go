@@ -31,6 +31,24 @@ type controlReply struct {
 	Credential string `json:"credential,omitempty"`
 }
 
+var (
+	tailnetIPv4 = netip.MustParsePrefix("TAILNET_IP/10")
+	tailnetIPv6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+)
+
+func defaultRouteAddress(network string, target netip.AddrPort) netip.Addr {
+	probe, err := net.DialUDP(network, nil, net.UDPAddrFromAddrPort(target))
+	if err != nil {
+		return netip.Addr{}
+	}
+	defer probe.Close()
+	address := probe.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+	if !address.IsGlobalUnicast() || address.Zone() != "" || tailnetIPv4.Contains(address) || tailnetIPv6.Contains(address) {
+		return netip.Addr{}
+	}
+	return address
+}
+
 func bindLocalRelay(target string) (*relayServer, netip.AddrPort, error) {
 	if target != "--auto" {
 		endpoint, err := netip.ParseAddrPort(target)
@@ -40,21 +58,23 @@ func bindLocalRelay(target string) (*relayServer, netip.AddrPort, error) {
 		relay, err := startRelayServer(endpoint)
 		return relay, endpoint, err
 	}
-	addresses, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, netip.AddrPort{}, err
-	}
-	for _, address := range addresses {
-		prefix, err := netip.ParsePrefix(address.String())
-		if err != nil || !allowedPublicPeer(prefix.Addr()) {
+	for _, route := range []struct {
+		network string
+		target netip.AddrPort
+	}{
+		{"udp4", netip.MustParseAddrPort("192.0.2.1:9")},
+		{"udp6", netip.MustParseAddrPort("[2001:db8::1]:9")},
+	} {
+		address := defaultRouteAddress(route.network, route.target)
+		if !address.IsValid() {
 			continue
 		}
-		endpoint := netip.AddrPortFrom(prefix.Addr().Unmap(), 3478)
+		endpoint := netip.AddrPortFrom(address, 3478)
 		if relay, err := startRelayServer(endpoint); err == nil {
 			return relay, endpoint, nil
 		}
 	}
-	return nil, netip.AddrPort{}, errors.New("no public local TURN listener available")
+	return nil, netip.AddrPort{}, errors.New("no eligible default-route TURN listener available")
 }
 
 func runControl(target string, input io.Reader, output io.Writer) error {
