@@ -54,7 +54,8 @@ export function FleetScoreboard<T extends ScoreRow>({ scored, columns, heading }
     <div role="table" aria-label="GSD scoreboard" style={style} className="min-w-0">
       <div role="row" className={`${gridClass} pb-1.5 text-[11px] font-semibold leading-tight text-neutral-600 dark:text-neutral-300`}>
         <span role="columnheader">{heading}</span>
-        <span role="columnheader" title="Average position across the shaded columns: 100 means best on every one.">GSD score</span>
+        <span role="columnheader" className="cursor-help underline decoration-dotted decoration-neutral-400 underline-offset-2"
+          title={`GSD score = 100 × average over the columns of (value − worst) ÷ (best − worst).\nWorst and best are taken across rows with 10+ chats, so 100 means best on every column and 0 worst on every one.\nColumns: ${columns.map(column => column.short).join(', ')}. A row needs 3+ columns with data to get a score.`}>GSD score</span>
         {columns.map(column => <span key={column.id} role="columnheader" title={`${column.label}: ${column.hint}`}
           className={`cursor-help truncate text-center underline decoration-dotted decoration-neutral-400 underline-offset-2 ${column.mobile ? '' : 'hidden sm:block'}`}>{column.short}</span>)}
       </div>
