@@ -60,7 +60,7 @@ $defs:
       employees:
         type: array
         maxItems: 50
-        description: Past 7 days per virtual employee on this computer, by task last update.
+        description: Every visible virtual employee on this computer; running/queued are now, the rest cover the past 7 days by task last update.
         items:
           type: object
           additionalProperties: false
@@ -68,6 +68,8 @@ $defs:
           properties:
             employee_id: {type: string}
             name: {type: string}
+            running: {type: integer, minimum: 0, description: Tasks running now.}
+            queued: {type: integer, minimum: 0, description: Tasks waiting to run.}
             completed: {type: integer, minimum: 0, description: Tasks completed (not cancelled).}
             worked: {type: integer, minimum: 0, description: Tasks updated in the window.}
             cost_usd: {type: number, minimum: 0, description: Estimated model spend on the worked tasks.}

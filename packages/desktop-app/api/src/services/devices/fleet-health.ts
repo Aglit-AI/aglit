@@ -40,7 +40,7 @@ type FleetDevice = {
   staging_pipelines?: Omit<PipelineHealth, 'lease' | 'lastError'>;
 };
 type EmployeeWeek = {
-  employee_id: string; name: string; completed: number; worked: number;
+  employee_id: string; name: string; running: number; queued: number; completed: number; worked: number;
   cost_usd?: number; cost_partial?: boolean;
 };
 type Registration = Awaited<ReturnType<typeof privateEmployeeDevices>>[number];
@@ -96,40 +96,53 @@ const EMPLOYEE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const COMPLETED_RESOLUTIONS = new Set([undefined, 'completed', 'merged']);
 
 async function localTaskStats(): Promise<{ tasks: FleetDevice['tasks']; employees: EmployeeWeek[] }> {
-  const tasks = await container.resolve(TaskService).listTasks({ includeLatestRuns: false, includeFastRunState: true });
+  const [tasks, agents] = await Promise.all([
+    container.resolve(TaskService).listTasks({ includeLatestRuns: false, includeFastRunState: true }),
+    container.resolve(EmployeeManagementService).getAllAgents(false).catch(() => []),
+  ]);
+  // Every visible employee on this computer gets a row, idle ones included.
+  const byEmployee = new Map<string, EmployeeWeek>(agents.map(agent => [agent.id,
+    { employee_id: agent.id, name: agent.name || 'Unnamed employee', running: 0, queued: 0, completed: 0, worked: 0 }]));
+  const row = (employeeId: string) => {
+    const existing = byEmployee.get(employeeId);
+    if (existing) return existing;
+    const created: EmployeeWeek = { employee_id: employeeId, name: 'Unknown employee', running: 0, queued: 0, completed: 0, worked: 0 };
+    byEmployee.set(employeeId, created);
+    return created;
+  };
   let running = 0, queued = 0;
   const since = Date.now() - EMPLOYEE_WINDOW_MS;
-  const recent: typeof tasks = [];
+  const recent: Array<{ id: string; employeeId: string; completed: boolean }> = [];
   for (const task of tasks) {
+    const employeeId = typeof task.employeeId === 'string' && task.employeeId ? task.employeeId : undefined;
     const execution = task.latestRunExecution;
-    if (execution?.isActive && (execution.state === 'starting' || execution.state === 'running')) running += 1;
-    else if (execution?.state === 'waiting') queued += 1;
-    if (task.kind !== 'chat' && !task.isSystemTask && typeof task.employeeId === 'string' && task.employeeId && Date.parse(task.updatedAt) >= since) recent.push(task);
+    const isRunning = Boolean(execution?.isActive && (execution.state === 'starting' || execution.state === 'running'));
+    const isQueued = !isRunning && execution?.state === 'waiting';
+    if (isRunning) running += 1;
+    if (isQueued) queued += 1;
+    if (!employeeId || task.kind === 'chat' || task.isSystemTask) continue;
+    if (isRunning) row(employeeId).running += 1;
+    if (isQueued) row(employeeId).queued += 1;
+    if (Date.parse(task.updatedAt) >= since) recent.push({ id: task.id, employeeId,
+      completed: task.status === 'completed' && COMPLETED_RESOLUTIONS.has(task.resolution) });
   }
-  // Past 7 days per virtual employee: tasks completed, tasks worked, and the estimated
-  // model spend on the worked tasks (only models with a known price contribute).
-  const [usage, agents] = await Promise.all([
-    readTaskListModelUsage(recent.map(task => task.id)).catch(() => new Map()),
-    container.resolve(EmployeeManagementService).getAllAgents(true).catch(() => []),
-  ]);
-  const names = new Map(agents.map(agent => [agent.id, agent.name] as const));
-  const byEmployee = new Map<string, EmployeeWeek>();
+  // Past 7 days: tasks completed, tasks worked, and the estimated model spend on the worked
+  // tasks (only models with a known price contribute).
+  const usage = await readTaskListModelUsage(recent.map(task => task.id)).catch(() => new Map());
   for (const task of recent) {
-    const employeeId = String(task.employeeId);
-    const row: EmployeeWeek = byEmployee.get(employeeId) ?? { employee_id: employeeId,
-      name: names.get(employeeId) || 'Unknown employee', completed: 0, worked: 0 };
-    row.worked += 1;
-    if (task.status === 'completed' && COMPLETED_RESOLUTIONS.has(task.resolution)) row.completed += 1;
+    const target = row(task.employeeId);
+    target.worked += 1;
+    if (task.completed) target.completed += 1;
     const taskUsage = usage.get(task.id);
     if (taskUsage) {
-      if (typeof taskUsage.estimatedCostUsd === 'number') row.cost_usd = (row.cost_usd ?? 0) + taskUsage.estimatedCostUsd;
-      else row.cost_partial = true;
+      if (typeof taskUsage.estimatedCostUsd === 'number') target.cost_usd = (target.cost_usd ?? 0) + taskUsage.estimatedCostUsd;
+      else target.cost_partial = true;
     }
-    byEmployee.set(employeeId, row);
   }
   const employees = [...byEmployee.values()]
-    .map(row => row.cost_usd === undefined ? row : { ...row, cost_usd: Math.round(row.cost_usd * 100) / 100 })
-    .sort((left, right) => right.completed - left.completed || right.worked - left.worked).slice(0, 50);
+    .map(entry => entry.cost_usd === undefined ? entry : { ...entry, cost_usd: Math.round(entry.cost_usd * 100) / 100 })
+    .sort((left, right) => right.running - left.running || right.completed - left.completed ||
+      right.worked - left.worked || left.name.localeCompare(right.name)).slice(0, 50);
   return { tasks: { running, queued }, employees };
 }
 
