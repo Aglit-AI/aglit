@@ -1667,7 +1667,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             className={`pointer-events-none z-[70] touch-none max-h-[calc(100%-4.5rem)] ${
               usesViewportFullscreen ? 'fixed' : 'absolute'
             } ${useDesktopBottomActionRail
-              ? `top-0 left-0 right-0 h-14 motion-safe:transition-transform motion-safe:duration-200 ${desktopRailVisible ? 'translate-y-0' : '-translate-y-full focus-within:translate-y-0'}`
+              ? `bottom-0 left-0 right-0 h-14 motion-safe:transition-transform motion-safe:duration-200 ${desktopRailVisible ? 'translate-y-0' : 'translate-y-full focus-within:translate-y-0'}`
               : dockPositionClassName}`}
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
@@ -1907,10 +1907,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       }}
       onPointerMoveCapture={useDesktopBottomActionRail ? event => {
         if (event.pointerType === 'touch') return;
-        const topOffset = event.clientY - event.currentTarget.getBoundingClientRect().top;
+        const bottomOffset = event.currentTarget.getBoundingClientRect().bottom - event.clientY;
         const overRail = event.target instanceof Element &&
           event.target.closest('[data-aglit-fixed-action-rail]') !== null;
-        if (overRail || (event.buttons === 0 && topOffset >= 0 && topOffset <= 16)) {
+        if (overRail || (event.buttons === 0 && bottomOffset >= 0 && bottomOffset <= 16)) {
           desktopRailPointerHeld.current = true;
           revealDesktopRail();
         } else {
@@ -2113,6 +2113,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             }}
           />
         ) : null}
+        {showDesktopControlBanner || (interactionBlocked && !suppressInteractionBlockedNotice) ? (
+          <div
+            className={`pointer-events-none absolute inset-x-4 z-40 flex flex-col items-center gap-1 ${
+              showDesktopControlBanner
+                ? resolveDesktopControlBannerTopClassName(mobileClient)
+                : 'top-4'
+            }`}
+          >
         {showDesktopControlBanner ? (
           <div
             className={`${resolveDesktopControlBannerPointerEventsClassName({
@@ -2122,9 +2130,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 (!mobileClient || isFullscreenLike)
               ),
               hasActionCta: Boolean(desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring),
-            })} absolute inset-x-4 z-40 flex justify-center ${resolveDesktopControlBannerTopClassName(
-              mobileClient
-            )}`}
+            })} flex justify-center`}
             onTouchStartCapture={event => {
               if (
                 desktopControlBanner.showTakeControl &&
@@ -2218,18 +2224,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           </div>
         ) : null}
         {interactionBlocked && !suppressInteractionBlockedNotice ? (
-          <div
-            className={`pointer-events-none absolute inset-x-4 z-20 flex justify-center ${
-              showDesktopControlBanner
-                ? desktopControlBanner.demoWarning
-                  ? 'top-20'
-                  : 'top-12'
-                : 'top-4'
-            }`}
-          >
+          <div className="flex justify-center">
             <div className="rounded-full border border-amber-400/40 bg-slate-950/88 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur">
               Remote control is paused until the pending approval is resolved.
             </div>
+          </div>
+        ) : null}
           </div>
         ) : null}
         {collaborationOverlay}
