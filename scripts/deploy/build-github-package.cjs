@@ -18,16 +18,16 @@ function childFailure(label,result){
 }
 function signingPolicy(packageName,platform,policy=platform==='win'?'unsigned-user-accepted':'signed'){
  need(['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)&&
-  (policy==='signed'||platform==='win'));return policy;
+  (policy==='signed'||platform==='win'),'Package build refused: signing policy '+policy+' is not allowed for '+platform);return policy;
 }
 function buildInside(packageName,platform,policy,reservation){
  // Store packaging is a separate admitted child after the original Host build.
  need(process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE===undefined&&process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES===undefined,'Package build refused: Windows Store packaging variables are set; Store packaging runs as its own step');
  policy=signingPolicy(packageName,platform,policy);const unsigned=policy!=='signed';
- need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
+ need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null),'Package build refused: '+packageName+' for '+platform+' cannot be built on '+process.platform+' '+process.arch);
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
  // Match build-info's full dirty check before creating the release workspace.
- need(!git(['status','--porcelain']));
+ need(!git(['status','--porcelain']),'Package build refused: the build source has uncommitted or untracked files:\n'+git(['status','--porcelain']).split(/\r?\n/).slice(0,10).join('\n'));
  // Committed configuration/examples are part of the frozen source. Private
  // operator files remain forbidden; the child uses publicConfig below.
  for(const directory of [root,path.join(root,'packages',packageName)])for(const name of fs.readdirSync(directory)){
@@ -44,7 +44,7 @@ function buildInside(packageName,platform,policy,reservation){
  need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation),'Package build refused: AGLIT_PIPELINE_RESOURCE_JOB_ID is not a job id');
  const reserved=reservation?receiptCustody.assertBuildReservation(reservation,packageName,platform,root,source,operation):null;
  const suffix=operation??(reserved?reserved.outputSuffix:crypto.randomUUID());
- need(platform!=='mac'||reserved);
+ need(platform!=='mac'||reserved,'A Mac package build needs its reserved output');
  const outputs=reserved?reserved.outputs:receiptCustody.plannedOutputs(root,packageName,platform,suffix);
  const workspace=outputs.workspace;
  if(reserved?.allocation){require('./package-output-lifecycle.cjs').assertAllocation(reservation);require('./package-output-allocation.cjs').allocate(reserved.allocation);}
@@ -115,11 +115,11 @@ function buildInside(packageName,platform,policy,reservation){
   }
   need(!process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED,'Package build refused: AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED is set');
   const vendor=Object.hasOwn(env,'AGLIT_CUSTOMER_SETUP_SOURCE');
-  need(!vendor||platform==='mac'&&env.AGLIT_CUSTOMER_SETUP_SOURCE==='official-vendor-image');
-  need(!vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST'));
-  need(vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'));
+  need(!vendor||platform==='mac'&&env.AGLIT_CUSTOMER_SETUP_SOURCE==='official-vendor-image','Package build refused: a vendor setup source is only valid for a Mac build from the official vendor image');
+  need(!vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST'),'Package build refused: a vendor build must not set AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST');
+  need(vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'),'Package build refused: AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST is only valid for a vendor build');
   const keys=platform==='mac'?['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST',vendor?'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST':'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','APPLE_NOTARY_PROFILE']:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS','AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX','AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE',...(unsigned?[]:['AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'])];
-  for(const key of keys)need(typeof env[key]==='string'&&env[key].length>0);
+  for(const key of keys)need(typeof env[key]==='string'&&env[key].length>0,'Package build refused: required build input '+key+' is missing');
   const controller=outputs.controllerOutput;
   const schema=require(vendor?'./customer-controller-entry-v2.schema.json':'./customer-controller-entry.schema.json');
   const entry=Object.fromEntries(Object.entries(schema.properties).map(([key,rule])=>[key,key==='sourceCommit'?source:key==='version'?version:rule.const]));
@@ -180,7 +180,7 @@ async function ownedWindowsBuild(packageName,platform,policy,reservation){
   need(!result.error&&!result.signal&&result.status===0,childFailure('The Windows package build',result));
    need(receiptCustody.sourceHead(root)===source,'The build source moved from '+source.slice(0,10)+' while the Windows package was building');
   const records=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
-  need(records.length===1&&Object.keys(records[0]).join(',')==='releaseDirectory'&&records[0].releaseDirectory===original.outputs.outputDirectory);
+  need(records.length===1&&Object.keys(records[0]).join(',')==='releaseDirectory'&&records[0].releaseDirectory===original.outputs.outputDirectory,'The Windows package build reported '+records.length+' results; exactly its reserved release directory is required');
   const directory=records[0].releaseDirectory;
   if(operation){await operation.publish({source,version,platform,directory,continuous,windowsSigningPolicy:policy,...(receiptCustody.selectedEnvironment(packageName)?{aglitDesktopEnvironment:receiptCustody.selectedEnvironment(packageName)}:{}),assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
   return directory;
@@ -227,7 +227,7 @@ async function ownedBuild(packageName,platform,policy,reservation){
   if(runningCapacity.frame(failure))throw failure;
   const capacity=terminalCapacityFailure(result);if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
   need(!failure&&!result.error&&!result.signal&&result.status===0&&closure?.closed===true,'Native package build failed. See '+path.join(allocation.outputs.workspace,'build.log'));
-  const records=stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));
+  const records=stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));need(records.length===1&&path.isAbsolute(records[0].releaseDirectory),'The package build reported '+records.length+' release directories; exactly one absolute path is required');
   const directory=records[0].releaseDirectory;
   if(operation){const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));await operation.publish({source,version,platform,directory,continuous:require('./package-release-version.cjs').continuousSource(source),windowsSigningPolicy:policy,...(receiptCustody.selectedEnvironment(packageName)?{aglitDesktopEnvironment:receiptCustody.selectedEnvironment(packageName)}:{}),assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
   return directory;
@@ -252,6 +252,6 @@ function build(packageName,platform,policy,reservation){
  policy=signingPolicy(packageName,platform,policy);
  return platform==='mac'&&process.platform==='darwin'?ownedBuild(packageName,platform,policy,reservation):platform==='win'&&process.platform==='win32'?ownedWindowsBuild(packageName,platform,policy,reservation):legacyBuild(packageName,platform,policy,reservation);
 }
-async function main(){try{const args=process.argv.slice(2),inside=args[0]==='--inside';if(inside)args.shift();need(args.length===2||args.length===4&&args[2]==='--windows-signing-policy');const policy=signingPolicy(args[0],args[1],args[3]);const metadata=process.env.AGLIT_PACKAGE_BUILD_RESERVATION;need(metadata===undefined||metadata.length<=16384);const reservation=metadata===undefined?undefined:JSON.parse(metadata);const releaseDirectory=await (inside?buildInside:build)(args[0],args[1],policy,reservation);console.log(JSON.stringify({releaseDirectory}));}catch(error){const running=runningCapacity.frame(error),frame=parseWaitingFrame(error?.message);if(running){console.error(JSON.stringify(running));process.exitCode=75;}else if(frame&&error.capacityReason===frame.capacityReason){console.error(JSON.stringify(frame));process.exitCode=75;}else{const site=String(error?.stack||'').match(/at buildInside \([^\n]+?:(\d+):\d+\)/);console.error(JSON.stringify({kind:'native-package-build-failure-v1',errorClass:['Error','TypeError','SyntaxError','RangeError'].includes(error?.name)?error.name:'Other',code:['ENOENT','EACCES','EPERM','MODULE_NOT_FOUND'].includes(error?.code)?error.code:null,insideLine:site?Number(site[1]):null}));console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}}
+async function main(){try{const args=process.argv.slice(2),inside=args[0]==='--inside';if(inside)args.shift();need(args.length===2||args.length===4&&args[2]==='--windows-signing-policy','Usage: build-github-package.cjs <package> <platform> [--windows-signing-policy <policy>]');const policy=signingPolicy(args[0],args[1],args[3]);const metadata=process.env.AGLIT_PACKAGE_BUILD_RESERVATION;need(metadata===undefined||metadata.length<=16384,'Package build refused: build metadata exceeds 16384 characters');const reservation=metadata===undefined?undefined:JSON.parse(metadata);const releaseDirectory=await (inside?buildInside:build)(args[0],args[1],policy,reservation);console.log(JSON.stringify({releaseDirectory}));}catch(error){const running=runningCapacity.frame(error),frame=parseWaitingFrame(error?.message);if(running){console.error(JSON.stringify(running));process.exitCode=75;}else if(frame&&error.capacityReason===frame.capacityReason){console.error(JSON.stringify(frame));process.exitCode=75;}else{const site=String(error?.stack||'').match(/at buildInside \([^\n]+?:(\d+):\d+\)/);console.error(JSON.stringify({kind:'native-package-build-failure-v1',errorClass:['Error','TypeError','SyntaxError','RangeError'].includes(error?.name)?error.name:'Other',code:['ENOENT','EACCES','EPERM','MODULE_NOT_FOUND'].includes(error?.code)?error.code:null,insideLine:site?Number(site[1]):null}));console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}}
 if(require.main===module)main();
 module.exports={build,prepareReadBuild};
