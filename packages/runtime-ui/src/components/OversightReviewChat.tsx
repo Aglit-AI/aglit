@@ -15,7 +15,8 @@ import type { ReviewChat } from './approvalOversightModel';
 import { normalizeTodos } from './chat/dialog/useChatTodo';
 import { resolveMessageContentText } from './chat/text/TextMessageItem';
 import { hasReviewableTodos, humanReviewCompletion } from './tasks/taskStatus';
-import { ReviewVerify } from './tasks/TaskReviewCompletion';
+import { Check } from 'lucide-react';
+import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
 
 const changeRequest = (reason: string) => [
   'I reviewed your results and they are not right yet.',
@@ -179,12 +180,18 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
     {canDecide && <div className="space-y-2">
-      <ReviewVerify busy={busy} onComplete={complete} />
       <div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={reason} onMessageChange={setReason}
       onSendClick={() => void sendChanges()}
       followUpDisabled={busy} isLoadingOverride={busy}
       placeholder="What should change?" /></div>
+      {/* The decision this card waits for: last, and the one filled button on the card. */}
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1 text-sm text-[var(--aglit-color-text)]">Looks good? Mark it complete.</span>
+        <button type="button" disabled={busy} onClick={complete} className={`${glassButtonClass} ${glassPrimaryClass} shrink-0 gap-1.5`}>
+          <Check size={15} aria-hidden="true" />Mark complete
+        </button>
+      </div>
     </div>}
     {notice && <p role="status" className="text-xs font-medium text-[var(--aglit-color-secondary)]">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
