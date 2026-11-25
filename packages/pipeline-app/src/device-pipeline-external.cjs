@@ -282,12 +282,15 @@ function createExternalNodeService(deps,options){
     try{
       const retainedTarget=()=>index.active.some(id=>{
         if(id===row.id)return false;
-        const active=readRow(id);
+        const active=readRow(id),activeGrant=authorization(active.authorizationId,true);
+        // Desktop and CLI commands in one definition share its mutable checkout.
+        // Retain that source even when consecutive steps use different packages.
+        const sharedSource=activeGrant.configPath===grant.configPath;
         // A newly queued request has not started source preparation. Preserve
         // FIFO order without letting it invalidate the owner already preparing.
         const queued=active.status==='waiting'||active.status==='preparing'&&!active.preparationStartedAt;
         return (active.custodyReleasePending||!queued||index.active.indexOf(id)<index.active.indexOf(row.id))&&
-          active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId,true).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
+          (sharedSource||active.packagePath===row.packagePath)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
       });
       if(retainedTarget()){
         row.status='waiting';row.reason='Original target package work retains custody';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
