@@ -45,6 +45,7 @@ was deleted; the branch and the files simply disagreed.
 | Install the guards (once per clone) | `sh scripts/dev/install-git-guards.sh` |
 | Write the review guide for a commit | `node scripts/dev/commit-guide.cjs --template -- <paths>` |
 | Publish your owned paths | `node scripts/dev/commit-owned-paths.cjs --branch dev-swarm -F msg.txt -- <paths>` |
+| Publish from any computer that has the project open | `node scripts/dev/commit-via-leader.cjs --branch dev-swarm -F msg.txt -- <paths>` |
 | Bring the checkout up to a newer commit | `node scripts/dev/advance-shared-checkout.cjs <commit>` |
 | Merge another branch into the checked-out one | `node scripts/dev/advance-shared-checkout.cjs --merge origin/master` |
 | Preview either | add `--dry-run` |
@@ -81,6 +82,21 @@ before replacing it (an agent saving meanwhile stops the advance; files already
 written hold the new version and the next advance picks them up), updates the index, and moves the branch last with a
 compare-and-swap on its old value. `--merge` builds the merge commit with
 `git merge-tree` first and refuses on conflicts.
+
+## Committing from another computer
+
+Git runs only on the project's home computer (the leader, Agle). Other
+computers open the same folder through the project share, which hides `.git`.
+Work there, then commit with `commit-via-leader.cjs`: the same command and
+options everywhere. On the leader it runs `commit-owned-paths.cjs`. Elsewhere it
+sends the leader your paths, message, chat session and a sha256 of each file as
+you see it; the leader commits only when its own copy matches, and otherwise
+answers with the paths that differ. `status`, `diff`, `log` and `blame` for
+named paths are answered the same way
+(`node scripts/dev/commit-via-leader.cjs diff --base origin/master -- <paths>`).
+Never clone the repository on a follower, and never copy `.git` or a Git
+credential to one. The leader answers while
+`node scripts/dev/commit-request-server.cjs` is running there.
 
 ## Syncing without pausing everyone
 
