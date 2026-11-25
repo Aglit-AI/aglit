@@ -84,6 +84,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/windows-native-pipe.cjs',
  'scripts/deploy/managed-macos-tcc.py',
  'scripts/deploy/managed-macos-customer-vendor-policy.py',
+ 'scripts/deploy/managed-macos-customer-cli-permissions.py',
  'scripts/deploy/managed-windows-full-bundle.cjs',
  'scripts/deploy/native-package-manager.cjs',
  'scripts/deploy/native-pnpm-store.cjs',

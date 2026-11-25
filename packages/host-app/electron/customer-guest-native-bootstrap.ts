@@ -1,6 +1,7 @@
 /// <reference path="./customer-python-source.d.ts" />
 import customerGuestPermissionProgram from '../../../scripts/deploy/managed-macos-tcc.py';
 import customerGuestVendorPolicyProgram from '../../../scripts/deploy/managed-macos-customer-vendor-policy.py';
+import customerGuestCliPermissionProgram from '../../../scripts/deploy/managed-macos-customer-cli-permissions.py';
 import { customerGuestBrowserBootstrapSource } from './customer-guest-browser-bootstrap';
 import { spawn } from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -27,7 +28,7 @@ export interface CustomerGuestNativeInstalledReceipt {
 
 // Fixed vendor installation program executed only inside the enrolled fresh VM.
 // Public URLs match the official Codex CLI installer and shared Chrome bootstrap.
-function nativeBootstrapProgram(permissions: boolean) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + String.raw`
+function nativeBootstrapProgram(permissions: boolean, cliPermissions = false) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const run=(exe,args,input)=>{const r=cp.spawnSync(exe,args,{input,encoding:'utf8',maxBuffer:1024*1024,timeout:exe==='/usr/sbin/system_profiler'?15000:undefined,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';if(installPhase==='vendor-policy')for(const line of String(r.stderr??'').slice(0,4096).split('\n'))try{const failure=JSON.parse(line);if(Object.keys(failure).sort().join(',')==='controls,kind,nativeErrorCode,phase'&&failure.kind==='aglit-customer-vendor-policy-failed-v1'&&['preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(failure.phase)&&(failure.nativeErrorCode===null||Number.isSafeInteger(failure.nativeErrorCode))&&Array.isArray(failure.controls)&&failure.controls.length<=8&&failure.controls.every(row=>row&&Object.keys(row).sort().join(',')==='label,role,value'&&Object.values(row).every(v=>typeof v==='string'&&v.length<=120&&!/[\x00-\x1f]/.test(v)))){error.vendorPolicyPhase=failure.phase;error.vendorPolicyErrorCode=failure.nativeErrorCode;error.vendorPolicyControls=failure.controls}}catch{}throw error}return r.stdout.trim()};
 let stage,mounted,installPhase='admission',installStep='admission';
@@ -141,6 +142,11 @@ process.stdin.on('end',()=>{try{
  // Completed resume never enters this program.
  installStep='capture-consent';const captureConsent=JSON.parse(run('/usr/bin/python3',[permissions,'--resolve-customer-capture-prompts-only']));
  if(captureConsent.success!==true||!Number.isSafeInteger(captureConsent.allowedCaptureDialogs)||captureConsent.allowedCaptureDialogs<0)throw Error('Native capture consent unavailable');` : ''}
+ ${cliPermissions ? `// A CLI-installed guest has no Desktop baseline. Grant its installed, publisher-signed runtime here;
+ // the runtime's own Screen Control flow reports readiness.
+ if(cliTransportSha256===undefined)throw Error('Closed CLI transport launcher required');
+ installStep='permission-grants';const cliPermissions=path.join(stage,'cli-permissions.py');fs.writeFileSync(cliPermissions,${JSON.stringify(customerGuestCliPermissionProgram)},{flag:'wx',mode:384});
+ const cliGrant=JSON.parse(run('/usr/bin/python3',['-I',cliPermissions]));if(cliGrant.success!==true)throw Error('Native capture consent unavailable');` : ''}
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
  progress('microphone');installStep='microphone';
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
@@ -159,6 +165,8 @@ process.stdin.on('end',()=>{try{
 export const customerGuestNativeBootstrapProgram = nativeBootstrapProgram(true);
 // Source setup installs and verifies its native helper before the same permission bootstrap.
 export const customerGuestDevelopmentNativeBootstrapProgram = nativeBootstrapProgram(false);
+// CLI-installed guests: vendor prerequisites plus direct grants for the installed runtime.
+export const customerGuestCliNativeBootstrapProgram = nativeBootstrapProgram(false, true);
 
 // OpenSSH bounds a command packet to 256 KiB. Keep reviewed public program bytes
 // compressed in argv; the original private identity continues to arrive on stdin.
@@ -169,6 +177,7 @@ function compressedNativeBootstrap(program:string):string {
 }
 export const customerGuestNativeBootstrapLaunchProgram=compressedNativeBootstrap(customerGuestNativeBootstrapProgram);
 export const customerGuestDevelopmentNativeBootstrapLaunchProgram=compressedNativeBootstrap(customerGuestDevelopmentNativeBootstrapProgram);
+export const customerGuestCliNativeBootstrapLaunchProgram=compressedNativeBootstrap(customerGuestCliNativeBootstrapProgram);
 
 /** Installation receipt only. Native permission, plugin and actual tool admission are separate. */
 async function bootstrapCustomerGuestNativeAttempt(deps: {
@@ -187,8 +196,10 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
     // CLI-artifact guests carry no packaged Desktop baseline. Admit only the
     // original CLI descriptor and run vendor prerequisites under the
     // digest-pinned Host transport Node the CLI bootstrap installed. The
-    // Desktop-only permission stage is skipped: the CLI runtime owns its own
-    // Screen Control permission flow.
+    // Desktop-only permission stage (receipt, consent helper, baseline Node) is
+    // skipped; the CLI program instead grants the installed signed runtime, its
+    // Screen Control helper and the OpenAI app directly, which is all an
+    // unattended guest needs for that runtime's own Screen Control flow.
     const descriptor = parseCustomerCliBootstrap(artifact.cliBootstrap);
     if (artifact.nativeBaseline || artifact.sha256 !== descriptor.archiveSha256)
       throw new Error('Original CLI artifact required');
@@ -197,7 +208,7 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
     cliTransportSha256 = macHostTransport.node.sha256;
     const node = '"$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node"';
     launch = 'set -eu; test "$(/usr/bin/shasum -a 256 ' + node + ' | /usr/bin/cut -c1-64)" = ' + shellQuote(macHostTransport.node.sha256) +
-      '; exec ' + node + ' -e ' + shellQuote(customerGuestDevelopmentNativeBootstrapLaunchProgram);
+      '; exec ' + node + ' -e ' + shellQuote(customerGuestCliNativeBootstrapLaunchProgram);
   } else {
     const baseline = admittedCustomerGuestBaseline(artifact.nativeBaseline);
     if (baseline.sha256 !== artifact.sha256 || baseline.publisherTeamId !== deps.enrollment.publisherTeamId)
