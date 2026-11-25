@@ -220,6 +220,9 @@ module.exports = async function beforePack(context) {
   const packageNodeModules = path.join(__dirname, '..', 'node_modules');
   const targetArch = normalizeElectronBuilderArch(context.arch) || process.arch;
   if (context.electronPlatformName === 'darwin') require('./build-project-smb.cjs').buildProjectSmb(targetArch);
+  if (context.electronPlatformName === 'darwin' || context.electronPlatformName === 'win32') {
+    require('./build-remote-desktop-turn.cjs').buildRemoteDesktopTurn(context.electronPlatformName, targetArch);
+  }
   const bundleWindowsClaude = context.electronPlatformName === 'win32' && targetArch === 'x64' && (process.env.AGLIT_BUNDLE_RUNTIME_TOOLS || '').trim() !== '0';
   if (bundleWindowsClaude) {
     prepareWindowsClaude({ projectRoot, packageNodeModules });
