@@ -20,6 +20,7 @@ import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { TODO_COMPLETION_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 import { createManualTodoProof, manualTodoActor } from '../../../../chat/todo-manual-completion';
+import { TASK_COMPLETION_PROOF_HINT } from '../../../../chat/todo-completion-guidance';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -438,6 +439,18 @@ export class TodoTool extends BaseTool {
           `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`,
           { windowId: 'system' }
         );
+      }
+
+      // Finishing the last open to-do marks the task complete and sends it to a person for
+      // review, so that completion must carry proof they can check without reading logs
+      // (Allen, 2026-11-24). An automatic proof or a bare tool execution ID is refused with a hint.
+      if (!hasCancellation && !manualCompletion && (!existingTodo.type || existingTodo.type === 'todo')) {
+        const openOthers = (await this.todoService.list(employeeId, sessionId)).filter(item =>
+          item.id !== existingTodo.id && (!item.type || item.type === 'todo') &&
+          item.status !== 'completed' && item.status !== 'cancelled');
+        if (openOthers.length === 0 && !proofReference) {
+          return this.createErrorResult(TASK_COMPLETION_PROOF_HINT, { windowId: 'system' });
+        }
       }
 
       if (
