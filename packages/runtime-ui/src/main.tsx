@@ -284,6 +284,9 @@ if (typeof window !== 'undefined') {
 }
 
 
+const SessionAssetViewer = lazy(() => import('./components/shared/SessionAssetViewer'));
+const isDirectSessionAsset = /^\/session-assets\/[^/]+\/[^/]+\//.test(window.location.pathname);
+
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 
 if (typeof window !== 'undefined') {
@@ -303,7 +306,7 @@ if (typeof window !== 'undefined') {
 root.render(
   <StartupErrorBoundary>
     <QueryClientProvider client={queryClient}>
-      {window.location.pathname==='/account/server'?<Suspense fallback={<div role="status">Loading account setup…</div>}><AccountServerPage/></Suspense>:startupSearchParams.get('aglitSecurityCodeWindow') === '1' ? (
+      {isDirectSessionAsset ? <Suspense fallback={<p role="status">Loading proof…</p>}><SessionAssetViewer /></Suspense> : window.location.pathname==='/account/server'?<Suspense fallback={<div role="status">Loading account setup…</div>}><AccountServerPage/></Suspense>:startupSearchParams.get('aglitSecurityCodeWindow') === '1' ? (
         Boolean(remoteSecurityBridge())
           ? <Suspense fallback={null}><RemoteSecurityWindow /></Suspense>
           : <main role="status">Device approval is unavailable. Reopen this request from Aglit on this computer.</main>
@@ -358,7 +361,7 @@ if (typeof window !== 'undefined') {
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (window.location.pathname==='/account/server'||isRemotePageMode || isNativeSetupMode || startupSearchParams.get('aglitSecurityCodeWindow') === '1') {
+if (isDirectSessionAsset || window.location.pathname==='/account/server'||isRemotePageMode || isNativeSetupMode || startupSearchParams.get('aglitSecurityCodeWindow') === '1') {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();
