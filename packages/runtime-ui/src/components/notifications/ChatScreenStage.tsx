@@ -85,7 +85,7 @@ export function useCardDraft(key: string) {
 export const clearCardDraft = (key: string) => { cardDrafts.delete(key); };
 
 /** Wraps the input in the console chat's theme so it looks exactly like the chat's own input. */
-export const notificationComposerClass = 'aglit-remote-chat-light-theme !rounded-none !bg-transparent';
+export const notificationComposerClass = 'aglit-remote-chat-light-theme aglit-notification-composer !rounded-none !bg-transparent';
 
 /** The employee's full message on a card, rendered like the chat; long ones scroll inside the card. */
 export const notificationMessageClass =

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { primaryApprovalActionClass } from '../approvalActionStyles';
+import { ActionResultLine } from '../notifications/ActionResultLine';
 
 const selectClass = 'mt-1 block min-h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-950';
 
@@ -155,9 +156,9 @@ export function TaskReassignForm({ scope, taskId, disabled = false, reason, onBu
       </label>
     </div>
     <button type="submit" disabled={locked || !destination} className={primaryApprovalActionClass}>
-      {busy ? 'Checking transfer…' : pending ? 'Check status' : `Reassign ${noun}`}
+      {busy ? (pending ? 'Checking transfer…' : 'Reassigning…') : pending ? 'Check status' : `Reassign ${noun}`}
     </button>
-    {!onNotice && notice && <p role="status" className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{notice}</p>}
-    {!onError && error && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{error}</p>}
+    {/* Result and error sit under the button in space that is always reserved. */}
+    {(!onNotice || !onError) && <ActionResultLine notice={onNotice ? '' : notice} error={onError ? '' : error} />}
   </form>;
 }

@@ -4095,6 +4095,20 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
   box-shadow: none !important;
 }
 
+/* Notifications cards: the reply box must read as a live field on the glass card,
+   in light and dark. Its hint used a fixed dark grey that looked disabled. */
+.aglit-remote-chat-light-theme.aglit-notification-composer .chat-input-textarea-theme {
+  border-color: color-mix(in srgb, var(--aglit-ink) 32%, transparent) !important;
+}
+
+.aglit-remote-chat-light-theme.aglit-notification-composer .chat-input-textarea-theme:focus {
+  border-color: var(--aglit-color-focus) !important;
+}
+
+.aglit-remote-chat-light-theme.aglit-notification-composer .pasted-content-input:empty::before {
+  color: var(--aglit-muted-ink);
+}
+
 .aglit-new-chat-embedded-panel .chat-dialog-card-theme,
 .aglit-remote-chat-light-theme .chat-dialog-card-theme,
 .aglit-new-chat-embedded-panel .chat-dialog-card-interactive,
