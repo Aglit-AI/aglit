@@ -142,3 +142,26 @@ export async function openComputerUseWeb(
   catch { clearTimeout(timer); await cleanup(); throw Error('Unable to open authenticated Aglit Console'); }
   return { opened: true, url: new URL(destinationPath, consoleOrigin).href };
 }
+
+/** Open Dev's encrypted handoff in the exact connected automation profile.
+ * The system browser may be Safari or a different Chrome profile. Never fall
+ * back to it after issuing a handoff intended for the managed browser. */
+export async function openComputerUseWebInChrome(profile: string, url: string): Promise<void> {
+  const { browserExtensionRuntime } = await import('../api/src/utils/browser-extension-runtime');
+  const connection = await browserExtensionRuntime().host.resolveConnection(profile);
+  const { OpenBrowserUseClient } = await import('open-browser-use-sdk');
+  const sessionId = 'aglit-dev-console-' + randomUUID();
+  const client = new OpenBrowserUseClient({ socketPath: connection.socketPath,
+    sessionId, turnId: sessionId, timeoutMs: 20_000 });
+  try {
+    await client.request('aglit.authenticate', { token: connection.token });
+    const info = await client.request('getInfo') as { version?: string; metadata?: { extensionId?: string } };
+    if (info.metadata?.extensionId !== connection.extensionId)
+      throw Error('Original Dev browser extension identity changed');
+    await client.request('nameSession', { name: 'Aglit Dev Console' });
+    const tab = await client.request('createTab') as { id?: number };
+    if (typeof tab.id !== 'number' || !Number.isSafeInteger(tab.id)) throw Error('Dev browser did not create a Console tab');
+    await client.request('navigateTab', { tabId: tab.id, url });
+    await client.request('markHandoff', { tabId: tab.id });
+  } finally { client.close(); }
+}
