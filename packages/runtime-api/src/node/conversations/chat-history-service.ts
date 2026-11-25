@@ -171,7 +171,9 @@ const RECENT_PERSISTED_RESPONSE_CACHE_MS = Number.parseInt(
   process.env.AGLIT_RECENT_PERSISTED_RESPONSE_CACHE_MS || '86400000',
   10
 );
-const RECENT_PERSISTED_RESPONSE_CACHE_MAX_LIMIT = 100;
+// The Console's recents list scans up to 200 sessions per request (chat-history-tool), so a
+// 100 limit meant its snapshot was never kept and every invalidation cost a full scan.
+const RECENT_PERSISTED_RESPONSE_CACHE_MAX_LIMIT = 250;
 const RECENT_PERSISTED_RESPONSE_CACHE_MAX_ENTRIES = 20;
 const RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS = Number.parseInt(
   process.env.AGLIT_RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS || '60000',
@@ -5700,10 +5702,15 @@ ${toolsList}
     verboseLog('🧹 [SessionHistoryService] Cache cleared');
   }
 
-  private async invalidateRecentConversationResponses(): Promise<void> {
+  private async invalidateRecentConversationResponses(keepSnapshot = false): Promise<void> {
     this.recentConversationCacheGeneration += 1;
     this.recentConversationResponseCache.clear();
     this.recentConversationInFlight.clear();
+    // A changed session makes the snapshot stale, not wrong: keep it so the next recents
+    // request answers at once and rescans behind it (getRecentConversations). On a busy
+    // computer sessions change constantly, and deleting it made one request in four wait
+    // 3-10 s for a full scan (Agle, 2026-11-24).
+    if (keepSnapshot) return;
 
     try {
       const persistedKeys = await this.storageManager.list('chat-history-cache', 'recent:v2:');
@@ -5721,7 +5728,7 @@ ${toolsList}
    * Refresh a specific session conversation
    */
   async refreshSession(employeeId: string, sessionId: string): Promise<void> {
-    await this.invalidateRecentConversationResponses();
+    await this.invalidateRecentConversationResponses(true);
     this.clearCache();
     verboseLog('🔄 [SessionHistoryService] Invalidated session history caches', {
       employeeId,
