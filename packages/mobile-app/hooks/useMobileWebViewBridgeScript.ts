@@ -4,6 +4,7 @@ import { MOBILE_WEB_AUTHN_SCRIPT } from '../utils/mobileNativeWebAuthn';
 import { AppState, Platform } from 'react-native';
 import { useMemo } from 'react';
 import {
+  CHAT_ROUTE_PATH,
   MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE,
   REMOTE_ROUTE_CHANGED_EVENT,
 } from '@aglit-ai/types';
@@ -179,6 +180,58 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     typeof performance !== 'undefined' && typeof performance.now === 'function'
       ? performance.now()
       : Date.now();
+  if (!${JSON.stringify(isRemoteControlSurface)} && !window.__aglitMobileChatLinkHoldInstalled) {
+    window.__aglitMobileChatLinkHoldInstalled = true;
+    var chatRoute = ${JSON.stringify(CHAT_ROUTE_PATH)};
+    var chatLinkHold = null;
+    var clearChatLinkHold = function () {
+      var previous = chatLinkHold;
+      chatLinkHold = null;
+      if (previous) {
+        previous.anchor.style.setProperty('-webkit-touch-callout', previous.callout, previous.priority);
+      }
+      return previous;
+    };
+    var chatLinkTouchMoved = function (hold, touch) {
+      return !touch || touch.identifier !== hold.identifier ||
+        Math.hypot(touch.clientX - hold.x, touch.clientY - hold.y) > 10;
+    };
+    document.addEventListener('touchstart', function (event) {
+      clearChatLinkHold();
+      if (event.touches.length !== 1 || !event.target || typeof event.target.closest !== 'function') return;
+      var anchor = event.target.closest('a[href]:not([download])');
+      if (!anchor || !anchor.closest('[class~="group/message-card"]')) return;
+      var url;
+      try { url = new URL(anchor.href, window.location.href); } catch (_) { return; }
+      if (url.origin !== window.location.origin ||
+          (url.pathname !== chatRoute && url.pathname !== chatRoute + '/') ||
+          !url.searchParams.get('employeeId') || !url.searchParams.get('sessionId')) return;
+      var touch = event.touches[0];
+      chatLinkHold = {
+        anchor: anchor, url: url.href, started: Date.now(), identifier: touch.identifier,
+        x: touch.clientX, y: touch.clientY,
+        callout: anchor.style.getPropertyValue('-webkit-touch-callout'),
+        priority: anchor.style.getPropertyPriority('-webkit-touch-callout'),
+      };
+      anchor.style.setProperty('-webkit-touch-callout', 'none');
+    }, { capture: true, passive: true });
+    document.addEventListener('touchmove', function (event) {
+      if (chatLinkHold && (event.touches.length !== 1 || chatLinkTouchMoved(chatLinkHold, event.touches[0]))) {
+        clearChatLinkHold();
+      }
+    }, { capture: true, passive: true });
+    document.addEventListener('touchcancel', clearChatLinkHold, true);
+    document.addEventListener('contextmenu', function (event) {
+      if (chatLinkHold && chatLinkHold.anchor.contains(event.target)) event.preventDefault();
+    }, true);
+    document.addEventListener('touchend', function (event) {
+      var hold = clearChatLinkHold();
+      if (!hold || !hold.anchor.isConnected || Date.now() - hold.started < 500 ||
+          chatLinkTouchMoved(hold, event.changedTouches[0])) return;
+      event.preventDefault();
+      window.location.assign(hold.url);
+    }, { capture: true, passive: false });
+  }
   var postToNative = function (payload) {
     try {
       if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {

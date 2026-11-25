@@ -132,8 +132,9 @@ export async function openComputerUseWeb(
     clearTimeout(timer); await cleanup(); throw Error('Account or device changed during browser authorization');
   }
   // The public homepage can be served by the marketing app in Dev. Start
-  // directly on the Console route that owns the browser handoff.
-  const url = new URL(localDeviceUrl.pathname + localDeviceUrl.search, consoleOrigin);
+  // on the public bootstrap route; device routes require a browser session
+  // before they can render the handoff that establishes that session.
+  const url = new URL('/remote-access/', consoleOrigin);
   url.searchParams.set('desktopWeb', '1');
   url.hash = new URLSearchParams({ ticket: receipt.ticket, key: key.toString('base64url') }).toString();
   key.fill(0);
