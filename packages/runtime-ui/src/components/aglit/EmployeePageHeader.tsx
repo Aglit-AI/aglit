@@ -1,5 +1,6 @@
 import { mobileNativeAccountSignIn } from '@/api/private-native-runtime';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
+import { isMobileLayoutViewport } from '@/constants/responsiveLayout';
 import { useAuth } from '@/hooks/useAuth';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
@@ -24,7 +25,6 @@ import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
 import aglitWordmark from './aglit-wordmark.svg?inline';
 
-const COMPACT_HEADER_QUERY = '(max-width: 639px)';
 
 type EmployeePageHeaderProps = {
   selector: React.ReactNode;
@@ -84,14 +84,17 @@ export function EmployeePageHeader({
   const [chatSearchQuery, setChatSearchQuery] = useState('');
   // Phones have no room for the search bar; they get a search button instead.
   const [compactHeader, setCompactHeader] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia(COMPACT_HEADER_QUERY).matches
+    () => typeof window !== 'undefined' && isMobileLayoutViewport(window)
   );
   React.useEffect(() => {
-    const media = window.matchMedia(COMPACT_HEADER_QUERY);
-    const update = () => setCompactHeader(media.matches);
+    const update = () => setCompactHeader(isMobileLayoutViewport(window));
     update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    window.addEventListener('resize', update);
+    window.addEventListener('aglitMobileBridgeReady', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('aglitMobileBridgeReady', update);
+    };
   }, []);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
@@ -325,7 +328,8 @@ export function EmployeePageHeader({
         <EmployeeDesktopPreviewPrefetch devices={previewDevices} />
       ) : null}
       <header
-        className={'aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4'
+        className={'aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center'
+          + (compactHeader ? ' gap-2' : ' gap-4')
           + (isConsoleWeb ? ' is-console-web' : '')}
         style={isElectronDesktopContext() ? { WebkitAppRegion: 'drag' } as React.CSSProperties : undefined}
       >
@@ -344,19 +348,19 @@ export function EmployeePageHeader({
         >
           <span
             aria-hidden="true"
-            className="aglit-remote-workspace-wordmark aspect-[1583/152] w-[84px] bg-current sm:w-[105px]"
+            className={`aglit-remote-workspace-wordmark aspect-[1583/152] bg-current ${compactHeader ? 'w-[84px]' : 'w-[105px]'}`}
             style={{ mask: `url(${JSON.stringify(aglitWordmark)}) center / contain no-repeat` }}
           />
         </a>
-        {isConsoleWeb ? <UpgradeToProButton /> : null}
-        {selector && !isConsoleWeb ? <div className="hidden h-9 w-px bg-neutral-200 sm:block" /> : null}
-        {selector ? <div className="aglit-remote-workspace-selector hidden min-w-0 flex-1 sm:block lg:w-[220px] lg:flex-none">
+        {isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
+        {selector && !isConsoleWeb && !compactHeader ? <div className="h-9 w-px bg-neutral-200" /> : null}
+        {selector ? <div className={`aglit-remote-workspace-selector min-w-0 flex-1 lg:w-[220px] lg:flex-none ${compactHeader ? 'hidden' : 'block'}`}>
           {selector}
         </div> : null}
-        {!isConsoleWeb ? <UpgradeToProButton /> : null}
+        {!isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
         {chatSearch}
-        {reviewSummary ? (
-          <div className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1">
+        {reviewSummary && !compactHeader ? (
+          <div className="flex min-w-0 items-center justify-center gap-2 lg:flex-1">
             {reviewSummary}
           </div>
         ) : null}
