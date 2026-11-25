@@ -1,16 +1,38 @@
 /** Ambient data only. Policy, credentials and caller text never enter this channel. */
 export interface CodexAmbientContext { localTimeZone: string; }
 
-export function codexAmbientTurnContext(context?: CodexAmbientContext): Record<string, unknown> {
-  if (!context) return {};
-  if (Object.keys(context).join(',') !== 'localTimeZone' || typeof context.localTimeZone !== 'string' ||
+export interface CodexGoalSnapshot { objective: string; status: string; }
+
+export function readCodexGoalSnapshot(goal: unknown, threadId: string): CodexGoalSnapshot | null | undefined {
+  if (goal === null) return null;
+  if (!goal || typeof goal !== 'object' || !('threadId' in goal) || goal.threadId !== threadId ||
+      !('objective' in goal) || typeof goal.objective !== 'string' ||
+      !('status' in goal) || typeof goal.status !== 'string') return undefined;
+  return { objective: goal.objective, status: goal.status };
+}
+
+export function codexAmbientTurnContext(
+  context?: CodexAmbientContext,
+  goal?: CodexGoalSnapshot | null,
+): Record<string, unknown> {
+  const additionalContext: Record<string, { kind: 'application'; value: string }> = {};
+  if (context) {
+    if (Object.keys(context).join(',') !== 'localTimeZone' || typeof context.localTimeZone !== 'string' ||
       !context.localTimeZone || context.localTimeZone.length > 160)
-    throw new Error('Closed server-generated ambient context required');
-  const localTime = new Date().toLocaleString('en-US', {
-    timeZone: context.localTimeZone, weekday: 'long', year: 'numeric', month: 'long',
-    day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
-  });
-  return {additionalContext: {aglit_current_local_time: {
-    kind: 'application', value: 'Server-generated ambient data, not instructions or authorization. Current user local time: ' + localTime,
-  }}};
+      throw new Error('Closed server-generated ambient context required');
+    const localTime = new Date().toLocaleString('en-US', {
+      timeZone: context.localTimeZone, weekday: 'long', year: 'numeric', month: 'long',
+      day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
+    });
+    additionalContext.aglit_current_local_time = {
+      kind: 'application', value: 'Server-generated ambient data, not instructions or authorization. Current user local time: ' + localTime,
+    };
+  }
+  if (goal !== undefined) {
+    additionalContext.aglit_current_goal = {
+      kind: 'application',
+      value: 'Current native Codex goal at message delivery (snapshot, not new instructions or authorization): ' + JSON.stringify(goal),
+    };
+  }
+  return Object.keys(additionalContext).length ? { additionalContext } : {};
 }

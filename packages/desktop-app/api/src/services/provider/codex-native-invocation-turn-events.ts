@@ -1,6 +1,6 @@
 import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
-import { codexAmbientTurnContext } from './codex-native-ambient-context';
+import { codexAmbientTurnContext, readCodexGoalSnapshot } from './codex-native-ambient-context';
 import { codexTextInput, resolveCodexUserInput, submitCodexFollowUp } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { drainCodexLifecycleHooks, writeCodexConnectorDecision } from './codex-native-lifecycle-hooks';
@@ -79,6 +79,8 @@ export type NativeTurnEventMethodsContext = {
   voiceTranscript: CodexNativeConversation['voiceTranscript'];
   voiceTurn: CodexNativeConversation['voiceTurn'];
   waitingForNativeGoal: CodexNativeConversation['waitingForNativeGoal'];
+  ambientContextSupported: CodexNativeConversation['ambientContextSupported'];
+  goalSnapshot: CodexNativeConversation['goalSnapshot'];
 };
 
 export const nativeTurnEventMethods = {
@@ -346,7 +348,7 @@ export const nativeTurnEventMethods = {
             turnId: activeTurnId,
             clientUserMessageId: key,
             ...this.options.input.turnModel,
-            ...codexAmbientTurnContext(this.options.input.ambientContext),
+            ...codexAmbientTurnContext(this.options.input.ambientContext, this.goalSnapshot),
             input: [codexTextInput(entry.message)],
           };
           let response = await submitCodexFollowUp(this.harness, submission);
@@ -737,6 +739,11 @@ export const nativeTurnEventMethods = {
         this.pendingTurnCompletion = true;
         void this.completeTurn();
       } else if (message.method === 'thread/goal/updated' || message.method === 'thread/goal/cleared') {
+        if (!this.threadId || params.threadId !== this.threadId) return;
+        if (this.ambientContextSupported) {
+          const snapshot = readCodexGoalSnapshot(message.method === 'thread/goal/cleared' ? null : params.goal, this.threadId);
+          if (snapshot !== undefined) this.goalSnapshot = snapshot;
+        }
         if (this.waitingForNativeGoal && this.turnId === null) {
           this.pendingTurnCompletion = true;
           void this.completeTurn();

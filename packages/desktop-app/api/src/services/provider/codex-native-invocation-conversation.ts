@@ -3,7 +3,7 @@ import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from '@agl
 import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoiceMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { SUPPORTED_REALTIME_VOICES } from '@aglit-ai/types';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
-import { codexAmbientTurnContext } from './codex-native-ambient-context';
+import { codexAmbientTurnContext, readCodexGoalSnapshot, type CodexGoalSnapshot } from './codex-native-ambient-context';
 import { type NativeCodexTokens } from './codex-model-account';
 import { CodexAdapter, codexTextInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
@@ -38,6 +38,7 @@ export class CodexNativeConversation {
   private readonly harness = new CodexAdapter((method, params) => this.request(method, params));
   private developmentAccountId: string | null = null;
   private ambientContextSupported = false;
+  private goalSnapshot: CodexGoalSnapshot | null | undefined;
   private coldFallback = false;
   private startupObservedAt = performance.now();
     private readonly rpc = new ProviderRpc(message => this.options.write(message));
@@ -222,7 +223,12 @@ export class CodexNativeConversation {
             : {}),
         },
       });
-      this.threadId = response.thread.id;
+      const threadId: string = response.thread.id;
+      this.threadId = threadId;
+      const initialGoal = this.ambientContextSupported && resumed
+        ? this.request('thread/goal/get', { threadId }, 2_000).catch(() => undefined)
+        : undefined;
+      if (this.ambientContextSupported && !resumed) this.goalSnapshot ??= null;
       this.reportProtocolTiming('thread-ready', 0);
       activeNativeConversations.set(this.options.sessionId, this);
       releaseCodexHistoryHomeLaunch(this.options.codexHome);
@@ -269,6 +275,8 @@ export class CodexNativeConversation {
           });
         }
       } catch { /* Unknown connector tools require runtime approval. */ }
+      const goalState = await initialGoal;
+      if (this.goalSnapshot === undefined) this.goalSnapshot = readCodexGoalSnapshot(goalState?.goal, threadId);
       await this.startInputTurn(resumed, Boolean(this.options.nativeAccount));
     } catch (error) {
       this.fail(error);
@@ -416,7 +424,7 @@ export class CodexNativeConversation {
           input,
           clientUserMessageId: this.options.input.clientUserMessageId,
           ...this.options.input.turnModel,
-          ...codexAmbientTurnContext(this.options.input.ambientContext),
+          ...codexAmbientTurnContext(this.options.input.ambientContext, this.goalSnapshot),
         });
         this.turnId = started.turn.id;
       }
