@@ -1,4 +1,5 @@
 import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
+import { p1_chatTools } from '../generated/tool-client';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { EXPAND_DEVICE_DESKTOP_EVENT, readDeviceViewLaunchIntent, updateDeviceViewFullscreen } from '@/utils/deviceViewLaunchIntent';
 import { classifyDesktopStreamStartFailure, desktopStreamStartFailureReason, type DesktopStreamStartFailure } from '@/utils/desktopStreamStartFailure';
@@ -4147,7 +4148,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const draftModelSelection = draftModel.scope === draftModelScope ? draftModel.selection : undefined;
   // Starts a chat on the project's computer for a project page action
   // (Commit Local Changes, Resolve sync conflicts).
-  const startProjectChat = async (path: string, message: string) => {
+  const startProjectChat = async (path: string, message: string, title?: string, onStarted?: (sessionId: string) => void) => {
     if (!isProjectsPage || !projectEmployeeId || path !== selectedProjectDirectory ||
       (isRemoteScopedRoute && (!remoteScopeAuthReady || !projectDeviceId || projectDeviceId !== remoteScopeDeviceId))) {
       throw new Error('The project checkout is no longer available on this computer. Reopen the project and try again.');
@@ -4157,6 +4158,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const launchEmployeeId = getCreatedSessionEmployeeId(sessionId, projectEmployeeId);
     if (launchEmployeeId !== projectEmployeeId || useRemoteScopeStore.getState().cacheEpoch !== scope) {
       throw new Error('The chat target changed. No request was sent.');
+    }
+    if (title) {
+      const renamed = await p1_chatTools.chat({ action: 'rename', session_id: sessionId, employee_id: launchEmployeeId, title },
+        'Name the project chat', { employeeId: launchEmployeeId, deviceId: projectDeviceId ?? undefined,
+          userInitiated: true, source: 'user', userHidden: true, persistExecution: false });
+      if (!renamed.success) throw Error(renamed.error || 'Couldn’t name the project chat.');
+      if (useRemoteScopeStore.getState().cacheEpoch !== scope) throw Error('The chat target changed. No request was sent.');
     }
     const dispatch = queuePendingRemoteNewChatLaunch({
       sessionId,
@@ -4168,6 +4176,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     // The chat dock is not rendered on /projects, so a mini chat would open out of sight.
     openChatViewForSession(sessionId, { mode: 'text', employeeId: launchEmployeeId });
     await dispatch;
+    onStarted?.(sessionId);
   };
   const startLocalCommitChat = async (path: string) => {
     const message = [

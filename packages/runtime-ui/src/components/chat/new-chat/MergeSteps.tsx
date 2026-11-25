@@ -2,10 +2,14 @@
 // chats to freeze (commit, push, then wait). 2. Sync the checkout from the base branch.
 // 3. Review the code below and verify each feature with a one-click chat that demonstrates
 // it. 4. A chat merges and tells the other chats to resume. Nothing is locked.
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
+import type { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { Check, GitMerge, Play } from 'lucide-react';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
+import { NativeUserInputCard } from '../NativeUserInputCard';
+import { getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
 
 export type ReviewFeature = { title: string; overview: string; files: { path: string }[] };
 type Props = {
@@ -14,7 +18,8 @@ type Props = {
   sync?: ReactNode;
   /** Step 3: the review itself, so the page reads straight down from the freeze. */
   review?: ReactNode;
-  onStartProjectChat?(path: string, message: string): Promise<void>;
+  active: boolean;
+  onStartProjectChat?(path: string, message: string, title?: string, onStarted?: (sessionId: string) => void): Promise<void>;
 };
 
 const action = 'inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
@@ -54,7 +59,7 @@ export function demoMessage(path: string, feature: ReviewFeature) {
   ].filter(Boolean).join('\n\n');
 }
 
-export function MergeSteps({ employeeId, deviceId, path, sync, review, onStartProjectChat }: Props) {
+export function MergeSteps({ employeeId, deviceId, path, sync, review, active, onStartProjectChat }: Props) {
   const [busy, setBusy] = useState('');
   const [started, setStarted] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState('');
@@ -65,32 +70,74 @@ export function MergeSteps({ employeeId, deviceId, path, sync, review, onStartPr
     catch (failure) { setError(failure instanceof Error ? failure.message : 'Couldn’t start the chat.'); }
     finally { setBusy(''); }
   };
-  const projectChat = (message: string) => {
+  const projectChat = (message: string, onStarted: (sessionId: string) => void) => {
     if (!onStartProjectChat) throw Error('Open this project on the Projects page to start its chats.');
-    return onStartProjectChat(path, message);
+    return onStartProjectChat(path, message, 'Merge features', onStarted);
   };
   // Freeze and merge go to the same chat for this project; a new one starts if that chat
   // cannot take the message. Whichever employee the page is on runs it.
   const chatKey = `aglit.merge-chat:${deviceId ?? ''}:${employeeId}:${path}`;
-  const mergeChat = async (message: string) => {
-    let existing: string | null = null;
-    try { existing = window.localStorage.getItem(chatKey); } catch { /* Storage can be unavailable. */ }
+  const [coordinator, setCoordinator] = useState<{ id: string; step: 'freeze' | 'merge' } | null>(() => {
+    try {
+      const id = localStorage.getItem(chatKey);
+      return id ? { id, step: localStorage.getItem(`${chatKey}:step`) === 'merge' ? 'merge' : 'freeze' } : null;
+    } catch { return null; }
+  });
+  const [pendingInput, setPendingInput] = useState<SessionPausedAction>();
+  const [answeredInput, setAnsweredInput] = useState<string>();
+  useEffect(() => {
+    if (!active || !coordinator) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        if (document.visibilityState === 'hidden') return;
+        const result = await getRuntimeAPI().getChat(coordinator.id, employeeId,
+          { includeMessages: false, includeToolExecutions: false }, deviceId ?? null,
+          { fresh: true, revalidateAuthorization: true, timeoutMs: 5000 });
+        if (!current) return;
+        const chat = (result.conversation ?? result.chat) as SessionConversation | undefined;
+        setPendingInput(result.success !== false && chat?.id === coordinator.id && chat.employeeId === employeeId &&
+          (!deviceId || chat.sessionContext?.deviceId === deviceId)
+          ? getPendingNativeInput(chat.pausedAction, coordinator.id, employeeId) : undefined);
+      } catch { if (current) setPendingInput(undefined); }
+      finally { if (current) timer = setTimeout(() => void refresh(), 5000); }
+    };
+    void refresh();
+    return () => { current = false; clearTimeout(timer); };
+  }, [active, coordinator, deviceId, employeeId]);
+  const remember = (id: string, step: 'freeze' | 'merge') => {
+    setPendingInput(undefined);
+    setCoordinator({ id, step });
+    try { localStorage.setItem(chatKey, id); localStorage.setItem(`${chatKey}:step`, step); } catch { /* Storage can be unavailable. */ }
+  };
+  const mergeChat = async (message: string, step: 'freeze' | 'merge') => {
+    const existing = coordinator?.id;
     if (existing) {
       try {
         const reply = await p1_chatTools.chat({ action: 'send_message', employee_id: employeeId, session_id: existing, message, completion_mode: 'queued' } as unknown as Parameters<typeof p1_chatTools.chat>[0],
           'Continue the project merge chat', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false });
         if (!reply.success) throw Error(reply.error ? String(reply.error) : 'The merge chat did not take the message.');
+        remember(existing, step);
         navigateToRemoteScopedChatSession(existing, { mode: 'text', employeeId, deviceId: deviceId ?? null,
           fullScreen: /^\/projects\/*$/.test(window.location.pathname) });
         return;
       } catch { try { window.localStorage.removeItem(chatKey); } catch { /* Start a new chat below. */ } }
     }
-    await projectChat(message);
-    // The new chat opens with its session in the URL; remember it for the next step.
-    const started = new URLSearchParams(window.location.search).get('sessionId');
-    if (started) try { window.localStorage.setItem(chatKey, started); } catch { /* Not remembered; the next step starts a chat. */ }
+    await projectChat(message, sessionId => remember(sessionId, step));
   };
-  const freeze = () => run('freeze', () => mergeChat(freezeMessage(path)));
+  const freeze = () => run('freeze', () => mergeChat(freezeMessage(path), 'freeze'));
+  const question = (waitingStep: 'freeze' | 'merge') => {
+    if (coordinator?.step !== waitingStep || pendingInput?.sessionId !== coordinator.id ||
+      !pendingInput.userInputRequest || pendingInput.id === answeredInput) return null;
+    return <div className="w-full sm:pl-9">
+      <NativeUserInputCard key={pendingInput.id} request={pendingInput.userInputRequest} answerInPlace
+        onAnswer={async answers => {
+          await submitNativeInputAnswer(pendingInput, answers, deviceId ?? null);
+          setAnsweredInput(pendingInput.id);
+        }} />
+    </div>;
+  };
   const label = (key: string, idle: string) => busy === key ? 'Starting…' : started.has(key) ? 'Started' : idle;
   const icon = (key: string, Idle: typeof Play) => started.has(key) && busy !== key ? <Check size={14} aria-hidden="true" /> : <Idle size={14} aria-hidden="true" />;
   const step = (number: number, title: string, text: string) => <div className="flex min-w-0 flex-1 basis-60 gap-3">
@@ -103,6 +150,7 @@ export function MergeSteps({ employeeId, deviceId, path, sync, review, onStartPr
       <li className="flex flex-wrap items-center gap-3">
         {step(1, 'Freeze code', 'A chat asks every chat in this project to commit, push and wait, then reports who is ready.')}
         <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void freeze()}>{icon('freeze', Play)}{label('freeze', 'Start code freeze chat')}</button>
+        {question('freeze')}
       </li>
       {sync && <li className="space-y-2">
         {step(2, 'Sync from the base branch', 'Bring in what has already merged, so the review shows only new work.')}
@@ -114,7 +162,8 @@ export function MergeSteps({ employeeId, deviceId, path, sync, review, onStartPr
       </li>
       <li className="flex flex-wrap items-center gap-3">
         {step(sync ? 4 : 3, 'Merge and resume', 'When the review looks right, this tells the same chat to merge and to let the other chats continue.')}
-        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => mergeChat(mergeMessage(path)))}>{icon('merge', GitMerge)}{label('merge', 'Looks good to merge')}</button>
+        <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => mergeChat(mergeMessage(path), 'merge'))}>{icon('merge', GitMerge)}{label('merge', 'Looks good to merge')}</button>
+        {question('merge')}
       </li>
     </ol>
     {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
