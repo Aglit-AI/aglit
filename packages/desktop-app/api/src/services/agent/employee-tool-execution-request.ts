@@ -444,8 +444,17 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         recordReassignedTaskCancel(this.ports.storageManager.userDataPath, {
           outcome: admission.outcome, taskId: admission.taskId, employeeId, sourceDeviceId, sourceEmployeeId,
           requester: (req as RemoteAccessRequest).remoteUser?.email ?? '',
-          ...(admission.outcome === 'admitted' ? {} : { detail: admission.message }),
+          ...(admission.outcome === 'admitted' ? {}
+            : admission.outcome === 'already_closed' ? { detail: 'already ' + (admission.task.resolution ?? admission.task.status) }
+            : { detail: admission.message }),
         });
+        if (admission.outcome === 'already_closed') {
+          // The source adopts this result for its own record; nothing changes here.
+          const outcome = { success: true, action: 'update', taskId: admission.taskId, alreadyClosed: true, task: admission.task };
+          return res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,
+            result: { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }], isError: false,
+              _meta: { toolName: 'p1_task', result: outcome } } });
+        }
         if (admission.outcome === 'missing') {
           // A tool result, not a failure: the source closes its own record on this answer.
           return res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,

@@ -37,6 +37,8 @@ export function reassignedTaskCancelId(args: Record<string, unknown> | null | un
 
 export type ReassignedTaskCancelAdmission =
   | { outcome: 'admitted'; taskId: string }
+  /** The task already ended here. Its result is reported unchanged, never rewritten as cancelled. */
+  | { outcome: 'already_closed'; taskId: string; task: { id: string; status: string; resolution?: string; resolutionNote?: string } }
   /** This computer holds no such task: it never took the hand-off, or no longer has it. */
   | { outcome: 'missing'; taskId: string; message: string }
   | { outcome: 'refused'; taskId: string | null; status: 400 | 403 | 409; message: string };
@@ -78,13 +80,20 @@ export async function admitReassignedTaskCancel(storage: FileStorageManager, emp
     (transfer.origin?.requestId === sessionId ? transfer.origin : undefined);
   if (recorded && (recorded.deviceId !== source.deviceId || recorded.employeeId !== source.employeeId))
     return refused(403, 'This task was not handed to this employee by the requesting employee.');
+  const status: string = task.status;
+  if (status === 'completed' || status === 'cancelled') {
+    const { resolution, resolutionNote } = task as { resolution?: unknown; resolutionNote?: unknown };
+    return { outcome: 'already_closed', taskId, task: { id: task.id, status,
+      ...(typeof resolution === 'string' ? { resolution } : {}),
+      ...(typeof resolutionNote === 'string' ? { resolutionNote: resolutionNote.slice(0, 2000) } : {}) } };
+  }
   return { outcome: 'admitted', taskId };
 }
 
 const MAX_AUDIT_BYTES = 5 * 1024 * 1024;
 /** Device-owned, append-only: who cancelled a moved task from its original computer. */
 export function recordReassignedTaskCancel(profile: string, entry: {
-  outcome: 'admitted' | 'missing' | 'refused'; taskId: string | null; employeeId: string;
+  outcome: 'admitted' | 'already_closed' | 'missing' | 'refused'; taskId: string | null; employeeId: string;
   sourceDeviceId: string; sourceEmployeeId: string; requester: string; detail?: string;
 }): void {
   const line = JSON.stringify({ at: new Date().toISOString(), event: 'reassigned_task_cancel', ...entry,
