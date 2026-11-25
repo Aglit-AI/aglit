@@ -1,3 +1,4 @@
+import { isRemoteScopeChangedAbort } from './remoteScopeAbort';
 /** A missing device, stale transport or denied read is not a deleted chat. */
 export function isConfirmedMissingChatError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -56,10 +57,10 @@ function isEncryptionSetupFailure(error: unknown): boolean {
 }
 
 export function isInterruptedChatRead(error: unknown): boolean {
+  if (isRemoteScopeChangedAbort(error)) return true;
   if (!(error && typeof error === 'object')) return false;
   const { name, message } = error as { name?: string; message?: string };
-  return (name === 'AbortError' && message === 'Remote request scope changed') ||
-    (name === 'Error' && (message === 'Remote channel scope changed' ||
+  return (name === 'Error' && (message === 'Remote channel scope changed' ||
       message === 'Verified remote device scope changed'));
 }
 

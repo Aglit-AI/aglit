@@ -1,6 +1,8 @@
 import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { EXPAND_DEVICE_DESKTOP_EVENT, readDeviceViewLaunchIntent, updateDeviceViewFullscreen } from '@/utils/deviceViewLaunchIntent';
+import { classifyDesktopStreamStartFailure, desktopStreamStartFailureReason, type DesktopStreamStartFailure } from '@/utils/desktopStreamStartFailure';
+import { reportLoadFailure, type FailureIds } from '@/utils/failureLog';
 import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
 import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopStream';
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
@@ -470,28 +472,6 @@ const isBrowserLikeLiveStream = (stream: LiveStream | null | undefined): boolean
 const isAppLikeLiveStream = (stream: LiveStream | null | undefined): boolean =>
   Boolean(stream && !isTerminalLikeLiveStream(stream) && stream.type === 'app');
 
-const getDesktopStreamStartErrorMessage = (error: unknown): string =>
-  error instanceof Error && error.message
-    ? error.message
-    : typeof error === 'string' && error.trim()
-      ? error.trim()
-      : 'Unable to start the desktop stream.';
-
-const isQuietDesktopStreamAutostartError = (error: unknown): boolean => {
-  const message = getDesktopStreamStartErrorMessage(error).toLowerCase();
-  return (
-    /no connected displays were detected/i.test(message) ||
-    message.includes('unable to start the desktop stream') ||
-    message.includes('live stream unavailable') ||
-    message.includes('failed to fetch') ||
-    message.includes('load failed') ||
-    message.includes('network') ||
-    message.includes('tunnel') ||
-    message.includes('not reachable') ||
-    message.includes('connection')
-  );
-};
-
 const buildDesktopPlaceholder = (
   surface: DesktopPendingStream, sessionId: string, employeeId: string,
   overrides: Partial<LiveStream> = {}
@@ -640,7 +620,7 @@ type NewChatFocusedStreamStageProps = {
   streamControlSessionId: string | null;
   employeeId?: string | null;
   primaryConfiguredStream: DesktopPendingStream | null;
-  primaryLaunchState?: 'starting' | 'error' | null;
+  primaryLaunchState?: 'starting' | 'reconnecting' | 'error' | null;
   primaryLaunchMessage?: string | null;
   chatOpen: boolean;
   attachmentSessionId: string | null;
@@ -648,7 +628,6 @@ type NewChatFocusedStreamStageProps = {
   fullscreenLiveStreamId: string | null;
   deviceId?: string | null;
   employeeName?: string | null;
-  failureSessionId?: string | null;
   allStreams: LiveStream[];
   onToggleFullscreen: (streamId: string) => void;
   onClose: () => void;
@@ -674,7 +653,6 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   fullscreenLiveStreamId,
   deviceId,
   employeeName,
-  failureSessionId,
   allStreams,
   onToggleFullscreen,
   onClose,
@@ -750,13 +728,12 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
     ? getConfiguredStreamLabel(primaryConfiguredStream)
     : 'Desktop';
   const isFailure = primaryLaunchState === 'error';
-  const primaryStateText = isFailure ? 'Connection failed' : 'Connecting...';
-  const resolvedFailureMessage =
-    primaryLaunchMessage?.trim() || 'Unable to reach the selected desktop device.';
-  const failureContext = [
-    { label: 'Device', value: deviceId?.trim() },
-    { label: 'Session', value: failureSessionId?.trim() },
-  ].filter((entry): entry is { label: string; value: string } => Boolean(entry.value));
+  // One small card in one place: "Connecting...", "Reconnecting…" while recovery is still
+  // trying, and a single plain line with Retry only once the computer is known to be
+  // offline or recovery has given up. Ids and raw reasons go to the console failure log.
+  const primaryStateText = isFailure
+    ? primaryLaunchMessage?.trim() || "Can't reach this computer"
+    : primaryLaunchState === 'reconnecting' ? 'Reconnecting…' : 'Connecting...';
   return (
     <div className="aglit-new-chat-stream-focused-layout">
       {interactivePrimaryStream ? (
@@ -801,8 +778,9 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
         <div className="aglit-new-chat-stream-primary aglit-new-chat-stream-primary-placeholder">
           <div
             className={`aglit-new-chat-primary-loading-card ${isFailure ? 'is-error' : ''}`}
-            role={isFailure ? 'alert' : 'status'}
-            aria-live={isFailure ? 'assertive' : 'polite'}
+            role="status"
+            aria-live="polite"
+            data-load-state={isFailure ? 'failed' : 'loading'}
           >
             <span className="aglit-new-chat-primary-loading-icon" aria-hidden="true">
               {isFailure ? (
@@ -814,42 +792,17 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             <span className="aglit-new-chat-primary-loading-copy">
               <span className="aglit-new-chat-primary-loading-title">{primaryLabel}</span>
               <span className="aglit-new-chat-primary-loading-state">{primaryStateText}</span>
-              {isFailure ? (
-                <>
-                  <span className="aglit-new-chat-primary-loading-message">
-                    {resolvedFailureMessage}
-                  </span>
-                  <span className="aglit-new-chat-primary-loading-recovery">
-                    Automatic recovery will retry the secure stream in the background. Confirm the
-                    device is online, or retry now.
-                  </span>
-                  {failureContext.length > 0 ? (
-                    <span
-                      className="aglit-new-chat-primary-loading-context"
-                      aria-label="Failed stream context"
-                    >
-                      {failureContext.map(entry => (
-                        <span
-                          className="aglit-new-chat-primary-loading-context-row"
-                          key={entry.label}
-                        >
-                          <span>{entry.label}</span>
-                          <code title={entry.value}>{entry.value}</code>
-                        </span>
-                      ))}
-                    </span>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="aglit-new-chat-primary-loading-retry"
-                    onClick={onRetry}
-                  >
-                    <RefreshCw size={14} aria-hidden="true" />
-                    Retry now
-                  </button>
-                </>
-              ) : null}
             </span>
+            {isFailure ? (
+              <button
+                type="button"
+                className="aglit-new-chat-primary-loading-retry"
+                onClick={onRetry}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -876,7 +829,6 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.employeeId === next.employeeId &&
     previous.employeeName === next.employeeName &&
     previous.streamControlSessionId === next.streamControlSessionId &&
-    previous.failureSessionId === next.failureSessionId &&
     previous.allStreams === next.allStreams &&
     previous.onToggleFullscreen === next.onToggleFullscreen &&
     previous.onClose === next.onClose &&
@@ -1960,8 +1912,42 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [desktopStreamStartState, setDesktopStreamStartState] = React.useState<
     'idle' | 'starting' | 'ready' | 'error'
   >('idle');
-  const [desktopStreamStartMessage, setDesktopStreamStartMessage] = React.useState<string | null>(
-    null
+  // Why the one-line notice is showing; the wording is built where the card is rendered.
+  const [desktopStreamStartMessage, setDesktopStreamStartMessage] = React.useState<
+    'offline' | 'gave-up' | null
+  >(null);
+  const [desktopStreamReconnecting, setDesktopStreamReconnecting] = React.useState(false);
+  const desktopStreamStartFailuresRef = React.useRef(0);
+  const desktopStreamScopeRestartsRef = React.useRef(0);
+  // Every failed desktop start comes through here. A scope-changed abort is not a failure:
+  // the caller drops the attempt and starts again for the current device and account.
+  // Anything else is logged for testers and retried quietly behind "Reconnecting…"; the
+  // offline line appears only when the computer is known to be unreachable or the whole
+  // backoff ladder has been used up.
+  const noteDesktopStreamStartFailure = React.useCallback(
+    (error: unknown, ids: FailureIds): DesktopStreamStartFailure => {
+      let kind = classifyDesktopStreamStartFailure(error);
+      if (kind === 'scope-changed') {
+        desktopStreamScopeRestartsRef.current += 1;
+        // A scope that never settles must not restart forever without a pause.
+        if (desktopStreamScopeRestartsRef.current <= 3) return kind;
+        kind = 'transient';
+      }
+      desktopStreamStartFailuresRef.current += 1;
+      reportLoadFailure({ what: 'desktop-stream', reason: desktopStreamStartFailureReason(error), ...ids });
+      if (kind === 'offline' ||
+          desktopStreamStartFailuresRef.current > DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS.length) {
+        setDesktopStreamReconnecting(false);
+        setDesktopStreamStartState('error');
+        setDesktopStreamStartMessage(kind === 'offline' ? 'offline' : 'gave-up');
+      } else {
+        setDesktopStreamReconnecting(true);
+        setDesktopStreamStartState('idle');
+        setDesktopStreamStartMessage(null);
+      }
+      return kind;
+    },
+    []
   );
   const desktopStreamAutostartSessionRef = React.useRef<string | null>(null);
   const [desktopAutostartLeaseRetryVersion, setDesktopAutostartLeaseRetryVersion] =
@@ -1987,6 +1973,36 @@ export const NewChatPage = React.memo(function NewChatPage() {
     desktopAutostartLeaseRetryTimerRef.current = null;
     desktopStreamAutostartSessionRef.current = null;
   }, [isDocumentVisible]);
+  React.useEffect(() => {
+    // Only while recovery is in progress: a healthy stream must not be restarted by a focus.
+    const reconnectNow = () => {
+      if (document.visibilityState === 'hidden' || desktopStreamStartFailuresRef.current === 0) return;
+      if (desktopAutostartLeaseRetryTimerRef.current !== null) {
+        window.clearTimeout(desktopAutostartLeaseRetryTimerRef.current);
+        desktopAutostartLeaseRetryTimerRef.current = null;
+      }
+      desktopAutostartFailureCountsRef.current.clear();
+      desktopStreamStartFailuresRef.current = 0;
+      desktopStreamAutostartSessionRef.current = null;
+      setDesktopStreamStartMessage(null);
+      setDesktopStreamReconnecting(true);
+      setDesktopStreamStartState(current => (current === 'error' ? 'idle' : current));
+      setDesktopAutostartLeaseRetryVersion(version => version + 1);
+    };
+    window.addEventListener('online', reconnectNow);
+    document.addEventListener('visibilitychange', reconnectNow);
+    return () => {
+      window.removeEventListener('online', reconnectNow);
+      document.removeEventListener('visibilitychange', reconnectNow);
+    };
+  }, []);
+  React.useEffect(() => {
+    // A notice about one computer must not follow the person to the next selection.
+    desktopStreamStartFailuresRef.current = 0;
+    setDesktopStreamReconnecting(false);
+    setDesktopStreamStartMessage(null);
+    setDesktopStreamStartState(current => (current === 'error' ? 'idle' : current));
+  }, [effectiveRemoteDeviceId, employeeId]);
   const [initializingSession, setInitializingSession] = React.useState(false);
   const [launchingText, setLaunchingText] = React.useState(false);
   const { pendingSubmission, beginSubmission, hideSubmission, endSubmission } =
@@ -2651,7 +2667,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     streamStagePrimaryStream || streamStagePrimaryConfiguredStream
   );
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
-    ? (desktopStreamStartState === 'error' ? 'error' : 'starting')
+    ? (desktopStreamStartState === 'error' ? 'error' : desktopStreamReconnecting ? 'reconnecting' : 'starting')
     : null;
   const streamStageStreams = React.useMemo(
     () =>
@@ -3463,9 +3479,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
 
+    let rerunAfterSettle = false;
     const startPromise = (async (): Promise<DesktopStreamStartResult | null> => {
-      setDesktopStreamStartState('starting');
-      setDesktopStreamStartMessage(null);
+      setDesktopStreamStartState(current => (current === 'error' ? current : 'starting'));
       try {
         // Remote desktop transport is independent of chat creation. A failed
         // draft chat must never replace or disable the authorized stream input
@@ -3555,15 +3571,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             typeof result?.error === 'string' && result.error.trim().length > 0
               ? result.error.trim()
               : 'Unable to start the desktop stream.';
-          scheduleFailureRetry();
-          if (isQuietDesktopStreamAutostartError(errorMessage)) {
-            setDesktopStreamStartState('idle');
-            setDesktopStreamStartMessage(null);
-            return null;
-          }
-          setDesktopStreamStartState('error');
-          setDesktopStreamStartMessage(errorMessage);
-          return null;
+          throw new Error(errorMessage);
         }
         const streamId =
           typeof result.streamId === 'string' && result.streamId.trim().length > 0
@@ -3633,19 +3641,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setPreservedStreamSessionId(sessionId);
         desktopAutostartFailureCountsRef.current.delete(autostartKey);
         requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
+        desktopStreamStartFailuresRef.current = 0;
+        desktopStreamScopeRestartsRef.current = 0;
+        setDesktopStreamReconnecting(false);
         setDesktopStreamStartState('ready');
         setDesktopStreamStartMessage(null);
         return { sessionId, streamId };
       } catch (error) {
-        console.warn('[NewChatPage] Failed to autostart desktop stream:', error);
-        scheduleFailureRetry();
-        if (isQuietDesktopStreamAutostartError(error)) {
-          setDesktopStreamStartState('idle');
-          setDesktopStreamStartMessage(null);
+        rerunAfterSettle = true;
+        const failureKind = noteDesktopStreamStartFailure(error, {
+          deviceId: autostartDeviceId || null,
+          employeeId: autostartEmployeeId,
+          sessionId: streamOnlySessionId,
+        });
+        if (failureKind === 'scope-changed') {
+          // The device or account changed while the request was in flight. Drop this
+          // attempt: no error, no backoff. The re-run below starts the current selection.
+          releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
+          if (desktopStreamAutostartSessionRef.current === autostartKey) {
+            desktopStreamAutostartSessionRef.current = null;
+          }
           return null;
         }
-        setDesktopStreamStartState('error');
-        setDesktopStreamStartMessage(getDesktopStreamStartErrorMessage(error));
+        console.warn('[NewChatPage] Failed to autostart desktop stream:', error);
+        scheduleFailureRetry();
         return null;
       }
     })();
@@ -3653,6 +3672,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     void startPromise.finally(() => {
       if (desktopStreamStartPromiseRef.current === startPromise) {
         desktopStreamStartPromiseRef.current = null;
+      }
+      // Re-run this effect once the attempt has settled. The same target stays guarded
+      // until its retry timer fires; a selection that changed meanwhile starts at once.
+      if (rerunAfterSettle) {
+        setDesktopAutostartLeaseRetryVersion(version => version + 1);
       }
     });
   }, [
@@ -3762,8 +3786,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return null;
       }
       const startPromise = (async (): Promise<DesktopStreamStartResult | null> => {
-        setDesktopStreamStartState('starting');
-        setDesktopStreamStartMessage(null);
+        setDesktopStreamStartState(current => (current === 'error' ? current : 'starting'));
         const optimisticStreamId = 'display-1';
         const desktopStreamLabel = 'Desktop';
         const desktopStreamAlias = 'desktop';
@@ -3889,6 +3912,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         });
         setPreservedStreamSessionId(sessionId);
         requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
+        desktopStreamStartFailuresRef.current = 0;
+        desktopStreamScopeRestartsRef.current = 0;
+        setDesktopStreamReconnecting(false);
         setDesktopStreamStartState('ready');
         setDesktopStreamStartMessage(null);
         return { sessionId, streamId };
@@ -3905,13 +3931,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (autostartLeaseKey) {
           releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
         }
-        setDesktopStreamStartState('error');
-        setDesktopStreamStartMessage(
-          error instanceof Error && error.message
-            ? error.message
-            : 'Unable to start the desktop stream.'
+        const failureKind = noteDesktopStreamStartFailure(error, {
+          deviceId: effectiveRemoteDeviceId ?? null,
+          sessionId: streamOnlySessionId,
+        });
+        // Hand recovery to the background autostart: at once when only the selection
+        // changed, otherwise after the first backoff step.
+        window.setTimeout(
+          () => setDesktopAutostartLeaseRetryVersion(version => version + 1),
+          failureKind === 'scope-changed' ? 0 : DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS[0]
         );
-        if (!shouldSuppressErrorToast) {
+        if (failureKind !== 'scope-changed' && !shouldSuppressErrorToast) {
           showError(
             error instanceof Error && error.message
               ? error.message
@@ -5235,7 +5265,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       }
                       primaryConfiguredStream={streamStagePrimaryConfiguredStream}
                       primaryLaunchState={streamStagePrimaryLaunchState}
-                      primaryLaunchMessage={desktopStreamStartMessage}
+                      primaryLaunchMessage={
+                        desktopStreamStartState !== 'error' ? null
+                          : desktopStreamStartMessage === 'offline'
+                            ? `${selectedEmployeeDisplayName?.trim() || 'This computer'} is offline`
+                            : `Can't reach ${selectedEmployeeDisplayName?.trim() || 'this computer'}`
+                      }
                       chatOpen={rightChatPanelOpen}
                       attachmentSessionId={attachmentSessionId}
                       attachmentStorageKey={attachmentKey}
@@ -5245,14 +5280,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                         focusedEmployeeDesktop?.displayName ??
                         selectedAssistant?.name ??
                         selectedAssistantId
-                      }
-                      failureSessionId={
-                        concreteRouteSessionId ??
-                        draftSessionId ??
-                        streamOnlySessionId ??
-                        (attachmentSessionId !== PENDING_NEW_CHAT_SESSION_KEY
-                          ? attachmentSessionId
-                          : null)
                       }
                       allStreams={streamStageAvailableStreams}
                       onToggleFullscreen={handleToggleLiveStreamFullscreen}
@@ -5282,6 +5309,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                         if (!streamStagePrimaryConfiguredStream) {
                           return;
                         }
+                        desktopStreamStartFailuresRef.current = 0;
+                        setDesktopStreamStartMessage(null);
+                        setDesktopStreamReconnecting(true);
+                        setDesktopStreamStartState('starting');
                         void handleFocusedDesktopAction({
                           focusStream: true,
                           suppressErrorToast: true,
