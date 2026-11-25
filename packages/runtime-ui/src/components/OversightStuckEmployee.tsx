@@ -194,6 +194,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend }:
     </div>}
   </>;
 
-  return <ChatScreenStage scope={scope} top={chrome.top} notice={chrome.notice} onOpenScreen={chrome.onOpenScreen}
+  return <ChatScreenStage scope={scope} top={chrome.top} onOpenScreen={chrome.onOpenScreen}
     card={card} />;
 }
