@@ -103,32 +103,30 @@ export async function requireReassignmentProject(storage: FileStorageManager, em
   const records = scope ? identityRecords(await sync.engine.records(), scope)
     .filter(record => record.folder.account_group_id && record.folder.enabled) : [];
   const registry = records.length ? await sync.account.snapshot() : { groups: [] };
-  const matches = new Map<string, { record: typeof records[number]; root: string }>();
+  // Matched by registered name only: a followed project is mounted on demand,
+  // so it has no local folder to compare until it is opened below.
+  const matches = new Map<string, typeof records[number]>();
   for (const record of records) {
     const group = registry.groups.find(candidate => candidate.id === record.folder.account_group_id &&
       candidate.team_id === record.folder.team_id && candidate.enabled && !candidate.deleted);
-    if (!group) continue;
-    const directory = sync.mounts.supports(record) ? sync.mounts.status(record).directory :
-      record.folder.path || sync.engine.locations(record.employeeId, record.folder.id).source;
-    const root = directory && await realpath(directory).catch(() => null);
-    if (!root) continue;
-    if ([record.folder.name, group.name, path.basename(root)].some(name => typeof name === 'string' && names.has(nameKey(name))))
-      matches.set(group.id + '\0' + (group.team_id ?? ''), { record, root });
+    if (group && [record.folder.name, group.name].some(name => typeof name === 'string' && names.has(nameKey(name))))
+      matches.set(group.id + '\0' + (group.team_id ?? ''), record);
   }
   if (!matches.size)
     throw Error(notSynced + 'Add it to Sync, or move the work into a synced project, so the other computer has the same files. Then reassign again.');
   if (matches.size > 1)
     throw Error(notSynced + 'More than one synced project is named like it, so the right one cannot be chosen. Open the chat in the synced project folder, then reassign again.');
   const [match] = matches.values();
-  if (match.record.folder.role === 'follow' && !await sync.engine.appliedProjectPath(match.record))
-    throw Error('The selected synced repo has no usable snapshot. Check Sync and try again.');
+  const root = match.folder.role === 'follow' ? await sync.engine.appliedProjectPath(match).catch(() => null)
+    : match.folder.path || sync.engine.locations(match.employeeId, match.folder.id).source;
+  if (!root) throw Error('The synced project ' + match.folder.name + ' cannot be opened on this computer. Check Sync and try again.');
   const relative = path.relative(base, folder.selected);
-  if (relative && !(await stat(path.join(match.root, relative)).catch(() => null))?.isDirectory())
-    throw Error(notSynced + 'The synced project ' + match.record.folder.name + ' has no ' + relative.split(path.sep).join('/') +
+  if (relative && !(await stat(path.join(root, relative)).catch(() => null))?.isDirectory())
+    throw Error(notSynced + 'The synced project ' + match.folder.name + ' has no ' + relative.split(path.sep).join('/') +
       ' folder yet. Check Sync, then reassign again.');
   return parseReassignmentProject({
-    groupId: match.record.folder.account_group_id,
-    teamId: match.record.folder.team_id,
+    groupId: match.folder.account_group_id,
+    teamId: match.folder.team_id,
     directory: relative.split(path.sep).join('/'),
   });
 }
