@@ -2,7 +2,7 @@
 """GSD index: does a model's work ship, and how much human effort does it take?
 
 Joins one Aglit desktop profile (storage-v2.sqlite + agents/*/sessions/*) to the
-repository's git history via the Codex-Thread-Id commit trailer. Everything is
+repository's git history via Codex-Thread-Id or Aglit-Chat-Id commit trailers. Everything is
 read-only. Human message text is classified in-process; only counts are printed.
 See docs/benchmarks/gsd-index.md for definitions and caveats.
 
@@ -57,21 +57,24 @@ def git(repo, *args):
 
 
 def load_commits(repo, since):
-    """Codex thread -> commit hashes, the set of commits on master, and daily trailer coverage."""
+    """Typed thread/chat keys -> commits, master commits, and daily trailer coverage."""
     log = git(repo, "log", "--all", f"--since={since}", "--date=short",
-              "--format=%H%x1f%ad%x1f%(trailers:key=Codex-Thread-Id,valueonly,separator=%x2C)%x1e")
+              "--format=%H%x1f%ad%x1f%(trailers:key=Codex-Thread-Id,valueonly,separator=%x2C)%x1f"
+              "%(trailers:key=Aglit-Chat-Id,valueonly,separator=%x2C)%x1f"
+              "%(trailers:key=Chat-Session-Id,valueonly,separator=%x2C)%x1e")
     by_thread = collections.defaultdict(list)
     per_day = collections.defaultdict(lambda: [0, 0])
     for record in log.split("\x1e"):
         parts = record.strip("\n").split("\x1f")
-        if len(parts) < 3:
+        if len(parts) != 5:
             continue
-        sha, day, threads = parts
-        threads = [t.strip() for t in threads.split(",") if t.strip()]
+        sha, day, threads, chats, legacy_chats = parts
+        keys = {("thread", t.strip().lower()) for t in threads.split(",") if t.strip()}
+        keys.update(("chat", t.strip()) for t in (chats + "," + legacy_chats).split(",") if t.strip())
         per_day[day][0] += 1
-        per_day[day][1] += bool(threads)
-        for thread in threads:
-            by_thread[thread].append(sha)
+        per_day[day][1] += bool(keys)
+        for key in keys:
+            by_thread[key].append(sha)
     on_master = set(git(repo, "rev-list", "master", f"--since={since}").split())
     coverage = {day: linked / total for day, (total, linked) in per_day.items() if total}
     return by_thread, on_master, coverage
@@ -129,6 +132,7 @@ def load_sessions(profile, gap_cap_s, batch_size):
         yield dict(
             model=(cfg.get("providerSettings") or {}).get("chatModel") or "unknown",
             thread=(cfg.get("nativeCodexHistory") or {}).get("threadId"),
+            chat=os.path.basename(os.path.dirname(cfg_path)),
             day=str(task.get("createdAt"))[:10],
             batch=per_hour[str(task.get("createdAt"))[:13]] >= batch_size,
             code=code_tools >= 20,
@@ -170,7 +174,8 @@ def main():
     parser.add_argument("--profile", default=DEFAULT_PROFILE, help="desktop app userData profile directory")
     parser.add_argument("--repo", default="~/Projects/monorepo", help="git checkout the sessions committed to")
     parser.add_argument("--min-coverage", type=float, default=0.6,
-                        help="skip days where fewer commits than this carry a Codex-Thread-Id trailer")
+                        help="skip days where fewer commits than this carry a chat/thread trailer")
+    parser.add_argument("--commit", help="report attribution coverage for one commit")
     parser.add_argument("--min-tasks", type=int, default=10, help="hide groups with fewer sessions")
     parser.add_argument("--gap-cap-min", type=float, default=5, help="longer gaps count as waiting, not agent work")
     parser.add_argument("--batch-size", type=int, default=10, help="tasks created in one hour that mark a scripted batch")
@@ -181,7 +186,9 @@ def main():
     since = min((r["day"] for r in rows), default="2026-01-01")
     by_thread, on_master, coverage = load_commits(repo, since)
     for r in rows:
-        commits = by_thread.get(r["thread"], []) if r["thread"] else []
+        commits = set(by_thread.get(("chat", r["chat"]), []))
+        if r["thread"]:
+            commits.update(by_thread.get(("thread", r["thread"].lower()), []))
         r["shipped"] = any(sha in on_master for sha in commits)
         r["measurable"] = coverage.get(r["day"], 0) >= args.min_coverage
 
@@ -190,6 +197,13 @@ def main():
     print(f"trailer coverage >= {args.min_coverage:.0%} on {len(good_days)} of {len(coverage)} days"
           + (f" ({good_days[0]} .. {good_days[-1]})" if good_days else "")
           + "; shipped rate only counts sessions created on those days\n")
+    if args.commit:
+        sha = git(repo, "rev-parse", "--verify", f"{args.commit}^{{commit}}").strip()
+        keys = [key for key, commits in by_thread.items() if sha in commits]
+        matches = [r for r in rows if ("chat", r["chat"]) in keys or
+                   (r["thread"] and ("thread", r["thread"].lower()) in keys)]
+        print(f"commit {sha}: trailer coverage {int(bool(keys))}/1; matched sessions {len(matches)}; "
+              f"on master: {sha in on_master}")
     report(rows, args.min_tasks)
 
 
