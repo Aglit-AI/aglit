@@ -247,6 +247,18 @@ const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDevi
 const readTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
+const lastConsoleEmployeeKey = (email: string): string =>
+  `aglit.console.lastEmployee:${email.trim().toLowerCase()}`;
+
+const readLastConsoleEmployee = (email: string | null): string | null => {
+  if (!email) return null;
+  try {
+    return readTrimmedString(window.localStorage.getItem(lastConsoleEmployeeKey(email)));
+  } catch {
+    return null;
+  }
+};
+
 const persistPinnedRemoteDeviceId = (deviceId: string | null | undefined): void => {
   const normalizedDeviceId = readTrimmedString(deviceId);
   if (!normalizedDeviceId || typeof window === 'undefined') {
@@ -1077,7 +1089,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [requestedSessionId, routeDeviceId, routeEmployeeId, routeView]);
 
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
-  const requestedEmployeeId = routeFromLocation?.employeeId ?? null;
+  const isHostedConsole = typeof window !== 'undefined' &&
+    isBrowserHostedAppHostname(window.location.hostname) && !detectMobileEmbed();
+  const isConsoleLanding = isHostedConsole && !requestedSessionId &&
+    /^\/(?:chats|new-chat|projects)?\/*$/.test(window.location.pathname);
+  const requestedEmployeeId = routeFromLocation?.employeeId ??
+    (isConsoleLanding ? normalizeExplicitRemoteEmployeeId(routeEmployeeId) : null);
   // /projects keeps its device in the history entry (see remoteRouteStore), not
   // the path. Treat that as explicit: otherwise the bootstrap "adopts" the same
   // device route, which is a no-op, and readiness never arrives.
@@ -1205,6 +1222,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   );
   const shouldIgnoreInjectedDeviceSelection =
     Boolean(requestedEmployeeId && !effectiveRouteDeviceId) ||
+    (isConsoleLanding && !effectiveRouteDeviceId) ||
     (localRemoteDevHost && !deviceId && !isCanonicalDeviceSurface) ||
     isVanityRootRemoteBootstrap;
 
@@ -1236,6 +1254,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     dockAccountEmailRef.current = email;
     setAccountScopeEmailState(email);
   }, []);
+  useEffect(() => {
+    if (!isHostedConsole || !remoteRuntimeAuthReady || !accountScopeEmail || !resolvedDeviceEmployeeId) return;
+    try {
+      window.localStorage.setItem(lastConsoleEmployeeKey(accountScopeEmail), resolvedDeviceEmployeeId);
+    } catch {
+      return;
+    }
+  }, [isHostedConsole, remoteRuntimeAuthReady, accountScopeEmail, resolvedDeviceEmployeeId]);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
 
   const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>(() =>
@@ -1437,7 +1463,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
 
-    let currentEffectiveDeviceId = deviceId || (requestedEmployeeId ? null : remoteHeaderSelectedDeviceId);
+    let currentEffectiveDeviceId = deviceId || (requestedEmployeeId || isConsoleLanding ? null : remoteHeaderSelectedDeviceId);
     if (localRemoteDevHost && !deviceId && !requestedEmployeeId) {
       const localDevDevice = await loadLocalRemoteDevDevice();
       if (localDevDevice) {
@@ -1533,6 +1559,23 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             device.isHealthy !== true
         ),
       ];
+      if (isConsoleLanding) {
+        const lastEmployeeId = readLastConsoleEmployee(await verifyAccount());
+        if (!isCurrentAuthCheck()) return 'routed';
+        const preferredDevices = lastEmployeeId ? userDevices.filter(device =>
+          device.employeeId === lastEmployeeId && device.enabled !== false && device.isHealthy !== false
+        ) : [];
+        const preferredDevice = selectFirstOnlineDevice(preferredDevices);
+        const target = preferredDevice ?? selectFirstOnlineDevice(orderedUserDevices);
+        if (!target) return 'no-employee';
+        setRemoteHeaderSelectedDeviceId(target.deviceId);
+        replaceRoute({
+          ...resolveLiveRemoteRouteTarget(bootstrapRouteTarget),
+          deviceId: target.deviceId,
+          employeeId: target.employeeId ?? null,
+        });
+        return 'routed';
+      }
       const seenDeviceIds = new Set<string>();
       for (const userDevice of orderedUserDevices) {
         if (seenDeviceIds.has(userDevice.deviceId)) {
@@ -2494,6 +2537,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteRuntimeAuthReady,
     localVanityRemoteHost,
     localRemoteDevHost,
+    isConsoleLanding,
     isCanonicalDeviceSurface,
     getCurrentRouteDeviceId,
     hasExplicitScopedRoute,

@@ -286,7 +286,12 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
   const historyScope = window.history.state?.aglitRemoteRouteScope;
-  const defaultPageScope = (routeState.routeId === 'employeeChat' || routeState.routeId === 'tasks') && !routeState.employeeId &&
+  const urlEmployeeId = routeState.employeeId ??
+    trimString(url.searchParams.get('employeeId')) ?? trimString(url.searchParams.get('agent'));
+  const projectScope = isProjectsPage && (!urlEmployeeId || urlEmployeeId === trimString(historyScope?.employeeId))
+    ? historyScope : null;
+  const defaultPageScope = (routeState.routeId === 'employeeChat' || routeState.routeId === 'tasks' ||
+    /^\/(?:new-chat\/*)?$/.test(url.pathname)) && !urlEmployeeId &&
     !routeState.sessionId && !queryDeviceId && historyScope?.sessionId === null ? historyScope : null;
   const employeeRouteDevice = routeState.employeeId &&
     historyScope?.employeeId === routeState.employeeId &&
@@ -295,7 +300,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   // An employee route's query may select a peripheral, so it cannot bootstrap
   // the runtime. A new document resolves the employee through the account roster.
   const deviceId = routeState.employeeId ? employeeRouteDevice
-    : (isProjectsPage ? trimString(historyScope?.deviceId) : routeState.deviceId ?? queryDeviceId) ??
+    : (isProjectsPage ? trimString(projectScope?.deviceId) : routeState.deviceId ?? queryDeviceId) ??
       trimString(defaultPageScope?.deviceId) ?? getNativeRemoteDeviceId();
   // The private local chat keeps its selection in this exact history entry,
   // without putting native employee metadata in the public URL. Reloading the
@@ -317,9 +322,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
       ? 'chat' : routeState.matched ? routeState.page : (queryView ?? routeState.page),
     sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
-    employeeId: routeState.employeeId ??
-      trimString(url.searchParams.get('employeeId')) ?? trimString(url.searchParams.get('agent')) ??
-      (isProjectsPage ? trimString(historyScope?.employeeId) : null) ??
+    employeeId: urlEmployeeId ?? trimString(projectScope?.employeeId) ??
       trimString(defaultPageScope?.employeeId),
     sessionInitEmployeeId: trimString(url.searchParams.get('sessionInitEmployeeId')),
   });
@@ -356,6 +359,9 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     if (deviceId) url.searchParams.set('deviceId', deviceId);
   } else if (replace && /^\/projects\/*$/.test(sourceUrl.pathname) && nextState.view === 'new-chat') {
     url.pathname = '/projects';
+    const pinnedEmployeeId = trimString(sourceUrl.searchParams.get('employeeId')) ??
+      trimString(sourceUrl.searchParams.get('agent'));
+    if (pinnedEmployeeId && pinnedEmployeeId === employeeId) url.searchParams.set('employeeId', pinnedEmployeeId);
     if (sourceUrl.searchParams.get('view') === 'pipelines') {
       url.searchParams.set('view', 'pipelines');
       for (const key of ['pipelineDeviceId', 'pipelineId', 'pipelineRunId', 'pipelineAttemptId']) {
