@@ -167,9 +167,13 @@ export async function requestPrivateDevice(deps: {
         finally {await reader.cancel().catch(()=>undefined);reader.releaseLock()}
         const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!bootstrap.ok) {
-          if (raw?.enrollmentRevoked === true && verification?.enrollment && deps.startRecovery) {
-            // The computer revoked the key just presented. Never present it again:
-            // switch this computer to a fresh client that only its local code approves.
+          // A computer that revoked the key just presented says so with enrollmentRevoked.
+          // Older computers answer only enrollment_pairing_required; a foreground
+          // verification treats that the same way, since the fresh client still
+          // needs the computer's local code. Never present the refused key again.
+          if ((raw?.enrollmentRevoked === true ||
+              options?.foreground && raw?.reason === 'enrollment_pairing_required') &&
+              verification?.enrollment && deps.startRecovery) {
             clients.delete(cacheKey);
             await deps.startRecovery(owner.ownerId, held.clientId);
             throw new RemoteModelAuthenticationRequired(undefined, consoleUrl);

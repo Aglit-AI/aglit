@@ -2888,7 +2888,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         !Object.keys(parsed).every(key => [
           'authenticated', 'viewerAuthorized', 'requiresKeyEnrollment', 'authMode',
           'requiresTwoFactor', 'requiresApiKey', 'requiresEmail',
-          'challenge', 'pairing', 'reason', 'message', 'error',
+          'challenge', 'pairing', 'reason', 'message', 'error', 'enrollmentRevoked',
         ].includes(key))) return reject();
     const challenge = parsed.challenge;
     const pairing = parsed.pairing;
@@ -2897,6 +2897,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         'requiresApiKey', 'requiresEmail'].every(key =>
         parsed[key] === undefined || typeof parsed[key] === 'boolean') &&
       (parsed.authMode === undefined || parsed.authMode === 'email') &&
+      (parsed.enrollmentRevoked === undefined || parsed.enrollmentRevoked === true) &&
       ['reason', 'message', 'error'].every(key =>
         parsed[key] === undefined || typeof parsed[key] === 'string') &&
       (challenge === undefined || isRecord(challenge) &&

@@ -35,6 +35,10 @@ func startRelayServer(endpoint netip.AddrPort) (*relayServer, error) {
 		return nil, errors.New("relay requires a unicast listen address and port")
 	}
 	endpoint = netip.AddrPortFrom(address, endpoint.Port())
+	policy, err := newRelayPolicy()
+	if err != nil {
+		return nil, err
+	}
 	udp, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(endpoint))
 	if err != nil {
 		return nil, err
@@ -45,7 +49,7 @@ func startRelayServer(endpoint netip.AddrPort) (*relayServer, error) {
 		return nil, err
 	}
 	relay := &relayServer{
-		policy: newRelayPolicy(), address: address, listenPort: endpoint.Port(),
+		policy: policy, address: address, listenPort: endpoint.Port(),
 		clients: make(map[string]string), allocations: make(map[netip.AddrPort]*sessionRelaySocket),
 	}
 	generator := relaySocketGenerator{relay: relay}

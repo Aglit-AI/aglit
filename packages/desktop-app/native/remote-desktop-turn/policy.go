@@ -69,10 +69,12 @@ type relayPolicy struct {
 	sessions map[string]*sessionPolicy
 }
 
-func newRelayPolicy() *relayPolicy {
+func newRelayPolicy() (*relayPolicy, error) {
 	policy := &relayPolicy{sessions: make(map[string]*sessionPolicy)}
-	rand.Read(policy.secret[:])
-	return policy
+	if _, err := rand.Read(policy.secret[:]); err != nil {
+		return nil, errors.New("relay randomness unavailable")
+	}
+	return policy, nil
 }
 
 func (policy *relayPolicy) password(username string) string {
@@ -87,7 +89,9 @@ func (policy *relayPolicy) issue(sessionID string, expiresAt time.Time) (string,
 		return "", "", errors.New("invalid relay session lifetime")
 	}
 	var nonce [24]byte
-	rand.Read(nonce[:])
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", "", errors.New("relay randomness unavailable")
+	}
 	username := strconv.FormatInt(expiresAt.Unix(), 10) + ":" + base64.RawURLEncoding.EncodeToString(nonce[:])
 	policy.mutex.Lock()
 	defer policy.mutex.Unlock()
@@ -103,10 +107,12 @@ func (policy *relayPolicy) issue(sessionID string, expiresAt time.Time) (string,
 }
 
 func (policy *relayPolicy) permitPeer(sessionID string, peer netip.AddrPort) bool {
-	if peer.Port() == 0 || !allowedPublicPeer(peer.Addr()) {
+	address := peer.Addr().Unmap()
+	if peer.Port() == 0 || address.Zone() != "" || tailnetIPv6.Contains(address) ||
+		(!address.IsPrivate() && !allowedPublicPeer(address)) {
 		return false
 	}
-	peer = netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port())
+	peer = netip.AddrPortFrom(address, peer.Port())
 	policy.mutex.Lock()
 	defer policy.mutex.Unlock()
 	for _, session := range policy.sessions {
