@@ -24,6 +24,7 @@ import {
   isMessageAuthor,
   CallToolResult,
   normalizeProviderInput,
+  isProviderDefaultModelSelection,
   normalizeProviderReasoningEffort,
   P1ChatInput,
   Provider,
@@ -272,6 +273,12 @@ import {
 } from '../../../../chat/chat-history-service';
 import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { SystemSettingsService } from '../../../../system-settings-service';
+import {
+  discoverExplicitModelRoute,
+  hasUserModelConnectionBroker,
+  prepareSelectedUserModelConnection,
+  resolveUserModelConnection,
+} from '../../../../provider/model-connection-broker';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import {
@@ -1384,25 +1391,60 @@ export class ChatTool extends ChatInvocationTool {
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
 
-    const { sessionId, sessionPath } = await this.createNewSession(
-      employeeId,
-      agentConfig,
-      preferredSessionId
-    );
-    this.maybeTransferEmailRelayTargetFromContext(context, sessionId);
-
     const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
     const explicitProvider =
       typeof args.provider === 'string'
         ? (normalizeProviderInput(args.provider) as Provider | null)
         : null;
-    const providerForSession = (explicitProvider ??
+    let providerForSession = (explicitProvider ??
       resolvedAgentProviderSettings.chatProvider ??
       provider) as Provider;
     const explicitModel =
       typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
         ? args.chat_model.trim()
         : null;
+    let modelConnectionSource = args.model_connection_source;
+    if (explicitModel && !isProviderDefaultModelSelection(explicitModel)) {
+      const storage = container.resolve(FileStorageManager);
+      try {
+        await prepareSelectedUserModelConnection(storage);
+        if (hasUserModelConnectionBroker()) {
+          const { providerSettings } = await container.resolve(SystemSettingsService).getSettings();
+          const useModelProxy = providerSettings?.useModelProxy ?? true;
+          const endpointId = useModelProxy ? providerSettings?.chatEndpointId : undefined;
+          const route = await discoverExplicitModelRoute(storage, {
+            model: explicitModel, provider: explicitProvider ?? undefined, useModelProxy, endpointId,
+          });
+          const routeProvider = 'provider' in route ? normalizeProviderInput(route.provider) : null;
+          const unavailable = (message: string) => {
+            const alternatives = route.availableModels.filter(model => model !== explicitModel);
+            return this.createErrorResult(alternatives.length
+              ? `${message} Available models: ${alternatives.join(', ')}.`
+              : message);
+          };
+          if (!routeProvider) {
+            return unavailable(route.reason === 'ambiguous_provider'
+              ? `${explicitModel} is listed for multiple providers. Select a provider explicitly.`
+              : `No eligible ${explicitProvider ? `${explicitProvider} ` : ''}account on this employee serves ${explicitModel}.`);
+          }
+          try {
+            await resolveUserModelConnection(storage, routeProvider, useModelProxy, endpointId, explicitModel, true);
+          } catch {
+            return unavailable(`No eligible ${routeProvider} connection could be selected for ${explicitModel}.`);
+          }
+          providerForSession = routeProvider;
+          modelConnectionSource = 'device';
+        }
+      } catch {
+        return this.createErrorResult(`Could not verify eligibility for ${explicitModel} on this employee.`);
+      }
+    }
+    const { sessionId, sessionPath } = await this.createNewSession(
+      employeeId,
+      agentConfig,
+      preferredSessionId
+    );
+    this.maybeTransferEmailRelayTargetFromContext(context, sessionId);
     const modelForSession =
       explicitModel ??
       resolvedAgentProviderSettings.chatModel ??
@@ -1427,7 +1469,7 @@ export class ChatTool extends ChatInvocationTool {
       normalizeExplicitToolIds(agentConfig.toolIds),
       reasoningEffortForSession,
       requestReasoningEffort,
-      args.model_connection_source
+      modelConnectionSource
     );
     await this.persistTaskRuntimeIdentity(sessionPath, context);
     await this.persistTaskRequesterIdentity(sessionPath, context);
