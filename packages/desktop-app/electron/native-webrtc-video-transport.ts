@@ -127,7 +127,7 @@ function shareCapture(child: ReturnType<typeof startCapture>) {
 }
 
 /** Only the original Electron host and its current RTC target can read frames. */
-export function createNativeWebRtcVideoTransport(resolveExecutable: () => string) {
+export function createNativeWebRtcVideoTransport(resolveExecutable: () => string, beforeCapture?: () => void) {
   const sources = new Map<string, ReturnType<typeof shareCapture>>();
   const captures = new Map<string, {
     sender: IpcMainInvokeEvent['sender'];
@@ -156,6 +156,8 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
       if (!source || source.ended) {
         if ([...sources.values()].filter(value => !value.ended).length >= 4)
           throw Error('Screen Control can run up to four video captures at once');
+        // A new capture process is what macOS may ask about; viewers joining it never prompt.
+        beforeCapture?.();
         source = shareCapture(startCapture(resolveExecutable(), target));
         sources.set(sourceKey, source);
       }
