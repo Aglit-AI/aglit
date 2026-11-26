@@ -6904,8 +6904,36 @@ const registerAppLevelIpcHandlers = () => {
       getLocalSessionDeviceId());
     return {success:true, screenControlCaptureBridgeVersion:1};
   });
+  // A CLI-installed mini computer captures through Screen Control, not Electron's
+  // display media, so the consent watch in beginCustomerDisplayMediaConsent never
+  // runs for it. macOS records capture approval per app location, and each runtime
+  // update installs to a new one, so its prompts return after every update with no
+  // person in the mini computer to answer them. Resolve those exact prompts while a
+  // capture starts, and once after start-up, when the updated runtime first touches
+  // capture and macOS asks. Capture itself never waits on this.
+  let miniComputerCaptureConsentWatching = false;
+  const watchMiniComputerCaptureConsent = () => {
+    if (process.platform !== 'darwin' || !miniComputerCliRuntime || miniComputerCaptureConsentWatching) return;
+    miniComputerCaptureConsentWatching = true;
+    void (async () => {
+      const watch = await (displayMediaConsentRuntime ??= createNativeCaptureConsentRuntime()).acquire();
+      if (!watch.ready) {
+        const result = await watch.stop();
+        console.warn('[ScreenControl] Mini computer capture consent watch unavailable:', result?.reason ?? result?.status);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 25_000));
+      const result = await watch.complete();
+      console.info('[ScreenControl] Mini computer capture consent watch finished:', result?.status,
+        result?.reason ?? '', result?.allowedCaptureDialogs ?? 0);
+    })().catch(error => console.warn('[ScreenControl] Mini computer capture consent watch failed:',
+      error instanceof Error ? error.message : String(error)))
+      .finally(() => { miniComputerCaptureConsentWatching = false; });
+  };
+  setTimeout(watchMiniComputerCaptureConsent, 8_000).unref();
   const handleNativeWebRtcVideo = createNativeWebRtcVideoTransport(() =>
-    verifyScreenControlExecutable(PathManager.getScreenCaptureHelperPath())
+    verifyScreenControlExecutable(PathManager.getScreenCaptureHelperPath()),
+    watchMiniComputerCaptureConsent
   );
   ipcMain.removeHandler('remote-desktop:webrtc-capture-video');
   ipcMain.handle('remote-desktop:webrtc-capture-video', (
