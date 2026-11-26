@@ -2418,7 +2418,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       // A missing device pairing is scoped to this computer, not the public
       // account. Keep the selector available without granting runtime readiness.
-      if (effectiveDeviceId && isRemoteDeviceEnrollmentRequired(payload)) {
+      if (effectiveDeviceId && isRemoteDeviceEnrollmentRequired(payload) &&
+          !(status === 401 && requiresTwoFactor && !requiresEmail)) {
         await renderShellForUnavailableSelectedDevice(payload, effectiveDeviceId);
         return;
       }

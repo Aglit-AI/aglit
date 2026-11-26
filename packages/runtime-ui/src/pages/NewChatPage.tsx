@@ -4251,7 +4251,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           revokeSubmissionPreviewAttachments(submittedPreview);
           return;
         }
-        handleDraftChange('');
+        const submittedDraftRevision = mobileDraftScopeRef.current.revision;
         setLaunchingText(true);
         let launchHandedOff = false;
         try {
@@ -4310,6 +4310,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
               composerAttachmentKey,
               pendingAttachments
             );
+          }
+          if (useWebChatDockStore.getState().accountScopeKey === submissionScope.account &&
+              mobileDraftScopeRef.current.revision === submittedDraftRevision &&
+              mobileDraftScopeRef.current.value === effectiveDraft) {
+            handleDraftChange('');
           }
           setDraftSessionId(null);
           retainSubmissionHandoff(

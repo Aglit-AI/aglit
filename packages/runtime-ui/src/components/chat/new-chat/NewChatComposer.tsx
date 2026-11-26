@@ -467,17 +467,13 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     if (connectionPending || !hasSubmitPayload || launchingText) {
       return;
     }
-    if (liveDraft !== draft) {
+    if (normalizedDraft !== draft) {
       flushSync(() => {
-        handleDraftChange(liveDraft);
+        handleDraftChange(normalizedDraft);
       });
     }
     isSubmitAwaitingDraftClearRef.current = true;
-    if (inputRef.current) {
-      inputRef.current.textContent = '';
-    }
-    setLiveDraftValue('');
-    onSubmit(liveDraft);
+    onSubmit(normalizedDraft);
   }, [
     canSendNow,
     canSend,

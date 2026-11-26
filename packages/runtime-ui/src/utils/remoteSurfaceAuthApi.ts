@@ -292,9 +292,11 @@ export async function authenticateRemoteSurfaceSession({
   });
   // A protected request can own the shared repair while this view is mounting.
   // Its network callback knows whether the device explicitly reported an outage.
-  if (isCurrent() && !session && !response &&
-      await runtimeAPI.getSharedSecurityRepairFailureReason() === REMOTE_ENROLLMENT_UNAVAILABLE) {
-    response = { ok: false, status: 503, payload: { reason: REMOTE_ENROLLMENT_UNAVAILABLE } };
+  if (isCurrent() && !session && !response) {
+    const reason = await runtimeAPI.getSharedSecurityRepairFailureReason();
+    if (reason === REMOTE_ENROLLMENT_UNAVAILABLE || reason === 'enrollment_pairing_required') {
+      response = { ok: false, status: reason === REMOTE_ENROLLMENT_UNAVAILABLE ? 503 : 401, payload: { reason } };
+    }
   }
   return isCurrent() ? { authenticatedEmail, session: session?.payload.authenticated === true ? session : null, response } : null;
 }
