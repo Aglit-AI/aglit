@@ -58,7 +58,7 @@ export function createComputerUseUpdateControl(deps: {
   drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
   checkpointChats?: () => void;
   stopProviders?: (checkpoint: () => void) => Promise<void>;
-  preparePipelinePromotion: () => Promise<{ resume: () => Promise<void> } | null>;
+  preparePipelinePromotion: (updateKey?: string) => Promise<{ resume: () => Promise<void> } | null>;
   quit: () => void;
   retirementFailed?: () => void;
 }) {
@@ -113,7 +113,13 @@ export function createComputerUseUpdateControl(deps: {
         pipelinePreparationPending = true;
         let pipelinePromotion: { resume: () => Promise<void> } | null;
         try {
-          pipelinePromotion = await deps.preparePipelinePromotion();
+          let updateKey: string | undefined;
+          try {
+            const pending = JSON.parse(fs.readFileSync(path.join(deps.root, 'pending-update.json'), 'utf8'));
+            if (pending?.kind === 'aglit-cli-pending-update-v1' && /^[a-f0-9]{64}$/.test(pending.runtime?.sha256))
+              updateKey = pending.runtime.sha256;
+          } catch { /* Application relaunches need no staged runtime identity. */ }
+          pipelinePromotion = await deps.preparePipelinePromotion(updateKey);
         } catch (error) {
           pipelinePreparationPending = false;
           // The controller names how long new steps have been held; keep that in the

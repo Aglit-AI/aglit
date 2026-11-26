@@ -770,10 +770,11 @@ function createDevicePipelineService(options = {}) {
     // and the step wait on each other (Mike and Miki, 2026-11-25). Once the drain is
     // closed for handoff, or for an attempt that started after it, the read is refused.
     const drain=state.controllerDrain;
-    if(drain?.closedAt)throw Error('Original controller is draining');
+    if(drain?.closedAt)throw Object.assign(Error('Original controller is draining'),{pipelineOriginReadDeferred:true});
     const value=pipeline(input.pipelineId),run=getRunRecord(value.id,input.runId),node=run.nodes.find(item=>item.key===input.nodeKey),command=run.commands.find(item=>item.key===input.nodeKey),attempt=command?.attempts.at(-1);
     if(command?.status!=='running')throw Error('Original CLI node is not running');
-    if(drain&&!(Date.parse(attempt?.startedAt)<Date.parse(drain.requestedAt)))throw Error('Original controller is draining');
+    if(drain&&!(Date.parse(attempt?.startedAt)<Date.parse(drain.requestedAt))&&!isRunPromoted(run,input.nodeKey))
+      throw Object.assign(Error('Original controller is draining'),{pipelineOriginReadDeferred:true});
     const binding=node?external().getNativeBinding(value.id,node.platform,node.key):null;
     return require('./pipeline-cli-origin-acceptance.cjs').project({run,pipeline:value,repository:repo(value.repositoryId),node,attempt,request:input,verified,binding,
       readResult:previous=>read(path.join(attemptDirectory(run,previous),'result.json'),null)});

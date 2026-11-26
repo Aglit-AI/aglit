@@ -24,7 +24,7 @@ export type PipelineControllerInstalledHandoff = {
   receipt: {version:1;drainId:string;stateSha256:string;closedAt:string};
   resume():Promise<void>;
 };
-export type PipelineControllerActivationGuard = () => Promise<PipelineControllerInstalledHandoff>;
+export type PipelineControllerActivationGuard = (updateKey: string) => Promise<PipelineControllerInstalledHandoff>;
 export interface UpdateInfo {
   version: string;
   releaseNotes?: string | Array<{ note: string | null }> | null;
@@ -303,7 +303,7 @@ export class AutoUpdaterService extends EventEmitter {
         supervisor.generations?.[supervisor.activeGenerationId]?.pid !== process.pid) {
       throw new Error('Only the qualified serving runtime may initiate its replacement.');
     }
-    const controllerHandoff = await this.pipelineControllerActivationGuard?.();
+    const controllerHandoff = await this.pipelineControllerActivationGuard?.(receiptSha256);
     if (controllerHandoff && (controllerHandoff.receipt.version!==1 ||
         !/^[a-f0-9]{64}$/.test(controllerHandoff.receipt.stateSha256) ||
         !Number.isFinite(Date.parse(controllerHandoff.receipt.closedAt))))

@@ -428,6 +428,25 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  let promotionDeferredSince=null;
  const PROMOTION_FILE=path.join(stateRoot,'installed-update-drain.json');
  let promotionBackoffUntil=0;
+ const UPDATE_BACKOFF_MS=2*60*60_000;
+ const budgetFile=path.join(stateRoot,'installed-update-drain-budget.json');
+ function readPromotionBudget(key){
+  try{
+   const value=JSON.parse(fs.readFileSync(budgetFile,'utf8'));
+   if(value.key===key&&Number.isSafeInteger(value.reservedMs)&&value.reservedMs>=0&&value.reservedMs<=PROMOTION_HOLD_MS&&Number.isFinite(value.retryAt))return value;
+  }catch(error){if(error.code!=='ENOENT')throw error;}
+  return {key,reservedMs:0,retryAt:0};
+ }
+ function writePromotionBudget(value){
+  const temp=budgetFile+'.'+process.pid+'.tmp';
+  fs.writeFileSync(temp,JSON.stringify(value),{mode:0o600});
+  fs.renameSync(temp,budgetFile);
+ }
+ function backOffPromotionBudget(key,now){
+  if(!key)return;
+  const budget=readPromotionBudget(key);
+  writePromotionBudget({...budget,retryAt:now+UPDATE_BACKOFF_MS});
+ }
  function readPromotionHold(){
   try{const value=JSON.parse(fs.readFileSync(PROMOTION_FILE,'utf8'));
    return value?.version===1&&typeof value.drainId==='string'&&Number.isFinite(value.since)&&Number.isFinite(value.askedAt)?value:null;}
@@ -446,24 +465,33 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   const held=readPromotionHold();
   if(!held||stopped)return;
   const now=Date.now();
-  if(now-held.askedAt<PROMOTION_IDLE_MS&&now-held.since<PROMOTION_HOLD_MS)return;
+  if(now-held.askedAt<PROMOTION_IDLE_MS&&now-held.since<(held.limitMs??PROMOTION_HOLD_MS))return;
   if(!active||active.hasExited()||phase!=='active')return;
-  await active.peer.call('cancelControllerDrain',[held.drainId]).catch(()=>{});
+  backOffPromotionBudget(held.updateKey,now);
+  await active.peer.call('cancelControllerDrain',[held.drainId]);
   clearPromotionHold(held.drainId);
   onError(Error('Released the installed-update pipeline drain held since '+new Date(held.since).toISOString()+'; pipeline admission reopened'));
  }).catch(()=>{});},60_000);
  promotionSweep.unref?.();
- async function prepareInstalledPromotion(){
+ async function prepareInstalledPromotion(updateKey){
   return serialize(async()=>{
    if(!active||stopped||phase!=='active')throw error();
    let held=readPromotionHold();
-   if(!held&&Date.now()<promotionBackoffUntil)
-    throw Error('Installed bootstrap update paused so queued pipeline work can run; retrying at '+new Date(promotionBackoffUntil).toISOString());
+   const key=held?.updateKey??updateKey;
+   if(key!==undefined&&!/^[a-f0-9]{64}$/.test(key))throw Error('Invalid staged runtime identity');
+   const budget=key?readPromotionBudget(key):null;
+   const retryAt=budget?.retryAt??promotionBackoffUntil;
+   if(!held&&Date.now()<retryAt)
+    throw Error('Installed bootstrap update paused so queued pipeline work can run; retrying at '+new Date(retryAt).toISOString());
    let holdLimit=PROMOTION_HOLD_MS;
    if(!held){
     // Read-only: without a drain the inspection changes nothing. A worker that
     // does not report workingRuns keeps the earlier behaviour.
     let activity=null;try{activity=await active.peer.call('inspectControllerDrain');}catch{}
+    if(budget?.reservedMs===PROMOTION_HOLD_MS&&
+      (!activity||activity.drainId||activity.operationInFlight||activity.workingRuns!==0||
+       !Array.isArray(activity.owners)||activity.owners.length!==0))
+      throw Error('Installed bootstrap update used its pipeline drain budget; installs when idle');
     const working=activity&&!activity.drainId?activity.workingRuns:undefined;
     const remaining=activity&&!activity.drainId&&Number.isFinite(activity.longestOwnerRemainingMs)&&activity.longestOwnerRemainingMs>=0?activity.longestOwnerRemainingMs:null;
     if(Number.isSafeInteger(working)&&working>0){
@@ -483,29 +511,48 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    }
    phase='draining';
    if(inFlight&&!held){phase='active';throw Error('Waiting for bounded pipeline operations before installed activation');}
+   if(!held&&budget){
+    // Reserve a whole hold up front, so a parent crash cannot reset its allowance.
+    holdLimit=Math.min(holdLimit,PROMOTION_HOLD_MS-budget.reservedMs);
+    try{writePromotionBudget({...budget,reservedMs:budget.reservedMs+holdLimit});}
+    catch(error){phase='active';throw error;}
+   }
    let requested;try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
    if(held&&held.drainId!==requested.drainId)held=null;
    const since=held?.since??Date.now();
    // A hold keeps the limit it started with across attempts and restarts.
-   if(held&&Number.isFinite(held.limitMs)&&held.limitMs>0)holdLimit=Math.min(held.limitMs,PROMOTION_HOLD_MS);
+   if(held&&Number.isFinite(held.limitMs)&&held.limitMs>=0)holdLimit=Math.min(held.limitMs,PROMOTION_HOLD_MS);
    // Recorded before inspecting, so a crash right after it is still bounded.
-   writePromotionHold({drainId:requested.drainId,since,askedAt:Date.now(),limitMs:holdLimit});
+   writePromotionHold({drainId:requested.drainId,since,askedAt:Date.now(),limitMs:holdLimit,updateKey:key});
    let proof;
    try{proof=await active.peer.call('inspectControllerDrain');}
-   catch(error){await active.peer.call('cancelControllerDrain',[requested.drainId]).catch(()=>{});clearPromotionHold(requested.drainId);phase='active';throw error;}
+   catch(error){
+    try{
+     backOffPromotionBudget(key,Date.now());
+     await active.peer.call('cancelControllerDrain',[requested.drainId]);
+     clearPromotionHold(requested.drainId);
+    }finally{phase='active';}
+    throw error;
+   }
    // Unlike a worker-only update, a new API parent cannot inherit JS-held
    // native leases. Wait for positive closure under the held drain.
    if(inFlight||!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
     const owners=(proof?.operationInFlight||inFlight?'operation in flight, ':'')+(Number.isSafeInteger(proof?.ownerCount)?proof.ownerCount:Array.isArray(proof?.owners)?proof.owners.length:'unknown')+' owners';
     if(proof?.drainId!==requested.drainId||Date.now()-since>=holdLimit){
-     promotionBackoffUntil=Date.now()+PROMOTION_BACKOFF_MS;
-     await active.peer.call('cancelControllerDrain',[requested.drainId]).catch(()=>{});clearPromotionHold(requested.drainId);phase='active';
+     const failedAt=Date.now();
+     promotionBackoffUntil=failedAt+(key?UPDATE_BACKOFF_MS:PROMOTION_BACKOFF_MS);
+     try{
+      backOffPromotionBudget(key,failedAt);
+      await active.peer.call('cancelControllerDrain',[requested.drainId]);
+      clearPromotionHold(requested.drainId);
+     }finally{phase='active';}
      throw Error('Installed bootstrap update released its pipeline drain held since '+new Date(since).toISOString()+' ('+owners+'); retrying at '+new Date(promotionBackoffUntil).toISOString());
     }
     phase='active';
     throw Error('Installed bootstrap update is waiting for pipeline owners to close; new steps held since '+new Date(since).toISOString()+' ('+owners+', limit '+holdLimit/60_000+' min)');
    }
    promotionBackoffUntil=0;
+   phase='closing';
    const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;clearPromotionHold(requested.drainId);
    await persist({version:1,phase:'installing',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
    await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();resident=undefined;await retention.close();retainedOwners=false;phase='installing';
@@ -542,9 +589,9 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    resident=undefined;parentDrain=undefined;pendingRetirement=undefined;await retention.close();retainedOwners=false;phase='retired';
   });
  }
- const readMethods=new Set(['listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','getNativeAuthorization','getNativeBinding','getExternalNodeReceipt','getExternalNodeLog','getCommittedPhysicalHostOwner','getLegacyAdoptionReceipt','getNativeSupervisorCustody']);
+ const readMethods=new Set(['listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','getNativeAuthorization','getNativeBinding','getExternalNodeReceipt','getExternalNodeLog','readCliAcceptanceProjection','readNativeCliAcceptanceProjection','getCommittedPhysicalHostOwner','getLegacyAdoptionReceipt','getNativeSupervisorCustody']);
  const facade={};
- for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(unavailable());const callId=Symbol();parentCalls.set(callId,Date.now());inFlight++;return active.peer.call(method,args).finally(()=>{parentCalls.delete(callId);inFlight--;});};
+ for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(method==='readCliAcceptanceProjection'||method==='readNativeCliAcceptanceProjection'?Object.assign(unavailable(),{pipelineOriginReadDeferred:true}):unavailable());const callId=Symbol();parentCalls.set(callId,Date.now());inFlight++;return active.peer.call(method,args).finally(()=>{parentCalls.delete(callId);inFlight--;});};
  // The API's existing synchronous lifecycle start is intentionally passive: the
  // selected immutable worker begins only through readiness-checked adopt().
  facade.start=()=>{};

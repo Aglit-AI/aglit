@@ -28,7 +28,7 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
  };
  function send(message){if(stopped||!endpoint.connected)throw Error('Controller IPC disconnected');const size=Buffer.byteLength(JSON.stringify(message));if(size>contract.MAX_BYTES)throw Error('Controller IPC payload exceeds bound');endpoint.send(message,error=>{if(error)stop();});}
  function call(method,args=[]){
-  if(stopped||pending.size>=contract.MAX_PENDING)return Promise.reject(Object.assign(Error('Controller IPC unavailable or busy'),{pipelineControllerRequestNotSent:true}));
+  if(stopped||!endpoint.connected||pending.size>=contract.MAX_PENDING)return Promise.reject(Object.assign(Error('Controller IPC unavailable or busy'),{pipelineControllerRequestNotSent:true}));
   const id=contract.randomUUID(),issued=[];let frame,size;
   try{frame={version:1,channel,id,type:'call',method,args:encode(args,0,issued)};size=Buffer.byteLength(JSON.stringify(frame));if(size>contract.MAX_BYTES||bytesPending+size>contract.MAX_PENDING_BYTES)throw Error('Controller IPC pending payload exceeds bound');}catch(error){for(const ref of issued)functions.delete(ref);return Promise.reject(error);}
   return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);bytesPending-=size;if(method!=='initialize')for(const ref of issued)functions.delete(ref);reject(Error('Controller IPC outcome is unknown; do not replay admission'));},timeoutMs);timer.unref?.();pending.set(id,{resolve,reject,timer,size,issued:method==='initialize'?[]:issued});bytesPending+=size;try{send(frame);}catch(error){clearTimeout(timer);pending.delete(id);bytesPending-=size;for(const ref of issued)functions.delete(ref);reject(error);}});
@@ -38,10 +38,10 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
   if(frame.type==='return'){
    const selected=pending.get(frame.id);if(!selected)return;
    pending.delete(frame.id);clearTimeout(selected.timer);bytesPending-=selected.size;for(const ref of selected.issued)functions.delete(ref);
-   if(frame.error){const error=Error(frame.error);returnedErrors.add(error);if(contract.promotionConflictMessage(frame.error))error.code='PIPELINE_CONFLICT';if(frame.admissionNotStarted===true)error.pipelineAdmissionNotStarted=true;selected.reject(error);}else{try{selected.resolve(decode(frame.value));}catch(error){selected.reject(error);}}return;
+   if(frame.error){const error=Error(frame.error);returnedErrors.add(error);if(contract.promotionConflictMessage(frame.error))error.code='PIPELINE_CONFLICT';if(frame.admissionNotStarted===true)error.pipelineAdmissionNotStarted=true;if(frame.originReadDeferred===true)error.pipelineOriginReadDeferred=true;selected.reject(error);}else{try{selected.resolve(decode(frame.value));}catch(error){selected.reject(error);}}return;
   }
   const frameBytes=Buffer.byteLength(JSON.stringify(frame));
-  if(active>=contract.MAX_PENDING||activeBytes+frameBytes>contract.MAX_PENDING_BYTES){try{send({version:1,channel,id:frame.id,type:'return',error:'Controller IPC operation capacity exceeded'});}catch{}return;}
+  if(active>=contract.MAX_PENDING||activeBytes+frameBytes>contract.MAX_PENDING_BYTES){try{send({version:1,channel,id:frame.id,type:'return',error:'Controller IPC operation capacity exceeded',...(['readCliAcceptanceProjection','readNativeCliAcceptanceProjection'].includes(frame.method)?{originReadDeferred:true}:{})});}catch{}return;}
   active++;activeBytes+=frameBytes;
   try{
    const args=decode(frame.args);
@@ -54,9 +54,11 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
    // Only the generic sentence crosses IPC; the device keeps the real cause in its own log.
    console.error('[Pipelines] Controller operation '+frame.method+' failed: '+String(error?.stack||error?.message||error));
    const notStarted=error?.pipelineAdmissionNotStarted===true;
+   const originReadDeferred=error?.pipelineOriginReadDeferred===true ||
+     frame.method==='readCliAcceptanceProjection'&&error?.pipelineControllerRequestNotSent===true;
    const message=(error?.code==='PIPELINE_CONFLICT'?contract.promotionConflictMessage(error.message):undefined)??contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
      : 'Controller operation could not be confirmed; inspect saved execution evidence');
-   try{send({version:1,channel,id:frame.id,type:'return',error:message,...(notStarted?{admissionNotStarted:true}:{})});}catch{}
+   try{send({version:1,channel,id:frame.id,type:'return',error:message,...(notStarted?{admissionNotStarted:true}:{}),...(originReadDeferred?{originReadDeferred:true}:{})});}catch{}
   }
   finally{active--;activeBytes-=frameBytes;}
  }

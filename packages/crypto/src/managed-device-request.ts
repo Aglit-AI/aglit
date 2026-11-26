@@ -143,7 +143,10 @@ export const signedManagedDeviceRequest = async (options: {
     if (sealed) {
       // Only generic pre-authentication failures may be plaintext. Never expose their content.
       if (!response.ok && (parsed as { kind?: string })?.kind !== 'aglit-device-e2ee-response')
-        throw new Error(`Managed-device transport rejected encrypted request (${response.status})`);
+        throw Object.assign(new Error(`Managed-device transport rejected encrypted request (${response.status})`), {
+          status: response.status,
+          managedDeviceRequestNotDelivered: response.status === 503,
+        });
       parsed = sealed.openResponse(parsed, response.status);
     }
     const payload: Record<string, unknown> =

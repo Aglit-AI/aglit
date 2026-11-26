@@ -79,10 +79,11 @@ function promotionConflictMessage(message){
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function parseMessage(input,channel){
  if(!input||typeof input!=='object'||Array.isArray(input)||input.version!==VERSION||input.channel!==channel||!uuid.test(input.id||'')||!['call','return'].includes(input.type))throw Error('Invalid controller IPC frame');
- const keys=Object.keys(input),allowed=input.type==='call'?['version','channel','id','type','method','args']:['version','channel','id','type','value','error','admissionNotStarted'];
+ const keys=Object.keys(input),allowed=input.type==='call'?['version','channel','id','type','method','args']:['version','channel','id','type','value','error','admissionNotStarted','originReadDeferred'];
  if(keys.some(k=>!allowed.includes(k))||Buffer.byteLength(JSON.stringify(input))>MAX_BYTES)throw Error('Controller IPC frame exceeds contract');
  if(input.type==='call'&&(typeof input.method!=='string'||input.method.length>128||!Array.isArray(input.args)))throw Error('Invalid controller IPC call');
  if(input.admissionNotStarted!==undefined&&(input.type!=='return'||input.admissionNotStarted!==true||typeof input.error!=='string'))throw Error('Invalid controller admission proof');
+ if(input.originReadDeferred!==undefined&&(input.type!=='return'||input.originReadDeferred!==true||typeof input.error!=='string'))throw Error('Invalid controller origin-read status');
  if(input.type==='return'&&(Object.hasOwn(input,'value')===Object.hasOwn(input,'error')||input.error!==undefined&&(typeof input.error!=='string'||input.error.length>512)))throw Error('Invalid controller IPC response');
  return input;
 }

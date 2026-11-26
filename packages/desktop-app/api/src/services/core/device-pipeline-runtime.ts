@@ -46,10 +46,10 @@ export function configureDevicePipelineNativeRetirement(required: boolean): void
   nativeRetirementRequirement = next;
 }
 /** Null means explicitly configured non-pipeline profile, never unknown startup. */
-export async function prepareDevicePipelineNativeRetirement(): Promise<{ resume: () => Promise<void> } | null> {
+export async function prepareDevicePipelineNativeRetirement(updateKey?: string): Promise<{ resume: () => Promise<void> } | null> {
   if (nativeRetirementRequirement === 'not-required' && !runtime && !controller && !startRetry && !closing) return null;
   if (nativeRetirementRequirement !== 'required') throw new Error('Pipeline native retirement policy unavailable');
-  return prepareDevicePipelineInstalledPromotion();
+  return prepareDevicePipelineInstalledPromotion(updateKey);
 }
 
 
@@ -62,9 +62,9 @@ export function configureDevicePipelineInstalledRuntimeUpdater(updater: Installe
 /** The native updater calls this before admitting an installed parent change.
  * Actual serving-parent qualification is enforced by that updater on resume.
  */
-export async function prepareDevicePipelineInstalledPromotion(): ReturnType<ReturnType<typeof createControllerSupervisor>['prepareInstalledPromotion']> {
+export async function prepareDevicePipelineInstalledPromotion(updateKey?: string): ReturnType<ReturnType<typeof createControllerSupervisor>['prepareInstalledPromotion']> {
   if (!runtime || stopped || closing || !controller) throw new Error('Installed pipeline controller is unavailable');
-  return controller.prepareInstalledPromotion();
+  return controller.prepareInstalledPromotion(updateKey);
 }
 /** Native composition injects the canonical shared contract before API startup. */
 export function configureDevicePipelineHostProtocol(protocol: HostProtocol): void {

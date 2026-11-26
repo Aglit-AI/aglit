@@ -8075,7 +8075,7 @@ async function initializeServices() {
           shouldEnforceSingleInstance && hasSingleInstanceLock && app.isPackaged &&
           app.isReady() && app.hasSingleInstanceLock());
         pipelineRuntime.configureDevicePipelineInstalledRuntimeUpdater(autoUpdaterService.createPipelineControllerUpdateAdapter());
-        autoUpdaterService.setPipelineControllerActivationGuard(() => pipelineRuntime.prepareDevicePipelineInstalledPromotion());
+        autoUpdaterService.setPipelineControllerActivationGuard(updateKey => pipelineRuntime.prepareDevicePipelineInstalledPromotion(updateKey));
         // Computer Use updates are coordinated by the private npm CLI updater.
         if (!desktopEnvironment && !isComputerUse()) autoUpdaterService.enableAutoUpdater();
         console.log('✅ Auto-updater service initialized');

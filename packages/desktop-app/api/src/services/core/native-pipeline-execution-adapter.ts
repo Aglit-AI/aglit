@@ -224,7 +224,12 @@ export function createNativePipelineExecutionAdapter(options: {
         throw Error('Original native acceptance grant changed');
       return request({authorizationId:grant.id,sourcePipelineId:grant.sourcePipelineId,sourceDeviceId:grant.targetDeviceId,
         targetDeviceId:grant.sourceDeviceId,sourceKeyFingerprint:identity.keyFingerprint,actorEmail:grant.actorEmail,
-        scopeKind:'owner-account' as const,ownerId:grant.ownerId,targetKeyFingerprint:grant.sourceKeyFingerprint},'cli-acceptance',selector);
+        scopeKind:'owner-account' as const,ownerId:grant.ownerId,targetKeyFingerprint:grant.sourceKeyFingerprint},'cli-acceptance',selector).catch(error => {
+        // Only the original acceptance read may be repeated on an unavailable reply.
+        if (error?.managedDeviceRequestNotDelivered === true || error?.pipelineControllerRequestNotSent === true || error?.status === 503)
+          throw Object.assign(Error('Waiting for the original pipeline acceptance read'), { pipelineOriginReadDeferred: true });
+        throw error;
+      });
     },
     async requiresRemote(input:{pipelineId:string;node:Context['node'];destinationOnly?:boolean}) {
       if (input.destinationOnly) {

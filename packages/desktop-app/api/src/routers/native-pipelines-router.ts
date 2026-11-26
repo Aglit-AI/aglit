@@ -14,6 +14,8 @@ export function createNativePipelinesRouter(): Router {
   const router = Router();
   const handle = (action: (req: Request, res: Response) => Promise<unknown>) =>
     (req: Request, res: Response) => { void action(req, res).catch(error => {
+      if (req.path === '/cli-acceptance' && (error?.pipelineOriginReadDeferred === true || error?.pipelineControllerRequestNotSent === true))
+        return res.status(503).json({ error: 'Original controller is draining', code: 'PIPELINE_ORIGIN_READ_DEFERRED' });
       if (/^(Invalid |Unsupported |Unknown )/.test(error?.message || '')) return res.status(400).json({ error: 'Invalid native pipeline input' });
       if (/(conflict|binding changed)/i.test(error?.message || '')) return res.status(409).json({ error: 'Native pipeline admission binding changed' });
       // Its own controller is still activating or handing off: the caller should wait, not treat this as a denial.
