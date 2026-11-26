@@ -32,7 +32,21 @@ function aglitConsentProtected(file,uid,directory) {
 function aglitConsentStart() {
  const home=aglitConsentUser().homedir,uid=process.getuid();
  const root=aglitConsentJoin(home,'Library/Application Support/Aglit Customer Guest');
- const node=aglitConsentJoin(root,'Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node');
+ // A CLI-installed mini computer has no packaged baseline: its resolver runs beneath the installed
+ // runtime's signed Node, which Host setup admits for Accessibility by code requirement.
+ const packaged=aglitConsentJoin(root,'Aglit AI.app');
+ // The CLI moves its runtime on every update; its private installation record names the current one.
+ const installed=()=>{
+  const record=aglitConsentJoin(root,'cli-installation/installation.json'),tail='/Aglit AI.app/Contents/MacOS/Aglit AI';
+  const st=aglitConsentFs.lstatSync(record);
+  if(!st.isFile()||st.uid!==uid||(st.mode&0o077)||st.size>65536)throw new Error('Native capture consent launcher is not protected.');
+  const executable=JSON.parse(aglitConsentFs.readFileSync(record,'utf8')).executable;
+  if(typeof executable!=='string'||!executable.startsWith(aglitConsentJoin(root,'cli-installation')+'/')||!executable.endsWith(tail)||
+    aglitConsentFs.realpathSync(executable)!==executable)throw new Error('Native capture consent launcher is not protected.');
+  return executable.slice(0,-'/Contents/MacOS/Aglit AI'.length);
+ };
+ const node=aglitConsentJoin(aglitConsentFs.existsSync(packaged)?packaged:installed(),
+  'Contents/Resources/app.asar.unpacked/dist-electron/runtime/node');
  const helper='/Library/Application Support/Aglit AI/managed/native-capture-consent.py';
  for(const file of ['/Library','/Library/Application Support','/Library/Application Support/Aglit AI',aglitConsentDirname(helper)])
   aglitConsentProtected(file,0,true);

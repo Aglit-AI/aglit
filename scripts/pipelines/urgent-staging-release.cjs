@@ -79,11 +79,17 @@ async function main() {
   const runs = [];
   for (const stage of stages) {
     const before = new Set(cli(['list']).pipelines.find(item => item.id === pipeline.id).openRunIds || []);
-    const candidate = (pipeline.stageCandidates?.[stage] || []).some(item => item.sourceCommit === source);
-    const args = ['deploy', pipeline.id, '--to', stage, '--source', source, '--rebuild'];
+    // Publish commands are workflows; deploy accepts their owning stage.
+    // Its normal successors include the publish workflow and preserve approval gates.
+    const node = current?.nodes?.find(item => item.key === stage);
+    const deployStage = node?.workflow ? (node.branch ? `${node.branch}/` : '') + node.stageId : stage;
+    const candidate = (pipeline.stageCandidates?.[deployStage] || []).some(item => item.sourceCommit === source);
+    const args = ['deploy', pipeline.id, '--to', deployStage, '--source', source, '--rebuild'];
     if (!candidate) args.push('--bypass', '--reason', `Urgent Staging release of ${source.slice(0, 12)} (urgent-staging-release.cjs)`);
-    const after = cli(args);
-    const id = (after.openRunIds || []).find(value => !before.has(value));
+    cli(args);
+    // Deploy responses may wrap the pipeline; refresh the canonical inventory.
+    const after = cli(['list']).pipelines.find(item => item.id === pipeline.id);
+    const id = (after?.openRunIds || []).find(value => !before.has(value));
     if (!id) throw Error(`Deploy of ${stage} returned no new run`);
     runs.push({ stage, id, requestedAt: new Date().toISOString() });
     console.log(`  ${clock(runs.at(-1).requestedAt)} deployment run ${id} → ${stage}${candidate ? '' : ' (bypass, reason recorded)'}`);

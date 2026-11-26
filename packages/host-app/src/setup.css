@@ -4,9 +4,14 @@
 
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color-scheme: light;
+  color-scheme: light dark;
   color: #171717;
   background: white;
+}
+
+/* Match the native window before the Host applies its dark setup palette. */
+@media (prefers-color-scheme: dark) {
+  :root { color: #ececf1; background: #161617; }
 }
 
 body { margin: 0; }

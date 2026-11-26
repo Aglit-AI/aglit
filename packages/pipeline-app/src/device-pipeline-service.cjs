@@ -29,6 +29,18 @@ const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
+// Off-branch snapshots may only install on the team's own Staging devices.
+// Exact package/stage/command entries fail closed for stores, publishers and
+// newly added stages, regardless of their name or approval setting.
+const stagingSnapshotSteps=new Map([
+  ...['staging','staging-mike','staging-miki','staging-milly','staging-brian']
+    .map(key=>['packages/chrome-extension/'+key,'staging:update']),
+  ['packages/desktop-app/build','desktop:staging-application'],
+  ['packages/desktop-app/apply','desktop:staging-application-apply'],
+]);
+const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
+  typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
+
 const now = () => new Date().toISOString();
 // An agent workflow that never reports would otherwise hold its run for hours.
 const DEFAULT_AGENT_TIMEOUT_MINUTES = 5;
@@ -639,7 +651,16 @@ function createDevicePipelineService(options = {}) {
       try{const run=getRunRecord(id,runId);if(run.sourceCommit===input.sourceCommit&&!run.imported&&!run.historicalOnly&&run.nodes?.some(node=>node.key===input.stage)&&run.scriptDefinitions){basis=run;break;}}catch{}
     }
     const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
-    try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}catch{throw conflict('Commit is not on the tracked branch '+record.branch);}
+    // A Staging snapshot (scripts/pipelines/staging-snapshot.cjs) is not on the
+    // tracked branch. It is admitted only from its own pushed ref named for the
+    // exact commit, rebuilt up to an explicitly allowed internal Staging target.
+    let stagingSnapshot=false;
+    try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}catch{
+      const ref='release/staging-'+input.sourceCommit,local=record.directory?'refs/remotes/origin/'+ref:'refs/heads/'+ref;
+      try{await git(record,['fetch','--no-tags','origin','+refs/heads/'+ref+':'+local]);stagingSnapshot=(await git(record,['rev-parse',local])).trim()===input.sourceCommit;}catch{}
+      if(!stagingSnapshot)throw conflict('Commit is not on the tracked branch '+record.branch+' or on a pushed release/staging-<commit> snapshot ref');
+      if(input.rebuild!==true||input.bypass!==true)throw conflict('Deploy a Staging snapshot with --rebuild --bypass and a reason');
+    }
     let definition;
     if(basis)definition={config:basis.config,nodes:basis.nodes,sourcePaths:basis.sourcePaths,packagePath:basis.packagePath,packageName:basis.packageName,configRevision:basis.configRevision,scriptDefinitions:basis.scriptDefinitions};
     else{
@@ -653,9 +674,12 @@ function createDevicePipelineService(options = {}) {
     if(target.manualApproval!==true&&(value.gates[target.key]??target.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
     // The stage and its successors run; with rebuild, its predecessors too.
     const included=new Set([target.key]);let grew=true;
-    while(grew){grew=false;for(const node of definition.nodes)if(!included.has(node.key)&&node.needs.some(key=>included.has(key))){included.add(node.key);grew=true;}}
+    // A snapshot stops at its target: the stages after it (Production) are not included.
+    while(grew&&!stagingSnapshot){grew=false;for(const node of definition.nodes)if(!included.has(node.key)&&node.needs.some(key=>included.has(key))){included.add(node.key);grew=true;}}
     if(input.rebuild){const walk=key=>{for(const need of definition.nodes.find(node=>node.key===key)?.needs||[])if(!included.has(need)){included.add(need);walk(need);}};walk(target.key);}
     const nodes=clone(definition.nodes.filter(node=>included.has(node.key))).map(node=>({...node,needs:node.needs.filter(key=>included.has(key))}));
+    const refused=stagingSnapshot&&nodes.find(node=>!stagingSnapshotStep(definition.packagePath,node));
+    if(refused)throw conflict('Only explicitly allowed internal Staging steps accept snapshots; '+refused.key+' requires a commit on '+record.branch);
     const runId=crypto.randomUUID(),cacheDirectory=cacheRoot(value),buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
     privateMkdir(path.dirname(buildDirectory));
     if(laneHeld(buildDirectory))throw conflict('Another run\'s local step holds the build source; retry when it finishes');
@@ -1383,6 +1407,7 @@ function createDevicePipelineService(options = {}) {
       for(const value of Object.values(state.pipelines)){
         if(closed)break;
         try{await recoverInterruptedBuilds(value);}catch{}
+        try{closeStrandedRuns(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);}
         try{
           // Existing native completions must remain observable when preparing a newer source fails.
           try{await backfillCandidates(value);await admit(value);}finally{await advance(value);}
@@ -1429,18 +1454,54 @@ function createDevicePipelineService(options = {}) {
   }
   // Release work an installed update would hold behind its drain: open runs
   // not parked at a gate, plus newest commits still waiting for admission.
+  // A run left behind on a held repository (for example after its controller
+  // moved to another device) holds no local lease or step and never advances
+  // here. After this long without step activity the service closes it itself.
+  const STRANDED_RUN_MS=24*60*60*1000;
+  function ownedRunIds(){return new Set(controllerOwnerReferences().filter(owner=>owner.runId).map(owner=>owner.pipelineId+'/'+owner.runId));}
+  function lastStepActivity(run){
+    let last=Date.parse(run.startedAt||run.createdAt)||0;
+    for(const command of run.commands||[])for(const attempt of command.attempts||[])
+      for(const key of ['startedAt','completedAt'])last=Math.max(last,Date.parse(attempt[key])||0);
+    return last;
+  }
+  function closeStrandedRuns(value){
+    const hold=state.repositories[value.repositoryId]?.admissionHold;
+    if(!hold||state.controllerDrain||!openRunIds(value).length)return;
+    const owned=ownedRunIds(),at=now();let closedAny=false;
+    for(const runId of [...openRunIds(value)]){
+      if(owned.has(value.id+'/'+runId))continue;
+      let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
+      if(Date.now()-lastStepActivity(run)<STRANDED_RUN_MS)continue;
+      const reason='Closed: left behind under the repository admission hold ('+String(hold).slice(0,160)+') with no local lease or step';
+      for(const command of run.commands)if(['pending','waiting'].includes(command.status)){command.status='skipped';command.reason=reason;for(const key of ['retryAt','waitReason','capacityRetryAt'])delete command[key];}
+      if(!['succeeded','failed','cancelled','interrupted'].includes(run.status))run.status=run.cancelRequestedAt?'cancelled':'interrupted';
+      run.completedAt??=at;delete run.waitReason;
+      run.strandedClosure={at,reason,admissionHoldRevision:state.repositories[value.repositoryId].admissionHoldRevision??0,lastStepActivityAt:new Date(lastStepActivity(run)).toISOString()};
+      saveRun(run);closeRun(value,run);closedAny=true;
+      options.onError?.(Error('Closed stranded pipeline run '+run.id+' ('+String(value.name||value.id).slice(0,80)+'): no local lease or step under the repository admission hold'));
+    }
+    if(closedAny){if(!openRunIds(value).length){value.status='waiting';value.waitReason=hold;}save();}
+  }
+  // Each counted item is named (bounded), so a deferred update records what held it.
   function workingRunCount(){
-    let count=0;
+    let count=0;const items=[],owned=ownedRunIds();
+    const name=(value,kind,id)=>{count++;if(items.length<16)items.push({pipelineId:value.id,pipeline:String(value.name||'').slice(0,80),kind,id,status:value.status,...(value.waitReason?{waitReason:String(value.waitReason).slice(0,120)}:{})});};
     for(const value of Object.values(state.pipelines)){
-      if(value.pendingSourceCommit&&!value.removedSourceCommit&&value.status!=='configuration-error')count++;
+      // A held repository admits nothing and starts no step here: only runs
+      // this device still owns (a lease or step) are working.
+      const held=Boolean(state.repositories[value.repositoryId]?.admissionHold);
+      if(!held&&value.pendingSourceCommit&&!value.removedSourceCommit&&value.status!=='configuration-error')name(value,'pending-source',value.pendingSourceCommit);
       for(const runId of openRunIds(value)){
+        if(held&&!owned.has(value.id+'/'+runId))continue;
         let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
-        if(!openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive}))count++;
+        if(!openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive}))name(value,'open-run',runId);
       }
     }
-    return count;
+    return {count,items};
   }
   async function controllerDrainInspection(){
+    const working=workingRunCount();
     const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners)),operationInFlight=Boolean(ticking)||mutationsPending>0,drainId=state.controllerDrain?.drainId||null,stateSha256=digest(JSON.stringify(state));
     let proof,transferError;
     if(drainId&&!operationInFlight){try{
@@ -1450,7 +1511,7 @@ function createDevicePipelineService(options = {}) {
       if(state.controllerDrain?.drainId!==drainId||ticking||mutationsPending||digest(JSON.stringify(state))!==stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Controller state changed during owner transfer');
       controllerTransfer={drainId,stateSha256,ownersSha256,proofSha256:proof.proofSha256,owners};
     }catch(error){controllerTransfer=undefined;transferError='Original owner references require verified parent custody before controller handoff';}}
-    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length,workingRuns:workingRunCount()};
+    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length,workingRuns:working.count,workingRunItems:working.items};
   }
   function beginControllerDrain(){if(!state.controllerDrain){controllerTransfer=undefined;state.controllerDrain={drainId:crypto.randomUUID(),requestedAt:now()};save();}return clone(state.controllerDrain);}
   function cancelControllerDrain(drainId){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drainId||''))throw Error('Exact original drain identifier required');if(state.controllerDrain?.drainId!==drainId||state.controllerDrain.closedAt||read(path.join(stateRoot,'controller-handoffs',drainId+'.json'),null))throw Error('Only an unclosed original controller drain can be cancelled');delete state.controllerDrain;controllerTransfer=undefined;save();return {stateSha256:digest(JSON.stringify(state))};}

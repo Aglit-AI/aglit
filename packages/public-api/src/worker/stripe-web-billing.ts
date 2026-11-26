@@ -52,10 +52,28 @@ async function customerFor(env: StripeWebEnv, userId: string) {
   return customer.id;
 }
 
+// Stripe state is re-verified at most once a minute per isolate, as before, but the
+// verification time stays in this isolate: USER_REGISTRY is written only when the
+// billing state itself changes. A memo serves one user only and only while the
+// stored state still matches it, so another isolate's write (webhook, checkout)
+// invalidates it on the next read. Entitlement staleness stays at most 60 s.
+const STRIPE_VERIFY_MS = 60_000, STRIPE_VERIFIED_LIMIT = 1_000;
+const stripeVerified = new Map<string, { at: number; billing: StripeWebBilling }>();
+const sameStripeBilling = (left: StripeWebBilling, right: StripeWebBilling) =>
+  left.customerId === right.customerId && (left.subscriptionId ?? null) === (right.subscriptionId ?? null) &&
+  left.active === right.active && left.expiresAt === right.expiresAt;
+const rememberStripeVerification = (userId: string, billing: StripeWebBilling) => {
+  stripeVerified.delete(userId);
+  if (stripeVerified.size >= STRIPE_VERIFIED_LIMIT) stripeVerified.delete(stripeVerified.keys().next().value!);
+  stripeVerified.set(userId, { at: billing.verifiedAt, billing });
+};
+
 export async function stripeWebStatus(env: StripeWebEnv, userId: string, force = false, knownBilling?: StripeWebBilling | null) {
   const saved = knownBilling === undefined ? (await users(env).getUser(userId)).user.stripeWebBilling : knownBilling;
-  if (!saved) return null;
-  if (!force && saved.verifiedAt + 60000 > Date.now()) return saved;
+  if (!saved) { stripeVerified.delete(userId); return null; }
+  if (!force && saved.verifiedAt + STRIPE_VERIFY_MS > Date.now()) return saved;
+  const memo = stripeVerified.get(userId);
+  if (!force && memo && memo.at + STRIPE_VERIFY_MS > Date.now() && sameStripeBilling(memo.billing, saved)) return memo.billing;
   const result = await stripe<{ data: Subscription[]; has_more: boolean }>(env,
     `subscriptions?customer=${encodeURIComponent(saved.customerId)}&status=all&limit=100`);
   if (result.has_more) throw new Error('Billing history requires reconciliation');
@@ -69,7 +87,9 @@ export async function stripeWebStatus(env: StripeWebEnv, userId: string, force =
     .filter(item => Number.isFinite(item.expiresAt) && item.expiresAt > Date.now())
     .sort((a, b) => b.expiresAt - a.expiresAt)[0];
   const next = { customerId: saved.customerId, subscriptionId: matching?.subscriptionId ?? pending?.id, active: Boolean(matching), expiresAt: matching?.expiresAt ?? 0, verifiedAt: Date.now() };
-  await users(env).updateUser(userId, { stripeWebBilling: next });
+  // A fresh verification that changed nothing must not cost a KV write.
+  if (!sameStripeBilling(saved, next)) await users(env).updateUser(userId, { stripeWebBilling: next });
+  rememberStripeVerification(userId, next);
   return next;
 }
 

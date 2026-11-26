@@ -38,6 +38,24 @@ adapter. The signed source session supplies the qualified CLI capsule; this
 selector grants no VM or account authority. Keep ordinary development on its
 existing profile and omit `--cli-setup` to retain Desktop HMR.
 
+A `--cli-setup` mini computer runs the published runtime, so a runtime change
+cannot be seen there until a release. To check one first, commit it locally,
+build the Production-identity runtime on the same Mac in a checkout separate
+from any Pipeline workspace, and install it into that profile's mini computer.
+Each build needs a new local commit: the version comes from the commit count,
+and the mini computer only moves to a higher version.
+
+```sh
+(cd packages/desktop-app && \
+  AGLIT_PACKAGE_CD_SOURCE_COMMIT=$(git rev-parse HEAD) pnpm run build:production)
+node packages/host-app/scripts/install-dev-mini-computer-runtime.cjs \
+  --profile-id UUID --app "/absolute/Aglit AI.app"
+```
+
+The mini computer applies its usual signature and clean-build checks to it, and
+the runtime lands in a new `runtimes/` generation exactly as an update would.
+The script only reaches a mini computer recorded by a development profile.
+
 The launcher compiles the real Host controller, preload and setup renderer into
 a private source session under the owned checkout's `.dev` directory. Its
 read-only server binds an ephemeral IPv4 loopback port and serves only the five

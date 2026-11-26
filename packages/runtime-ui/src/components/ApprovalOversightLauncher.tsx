@@ -6,6 +6,7 @@ import { runtimeAPI } from '../api/runtime-api';
 import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useNotificationActionCount, type NotificationDevice } from '../hooks/useNotificationActionCount';
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
+import { CountBadge } from './CountBadge';
 import { NotificationAttentionDialog, useNotificationAttention } from './ApprovalOversightDialog';
 import { sendApprovalDecision } from './approvals/approvalDecisions';
 
@@ -53,11 +54,7 @@ export function ApprovalOversightLauncher({
       >
         <span className="relative inline-flex" aria-hidden="true">
           <Bell size={16} />
-          {actionCount ? (
-            <span className="aglit-count-badge aglit-notification-count-badge">
-              {actionCount > 99 ? '99+' : actionCount}
-            </span>
-          ) : null}
+          <CountBadge count={actionCount ?? 0} className="aglit-notification-count-badge" />
         </span>
       </button>
       {(open || mounted) && <NotificationAttentionDialog

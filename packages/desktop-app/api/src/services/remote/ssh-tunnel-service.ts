@@ -1,5 +1,6 @@
 import { openProjectShare } from '../devices/project-smb-session';
 import { personalDeviceEnrollmentTeam } from './personal-device-enrollment';
+import { privateAccountDeviceChannel } from './private-account-device-channel';
 import { trustedSshFingerprint } from './ssh-peer-identity';
 import { promises as fs } from 'node:fs';
 import type { Duplex } from 'node:stream';
@@ -194,7 +195,8 @@ export class SshTunnelService {
     const team = await personalDeviceEnrollmentTeam(this.storage, record.scope.deviceId);
     if (trustedSshFingerprint(source.device_id,team?.computers ?? []) !== source.identity_fingerprint)
       throw Error('Project source identity changed');
-    const deps = {endpoint:source, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity,
+    // Same enrolled client as employee requests, so a restart never falls back to a code.
+    const deps = {...privateAccountDeviceChannel(this.storage, source), origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity,
       assertDevice:async (id:string) => { await this.assertRegisteredOwner(await identity(),id); }};
     const response = await requestPrivateDevice(deps,'openSshTunnel',
       {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(20000),authentication);
@@ -258,7 +260,11 @@ export class SshTunnelService {
       }
       return current;
     };
-    const deps = { endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
+    // Present the same enrolled client certificate as employee requests. Without it
+    // SSH depended on an employee read having authenticated the shared in-memory client
+    // first; after a restart or a slow peer it fell back to a fresh code challenge.
+    const deps = { ...privateAccountDeviceChannel(this.storage, endpoint),
+      endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
       identity: () => identity(true),
       assertDevice: async (deviceId: string) => this.assertRegisteredOwner(await identity(true), deviceId) };
     const root = await privateSshDirectory(this.storage.userDataPath);

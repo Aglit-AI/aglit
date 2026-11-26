@@ -1283,6 +1283,17 @@ const isGenerationEligibleForFallback = (generation: RuntimeGeneration): boolean
   return wasPromoted && captureReady;
 };
 
+const installedRuntimeRoot = (appPath: string): string | null =>
+  /^(.*[\\/]cli-installation)[\\/](?:runtime|runtimes[\\/][^\\/]+[\\/]runtime)[\\/][^\\/]+$/.exec(path.resolve(appPath))?.[1] ?? null;
+
+/** True only for a plain native generation of the same CLI installation that now runs from another directory. */
+const supersededInstalledRuntime = (seed: RuntimeGeneration, currentAppPath: string): boolean => {
+  if (seed.runtimeReleasePath || seed.developmentEntryPath || seed.publicUpdateBuild) return false;
+  const current = installedRuntimeRoot(currentAppPath);
+  return Boolean(current) && installedRuntimeRoot(seed.appPath) === current &&
+    normalizePathForCompare(seed.appPath) !== normalizePathForCompare(currentAppPath);
+};
+
 const isSameRecoveryRelease = (
   candidate: RuntimeGeneration,
   selected: RuntimeGeneration | null | undefined
@@ -4706,7 +4717,10 @@ export class RuntimeGenerationSupervisor {
       const seed = this.selectRecoverySeedGeneration();
       // Immutable promotion intentionally leaves the canonical installation unchanged.
       // A selected generation must never be replaced by that potentially stale copy.
-      const recoveryAppPath = seed?.appPath || this.appPath;
+      // A CLI-installed mini computer is different: each native update replaces the whole
+      // runtime in a new directory, and this state lives in the profile across it. A seed
+      // recorded by the previous installation would relaunch the runtime that update retired.
+      const recoveryAppPath = seed && !supersededInstalledRuntime(seed, this.appPath) ? seed.appPath : this.appPath;
       const bootstrapCandidate = this.selectExistingBootstrapCandidate();
       const existingCandidate =
         bootstrapCandidate &&

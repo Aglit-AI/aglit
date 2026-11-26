@@ -13,6 +13,18 @@ const hex=/^[a-f0-9]{64}$/,device=/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const instant=()=>new Date().toISOString();
+// Off-branch snapshots may only install on the team's own Staging devices.
+// Exact package/stage/command entries fail closed for stores, publishers and
+// newly added stages, regardless of their name or approval setting.
+const stagingSnapshotSteps=new Map([
+  ...['staging','staging-mike','staging-miki','staging-milly','staging-brian']
+    .map(key=>['packages/chrome-extension/'+key,'staging:update']),
+  ['packages/desktop-app/build','desktop:staging-application'],
+  ['packages/desktop-app/apply','desktop:staging-application-apply'],
+]);
+const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
+  typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
+
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw Error('Invalid native pipeline input');}
 function validScope(value){return value.scopeKind==='owner-account'&&value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId);}
 function createExternalNodeService(deps,options){
@@ -278,19 +290,32 @@ function createExternalNodeService(deps,options){
     try{
       const retainedTarget=()=>index.active.some(id=>{
         if(id===row.id)return false;
-        const active=readRow(id);
+        const active=readRow(id),activeGrant=authorization(active.authorizationId,true);
+        // Desktop and CLI commands in one definition share its mutable checkout.
+        // Retain that source even when consecutive steps use different packages.
+        const sharedSource=activeGrant.configPath===grant.configPath;
         // A newly queued request has not started source preparation. Preserve
         // FIFO order without letting it invalidate the owner already preparing.
         const queued=active.status==='waiting'||active.status==='preparing'&&!active.preparationStartedAt;
         return (active.custodyReleasePending||!queued||index.active.indexOf(id)<index.active.indexOf(row.id))&&
-          active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId,true).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
+          (sharedSource||active.packagePath===row.packagePath)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
       });
       if(retainedTarget()){
         row.status='waiting';row.reason='Original target package work retains custody';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
       }
       const repository=await deps.externalRepository(grant);
       const head=(await deps.git(repository,['rev-parse','refs/heads/'+grant.branch])).trim();
-      await deps.git(repository,['merge-base','--is-ancestor',input.sourceCommit,head]);
+      // A Staging snapshot is not on the granted branch: admit it only from its
+      // own pushed ref named for the exact commit (only allowlisted steps run below).
+      let stagingSnapshot=false;
+      try{await deps.git(repository,['merge-base','--is-ancestor',input.sourceCommit,head]);}
+      catch(error){
+        if(!/^[a-f0-9]{40}$/.test(String(input.sourceCommit)))throw error;
+        const ref='refs/heads/release/staging-'+input.sourceCommit;
+        try{await deps.git(repository,['fetch','--no-tags','--no-recurse-submodules','origin','+'+ref+':'+ref]);
+          stagingSnapshot=(await deps.git(repository,['rev-parse',ref])).trim()===input.sourceCommit;}catch{}
+        if(!stagingSnapshot)throw error;
+      }
       const definitions=await deps.discover(repository,input.sourceCommit);
       // Split definitions share a YAML path and revision. Their qualified node
       // keys select the immutable platform plan on the destination runner.
@@ -299,6 +324,7 @@ function createExternalNodeService(deps,options){
       if(matchingDefinitions.length!==1)throw Error('Frozen native configuration differs from the selected repository commit');
       const [definition]=matchingDefinitions;
       const node=definition.nodes.find(item=>item.key===input.nodeKey);
+      if(stagingSnapshot&&!stagingSnapshotStep(definition.packagePath,node))throw Error('Only explicitly allowed internal Staging steps accept snapshots; '+String(input.nodeKey)+' requires a commit on '+grant.branch);
       if(!node||(input.kind==='command'?node.agent||node.command!==input.command:!node.agent||node.command||sha(node.agent)!==input.instructionSha256)||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
       const packagePath = node.packageSource || definition.packagePath;
       if(node.acceptance?.target==='cli'){

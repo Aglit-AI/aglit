@@ -1,27 +1,48 @@
-import { folderSyncJson } from './folder-sync-response';
 import { watch, type FSWatcher } from 'node:fs';
 import { projectFolderName, type AglitProjectDrive } from './aglit-project-drive.cjs';
 import { realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHash, createPublicKey, randomUUID } from 'node:crypto';
+import Ajv from 'ajv';
 import { configurationBatches, managementRecords } from './folder-sync-management.cjs';
 import type { RuntimeApi } from '@aglit-ai/types';
-import type { PublicApiSchemaResponseBody } from '@aglit-ai/types/generated/public-api-types';
+import { RUNTIME_API_COMPONENT_SCHEMAS } from '@aglit-ai/types/generated/runtime-api-types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner, userModelConnections } from '../provider/user-model-connections';
 import { followAccountRevisions } from '../remote/account-notification-revisions';
+import { readEnrolledAccountDevices } from '../remote/personal-device-enrollment';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import type { ProjectShareRegistry, FolderSyncScope, FolderSyncRecord } from './project-share-registry.cjs';
 
-type Registry = PublicApiSchemaResponseBody<'/api/users/me/folder-sync/groups','get'>;
-type Group = Registry['groups'][number];
+type Group = RuntimeApi.AccountFolderGroup;
+type Registry = {
+  groups: Group[];
+  devices: { device_id: string; public_key: string; identity_fingerprint: string }[];
+  teams: { team_id: string; device_ids: string[] }[];
+};
 type Folder = RuntimeApi.FolderSyncFolder;
+type CatalogState = { updated: Record<string, { digest: string; at: string; group: Group }>; tombstones: Group[]; unfollowed: string[] };
+// Project definitions never leave the enrolled computers. The original source computer
+// is the only authority for its projects and serves them over the encrypted private
+// device channel; the account service relays ciphertext and stores no project metadata.
+// Removals stay listed as tombstones for 30 days so offline followers learn of them.
+const TOMBSTONE_MS = 30 * 24 * 60 * 60_000, PEER_TIMEOUT_MS = 8000, PEER_LIMIT = 64;
+const catalogAjv = new Ajv({ strict: false });
+catalogAjv.addFormat('uuid', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+catalogAjv.addFormat('date-time', { type: 'string', validate: (value: string) => Number.isFinite(Date.parse(value)) });
+const validCatalog = catalogAjv.compile({ $ref: '#/components/schemas/AccountFolderCatalog',
+  components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } });
 type FolderChangeIntent = {folderId:string;registration:boolean};
 const config=(f:Folder):Folder=>({id:f.id,name:f.name,role:f.role,enabled:f.enabled,excludes:f.excludes,
   ...(f.team_id?{team_id:f.team_id}:{}),...(f.path?{path:f.path}:{}),...(f.source?{source:f.source}:{}),...(f.account_group_id?{account_group_id:f.account_group_id}:{})});
+// Without the account stream's revisions, metadata is re-read every 5 minutes, the
+// same cadence that renews provider grants while the stream is connected. Local
+// drive changes and pushed revisions still refresh at once. A failed read backs off
+// from 30 s to the same bound instead of retrying every 30 s.
+const ACCOUNT_FALLBACK_MS=5*60_000,RETRY_BASE_MS=30_000;
 const keyFingerprint=(key:string)=>createHash('sha256').update(createPublicKey(key).export({type:'spki',format:'der'})).digest('hex');
 
 const portableProjectKey=(name:string)=>projectFolderName(name).normalize('NFC').toLowerCase();
@@ -45,37 +66,147 @@ function canonicalFolderSource(scope:FolderSyncScope,folder:Folder,group:Group,e
 export class AccountFolderSync {
   error?:string;
   private cache?:{owner:string;session:string;at:number;registry:Registry};
+  // Last successful catalog from each enrolled peer, in memory only.
+  private peers=new Map<string,{owner:string;groups:Group[]}>();
   private stopSync?: () => void;
   private queue:Promise<unknown>=Promise.resolve();
   constructor(private storage:FileStorageManager,private engine:ProjectShareRegistry,
     private localScope:()=>Promise<FolderSyncScope>, private drive?:AglitProjectDrive){}
-  private async api(method:'GET'|'PUT',group?:string,body?:unknown) {
-    const owner=await currentModelOwner(this.storage);
-    const url=new URL('/api/users/me/folder-sync/groups'+(group?'/'+encodeURIComponent(group):''),getPublicApiBaseUrl());
-    const response=await fetch(url,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
-      headers:{...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()),'content-type':'application/json'},
-      ...(body?{body:JSON.stringify(body)}:{})});
-    if(!response.ok){
-      await response.body?.cancel();
-      throw Error('Account folder registry rejected the request (HTTP '+response.status+')');
-    }
-    const result=await folderSyncJson(response,4*1024*1024,'Account folder metadata');
-    const current=await currentModelOwner(this.storage);
-    if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)throw Error('Synchronization account changed');
-    return {owner,result};
+  private async catalogState(ownerId:string):Promise<CatalogState>{
+    const saved=await this.storage.get<CatalogState>('folder-sync/catalog',ownerId);
+    return {updated:saved?.updated&&typeof saved.updated==='object'?saved.updated:{},
+      tombstones:Array.isArray(saved?.tombstones)?saved!.tombstones:[],
+      unfollowed:Array.isArray(saved?.unfollowed)?saved!.unfollowed.filter(id=>typeof id==='string'):[]};
   }
+  private async saveCatalogState(ownerId:string,state:CatalogState){
+    await this.storage.put('folder-sync/catalog',ownerId,state);
+  }
+  // Peer catalog reads run outside the configuration queue; every read-modify-write
+  // of the local catalog state goes through this lock so none is lost.
+  private stateLock:Promise<unknown>=Promise.resolve();
+  private withCatalogState<T>(action:()=>Promise<T>):Promise<T>{
+    const next=this.stateLock.catch(()=>undefined).then(action);this.stateLock=next;return next;
+  }
+  /** Projects whose original source is this computer, and its recent removals.
+   * Built from local registrations only; local paths never leave the computer.
+   * A project that disappears from the local registrations becomes a tombstone. */
+  ownGroups():Promise<Group[]>{
+    return this.withCatalogState(()=>this.ownGroupsNow());
+  }
+  private async ownGroupsNow():Promise<Group[]>{
+    const owner=await currentModelOwner(this.storage),device=getLocalSessionDeviceId();
+    const identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
+    const state=await this.catalogState(owner.ownerId),now=new Date().toISOString();
+    let changed=false;const groups:Group[]=[];
+    for(const record of await this.engine.records()){
+      const folder=record.folder;
+      if(record.scope.ownerId!==owner.ownerId||record.scope.deviceId!==device||folder.role!=='share'||!folder.account_group_id)continue;
+      const body:Omit<Group,'updated_at'>={id:folder.account_group_id,name:folder.name,employee_id:record.employeeId,enabled:folder.enabled,deleted:false,
+        source:{device_id:device,employee_id:record.employeeId,folder_id:folder.id,identity_fingerprint:identity.fingerprint},
+        excludes:folder.excludes,...(folder.team_id?{team_id:folder.team_id}:{})};
+      const digest=createHash('sha256').update(JSON.stringify(body)).digest('hex');
+      let entry=state.updated[body.id];
+      if(entry?.digest!==digest){entry={digest,at:now,group:{...body,updated_at:now}};state.updated[body.id]=entry;changed=true;}
+      groups.push(entry.group);
+    }
+    const live=new Set(groups.map(group=>group.id));
+    for(const [id,entry] of Object.entries(state.updated))if(!live.has(id)){
+      delete state.updated[id];changed=true;
+      state.tombstones=[...state.tombstones.filter(group=>group.id!==id),{...entry.group,enabled:false,deleted:true,updated_at:now}];
+    }
+    const tombstones=state.tombstones.filter(group=>!live.has(group.id)&&Date.now()-Date.parse(group.updated_at)<TOMBSTONE_MS);
+    if(tombstones.length!==state.tombstones.length){state.tombstones=tombstones;changed=true;}
+    if(changed)await this.saveCatalogState(owner.ownerId,state);
+    return [...groups,...tombstones];
+  }
+  /** Tells this account's computers to re-read catalogs. The notice carries no data. */
+  private async announceChange(){
+    this.cache=undefined;
+    try{
+      const owner=await currentModelOwner(this.storage);
+      const response=await fetch(new URL('/api/users/me/folder-sync/changed',getPublicApiBaseUrl()),{method:'POST',
+        redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000),headers:createBearerAuthHeaders(owner.token)});
+      await response.body?.cancel();
+    }catch{/* Followers still converge on their next revision, reconnect or fallback read. */}
+  }
+  /** Computers and teams come from this account's own enrolled computers; projects come
+   * from this computer's registrations and the catalogs its enrolled computers sealed to it. */
   async snapshot(force=false):Promise<Registry>{
     const owner=await currentModelOwner(this.storage);
     if(!force&&this.cache?.owner===owner.ownerId&&this.cache.session===owner.sessionId&&Date.now()-this.cache.at<15000)return this.cache.registry;
-    const {result}=await this.api('GET');const data=result as Registry;
-    if(!Array.isArray(data.groups)||!Array.isArray(data.devices)||!Array.isArray(data.teams))throw Error('Invalid account folder registry');
-    for(const d of data.devices)if(keyFingerprint(d.public_key)!==d.identity_fingerprint)throw Error('Account device identity changed');
-    const identity=await readRemoteDeviceIdentity(this.storage.userDataPath),device=getLocalSessionDeviceId();
-    if(!data.devices.some(d=>d.device_id===device&&d.identity_fingerprint===identity.fingerprint))throw Error('Original enrolled account computer required');
-    if(this.cache?.owner===owner.ownerId&&this.cache.session===owner.sessionId)
-      for(const group of this.cache.registry.groups){const i=data.groups.findIndex(g=>g.id===group.id);
-        if(i<0)data.groups.push(group);else if(data.groups[i].updated_at<group.updated_at)data.groups[i]=group;}
-    this.cache={owner:owner.ownerId,session:owner.sessionId,at:Date.now(),registry:data};return data;
+    const device=getLocalSessionDeviceId(),identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
+    const roster=await readEnrolledAccountDevices(this.storage);
+    // Same rule the account service applied: only computers enrolled by this account.
+    // Another member's computer in a shared team never sees or vouches for projects.
+    const devices:Registry['devices']=[];const teams=new Map<string,string[]>();
+    for(const d of roster){
+      if(d.owned!==true||!d.publicKey||!d.employeeTeam?.id)continue;
+      const fingerprint=keyFingerprint(d.publicKey);
+      if(fingerprint!==d.publicKeyFingerprint)throw Error('Account device identity changed');
+      devices.push({device_id:d.deviceId,public_key:d.publicKey,identity_fingerprint:fingerprint});
+      teams.set(d.employeeTeam.id,[...(teams.get(d.employeeTeam.id)??[]),d.deviceId]);
+    }
+    if(!devices.some(d=>d.device_id===device&&d.identity_fingerprint===identity.fingerprint))throw Error('Original enrolled account computer required');
+    const enrolled=new Map(devices.map(d=>[d.device_id,d.identity_fingerprint]));
+    const groups=new Map<string,Group>();
+    for(const [peer,known] of this.peers){
+      if(known.owner!==owner.ownerId||!enrolled.has(peer))continue;
+      // A computer vouches only for projects whose original source it is.
+      for(const group of known.groups)if(group.source.device_id===peer&&group.source.identity_fingerprint===enrolled.get(peer))groups.set(group.id,group);
+    }
+    for(const group of await this.ownGroups())groups.set(group.id,group);
+    const registry:Registry={groups:[...groups.values()],devices,
+      teams:[...teams].map(([team_id,device_ids])=>({team_id,device_ids}))};
+    const current=await currentModelOwner(this.storage);
+    if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)throw Error('Synchronization account changed');
+    this.cache={owner:owner.ownerId,session:owner.sessionId,at:Date.now(),registry};return registry;
+  }
+  /** Reads each online enrolled computer's catalog over the encrypted private device
+   * channel. Returns the computers that answered; their catalogs are authoritative. */
+  private async refreshPeers(registry:Registry):Promise<Set<string>>{
+    const owner=await currentModelOwner(this.storage),own=getLocalSessionDeviceId();
+    const roster=await readEnrolledAccountDevices(this.storage);
+    const online=new Set(roster.filter(d=>d.isHealthy!==false).map(d=>d.deviceId));
+    const peers=registry.devices.filter(d=>d.device_id!==own&&online.has(d.device_id)&&!d.device_id.startsWith('mobile-')).slice(0,PEER_LIMIT);
+    const { requestPrivateDevice } = await import('../provider/remote-model-connection-client');
+    const { privateAccountDeviceChannel } = await import('../remote/private-account-device-channel');
+    const answered=new Set<string>();let next=0;
+    const worker=async()=>{
+      while(next<peers.length){
+        const peer=peers[next++];
+        try{
+          const response=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,
+            {device_id:peer.device_id,identity_fingerprint:peer.identity_fingerprint},undefined,undefined,roster),
+            'listFolderSyncCatalog',{version:1},AbortSignal.timeout(PEER_TIMEOUT_MS));
+          if(!response.ok){await response.body?.cancel().catch(()=>undefined);continue;}
+          const data:unknown=await response.json();
+          if(!validCatalog(data))continue;
+          const groups=(data as {groups:Group[]}).groups;
+          if(groups.some(group=>group.source.device_id!==peer.device_id||group.source.identity_fingerprint!==peer.identity_fingerprint))continue;
+          const current=await currentModelOwner(this.storage);
+          if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)return;
+          this.peers.set(peer.device_id,{owner:owner.ownerId,groups});answered.add(peer.device_id);
+        }catch{/* An offline or older computer keeps its last known catalog. */}
+      }
+    };
+    await Promise.all([worker(),worker(),worker(),worker()]);
+    for(const id of [...this.peers.keys()])if(!registry.devices.some(d=>d.device_id===id))this.peers.delete(id);
+    this.cache=undefined;
+    return answered;
+  }
+  /** Served to an enrolled computer of this account over the encrypted device channel:
+   * only projects this computer is the original source of, for teams both are in. */
+  async catalogFor(requester:{deviceId:string;fingerprint:string}):Promise<{groups:Group[]}>{
+    const registry=await this.snapshot(),own=getLocalSessionDeviceId();
+    if(requester.deviceId===own||!registry.devices.some(d=>d.device_id===requester.deviceId&&d.identity_fingerprint===requester.fingerprint))
+      throw Error('Enrolled account computer required');
+    const shared=registry.teams.filter(team=>team.device_ids.includes(requester.deviceId)&&team.device_ids.includes(own));
+    if(!shared.length)throw Error('Enrolled account computer required');
+    return {groups:(await this.ownGroups()).filter(group=>!group.team_id||shared.some(team=>team.team_id===group.team_id))};
+  }
+  /** Projects known to this computer, for its original owner's settings UI. */
+  async catalog():Promise<{groups:Group[]}>{
+    return {groups:(await this.snapshot()).groups};
   }
   private serialize<T>(action:()=>Promise<T>):Promise<T>{
     const next=this.queue.catch(()=>undefined).then(action);this.queue=next;return next;
@@ -123,7 +254,8 @@ export class AccountFolderSync {
       return folder;
     });
   }
-  /** Explicit owner removal tombstones registration; source/recovery bytes remain. */
+  /** Removal on the original source tombstones the project for every computer; on a
+   * follower it only stops following there. Source and recovery bytes remain. */
   async removeProject(scope:FolderSyncScope,groupId:string,teamId?:string){
     return this.serialize(async()=>{
       const current=async()=>{const own=await this.localScope();if(own.ownerId!==scope.ownerId||own.deviceId!==scope.deviceId)throw Error('Project account changed');};
@@ -133,13 +265,11 @@ export class AccountFolderSync {
       const group=registry.groups.find(value=>value.id===groupId&&value.team_id===teamId);
       if(!group)throw Error('Registered project is unavailable in this account and team');
       const records=managementRecords(await this.engine.records(),scope,teamId);
-      if(records.some(record=>record.folder.account_group_id===groupId)){
-        await this.configureNow(scope,records.filter(record=>record.folder.account_group_id!==groupId).map(record=>config(record.folder)),teamId,{folderId:'',registration:false});
-      }else if(!group.deleted){
-        const {id,updated_at,...body}=group;
-        await current();const saved=(await this.api('PUT',id,{...body,enabled:false,deleted:true})).result as Group;
-        registry.groups[registry.groups.findIndex(value=>value.id===id)]=saved;
+      if(!records.some(record=>record.folder.account_group_id===groupId)){
+        if(group.deleted){this.error=undefined;return {id:group.id,name:group.name};}
+        throw Error('Remove this project on its original source computer');
       }
+      await this.configureNow(scope,records.filter(record=>record.folder.account_group_id!==groupId).map(record=>config(record.folder)),teamId,{folderId:'',registration:false});
       await current();this.error=undefined;return {id:group.id,name:group.name};
     });
   }
@@ -166,29 +296,28 @@ export class AccountFolderSync {
         if(folder.team_id!==teamId||group&&group.team_id!==teamId)throw Error('Project belongs to another team');
         if(teamId&&!registry!.teams.some(team=>team.team_id===teamId&&team.device_ids.includes(group?.source.device_id??scope.deviceId)))throw Error('Original source is not enrolled in the selected owned team');
       }
+      // Only the original source defines a project. A follower may join or leave, but
+      // a rename, pause or exclude change made there would be replaced by the source.
+      if(registry)for(const folder of folders.filter(f=>f.account_group_id)){
+        if(intent&&(folder.id!==intent.folderId||intent.registration&&joined?.id===folder.account_group_id))continue;
+        const group=registry.groups.find(g=>g.id===folder.account_group_id);
+        const source=group?group.source.device_id===scope.deviceId:folder.role==='share';
+        if(!source&&(!group||group.name!==folder.name||group.enabled!==folder.enabled||JSON.stringify(group.excludes)!==JSON.stringify(folder.excludes)))
+          throw Error('Change this project on its original source computer');
+        if(!group&&folder.role!=='share')throw Error('Start an account group from its original folder');
+      }
       for(const batch of batches)await this.engine.configure(batch.scope,batch.folders);
       if(!registry)return;
-      for(const folder of folders.filter(f=>f.account_group_id)){
-        if(intent&&(folder.id!==intent.folderId||intent.registration&&joined?.id===folder.account_group_id))continue;
-        const id=folder.account_group_id!,previous=registry.groups.find(g=>g.id===id);
-        let group:Omit<Group,'updated_at'>;
-        if(previous)group={...previous,name:folder.name,enabled:folder.enabled,deleted:false,excludes:folder.excludes};
-        else{
-          if(folder.role!=='share')throw Error('Start an account group from its original folder');
-          const identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
-          group={id,name:folder.name,employee_id:scope.employeeId,enabled:folder.enabled,deleted:false,excludes:folder.excludes,...(teamId?{team_id:teamId}:{}),
-            source:{device_id:scope.deviceId,employee_id:scope.employeeId,folder_id:folder.id,identity_fingerprint:identity.fingerprint}};
-        }
-        const {id:unused,updated_at:unusedDate,...body}=group as Group;
-        const saved=(await this.api('PUT',id,body)).result as Group;
-        const index=registry.groups.findIndex(g=>g.id===id);if(index<0)registry.groups.push(saved);else registry.groups[index]=saved;
-      }
-      for(const record of before)if(record.folder.account_group_id&&!folders.some(f=>f.account_group_id===record.folder.account_group_id)){
-        const group=registry.groups.find(g=>g.id===record.folder.account_group_id);if(!group)continue;
-        const {id,updated_at,...body}=group;
-        const saved=(await this.api('PUT',id,{...body,enabled:false,deleted:true})).result as Group;
-        registry.groups[registry.groups.findIndex(g=>g.id===id)]=saved;
-      }
+      const kept=new Set(folders.map(f=>f.account_group_id).filter((id):id is string=>Boolean(id)));
+      const left=before.filter(r=>r.folder.account_group_id&&r.folder.role!=='share'&&!kept.has(r.folder.account_group_id)).map(r=>r.folder.account_group_id!);
+      // Records the follow choices and the source change (tombstones included), then wakes followers.
+      await this.withCatalogState(async()=>{
+        const owner=await currentModelOwner(this.storage),state=await this.catalogState(owner.ownerId);
+        const unfollowed=[...new Set([...state.unfollowed.filter(id=>!kept.has(id)),...left])].slice(-1024);
+        if(JSON.stringify(unfollowed)!==JSON.stringify(state.unfollowed)){state.unfollowed=unfollowed;await this.saveCatalogState(owner.ownerId,state);}
+        await this.ownGroupsNow();
+      });
+      await this.announceChange();
       this.error=undefined;
   }
   /** Ordinary filesystem copies/links are the drive's registration operation. */
@@ -236,24 +365,37 @@ export class AccountFolderSync {
   async reconcile(){
     return this.serialize(async()=>{
       const own=await this.localScope();
+      const answered=await this.refreshPeers(await this.snapshot(true));
       let registry=await this.snapshot(true);
       if(this.drive) {
         await this.discoverDrive(own,registry);
         registry=await this.snapshot(true);
       }
       const records=await this.engine.records();
+      const {unfollowed}=await this.catalogState(own.ownerId);
       const batches=new Map<string,{scope:FolderSyncScope;folders:Folder[]}>();
+      const batchFor=(scope:FolderSyncScope)=>{
+        const key=scope.employeeId+'\0'+scope.employeeId;
+        let batch=batches.get(key);
+        if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId).map(r=>config(r.folder))};batches.set(key,batch);}
+        return batch;
+      };
+      // A source that answered lists every project it still defines, so a followed
+      // project missing from its catalog (an expired tombstone) was removed there.
+      for(const record of records){
+        const id=record.folder.account_group_id,source=record.folder.source?.device_id;
+        if(record.scope.ownerId!==own.ownerId||record.folder.role==='share'||!id||!source||!answered.has(source))continue;
+        if(registry.groups.some(group=>group.id===id))continue;
+        const batch=batchFor(record.scope);batch.folders=batch.folders.filter(folder=>folder.account_group_id!==id);
+      }
       for(const group of registry.groups){
         if(!registry.devices.some(d=>d.device_id===group.source.device_id&&d.identity_fingerprint===group.source.identity_fingerprint))continue;
         const existing=records.find(r=>r.scope.ownerId===own.ownerId&&r.folder.account_group_id===group.id);
         if(group.source.device_id===own.deviceId&&!existing)continue; // Never invent a source path.
         if(group.deleted&&!existing)continue;
         const enrolled=!group.team_id||registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(own.deviceId));
-        if(!existing&&!enrolled)continue;
-        const scope=existing?.scope??own; // The replica retains its own installed employee identity.
-        const key=scope.employeeId+'\0'+scope.employeeId;
-        let batch=batches.get(key);
-        if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId).map(r=>config(r.folder))};batches.set(key,batch);}
+        if(!existing&&(!enrolled||unfollowed.includes(group.id)))continue;
+        const batch=batchFor(existing?.scope??own); // The replica retains its own installed employee identity.
         if(group.deleted){batch.folders=batch.folders.filter(folder=>folder.account_group_id!==group.id);continue;}
         const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,...(group.team_id?{team_id:group.team_id}:{})}:
           {id:group.id+'.'+own.deviceId,name:group.name,role:'follow',enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,
@@ -297,6 +439,7 @@ export class AccountFolderSync {
     const coalesce = (refresh: () => Promise<unknown>) => {
       let running = false;
       let pending = false;
+      let failures = 0;
       let retry: ReturnType<typeof setTimeout> | undefined;
       const request = () => {
         if (stopped) return;
@@ -307,15 +450,16 @@ export class AccountFolderSync {
         void (async () => {
           while (pending && !stopped) {
             pending = false;
-            try { await refresh(); }
+            try { await refresh(); failures = 0; }
             catch {
+              failures = Math.min(failures + 1, 5);
               // A revision invalidates a read; it does not acknowledge a failed read.
               if (!stopped) {
                 retry = setTimeout(() => {
                   retryTimers.delete(retry!);
                   retry = undefined;
                   request();
-                }, 30_000 + Math.floor(Math.random() * 5_000));
+                }, Math.min(ACCOUNT_FALLBACK_MS, RETRY_BASE_MS * 2 ** (failures - 1)) + Math.floor(Math.random() * 5_000));
                 retryTimers.add(retry);
                 retry.unref();
               }
@@ -334,7 +478,7 @@ export class AccountFolderSync {
       fallback = setInterval(() => {
         if (foldersRevision === undefined) refreshFolders();
         if (providersRevision === undefined) refreshProviders();
-      }, 30_000 + Math.floor(Math.random() * 5_000));
+      }, ACCOUNT_FALLBACK_MS + Math.floor(Math.random() * 20_000));
       fallback.unref();
     };
     const unsubscribe = followAccountRevisions(this.storage, notice => {

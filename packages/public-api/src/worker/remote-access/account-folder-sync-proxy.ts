@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/managed-device-request';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 import { enrolledComputerIdentity } from '../computer-identity';
-import { accountFolderKey } from '../account-folder-sync-registry';
 import { fetchDeviceRequest, permitsPrivateSshTransport } from './private-device-transport';
 import { currentSharedDeviceTeam } from './team-device-access';
 
@@ -33,17 +32,17 @@ export async function proxyAccountFolderExchange(c: Context): Promise<Response|n
     const [source,target]=await Promise.all([enrolledComputerIdentity(c.env,envelope.sourceDeviceId,{requireEnabled:true}),
       enrolledComputerIdentity(c.env,envelope.targetDeviceId,{requireEnabled:true})]);
     if(!source||!target||source.ownerUserId!==target.ownerUserId||!permitsPrivateSshTransport(c.env,envelope.targetDeviceId))return deny();
-    stage='group';
-    const group=await c.env.USER_TUNNELS.get(accountFolderKey(source.ownerUserId,match[1]),'json');
-    if(!group||group.id!==match[1]||!group.enabled||group.deleted)return deny();
+    // Project definitions are not stored by the account service. Both computers hold
+    // the source's catalog (exchanged end to end) and each admits the project itself:
+    // the target checks the group, its original source and the team before any bytes.
     stage='membership';
     const teamId=await currentSharedDeviceTeam(c.env,source,target);
-    if(!teamId || group.team_id!==undefined && group.team_id!==teamId)return deny();
+    if(!teamId)return deny();
     stage='private-transport';
     const request=new Request('https://private-device.invalid'+path,{method:'POST',headers:c.req.raw.headers,body:raw,redirect:'manual'});
     return await fetchDeviceRequest(c.env,envelope.targetDeviceId,request);
   }catch{
-    // Admission has already verified both enrolled identities and group membership.
+    // Admission has already verified both enrolled identities and team membership.
     // A failed private connection must remain retryable, not masquerade as a
     // revoked device grant. Do not disclose transport errors or envelope data.
     if(stage==='private-transport'){

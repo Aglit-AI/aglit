@@ -24,9 +24,10 @@ export function CustomerSetupEntry({embedded=false,accountsOnly=false,automaticS
     return () => window.clearTimeout(timer);
   }, []);
 
-  if (paused) return <main className="flex min-h-screen items-center justify-center bg-white p-6 text-center text-neutral-950"><div className="space-y-4">
+  if (paused) return <main className="aglit-host-setup-surface flex min-h-screen items-center justify-center bg-white p-6 text-center text-neutral-950"><div className="space-y-4">
     <CustomerSetupStateHeader title="Development mini computer" description="Automatic startup is paused." descriptionClassName="text-sm text-neutral-500" />
     <button type="button" className="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-medium text-white" onClick={() => setPaused(false)}>Start mini computer</button>
   </div></main>;
-  return <div className={embedded ? accountsOnly ? "flex min-h-screen items-center justify-center bg-white px-6 py-12" : "mx-auto min-h-screen max-w-xl bg-white px-6 py-12" : "min-h-screen bg-white"}><CustomerLocalSetupPage embedded={embedded} accountsOnly={accountsOnly} /></div>;
+  // The native Host remaps this surface for dark appearance; other clients keep it light.
+  return <div className={`aglit-host-setup-surface ${embedded ? accountsOnly ? "flex min-h-screen items-center justify-center bg-white px-6 py-12" : "mx-auto min-h-screen max-w-xl bg-white px-6 py-12" : "min-h-screen bg-white"}`}><CustomerLocalSetupPage embedded={embedded} accountsOnly={accountsOnly} /></div>;
 }

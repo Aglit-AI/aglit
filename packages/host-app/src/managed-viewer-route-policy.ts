@@ -2,7 +2,7 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "7006385d2bc7567a299a35202b44d5bf6935e5e1112411873bf86d292575ef13",
-  "packages/types/schema/runtime-api.openapi.yaml": "309854aa1285afbf92c1853002f3b8bcc71ac930fbf8a52bb6f97568c1d9f4d1",
+  "packages/types/schema/runtime-api.openapi.yaml": "199533ec2e46763faa886e975aec48e0e83728f0cba3ae59a0316f46f9d294de",
   "packages/types/schema/remote-api.openapi.yaml": "4b4fa152a3aef6bd469e732d95493ffc3b13d5aafbdcaadff417e53af69b8693",
   "scripts/sync/sync-runtime-api.js": "4dbeb0087f7d3f267a0034c5890dffa994b261c45a00048c69ce0baf6b23b846",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
@@ -54,6 +54,22 @@ const routes = [
     ],
     "nativeMainOnly": false,
     "sdkSecured": false
+  },
+  {
+    "operationId": "listFolderSyncCatalog",
+    "method": "POST",
+    "expressPath": "/folder-sync/catalog",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "getAccountFolderCatalog",
+    "method": "GET",
+    "expressPath": "/folder-sync/account",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": true
   },
   {
     "operationId": "getAgentFolderSync",

@@ -46,6 +46,7 @@ MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/server-topology.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/console-routes.generated.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/smb-project-mount.cjs', 'package/src/smb-project-login.exp'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/access-codes.cjs'},)
+MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/chat-attention-wait.cjs'},)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 

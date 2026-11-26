@@ -449,8 +449,13 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
     const working=activity&&!activity.drainId?activity.workingRuns:undefined;
     if(Number.isSafeInteger(working)&&working>0){
      promotionDeferredSince??=Date.now();
-     if(Date.now()-promotionDeferredSince<PROMOTION_DEFER_MS)
-      throw Error('Installed bootstrap update deferred while '+working+' pipeline run(s) are working; installs when idle (deferred since '+new Date(promotionDeferredSince).toISOString()+', limit '+PROMOTION_DEFER_MS/3_600_000+' h)');
+     if(Date.now()-promotionDeferredSince<PROMOTION_DEFER_MS){
+      // Name what was counted after the stable prefix (the updater parses the prefix).
+      const named=Array.isArray(activity.workingRunItems)?activity.workingRunItems.slice(0,16).map(item=>
+       String(item?.pipeline||item?.pipelineId||'?').slice(0,60)+' '+(item?.kind==='open-run'?'run ':'pending ')+String(item?.id||'?').slice(0,40)+
+       (item?.status?' ['+String(item.status).slice(0,24)+']':'')).join('; '):'';
+      throw Error('Installed bootstrap update deferred while '+working+' pipeline run(s) are working; installs when idle (deferred since '+new Date(promotionDeferredSince).toISOString()+', limit '+PROMOTION_DEFER_MS/3_600_000+' h)'+(named?'; counted: '+named:''));
+     }
     }else if(Number.isSafeInteger(working))promotionDeferredSince=null;
    }
    phase='draining';

@@ -8,6 +8,7 @@ import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust'
 import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
 import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
 import { Response } from 'express';
+import { createHash } from 'node:crypto';
 import { checkTeamEmailAccess } from '../services/auth/team-email-access';
 import { container } from 'tsyringe';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
@@ -31,6 +32,11 @@ import type { EmployeeManagementService } from '../services/agent/employee-manag
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_EXACT_PATTERN_RE = EMAIL_CANDIDATE_RE;
 const EMAIL_DOMAIN_WILDCARD_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+/** First 16 hex of SHA-256 over the presented public signing key (base64 SPKI DER). */
+const presentedKeyFingerprint = (key: unknown): string | undefined => {
+  if (typeof key !== 'string' || !key || key.length > 4096) return undefined;
+  return createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 16);
+};
 /** Closed codes for enrollment refusals; exception text never reaches the log. */
 const ENROLLMENT_DENIAL_CAUSES: Record<string, string> = {
   'Enrollment scope denied': 'scope',
@@ -1057,6 +1063,11 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
           expired: typeof body.enrollment?.certificate?.expiresAt === 'number' &&
             body.enrollment.certificate.expiresAt <= Date.now(),
           explicitTeam: Boolean(body.teamEnrollment),
+          // Public identifiers only, so both sides can name the refused key.
+          keyFingerprint: presentedKeyFingerprint(body.enrollment?.certificate?.signingPublicKey),
+          issuerDeviceId: typeof body.enrollment?.certificate?.issuerDeviceId === 'string'
+            ? body.enrollment.certificate.issuerDeviceId.slice(0, 64) : undefined,
+          rosterStatus: typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined,
         });
       if (unavailable) {
         res.status(503).json({ authenticated: false, requiresTwoFactor: false, reason: 'enrollment_unavailable',
@@ -1066,6 +1077,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         // reason stays the same so existing viewers keep their pairing prompt.
         res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
           ...(revoked ? { enrollmentRevoked: true } : {}),
+          refusedKeyFingerprint: presentedKeyFingerprint(body.enrollment?.certificate?.signingPublicKey),
           message: 'Pair this computer using its local code.' });
       }
     }
