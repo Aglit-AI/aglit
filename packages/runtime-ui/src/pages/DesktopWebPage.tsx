@@ -28,6 +28,13 @@ export function DesktopWebPage() {
       const handoffUrl = new URL(location.href);
       handoffUrl.hash = '';
       history.replaceState(history.state, '', handoffUrl);
+      if (!ticket && !wrappingKey) {
+        // The one-time ticket is gone after a reload or a second visit. A browser
+        // that already holds the account session continues to the Console.
+        const who = await fetch('/api/users/me/session-transfer', { credentials: 'include', redirect: 'error',
+          signal: AbortSignal.timeout(15000) }).catch(() => null);
+        if (who?.ok) { location.replace('/'); return; }
+      }
       if (!ticket || !wrappingKey || !/^[A-Za-z0-9_-]{43}$/.test(ticket) ||
           !/^[A-Za-z0-9_-]{43}$/.test(wrappingKey)) throw Error('Invalid browser authorization.');
       step = 'redeem the desktop sign-in';
