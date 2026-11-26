@@ -66,12 +66,16 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
           else chunks.push(chunk);
         });
         res.on('end', () => {
+          const status = res.statusCode;
+          const rejected = status < 200 || status >= 300;
           try {
             const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            if (res.statusCode < 200 || res.statusCode >= 300)
-              throw Error(result?.error?.message || result?.message || 'Native operator request rejected (HTTP '+res.statusCode+').');
+            if (rejected)
+              throw Error(result?.error?.message || result?.message || 'Native operator request rejected (HTTP '+status+').');
             resolve(result);
-          } catch (error) { reject(error); }
+          } catch (error) {
+            reject(rejected ? Object.assign(error, {status}) : error);
+          }
         });
       });
       req.on('error', reject);
