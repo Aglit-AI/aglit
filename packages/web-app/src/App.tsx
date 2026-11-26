@@ -75,7 +75,7 @@ const BLOG_INDEX_STRUCTURED_DATA = {
   name: 'Aglit AI Blog',
   url: BLOG_CANONICAL_BASE_URL,
   description:
-    'Practical guides on secure computer agents, automation guardrails, and operating SI (Super Intelligence) systems safely.',
+    'Practical guides on secure computer agents, automation guardrails, and operating SI systems safely.',
   blogPost: BLOG_POSTS.map(post => ({
     '@type': 'BlogPosting',
     headline: post.title,

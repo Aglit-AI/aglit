@@ -127,7 +127,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
         rosterLabels: isElectronDesktopContext() || isPrivateNativeRuntimeView() ? undefined : {
-          title: 'SI (Super Intelligence) Team', empty: 'No SI employees yet.',
+          title: 'SI Team', empty: 'No SI employees yet.',
         },
         mountFolders: mountTeamFolders,
         // Same authenticated team transport as the other team tabs; the generic client is not wired for team routes here.

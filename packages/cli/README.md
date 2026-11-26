@@ -1,6 +1,6 @@
 # Aglit Computer Use
 
-Connect your devices to Aglit so SI (Super Intelligence) can work across them.
+Connect your devices to Aglit so SI can work across them.
 Start with a laptop or desktop, then connect phones and use compatible
 integrations to control equipment such as 3D printers and robots.
 
