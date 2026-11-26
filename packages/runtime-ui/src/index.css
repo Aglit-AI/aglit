@@ -2311,6 +2311,10 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
     right: 0;
   }
 
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage[data-stream-count='0']:not(.is-chat-open) {
+  background-color: var(--aglit-new-chat-stage, var(--aglit-surface));
+}
+
 .aglit-new-chat-stream-focused-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
