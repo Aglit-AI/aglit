@@ -87,7 +87,6 @@ export class RegistrationError extends Error {
 // Device probes are isolated from tunnel/session services so they can be tested
 // without starting an API runtime or importing unrelated native integrations.
 import {
-  getHardwareDeviceId,
   getDetailedDeviceInfo,
   getManagedRemoteAccessDeviceOverrides,
   type RegisteredDevicePlatform,
@@ -985,9 +984,10 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async resolveRegisteredDeviceId(): Promise<string> {
-    const nativeComputer = process.argv.includes('--computer-use') ||
-      Boolean(require('../../../../shared/desktop-environment.cjs').packagedDescriptor());
-    const developmentDeviceId = nativeComputer ? null : resolveDevelopmentSquadRoutingDeviceId(this.storageManager.userDataPath);
+    const miniComputer = process.argv.includes('--aglit-mini-computer-cli') && process.env.AGLIT_LOCAL_GUEST === '1';
+    const nativeComputer = !miniComputer && (process.argv.includes('--computer-use') ||
+      Boolean(require('../../../../shared/desktop-environment.cjs').packagedDescriptor()));
+    const developmentDeviceId = nativeComputer || miniComputer ? null : resolveDevelopmentSquadRoutingDeviceId(this.storageManager.userDataPath);
     if (developmentDeviceId && !nativeComputer) return developmentDeviceId;
     const systemSettingsService = await this.resolveSystemSettingsService();
     const rawManagedOverrides = getManagedRemoteAccessDeviceOverrides();
@@ -1009,13 +1009,18 @@ export class RemoteAccessService extends EventEmitter {
           .then(value => (typeof value === 'string' ? value.trim() : ''))
           .catch(() => '')) ||
         '';
-      if (nativeComputer) {
+      const boundIdentity = nativeComputer || miniComputer;
+      if (miniComputer) {
+        remoteAccessDeviceId = await this.resolveMiniComputerDeviceId(systemSettingsService, remoteAccessDeviceId);
+      } else if (nativeComputer) {
         remoteAccessDeviceId = require('../../../../shared/native-computer-identity.cjs').resolveNativeComputerIdentity(
           this.storageManager.userDataPath, getPublicApiBaseUrl(), remoteAccessDeviceId || undefined);
       }
-      if (!remoteAccessDeviceId || nativeComputer &&
+      if (!remoteAccessDeviceId || boundIdentity &&
           await systemSettingsService.getSetting<string>('remoteAccessDeviceId') !== remoteAccessDeviceId) {
-        remoteAccessDeviceId = remoteAccessDeviceId || getHardwareDeviceId();
+        // A fresh install gets its own random identity; existing installs keep
+        // the id saved above. Never derive one from the hostname.
+        remoteAccessDeviceId = remoteAccessDeviceId || crypto.randomUUID();
         try {
           await systemSettingsService.updateSettings({
             remoteAccessDeviceId,
@@ -1029,8 +1034,28 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
     }
-    if (nativeComputer && !systemSettingsService) throw Error('Native computer settings are unavailable');
-    return remoteAccessDeviceId || getHardwareDeviceId();
+    if ((nativeComputer || miniComputer) && !systemSettingsService) throw Error('Native computer settings are unavailable');
+    return remoteAccessDeviceId || (this.unsavedDeviceId ??= crypto.randomUUID());
+  }
+
+  private unsavedDeviceId?: string;
+  private miniComputerOwnerSha256?: string;
+
+  /** One random identity per VM enrolment; see resolveMiniComputerIdentity. */
+  private async resolveMiniComputerDeviceId(settings: SystemSettingsService, saved: string): Promise<string> {
+    this.miniComputerOwnerSha256 ??= require('../../../../../cli/src/mini-computer-installation.cjs').readContext().ownerSha256 as string;
+    const owner = await this.storageManager.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+    const published = Boolean(saved) && (owner?.deviceId === saved || (await settings.getSettings()).enableAnywhereAccess === true);
+    const { deviceId, rotated } = require('../../../../shared/native-computer-identity.cjs').resolveMiniComputerIdentity(
+      this.storageManager.userDataPath, this.miniComputerOwnerSha256, saved || undefined, published) as { deviceId: string; rotated: boolean };
+    if (rotated) {
+      // This profile now belongs to a different VM enrolment: it must not act
+      // as the computer that was registered before.
+      await this.storageManager.delete('computer-use', 'registration-owner');
+      await this.storageManager.delete('computer-use', 'team');
+      await settings.updateSettings({ enableAnywhereAccess: false });
+    }
+    return deviceId;
   }
 
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {

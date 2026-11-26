@@ -1,6 +1,5 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import * as crypto from 'crypto';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
@@ -10,27 +9,13 @@ import * as os from 'os';
 // =============================================================================
 
 /**
- * Generate the hardware hash used only to seed first registration and report diagnostics.
- * Uses hostname, platform, and arch to create a consistent identifier
- * that persists across app restarts but is unique per machine.
+ * The computer's display name for registration. Its device id is resolved by
+ * RemoteAccessService.getRegisteredDeviceId: a random identity bound to this
+ * install (and to its VM), never a hash of the hostname.
  */
-export function getHardwareDeviceId(): string {
-  const parts = [os.hostname(), os.platform(), os.arch()];
-  return crypto.createHash('sha256').update(parts.join(':')).digest('hex').slice(0, 16);
-}
-
-/**
- * Get full device info for registration.
- */
-export function getDeviceInfo(employeeName: string): {
-  deviceId: string;
-  deviceName: string;
-} {
+export function getDeviceInfo(employeeName: string): { deviceName: string } {
   if (!employeeName?.trim()) throw new Error('Employee profile name required');
-  return {
-    deviceId: getHardwareDeviceId(),
-    deviceName: employeeName.trim(),
-  };
+  return { deviceName: employeeName.trim() };
 }
 
 export function getManagedRemoteAccessDeviceOverrides(): {
@@ -320,7 +305,6 @@ const resolveRootStoragePath = (): string => {
 };
 
 export async function getDetailedDeviceInfo(employeeName: string): Promise<{
-  deviceId: string;
   deviceName: string;
   platform: RegisteredDevicePlatform;
   specs: RegisteredDeviceSpecs;

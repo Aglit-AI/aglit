@@ -101,3 +101,59 @@ Sign-in, `register-local-device` and `enable` run in the computer's own runtime
 for a VM exactly as for this machine; the Host-owned restriction goes; the Mac
 guest's publishing flag follows the owner's Anywhere Access choice instead of
 being forced off. Sections B to E below record what changed.
+
+## B. Identity: one random identity per install, and per VM
+
+### Before
+
+`RemoteAccessService.resolveRegisteredDeviceId`
+(`packages/desktop-app/api/src/services/remote/remote-access-service.ts`) picked a
+computer's id in this order:
+
+1. a managed-device override (packaged managed runtimes only);
+2. the saved `remoteAccessDeviceId` setting;
+3. for "this machine" (`--computer-use`, or a packaged Dev/Staging build):
+   `resolveNativeComputerIdentity` (`packages/desktop-app/shared/native-computer-identity.cjs`),
+   a random UUID kept per OS user and account server;
+4. otherwise `getHardwareDeviceId()` from `registered-device-info.ts`:
+   `sha256(hostname:platform:arch)` cut to 16 hex characters, saved into the
+   setting on first use.
+
+A mini computer is launched with `--aglit-mini-computer-cli` and an empty
+`AGLIT_REMOTE_ACCESS_DEVICE_ID` (`mini-computer-environment.ts:15-16`), so on a
+Production runtime it fell through to step 4. Every VM made from the same image
+has the same hostname, platform and chip, so two different mini computers on one
+Mac both saved `15276bb488391658`. Its status file also shows that id, or
+`mini-computer:<owner sha256>` before anything has asked for one
+(`mini-computer-cli.ts:56`).
+
+### After
+
+- **VM computer.** Its id comes from `resolveMiniComputerIdentity`
+  (`native-computer-identity.cjs`), stored in the VM's own profile as
+  `mini-computer-identity.json` (0600) together with the SHA-256 of the VM's
+  private enrolment record `native-local-owner.json`. That record is written once
+  per VM by the Host and carries the VM's own `vmId` and `enrollmentRevision`
+  (`packages/cli/src/mini-computer-installation.cjs` `readContext`), so the
+  identity is bound to this install and to this VM.
+  - First run: a new random UUID, unless this computer had already published
+    itself under its saved id (a `registration-owner` record for that id, or
+    Anywhere Access on), in which case that id is kept. No mini computer could
+    publish before phase 2 (section A), so in practice every existing mini
+    computer moves from the hostname hash to its own UUID; nothing registered
+    changes.
+  - Later runs: the same UUID.
+  - If the enrolment record no longer matches (a copied disk or a re-enrolled
+    VM), the computer gets a new UUID and drops `registration-owner`, its team
+    record and Anywhere Access, so it can never act as the computer that was
+    registered before.
+- **This machine.** Unchanged: `resolveNativeComputerIdentity` still keeps the
+  saved id, so every registered native computer keeps its identity.
+- **Anything else** (an ordinary install without Computer Use): keeps its saved
+  id; a new install gets a random UUID instead of the hostname hash.
+- `getHardwareDeviceId()` is removed, together with the `persistentDeviceIdHash`
+  diagnostic field of the Anywhere Access tool, which was its only other use.
+
+Run on Agle with a scratch profile: a fresh VM profile with the old hash saved
+got a UUID; a second run returned the same UUID; a different enrolment hash
+rotated it; a published install kept `e0677a88-…`. The identity file is 0600.

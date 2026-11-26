@@ -4,7 +4,7 @@ import { container } from 'tsyringe';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
-import { getDeviceInfo, RemoteAccessService } from '../../../../remote/remote-access-service';
+import { RemoteAccessService } from '../../../../remote/remote-access-service';
 
 type AnywhereAccessAction =
   | 'enable_anywhere_access'
@@ -121,13 +121,11 @@ export class AnywhereAccessTool extends BaseTool {
     )) as RemoteUserAccessResponse;
     const status = remoteStatus.status ?? {};
     if (!status.deviceName?.trim()) throw new Error('Employee profile name unavailable');
-    const localDeviceInfo = getDeviceInfo(status.deviceName);
 
     const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
     return {
       employeeId: employee.id,
       deviceId: await container.resolve(RemoteAccessService).getRegisteredDeviceId(),
-      persistentDeviceIdHash: localDeviceInfo.deviceId,
       deviceName: status.deviceName,
       enabled: status.enabled === true,
       tunnelUrl: typeof status.tunnelUrl === 'string' ? status.tunnelUrl : undefined,
