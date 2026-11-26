@@ -216,6 +216,82 @@ async function waitForChat(configPath, request, employeeId, sessionId, timeout) 
   }
 }
 
+// The roster is read live from every enrolled computer, so a computer whose app is
+// restarting, or one dropped relay request, hides its employees from a single read.
+// Read again before giving up, then name the computer and the reason.
+const refusedAdvisory = /enrollment_pairing_required|enrollment_restore_denied|Complete existing private-device authentication/;
+function unavailableReason(advisory) {
+  const text = String(advisory ?? '').replace(/\s+/g,' ').trim();
+  if (/enrollment_pairing_required|enrollment_restore_denied/.test(text))
+    return 'refused this computer’s key and must be paired with it again (Console → that computer → pair using its local code)';
+  if (/Complete existing private-device authentication/.test(text)) return 'is waiting for its Remote Access code from this computer';
+  if (/receiver_failed|HTTP 5\d\d/.test(text)) return 'is not answering: its Aglit app is restarting or not running';
+  if (/abort|timed? ?out/i.test(text)) return 'did not answer in time: it is offline, asleep or busy';
+  if (/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket|network/i.test(text)) return 'could not be reached over the network';
+  return 'is unavailable (' + text.slice(0,200) + ')';
+}
+function knownEmployeesPath(configPath) { return require('node:path').join(require('node:path').dirname(configPath),'employee-devices.json'); }
+// Names and device IDs from the last successful roster. Only used to name the
+// unreachable computer; routing and access always come from a live roster.
+function readKnownEmployees(configPath) {
+  try {
+    const value = JSON.parse(require('node:fs').readFileSync(knownEmployeesPath(configPath),'utf8'));
+    return value?.version === 1 && value.employees && typeof value.employees === 'object' ? value.employees : {};
+  } catch { return {}; }
+}
+function rememberEmployees(configPath, known, rows) {
+  let changed = false;
+  for (const row of rows) {
+    if (typeof row.employee_id !== 'string' || typeof row.device_id !== 'string') continue;
+    const name = typeof row.name === 'string' ? row.name.slice(0,100) : null;
+    const previous = known[row.employee_id];
+    if (previous?.deviceId === row.device_id && previous.name === name) continue;
+    known[row.employee_id] = {deviceId:row.device_id,name}; changed = true;
+  }
+  if (!changed) return;
+  try {
+    const fs = require('node:fs'), file = knownEmployeesPath(configPath), temporary = file+'.'+process.pid+'.tmp';
+    fs.writeFileSync(temporary,JSON.stringify({version:1,employees:known}),{mode:0o600});
+    fs.renameSync(temporary,file);
+  } catch { /* A missing cache only makes the next failure message less specific. */ }
+}
+async function resolveEmployeeDevice(call, configPath, target) {
+  const known = readKnownEmployees(configPath), delays = [0,1500,4000];
+  let roster, rows = [], attempts = 0;
+  for (const delay of delays) {
+    if (delay) await new Promise(resolve => setTimeout(resolve,delay));
+    attempts++;
+    roster = await call('p1_employee',{action:'list'});
+    const reachable = [...(roster.employees ?? []), ...(roster.teammates ?? [])].filter(row => row.device_id);
+    rememberEmployees(configPath,known,reachable);
+    rows = reachable.filter(row => row.employee_id === target);
+    if (rows.length) break;
+    // Only a computer that may answer the next read is worth another read.
+    const last = known[target], unavailable = roster.unavailable_devices ?? [];
+    const candidates = last ? unavailable.filter(row => !row.device_id || row.device_id === last.deviceId) : unavailable;
+    if (!candidates.some(row => !refusedAdvisory.test(String(row.advisory ?? '')))) break;
+  }
+  const devices = [...new Set(rows.map(row => row.device_id))];
+  if (devices.length === 1) {
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(devices[0])) throw Error('The employee’s computer has an invalid device ID. Check aglit devices list.');
+    return devices[0];
+  }
+  if (devices.length > 1)
+    throw Error('Employee '+target+' is registered on '+devices.length+' computers: '+
+      rows.map(row => (row.name || 'unnamed')+' ('+row.device_id+')').join(', ')+
+      '. Remove the stale registration in Console → Devices, then retry.');
+  const unavailable = roster?.unavailable_devices ?? [], last = known[target];
+  const tried = attempts > 1 ? ' Tried '+attempts+' times.' : '';
+  const own = last && unavailable.find(row => row.device_id === last.deviceId);
+  if (own) throw Error((last.name || own.device_name || 'That employee’s computer')+' '+unavailableReason(own.advisory)+'.'+tried+' Device '+last.deviceId+'.');
+  const account = unavailable.find(row => !row.device_id);
+  if (account) throw Error('This computer could not read the account’s computers ('+String(account.advisory ?? '').slice(0,200)+').'+tried+' Retry shortly.');
+  if (unavailable.length)
+    throw Error('No reachable computer has employee '+target+'.'+tried+' Unreachable now: '+
+      unavailable.map(row => (row.device_name || row.device_id)+' '+unavailableReason(row.advisory)).join('; ')+'.');
+  throw Error('No enrolled computer has employee '+target+'. Check the ID with aglit employees list.');
+}
+
 async function managementCommand(configPath, control, command, argument, values, question) {
   validate(command,argument,values);
   if (command.startsWith('access-')) return control(command === 'access-status' ? 'status' : command.slice(7));
@@ -261,12 +337,7 @@ async function managementCommand(configPath, control, command, argument, values,
     const messageId = sending ? values['request-id'] || require('node:crypto').randomUUID() : undefined;
     if (target !== employee) {
       if (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1') throw Error('The selected device does not own that employee.');
-      const roster = await call('p1_employee',{action:'list'});
-      const devices = new Set([...(roster.employees ?? []), ...(roster.teammates ?? [])]
-        .filter(row => row.employee_id === target && row.device_id).map(row => row.device_id));
-      const [device] = devices;
-      if (devices.size !== 1 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(device))
-        throw Error('No unique authorized device is available for that employee.');
+      const device = await resolveEmployeeDevice(call,configPath,target);
       const {name} = require('./environment.cjs').current();
       const launcher = name === 'production' ? 'aglit' : 'aglit-'+name;
       const remote = ['chats',command.slice(6),...(argument ? [argument] : []),'--employee',target];
@@ -283,7 +354,15 @@ async function managementCommand(configPath, control, command, argument, values,
       const invocation = 'AGLIT_CLI_CHAT_LOCAL_ONLY=1 '+launcher+' --environment '+name+' '+remote.join(' ');
       const shell = 'PATH="$HOME/.local/bin:$PATH"; '+invocation;
       if (sending) process.stderr.write('Chat request '+messageId+'\n');
-      await require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
+      const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
+      // A thrown error means the private connection never opened, so nothing ran on
+      // the other computer and nothing was sent. Open it once more; a command that
+      // ran and failed reports through its exit code instead and is not repeated.
+      await forward().catch(async error => {
+        if (/Remote Access code|security code|macOS client/.test(error?.message ?? '')) throw error;
+        await new Promise(resolve => setTimeout(resolve,2000));
+        return forward();
+      });
       return {forwarded:true};
     }
     if (command === 'chats-wait') return values.any
