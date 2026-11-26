@@ -138,6 +138,9 @@ $defs:
           unpublished: {type: integer}
           integration_ahead_of_base: {type: integer}
           local_changes: {type: integer}
+          auto_resolved:
+            type: array
+            items: {type: object, required: [path, reason], properties: {path: {type: string}, reason: {type: string}}}
           fetch_error: {type: string}
           origin_url: {type: string, description: 'Credential-free origin URL, used to suggest registering the project''s package Pipelines.'}
           resolve_tooling: {type: boolean}
@@ -147,6 +150,9 @@ $defs:
             properties:
               updates: {type: integer}
               merged_local: {type: integer}
+              auto_resolved:
+                type: array
+                items: {type: object, required: [path, reason], properties: {path: {type: string}, reason: {type: string}}}
               conflicts: {$ref: '#/$defs/P1SystemCheckoutConflicts'}
           stale:
             type: array
@@ -184,6 +190,9 @@ $defs:
           head: {type: string}
           previous_head: {type: string}
           merging: {type: string}
+          auto_resolved:
+            type: array
+            items: {type: object, required: [path, reason], properties: {path: {type: string}, reason: {type: string}}}
           conflicts: {$ref: '#/$defs/P1SystemCheckoutConflicts'}
       range_merge:
         type: object

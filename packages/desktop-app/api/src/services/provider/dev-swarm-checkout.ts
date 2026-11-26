@@ -138,15 +138,19 @@ export async function inspectDevSwarmCheckout(projectPath: string) {
   const integrationTip = await tip(projectPath, `refs/remotes/origin/${names.integrationBranch}`);
   if (!head) throw new DevSwarmReviewError('This checkout has no commits yet.');
   const gitDir = resolve(projectPath, await git(projectPath, 'rev-parse', '--git-dir'));
-  let preview: { updates: number; merged_local: number; conflicts: ReturnType<typeof conflictsOf> } | undefined;
+  let preview: { updates: number; merged_local: number; auto_resolved: { path: string; reason: string }[]; conflicts: ReturnType<typeof conflictsOf> } | undefined;
   if (baseTip && names.branch === names.integrationBranch) {
     const result = advanceSharedCheckout({ root: projectPath, merge: `origin/${names.baseBranch}`, dryRun: true, hooks: false });
     preview = {
       updates: result.plan.filter((item: { action: string }) => item.action !== 'index').length,
       merged_local: result.plan.filter((item: { action: string }) => item.action === 'merge').length,
+      auto_resolved: result.autoResolved,
       conflicts: conflictsOf(result),
     };
   }
+  const resolutionRecord = await readFile(join(gitDir, 'aglit-auto-resolved.json'), 'utf8').then(raw => { try { return JSON.parse(raw); } catch { return null; } }).catch(() => null);
+  const autoResolved = Array.isArray(resolutionRecord?.paths) ? resolutionRecord.paths.filter((item: { path?: unknown; reason?: unknown }) =>
+    typeof item?.path === 'string' && typeof item?.reason === 'string') : [];
   const gitHelper = shared.createGit(projectPath, {}, { hooks: false });
   const dirty = (await git(projectPath, 'status', '--porcelain', '-uall').catch(() => '')).split('\n').filter(Boolean).length;
   return {
@@ -161,6 +165,7 @@ export async function inspectDevSwarmCheckout(projectPath: string) {
     unpublished: integrationTip ? await count(projectPath, `${integrationTip}..HEAD`) : 0,
     integration_ahead_of_base: baseTip && integrationTip ? await count(projectPath, `${baseTip}..${integrationTip}`) : 0,
     local_changes: dirty,
+    auto_resolved: autoResolved,
     preview,
     stale: (shared.staleFiles(gitHelper, projectPath) as { path: string; commit: string }[]).slice(0, 200),
     leases: (shared.listLeases(gitDir) as { id: string; paths: string[]; owner: string; reason: string; expires_at: string }[])
@@ -189,11 +194,13 @@ export async function syncDevSwarmCheckout(projectPath: string, expectedBaseTip?
     throw new DevSwarmReviewError(`${created ? `Created ${names.integrationBranch} on origin from ${names.baseBranch}. ` : ''}This checkout is on ${names.branch ?? 'a detached HEAD'}, not ${names.integrationBranch}; switch it to ${names.integrationBranch} to sync.`);
   }
   const before = await tip(projectPath, 'HEAD');
+  const autoResolved: { path: string; reason: string }[] = [];
   for (const ref of [`origin/${names.integrationBranch}`, `origin/${names.baseBranch}`]) {
     if (!await tip(projectPath, `refs/remotes/${ref}`)) continue;
     const result = advanceSharedCheckout({ root: projectPath, merge: ref, hooks: false, label: `project page sync with ${ref}` });
+    autoResolved.push(...result.autoResolved);
     if (result.conflicts.length) {
-      return { synced: false, pushed: false, head: await tip(projectPath, 'HEAD') ?? undefined, conflicts: conflictsOf(result), merging: ref };
+      return { synced: false, pushed: false, head: await tip(projectPath, 'HEAD') ?? undefined, conflicts: conflictsOf(result), auto_resolved: autoResolved, merging: ref };
     }
   }
   const head = await tip(projectPath, 'HEAD');
@@ -206,7 +213,7 @@ export async function syncDevSwarmCheckout(projectPath: string, expectedBaseTip?
       push_error = (error instanceof Error ? error.message.split('\n').filter(Boolean).pop() : 'push refused')?.slice(0, 300);
     }
   }
-  return { synced: true, pushed, push_error, head: head ?? undefined, previous_head: before ?? undefined, conflicts: [] };
+  return { synced: true, pushed, push_error, head: head ?? undefined, previous_head: before ?? undefined, conflicts: [], auto_resolved: autoResolved };
 }
 
 type BuildCheck = { state: 'running' | 'pending' | 'passed' | 'failed' | 'unavailable'; tree?: string; current?: string | null;

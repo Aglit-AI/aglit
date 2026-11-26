@@ -71,7 +71,6 @@ function mergeCommit(git, head, ref, branch, resolutions = {}) {
   if (result.status !== 0) {
     if (result.status !== 1 || !/^[a-f0-9]{40}$/.test(tree)) throw Error(`git merge-tree failed: ${String(result.stderr).trim()}`);
     const conflicted = [...new Set(lines.slice(1).filter(Boolean))];
-    const base = git.text(['merge-base', head, other]);
     const blobAt = (commit, file) => {
       const line = git.text(['ls-tree', commit, '--', file]);
       return line ? { mode: line.split(/\s+/)[0], blob: line.split(/\s+/)[2] } : null;
@@ -79,18 +78,10 @@ function mergeCommit(git, head, ref, branch, resolutions = {}) {
     const upstreamEntry = new Map();
     for (const file of conflicted) {
       if (Object.hasOwn(resolutions, file)) continue;
-      const ours = blobAt(head, file);
-      if (ours && ['100644', '100755'].includes(ours.mode) &&
-          publishedEntries(git, base, other, file).has(`${ours.mode}:${ours.blob}`)) {
-        upstreamEntry.set(file, blobAt(other, file));
-        autoResolved.push({ path: file, reason: `${branch.replace(/^refs\/heads\//, '')}'s version was already published in ${ref}` });
-      }
-    }
-    for (const file of conflicted) {
-      if (!Object.hasOwn(resolutions, file) && !upstreamEntry.has(file)) {
-        upstreamEntry.set(file, blobAt(other, file));
-        autoResolved.push({ path: file, reason: 'incoming published version wins the branch merge' });
-      }
+      // The integration branch holds committed agent work. A base sync may add
+      // master history, but must not replace that work with the incoming file.
+      upstreamEntry.set(file, blobAt(head, file));
+      autoResolved.push({ path: file, reason: 'kept the current branch version in the merge' });
     }
     const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-resolve-'));
     try {
@@ -213,6 +204,12 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
     git.run(['update-index', '-q', '--refresh'], { allowFail: true });
     git.run(['update-ref', '-m', `advance-shared-checkout: ${label ?? merge ?? targetRef}`, branch, result.target, head]);
     result.advanced = true;
+    if (result.autoResolved.length) {
+      const file = path.join(gitDir, 'aglit-auto-resolved.json');
+      const temp = file + '.' + process.pid;
+      fs.writeFileSync(temp, JSON.stringify({ commit: result.target, paths: result.autoResolved }));
+      fs.renameSync(temp, file);
+    }
     return result;
   } finally {
     release();
@@ -225,7 +222,7 @@ if (require.main === module) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const result = advanceSharedCheckout({ ...opts, root: repoRoot() });
-    for (const item of result.autoResolved) console.log(`  took the published version: ${item.path} (${item.reason})`);
+    for (const item of result.autoResolved) console.log(`  auto-resolved: ${item.path} (${item.reason})`);
     if (result.conflicts.length) {
       console.error(`Not advancing ${result.branch}; ${result.conflicts.length} path(s) need their owner first:\n  ${result.conflicts.map(item => `${item.path} (${item.reason})`).join('\n  ')}`);
       if (result.conflicts.some(item => item.kind === 'merge')) console.error('Resolve them with --resolve <path>=<file> (committed content), under a path lease.');
