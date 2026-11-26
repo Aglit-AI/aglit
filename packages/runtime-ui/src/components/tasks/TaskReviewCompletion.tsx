@@ -4,8 +4,8 @@ import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { p1_todoTools } from '../../generated/tool-client';
 import { normalizeTodos } from '../chat/dialog/useChatTodo';
-import { InlineCompletionProof } from './InlineCompletionProof';
-import { preferredCompletionProof } from './completionProofPreference';
+import { CompletionProofGallery } from './InlineCompletionProof';
+import { completionProofs } from './completionProofPreference';
 import { Check, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useUpdateTask } from '../../hooks/useTasks';
 import { humanReviewCompletion } from './taskStatus';
@@ -77,7 +77,7 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, onVerified,
       const todos = response.success && response.data ? response.data as { todos?: unknown[]; items?: unknown[] } : null;
       const raw = todos?.todos ?? todos?.items;
       if (!Array.isArray(raw)) throw new Error('Completion proof could not be loaded.');
-      return preferredCompletionProof(normalizeTodos(raw)) ?? null;
+      return completionProofs(normalizeTodos(raw));
     },
   });
 
@@ -85,8 +85,7 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, onVerified,
     { taskId, employeeId, deviceId: deviceId || undefined, updates } as Parameters<typeof reviewMutation.mutate>[0],
     { onSuccess, onError: error => onError?.(error.message) });
   return <div className={className}>
-    {!verified && proofQuery.data && <InlineCompletionProof key={proofQuery.data.id}
-      proof={proofQuery.data} deviceId={deviceId} employeeId={employeeId} />}
+    {!verified && proofQuery.data && <CompletionProofGallery proofs={proofQuery.data} deviceId={deviceId} employeeId={employeeId} />}
     {!verified && proofQuery.isError && <p role="alert" className="text-xs">Completion proof could not be loaded.</p>}
     {verified
       ? <ReviewRating busy={reviewMutation.isPending} onRate={good => update({ resolutionNote: ratingNote(good) }, () => onCompleted?.())} />
