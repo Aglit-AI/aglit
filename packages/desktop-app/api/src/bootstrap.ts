@@ -403,6 +403,8 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // with no admitted native installation does not become a filesystem host.
   void employeeManagementService.getInstalledEmployee().then(async () => {
     folderSync(storageManager);
+    const { startHostHealthMonitor } = await import('./services/core/host-health-monitor');
+    startHostHealthMonitor(storageManager);
     const { startCodexMemoryBackendLifecycle } = await import('./services/provider/codex-memory-backend-server');
     startCodexMemoryBackendLifecycle(storageManager);
     const { startDevSwarmAutosync } = await import('./services/provider/dev-swarm-autosync');
