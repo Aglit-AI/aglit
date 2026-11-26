@@ -15,6 +15,7 @@ import { updateSessionTitle } from '../chat/chat-history-service';
 import { emitEventToSession, hasProviderInvocationOwnerForSession, setSessionTitle } from '../chat/chat-orchestrator-service';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { withoutSecretFields } from '../tool/sensitive-tool-result';
 import { TaskService } from '../task/task-service';
 import { parseTaskCreationAudience } from '../task/task-creation-audience';
 import type { ReassignmentProject } from '../devices/task-reassignment-project';
@@ -581,6 +582,10 @@ export async function dispatchEmployeeTool(
     });
   }
 
+  // The direct caller receives the result as returned. The chat timeline and
+  // viewer events get a copy without secret fields, so a saved secret cannot be
+  // read back from history or seen by anyone watching the chat.
+  const recordedResult = withoutSecretFields(result);
   // Extract displayName from result._meta if available (e.g., p1_custom returns the actual tool name)
   const resultMeta = result && typeof result === 'object' && (result as any)._meta;
   const resolvedDisplayName =
@@ -597,7 +602,7 @@ export async function dispatchEmployeeTool(
     toolName,
     displayName: resolvedDisplayName,
     arguments: args,
-    result,
+    result: recordedResult,
     isError: result?.isError === true,
     timestamp: new Date().toISOString(),
     metadata: {
@@ -642,7 +647,7 @@ export async function dispatchEmployeeTool(
       employeeId,
       toolName,
       args,
-      mcpResult,
+      recordedResult as CallToolResult,
       sessionPath,
       {
         toolExecutionId,

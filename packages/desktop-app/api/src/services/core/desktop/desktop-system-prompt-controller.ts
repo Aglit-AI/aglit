@@ -451,6 +451,11 @@ export class DesktopSystemPromptController {
       const before = await this.current(original);
       if (!before || before === 'unlocked' || before.fingerprint !== original.fingerprint)
         return outcome("stale_challenge");
+      // The security command-line tool prints the item it is allowed to read.
+      // Releasing an item to it is a person's decision, never an automatic answer.
+      if (response === "allow_once" &&
+          /(?:^|[\s“"'])security[”"']? wants to (?:use|access)\b/i.test(original.prompt.text ?? ""))
+        return outcome("authentication_required");
       if (response === "allow_once" && original.field) {
         if (original.prompt.credential_type !== "system") return outcome("authentication_required");
         if (!passwordUnlock) {

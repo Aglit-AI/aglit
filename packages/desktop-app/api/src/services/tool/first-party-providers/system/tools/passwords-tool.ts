@@ -531,6 +531,11 @@ export class PasswordsTool extends BaseTool {
         (action !== 'share_keychain' && !keychainWrite && (args.keychain_item !== undefined || args.keychain_account !== undefined)) ||
         (action !== 'get_shared' && args.team_id !== undefined)) return this.createErrorResult('Invalid password tool input');
     if (action !== 'get') {
+      // Team computers fetch a shared credential over the signed channel, which has
+      // no chat. A caller with a chat never needs the value: it uses get and a
+      // protected fill. Refusing here keeps it out of that chat altogether.
+      if (action === 'get_shared' && context?.sessionId)
+        return this.createErrorResult('get_shared serves team computers only. Use get for a credential_id, then a protected fill.');
       if (!context?.employeeId || (!context.sessionId &&
           (action !== 'get_shared' || !context.userId)))
         return this.createErrorResult('Original employee session required');
@@ -601,8 +606,8 @@ export class PasswordsTool extends BaseTool {
           team_id:teamId, source_device_id:getLocalSessionDeviceId() } :
           {success:false, website, username:requested ?? '', reason:'credential_not_configured'};
         // The requesting computer reads the value from the structured result on the
-        // signed channel. The visible text, which a model or a chat history can see,
-        // never carries it: a caller with a chat uses get and its protected reference.
+        // signed channel. The result text does not repeat it. Chat callers are refused
+        // above, and recorded copies of sensitive results drop secret fields.
         const { password: _withheld, ...visible } = result as typeof result & { password?: string };
         const text = credential
           ? JSON.stringify({ ...visible, shared: true, next: 'Use action get for a credential_id, then a protected fill.' })
