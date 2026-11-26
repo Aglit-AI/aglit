@@ -261,7 +261,12 @@ async function resolveEmployeeDevice(call, configPath, target) {
   for (const delay of delays) {
     if (delay) await new Promise(resolve => setTimeout(resolve,delay));
     attempts++;
-    roster = await call('p1_employee',{action:'list'});
+    try {
+      roster = await call('p1_employee',{action:'list'});
+    } catch (error) {
+      if (attempts === delays.length || ![502,503,504].includes(error?.status)) throw error;
+      continue;
+    }
     const reachable = [...(roster.employees ?? []), ...(roster.teammates ?? [])].filter(row => row.device_id);
     rememberEmployees(configPath,known,reachable);
     rows = reachable.filter(row => row.employee_id === target);
