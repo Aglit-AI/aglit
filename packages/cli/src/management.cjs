@@ -226,6 +226,10 @@ async function managementCommand(configPath, control, command, argument, values,
   const directory = await request({method:'GET',path:'/agents'});
   const employee = id(directory.installedEmployeeId,'installed employee');
   let sessionId = values['source-session'];
+  // A chat's terminal names its chat. Pipeline changes from it are the chat's,
+  // so approved Production steps can tell an agent's cancel from its owner's.
+  if (sessionId === undefined && command.startsWith('pipelines-') && process.env.AGLIT_EMPLOYEE_ID === employee &&
+      /^[A-Za-z0-9-]{8,128}$/.test(process.env.AGLIT_SESSION_ID || '')) sessionId = process.env.AGLIT_SESSION_ID;
   const call = (name,args,risk) => callInstalledTool(request,employee,'CLI '+command.replaceAll('-',' '),name,args,risk,sessionId);
   if (command === 'chats-wait' && values.any) {
     let employees = [...new Set([].concat(values.employee ?? employee))];

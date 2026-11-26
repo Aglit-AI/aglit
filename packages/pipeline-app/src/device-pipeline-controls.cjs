@@ -203,10 +203,37 @@ function retireIdleRun(run, now, reason) {
 
 // Only the service's serialized mutation boundary calls these controls.
 // A retry keeps the frozen run and never replays an attempt without closure.
+// Who asked for a cancel. A chat (or its CLI) carries its session id; the
+// Console and a terminal outside any chat are the account owner acting directly.
+// Older callers pass nothing: recorded as unknown and treated as before.
+const PROTECTED_CANCEL='An approved Production step can be cancelled only by the person who approved it or the chat that requested it';
+function cancelActor(actor){
+  const text=(value,max)=>typeof value==='string'&&value.trim()&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value)?value.trim():undefined;
+  const kind=['agent','person'].includes(actor?.kind)?actor.kind:'unknown';
+  const sessionId=kind==='agent'?text(actor.sessionId,128):undefined;
+  return {kind:kind==='agent'&&!sessionId?'unknown':kind,...(text(actor?.email,320)?{email:text(actor.email,320)}:{}),
+    ...(sessionId?{sessionId}:{}),...(text(actor?.employeeId,128)?{employeeId:text(actor.employeeId,128)}:{}),
+    ...(text(actor?.via,32)?{via:text(actor.via,32)}:{}),at:new Date().toISOString()};
+}
+// An approved Production step (a manual-approval stage this run was promoted
+// for, including a deployment's own target) refuses a chat's cancel unless that
+// chat requested the approval or deployment. Its approver cancels in person.
+function assertCancelAllowed(run,keys,actor){
+  if(actor.kind!=='agent')return;
+  for(const key of keys){
+    const command=run.commands.find(item=>item.id===key),node=run.nodes.find(item=>item.key===key);
+    if(!command||!node||['succeeded','skipped'].includes(command.status)||command.cancelRequestedAt)continue;
+    if(node.manualApproval!==true||!isRunPromoted(run,key))continue;
+    const requester=run.promotions[key].requestedBySession??(run.deployment?.stage===key?run.deployment.requestedBySession:undefined);
+    if(requester===undefined||requester!==actor.sessionId)throw conflict(PROTECTED_CANCEL);
+  }
+}
 function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now}) {
   return {
     async promoteRun(id,input) {
-      if (!input || Object.keys(input).sort().join(',')!=='environment,expectedRevision,requestId,requestedBy,runId,sourceCommit' ||
+      const promotionKeys=Object.keys(input||{}).filter(key=>key!=='requestedBySession').sort().join(',');
+      if (!input || promotionKeys!=='environment,expectedRevision,requestId,requestedBy,runId,sourceCommit' ||
+          input.requestedBySession!==undefined&&(typeof input.requestedBySession!=='string'||!input.requestedBySession||input.requestedBySession.length>128) ||
           !requestId(input.requestId) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision<0 ||
           typeof input.requestedBy!=='string' || !input.requestedBy || !/^[a-f0-9]{40}$/.test(input.sourceCommit))
         throw Error('Invalid pipeline promotion request');
@@ -227,7 +254,8 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(nodes.some(node=>isRunPromoted(run,node.key)))throw conflict('This candidate already has a one-time promotion');
       const approvedAt=now();
       run.promotions??={};
-      for(const node of nodes)run.promotions[node.key]={runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,approvedAt};
+      for(const node of nodes)run.promotions[node.key]={runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,
+        ...(input.requestedBySession?{requestedBySession:input.requestedBySession}:{}),approvedAt};
       run.promotionReceipts=[...(run.promotionReceipts||[]),{requestId:input.requestId,binding,commandIds:nodes.map(node=>node.key),approvedAt}];
       value.gateRevision=revision+1;
       saveRun(run);save();return publicRun(run);
@@ -271,13 +299,16 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       }
       save();return safePublicPipeline(value);
     },
-    cancelRun(id, runId) {
+    cancelRun(id, runId, requestedBy) {
       const value = pipeline(id);
       const run = getRunRecord(id, runId);
       if (run.cancelRequestedAt) return publicRun(run);
       if (!isOpenRun(value, runId) || run.imported || run.historicalOnly || run.completedAt)
         throw conflict('The selected run is no longer active. Refresh before cancelling.');
+      const actor = cancelActor(requestedBy);
+      assertCancelAllowed(run, run.commands.map(item => item.id), actor);
       run.cancelRequestedAt = now();
+      run.cancelRequestedBy = actor;
       run.status = 'waiting';
       run.waitReason = 'Cancellation requested; waiting for admitted work to close';
       skipCancelledCommands(run);
@@ -287,7 +318,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       save();
       return publicRun(run);
     },
-    cancelCommand(id, runId, commandId, expectedAttemptId) {
+    cancelCommand(id, runId, commandId, expectedAttemptId, requestedBy) {
       const value = pipeline(id), run = getRunRecord(id, runId);
       if (!isOpenRun(value, runId) || run.imported || run.historicalOnly || run.completedAt || run.cancelRequestedAt)
         throw conflict('The selected run is no longer active. Refresh before cancelling.');
@@ -305,10 +336,13 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
           if (node.needs.some(key => affected.has(key))) affected.add(node.key);
         }
       } while (affected.size !== size);
+      const actor = cancelActor(requestedBy);
+      assertCancelAllowed(run, [...affected], actor);
       const requestedAt = now();
       for (const item of run.commands) {
         if (!affected.has(item.id) || ['succeeded', 'skipped'].includes(item.status) || item.cancelRequestedAt) continue;
         item.cancelRequestedAt = requestedAt;
+        item.cancelRequestedBy = actor;
         item.reason = item.id === commandId ? 'Step cancellation requested' : 'Dependency cancelled';
       }
       settleCancelledSteps(run);
@@ -372,4 +406,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleUnstartedBranchRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands};
+module.exports={PROTECTED_CANCEL,cancelActor,canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleUnstartedBranchRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands};
