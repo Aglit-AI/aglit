@@ -312,7 +312,6 @@ export function configureCustomerHostProfile(app: {
     // Preserve that identity across visible branding changes and app updates.
     app.setName('Aglit Mini Computer');
     // Freeze the root namespace before admitting any native child selector.
-    let qualificationScopeId:string|undefined;
     const storeMode=customerWindowsStoreMode();
     // AppData is virtualized in AppX. Keep VM enrollment in a private, persistent
     // user directory, shared by updates and distinct from the existing EXE profile.
@@ -333,25 +332,12 @@ export function configureCustomerHostProfile(app: {
       if(!isPrivateCustomerProfile(developmentRoot))throw Error('Private Mac development parent required');
       profile=path.join(developmentRoot,match[1]);
     }
-    if(process.platform==='win32'&&(process.argv.includes('--aglit-public-qualification')||process.env.AGLIT_CUSTOMER_PUBLIC_QUALIFICATION==='1')){
-      const {readMaintenance}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
-      const {hashFile}=require('../../host-setup-shared/src/native/customer-download-process.cjs');
-      const scope=readMaintenance().receipt;
-      if(scope.originalState==='existing-customer'){
-        const expected=path.join(app.getPath('appData'),CUSTOMER_HOST_PROFILE_NAME+' Qualification '+scope.scopeId);
-        if(scope.phase!=='active'||scope.profilePath!==expected||path.resolve(process.execPath)!==path.join(scope.appPath,'Aglit AI.exe')||
-          hashFile(process.execPath)!==scope.candidate.executableSha256||hashFile(path.join(process.resourcesPath,'app.asar'))!==scope.candidate.asarSha256||
-          hashFile(path.join(process.resourcesPath,'customer-host-entry.json'))!==scope.candidate.entrySha256)throw Error('Actual root-admitted public qualification required');
-        profile=expected;qualificationScopeId=scope.scopeId;
-      }
-    }
     if(miniComputer){
-      if(qualificationScopeId)throw Error('Original qualification cannot select another computer');
       profile=customerMiniComputers(root,()=>{if(!isPrivateCustomerProfile(root))throw Error('Original native Host owner required');}).read(miniComputer).profile;
     }
     try { fs.lstatSync(profile); profileWasAbsent=false; }
     catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; profileWasAbsent=true; }
-    if(process.platform==='win32'){if(!miniComputer)prepareWindowsCustomerHostProfile(profile,qualificationScopeId,storeMode);else {if(!isPrivateCustomerProfile(profile))throw Error('Original private mini computer profile required');if(storeMode)attestNativeCustomerWindowsPackageRoot();}}
+    if(process.platform==='win32'){if(!miniComputer)prepareWindowsCustomerHostProfile(profile,undefined,storeMode);else {if(!isPrivateCustomerProfile(profile))throw Error('Original private mini computer profile required');if(storeMode)attestNativeCustomerWindowsPackageRoot();}}
     else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) {
       const error = new Error('Customer profile must be a private canonical directory');
