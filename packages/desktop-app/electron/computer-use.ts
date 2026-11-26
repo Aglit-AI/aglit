@@ -343,13 +343,33 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   updateChatRecovery.start(interruptedChats);
   app.on('before-quit', updateChatRecovery.beforeQuit);
   app.once('will-quit', updateChatRecovery.stop);
+  let applicationRestartPending = false;
+  const activation = require('./computer-use-application.cjs');
+  const cancelApplicationRestart = () => {
+    if (!applicationRestartPending) return;
+    activation.cancelApplicationActivation(profile);
+    applicationRestartPending = false;
+  };
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
     preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
     checkpointChats: updateChatRecovery.checkpoint,
     stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
+    retirementFailed: () => {
+      if (!applicationRestartPending) return;
+      try {
+        activation.recordApplicationDeferral(profile, 'failed', {
+          message: 'Provider process exit was not confirmed; application activation cancelled',
+        });
+      } finally { cancelApplicationRestart(); }
+    },
     quit: () => {
+      // Schedule a relaunch only after provider retirement has succeeded.
+      if (applicationRestartPending) {
+        app.relaunch({ args: ['--computer-use'] });
+        applicationRestartPending = false;
+      }
       app.emit('before-quit-for-update');
       // Cleanup can be blocked on an active tool. Bound the exit transition.
       setTimeout(() => app.exit(0), 5000);
@@ -364,17 +384,17 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     relaunch: () => { setTimeout(() => {
       // Use the same pipeline hold, durable chat checkpoint and bounded provider
       // retirement as a CLI update. Active chats and viewers never veto relaunch.
-      const activation = require('./computer-use-application.cjs');
+      applicationRestartPending = true;
       void updateControl('update-prepare').then(result => {
         const quitting = 'quitting' in result && result.quitting;
         activation.recordApplicationDeferral(profile, quitting ? 'restarting' : 'deferred', result);
-        if (quitting) app.relaunch({ args: ['--computer-use'] });
-        else activation.cancelApplicationActivation(profile);
+        if (!quitting) cancelApplicationRestart();
       }).catch(error => {
         console.warn('[ComputerUseUpdate] Application restart preparation failed', error);
-        activation.recordApplicationDeferral(profile, 'failed', { message: String(error?.message || error) });
-        activation.cancelApplicationActivation(profile);
-      });
+        try {
+          activation.recordApplicationDeferral(profile, 'failed', { message: String(error?.message || error) });
+        } finally { cancelApplicationRestart(); }
+      }).catch(error => console.warn('[ComputerUseUpdate] Application activation rollback failed', error));
     }, 500); },
   });
   let trayTeam: { scope: string; name?: string; expiresAt: number } | undefined;
