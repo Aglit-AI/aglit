@@ -632,10 +632,14 @@ function createDevicePipelineService(options = {}) {
     const audit=(runId,action)=>{value.candidateAudit=[{requestId:input.requestId,binding,action,runId,origin,requestedBy:input.requestedBy,
       ...(input.reason?{reason:input.reason.trim()}:{}),at:now()},...(value.candidateAudit||[])].slice(0,openRuns.CANDIDATE_AUDIT_LIMIT);};
     // The candidate's own open run still waits at this stage: approve it there.
+    // A deployment run of an earlier stage (an urgent Staging release) carries this
+    // stage with its prerequisites, so it is approved there too. Only a run deployed
+    // to this very stage already holds its one-time approval.
     if(!input.rebuild)for(const runId of openRunIds(value)){
-      const run=getRunRecord(id,runId);if(run.sourceCommit!==input.sourceCommit||run.deployment)continue;
+      const run=getRunRecord(id,runId);if(run.sourceCommit!==input.sourceCommit||run.deployment?.stage===input.stage)continue;
       const command=run.commands.find(item=>item.id===input.stage),node=run.nodes.find(item=>item.key===input.stage);
       if(command?.status!=='pending'||command.attempts.length||command.cancelRequestedAt||!node)continue;
+      if(run.deployment&&node.needs.some(key=>!run.nodes.some(item=>item.key===key)))continue;
       if(node.manualApproval!==true){
         if((value.gates[node.key]??node.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
         throw conflict('This candidate is already queued for '+input.stage);
@@ -671,6 +675,11 @@ function createDevicePipelineService(options = {}) {
     }
     const target=definition.nodes.find(node=>node.key===input.stage);
     if(!target||target.workflow)throw conflict('Deploy target must be a stage');
+    // Desktop Production proves its paired build and prerequisites from the same run
+    // (pipeline-cli-origin-acceptance.cjs). A run of only this stage and its successors
+    // is refused on the runner after admission (2026-11-25), so refuse it here.
+    if(!input.rebuild&&target.needs.length&&target.command==='deploy'&&(target.packageSource??definition.packagePath)==='packages/desktop-app')
+      throw conflict('Desktop publication needs its prerequisites in the same run; approve it in its open run or deploy with --rebuild');
     if(target.manualApproval!==true&&(value.gates[target.key]??target.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
     // The stage and its successors run; with rebuild, its predecessors too.
     const included=new Set([target.key]);let grew=true;
