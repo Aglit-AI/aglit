@@ -244,13 +244,14 @@ export class ModelConnectionService {
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
       models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:connection.readCredential?'provider-credential' as const:'private-endpoint' as const}))};
   }
-  async snapshot(model?: string, routing?: { connectionId?: string; provider?: string; configuredCodexModel?: boolean }, options?: { localOnly?: boolean }): Promise<ModelConnectionSnapshot> {
+  async snapshot(model?: string, routing?: { connectionId?: string; provider?: string; configuredCodexModel?: boolean }, options?: { localOnly?: boolean; preferRequestedModel?: boolean }): Promise<ModelConnectionSnapshot> {
     const state = await this.state();
     const explicitConnection = routing?.connectionId;
+    const preferRequestedModel = options?.preferRequestedModel && !explicitConnection;
     const onDeviceOnly = options?.localOnly || Boolean(explicitConnection && (explicitConnection.startsWith('account:') ||
       explicitConnection.startsWith('local:') && explicitConnection !== 'local:aglit-account-pool' &&
       !explicitConnection.startsWith('local:team-pool:')));
-    const chosen = routing?.connectionId || state.preferred_connection_id;
+    const chosen = explicitConnection || (preferRequestedModel ? undefined : state.preferred_connection_id);
     const codexModel = routing?.configuredCodexModel && routing.provider === 'codex' ? model : undefined;
     const requestedRemote = routing && chosen?.startsWith('remote:') ? chosen : undefined;
     const original = !onDeviceOnly && !routing && this.deps.originalEndpoint
@@ -274,7 +275,8 @@ export class ModelConnectionService {
         connection.id === chosen && connection.available && connection.models.some(entry =>
           (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider) &&
           (!codexModel || entry.transport === 'provider-credential')));
-    const localOnly = routing && (chosen ? chosen.startsWith('local:') || localAccount : localViews.some(connection =>
+    const implicitTeamPool = !explicitConnection && chosen?.startsWith('local:team-pool:');
+    const localOnly = !preferRequestedModel && routing && (chosen && !implicitTeamPool ? chosen.startsWith('local:') || localAccount : localViews.some(connection =>
       connection.available && connection.models.some(entry =>
         (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider))));
     const endpoints = onDeviceOnly || localOnly ? [] : (await this.endpoints(state, true)).filter(endpoint =>
@@ -305,9 +307,8 @@ export class ModelConnectionService {
     const raw = [...localViews, ...remote.flat()];
     const connections: ModelConnection[] = routing?.connectionId && /^(local|remote):/.test(routing.connectionId)
       ? raw : flattenModelConnections(raw, model);
-    const requested = routing?.connectionId || state.preferred_connection_id;
-    const preferred = connections.find(value => value.id === requested ||
-      value.connection_ids?.includes(requested ?? ''))?.id ?? requested;
+    const preferred = connections.find(value => value.id === chosen ||
+      value.connection_ids?.includes(chosen ?? ''))?.id ?? chosen;
     const published = this.publications(localViews.filter(connection => !connection.id.startsWith('local:team-pool:')));
     return { revision: state.revision, proxying_enabled: true, serving_enabled: published.length > 0,
       preferred_connection_id: state.preferred_connection_id, published_models: published, connections,

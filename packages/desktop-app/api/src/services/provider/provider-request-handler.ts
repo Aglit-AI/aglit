@@ -3611,7 +3611,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       try {
         if (hasUserModelConnectionBroker()) {
           selectedConnection = await resolveUserModelConnection(storageManager, selectedAccountProvider,
-            useModelProxy, useModelProxy ? sessionChatEndpointId ?? connectionSettings?.chatEndpointId : undefined, configuredAccountModel);
+            useModelProxy, useModelProxy ? sessionChatEndpointId ?? connectionSettings?.chatEndpointId : undefined, configuredAccountModel,
+            Boolean(configuredAccountModel && sessionModelConnectionSource === 'device' && sessionConfigProviderSource === 'session'));
         }
       } catch (error) {
         // Account rotation can temporarily remove the selected connection. Accept the
@@ -3639,7 +3640,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         res.end();
         return;
       }
-      const directCodexConnectionId = selectedConnection?.id;
+      const directCodexConnectionId = selectedConnection?.routing_connection_id ?? selectedConnection?.id;
       const localCodexSelection = configuredCodexModel &&
         (selectedConnection?.routing_connection_id ?? directCodexConnectionId)?.startsWith('local:') &&
         isNativeCodexConnection(selectedConnection, configuredCodexModel)

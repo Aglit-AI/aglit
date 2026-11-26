@@ -29,15 +29,44 @@ export async function resolveUserModelConnectionId(storage: FileStorageManager, 
   return (await resolveUserModelConnection(storage, provider, useModelProxy, endpointId)).id;
 }
 
-export async function resolveUserModelConnection(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string, configuredModel?: string) {
+export async function discoverExplicitModelRoute(storage: FileStorageManager, options: {
+  model: string;
+  provider?: string;
+  endpointId?: string;
+  useModelProxy: boolean;
+}) {
+  const service = await userModelConnections(storage);
+  const connectionId = options.useModelProxy && options.endpointId
+    ? (/^(?:local|remote|account):/.test(options.endpointId) ? options.endpointId : 'local:custom:' + options.endpointId)
+    : undefined;
+  const snapshot = await service.snapshot(undefined, connectionId ? { connectionId } : undefined,
+    { localOnly: !options.useModelProxy, preferRequestedModel: true });
+  const eligible = snapshot.connections.filter(connection => connection.available &&
+    (connectionId ? connection.id === connectionId || connection.connection_ids?.includes(connectionId)
+      : selectModelConnection([connection], null).status === 'selected'));
+  const availableModels = [...new Set(eligible.flatMap(connection => connection.models.map(model => model.id)))].sort();
+  const providers = [...new Set(eligible.flatMap(connection => connection.models
+    .filter(model => model.id === options.model && (!options.provider || model.provider === options.provider))
+    .map(model => model.provider)))];
+  if (providers.length !== 1) {
+    return { reason: providers.length ? 'ambiguous_provider' : 'model_unavailable', availableModels } as const;
+  }
+  return { provider: providers[0], availableModels } as const;
+}
+
+export async function resolveUserModelConnection(storage: FileStorageManager, provider: string, useModelProxy: boolean,
+  endpointId?: string, configuredModel?: string, preferRequestedModel = false) {
   const service = await userModelConnections(storage);
   if (!useModelProxy) return service.directConnection(provider, configuredModel);
   const connectionId = endpointId && !/^(?:local|remote|account):/.test(endpointId) ? 'local:custom:' + endpointId : endpointId;
-  const snapshot = await service.snapshot(configuredModel, { connectionId, provider, configuredCodexModel: provider === 'codex' && Boolean(configuredModel) });
+  const snapshot = await service.snapshot(configuredModel,
+    { connectionId, provider, configuredCodexModel: provider === 'codex' && Boolean(configuredModel) },
+    { preferRequestedModel });
   const candidates = snapshot.connections.filter(value => value.available && value.models.some(model =>
     model.provider === provider && (!configuredModel || model.id === configuredModel)));
-  const requested = connectionId ?? snapshot.preferred_connection_id;
+  const requested = connectionId ?? (preferRequestedModel ? undefined : snapshot.preferred_connection_id);
   const preferred = candidates.find(value => value.id === requested || value.connection_ids?.includes(requested ?? ''));
+  if (connectionId && !preferred) throw Error('Selected model account is unavailable');
   const preferredSelection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
   const selection = connectionId === undefined && requested?.startsWith('local:team-pool:') && preferredSelection.status === 'preferred-unavailable'
     ? selectModelConnection(candidates, null, configuredModel)
