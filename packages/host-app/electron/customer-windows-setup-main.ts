@@ -16,7 +16,6 @@ import type {CustomerWindowsDevelopmentApplication} from './customer-windows-gue
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import type {CustomerHostVmCloseIntent} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { bootstrapCustomerHostComputer, canOpenCustomerHostProduct } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
-import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { createCustomerWindowsRecordStorage } from './customer-windows-record-storage';
 import { recordComputerSetupTerms } from './customer-computer-setup-terms';
@@ -653,13 +652,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     developmentInstallerConsole:()=>{assertRuntime();if(app.isPackaged)throw Error('Source installer console required');return setup.developmentInstallerConsole();},
     stopOriginalVm: (forHostClose = false) => setup.cancelAndStop(forHostClose),
     closeOriginalVm:async(intent:CustomerHostVmCloseIntent)=>{const previous=closingRequests;let saved=false;closingRequests=true;try{await joinOwnedSetup();await setup.closeOriginalVm(intent);saved=true;}finally{if((!saved||intent!=='host-close')&&!previous)closingRequests=false;}},
-    verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
-      assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
-      if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.employeeId||!draft)throw Error('Original configured Windows guest required');
-      const connection=await setup.getConnection(),result=await connection.verifyPublicRelease({...data,employeeId:state.vm.configuration.employeeId});
-      if(result.employeeId!==state.vm.configuration.employeeId||result.vmId!==connection.enrollment.vmId||result.provider!==draft.primaryProvider||result.model!==draft.model||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original release verification configuration changed');
-      assertRuntime();assertNoQualificationOwner();if((await setup.getState()).vm.configuration?.employeeId!==result.employeeId)throw Error('Original configured agent changed');return result;
-    },
     readDownloadObservation,
     refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!setup.refreshDevelopmentApplication)throw Error('Original development application refresh unavailable');const detach=connection.detach;if(typeof detach!=='function')throw Error('Original development connection detach unavailable');if(!await setup.refreshDevelopmentApplication(()=>detach.call(connection)))return connection;const updated=await setup.getConnection();if(!updated.openProductUi)throw Error('Original development product UI unavailable');return updated.openProductUi();},
     readDevelopmentRuntimeDiagnostics:(identityOnly=false,detail:'complete'|'native-tabs'='complete')=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly,false,false,false,detail);},
