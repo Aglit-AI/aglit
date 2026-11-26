@@ -78,7 +78,16 @@ dead, and how much Windows code is engine versus setup.
    build (extend the existing viewer-policy check and merge guard). Sandbox
    detection at run time stays as a second guard. Store-only pieces: billing and
    the sandbox entitlements.
-5. **VM module.** One interface per platform: create, start, stop, resize, delete,
+5. **How many VMs.** A user can create as many VM computers as they like; disk
+   space is the practical limit. How many run at once depends on the platform:
+   - **Mac:** at most two macOS VMs can run at the same time (Apple's limit for
+     macOS guests on one Mac). The app allows two running, says so plainly when a
+     third is started, and offers to stop one; it never fails silently.
+   - **Windows:** no platform limit; bounded by the host's memory, CPU and disk,
+     which the app checks before starting another.
+   Creating more than can run concurrently is allowed on both; stopped VM
+   computers stay listed and can be started when a slot or resources free up.
+6. **VM module.** One interface per platform: create, start, stop, resize, delete,
    first-boot bootstrap, transport. Mac uses the Virtualization engine; Windows
    uses OpenVMM. Everything above that interface is shared with the rest of the
    Desktop app.
@@ -119,6 +128,8 @@ in light appearance, and record the run:
 4. A model turn works; the desktop stream works; the CLI works.
 5. One runtime update after setup, then repeat step 4.
 6. No macOS or Windows prompt is left on the computer's desktop.
+7. Create a second VM computer and run both; on Mac, confirm a third is refused
+   with a clear message while two are running and starts once one is stopped.
 
 For runtime changes this uses `packages/host-app/scripts/install-dev-mini-computer-runtime.cjs`
 (see `docs/agent-guidance/native-mac-development.md`). Windows has no equivalent
