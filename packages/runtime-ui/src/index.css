@@ -1388,6 +1388,15 @@ body.aglit-mobile-webview-embed.remote-chat-mode #root {
   background: linear-gradient(180deg, #ffffff 0%, #f8fbff 48%, #eef6ff 100%) !important;
 }
 
+/* #root stays 100dvh while the page shrinks above the keyboard, so its backing
+   shows behind the keyboard's rounded corners. In dark mode it must match the
+   native canvas instead of the light gradient above. */
+html.dark:is(.mobile-embedded-mode, .aglit-mobile-webview-embed):not(.aglit-stream-fullscreen-active),
+html.dark:is(.mobile-embedded-mode, .aglit-mobile-webview-embed):not(.aglit-stream-fullscreen-active) body,
+html.dark:is(.mobile-embedded-mode, .aglit-mobile-webview-embed):not(.aglit-stream-fullscreen-active) #root {
+  background: var(--aglit-color-canvas) !important;
+}
+
 html.remote-chat-mode .startup-screen,
 body.remote-chat-mode .startup-screen {
   background: #fbfbfc !important;

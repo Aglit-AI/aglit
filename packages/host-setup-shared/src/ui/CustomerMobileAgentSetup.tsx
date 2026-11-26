@@ -8,7 +8,8 @@ import {
   type MobileAgentSetupAdapter, type MobileAgentSetupState, type MobileOAuthProvider,
 } from '../contracts/mobile-agent-setup';
 import { CustomerProgressRing } from './CustomerProgressRing';
-import { CustomerSetupNameInput, customerSetupButton, customerSetupPrimaryButton, customerProviderLabels } from './CustomerSetupFields';
+// The phone follows the system light/dark setting, so this surface uses appearance tokens only.
+import { CustomerSetupNameInput, customerSetupSystemButton as customerSetupButton, customerSetupSystemPrimaryButton as customerSetupPrimaryButton, customerProviderLabels } from './CustomerSetupFields';
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 
 /** The Host account/name presentation, backed by an actual private phone computer. */
@@ -72,22 +73,22 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
       .catch(failure => { if (generation.current === current) setError(customerSetupFailureDetails(failure)); })
       .finally(() => { if (generation.current === current) { busy.current = false; setPending(null); } });
   }
-  return <main className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain bg-white px-6 text-neutral-950" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(0.5rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(1.5rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
+  return <main className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain bg-[var(--aglit-color-canvas)] px-6 text-[var(--aglit-color-text)]" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(0.5rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(1.5rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
     <nav className="mx-auto flex w-full max-w-xl shrink-0 items-center justify-between">
-      {step === 'name' ? <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-neutral-700 hover:text-neutral-950" disabled={busyNow} onClick={back}><span aria-hidden="true" className="text-2xl">‹</span> Back</button> : <span />}
-      <button type="button" className="min-h-11 px-2 text-sm text-neutral-700 hover:text-neutral-950" disabled={pending === 'Going back…' || pending === 'Saving your mini computer…'} onClick={cancel}>Cancel</button>
+      {step === 'name' ? <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]" disabled={busyNow} onClick={back}><span aria-hidden="true" className="text-2xl">‹</span> Back</button> : <span />}
+      <button type="button" className="min-h-11 px-2 text-sm text-[var(--aglit-color-secondary)] hover:text-[var(--aglit-color-text)]" disabled={pending === 'Going back…' || pending === 'Saving your mini computer…'} onClick={cancel}>Cancel</button>
     </nav>
     <div className={`mx-auto my-auto w-full shrink-0 ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 py-6 text-center`}>
       <header className="space-y-4 text-center">
-        {busyNow && <CustomerProgressRing />}
+        {busyNow && <CustomerProgressRing appearance="system" />}
         <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.035em]">{step === 'provider' ? 'Choose an AI provider' : 'Name your AI'}</h1>
-        <p className="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500">{step === 'provider' ? 'Connect an AI account to run your AI on this phone.' : 'Choose a name for your AI.'}</p>
+        <p className="mx-auto max-w-[340px] text-[15px] leading-6 text-[var(--aglit-color-secondary)]">{step === 'provider' ? 'Connect an AI account to run your AI on this phone.' : 'Choose a name for your AI.'}</p>
       </header>
       {step === 'provider' ? <section className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
         <fieldset disabled={busyNow} className="space-y-7">
           {/* Registration choices are independent of connected accounts and inference readiness.
               The mobile onboarding allowlist excludes device-blocked integrations. */}
-          <CustomerProviderModelSelection layout="grid" providers={customerMacLocalProviders.filter(id => mobileOAuthProviders.some(provider => provider === id)).map(id => ({
+          <CustomerProviderModelSelection layout="grid" appearance="system" providers={customerMacLocalProviders.filter(id => mobileOAuthProviders.some(provider => provider === id)).map(id => ({
             id, label: customerProviderLabels[id], available: true,
             connected: id === selectedProvider && connected,
             accountSetupRequired: id === selectedProvider && state?.account.issue === 'provider-setup-required',
@@ -97,9 +98,9 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
               const value = await adapter.getState({ provider: provider as MobileOAuthProvider });
               if (generation.current === currentGeneration) apply(value);
             })}>
-          {adapter.selectAccount && accounts.length > 0 && <label className="mx-auto block max-w-sm text-left text-sm text-neutral-700">
+          {adapter.selectAccount && accounts.length > 0 && <label className="mx-auto block max-w-sm text-left text-sm text-[var(--aglit-color-secondary)]">
             AI account
-            <select className="mt-2 block min-h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base" value={accounts.find(account => account.selected)?.id ?? ''} disabled={busyNow} onChange={event => {
+            <select className="mt-2 block min-h-11 w-full rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2 text-base text-[var(--aglit-color-text)]" value={accounts.find(account => account.selected)?.id ?? ''} disabled={busyNow} onChange={event => {
               const accountId = event.target.value;
               if (!accountId) return;
               void run('Switching account…', async () => {
@@ -116,16 +117,16 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
             await adapter.connectProvider({ provider: selectedProvider, source: 'new-login' });
             const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
           })}>{connected || accounts.length > 0 ? 'Log in to a different account' : `Connect ${selectedProvider === 'codex' ? 'OpenAI' : customerProviderLabels[selectedProvider]}`}</button>
-          {!connected && existingModelsLogin && <p className="text-sm text-neutral-500">{existingModelsLogin}</p>}
+          {!connected && existingModelsLogin && <p className="text-sm text-[var(--aglit-color-secondary)]">{existingModelsLogin}</p>}
           </CustomerProviderModelSelection>
-          {connected && !availableModels.length && <p role="status" className="text-sm text-neutral-500">No models are available for this account. Check its connection and try again.</p>}
+          {connected && !availableModels.length && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">No models are available for this account. Check its connection and try again.</p>}
           {connected && <button type="button" className={customerSetupPrimaryButton} disabled={busyNow || !modelAvailable} onClick={() => setStep('name')}>Continue</button>}
         </fieldset>
-        {connected && existingModelsLogin && <p className="text-sm text-neutral-500">{existingModelsLogin}</p>}
+        {connected && existingModelsLogin && <p className="text-sm text-[var(--aglit-color-secondary)]">{existingModelsLogin}</p>}
       </section> : <section className="aglit-setup-step mx-auto max-w-sm space-y-8 text-center" aria-label="Name your AI">
         <fieldset disabled={busyNow} className="space-y-8">
-          <CustomerSetupNameInput value={name} onChange={setName} />
-          <details className="text-left"><summary className="cursor-pointer text-xs text-neutral-500">More options</summary><label className="mt-3 block text-sm">Instructions<textarea className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2 text-base" rows={4} maxLength={16000} value={systemPrompt} onChange={event => setSystemPrompt(event.target.value)} /></label></details>
+          <CustomerSetupNameInput appearance="system" value={name} onChange={setName} />
+          <details className="text-left"><summary className="cursor-pointer text-xs text-[var(--aglit-color-secondary)]">More options</summary><label className="mt-3 block text-sm">Instructions<textarea className="mt-2 block w-full rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2 text-base text-[var(--aglit-color-text)]" rows={4} maxLength={16000} value={systemPrompt} onChange={event => setSystemPrompt(event.target.value)} /></label></details>
           <button type="button" className={customerSetupPrimaryButton} disabled={busyNow || !name.trim() || !connected || !modelAvailable} onClick={() => void run('Saving your mini computer…', async () => {
             const input = parseMobileAgentSetupConfiguration({ employeeName: name.trim(), provider: selectedProvider, model, systemPrompt });
             await adapter.saveConfiguration(input);
@@ -133,9 +134,9 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
           })}>Continue</button>
         </fieldset>
       </section>}
-      {error && <div role="alert" className="text-sm text-red-700"><p>{error.message}</p></div>}
+      {error && <div role="alert" className="text-sm text-[var(--aglit-color-danger)]"><p>{error.message}</p></div>}
       {!state && !busyNow && <button type="button" className={customerSetupPrimaryButton} onClick={() => setReload(value => value + 1)}>Try again</button>}
-      {pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}
+      {pending && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">{pending}</p>}
     </div>
   </main>;
   function availableModel(value: MobileAgentSetupState, selected: string | null) {
