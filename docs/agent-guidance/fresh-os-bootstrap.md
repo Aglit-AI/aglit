@@ -123,10 +123,6 @@ flowchart LR
   D --> V[First-run permissions and browser checks]
 ```
 
-`pnpm run restore:managed-mac -- --target-host <host>` preserves the old explicit
-captured-image recovery flow. It intentionally replaces the target VM. The
-`@aglit-ai/host-app` restore commands remain available for other captured recoveries.
-
 Before deleting the retained R2 images, prove this sequence on a spare fresh VM
 for each platform. Script tests are useful evidence but do not prove first-run
 OS permissions, guest authentication or a live browser extension connection.
