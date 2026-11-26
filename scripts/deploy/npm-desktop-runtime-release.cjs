@@ -507,11 +507,59 @@ async function download(metadata, file) {
 // When npm accepted each upload (this run's acknowledgement, or a retained
 // accepted intent's write time). Lost-upload recovery measures from here.
 const acceptedAt = new Map();
-async function waitPublishedPackages(packages, context, manifests, recoverLost) {
+async function checkPublishedPackage(item, manifest, context, signal) {
+  const value = await registry.manifest(item.version, signal);
+  if (!value) return {item, manifest, unknown: true};
+  need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
+  if (context.staging) {
+    require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifest, {integrity: item.integrity}, null);
+    if (!await registry.archiveAvailable(value, signal)) return {item, manifest};
+  }
+  return null;
+}
+function startPartReadbacks(context) {
+  const controller = new AbortController(), pending = new Map(), active = new Set(), verified = new Set();
+  let timer, failure;
+  function pump() {
+    clearTimeout(timer);
+    if (controller.signal.aborted || failure) return;
+    for (const [version, entry] of pending) {
+      if (active.size >= 4) return;
+      if (entry.due > Date.now()) continue;
+      pending.delete(version);
+      const read = (async () => {
+        try {
+          if (!context.staging) context.assert();
+          if (await checkPublishedPackage(entry.item, entry.manifest, context, controller.signal)) {
+            pending.set(version, {...entry, due: Date.now() + 15000});
+          } else if (!controller.signal.aborted) verified.add(version);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          if (error.code === 'NPM_RUNTIME_REGISTRY_UNAVAILABLE') pending.set(version, {...entry, due: Date.now() + 15000});
+          else failure ??= error;
+        }
+      })();
+      active.add(read);
+      void read.then(() => { active.delete(read); pump(); });
+    }
+    if (pending.size) timer = setTimeout(pump, Math.max(0, Math.min(...Array.from(pending.values(), entry => entry.due)) - Date.now()));
+  }
+  return {
+    add(item, manifest) { pending.set(item.version, {item, manifest, due: Date.now()}); pump(); },
+    async stop(useResults = false) {
+      clearTimeout(timer);
+      controller.abort();
+      await Promise.all(active);
+      if (useResults && failure) throw failure;
+      return verified;
+    },
+  };
+}
+async function waitPublishedPackages(packages, context, manifests, recoverLost, verified = new Set()) {
   need(Array.isArray(manifests) && manifests.length === packages.length && manifests.every((item,index) => item.version === packages[index].version), 'NPM_RUNTIME_PACK_BINDING');
   need(recoverLost === undefined || typeof recoverLost === 'function', 'NPM_RUNTIME_READBACK_MODE');
   const started = Date.now();
-  let pending = packages.map((item, index) => ({item, manifest: manifests[index]}));
+  let pending = packages.map((item, index) => ({item, manifest: manifests[index]})).filter(({item}) => !verified.has(item.version));
   if (context.staging) context.assert();
   // Same 15 min budget (60 polls of 15 s) as before; a re-upload of a lost
   // version gets its own full propagation window from its new acknowledgement.
@@ -522,18 +570,10 @@ async function waitPublishedPackages(packages, context, manifests, recoverLost) 
     const waiting = [];
     for (let offset = 0; offset < pending.length; offset += 4) {
       const batch = pending.slice(offset, offset + 4);
-      const results = await Promise.allSettled(batch.map(({item}) => registry.manifest(item.version)));
-      for (const [index, result] of results.entries()) {
+      const results = await Promise.allSettled(batch.map(({item, manifest}) => checkPublishedPackage(item, manifest, context)));
+      for (const result of results) {
         if (result.status === 'rejected') throw result.reason;
-        const {item, manifest} = batch[index], value = result.value;
-        if (!value) waiting.push({...batch[index], unknown: true});
-        else {
-          need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
-          if (context.staging) {
-            require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifest, {integrity: item.integrity}, null);
-            if (!await registry.archiveAvailable(value)) waiting.push(batch[index]);
-          }
-        }
+        if (result.value) waiting.push(result.value);
       }
     }
     if (!waiting.length) {
@@ -693,8 +733,6 @@ async function publishPackage(item, context, token, native, deferReadback = fals
       console.log(JSON.stringify({phase: 'npm-runtime-acknowledged', version: item.manifest.version, integrity: receipt.integrity, receiptMs:Date.now()-receiptStarted}));
     }
     const published = {version: item.manifest.version, integrity: receipt.integrity};
-    // Native acceptance is durable, but it is not public visibility. Runtime
-    // parts and their descriptor retain one common availability wait.
     if (!deferReadback) await waitPublishedPackages([published], context, [item.manifest]);
     if (!context.staging || !deferReadback) context.assert();
     return published;
@@ -769,14 +807,15 @@ async function publishOriginal(context, channel) {
     if (closed) recordPublished(context, channel, result);
     return result;
   }
-  const prepared = await prepare(context), plan = prepared.plan;
+  const prepared = await prepare(context);
   const token = await publisherToken();
   await acquireRegistryWrites();
+  const earlyReadbacks = startPartReadbacks(context);
+  try { return await publishPrepared(context, channel, prepared, token, earlyReadbacks); }
+  finally { await earlyReadbacks.stop(); }
+}
+async function publishParts(plan, context, token, earlyReadbacks) {
   const published = [];
-  // The registry writes must stay serial, including across native hosts.
-  // An exact upload acknowledgement allows the next write while public
-  // visibility catches up. The shared readback below still checks every part
-  // and the descriptor before qualification is published.
   const pending = [];
   let next = 0;
   const enqueue = () => {
@@ -790,12 +829,19 @@ async function publishOriginal(context, channel) {
       const result = await pending.shift();
       if (result.error) throw result.error;
       if (next < plan.packages.length) enqueue();
-      published.push(await publishPackage(item, context, token, context.built.platform, true, result.value));
+      const accepted = await publishPackage(item, context, token, context.built.platform, true, result.value);
+      published.push(accepted);
+      earlyReadbacks.add(accepted, item.manifest);
     }
   } finally {
     // Never leave preparation children behind when a write or custody check fails.
     await Promise.all(pending);
   }
+  return published;
+}
+async function publishPrepared(context, channel, prepared, token, earlyReadbacks) {
+  const plan = prepared.plan;
+  const published = await publishParts(plan, context, token, earlyReadbacks);
   // Upload one accepted-but-never-served version again, once per run, with every
   // pack, scan, integrity and custody check of the original upload. A failed
   // retry is logged and the readback keeps waiting. Staging and Production share
@@ -819,7 +865,7 @@ async function publishOriginal(context, channel) {
   };
   // Staging can upload its qualification after the immutable uploads close.
   // Public readiness still requires the qualification and every original part.
-  if (!context.staging) await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest), recoverLost);
+  if (!context.staging) await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest), recoverLost, await earlyReadbacks.stop(true));
   const qualification = runtimeQualification(plan, published);
   const qdir = path.join(plan.directory, 'qualification');
   let qpackage;
@@ -851,7 +897,7 @@ async function publishOriginal(context, channel) {
   }
   // Staging's common readback also covers the qualification upload.
   byVersion.set(qpackage.manifest.version, qpackage);
-  if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest), recoverLost);
+  if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest), recoverLost, await earlyReadbacks.stop(true));
   context.assert(); files.unchanged(prepared.file, prepared.original);
   const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, qualification.runtimeVersion), channel} : await promote(context, channel, qualification.runtimeVersion);
   recordPublished(context, channel, result);

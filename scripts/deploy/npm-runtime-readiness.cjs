@@ -6,22 +6,26 @@ const registry = 'https://registry.npmjs.org/';
 async function request(url, options = {}) {
   const target = new URL(url);
   need(target.protocol === 'https:' && target.hostname === 'registry.npmjs.org' && !target.port && !target.username && !target.password, 'NPM_RUNTIME_REGISTRY_URL');
+  const signal = options.signal;
   for (let attempt = 0; attempt < 3; attempt++) {
+    signal?.throwIfAborted();
     let response;
-    try { response = await fetch(url, {...options, redirect: 'error', signal: AbortSignal.timeout(30000)}); }
+    const timeout = AbortSignal.timeout(30000);
+    try { response = await fetch(url, {...options, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout}); }
     catch (error) {
+      signal?.throwIfAborted();
       if (!(error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error?.name))) throw error;
       if (attempt === 2) throw Object.assign(Error('NPM_RUNTIME_REGISTRY_UNAVAILABLE'), {code:'NPM_RUNTIME_REGISTRY_UNAVAILABLE'});
     }
     if (response && response.status !== 429 && response.status < 500) return response;
     if (response) { try { await response.body?.cancel(); } catch {} }
     if (attempt === 2) throw Object.assign(Error('NPM_RUNTIME_REGISTRY_UNAVAILABLE'), {code:'NPM_RUNTIME_REGISTRY_UNAVAILABLE'});
-    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+    await require('node:timers/promises').setTimeout(1000 * (attempt + 1), undefined, {signal});
   }
 }
-async function manifest(selector) {
+async function manifest(selector, signal) {
   need(typeof selector === 'string' && /^[a-zA-Z0-9.-]{1,180}$/.test(selector), 'NPM_RUNTIME_SELECTOR');
-  const response = await request(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector) + '?readback=' + Date.now());
+  const response = await request(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector) + '?readback=' + Date.now(), {signal});
   if (response.status === 404) return null;
   need(response.ok && response.body, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
   let size = 0; const chunks = [];
@@ -33,9 +37,9 @@ async function manifest(selector) {
   need(url.protocol === 'https:' && url.hostname === 'registry.npmjs.org' && !url.username && !url.password && !url.port, 'NPM_RUNTIME_PUBLIC_TARBALL');
   return value;
 }
-async function archiveAvailable(manifest) {
+async function archiveAvailable(manifest, signal) {
   // npm can expose immutable metadata before the actual tarball is downloadable.
-  const response = await request(manifest.dist.tarball, {headers: {Range: 'bytes=0-0'}});
+  const response = await request(manifest.dist.tarball, {headers: {Range: 'bytes=0-0'}, signal});
   try {
     if (response.status === 404) return false;
     need(response.status === 200 || response.status === 206, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
@@ -64,7 +68,7 @@ async function qualifiedVersion(platform, selector, {requireArchives = false} = 
     need(selected.dependencies[name + '-part-' + String(index).padStart(2, '0')] === 'npm:@aglit-ai/cli@' + result.value.version, 'NPM_RUNTIME_PART_ALIAS');
   }
   if (requireArchives) {
-    const availability = await Promise.all([selected, attestation, ...parts.map(result => result.value)].map(archiveAvailable));
+    const availability = await Promise.all([selected, attestation, ...parts.map(result => result.value)].map(value => archiveAvailable(value)));
     need(availability.every(Boolean), 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');
   }
   return {platform, ...(proof.aglitDesktopEnvironment ? {aglitDesktopEnvironment:proof.aglitDesktopEnvironment} : {}), version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity,
