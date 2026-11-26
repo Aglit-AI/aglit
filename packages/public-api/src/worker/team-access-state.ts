@@ -199,6 +199,27 @@ const normalizedEmail = (email: string) => email.trim().toLowerCase();
 const hasAcceptedTeamAccess = (member: TeamMember | undefined): boolean =>
   member?.status === 'accepted' && !Object.hasOwn(member, 'legacyAccess');
 
+export function resolveSquadParticipantEmails(
+  policy: TeamPolicy,
+  resource: { teamId: string; companyId?: string; ownerEmail: string } | undefined,
+): string[] {
+  if (!resource?.teamId || policy.retiredBy || resource.teamId !== policy.teamId ||
+      resource.companyId !== policy.companyId) return [];
+
+  const ownerEmail = normalizedEmail(resource.ownerEmail);
+  const accepted = new Set(policy.members.filter(hasAcceptedTeamAccess).map(member => member.email));
+  if (!singleEmail(ownerEmail) || !accepted.has(ownerEmail)) return [];
+
+  const participants = new Set<string>();
+  for (const squad of policy.squads ?? []) {
+    if (!squad.memberEmails.includes(ownerEmail)) continue;
+    for (const email of squad.memberEmails) {
+      if (email !== ownerEmail && accepted.has(email)) participants.add(email);
+    }
+  }
+  return [...participants].sort();
+}
+
 /** Remove all old per-agent grants. Historical records remain in the access audit. */
 function retireLegacyEmailRules(policy: TeamPolicy): boolean {
   let changed = false;
