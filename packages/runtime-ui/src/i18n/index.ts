@@ -16,6 +16,9 @@ import {
   type LanguagePreference,
   type PrimaryLanguageCode,
 } from '@aglit-ai/types';
+import { privateNativeRuntimeBridge } from '../api/private-native-runtime';
+import { isElectronDesktopContext } from '../config/electron-desktop-context';
+import { webTranslations } from './web-translations';
 
 const isDevelopmentEnvironment = (): boolean => {
   const nodeEnv = (
@@ -103,7 +106,9 @@ i18n
   .use(initReactI18next)
   .init({
     // Load all translations from the centralized types package
-    resources: translations,
+    resources: typeof window === 'undefined' || isElectronDesktopContext() || privateNativeRuntimeBridge()
+      ? translations
+      : webTranslations,
 
     // Initial language (checks preference, falls back to system)
     lng: getInitialLanguage(),
