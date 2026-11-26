@@ -24,12 +24,14 @@ export async function readComputerSetupCapabilities(): Promise<ComputerSetupCapa
   const unsupported = platform === 'unsupported';
 
   // Fallback until computers-list exposes capabilities through the renderer's runtime client.
+  const appScheme = import.meta.env.VITE_APP_SCHEME || (import.meta.env.DEV ? 'aglit-ai-dev' : 'aglit-ai');
+  const isDesktopDev = appScheme === 'aglit-ai-dev' && isLocalComputerSetupSurface();
   let scenario: string | null = null;
-  if (import.meta.env.DEV) {
+  if (isDesktopDev) {
     try { scenario = window.sessionStorage.getItem('aglit-dev:computer-setup-scenario'); } catch { scenario = null; }
   }
   const alreadyAdded = scenario === 'this-machine-exists';
-  const canAddThisMachine = import.meta.env.DEV && !unsupported && !alreadyAdded;
+  const canAddThisMachine = isDesktopDev && !unsupported && !alreadyAdded;
   return {
     platform,
     vm: unsupported ? { allowed: false, reason: 'Virtual computers are available on Mac and Windows.' } : { allowed: true },
