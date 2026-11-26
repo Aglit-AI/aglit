@@ -281,6 +281,36 @@ over SSH from Agle. Miki was not touched.
   user and can be deleted with Allen's approval. All of these are Production
   changes and wait for him.
 
+### Outcome: ed5ce346 removed (2026-11-26, approved by Allen)
+
+- **Re-checked first:** still stale. No native identity record on Agle, Mike or
+  Brian, nothing listening on 57418, and it was listed as unavailable
+  (`tunnel_unreachable`).
+- **Removed** through the product's employee removal: `p1_employee`
+  `remove_registration` (`employee_id` = Mike's installed employee
+  `617a1093…`, `device_id` = `ed5ce346…`, `confirm: true`). It ran on Mike's
+  signed-in Production runtime over the same local tool channel the `aglit`
+  CLI uses. The runtime checked the device was in the signed-in account and
+  deleted the registration (`DELETE /users/me/devices/:id`). Result:
+  `removed: true`, `data_deleted: false`. The CLI has no command for this; the
+  app's employee menu calls the same tool.
+- **Afterwards:** `aglit devices list`, `aglit ssh list` and
+  `aglit devices health` on Mike no longer list it. `f7a52289` (Mike) is
+  online. `e0677a88` (Agle) and `6455fae0` (Brian) report offline, with last
+  heartbeats on 2026-11-07 and 2026-11-04. Those dates predate the removal,
+  and both registrations are unchanged.
+- **Still pending:**
+  - Personal Team's roster (`aglit teams list`, revision 1) still names
+    `ed5ce346 "Mike (Dev)"`. Deleting the registration does not prune the team
+    directory, and no team action removes a computer from a roster:
+    `move_device` only moves it to another team. Pruning it needs either a
+    product fix that removes a deleted device from its team, or an explicit
+    roster removal.
+  - Its `AGLIT_PRIVATE_DEVICE_PORTS` entry (57418) and
+    `DEVICE_VPC_ED5CE346…` binding stay in the Production routing until the
+    next approved Public API deploy. After that, tunnel `3892c4d7…` has no
+    user and can be deleted with Allen's approval.
+
 ## Live run (for a person, about ten minutes)
 
 **Status: not done.** The steps below need someone at Agle's screen and two
