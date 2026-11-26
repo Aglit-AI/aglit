@@ -64,12 +64,23 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
         const data = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', input, context));
         if (!Array.isArray(data.tasks)) throw Error('Invalid private task list');
         const remote = current ? data.tasks.filter((t: any) => ['active','paused'].includes(t.status)).slice(0,query.limit) : data.tasks;
-        page = { tasks: remote.map((t: any) => ({
-          task_id:t.id,ticket_id:t.ticketId ?? '',name:t.name,status:t.status,parent_id:t.parentTaskId ?? '',kind:t.kind ?? 'task',
-          updated_at:Date.parse(t.updatedAt ?? t.createdAt) || 0,chat_session_id:t.latestRunChatSessionId ?? t.chatSessionId ?? '',
-          run_id:t.latestRunId ?? null,run_state:null,run_is_active:false,run_availability:'unavailable',
-          run_reason:'Use get_run to verify current execution',
-        })), has_more: !current && data.hasMore === true, next_cursor:data.nextCursor };
+        page = { tasks: remote.map((task: any) => {
+          const execution = task.latestRunExecution;
+          const runId = typeof task.latestRunId === 'string' && task.latestRunId ? task.latestRunId : null;
+          const state = runId && execution?.runId === runId ? execution.state : null;
+          const live = state === 'starting' || state === 'running';
+          const active = live && execution.isActive === true;
+          const available = active || ['waiting', 'paused', 'succeeded', 'failed', 'cancelled'].includes(state);
+          return {
+            task_id:task.id,ticket_id:task.ticketId ?? '',name:task.name,status:task.status,parent_id:task.parentTaskId ?? '',kind:task.kind ?? 'task',
+            updated_at:Date.parse(task.updatedAt ?? task.createdAt) || 0,chat_session_id:task.latestRunChatSessionId ?? task.chatSessionId ?? '',
+            run_id:runId,run_state:available ? state : runId ? 'unavailable' : null,
+            run_is_active:active,run_availability:available ? 'available' : 'unavailable',
+            run_reason:available
+              ? (typeof execution.reason === 'string' ? execution.reason.slice(0, 240) : null)
+              : 'Use get_run to verify current execution',
+          };
+        }), has_more: !current && data.hasMore === true, next_cursor:data.nextCursor };
         if (args.read_task && page.tasks.length === 1) {
           const detail = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', { action:'get',taskId:page.tasks[0].task_id }, context));
           page.tasks[0].task_details = detail.task;
