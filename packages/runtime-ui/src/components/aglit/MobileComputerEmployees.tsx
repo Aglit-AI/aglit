@@ -8,6 +8,13 @@ import { ComputerEmployeeOptions, type ComputerEmployeeOption, type ComputerEmpl
 const remoteOptions = new WeakMap<MobileComputersBridge, ComputerEmployeeOption[]>();
 const localOptions = new WeakMap<MobileComputersBridge, ComputerEmployeeOption[]>();
 
+function validateLocalPage(page: MobileComputerPage) {
+  if (!page || Object.keys(page).some(key => !['computers', 'nextCursor'].includes(key)) || !Array.isArray(page.computers) || page.computers.length > 100 ||
+      page.computers.some(item => !item || Object.keys(item).some(key => !['id', 'name', 'preview', 'background', 'canDelete', 'canSelect'].includes(key)) || (item.preview !== undefined && (typeof item.preview !== 'string' || item.preview.length > 32792 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(item.preview))) || (item.background !== undefined && (typeof item.background !== 'string' || !/^#[a-f0-9]{6}$/i.test(item.background))) || (item.canDelete !== undefined && typeof item.canDelete !== 'boolean') || (item.canSelect !== undefined && typeof item.canSelect !== 'boolean') || typeof item.id !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(item.id) || typeof item.name !== 'string' || item.name.length > 120) ||
+      (page.nextCursor !== undefined && (typeof page.nextCursor !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(page.nextCursor)))) throw new Error('Mobile employee list unavailable');
+  return page;
+}
+
 function readRemoteEmployee(row: MobileRemoteEmployee): MobileRemoteEmployee | null {
   if (!row || typeof row !== 'object' || typeof row.name !== 'string' || !row.name.trim()) return null;
   try { parseMobileRemoteEmployeeSelection({ id: row.id }); } catch { return null; }
@@ -34,31 +41,35 @@ function useMobileEmployeeRuntime() {
 
 export function MobileComputerEmployees({ onClose, includeRemote = true, inventory }: { onClose(): void; includeRemote?: boolean; inventory?: EmployeeDeviceInventoryState }) {
   const bridge = useMobileEmployeeRuntime();
+  const [managing, setManaging] = useState(false);
   const sources = useMemo<ComputerEmployeeSource[]>(() => {
     if (!bridge) return [];
     const initial = bridge.initialLocalEmployee;
-    // A phone hosts exactly one employee. Native lists the active one first;
-    // setup is offered only until that employee exists, and it is never deleted here.
     const local: ComputerEmployeeSource = {
       label: 'This Phone',
       single: true,
       backgroundRefresh: true,
       initialComputers: localOptions.get(bridge) ?? (initial ? [{ id: initial.id, name: initial.name }] : []),
       async list() {
-        const page: MobileComputerPage = await bridge.list();
-        if (!page || Object.keys(page).some(key => !['computers', 'nextCursor'].includes(key)) || !Array.isArray(page.computers) || page.computers.length > 100 ||
-            page.computers.some(item => !item || Object.keys(item).some(key => !['id', 'name', 'preview', 'background', 'canDelete', 'canSelect'].includes(key)) || (item.preview !== undefined && (typeof item.preview !== 'string' || item.preview.length > 32792 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(item.preview))) || (item.background !== undefined && (typeof item.background !== 'string' || !/^#[a-f0-9]{6}$/i.test(item.background))) || (item.canDelete !== undefined && typeof item.canDelete !== 'boolean') || (item.canSelect !== undefined && typeof item.canSelect !== 'boolean') || typeof item.id !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(item.id) || typeof item.name !== 'string' || item.name.length > 120) ||
-            (page.nextCursor !== undefined && (typeof page.nextCursor !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(page.nextCursor)))) throw new Error('Mobile employee list unavailable');
+        const page = validateLocalPage(await bridge.list());
         const only = page.computers.find(computer => computer.canSelect !== false) ?? page.computers[0];
         const computers = only ? [{ ...only, canDelete: false, name: only.id === 'legacy' && only.name === 'This phone' ? 'Lucas' : only.name }] : [];
         localOptions.set(bridge, computers);
         return { computers };
       },
-      ...(bridge.create ? { create: () => bridge.create!() } : {}),
+      ...(bridge.create && !bridge.listOther ? { create: () => bridge.create!() } : {}),
       select: id => bridge.select({ id }),
       ...(bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
     };
-    if (!includeRemote || !bridge.listRemote || !bridge.selectRemote) return [local];
+    const other: ComputerEmployeeSource[] = bridge.listOther ? [{
+      label: 'Other phone employees',
+      async list(cursor) { return validateLocalPage(await bridge.listOther!(cursor ? { cursor } : undefined)); },
+      select: id => bridge.select({ id }),
+      ...(bridge.create ? { create: () => bridge.create!() } : {}),
+      ...(bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
+      ...(bridge.delete ? { delete: (id: string) => bridge.delete!({ id }) } : {}),
+    }] : [];
+    if (!includeRemote || !bridge.listRemote || !bridge.selectRemote) return [local, ...other];
     const remote: ComputerEmployeeSource = {
       label: 'Computers',
       grouped: true,
@@ -78,9 +89,12 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, invento
       select: id => bridge.selectRemote!({ id }),
       ...(bridge.editRemote ? { edit: (id: string) => bridge.editRemote!({ id }) } : {}),
     };
-    return [local, remote];
+    return [local, ...other, remote];
   }, [bridge, includeRemote]);
-  return <>{sources.map(source => <ComputerEmployeeOptions key={source.label} source={source} inventory={inventory} onClose={onClose} />)}</>;
+  return <>{sources.map(source => source.label === 'Other phone employees' ? <div key={source.label}>
+    <button type="button" aria-expanded={managing} className="min-h-11 px-3 text-xs underline" onClick={() => setManaging(value => !value)}>Manage phone employees</button>
+    {managing && <ComputerEmployeeOptions source={source} onClose={onClose} />}
+  </div> : <ComputerEmployeeOptions key={source.label} source={source} inventory={inventory} onClose={onClose} />)}</>;
 }
 
 export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {

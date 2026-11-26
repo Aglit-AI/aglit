@@ -4,6 +4,7 @@ import { reportMobileDevVoice as reportMobileDevDiagnostic } from '../voice/devV
 import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
 import { openComputerPersistence } from './persistence';
 import { getLocalComputer, retireLocalComputerForAdmission } from './localHost';
+import { LinuxComputer } from './linuxComputer';
 import { DEVICE_LOCAL_NAMESPACE, nativeComputerIssuer, readGuestAdmissionIntent, readGuestComputerClaim, readProviderHomeClaim, type GuestAdmissionIntent, type VerifiedComputerAccount } from './nativeGuestAdmission';
 import { AppState, Linking, Platform } from 'react-native';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL, type MobileBrowserLinkRequest } from './browserLinks';
@@ -264,11 +265,12 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       ...(accountId === DEVICE_LOCAL_COMPUTER_SCOPE ? { async signIn() { current(); setVisible(false); } } : {}),
       async create(originUrl) {
         current();
+        if (!LinuxComputer.supportsMultipleComputers) throw new Error('Update the native Linux engine to create an isolated employee');
         if (computerAction.current) throw new Error('Finish the current employee action first');
         computerAction.current = true;
         try {
           const origin = { previous: activeComputer.current, visible: visibleRef.current, route: originUrl };
-          const ref = await registry.defaultComputer(); current();
+          const ref = await registry.create(); current();
           editOrigin.current = null;
           draftPrevious.current = { scope: accountScope, createdId: ref.id, ...origin };
           explicitSelection.current = accountScope; setEditRequest(0); setActive(ref); setVisible(true);
@@ -304,6 +306,33 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
           owner.assertCurrent();
         }
         return { computers: [{ id: ref.id, name: ref.name, ...preview }] };
+      },
+      async listOther(input) {
+        const { cursor } = parseMobileComputerPageInput(input); current();
+        const { ref: primary } = await readPhoneEmployee(); current();
+        const owned = await registry.list({ limit: 100, includeRetired: true }); current();
+        const candidates = new Map(owned.computers.map(ref => [ref.id, { ref, source: registry }]));
+        const owner = authority.current;
+        if (accountId !== DEVICE_LOCAL_COMPUTER_SCOPE && owner?.accountId === accountId) {
+          owner.assertCurrent();
+          const guests = await openLocalComputerRegistry(DEVICE_LOCAL_COMPUTER_SCOPE); current();
+          const available = await guests.list({ limit: 100, includeRetired: true }); current(); owner.assertCurrent();
+          for (const ref of available.computers) if (!candidates.has(ref.id)) candidates.set(ref.id, { ref, source: guests });
+        }
+        const rows = [...candidates.values()].filter(({ ref }) => ref.id !== primary.id && (!cursor || ref.id > cursor))
+          .sort((left, right) => left.ref.id.localeCompare(right.ref.id));
+        const page = rows.slice(0, 25);
+        const computers = await Promise.all(page.map(async ({ ref, source }) => {
+          const deleting = await source.isDeleting(ref.id);
+          return { id: ref.id, name: ref.name, canDelete: source === registry && mobileComputerDeletionAvailable(), canSelect: !deleting,
+            ...(deleting ? {} : await source.preview(ref)) };
+        }));
+        current();
+        if (page.some(({ source }) => source !== registry)) {
+          if (authority.current?.accountId !== accountId) throw new Error('Mobile account changed');
+          authority.current.assertCurrent();
+        }
+        return { computers, ...(rows.length > page.length ? { nextCursor: page[page.length - 1].ref.id } : {}) };
       },
       async edit(input) {
         if (computerAction.current) throw new Error('Finish the current employee action first');
