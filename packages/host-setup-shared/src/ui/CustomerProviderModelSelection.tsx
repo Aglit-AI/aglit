@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { availableProviderChoices, type ProviderSelectionOption, type ProviderSelectionModel } from '../contracts/provider-selection';
-import { CustomerSetupModelSelect, CustomerSetupProviderButton } from './CustomerSetupFields';
+import { CustomerSetupModelSelect, CustomerSetupProviderButton, type CustomerSetupAppearance } from './CustomerSetupFields';
 
 /** Shared selector; adapters retain authentication, account custody and catalog loading. */
 export function CustomerProviderModelSelection({ providers, provider, onProviderChange, models, model,
@@ -8,7 +8,7 @@ export function CustomerProviderModelSelection({ providers, provider, onProvider
 }: {
   providers: readonly ProviderSelectionOption[]; provider: string | null; onProviderChange(id: string): void;
   models: readonly ProviderSelectionModel[]; model: string; onModelChange(id: string): void;
-  disabled?: boolean; showModels?: boolean; optionalModel?: boolean; appearance?: 'light' | 'dark';
+  disabled?: boolean; showModels?: boolean; optionalModel?: boolean; appearance?: CustomerSetupAppearance;
   children?: ReactNode; icon?(id: string): ReactNode; layout?: 'row' | 'grid';
 }) {
   const choices = availableProviderChoices(providers)
@@ -37,7 +37,7 @@ export function CustomerProviderModelSelection({ providers, provider, onProvider
     </div>
     {children}
     {showModels && (optionalModel && models.some(item => item.id === model)
-      ? <details className="mx-auto w-full max-w-sm text-left"><summary className="cursor-pointer text-sm text-neutral-500">Change model</summary><div className="pt-3">{modelSelect}</div></details>
+      ? <details className="mx-auto w-full max-w-sm text-left"><summary className={`cursor-pointer text-sm ${appearance === 'system' ? 'text-[var(--aglit-color-secondary)]' : 'text-neutral-500'}`}>Change model</summary><div className="pt-3">{modelSelect}</div></details>
       : modelSelect)}
   </div>;
 }
