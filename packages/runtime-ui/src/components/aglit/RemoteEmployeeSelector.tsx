@@ -16,6 +16,8 @@ import { matchRemoteBrowserRoute } from '@aglit-ai/types';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useNativeWorkspaceEmployees } from '../../hooks/useNativeWorkspaceEmployees';
 import { normalizeDesktopPlatform } from '../chat/shared/DesktopPlatformIcon';
+import { isLocalComputerSetupSurface, readComputerSetupCapabilities, type ComputerSetupCapabilities, type ComputerSetupKind } from '../../api/computer-setup-capabilities';
+import { AddEmployeeComputerDialog } from './AddEmployeeComputerDialog';
 
 import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -23,7 +25,9 @@ import { createPortal } from 'react-dom';
 import {
   ChevronRight,
   Mail,
+  Monitor,
   MonitorSmartphone,
+  Plus,
   Settings,
 } from 'lucide-react';
 
@@ -64,6 +68,8 @@ interface RemoteEmployeeSelectorProps {
 
 
 export { toEmployeeNameFromDevice } from './RemoteEmployeeSelector.model';
+
+const computerSetupButtonClass = 'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-[var(--aglit-color-soft)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
 
 
 const DevicePlatformBrandIcon = ({
@@ -130,6 +136,19 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [actionError, setActionError] = useState('');
   const [actionStatus, setActionStatus] = useState('');
   const [isOpen, setIsOpen] = useState(false);
+  const [setupCapabilities, setSetupCapabilities] = useState<ComputerSetupCapabilities | null>(null);
+  const [setupKind, setSetupKind] = useState<ComputerSetupKind | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const focusMenuOnOpen = useRef(false);
+  const localSetup = isLocalComputerSetupSurface();
+  useEffect(() => {
+    if (!isOpen || !localSetup) return;
+    let current = true;
+    void readComputerSetupCapabilities().then(capabilities => {
+      if (current) setSetupCapabilities(capabilities);
+    });
+    return () => { current = false; };
+  }, [isOpen, localSetup]);
   const settingsRequest = useRef(0);
   const deviceInventory = useEmployeeDeviceInventory(isOpen,selectedDeviceId);
   const connectionWarnings = useEmployeeConnectionWarnings(devices);
@@ -363,13 +382,21 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     setIsOpen(true);
   }, [deferOpenUntilOptionsReady, pendingOpen]);
 
-  if (!selectedDevice && visibleEmployeeOptions.length === 0) {
+  useEffect(() => {
+    if (!isOpen || !focusMenuOnOpen.current) return;
+    const menu = menuRef.current;
+    if (!menu) return;
+    menu.focus({ preventScroll: true });
+    focusMenuOnOpen.current = false;
+  }, [isOpen]);
+
+  if (!localSetup && !selectedDevice && visibleEmployeeOptions.length === 0) {
     return null;
   }
 
   {
     const isLocalEmployee = Boolean(localEmployee && selectedDevice?.employeeId === localEmployee.employeeId);
-    const visibleSelectedLabel = openingSelectedLabel ?? selectedLabel;
+    const visibleSelectedLabel = openingSelectedLabel ?? (localSetup && !effectiveSelectedDeviceId && !selectedDevice ? 'Employees' : selectedLabel);
     const selectedTooltip = flattenedSelectedOption?.device
       ? getDeviceTooltip(
           flattenedSelectedOption.device,
@@ -380,8 +407,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     return (
       <div ref={containerRef} className="relative min-w-0 w-full max-w-[14rem] shrink">
         <button
+          ref={triggerRef}
           type="button"
-          onClick={() => {
+          onClick={event => {
             const nextOpen = !isOpen;
             if (!nextOpen) {
               setIsOpen(false);
@@ -397,6 +425,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             if (openingSelectorRefresh) {
               return;
             }
+            focusMenuOnOpen.current = event.detail === 0;
+            setSetupCapabilities(null);
             const focusedElement = document.activeElement;
             if ((mobileNativeRuntimeBridge() || window.matchMedia('(pointer: coarse)').matches) &&
                 focusedElement instanceof HTMLElement &&
@@ -454,6 +484,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
         {isOpen ? createPortal(
           <div
             ref={menuRef}
+            tabIndex={-1}
             style={{ ...menuPosition, zIndex: 100150 }}
             data-employee-selector-dialog="true"
             className={`fixed w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] p-2 text-[var(--aglit-color-text)] shadow-lg max-sm:!inset-x-0 max-sm:!bottom-auto max-sm:!top-[var(--employee-selector-viewport-top,0px)] max-sm:!h-[var(--employee-selector-viewport-height,100dvh)] max-sm:!max-h-none max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-[var(--aglit-color-raised)] max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
@@ -618,10 +649,26 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                   })}
                 </section>
               ))}
+              {localSetup && setupCapabilities && (
+                <div className="mt-2 space-y-1 border-t border-[var(--aglit-line-soft)] pt-2" aria-label="Add an employee">
+                  <button type="button" className={computerSetupButtonClass} onClick={() => { setSetupKind('vm'); setIsOpen(false); }}>
+                    <Monitor size={16} className="shrink-0" aria-hidden="true" /> Add employee on a virtual computer
+                  </button>
+                  {setupCapabilities.thisMachine.allowed && (
+                    <button type="button" className={computerSetupButtonClass} onClick={() => { setSetupKind('this-machine'); setIsOpen(false); }}>
+                      <Plus size={16} className="shrink-0" aria-hidden="true" /> Add employee on this {setupCapabilities.platform === 'win32' ? 'PC' : 'Mac'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             <MobileEmployeeLoginFooter onClose={() => setIsOpen(false)} />
           </div>, document.body
         ) : null}
+        {setupKind && setupCapabilities && <AddEmployeeComputerDialog kind={setupKind} capability={setupCapabilities} onClose={() => {
+          setSetupKind(null);
+          triggerRef.current?.focus({ preventScroll: true });
+        }} />}
 
       </div>
     );
