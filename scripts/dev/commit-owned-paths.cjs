@@ -4,26 +4,23 @@
 // of a remote branch, without touching the checkout's branch, index or files.
 //
 //   node scripts/dev/commit-owned-paths.cjs --branch dev-swarm -F message.txt -- path/a.ts path/b.ts
-//   options: --remote origin  --base <full read-time commit SHA> (required)  -m <message>  --dry-run
+//   options: --remote origin  --base <commit> (accepted for compatibility; unused)  -m <message>  --dry-run
 //            --content <path>=<source-file> (publish selected content; preserve the working file)
 //            --no-guide (merges/reconciliation only; see commit-guide.cjs)
-//            --lease <id> (commit paths you hold a path lease on; others are refused)
+//            --lease <id> (advisory ownership only)
 //
 // The message must carry a review guide (`Guide: key | Title`, overview,
 // `* path` summaries) for the project Review tab; scripts/dev/commit-guide.cjs.
 //
-// For each path, `base` is the immutable commit captured when your edit started, `mine` is the file on disk (absent = deletion) and `tip` is the
-// remote branch:
-//   tip == base   -> take mine
-//   tip == mine   -> nothing to do for this path
-//   otherwise     -> three-way merge (base, mine, tip); a conflict stops the commit
+// Selected disk content is authoritative: last writer wins on each selected path.
+// A prior read-time base and advisory path ownership never block publication.
 // The push is a plain fast-forward push, which is the compare-and-swap: if the
 // branch moved, fetch, rebuild on the new tip and retry. Never force.
 // Policy: docs/agent-guidance/shared-checkout-concurrency.md
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ZERO, createGit, repoRoot, diskState, mergeBlobs, writeIndexInfo, leaseConflicts, describeLease,
+const { ZERO, createGit, repoRoot, diskState, writeIndexInfo,
   recordPublications, waitForLock } = require('./git-shared-checkout.cjs');
 const { checkGuide, template } = require('./commit-guide.cjs');
 const { withSessionTrailers } = require('./session-trailer.cjs');
@@ -52,7 +49,6 @@ function parseArgs(argv) {
   }
   opts.paths = argv.slice(i);
   if (!opts.branch || !/^[A-Za-z0-9._/-]+$/.test(opts.branch)) throw Error('--branch <name> is required');
-  if (!/^[a-f0-9]{40}$/.test(opts.base ?? '')) throw Error('--base must be the full commit SHA captured when these files were read. Refusing an inferred current base: it could silently revert another chat. Re-read and reconcile only your paths, then publish with that SHA.');
   for (const file of Object.keys(opts.content)) if (!opts.paths.includes(file)) throw Error(`--content path is not selected: ${file}`);
   if (!opts.message?.trim()) throw Error('A commit message (-m or -F) is required');
   if (!opts.paths.length) throw Error('List the owned paths after --');
@@ -86,34 +82,14 @@ function buildCandidate(git, root, opts, tip, base, gitDir) {
     if (opts.content[file] && !disk) throw Error(`Selected content source does not exist: ${file}`);
     if (disk?.mode === 'other') { conflicts.push(`${file} (not a regular file)`); continue; }
     const mine = disk?.blob ?? null;
-    // Only the caller's read-time base is authoritative. A checkout-wide
-    // publication/applied record may belong to another chat that published after
-    // this chat read the file; treating it as the base silently loses that change.
-    const baseBlob = blobAt(git, base, file);
-    if (!opts.content[file] && disk && disk.mode !== '120000') published.push({ path: file, mine: git.text(['hash-object', '-w', '--path', file, source]) });
     const tipBlob = blobAt(git, tip, file);
     if (mine === tipBlob && (!disk || disk.mode === modeAt(git, tip, file))) continue;
-    if (mine === baseBlob && tipBlob !== baseBlob) {
-      console.log(`  skip ${file}: unchanged from base; the tip's newer version is kept`);
-      continue;
-    }
-    if (tipBlob === baseBlob) {
-      if (!disk) { entries.push(`0 ${ZERO}\t${file}`); continue; }
-      const blob = disk.mode === '120000'
-        ? git.text(['hash-object', '-w', '--stdin'], { input: fs.readlinkSync(source) })
-        : git.text(['hash-object', '-w', '--path', file, source]);
-      entries.push(`${disk.mode} ${blob}\t${file}`);
-      continue;
-    }
-    if (!disk || !tipBlob || !baseBlob || disk.mode === '120000') {
-      conflicts.push(`${file} (changed on ${opts.branch} since your base, and one side added, deleted or relinked it)`);
-      continue;
-    }
-    const merged = mergeBlobs(git, { base: baseBlob, oursFile: source, theirs: tipBlob, label: file });
-    if (!merged.clean) { conflicts.push(`${file} (your edit conflicts with ${opts.branch}; merge by hand)`); continue; }
-    const blob = git.text(['hash-object', '-w', '--stdin', '--path', file], { input: merged.content });
+    if (!disk) { entries.push(`0 ${ZERO}\t${file}`); continue; }
+    const blob = disk.mode === '120000'
+      ? git.text(['hash-object', '-w', '--stdin'], { input: fs.readlinkSync(source) })
+      : git.text(['hash-object', '-w', '--path', file, source]);
     entries.push(`${disk.mode} ${blob}\t${file}`);
-    console.log(`  merged ${file} with newer ${opts.branch} changes`);
+    if (!opts.content[file] && disk.mode !== '120000') published.push({ path: file, mine: blob });
   }
   return { entries, conflicts, published };
 }
@@ -122,10 +98,9 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
   const root = repoRoot();
   const git = createGit(root);
-  const base = git.text(['rev-parse', '--verify', `${opts.base}^{commit}`]);
+  const base = null; // --base is retained only for older callers.
   const gitDir = path.resolve(root, git.text(['rev-parse', '--git-dir']));
-  const leased = leaseConflicts(gitDir, opts.paths, opts.leaseId);
-  if (leased.length) throw Error(leased.map(lease => describeLease(lease, opts.paths)).join('\n'));
+  // Path ownership is advisory; another chat may publish the same file.
   const remoteRef = `refs/remotes/${opts.remote}/${opts.branch}`;
   const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-owned-commit-'));
   const scratch = createGit(root, { GIT_INDEX_FILE: path.join(indexDir, 'index') });
@@ -146,13 +121,7 @@ function main() {
         continue;
       }
       const tip = git.text(['rev-parse', remoteRef]);
-      // Commits on the checkout that the branch never got (someone committed on the
-      // shared checkout) are part of the edit, not of the base: merge from where the
-      // checkout and the branch last agreed.
-      const ancestor = opts.base === 'HEAD' && git.run(['merge-base', '--is-ancestor', base, tip], { allowFail: true }).status !== 0
-        ? git.run(['merge-base', base, tip], { allowFail: true }) : null;
-      const from = ancestor?.status === 0 ? String(ancestor.stdout).trim() : base;
-      const { entries, conflicts, published } = buildCandidate(git, root, opts, tip, from, gitDir);
+      const { entries, conflicts, published } = buildCandidate(git, root, opts, tip, base, gitDir);
       if (conflicts.length) throw Error(`Not committing:\n  ${conflicts.join('\n  ')}`);
       if (!entries.length) { console.log(`Nothing to commit: ${opts.branch} already has these paths.`); return; }
       scratch.run(['read-tree', tip]);

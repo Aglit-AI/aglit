@@ -122,10 +122,7 @@ function acquireLock(gitDir, name) {
   throw Error(`Could not take ${name}`);
 }
 
-// Path leases: a short claim on specific files while a sync resolves them.
-// Git cannot stop an editor from writing a file; the shared tooling
-// (commit-owned-paths.cjs, advance-shared-checkout.cjs) refuses leased paths
-// and names the holder, so a sync never has to pause the whole checkout.
+// Advisory path ownership routes follow-ups; it never blocks other writers.
 const LEASES = 'aglit-path-leases';
 
 function listLeases(gitDir, now = Date.now()) {
@@ -145,8 +142,8 @@ function listLeases(gitDir, now = Date.now()) {
 }
 
 function leaseConflicts(gitDir, paths, ownLeaseId) {
-  const wanted = new Set(paths);
-  return listLeases(gitDir).filter(lease => lease.id !== ownLeaseId && lease.paths.some(file => wanted.has(file)));
+  // Ownership records route follow-ups; they never veto an edit or publication.
+  return [];
 }
 
 function describeLease(lease, paths) {
@@ -156,10 +153,9 @@ function describeLease(lease, paths) {
 
 function acquireLease(gitDir, { paths, owner, reason, ttlMs = 15 * 60_000 }) {
   if (!paths.length) throw Error('List the paths to lease');
-  const release = acquireLock(gitDir, 'aglit-lease.lock');
-  try {
-    const held = leaseConflicts(gitDir, paths);
-    if (held.length) throw Error(describeLease(held[0], paths));
+  // Unique advisory records need no exclusive path lock.
+  {
+    // Overlapping claims are allowed: these records are advisory.
     const now = Date.now();
     const lease = { id: require('node:crypto').randomUUID(), paths: [...new Set(paths)], owner: String(owner).slice(0, 200),
       reason: String(reason).slice(0, 200), created_at: new Date(now).toISOString(), expires_at: new Date(now + ttlMs).toISOString() };
@@ -168,7 +164,7 @@ function acquireLease(gitDir, { paths, owner, reason, ttlMs = 15 * 60_000 }) {
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(lease));
     fs.renameSync(`${file}.tmp`, file);
     return lease;
-  } finally { release(); }
+  }
 }
 
 function releaseLease(gitDir, id) {
@@ -307,15 +303,13 @@ function appliedChanges(git, gitDir, head, target) {
   const entries = new Map(changedEntries(git, head, target).map(entry => [entry.path, entry]));
   for (const [file, applied] of Object.entries(readAppliedPaths(gitDir))) {
     if (git.run(['merge-base', '--is-ancestor', applied.commit, head], { allowFail: true }).status === 0) continue;
-    const outsideHistory = git.run(['merge-base', '--is-ancestor', applied.commit, target], { allowFail: true }).status !== 0;
     const line = git.text(['ls-tree', target, '--', file]);
     const fields = line ? line.split(/\s+/) : null;
     const newMode = fields?.[0] ?? '000000', newBlob = fields?.[2] ?? ZERO;
     // Include reversions to HEAD too: they are absent from HEAD..target.
     entries.set(file, { path: file, oldMode: applied.mode, oldBlob: applied.blob,
-      // A base-only target must not roll back published integration work. Equal
-      // bytes need no ancestry; differing bytes wait on this file, not the tree.
-      historyConflict: outsideHistory && (newBlob !== applied.blob || newMode !== applied.mode),
+      // An applied version is a file baseline, independent of incoming ancestry.
+      historyConflict: false, // An applied base outside target history is not a blocker.
       appliedCommit: applied.commit,
       newMode, newBlob, status: applied.blob === ZERO ? 'A' : newBlob === ZERO ? 'D' : 'M' });
   }

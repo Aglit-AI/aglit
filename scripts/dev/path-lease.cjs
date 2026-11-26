@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 // Lease specific paths of a shared checkout while a sync resolves them.
-// commit-owned-paths.cjs and advance-shared-checkout.cjs refuse leased paths
-// (with "Dev sync in progress") for everyone but the holder; nothing else in
-// the checkout is paused. Leases expire on their own.
+// Ownership is advisory: overlapping claims, edits and commits are allowed.
+// Records help route follow-ups and expire on their own.
 //
 //   node scripts/dev/path-lease.cjs acquire --owner "<chat or agent>" --reason "Sync from master" [--minutes 15] -- <paths>
 //   node scripts/dev/path-lease.cjs release <lease-id>

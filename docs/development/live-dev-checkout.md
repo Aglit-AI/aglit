@@ -1,54 +1,44 @@
 # Live Dev checkout — EFTO-451
 
-Dev serves the project host's working files. Publishing a Git object alone does
-not change those files. A conflict in one file must not prevent unrelated files
-from reaching Dev.
+Dev serves the project host's shared folder. Agent-written content is authoritative.
+Publication selects complete file content; the last successful publisher wins.
+Ownership is advisory and routes follow-ups to the chat already working in an area.
+No edit-time or publish-time stale-base check, exclusive file lease, waiting-file queue,
+parking, ordinary pause/rebase or fleet freeze is required.
 
-## First increment
+## Checkout updates
 
-After a successful owned-path publish, call the guarded checkout advance in
-partial mode. Plan only changed paths, retain local edits with a three-way
-merge, and skip conflicting or leased paths. Serialize advances and lease
-acquisition; recheck disk content immediately before each replacement. Keep
-HEAD and the shared index unchanged while any path is waiting. Record the
-incoming blob and commit for each applied path in Git-local metadata, so a
-later publish/advance merges from the applied version rather than stale HEAD.
-When all paths are reconciled, the existing advance updates index and HEAD
-together. No stash, reset, history rewrite, editor pause or Dev restart is needed.
-Normal file replacement drives the existing Dev watchers.
+After publishing, release the publish lock before advancing Dev. Install incoming
+versions of unedited files, merge non-overlapping local edits, and retain the local
+version when edits overlap or a file was saved while planning. Advance the baseline
+and HEAD even for retained local files; these remain ordinary uncommitted edits.
+The incoming target need not contain the old shared HEAD. Remote integration history
+remains published; this changes the checkout baseline, never master/release push policy.
+Normal file replacements drive Dev's existing hot reload. No app restart is needed.
 
-Publication succeeds independently of checkout reconciliation. Report skipped
-paths and keep their incoming commit available; never retry the push because
-a post-publish update failed. A busy advance can be retried safely.
+## Publication
 
-## Remaining increments
+Use commit-owned-paths.cjs with --branch, message and selected paths. --base and
+--lease are accepted for caller compatibility but do not gate publication. Selected
+--content path=/prepared/file remains available to publish an isolated change without
+swapping the shared working file. Plain fast-forward push retries and the short
+publish lock serialize Git ref updates, not ownership of edited files.
 
-Apply the same post-publish route to base/Review merges and external publishers.
-Persist and display mixed-checkout state, including HEAD, target, behind count,
-waiting paths and lease owners, in Notifications → Deploys with manual Sync.
-Route actual conflict notifications to the owning chat with incoming changes;
-an unknown owner must remain explicit. Do not infer full runtime adoption from
-Git state. A whole-tree merge conflict still requires explicit reconciliation;
-partial mode initially handles fast-forward publication targets.
-Freeze is for release cuts, never ordinary Dev propagation.
+## Removed checks (previous protection)
 
-## Publish safety after review
+- Required read-time --base: prevented stale whole-file content replacing newer published content.
+- Publish three-way conflict/add-delete refusal and unchanged-base skip: preserved newer remote edits.
+- Lease overlap refusal at claim, publish and advance: gave one chat exclusive path ownership.
+- Applied-base history refusal: prevented integration content being replaced by a base-branch version.
+- Published branch-merge conflict refusal: required explicit reconciliation of divergent branch content.
+- Target-must-contain-HEAD refusal: prevented moving the local baseline across divergent history.
+- Local merge/mode/add-delete/submodule refusal: prevented advances while local content differed.
+- Save-during-advance refusal: stopped the advance after a concurrent editor save; now that save is kept.
+- All-path waiting gate: held HEAD/index until every file reconciled; HEAD now advances with local edits.
 
-Publication requires `--base <full-commit-SHA>` captured when reading the files.
-There is deliberately no current-HEAD default: a whole-file write from an old
-read must be merged against its actual base, not a newer checkout-wide
-publication record. The helper merges each selected path against the latest
-remote tip and refuses conflicts before pushing. Callers that omit the read-time
-SHA fail closed; fetching a new SHA at publish time is not a substitute for
-re-reading the file. This is a publication safety check, not a pause/rebase step.
+Master/release push guards, repository hooks and Production approval are unchanged.
 
-For an isolated hunk in a file with unrelated local work, prepare the complete
-intended published file against the read-time base outside the checkout, then
-pass `--content path/to/file=/absolute/prepared-file` together with `--base`.
-The working file and shared index are never swapped to publish selected content.
-The normal post-publish advance merges the incoming change with local edits.
-Selected sources are not recorded as if the working file grew from them.
+## Remaining original recovery acceptance
 
-The publish queue lock is released immediately after a successful push and its
-publication record, before any checkout advance begins. An expensive advance
-cannot hold other chats in the 180-second publish queue.
+Verified Console sign-in on Agle/Mike, restart persistence and viewer/resource checks
+remain separate acceptance work. Git convergence alone is not runtime adoption proof.
