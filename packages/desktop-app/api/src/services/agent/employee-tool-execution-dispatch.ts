@@ -616,7 +616,7 @@ export async function dispatchEmployeeTool(
   if (persistToolExecution) {
     verboseLog(`🔄 [EmployeeManagementService] Syncing remote snapshots for: ${toolName}`);
     const snapshotSyncStart = Date.now();
-    void this.ports.syncRemoteSnapshotsAfterTool(employeeId, requestSessionId, toolName, result)
+    void this.ports.syncRemoteSnapshotsAfterTool(employeeId, requestSessionId, toolName, recordedResult)
       .then(() => {
         const syncMs = Date.now() - snapshotSyncStart;
         if (syncMs > 250) {

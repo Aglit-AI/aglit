@@ -2,6 +2,7 @@ import type { Task } from '@aglit-ai/types';
 import { isHighRiskScore } from '@aglit-ai/runtime-api/provider/approval-policy';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import type { PendingApprovalEntry, ApprovalDecisionActor } from '../../runtime/desktop-approvals';
+import { isSavedCredentialApproval, SAVED_CREDENTIAL_APPROVAL_REFUSAL } from '../agent/saved-credential-approval';
 
 export const TASK_APPROVAL_ACTIONS = new Set([
   'list_pending_approvals',
@@ -71,6 +72,8 @@ export function managerApprovalDenial(
     return 'Pending approval ownership does not match the authorized task session.';
   if (!Number.isFinite(entry.riskScore) || entry.riskScore! < 0 || entry.riskScore! > 100)
     return 'Unknown risk requires user approval.';
+  // Not delegated to a manager agent, even with peer approvals on.
+  if (isSavedCredentialApproval(entry)) return SAVED_CREDENTIAL_APPROVAL_REFUSAL;
   if (scope.peerApprovalsEnabled) return '';
   if (isHighRiskScore(entry.riskScore)) return 'High risk requires user approval in manager-only mode.';
   const tool = entry.presentation.resolvedToolId || entry.toolName;

@@ -451,11 +451,16 @@ export class DesktopSystemPromptController {
       const before = await this.current(original);
       if (!before || before === 'unlocked' || before.fingerprint !== original.fingerprint)
         return outcome("stale_challenge");
-      // The security command-line tool prints the item it is allowed to read.
-      // Releasing an item to it is a person's decision, never an automatic answer.
-      if (response === "allow_once" &&
-          /(?:^|[\s“"'])security[”"']? wants to (?:use|access)\b/i.test(original.prompt.text ?? ""))
-        return outcome("authentication_required");
+      // Releasing a stored item's secret is a person's decision, whoever asks and
+      // whatever the requesting process is called. Only two kinds of prompt are
+      // answered automatically: a signing key being used (codesign, productsign)
+      // and a keychain unlock. Anything else, including wording this does not
+      // recognise or another language, needs a person.
+      const promptText = original.prompt.text ?? "";
+      const keyUse = /\bwants to (?:sign using|access) key\b/i.test(promptText);
+      const unlock = !/\bwants to\b/i.test(promptText) ||
+        /\bwants to use the [“"']?login[”"']? keychain\b/i.test(promptText);
+      if (response === "allow_once" && !keyUse && !unlock) return outcome("authentication_required");
       if (response === "allow_once" && original.field) {
         if (original.prompt.credential_type !== "system") return outcome("authentication_required");
         if (!passwordUnlock) {
