@@ -1951,7 +1951,7 @@ function MarketingHomePage() {
         <p role="status" className="home-signin-status self-center pt-24 text-sm text-black/60">Completing sign-in…</p>
       )}
       {oauthAppRedirectUrl && (
-        <section className="mx-auto mt-24 w-full max-w-2xl rounded-2xl border border-black/10 bg-white/85 p-4 text-center shadow-[0_24px_70px_rgba(0,0,0,0.12)] backdrop-blur">
+        <section className="home-signin-card mx-auto mt-24 w-full max-w-2xl rounded-2xl border border-black/10 bg-white/85 p-4 text-center shadow-[0_24px_70px_rgba(0,0,0,0.12)] backdrop-blur">
           <p className="text-sm font-semibold text-black">Completing sign-in in the app.</p>
           <p className="mt-1 text-sm text-black/55">
             If nothing opened automatically, use the button below.
