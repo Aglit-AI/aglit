@@ -69,7 +69,11 @@ export class SshTunnelStreams {
 
   async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>, purpose?: 'smb3', openProject?: () => Promise<ProjectShareSession>) {
     if (purpose !== undefined && purpose !== 'smb3') throw Error('Invalid private SSH purpose');
-    if (!sshHostingSupported()) throw Error('Private SSH hosting is currently qualified on macOS only');
+    if (!sshHostingSupported()) {
+      throw Error(process.platform === 'win32'
+        ? 'Aglit SSH hosting requires macOS. For this Windows employee, use an authorized private employee request instead.'
+        : 'Aglit SSH hosting requires a non-root macOS process.');
+    }
     if (this.entries.size + this.opening >= MAX_SESSIONS) throw Error('SSH tunnel capacity reached');
     if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(publicKey)) throw Error('Invalid SSH public key');
     this.opening++;
