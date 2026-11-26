@@ -1,36 +1,40 @@
 # Host sunset inventory (phase 1)
 
-File-by-file inventory for [Sunset the Host app](host-sunset-plan.md). Read-only pass:
-no source file was changed or deleted. Measured on master at `ed8ba37124aa` (2026-11-25).
+File-by-file inventory for [Sunset the Host app](host-sunset-plan.md). The first pass
+(2026-11-25, master `ed8ba37124aa`) was read-only. Phase 1a then removed the files nothing
+references, in nine commits. The numbers and tables below are re-measured after those
+commits, on master at `b49695cc9a1f` (2026-11-26).
 
 Scope: all of `packages/host-app` and `packages/host-setup-shared`, plus the guest-side
 files in `packages/desktop-app/electron` and `packages/desktop-app/api/src` whose path
-contains customer, guest or mini-computer. 649 files, 6.03 MB of source.
+contains customer, guest or mini-computer. 608 files, 5.91 MB of source (649 files and 6.03 MB
+before phase 1a).
 
 ## Headline
 
 | Decision | Files | Source size | Meaning |
 | --- | --- | --- | --- |
-| KEEP | 268 | 2.36 MB | Needed by a VM computer inside the Desktop app |
+| KEEP | 269 | 2.37 MB | Needed by a VM computer inside the Desktop app |
 | PORT | 69 | 0.70 MB | Behaviour needed, re-expressed in the Desktop shell, UI or store packaging |
-| DELETE-NOW | 45 | 0.15 MB | Already unreachable on master |
-| DELETE-LATER 1b | 145 | 1.80 MB | Only serves non-Store Host flavors (managed existing-VM, direct Mac, self-update); needs one decision, see "Contradictions" |
+| DELETE-LATER 1b | 148 | 1.82 MB | Only serves non-Store Host flavors (managed existing-VM, direct Mac, self-update); needs one decision, see section 5 |
 | DELETE-LATER 2 | 26 | 0.19 MB | Goes when sign-in happens inside the VM (phase 2) |
 | DELETE-LATER 3 | 86 | 0.72 MB | Goes when the VM module and dev flow live in the Desktop app (phase 3) |
 | DELETE-LATER 5 | 10 | 0.10 MB | Goes when the Host package is deleted (phase 5) |
-| **Total** | **649** | **6.03 MB** | |
+| **Total** | **608** | **5.91 MB** | |
+| Removed in phase 1a | 41 | 0.13 MB | Unreferenced files, see section 3 |
 
 Three things to know before reading the tables:
 
-1. **Almost nothing is dead yet.** 222 of the 228 files in `host-app/electron` are reachable from
-   the Host build entries in `scripts/compile.cjs`. The strictly dead set is 45 files and
-   0.15 MB, and none of it is engine code.
+1. **Nothing provably dead is left.** After phase 1a every remaining file has an importer, a
+   build entry or a document that cites it. 222 of the 228 files in `host-app/electron` are
+   reachable from the Host build entries in `scripts/compile.cjs`; the other six are type
+   declarations, templates read by path and one module the Desktop API imports.
 2. **The suspected-dead Mac paths are alive behind build flavors.** `mac-factory`, `tart`,
    `vendor`, `managed-mac-adoption` and `host-generation` are imported by
    `customer-controller-main.ts`, `customer-setup-main.ts` and `customer-mac-guest-custody.ts`.
    They never run in a Store build, but two other flavors still have package scripts. Retiring
-   those flavors (step "1b" below) is what frees 1.8 MB.
-3. **What survives is about 2.4 MB of KEEP plus 0.7 MB to PORT.** Roughly half of the 6 MB.
+   those flavors (step "1b") is what frees 1.8 MB.
+3. **What survives is about 2.4 MB of KEEP plus 0.7 MB to PORT.** Roughly half of the scope.
 
 How reachability was established: an import graph over the whole repo (static `import`,
 `require`, dynamic `import()`, workspace package exports), walked from the build entries, plus a
@@ -55,14 +59,13 @@ Size in KB. "Shared" means the file serves both platforms.
 | DELETE-LATER 2 | 4 | 25.8 | 7 | 70.6 | 11 | 94.0 |
 | DELETE-LATER 3 | 6 | 102.6 | 20 | 197.4 | 0 | 0.0 |
 
-### host-app scripts, dev, native, schema (128 files, 1.03 MB)
+### host-app scripts, dev, native, schema (119 files, 0.94 MB)
 
 | Decision | Mac files | Mac KB | Windows files | Windows KB | Shared files | Shared KB |
 | --- | --- | --- | --- | --- | --- | --- |
 | KEEP | 3 | 69.2 | 17 | 70.9 | 0 | 0.0 |
 | PORT | 15 | 90.6 | 6 | 31.3 | 5 | 54.0 |
-| DELETE-NOW | 5 | 68.4 | 6 | 20.5 | 1 | 11.6 |
-| DELETE-LATER 1b | 0 | 0.0 | 23 | 246.4 | 2 | 38.0 |
+| DELETE-LATER 1b | 1 | 2.8 | 24 | 249.3 | 3 | 49.6 |
 | DELETE-LATER 3 | 8 | 53.3 | 29 | 219.9 | 7 | 50.7 |
 | DELETE-LATER 5 | 0 | 0.0 | 1 | 2.0 | 0 | 0.0 |
 
@@ -76,23 +79,21 @@ Size in KB. "Shared" means the file serves both platforms.
 | DELETE-LATER 3 | 1 | 9.3 | 0 | 0.0 | 1 | 0.3 |
 | DELETE-LATER 5 | 0 | 0.0 | 0 | 0.0 | 9 | 101.5 |
 
-### host-setup-shared (148 files, 0.96 MB)
+### host-setup-shared (141 files, 0.93 MB)
 
 | Decision | Mac files | Mac KB | Windows files | Windows KB | Shared files | Shared KB |
 | --- | --- | --- | --- | --- | --- | --- |
 | KEEP | 14 | 61.7 | 10 | 32.9 | 76 | 599.6 |
 | PORT | 0 | 0.0 | 0 | 0.0 | 8 | 20.1 |
-| DELETE-NOW | 0 | 0.0 | 2 | 3.4 | 5 | 24.4 |
 | DELETE-LATER 1b | 0 | 0.0 | 13 | 121.8 | 9 | 75.6 |
 | DELETE-LATER 2 | 0 | 0.0 | 0 | 0.0 | 4 | 4.5 |
 | DELETE-LATER 3 | 0 | 0.0 | 0 | 0.0 | 7 | 13.9 |
 
-### desktop-app/electron guest side (78 files, 0.57 MB)
+### desktop-app/electron guest side (53 files, 0.56 MB)
 
 | Decision | Mac files | Mac KB | Windows files | Windows KB | Shared files | Shared KB |
 | --- | --- | --- | --- | --- | --- | --- |
-| KEEP | 4 | 28.9 | 4 | 37.6 | 14 | 126.8 |
-| DELETE-NOW | 5 | 2.0 | 12 | 7.8 | 9 | 8.6 |
+| KEEP | 4 | 28.9 | 4 | 37.6 | 15 | 131.4 |
 | DELETE-LATER 1b | 12 | 286.1 | 0 | 0.0 | 14 | 28.0 |
 | DELETE-LATER 3 | 0 | 0.0 | 3 | 38.2 | 1 | 10.6 |
 
@@ -117,9 +118,8 @@ Size in KB. "Shared" means the file serves both platforms.
 
 Windows, as asked: the fresh-guest engine is OpenVMM only (`customer-windows-custody.ts` refuses
 a retired Hyper-V profile and always returns `openvmm`). Engine plus first-logon bootstrap is
-32 files and 0.45 MB, with 3 more disk files. Setup UI and IPC is 5 files and 0.11 MB (PORT).
-VirtualBox and Hyper-V survive only in the managed existing-VM flavor (inside the 22 Windows
-files and 0.27 MB marked DELETE-LATER 1b) and as
+32 files and 0.46 MB. Setup UI and IPC is 5 files and 0.11 MB (PORT). VirtualBox and Hyper-V
+survive only in the managed existing-VM flavor (22 files, 0.27 MB, DELETE-LATER 1b) and as
 branches inside two KEEP files: `customer-windows-guest-custody.ts` (55 KB) and
 `customer-windows-guest-runtime.ts` (136 KB).
 
@@ -129,8 +129,8 @@ name: it is the guest-agent channel the Store runtime uses for first boot.
 
 ## 2. Per-file table
 
-Size in bytes. "Proof" is the importer or build entry that keeps the file alive, or for
-DELETE-NOW the statement that none exists. `(+n)` means n more importers.
+Size in bytes. "Proof" is the importer or build entry that keeps the file alive, or
+a documentation citation. `(+n)` means n more importers.
 
 ### host-app/electron
 
@@ -147,8 +147,8 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-computer-setup-terms.ts` | 2507 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | host-app/electron/customer-windows-setup-main.ts |
 | `host-app/electron/customer-console-navigation.ts` | 831 | Shared | DELETE-LATER 2 | Host-side provider account sign-in and copy into the guest; moves inside the VM | host-app/dev/windows-main.ts; host-app/electron/customer-controller-main.ts |
 | `host-app/electron/customer-controller-accounts.ts` | 12146 | Mac | DELETE-LATER 2 | Host-side provider account sign-in and copy into the guest; moves inside the VM | desktop-app/electron/customer-local-accounts.ts; host-app/electron/customer-controller-main.ts (+2) |
-| `host-app/electron/customer-controller-main.ts` | 87192 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | desktop-app/electron/customer-controller-main.ts; host-app/src/main.ts |
-| `host-app/electron/customer-controller-preload.ts` | 7939 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | desktop-app/electron/customer-controller-preload.ts; host-app/src/preload.ts |
+| `host-app/electron/customer-controller-main.ts` | 87192 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | host-app/src/main.ts |
+| `host-app/electron/customer-controller-preload.ts` | 7939 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | host-app/src/preload.ts |
 | `host-app/electron/customer-controller-storage-preparation.ts` | 11275 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | host-app/electron/customer-controller-main.ts; host-app/electron/customer-controller-storage.ts |
 | `host-app/electron/customer-controller-storage.ts` | 5023 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | host-app/electron/customer-controller-main.ts; host-app/electron/customer-host-computers.ts (+3) |
 | `host-app/electron/customer-desktop-development-runtime.ts` | 61269 | Mac | DELETE-LATER 3 | Source-development bridge into the guest; replaced by the Desktop dev flow | host-app/electron/customer-controller-main.ts |
@@ -161,13 +161,13 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-guest-account-copy.ts` | 11930 | Shared | DELETE-LATER 2 | Host-side provider account sign-in and copy into the guest; moves inside the VM | host-app/electron/customer-setup-main.ts |
 | `host-app/electron/customer-guest-agent-wire.ts` | 2516 | Mac | KEEP | First-boot bootstrap: guest-agent exec channel used by customer-mac-store-runtime.ts | host-app/electron/customer-tart-bootstrap-client.ts |
 | `host-app/electron/customer-guest-archive-identity.ts` | 3751 | Mac | KEEP | First-boot bootstrap: CLI install, owner receipt, browser and guest preparation (archive-transfer branch can go in phase 3) | host-app/electron/customer-mac-guest-provisioning.ts; host-app/electron/customer-mac-store-custody.ts |
-| `host-app/electron/customer-guest-baseline.ts` | 15595 | Mac | KEEP | First-boot bootstrap: CLI install, owner receipt, browser and guest preparation (archive-transfer branch can go in phase 3) | desktop-app/electron/customer-guest-baseline.ts; host-app/electron/customer-mac-store-custody.ts (+1) |
+| `host-app/electron/customer-guest-baseline.ts` | 15595 | Mac | KEEP | First-boot bootstrap: CLI install, owner receipt, browser and guest preparation (archive-transfer branch can go in phase 3) | host-app/electron/customer-mac-store-custody.ts; host-app/electron/customer-setup-main.ts |
 | `host-app/electron/customer-guest-browser-bootstrap.ts` | 6526 | Mac | KEEP | First-boot bootstrap: CLI install, owner receipt, browser and guest preparation (archive-transfer branch can go in phase 3) | host-app/electron/customer-guest-native-bootstrap.ts |
 | `host-app/electron/customer-guest-completed-configuration.ts` | 8488 | Shared | DELETE-LATER 2 | Host pushes owner, provider and model into the guest; replaced by setup and sign-in inside the VM | host-app/electron/customer-setup-main.ts |
-| `host-app/electron/customer-guest-configuration.ts` | 8936 | Shared | DELETE-LATER 2 | Host pushes owner, provider and model into the guest; replaced by setup and sign-in inside the VM | desktop-app/electron/customer-guest-configuration.ts; host-app/electron/customer-desktop-development-runtime.ts (+10) |
+| `host-app/electron/customer-guest-configuration.ts` | 8936 | Shared | DELETE-LATER 2 | Host pushes owner, provider and model into the guest; replaced by setup and sign-in inside the VM | host-app/electron/customer-desktop-development-runtime.ts; host-app/electron/customer-desktop-source-handoff.ts (+9) |
 | `host-app/electron/customer-guest-local-owner.ts` | 4915 | Mac | KEEP | First-boot bootstrap: CLI install, owner receipt, browser and guest preparation (archive-transfer branch can go in phase 3) | host-app/electron/customer-mac-guest-custody.ts; host-app/electron/customer-mac-store-custody.ts (+1) |
 | `host-app/electron/customer-guest-model-selection.ts` | 18049 | Shared | DELETE-LATER 2 | Host pushes owner, provider and model into the guest; replaced by setup and sign-in inside the VM | desktop-app/electron/customer-guest-model-selection.ts; host-app/electron/customer-controller-main.ts (+2) |
-| `host-app/electron/customer-guest-native-bootstrap.ts` | 34941 | Mac | KEEP | First-boot bootstrap: CLI install, owner receipt, browser and guest preparation (archive-transfer branch can go in phase 3) | desktop-app/electron/customer-guest-native-bootstrap.ts; host-app/electron/customer-setup-main.ts |
+| `host-app/electron/customer-guest-native-bootstrap.ts` | 34941 | Mac | KEEP | First-boot bootstrap: CLI install, owner receipt, browser and guest preparation (archive-transfer branch can go in phase 3) | host-app/electron/customer-setup-main.ts |
 | `host-app/electron/customer-guest-native-validation.ts` | 3235 | Mac | KEEP | Local transport: pinned SSH channel and phone bridge to the guest | host-app/electron/customer-setup-main.ts |
 | `host-app/electron/customer-guest-phone-bridge.ts` | 5850 | Mac | KEEP | Local transport: pinned SSH channel and phone bridge to the guest | host-app/electron/customer-setup-main.ts |
 | `host-app/electron/customer-guest-release.ts` | 5495 | Shared | DELETE-LATER 1b | Public GitHub release check and download qualification for the retired direct Host channel | host-app/electron/customer-guest-baseline.ts; host-app/electron/customer-windows-guest-baseline-install.ts |
@@ -187,7 +187,7 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-host-generation-session.ts` | 5625 | Shared | DELETE-LATER 2 | Copies the Console cookie session into the Host window; gone once sign-in is inside the VM | host-app/electron/customer-controller-main.ts; host-app/electron/customer-host-generation-handoff.ts |
 | `host-app/electron/customer-host-generation-zip.ts` | 5895 | Shared | DELETE-LATER 1b | Warm-generation self-update for non-Store Hosts; skipped for App Store and Microsoft Store (customer-controller-main.ts:222) | host-app/electron/customer-guest-archive-identity.ts; host-app/electron/customer-guest-streamed-repair.ts (+1) |
 | `host-app/electron/customer-host-package.ts` | 27744 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | desktop-app/electron/customer-host-package.ts; host-app/dev/windows-console-ui.ts (+30) |
-| `host-app/electron/customer-host-platform.ts` | 3018 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | desktop-app/electron/customer-host-platform.ts; host-app/electron/customer-setup-main.ts (+2) |
+| `host-app/electron/customer-host-platform.ts` | 3018 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | host-app/electron/customer-setup-main.ts; host-app/electron/customer-windows-managed-factory.ts (+1) |
 | `host-app/electron/customer-host-product-connection.ts` | 729 | Shared | KEEP | Local transport/viewer proxy: authenticated loopback into the guest runtime | host-app/electron/customer-host-chat-read.ts; host-app/electron/customer-host-sdk.ts (+6) |
 | `host-app/electron/customer-host-runtime.ts` | 1732 | Shared | PORT | Host shell (window, menus, profiles, setup IPC, storage); re-expressed in the Desktop app shell and its computers list | desktop-app/electron/customer-host-runtime.ts; host-app/electron/customer-cli-bootstrap.ts (+16) |
 | `host-app/electron/customer-host-sdk.ts` | 36857 | Shared | KEEP | Local transport/viewer proxy: authenticated loopback into the guest runtime | host-app/dev/windows-main.ts; host-app/electron/customer-controller-main.ts (+2) |
@@ -211,15 +211,15 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-mac-disk-growth.ts` | 23310 | Mac | KEEP | Disk: ASIF image and guest filesystem growth | host-app/electron/customer-mac-guest-disk-growth.ts; host-app/electron/customer-mac-store-consumer.ts |
 | `host-app/electron/customer-mac-factory-consumer-v3.schema.json` | 21375 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | host-app/electron/customer-mac-factory-contract.ts; scripts/deploy/publish-customer-mac-factory.cjs (+1) |
 | `host-app/electron/customer-mac-factory-consumer.schema.json` | 20376 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | host-app/electron/customer-mac-factory-contract.ts |
-| `host-app/electron/customer-mac-factory-consumer.ts` | 96435 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | desktop-app/electron/customer-mac-factory-consumer.ts; host-app/electron/customer-mac-guest-custody.ts |
+| `host-app/electron/customer-mac-factory-consumer.ts` | 96435 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | host-app/electron/customer-mac-guest-custody.ts |
 | `host-app/electron/customer-mac-factory-contract.ts` | 9095 | Mac | KEEP | VM engine: closed JSON and source parsing reused by the Store custody, consumer and runtime (rename when moved) | host-app/electron/customer-codex-oauth-projection.ts; host-app/electron/customer-guest-phone-bridge.ts (+15) |
 | `host-app/electron/customer-mac-factory-desktop-ssh.ts` | 8891 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | host-app/electron/customer-mac-factory-consumer.ts |
 | `host-app/electron/customer-mac-factory-local-archive.ts` | 6432 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | host-app/electron/customer-mac-factory-consumer.ts |
 | `host-app/electron/customer-mac-factory-package-admission.ts` | 252 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | desktop-app/electron/customer-mac-factory-package-admission.ts; host-app/src/factory-admission.ts |
 | `host-app/electron/customer-mac-factory-recovery.schema.json` | 2101 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | host-app/electron/customer-mac-factory-consumer.ts |
 | `host-app/electron/customer-mac-factory-runtime-handoff.schema.json` | 2025 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | host-app/electron/customer-mac-factory-runtime-handoff.ts |
-| `host-app/electron/customer-mac-factory-runtime-handoff.ts` | 1986 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | desktop-app/electron/customer-mac-factory-runtime-handoff.ts; host-app/electron/customer-mac-factory-consumer.ts (+2) |
-| `host-app/electron/customer-mac-first-desktop.ts` | 28152 | Mac | DELETE-LATER 1b | Factory/Tart desktop bring-up and warm Host update; not constructed in Store mode | desktop-app/electron/customer-mac-first-desktop.ts; host-app/electron/customer-mac-factory-consumer.ts (+1) |
+| `host-app/electron/customer-mac-factory-runtime-handoff.ts` | 1986 | Mac | DELETE-LATER 1b | Mac factory image path (pre-vendor, direct-download Host only) | host-app/electron/customer-mac-factory-consumer.ts; host-app/electron/customer-mac-guest-authority.ts (+1) |
+| `host-app/electron/customer-mac-first-desktop.ts` | 28152 | Mac | DELETE-LATER 1b | Factory/Tart desktop bring-up and warm Host update; not constructed in Store mode | host-app/electron/customer-mac-factory-consumer.ts; host-app/electron/customer-mac-factory-desktop-ssh.ts |
 | `host-app/electron/customer-mac-guest-authority.ts` | 13022 | Mac | KEEP | VM engine: start/stop lifecycle and enrollment types (drop the Tart branches when moved) | host-app/electron/customer-desktop-source-handoff.ts; host-app/electron/customer-desktop-source-receiver.ts (+12) |
 | `host-app/electron/customer-mac-guest-awake.ts` | 847 | Mac | KEEP | First-boot bootstrap: CLI install, owner receipt, browser and guest preparation (archive-transfer branch can go in phase 3) | host-app/electron/customer-mac-guest-provisioning.ts; host-app/electron/customer-mac-store-custody.ts |
 | `host-app/electron/customer-mac-guest-custody.ts` | 87840 | Mac | DELETE-LATER 1b | Non-Store Mac custody (factory + vendor + Tart); Store runs CustomerMacStoreCustody instead (customer-setup-main.ts:383) | host-app/electron/customer-mac-store-custody.ts; host-app/electron/customer-setup-main.ts |
@@ -257,7 +257,7 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-tart-bootstrap-transport.schema.json` | 1942 | Mac | KEEP | First-boot bootstrap: guest-agent exec channel used by customer-mac-store-runtime.ts | host-app/electron/customer-guest-agent-wire.ts; host-app/electron/customer-tart-bootstrap-client.ts |
 | `host-app/electron/customer-tart-lifetime-diagnostic.schema.json` | 1484 | Mac | DELETE-LATER 1b | Tart child-process engine; Store uses the Virtualization engine helper (native/mac-store-vm-engine.swift) | host-app/electron/customer-tart-lifetime.ts |
 | `host-app/electron/customer-tart-lifetime.schema.json` | 23628 | Mac | DELETE-LATER 1b | Tart child-process engine; Store uses the Virtualization engine helper (native/mac-store-vm-engine.swift) | host-app/electron/customer-mac-factory-consumer.ts; host-app/electron/customer-tart-lifetime.ts |
-| `host-app/electron/customer-tart-lifetime.ts` | 22049 | Mac | DELETE-LATER 1b | Tart child-process engine; Store uses the Virtualization engine helper (native/mac-store-vm-engine.swift) | desktop-app/electron/customer-tart-lifetime.ts; host-app/electron/customer-mac-factory-consumer.ts (+3) |
+| `host-app/electron/customer-tart-lifetime.ts` | 22049 | Mac | DELETE-LATER 1b | Tart child-process engine; Store uses the Virtualization engine helper (native/mac-store-vm-engine.swift) | host-app/electron/customer-mac-factory-consumer.ts; host-app/electron/customer-mac-factory-runtime-handoff.ts (+2) |
 | `host-app/electron/customer-tart-runtime.ts` | 5525 | Mac | DELETE-LATER 1b | Tart child-process engine; Store uses the Virtualization engine helper (native/mac-store-vm-engine.swift) | host-app/electron/customer-mac-guest-custody.ts |
 | `host-app/electron/customer-vendor-guest-reopen.ts` | 2939 | Mac | DELETE-LATER 1b | Direct (Developer ID) vendor-image Host only; Store has its own consumer | host-app/electron/customer-mac-guest-custody.ts |
 | `host-app/electron/customer-vendor-host-warm.ts` | 4052 | Mac | DELETE-LATER 1b | Direct (Developer ID) vendor-image Host only; Store has its own consumer | host-app/electron/customer-controller-main.ts; host-app/electron/customer-mac-guest-custody.ts |
@@ -286,12 +286,12 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-windows-disk-growth.ts` | 5629 | Windows | KEEP | Disk: VHDX and guest volume growth | host-app/electron/customer-windows-guest-runtime.ts; host-app/electron/customer-windows-setup.ts |
 | `host-app/electron/customer-windows-disk-headroom.ts` | 3593 | Windows | KEEP | Disk: VHDX and guest volume growth | host-app/electron/customer-windows-guest-runtime.ts |
 | `host-app/electron/customer-windows-employee-restore.ts` | 9147 | Windows | DELETE-LATER 1b | Managed existing-VM flavor support (employee restore, managed SSH, Hyper-V stream) | host-app/electron/customer-controller-main.ts |
-| `host-app/electron/customer-windows-guest-baseline-install.ts` | 16644 | Windows | KEEP | First-logon bootstrap: Windows media, unattended answer, CLI install and guest account | desktop-app/electron/customer-windows-guest-baseline-install.ts; host-app/electron/customer-windows-guest-runtime.ts (+2) |
-| `host-app/electron/customer-windows-guest-bootstrap.ts` | 37749 | Windows | KEEP | First-logon bootstrap: Windows media, unattended answer, CLI install and guest account | desktop-app/electron/customer-windows-guest-bootstrap.ts; host-app/electron/customer-windows-guest-runtime.ts |
+| `host-app/electron/customer-windows-guest-baseline-install.ts` | 16644 | Windows | KEEP | First-logon bootstrap: Windows media, unattended answer, CLI install and guest account | host-app/electron/customer-windows-guest-runtime.ts; host-app/electron/customer-windows-original-source-node.ts (+1) |
+| `host-app/electron/customer-windows-guest-bootstrap.ts` | 37749 | Windows | KEEP | First-logon bootstrap: Windows media, unattended answer, CLI install and guest account | host-app/electron/customer-windows-guest-runtime.ts |
 | `host-app/electron/customer-windows-guest-chat-identity.ts` | 2787 | Windows | KEEP | First-logon bootstrap: Windows media, unattended answer, CLI install and guest account | host-app/electron/customer-windows-guest-runtime.ts |
 | `host-app/electron/customer-windows-guest-credential-policy.ts` | 1279 | Windows | KEEP | First-logon bootstrap: Windows media, unattended answer, CLI install and guest account | host-app/electron/customer-windows-guest-custody.ts; host-app/electron/customer-windows-guest-runtime.ts (+3) |
-| `host-app/electron/customer-windows-guest-custody.ts` | 55078 | Windows | KEEP | VM engine and guest runtime control; contains VirtualBox/Hyper-V branches to drop in phase 1b | desktop-app/electron/customer-windows-guest-custody.ts; host-app/dev/openvmm-custody.ts (+22) |
-| `host-app/electron/customer-windows-guest-program.ts` | 3023 | Windows | KEEP | Local transport/viewer proxy for the Windows guest (vsock relay, UI lease, media) | desktop-app/electron/customer-windows-guest-program.ts; host-app/electron/customer-windows-guest-runtime.ts (+1) |
+| `host-app/electron/customer-windows-guest-custody.ts` | 55078 | Windows | KEEP | VM engine and guest runtime control; contains VirtualBox/Hyper-V branches to drop in phase 1b | host-app/dev/openvmm-custody.ts; host-app/dev/windows-installer-console.ts (+21) |
+| `host-app/electron/customer-windows-guest-program.ts` | 3023 | Windows | KEEP | Local transport/viewer proxy for the Windows guest (vsock relay, UI lease, media) | host-app/electron/customer-windows-guest-runtime.ts; host-app/electron/customer-windows-openvmm-custody.ts |
 | `host-app/electron/customer-windows-guest-runtime.ts` | 136024 | Windows | KEEP | VM engine and guest runtime control; contains VirtualBox/Hyper-V branches to drop in phase 1b | host-app/dev/windows-local-application.ts; host-app/electron/customer-controller-main.ts (+5) |
 | `host-app/electron/customer-windows-guest-sign-in.ts` | 4534 | Windows | KEEP | First-logon bootstrap: Windows media, unattended answer, CLI install and guest account | host-app/electron/customer-windows-guest-runtime.ts |
 | `host-app/electron/customer-windows-guest-stdin.ts` | 741 | Windows | KEEP | Local transport/viewer proxy for the Windows guest (vsock relay, UI lease, media) | host-app/electron/customer-windows-development-forward.ts; host-app/electron/customer-windows-guest-ui-program.ts (+1) |
@@ -313,7 +313,7 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-windows-managed-factory.ts` | 8327 | Windows | DELETE-LATER 1b | Managed existing-VM flavor only (administrator-enrolled VirtualBox/Hyper-V guest) | host-app/electron/customer-controller-main.ts |
 | `host-app/electron/customer-windows-managed-guest-program.ts` | 8403 | Windows | DELETE-LATER 1b | Managed existing-VM flavor only (administrator-enrolled VirtualBox/Hyper-V guest) | host-app/electron/customer-windows-managed-direct-program.ts; host-app/electron/customer-windows-managed-guest-ui.ts (+1) |
 | `host-app/electron/customer-windows-managed-guest-ui.ts` | 12376 | Windows | DELETE-LATER 1b | Managed existing-VM flavor only (administrator-enrolled VirtualBox/Hyper-V guest) | host-app/electron/customer-controller-main.ts; host-app/electron/customer-windows-employee-restore.ts (+1) |
-| `host-app/electron/customer-windows-managed-hyperv.ts` | 17309 | Windows | DELETE-LATER 1b | Managed existing-VM flavor only (administrator-enrolled VirtualBox/Hyper-V guest) | desktop-app/electron/customer-windows-managed-hyperv.ts; host-app/electron/customer-controller-main.ts (+3) |
+| `host-app/electron/customer-windows-managed-hyperv.ts` | 17309 | Windows | DELETE-LATER 1b | Managed existing-VM flavor only (administrator-enrolled VirtualBox/Hyper-V guest) | host-app/electron/customer-controller-main.ts; host-app/electron/customer-windows-managed-factory-plan.ts (+2) |
 | `host-app/electron/customer-windows-managed-release-guest.ts` | 18376 | Windows | DELETE-LATER 1b | Managed existing-VM flavor only (administrator-enrolled VirtualBox/Hyper-V guest) | host-app/electron/customer-windows-guest-runtime.ts |
 | `host-app/electron/customer-windows-managed-release.ts` | 8282 | Windows | DELETE-LATER 1b | Managed existing-VM flavor only (administrator-enrolled VirtualBox/Hyper-V guest) | host-app/electron/customer-controller-main.ts; host-app/electron/customer-windows-release-check.ts |
 | `host-app/electron/customer-windows-managed-vbox-bridge.ts` | 6013 | Windows | DELETE-LATER 1b | Managed existing-VM flavor only (administrator-enrolled VirtualBox/Hyper-V guest) | host-app/electron/customer-controller-main.ts; host-app/electron/customer-windows-employee-restore.ts (+1) |
@@ -325,7 +325,7 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-windows-native-app-connection.ts` | 4564 | Windows | DELETE-LATER 3 | Windows source-development and diagnostics bridge; replaced by the Desktop dev flow | desktop-app/api/src/services/core/browser/customer-windows-native-public-assets.ts |
 | `host-app/electron/customer-windows-native-controls-diagnostic.ts` | 4717 | Windows | DELETE-LATER 3 | Windows source-development and diagnostics bridge; replaced by the Desktop dev flow | host-app/electron/customer-windows-guest-runtime.ts |
 | `host-app/electron/customer-windows-native-tab-diagnostic.ts` | 10705 | Windows | DELETE-LATER 3 | Windows source-development and diagnostics bridge; replaced by the Desktop dev flow | host-app/electron/customer-windows-guest-runtime.ts |
-| `host-app/electron/customer-windows-native.ts` | 8596 | Windows | KEEP | VM engine: native probes, private ACL custody and encrypted records | desktop-app/electron/customer-windows-native.ts; host-app/dev/windows-codex-resource.ts (+26) |
+| `host-app/electron/customer-windows-native.ts` | 8596 | Windows | KEEP | VM engine: native probes, private ACL custody and encrypted records | host-app/dev/windows-codex-resource.ts; host-app/dev/windows-profile-acl.ts (+25) |
 | `host-app/electron/customer-windows-oauth-accounts.ts` | 4530 | Windows | DELETE-LATER 2 | Host-side provider sign-in and Codex dependency for the Windows guest; moves inside the VM | host-app/electron/customer-windows-setup-main.ts |
 | `host-app/electron/customer-windows-openvmm-answer-cleanup.ps1` | 2163 | Windows | KEEP | VM engine: OpenVMM custody, assets and first boot | host-app/electron/customer-windows-openvmm-custody.ts |
 | `host-app/electron/customer-windows-openvmm-answer-media.cjs` | 2142 | Windows | KEEP | VM engine: OpenVMM custody, assets and first boot | host-app/electron/customer-windows-openvmm-custody.ts |
@@ -354,9 +354,9 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/electron/customer-windows-release-check.ts` | 12342 | Windows | DELETE-LATER 1b | Public GitHub release check and download qualification for the retired direct Host channel | host-app/electron/customer-controller-main.ts |
 | `host-app/electron/customer-windows-release-guest.ts` | 25617 | Windows | DELETE-LATER 1b | Public GitHub release check and download qualification for the retired direct Host channel | host-app/electron/customer-windows-guest-runtime.ts |
 | `host-app/electron/customer-windows-release-native.ts` | 9328 | Windows | DELETE-LATER 1b | Public GitHub release check and download qualification for the retired direct Host channel | host-app/electron/customer-windows-release-artifact.ts; host-app/electron/customer-windows-release-check.ts |
-| `host-app/electron/customer-windows-setup-main.ts` | 58245 | Windows | PORT | Windows setup flow and IPC; re-expressed as "Add a computer -> VM" in the Desktop app | desktop-app/electron/customer-windows-setup-main.ts; host-app/dev/windows-main.ts (+3) |
+| `host-app/electron/customer-windows-setup-main.ts` | 58245 | Windows | PORT | Windows setup flow and IPC; re-expressed as "Add a computer -> VM" in the Desktop app | host-app/dev/windows-main.ts; host-app/electron/customer-controller-main.ts (+2) |
 | `host-app/electron/customer-windows-setup-storage.ts` | 7564 | Windows | PORT | Windows setup flow and IPC; re-expressed as "Add a computer -> VM" in the Desktop app | host-app/electron/customer-windows-setup-main.ts |
-| `host-app/electron/customer-windows-setup.ts` | 34417 | Windows | PORT | Windows setup flow and IPC; re-expressed as "Add a computer -> VM" in the Desktop app | desktop-app/electron/customer-windows-setup.ts; host-app/dev/windows-main.ts (+2) |
+| `host-app/electron/customer-windows-setup.ts` | 34417 | Windows | PORT | Windows setup flow and IPC; re-expressed as "Add a computer -> VM" in the Desktop app | host-app/dev/windows-main.ts; host-app/electron/customer-windows-managed-factory.ts (+1) |
 | `host-app/electron/customer-windows-ssh-options.ts` | 522 | Windows | DELETE-LATER 1b | Managed existing-VM flavor support (employee restore, managed SSH, Hyper-V stream) | host-app/electron/customer-windows-managed-guest-ui.ts |
 | `host-app/electron/customer-windows-store-billing.ts` | 7827 | Windows | KEEP | Store billing and entitlements | host-app/electron/customer-controller-main.ts |
 | `host-app/electron/customer-windows-unattended.xml` | 4358 | Windows | KEEP | First-logon bootstrap: Windows media, unattended answer, CLI install and guest account | by name: host-app/electron-builder.windows-controller.config.cjs; host-app/electron/customer-windows-guest-custody.ts (+2) |
@@ -382,7 +382,6 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/dev/windows-codex-resource.ts` | 4100 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | by name: host-app/scripts/dev.cjs |
 | `host-app/dev/windows-console-ui.ts` | 2937 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-main.ts |
 | `host-app/dev/windows-installer-console.ts` | 12732 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-main.ts |
-| `host-app/dev/windows-local-application.schema.json` | 2086 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-app/dev/windows-local-application.ts` | 4155 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-main.ts |
 | `host-app/dev/windows-main.ts` | 30267 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | scripts/dev.cjs entry |
 | `host-app/dev/windows-observer-inspector.ts` | 8897 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-canary-probe.ts |
@@ -390,7 +389,6 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/dev/windows-operation.ts` | 5009 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-main.ts |
 | `host-app/dev/windows-packaging-retirement.ts` | 6163 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-main.ts |
 | `host-app/dev/windows-product-check.ts` | 32085 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-main.ts |
-| `host-app/dev/windows-profile-acl.cs` | 902 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-app/dev/windows-profile-acl.ps1` | 2270 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-profile-acl.ts |
 | `host-app/dev/windows-profile-acl.ts` | 3730 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-runtime.ts |
 | `host-app/dev/windows-request-host-close.ts` | 6700 | Windows | DELETE-LATER 3 | Windows Host development shell and probes; replaced by the Desktop dev flow | host-app/dev/windows-main.ts |
@@ -409,21 +407,18 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/native/windows-store-billing.manifest` | 443 | Windows | KEEP | Store billing native module | run by hand or documentation only |
 | `host-app/schema/customer-windows-guest-credential-policy.schema.json` | 1588 | Windows | KEEP | First-logon bootstrap: guest credential policy | host-app/electron/customer-windows-guest-credential-policy.ts |
 | `host-app/schema/host-generation.schema.json` | 27768 | Shared | DELETE-LATER 1b | Warm-generation self-update contract (non-Store) | host-app/electron/customer-host-generation-contract.ts |
-| `host-app/schema/host-update-handoff.schema.json` | 11579 | Shared | DELETE-NOW | Unreferenced in code; only a prose mention | none in code; prose mention only in packages/host-app/HOST-UPDATES.md |
+| `host-app/schema/host-update-handoff.schema.json` | 11579 | Shared | DELETE-LATER 1b | Warm-generation self-update contract (non-Store) | cited as the written contract in packages/host-app/HOST-UPDATES.md |
 | `host-app/schema/mac-app-store-release.schema.json` | 1451 | Mac | PORT | Mac App Store release contract; phase 4 | host-app/scripts/mac-store-release-inputs.cjs |
-| `host-app/schema/managed-existing-windows-ssh-bootstrap.schema.json` | 2837 | Windows | DELETE-NOW | Unreferenced in code; only a prose mention | none in code; prose mention only in packages/host-app/scripts/managed/README-existing-windows-ssh-bootstrap.md |
-| `host-app/schema/managed-mac-config-pin-recovery.schema.json` | 2822 | Mac | DELETE-NOW | Unreferenced in code; only a prose mention | none in code; prose mention only in docs/agent-guidance/managed-mac-config-pin-recovery.md |
-| `host-app/schema/managed-mac-enrollment.schema.json` | 2085 | Mac | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
+| `host-app/schema/managed-existing-windows-ssh-bootstrap.schema.json` | 2837 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | cited in scripts/managed/README-existing-windows-ssh-bootstrap.md |
+| `host-app/schema/managed-mac-config-pin-recovery.schema.json` | 2822 | Mac | DELETE-LATER 1b | Managed existing-VM flavor contract | cited in docs/agent-guidance/managed-mac-config-pin-recovery.md |
 | `host-app/schema/managed-windows-assets.schema.json` | 828 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | host-app/electron-builder.windows-controller.config.cjs |
 | `host-app/schema/managed-windows-credential-handoff.schema.json` | 925 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | by name: host-app/scripts/managed/handoff-windows-guest-credential.ps1 |
 | `host-app/schema/managed-windows-direct-credential.schema.json` | 833 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | run by hand or documentation only |
 | `host-app/schema/managed-windows-enrollment.schema.json` | 2888 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | by name: host-app/schema/managed-windows-guest-ui.schema.json |
 | `host-app/schema/managed-windows-guest-ui.schema.json` | 2414 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | run by hand or documentation only |
-| `host-app/schema/managed-windows-vbox-enrollment.schema.json` | 2823 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | by name: host-setup-shared/src/contracts/customer-managed-windows-employee-restore.schema.json; host-setup-shared/src/contracts/customer-managed-windows-payload-seal.schema.json (+4) |
-| `host-app/schema/windows-guest-ui-relay.schema.json` | 2004 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
+| `host-app/schema/managed-windows-vbox-enrollment.schema.json` | 2823 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | by name: host-setup-shared/src/contracts/customer-managed-windows-employee-restore.schema.json; host-setup-shared/src/contracts/customer-managed-windows-public-release-proof.schema.json (+3) |
 | `host-app/schema/windows-native-compiler.schema.json` | 2364 | Windows | KEEP | VM engine: OpenVMM assets and native compiler contracts | by name: host-app/scripts/run-windows-native-compiler.cjs |
 | `host-app/schema/windows-openvmm-assets.schema.json` | 4939 | Windows | KEEP | VM engine: OpenVMM assets and native compiler contracts | host-app/electron-builder.windows-controller.config.cjs; host-app/scripts/build-windows-openvmm-assets.cjs |
-| `host-app/schema/windows-openvmm-settings.schema.json` | 1016 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-app/schema/windows-store-identity.schema.json` | 932 | Windows | KEEP | Store identity and selection | host-app/scripts/windows-store-options.cjs |
 | `host-app/schema/windows-store-selection.schema.json` | 885 | Windows | KEEP | Store identity and selection | host-app/scripts/windows-store-selection.cjs |
 | `host-app/scripts/build-mac-store-billing.cjs` | 1865 | Mac | PORT | Mac App Store packaging, native inputs and review; re-pointed at the Desktop store variant in phase 4 | run by hand or documentation only |
@@ -454,9 +449,6 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/scripts/mac-store-release-allocation.cjs` | 6795 | Mac | PORT | Mac App Store packaging, native inputs and review; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/mac-store-release-inputs.cjs; host-app/scripts/package-mac-store.cjs |
 | `host-app/scripts/mac-store-release-inputs.cjs` | 3936 | Mac | PORT | Mac App Store packaging, native inputs and review; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/mac-store-release-allocation.cjs; host-app/scripts/mac-store-review.cjs (+2) |
 | `host-app/scripts/mac-store-review.cjs` | 18403 | Mac | PORT | Mac App Store packaging, native inputs and review; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/package-commands.cjs; host-app/scripts/package-mac-store.cjs |
-| `host-app/scripts/mac-stream-export.py` | 12994 | Mac | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
-| `host-app/scripts/mac-stream-import.py` | 17444 | Mac | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
-| `host-app/scripts/managed-mac-enrollment-native.py` | 33051 | Mac | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-app/scripts/managed-package.cjs` | 10254 | Shared | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | package.json `build:managed`, `deploy:managed` |
 | `host-app/scripts/managed/README-existing-windows-ssh-bootstrap.md` | 6461 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | run by hand or documentation only |
 | `host-app/scripts/managed/README-windows-credential-handoff.md` | 6280 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | run by hand or documentation only |
@@ -465,10 +457,9 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-app/scripts/managed/bootstrap-existing-windows-guest-ssh.ps1` | 16018 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | run by hand or documentation only |
 | `host-app/scripts/managed/enroll-windows-hyperv.ps1` | 14310 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | run by hand or documentation only |
 | `host-app/scripts/managed/enroll-windows-vbox.ps1` | 29151 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | run by hand or documentation only |
-| `host-app/scripts/managed/handoff-windows-guest-credential.ps1` | 32408 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | by name: host-app/scripts/managed/probe-windows-enrollment-interactive.ps1 |
+| `host-app/scripts/managed/handoff-windows-guest-credential.ps1` | 32408 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | run by hand or documentation only |
 | `host-app/scripts/managed/private-windows-enrollment-file.ps1` | 4015 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | by name: host-app/scripts/managed/bootstrap-existing-windows-guest-ssh.ps1; host-app/scripts/managed/handoff-windows-guest-credential.ps1 (+1) |
-| `host-app/scripts/managed/probe-windows-enrollment-interactive.ps1` | 11697 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
-| `host-app/scripts/managed/probe-windows-enrollment-scope.ps1` | 2781 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | by name: host-app/scripts/managed/handoff-windows-guest-credential.ps1; host-app/scripts/managed/probe-windows-enrollment-interactive.ps1 |
+| `host-app/scripts/managed/probe-windows-enrollment-scope.ps1` | 2781 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | by name: host-app/scripts/managed/handoff-windows-guest-credential.ps1 |
 | `host-app/scripts/managed/protect-windows-guest-credential.ps1` | 5319 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | by name: host-app/scripts/managed/handoff-windows-guest-credential.ps1 |
 | `host-app/scripts/managed/retire-windows-hyperv-enrollment.ps1` | 19271 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | by name: host-app/scripts/managed/enroll-windows-hyperv.ps1 |
 | `host-app/scripts/managed/verify-existing-windows-guest-ssh.ps1` | 13547 | Windows | DELETE-LATER 1b | Managed existing-VM flavor: operator enrollment scripts and packaging | run by hand or documentation only |
@@ -542,7 +533,7 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | Path | Size | Platform | Decision | Reason | Proof |
 | --- | --- | --- | --- | --- | --- |
 | `host-setup-shared/README.md` | 452 | Shared | KEEP | Package metadata; trim exports in phase 5 | by name: chrome-extension/managed-unpacked.cjs; cli/package.json (+28) |
-| `host-setup-shared/package.json` | 1938 | Shared | KEEP | Package metadata; trim exports in phase 5 | by name: .claude/settings.local.json; .husky/pre-commit (+255) |
+| `host-setup-shared/package.json` | 1938 | Shared | KEEP | Package metadata; trim exports in phase 5 | by name: .claude/settings.local.json; .husky/pre-commit (+256) |
 | `host-setup-shared/src/account-server/controller.ts` | 9537 | Shared | KEEP | Not Host-specific: used by desktop-app, mobile-app, runtime-ui | desktop-app/api/src/services/user/account-server-service.ts; desktop-app/api/src/services/user/account-server-state.ts (+9) |
 | `host-setup-shared/src/account-server/discovery.ts` | 2199 | Shared | KEEP | Not Host-specific: used by shared packages | host-setup-shared/src/account-server/controller.ts; host-setup-shared/src/account-server/useLoginProviders.ts |
 | `host-setup-shared/src/account-server/useLoginProviders.ts` | 1288 | Shared | KEEP | Not Host-specific: used by mobile-app, runtime-ui, web-app | mobile-app/components/home/MobileUnauthenticatedHero.tsx; runtime-ui/src/components/settings/SettingsLoginDialog.tsx (+1) |
@@ -560,7 +551,6 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-setup-shared/src/contracts/customer-desktop-development-runtime.cjs` | 1059 | Shared | DELETE-LATER 3 | Source-development contract; replaced by the Desktop dev flow | host-app/electron/customer-desktop-development-runtime.ts; scripts/deploy/customer-mac-store-development-desktop.cjs |
 | `host-setup-shared/src/contracts/customer-desktop-development-runtime.schema.json` | 746 | Shared | DELETE-LATER 3 | Source-development contract; replaced by the Desktop dev flow | host-setup-shared/src/contracts/customer-desktop-development-runtime.cjs |
 | `host-setup-shared/src/contracts/customer-desktop-development.cjs` | 3818 | Shared | DELETE-LATER 3 | Source-development contract; replaced by the Desktop dev flow | desktop-app/scripts/customer-development-guest-adapter.cjs; host-app/electron/customer-desktop-source-handoff.ts (+4) |
-| `host-setup-shared/src/contracts/customer-desktop-development.schema.json` | 9208 | Shared | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-setup-shared/src/contracts/customer-development-guest-baseline.schema.json` | 1426 | Shared | DELETE-LATER 3 | Source-development contract; replaced by the Desktop dev flow | host-app/dev/prepare-local-mac-store-guest.cjs; host-setup-shared/src/contracts/customer-development-guest-baseline.ts (+1) |
 | `host-setup-shared/src/contracts/customer-development-guest-baseline.ts` | 1498 | Shared | DELETE-LATER 3 | Source-development contract; replaced by the Desktop dev flow | host-app/electron/customer-development-guest-baseline.ts; host-setup-shared/src/contracts/customer-guest-baseline-contract.ts |
 | `host-setup-shared/src/contracts/customer-download-native-acceptance.cjs` | 7825 | Shared | DELETE-LATER 1b | Direct-download qualification and public release check (retired Host channel) | host-app/electron/customer-download-observer.ts; host-app/electron/customer-setup-main.ts (+4) |
@@ -569,12 +559,10 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-setup-shared/src/contracts/customer-guest-account-rotation-intent.cjs` | 2191 | Shared | KEEP | Shared with desktop-app | desktop-app/electron/customer-guest-account-rotation.ts; host-app/electron/customer-guest-model-selection.ts |
 | `host-setup-shared/src/contracts/customer-guest-account-rotation-intent.d.cts` | 715 | Shared | DELETE-LATER 2 | Host-side account hand-off contract | by name: desktop-app/electron/customer-guest-account-rotation.ts; host-app/electron/customer-guest-model-selection.ts |
 | `host-setup-shared/src/contracts/customer-guest-app-install-failure.ts` | 1537 | Shared | KEEP | Setup contract used by the VM setup flow | host-app/electron/customer-mac-guest-provisioning.ts; host-setup-shared/src/ui/customerSetupFailureMessage.ts |
-| `host-setup-shared/src/contracts/customer-guest-baseline-contract.ts` | 3336 | Shared | KEEP | First-boot bootstrap contract | desktop-app/electron/customer-guest-baseline-contract.ts; host-app/electron/customer-development-guest-baseline.ts (+6) |
+| `host-setup-shared/src/contracts/customer-guest-baseline-contract.ts` | 3336 | Shared | KEEP | First-boot bootstrap contract | host-app/electron/customer-development-guest-baseline.ts; host-app/electron/customer-guest-baseline.ts (+5) |
 | `host-setup-shared/src/contracts/customer-guest-release-contract.ts` | 4337 | Shared | KEEP | First-boot bootstrap contract | host-app/electron/customer-guest-release.ts; host-app/src/baseline-admission.ts (+1) |
-| `host-setup-shared/src/contracts/customer-host-bridge-audit.schema.json` | 3552 | Shared | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-setup-shared/src/contracts/customer-host-bridge-audit.ts` | 934 | Shared | KEEP | Local transport and VM control contract | host-app/electron/customer-host-bridge-audit.ts; host-app/electron/customer-host-chat-read.ts (+3) |
 | `host-setup-shared/src/contracts/customer-host-computers.ts` | 2979 | Shared | PORT | Host shell contract (console origin, window actions, namespaces); folded into the Desktop shell | host-app/electron/customer-controller-main.ts; host-app/electron/customer-host-computers.ts (+3) |
-| `host-setup-shared/src/contracts/customer-host-console.schema.json` | 538 | Shared | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-setup-shared/src/contracts/customer-host-console.ts` | 3321 | Shared | PORT | Host shell contract (console origin, window actions, namespaces); folded into the Desktop shell | host-app/dev/windows-console-ui.ts; host-app/dev/windows-main.ts (+17) |
 | `host-setup-shared/src/contracts/customer-host-diagnostic-binding.schema.json` | 659 | Shared | PORT | Host shell contract (console origin, window actions, namespaces); folded into the Desktop shell | host-setup-shared/src/contracts/customer-host-diagnostic-binding.ts |
 | `host-setup-shared/src/contracts/customer-host-diagnostic-binding.ts` | 852 | Shared | PORT | Host shell contract (console origin, window actions, namespaces); folded into the Desktop shell | host-app/electron/customer-controller-preload.ts; host-app/electron/customer-host-bridge-audit.ts (+2) |
@@ -584,7 +572,6 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-setup-shared/src/contracts/customer-host-pipeline-exchange.ts` | 8698 | Shared | KEEP | Local transport and VM control contract | desktop-app/api/src/routers/customer-host-pipeline-router.ts; desktop-app/electron/main.ts (+3) |
 | `host-setup-shared/src/contracts/customer-host-platform-adapter.ts` | 9004 | Shared | PORT | Host shell contract (console origin, window actions, namespaces); folded into the Desktop shell | host-app/dev/background.ts; host-app/electron/customer-profile-platform-adapter.ts (+4) |
 | `host-setup-shared/src/contracts/customer-host-record-storage.ts` | 254 | Shared | PORT | Host shell contract (console origin, window actions, namespaces); folded into the Desktop shell | host-app/electron/customer-codex-copy-state.ts; host-app/electron/customer-controller-storage.ts (+8) |
-| `host-setup-shared/src/contracts/customer-host-sdk.schema.json` | 8695 | Shared | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-setup-shared/src/contracts/customer-host-sdk.ts` | 1941 | Shared | KEEP | Local transport and VM control contract | host-app/dev/windows-product-check.ts; host-app/electron/customer-controller-preload.ts (+7) |
 | `host-setup-shared/src/contracts/customer-host-store.cjs` | 470 | Shared | KEEP | Not Host-specific: used by public-api, web-app | public-api/src/worker/customer-download-worker.ts; web-app/src/hooks/useCustomerDownload.ts |
 | `host-setup-shared/src/contracts/customer-host-store.d.cts` | 114 | Shared | KEEP | Not Host-specific: used by shared packages | by name: desktop-app/vite.config.ts; host-app/electron/customer-host-package.ts (+8) |
@@ -611,7 +598,6 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-setup-shared/src/contracts/customer-managed-windows-employee-restore.schema.json` | 7253 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | host-setup-shared/src/contracts/customer-managed-windows-employee-restore.cjs |
 | `host-setup-shared/src/contracts/customer-managed-windows-factory.schema.json` | 3204 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | by name: scripts/deploy/stage-managed-windows-employee-prepare.ps1 |
 | `host-setup-shared/src/contracts/customer-managed-windows-factory.ts` | 4169 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | host-app/electron/customer-windows-managed-factory-plan.ts; host-app/electron/customer-windows-managed-factory.ts (+1) |
-| `host-setup-shared/src/contracts/customer-managed-windows-payload-seal.schema.json` | 855 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-setup-shared/src/contracts/customer-managed-windows-payload-seal.ts` | 1276 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | host-app/electron/customer-windows-guest-runtime.ts |
 | `host-setup-shared/src/contracts/customer-managed-windows-public-release-proof.schema.json` | 3285 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | host-app/electron/customer-windows-managed-release.ts |
 | `host-setup-shared/src/contracts/customer-managed-windows-vbox.ts` | 3842 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | host-app/electron/customer-windows-employee-restore.ts; host-app/electron/customer-windows-guest-runtime.ts (+5) |
@@ -628,11 +614,10 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-setup-shared/src/contracts/customer-windows-codex-release.schema.json` | 1466 | Shared | DELETE-LATER 2 | Host-side account hand-off contract | by name: host-app/electron-builder.windows-controller.config.cjs; scripts/deploy/customer-windows-codex-resource.cjs |
 | `host-setup-shared/src/contracts/customer-windows-configured-agent.ts` | 1372 | Windows | KEEP | First-boot bootstrap contract | desktop-app/api/src/services/user/customer-guest-local-owner.ts; host-app/electron/customer-windows-setup-main.ts (+2) |
 | `host-setup-shared/src/contracts/customer-windows-development-session.schema.json` | 1746 | Shared | DELETE-LATER 3 | Source-development contract; replaced by the Desktop dev flow | host-app/electron/customer-windows-guest-runtime.ts |
-| `host-setup-shared/src/contracts/customer-windows-guest-baseline-contract.ts` | 15558 | Windows | KEEP | First-boot bootstrap contract | desktop-app/electron/customer-windows-guest-baseline-contract.ts; host-app/dev/windows-local-application.ts (+6) |
+| `host-setup-shared/src/contracts/customer-windows-guest-baseline-contract.ts` | 15558 | Windows | KEEP | First-boot bootstrap contract | host-app/dev/windows-local-application.ts; host-app/dev/windows-packaging-retirement.ts (+5) |
 | `host-setup-shared/src/contracts/customer-windows-guest-local-owner.ts` | 314 | Windows | KEEP | First-boot bootstrap contract | desktop-app/api/src/services/user/customer-windows-guest-local-owner.ts; host-app/electron/customer-windows-development-contract.ts (+5) |
 | `host-setup-shared/src/contracts/customer-windows-host-transport.json` | 169 | Shared | KEEP | Local transport and VM control contract | host-app/electron/customer-windows-host-transport.ts; host-app/scripts/dev.cjs (+2) |
 | `host-setup-shared/src/contracts/customer-windows-iso-selection.schema.json` | 1148 | Windows | KEEP | Setup contract used by the VM setup flow | host-app/electron/customer-windows-iso-cache.cjs |
-| `host-setup-shared/src/contracts/customer-windows-original-source-request.schema.json` | 2529 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-setup-shared/src/contracts/customer-windows-original-source-request.ts` | 3596 | Shared | DELETE-LATER 3 | Source-development contract; replaced by the Desktop dev flow | host-app/electron/customer-windows-guest-runtime.ts; host-app/electron/customer-windows-original-source-receiver.ts (+2) |
 | `host-setup-shared/src/contracts/customer-windows-setup-save-failure.ts` | 2984 | Windows | KEEP | Setup contract used by the VM setup flow | host-app/electron/customer-windows-setup-main.ts; host-setup-shared/src/ui/customerSetupFailureMessage.ts |
 | `host-setup-shared/src/contracts/customer-windows-storage-record.ts` | 1214 | Windows | KEEP | Setup contract used by the VM setup flow | host-app/electron/customer-windows-record-storage.ts |
@@ -641,7 +626,6 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `host-setup-shared/src/contracts/guest-blackhole-installer.cjs` | 5485 | Shared | KEEP | First-boot bootstrap contract | desktop-app/electron/guest-microphone-cable-setup.ts; host-app/electron/customer-guest-native-bootstrap.ts |
 | `host-setup-shared/src/contracts/guest-blackhole-installer.d.cts` | 352 | Shared | KEEP | First-boot bootstrap contract | by name: desktop-app/electron/guest-microphone-cable-setup.ts; host-app/electron/customer-guest-native-bootstrap.ts |
 | `host-setup-shared/src/contracts/mac-store-billing.ts` | 1489 | Mac | KEEP | Store billing and entitlements contract | host-app/electron/customer-controller-preload.ts; host-app/electron/customer-mac-store-billing.ts (+1) |
-| `host-setup-shared/src/contracts/managed-extension-native-observation.schema.json` | 2373 | Shared | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `host-setup-shared/src/contracts/managed-public-release-tools-windows.cjs` | 12135 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | host-setup-shared/src/contracts/managed-public-release-tools.cjs |
 | `host-setup-shared/src/contracts/managed-public-release-tools-windows.d.cts` | 124 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | by name: host-setup-shared/src/contracts/managed-public-release-tools.cjs |
 | `host-setup-shared/src/contracts/managed-public-release-tools.cjs` | 48363 | Windows | DELETE-LATER 1b | Managed existing-VM flavor contract | host-app/electron/customer-windows-guest-runtime.ts; host-app/electron/customer-windows-managed-release.ts |
@@ -698,25 +682,17 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `desktop-app/electron/customer-codex-login.ts` | 146 | Shared | DELETE-LATER 1b | Compatibility re-export of a Host file, imported only by the Desktop-as-Host path in main.ts | desktop-app/electron/customer-local-accounts.ts |
 | `desktop-app/electron/customer-codex-session-lifetime.ts` | 1563 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/computer-use-model-connection.ts |
 | `desktop-app/electron/customer-codex-session.ts` | 12236 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/computer-use-model-connection.ts; desktop-app/electron/customer-codex-session-lifetime.ts (+2) |
-| `desktop-app/electron/customer-controller-main.ts` | 150 | Shared | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-controller-preload.ts` | 153 | Shared | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-development-control.ts` | 10636 | Shared | DELETE-LATER 3 | Guest source-development entry; replaced by the Desktop dev flow | desktop-app/api/src/services/core/desktop/customer-native-automation-preparation.ts; desktop-app/api/src/services/deploy/runtime-generation-supervisor.ts (+4) |
 | `desktop-app/electron/customer-grok-session.ts` | 8454 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/customer-local-inference.ts; desktop-app/electron/customer-mac-guest-models.ts |
 | `desktop-app/electron/customer-guest-account-rotation.ts` | 10806 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/customer-mac-guest-models.ts |
-| `desktop-app/electron/customer-guest-baseline-contract.ts` | 88 | Shared | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-guest-baseline.ts` | 65 | Shared | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-guest-capture-permissions.ts` | 7391 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/customer-mac-guest-models.ts |
-| `desktop-app/electron/customer-guest-configuration.ts` | 154 | Shared | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-guest-model-config.ts` | 5545 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/main.ts |
 | `desktop-app/electron/customer-guest-model-selection.ts` | 156 | Shared | DELETE-LATER 1b | Compatibility re-export of a Host file, imported only by the Desktop-as-Host path in main.ts | desktop-app/electron/main.ts |
-| `desktop-app/electron/customer-guest-native-bootstrap.ts` | 157 | Shared | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-guest-native-readiness.ts` | 3575 | Shared | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `desktop-app/electron/customer-guest-service-contract.ts` | 4994 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/api/src/services/core/browser/customer-native-browser-client.ts; desktop-app/api/src/services/provider/customer-development-codex-account.ts (+7) |
 | `desktop-app/electron/customer-guest-service-custody.ts` | 11998 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/customer-guest-service.ts; host-app/dev/windows-canary-probe.ts |
-| `desktop-app/electron/customer-guest-service.schema.json` | 4087 | Shared | DELETE-NOW | Unreferenced in code; only a prose mention | none in code; prose mention only in docs/architecture/customer-thin-controller.md |
+| `desktop-app/electron/customer-guest-service.schema.json` | 4087 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | cited as the written contract in docs/architecture/customer-thin-controller.md |
 | `desktop-app/electron/customer-guest-service.ts` | 31006 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/customer-mac-guest-service.native.ts; desktop-app/electron/customer-windows-guest-service.native.ts |
 | `desktop-app/electron/customer-host-package.ts` | 147 | Shared | DELETE-LATER 1b | Compatibility re-export of a Host file, imported only by the Desktop-as-Host path in main.ts | desktop-app/electron/customer-host-session.ts; desktop-app/electron/main.ts |
-| `desktop-app/electron/customer-host-platform.ts` | 148 | Shared | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-host-runtime.ts` | 147 | Shared | DELETE-LATER 1b | Compatibility re-export of a Host file, imported only by the Desktop-as-Host path in main.ts | desktop-app/electron/customer-host-session.ts |
 | `desktop-app/electron/customer-host-session-preload.ts` | 440 | Shared | DELETE-LATER 1b | Old path: Desktop app acting as the Host (isCustomerHostPackage in main.ts); superseded by packages/host-app | build-electron-main.js entry |
 | `desktop-app/electron/customer-host-session.ts` | 12147 | Shared | DELETE-LATER 1b | Old path: Desktop app acting as the Host (isCustomerHostPackage in main.ts); superseded by packages/host-app | desktop-app/electron/main.ts |
@@ -725,11 +701,8 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `desktop-app/electron/customer-local-os-owner.ts` | 149 | Shared | DELETE-LATER 1b | Compatibility re-export of a Host file, imported only by the Desktop-as-Host path in main.ts | desktop-app/electron/customer-local-accounts.ts |
 | `desktop-app/electron/customer-mac-desktop-continuation.schema.json` | 13843 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: host-app/electron/customer-mac-desktop-credential-store.ts; scripts/deploy/customer-mac-factory-bundle.cjs (+3) |
 | `desktop-app/electron/customer-mac-factory-consumer.schema.json` | 20376 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | scripts/vm/mac/customer-factory-qualification/build-contract.cjs |
-| `desktop-app/electron/customer-mac-factory-consumer.ts` | 155 | Mac | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-mac-factory-package-admission.ts` | 164 | Shared | DELETE-LATER 1b | Compatibility re-export of a Host file, imported only by the Desktop-as-Host path in main.ts | build-electron-main.js entry |
 | `desktop-app/electron/customer-mac-factory-runtime-handoff.schema.json` | 2025 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: host-app/electron/customer-mac-factory-runtime-handoff.ts; scripts/deploy/customer-mac-factory-bundle.cjs |
-| `desktop-app/electron/customer-mac-factory-runtime-handoff.ts` | 162 | Mac | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-mac-first-desktop.ts` | 152 | Mac | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-mac-guest-desktop-observer-v3.swift` | 24160 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: scripts/vm/mac/customer-shared-admin-native.schema.json; scripts/vm/mac/customer_shared_admin_native.py |
 | `desktop-app/electron/customer-mac-guest-desktop-observer.swift` | 23531 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: scripts/vm/mac/customer-bootstrap-signing.schema.json; scripts/vm/mac/sign-customer-bootstrap.py |
 | `desktop-app/electron/customer-mac-guest-models.ts` | 20905 | Mac | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/customer-mac-guest-worker.ts |
@@ -737,7 +710,6 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `desktop-app/electron/customer-mac-guest-service.native.ts` | 520 | Mac | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/runtime-supervisor.ts |
 | `desktop-app/electron/customer-mac-guest-worker.ts` | 5135 | Mac | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | build-electron-main.js entry |
 | `desktop-app/electron/customer-mac-model-selection-contract.ts` | 2326 | Mac | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/api/src/services/provider/customer-development-codex-account.ts; desktop-app/electron/customer-mac-guest-models.ts |
-| `desktop-app/electron/customer-mac-model-selection.schema.json` | 1403 | Mac | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `desktop-app/electron/customer-mac-vnc-client-v3.swift` | 34620 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: scripts/vm/mac/customer-shared-admin-native.schema.json; scripts/vm/mac/customer_shared_admin_native.py |
 | `desktop-app/electron/customer-mac-vnc-client.swift` | 34659 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: scripts/vm/mac/customer-bootstrap-signing.schema.json; scripts/vm/mac/customer-desktop-signing.schema.json (+1) |
 | `desktop-app/electron/customer-native-browser-authority.ts` | 6111 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/customer-mac-guest-models.ts; desktop-app/electron/customer-windows-guest-models.ts |
@@ -748,29 +720,16 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `desktop-app/electron/customer-tart-channel.swift` | 17490 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: scripts/vm/mac/customer-bootstrap-signing.schema.json; scripts/vm/mac/customer-desktop-signing.schema.json (+2) |
 | `desktop-app/electron/customer-tart-lifetime.schema.json` | 23628 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: host-app/electron/customer-mac-factory-consumer.ts; host-app/electron/customer-tart-lifetime.ts (+2) |
 | `desktop-app/electron/customer-tart-lifetime.swift` | 87837 | Mac | DELETE-LATER 1b | Old guest: signed Tart/factory helper source or contract, pinned only by scripts/vm/mac | by name: scripts/vm/mac/customer-desktop-signing.schema.json; scripts/vm/mac/customer-factory-qualification/identify-recovery/build-input.schema.json |
-| `desktop-app/electron/customer-tart-lifetime.ts` | 148 | Mac | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-windows-development-control.ts` | 7729 | Windows | DELETE-LATER 3 | Guest source-development entry; replaced by the Desktop dev flow | desktop-app/electron/runtime-supervisor.ts |
 | `desktop-app/electron/customer-windows-development-entry.ts` | 15008 | Windows | DELETE-LATER 3 | Guest source-development entry; replaced by the Desktop dev flow | host-app/scripts/dev.cjs entry |
 | `desktop-app/electron/customer-windows-development-source.ts` | 15509 | Windows | DELETE-LATER 3 | Guest source-development entry; replaced by the Desktop dev flow | desktop-app/api/src/services/deploy/customer-development-worker.cjs; desktop-app/api/src/services/deploy/runtime-generation-supervisor.ts (+4) |
-| `desktop-app/electron/customer-windows-guest-baseline-contract.ts` | 96 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-windows-guest-baseline-install.ts` | 81 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-windows-guest-bootstrap.ts` | 158 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-windows-guest-custody.ts` | 156 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-windows-guest-models.ts` | 23331 | Windows | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/customer-windows-guest-worker.ts |
-| `desktop-app/electron/customer-windows-guest-program.ts` | 156 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
 | `desktop-app/electron/customer-windows-guest-service.native.ts` | 435 | Windows | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/runtime-supervisor.ts |
 | `desktop-app/electron/customer-windows-guest-worker.ts` | 1389 | Windows | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | build-electron-main.js entry |
 | `desktop-app/electron/customer-windows-inference-custody.ts` | 12474 | Windows | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/api/src/services/core/browser/customer-native-browser-client.ts; desktop-app/api/src/services/core/browser/customer-windows-native-public-assets.ts (+4) |
-| `desktop-app/electron/customer-windows-managed-hyperv.schema.json` | 1085 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
-| `desktop-app/electron/customer-windows-managed-hyperv.ts` | 157 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-windows-native.ts` | 149 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-windows-postinstall.cmd` | 1372 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
-| `desktop-app/electron/customer-windows-setup-main.ts` | 153 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-windows-setup.ts` | 148 | Windows | DELETE-NOW | Importer-less compatibility re-export | none: no importer in any package; same-named Host file is imported directly |
-| `desktop-app/electron/customer-windows-unattended.xml` | 4095 | Windows | DELETE-NOW | Unreferenced on master | none: no import, no build entry, no schema or path reference anywhere in the repo |
 | `desktop-app/electron/guest-microphone-cable-setup.ts` | 4698 | Shared | KEEP | CLI mini computer still uses it: guest service, provider worker or capture setup behind AGLIT_LOCAL_GUEST | desktop-app/electron/main.ts |
 | `desktop-app/electron/local-mac-guest.ts` | 141 | Shared | DELETE-LATER 1b | Compatibility re-export of a Host file, imported only by the Desktop-as-Host path in main.ts | desktop-app/electron/main.ts |
-| `desktop-app/electron/mini-computer-cli.ts` | 5836 | Shared | KEEP | CLI mini computer: native entry and environment (sets AGLIT_LOCAL_GUEST=1) | desktop-app/electron/main.ts |
+| `desktop-app/electron/mini-computer-cli.ts` | 6343 | Shared | KEEP | CLI mini computer: native entry and environment (sets AGLIT_LOCAL_GUEST=1) | desktop-app/electron/main.ts |
 | `desktop-app/electron/mini-computer-environment.ts` | 1912 | Shared | KEEP | CLI mini computer: native entry and environment (sets AGLIT_LOCAL_GUEST=1) | desktop-app/electron/computer-use.ts; desktop-app/electron/customer-guest-capture-permissions.ts (+2) |
 
 ### desktop-app/api guest side
@@ -811,32 +770,49 @@ DELETE-NOW the statement that none exists. `(+n)` means n more importers.
 | `desktop-app/api/src/services/user/local-guest-setup-service.ts` | 6567 | Shared | KEEP | CLI mini computer still uses it (guest owner, console, model catalog, native browser) | desktop-app/api/src/routers/user-settings-router.ts |
 | `desktop-app/api/src/utils/customer-development-renderer.ts` | 2952 | Shared | DELETE-LATER 3 | Guest source-development support | desktop-app/electron/main.ts |
 
-## 3. DELETE-NOW removals, in order
+## 3. Phase 1a: what was removed
 
-Each line is one small commit. All 45 files have no importer, no build entry, no schema `$id`
-reference and no path reference in code, scripts or pipelines. There are no automated tests in
-this repo, so each commit is confirmed by a compile check and one real product check.
+Done on 2026-11-26. 41 files and 125 KB, in nine commits on master, each re-verified as
+unreferenced on the then-current master immediately before removal.
 
-| # | Remove | Files | Size | Compile check | Product check |
-| --- | --- | --- | --- | --- | --- |
-| 1 | The 20 importer-less compatibility re-exports in `packages/desktop-app/electron` (rows marked "Importer-less compatibility re-export"). Each is a one-line `export * from '../../host-app/electron/...'` that nothing imports. | 20 | 2.7 KB | `pnpm --dir packages/desktop-app run type-check:electron` and `run build:electron` | Start the Desktop app in Dev and open a chat |
-| 2 | `desktop-app/electron/customer-guest-native-readiness.ts`. Nothing imports it; the API has its own `api/src/services/user/customer-guest-native-readiness-authority.ts`. Regenerate `docs/INDEX.md` in the same commit. | 1 | 3.6 KB | `type-check:electron`, `type-check:api` | Dev mini computer reaches ready (`packages/host-app/scripts/install-dev-mini-computer-runtime.cjs`) |
-| 3 | Stale duplicates in `desktop-app/electron`: `customer-windows-unattended.xml` and `customer-windows-postinstall.cmd`. The Host reads its own copies (`host-app/scripts/dev.cjs:124`, `electron-builder.windows-controller.config.cjs:53`); the Desktop copies already differ in size. | 2 | 5.5 KB | `build:electron` | `pnpm dev:host` on a Windows runner starts a setup |
-| 4 | Unreferenced schemas in `desktop-app/electron`: `customer-mac-model-selection.schema.json`, `customer-windows-managed-hyperv.schema.json`, `customer-guest-service.schema.json` (update the mention in `docs/architecture/customer-thin-controller.md`). | 3 | 6.6 KB | `build:electron` | Same as 1 |
-| 5 | `host-app/scripts/mac-stream-export.py`, `mac-stream-import.py`, `managed-mac-enrollment-native.py`. | 3 | 63.5 KB | `node packages/host-app/scripts/package-commands.cjs --help` | Staging Host Pipeline: Mac App Store build step passes |
-| 6 | `host-app/scripts/managed/probe-windows-enrollment-interactive.ps1`. | 1 | 11.7 KB | none (PowerShell, not bundled) | Staging Host Pipeline: Windows build step passes |
-| 7 | `host-app/dev/windows-local-application.schema.json`, `dev/windows-profile-acl.cs`. | 2 | 3.0 KB | `pnpm dev:host` on Windows compiles `dev/windows-main.ts` | The Windows dev Host window opens |
-| 8 | `host-app/schema`: `managed-mac-enrollment`, `windows-guest-ui-relay`, `windows-openvmm-settings`, and three mentioned only in prose: `host-update-handoff` (`HOST-UPDATES.md`), `managed-mac-config-pin-recovery` (`docs/agent-guidance/managed-mac-config-pin-recovery.md`), `managed-existing-windows-ssh-bootstrap` (`scripts/managed/README-existing-windows-ssh-bootstrap.md`). Edit the prose in the same commit. | 6 | 22.3 KB | `pnpm --filter @aglit-ai/host-app run check:managed-viewer-policy` | Staging Host Pipeline: both build steps pass (`compile.cjs` freezes its inputs, so a missing input fails there) |
-| 9 | `host-setup-shared/src/contracts`: `customer-desktop-development`, `customer-host-bridge-audit`, `customer-host-console`, `customer-host-sdk`, `customer-managed-windows-payload-seal`, `customer-windows-original-source-request`, `managed-extension-native-observation` (all `.schema.json`; the `.ts` contracts of the same name stay). | 7 | 27.8 KB | `pnpm --filter @aglit-ai/host-setup-shared run build:native` | Staging Host Pipeline: both build steps pass |
+| # | Commit | Removed | Files |
+| --- | --- | --- | --- |
+| 1 | `10cda5b5aa` | The 20 importer-less re-exports of Host files in `desktop-app/electron` | 20 |
+| 2 | `0386f3b0f9` | `desktop-app/electron/customer-guest-native-readiness.ts` | 1 |
+| 3 | `e3611fded0` | Stale copies of `customer-windows-unattended.xml` and `customer-windows-postinstall.cmd` in `desktop-app/electron` | 2 |
+| 4 | `0486f74675` | `customer-mac-model-selection.schema.json`, `customer-windows-managed-hyperv.schema.json` in `desktop-app/electron` | 2 |
+| 5 | `3b077c2133` | `host-app/scripts/mac-stream-export.py`, `mac-stream-import.py`, `managed-mac-enrollment-native.py` | 3 |
+| 6 | `4ff9993b13` | `host-app/scripts/managed/probe-windows-enrollment-interactive.ps1` | 1 |
+| 7 | `01f7a6fd56` | `host-app/dev/windows-local-application.schema.json`, `dev/windows-profile-acl.cs` | 2 |
+| 8 | `18d3ee6ed2` | `host-app/schema`: `managed-mac-enrollment`, `windows-guest-ui-relay`, `windows-openvmm-settings` | 3 |
+| 9 | `b49695cc9a` | Seven unreferenced `.schema.json` files in `host-setup-shared/src/contracts` | 7 |
 
-Total: 45 files, 146.7 KB. Commits 1 to 4 touch only the Desktop app; 5 to 9 touch Host source,
-so they wait until the phase 2 session is no longer editing the Host.
+Four files from the first list were kept, because a document cites each as the written
+contract of something that still exists: `desktop-app/electron/customer-guest-service.schema.json`
+(now KEEP), and `host-app/schema/host-update-handoff`, `managed-mac-config-pin-recovery` and
+`managed-existing-windows-ssh-bootstrap` (now DELETE-LATER 1b, removed with their flavor and
+its documents).
 
-Not on this list on purpose: manual operator tools that only documentation points at
-(`scripts/prepare-mac-host.cjs`, `scripts/build-mac-store-billing.cjs`,
-`dev/prepare-local-mac-store-guest.cjs`, `dev/openvmm-vsock-proxy.py`, the rest of
-`scripts/managed/`). They have no importer, but people or agents may still run them by hand, so
-they are filed under the phase that retires their flavor.
+How each commit was checked (details are in the commit messages):
+
+- **Commits 1 to 4 (Desktop).** In Agle's checkout, with and without the files: `tsc --noEmit`
+  for the electron and api typecheck projects gave the same existing errors both ways, and
+  `scripts/build-electron-main.js` produced byte-identical bundles apart from one timestamped
+  manifest. `scripts/dev/premerge-compile-check.cjs` on each candidate: 0 new type errors.
+- **Commits 5 to 9 (Host and shared).** Every Host entry was bundled with esbuild before and
+  after: same 387 source inputs, none of them a removed file. `tsc` for
+  `host-setup-shared/tsconfig.native.json`: 0 errors both ways. The pre-merge check: 0 new
+  errors.
+- **Real builds.** The Staging "Desktop Staging app (Mac)" Pipeline built and applied
+  `3b077c2133`, which contains commits 1 to 5. The Host Pipeline's Mac App Store build
+  passed at commits 1, 2, 3 and 4.
+- **Not confirmed by a real build yet.** The Host Mac App Store build for commits 5 to 9, and
+  the Host Windows build for all nine. The run at `18d3ee6ed2` stopped in its controller
+  stage because the Mac runner had 11.99 GB free and the build needs 12 GB; the run at
+  `b49695cc9a` is waiting for disk space on the same runner, and its Windows lane waits behind
+  an earlier run. Neither failure touches the removed files.
+- **Not run at all.** Starting the Dev app by hand, `pnpm dev:host` on a Windows runner, and a
+  Dev mini computer reaching ready. The bundle comparisons above stand in for them.
 
 ## 4. Size of phases 2 to 5
 
@@ -845,14 +821,14 @@ review waiting time. Each phase ends with the local release check in the plan, M
 
 | Phase | Work | Days | Removes |
 | --- | --- | --- | --- |
-| 1a | The nine DELETE-NOW commits above | 1 | 0.15 MB |
-| 1b | Retire the non-Store flavors: cut the managed, vendor, factory, Tart-lifetime and warm-generation branches out of `customer-controller-main.ts`, `customer-setup-main.ts`, `customer-mac-store-custody.ts`, `local-mac-guest.ts`, `customer-windows-guest-custody.ts` and `customer-windows-guest-runtime.ts`, then delete the 145 files and the matching `scripts/deploy` tooling | 5 to 8 | 1.80 MB |
+| 1a | Remove unreferenced files (section 3) | done | 0.13 MB |
+| 1b | Retire the non-Store flavors: cut the managed, vendor, factory, Tart-lifetime and warm-generation branches out of `customer-controller-main.ts`, `customer-setup-main.ts`, `customer-mac-store-custody.ts`, `local-mac-guest.ts`, `customer-windows-guest-custody.ts` and `customer-windows-guest-runtime.ts`, then delete the 148 files and the matching `scripts/deploy` tooling | 5 to 8 | 1.82 MB |
 | 2 | Sign-in inside the VM: runtime sign-in shown through the local layer, registration from the guest, random device identity; then delete the Host-side account copies | 6 to 9 | 0.19 MB |
 | 3 | VM module in the Desktop app: Mac engine, disk, bootstrap and transport behind one interface (6 to 9); the same for Windows OpenVMM, including a Windows dev runtime install script (9 to 13); computers list, "Add a computer", multi-VM limits and the setup UI mounted from `host-setup-shared` (6 to 9) | 21 to 31 | 0.72 MB of dev helpers, and 0.70 MB of shell is rewritten smaller |
 | 4 | Store variant: build-time exclusion of "this machine" modules with a packaged-binary check, entitlements, billing, both store packagers re-pointed, TestFlight and Microsoft Store test submissions | 9 to 13 | nothing; adds the excluded-code guard |
 | 5 | Retire the Host: adopt existing VMs in place, delete `packages/host-app`, trim `host-setup-shared`, remove Host tooling under `scripts/` | 6 to 9 | the rest of `host-app` and about 3.5 MB under `scripts/` |
 | | **Total for 2 to 5** | **42 to 62** | |
-| | **Total including 1a and 1b** | **48 to 71** | |
+| | **Total including 1b** | **47 to 70** | |
 
 That is 10 to 14 working weeks for one engineer, or about 6 to 8 calendar weeks with Mac and
 Windows run in parallel in phase 3 and phase 1b run beside phase 2.
@@ -883,7 +859,7 @@ Assumptions:
    `packages/host-app/package.json` still has `build:managed`, `deploy:managed` and
    `deploy:managed-local` (`scripts/managed-package.cjs`): a signed "managed existing-VM" Host
    that adopts an administrator-enrolled VirtualBox, Hyper-V or Tart VM. It owns about 20
-   files in `electron/`, 17 files in `scripts/managed/`, and 13 `host-setup-shared` contracts.
+   files in `electron/`, 16 files in `scripts/managed/`, and 13 `host-setup-shared` contracts.
    `scripts/deploy/pipeline-host-producer.cjs` tells callers to use `build:managed`. The
    device table lists Iris and Milly as managed. **Decision needed from Allen:** is a managed
    Host still installed anywhere, and may that flavor be retired with the direct Mac flavor?
@@ -895,7 +871,8 @@ Assumptions:
    `host-app run vm:restore:mac`, which does not exist.
 4. **"The Host imports almost nothing from the Desktop app" is true (about 10 imports),
    but the reverse is not.** The Desktop app imports the Host 35 times.
-   `packages/desktop-app/electron` holds 30 one-line re-exports of Host files, and
+   `packages/desktop-app/electron` held 30 one-line re-exports of Host files (10 remain after
+   phase 1a, all imported by that old mode), and
    `electron/main.ts` still carries a "Desktop app acting as the Host" mode
    (`isCustomerHostPackage`, `customer-host-session.ts`, `customer-local-accounts.ts`,
    `customer-setup-preload.ts`). That mode predates `packages/host-app`. It is marked
@@ -915,9 +892,10 @@ Assumptions:
    (item 4) and the signed Tart and factory helper sources (7 Swift files and 5 schemas,
    0.29 MB), which only `scripts/vm/mac` signing manifests pin.
 7. **Numbers that differ from the plan** (the plan is updated to match):
-   `host-app/electron` is 2.92 MB, not 2.85. The rest of `host-app` is 161 files and 1.32 MB.
-   `host-setup-shared` is 0.96 MB. The guest side is 78 files and 0.57 MB in
-   `desktop-app/electron` and 33 files and 0.26 MB in `desktop-app/api`, not 80 and 51.
+   `host-app/electron` is 2.92 MB, not 2.85. Before phase 1a the rest of `host-app` was 161
+   files and 1.32 MB, `host-setup-shared` 0.96 MB, and the guest side 78 files and 0.57 MB in
+   `desktop-app/electron` and 33 files and 0.26 MB in `desktop-app/api`, not 80 and 51. After
+   phase 1a they are 153 files and 1.24 MB, 141 files and 0.93 MB, and 53 and 33 files.
    Accounts and sign-in copies are 22
    files and 0.19 MB, not 9 and 0.07. Development helpers are 26 files and 0.30 MB in
    `electron/` alone, not 9 and 0.11.
@@ -925,7 +903,7 @@ Assumptions:
    (mostly `scripts/deploy` and `scripts/vm`) have customer, host, managed, guest, mac-store,
    windows-store or openvmm in their path, and `host-app/electron` imports from `scripts/` 127
    times. This inventory did not classify them. Phases 1b and 5 must.
-9. **`host-setup-shared` is not Host-only.** 50 of its 148 files are imported by the mobile app,
+9. **`host-setup-shared` is not Host-only.** 50 of its 141 files are imported by the mobile app,
    web app, runtime UI, public API, model proxy or Pipeline app (`account-server`,
    `remote-relay`, product introduction, mobile computer contracts). Phase 5 can trim it, not
    delete it; the package name will be misleading afterwards.
