@@ -1,0 +1,12 @@
+{
+  "name": "pipeline-release-rehearsal",
+  "private": true,
+  "version": "0.0.1",
+  "scripts": {
+    "build": "node rehearse.cjs build",
+    "deploy:staging": "node rehearse.cjs staging",
+    "deploy:staging-verify": "node rehearse.cjs verify",
+    "build:production": "node rehearse.cjs build-production",
+    "deploy": "node rehearse.cjs production"
+  }
+}
