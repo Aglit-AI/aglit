@@ -318,11 +318,11 @@ function scheduleRebuild(delay=sourceDebounceMs){
  clearTimeout(timer);
  timer=setTimeout(rebuild,manualRebuildPending?0:Math.max(delay,nextBuildAt-performance.now()));
 }
-async function awaitBuildLoad(){
+async function awaitBuildLoad(abortForManual=false){
  const limit=Math.min(20,Math.max(1,os.cpus().length)*1.5);
  const deadline=performance.now()+loadWaitMs;
  let reported=false;
- while(!closing){
+ while(!closing&&!(abortForManual&&manualRebuildPending)){
   const load=os.loadavg()[0];
   if(load<=limit)return true;
   const message=`One-minute host load ${load.toFixed(2)} exceeds ${limit}; waiting to build`;
@@ -512,10 +512,23 @@ async function rebuild(){
    const selectedEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(committedSourceOf(path.resolve(path.dirname(selectedEntry),'../..'))===snapshot.commit)
     throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' already serving'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit:snapshot.commit,serving:true});
-   log('Working-tree build failed; compiling committed source '+snapshot.commit.slice(0,10)+' instead');
    fs.rmSync(inputFile,{force:true});
    if(snapshot.commit===failedCommittedSource)
     throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' also fails to build; waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit:snapshot.commit});
+   const fallbackAt=performance.now()+buildCooldownMs;
+   const message='Working-tree build failed; cooling down before compiling committed source '+snapshot.commit.slice(0,10);
+   log(message);
+   writeStatus({state:'waiting',message});
+   while(!closing&&!manualRebuildPending&&performance.now()<fallbackAt)
+    await wait(Math.min(1000,Math.max(0,fallbackAt-performance.now())));
+   if(closing||manualRebuildPending)return;
+   if(!await awaitBuildLoad(true)){
+    if(!manualRebuildPending)changedDuringBuild.clear();
+    return;
+   }
+   if(closing||manualRebuildPending)return;
+   log('Compiling committed source '+snapshot.commit.slice(0,10));
+   writeStatus({state:'building'});
    buildBase=snapshot.snapshot;fallbackCommit=snapshot.commit;
    try{await compile(buildBase);}
    catch(error){
