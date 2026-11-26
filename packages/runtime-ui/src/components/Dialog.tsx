@@ -72,6 +72,8 @@ interface DialogProps {
   contentScrollable?: boolean;
   /** Expand to the full viewport in compact/mobile layouts. */
   fullScreenOnCompact?: boolean;
+  /** Keep the background interactive for tool approval previews. */
+  allowBackgroundInteraction?: boolean;
   /**
    * At the phone layout, open as a bottom sheet instead of a full page with a back
    * button: the strip above the sheet stays visible, and tapping it closes the dialog.
@@ -107,6 +109,7 @@ export const Dialog = memo(function Dialog({
   footerClassName,
   contentScrollable = true,
   fullScreenOnCompact = false,
+  allowBackgroundInteraction = false,
   sheetOnCompact = variant === 'default',
   fullScreen = false,
   compactNavigation = true,
@@ -150,7 +153,7 @@ export const Dialog = memo(function Dialog({
 
   // Prevent body scroll while dialog is open
   useEffect(() => {
-    if (isMobileWebViewEmbed()) {
+    if (allowBackgroundInteraction || isMobileWebViewEmbed()) {
       return;
     }
     if (!isOpen) {
@@ -163,7 +166,7 @@ export const Dialog = memo(function Dialog({
     return () => {
       document.body.style.overflow = 'unset';
     };
-  }, [isOpen]);
+  }, [isOpen, allowBackgroundInteraction]);
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') {
@@ -194,9 +197,8 @@ export const Dialog = memo(function Dialog({
   const isCompact = viewportSize.width < 980 || viewportSize.height < 760;
   // Use the app phone-layout breakpoint for the shared mobile drawer.
   const isNarrow = isMobileLayoutViewport({ innerWidth: viewportSize.width, innerHeight: viewportSize.height });
-  const mobileEmbed = isMobileWebViewEmbed();
-  const mobileSheet = sheetOnCompact && !fullScreen && (isNarrow || mobileEmbed);
-  const mobilePage = !mobileSheet && ((isNarrow && compactNavigation) || mobileEmbed);
+  const mobileSheet = sheetOnCompact && !fullScreen && !fullScreenOnCompact && isNarrow;
+  const mobilePage = !mobileSheet && isNarrow && compactNavigation;
   // Full page at the phone-layout width, like everything else; wider windows
   // keep the glass modal.
   const compactFullscreen = fullScreen || mobilePage || (!mobileSheet && isNarrow && fullScreenOnCompact);
@@ -204,33 +206,20 @@ export const Dialog = memo(function Dialog({
   // slides down from wherever it is on close. Reduced motion skips the movement.
   const reduceMotion = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const [sheetShown, setSheetShown] = useState(false);
-  const [sheetDismissing, setSheetDismissing] = useState(false);
   useEffect(() => {
     if (!mobileSheet || !isOpen) { setSheetShown(false); return; }
-    setSheetDismissing(false);
     const frame = window.requestAnimationFrame(() => setSheetShown(true));
     return () => window.cancelAnimationFrame(frame);
   }, [mobileSheet, isOpen]);
-  const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (dismissTimer.current) clearTimeout(dismissTimer.current);
-  }, []);
-  const requestClose = () => {
-    if (dismissTimer.current) return;
-    if (!mobileSheet || reduceMotion) { onClose(); return; }
-    setSheetDismissing(true);
-    dismissTimer.current = setTimeout(() => {
-      dismissTimer.current = null;
-      onClose();
-    }, 180);
-  };
-  useEscapeToClose(isOpen, requestClose, resolvedZIndex);
+  // Ask the parent first. Only an accepted close (isOpen=false) animates out.
+  // Busy/guarded parents can leave the dialog visible without a stranded backdrop.
+  useEscapeToClose(isOpen, onClose, resolvedZIndex);
   const sheetHeight = Math.min(viewportSize.height * 0.92, Math.max(320, viewportSize.height - 12));
-  const sheetHidden = !reduceMotion && (!sheetShown || closing || sheetDismissing);
+  const sheetHidden = !reduceMotion && (!sheetShown || closing);
   const sheetMotion: React.CSSProperties = !mobileSheet ? {} : {
     transform: sheetDrag ? `translateY(${sheetDrag.dy}px)` : sheetHidden ? 'translateY(100%)' : 'translateY(0)',
     transition: sheetDrag || reduceMotion ? 'none'
-      : closing || sheetDismissing ? 'transform 180ms cubic-bezier(0.4, 0, 1, 1)'
+      : closing ? 'transform 180ms cubic-bezier(0.4, 0, 1, 1)'
         : 'transform 360ms cubic-bezier(0.32, 0.72, 0, 1)',
   };
   // The backdrop lightens as the sheet is dragged down.
@@ -260,7 +249,7 @@ export const Dialog = memo(function Dialog({
   const closeButton = showCloseButton ? (
     <button
       type="button"
-      onClick={requestClose}
+      onClick={onClose}
       className={`inline-flex items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950 pointer-events-auto ${
         mobileSheet ? 'h-10 w-10' : 'h-8 w-8'
       }`}
@@ -339,7 +328,7 @@ export const Dialog = memo(function Dialog({
         data-motion-state={closing ? 'closed' : 'open'}
         className={`fixed inset-0 ${mobilePage ? 'aglit-dialog-mobile-page aglit-motion-page bg-white' : `aglit-motion-fade ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
         style={{
-          pointerEvents: closing ? 'none' : undefined,
+          pointerEvents: closing || allowBackgroundInteraction ? 'none' : undefined,
           zIndex: resolvedZIndex,
           backgroundColor: mobilePage ? 'var(--aglit-color-surface)' : undefined,
           ...sheetBackdrop,
@@ -358,7 +347,7 @@ export const Dialog = memo(function Dialog({
         onTouchStart={event => event.stopPropagation()}
         onClick={event => {
           event.stopPropagation();
-          requestClose();
+          onClose();
         }}
       >
         {/* Inner container for positioning content with topOffset */}
@@ -406,10 +395,10 @@ export const Dialog = memo(function Dialog({
             }
             role="dialog"
             data-appearance-surface={variant === 'chromeless' ? undefined : 'dialog'}
-            aria-modal="true"
+            aria-modal={!allowBackgroundInteraction}
             onClick={e => e.stopPropagation()}
             onClickCapture={event => {
-              if (navigatesAwayFromDialog(event, isCompact || mobilePage)) requestClose();
+              if (navigatesAwayFromDialog(event, isCompact || mobilePage)) onClose();
             }}
           >
             {mobileSheet ? (
@@ -431,7 +420,7 @@ export const Dialog = memo(function Dialog({
                   if (!drag || drag.pointerId !== event.pointerId) return;
                   setSheetDrag(null);
                   const speed = drag.dy / Math.max(1, Date.now() - drag.startedAt);
-                  if (drag.dy > 96 || (drag.dy > 24 && speed > 0.6)) { requestClose(); }
+                  if (drag.dy > 96 || (drag.dy > 24 && speed > 0.6)) { onClose(); }
                 }}
                 onPointerCancel={() => setSheetDrag(null)}
                 onClick={event => { if (sheetDrag) event.preventDefault(); }}
@@ -450,7 +439,7 @@ export const Dialog = memo(function Dialog({
               >
                 <button
                   type="button"
-                  onClick={requestClose}
+                  onClick={onClose}
                   className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-full text-neutral-800 hover:bg-neutral-100"
                   aria-label="Back"
                 >

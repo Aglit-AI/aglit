@@ -22,6 +22,7 @@ export interface AnchoredDialogAction {
 interface AnchoredDialogProps {
   /** Standalone overlays delegate gestures, safe areas and scrolling to Dialog. */
   modal?: boolean;
+  allowBackgroundInteraction?: boolean;
   zIndex?: number;
   isOpen: boolean;
   onClose: () => void;
@@ -49,6 +50,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   isOpen,
   onClose,
   modal = false,
+  allowBackgroundInteraction = false,
   zIndex,
   title,
   description,
@@ -130,6 +132,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   if (modal) {
     return (
       <Dialog isOpen={isOpen} onClose={onClose} title={title}
+        allowBackgroundInteraction={allowBackgroundInteraction}
         description={description} showHeaderIcon={false} zIndex={zIndex}
         maxWidth="3xl" contentClassName={bodyClassName}
         footer={resolvedFooter} footerClassName={footerClassName ?? 'px-4 py-3'}>

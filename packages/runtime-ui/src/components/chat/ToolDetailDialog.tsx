@@ -175,7 +175,7 @@ function ToolDetailDialogComponent({
   deviceId = null,
   initialTab,
   renderInline = false,
-  allowBackgroundInteraction: _allowBackgroundInteraction = false,
+  allowBackgroundInteraction = false,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const parentZIndex = useContext(OverlayLayerContext);
   const overlayZIndex = Math.max(100015, parentZIndex + 1);
@@ -966,6 +966,7 @@ function ToolDetailDialogComponent({
       <ToolPreviewBodyProvider value={true}>
         <Dialog isOpen onClose={onClose} title={approvalNavigation ? 'Needs Attention' : headerTitle}
           showHeaderIcon={false} maxWidth="2xl" zIndex={overlayZIndex} sheetOnCompact
+          allowBackgroundInteraction={allowBackgroundInteraction}
           footer={footer} footerClassName="px-4 py-3 sm:px-6" contentClassName="px-4 py-3 sm:px-6">
           <OverlayLayerContext.Provider value={overlayZIndex}>
             {approvalNavigation}
@@ -981,6 +982,7 @@ function ToolDetailDialogComponent({
     <OverlayLayerContext.Provider value={overlayZIndex}>
     <ToolPreviewBodyProvider value={true}>
 <AnchoredDialog modal={!renderInline} zIndex={overlayZIndex}
+            allowBackgroundInteraction={allowBackgroundInteraction}
             isOpen={true}
             onClose={onClose}
             title={headerTitle}
