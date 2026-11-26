@@ -30,7 +30,7 @@ import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-
 import {launchCurrentHostGeneration,prepareHostGenerationStandby} from './customer-host-generation-handoff';
 import {hostConsoleAccount} from './customer-host-generation-session';
 import {generationHash} from './customer-host-generation-native';
-import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from './customer-host-window';
+import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions,followCustomerHostAppearance} from './customer-host-window';
 import { isManagedExistingVmPackage } from './customer-host-package';
 import { isCustomerVendorPackage } from './customer-mac-vendor-contract';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
@@ -46,7 +46,7 @@ import { isCustomerConsoleSignInNavigation } from './customer-console-navigation
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { app, BrowserWindow, dialog, Menu, ipcMain, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, Menu, ipcMain, nativeTheme, systemPreferences } from 'electron';
 import { createCustomerHostComputers } from './customer-host-computers';
 import { openCustomerMacComputerContext, type CustomerMacComputerContext } from './customer-mac-computer-context';
 import { openCustomerWindowsComputerContext, type CustomerWindowsComputerContext } from './customer-windows-computer-context';
@@ -262,10 +262,11 @@ async function startController() {
   const hostEnvironment=process.platform==='darwin'?customerHostNamespace().environment:
     createPublicReleaseSelection('host-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>app.getPath('userData'))()==='https://github.com/Aglit-AI/host-app-release-canary'?'canary':'production';
   const customerMacApp=isCustomerMacStoreRuntime()||isCustomerVendorPackage(process.resourcesPath);
-  const window = new BrowserWindow({ title: 'Aglit Mini Computer', ...customerHostWindowOptions(process.platform), show: !standby,
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer', ...customerHostWindowOptions(process.platform,nativeTheme.shouldUseDarkColors), show: !standby,
     webPreferences: { additionalArguments:['--aglit-host-environment='+hostEnvironment], contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   window.on('page-title-updated', event => { event.preventDefault(); });
+  followCustomerHostAppearance(window,nativeTheme,process.platform);
   await standby?.restoreSession(window.webContents.session);
   window.webContents.on('dom-ready', () => {
     void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(() => {

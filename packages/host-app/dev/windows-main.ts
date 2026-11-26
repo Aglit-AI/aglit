@@ -10,11 +10,11 @@ import {purgeMergedWindowsWorktrees} from './windows-worktree-cleanup';
 import {requestDevelopmentHostClose} from './windows-request-host-close';
 import {createCustomerWindowsCustody} from '../electron/customer-windows-custody';
 import {createCustomerWindowsRecordStorage} from '../electron/customer-windows-record-storage';
-import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from '../electron/customer-host-window';
+import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions,followCustomerHostAppearance} from '../electron/customer-host-window';
 import {mountWindowsDevelopmentConsole} from './windows-console-ui';
 import {developmentWindowsApplication} from './windows-local-application';
 import {retireWindowsDevelopmentPackaging} from './windows-packaging-retirement';
-import { app, BrowserWindow, dialog, Menu, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, safeStorage } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { backgroundDevelopment, boundBackgroundDevelopment, inspectDevelopmentPlatformAdapter } from './background';
 import fs from 'node:fs';
@@ -142,8 +142,9 @@ async function start() {
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
   const registeredIcon=path.join(path.dirname(process.execPath),'..','assets','Square44x44Logo.targetsize-256_altform-unplated.png');
   const icon=fs.existsSync(registeredIcon)?registeredIcon:path.resolve(__dirname,'../../../assets/icons/windows-icon-256x256.png');
-  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), icon, show: true,
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform,nativeTheme.shouldUseDarkColors), icon, show: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+  followCustomerHostAppearance(window,nativeTheme,process.platform);
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
   if(!accountsOnly&&!sharedDesktop)await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

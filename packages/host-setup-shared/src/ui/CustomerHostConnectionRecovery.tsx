@@ -1,7 +1,7 @@
 import { CustomerSetupStateHeader } from './CustomerSetupStateHeader';
 /** Shared metadata-free recovery state; it never offers replacement or setup actions. */
 export function CustomerHostConnectionRecovery({disconnected=false,connecting=false,connectFailed=false,onConnect}:{disconnected?:boolean;connecting?:boolean;connectFailed?:boolean;onConnect?:()=>void}={}){
- return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+ return <main className="aglit-host-setup-surface flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
   <section role="status" aria-live="polite" className="max-w-md space-y-4 text-center">
    <CustomerSetupStateHeader active={!disconnected||connecting}
     title={disconnected?'Mini computer disconnected':'Reconnecting to your mini computer'}
