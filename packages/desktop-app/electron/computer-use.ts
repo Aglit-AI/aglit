@@ -343,13 +343,25 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   updateChatRecovery.start(interruptedChats);
   app.on('before-quit', updateChatRecovery.beforeQuit);
   app.once('will-quit', updateChatRecovery.stop);
+  let applicationRestartPending = false;
+  const cancelApplicationRestart = () => {
+    if (!applicationRestartPending) return;
+    require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+    applicationRestartPending = false;
+  };
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
     preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
     checkpointChats: updateChatRecovery.checkpoint,
     stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
+    retirementFailed: cancelApplicationRestart,
     quit: () => {
+      // Schedule Electron relaunch only after providers have positively retired.
+      if (applicationRestartPending) {
+        app.relaunch({ args: ['--computer-use'] });
+        applicationRestartPending = false;
+      }
       app.emit('before-quit-for-update');
       // Cleanup can be blocked on an active tool. Bound the exit transition.
       setTimeout(() => app.exit(0), 5000);
@@ -364,13 +376,13 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     relaunch: () => { setTimeout(() => {
       // Use the same pipeline hold, durable chat checkpoint and bounded provider
       // retirement as a CLI update. Active chats and viewers never veto relaunch.
+      applicationRestartPending = true;
       void updateControl('update-prepare').then(result => {
-        if ('quitting' in result && result.quitting) app.relaunch({ args: ['--computer-use'] });
-        else require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+        if (!('quitting' in result && result.quitting)) cancelApplicationRestart();
       }).catch(error => {
         console.warn('[ComputerUseUpdate] Application restart preparation failed', error);
-        require('./computer-use-application.cjs').cancelApplicationActivation(profile);
-      });
+        cancelApplicationRestart();
+      }).catch(error => console.warn('[ComputerUseUpdate] Application activation rollback failed', error));
     }, 500); },
   });
   let trayTeam: { scope: string; name?: string; expiresAt: number } | undefined;

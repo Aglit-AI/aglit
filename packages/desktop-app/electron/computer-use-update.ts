@@ -30,6 +30,7 @@ export function createComputerUseUpdateControl(deps: {
   stopProviders?: (checkpoint: () => void) => Promise<void>;
   preparePipelinePromotion: () => Promise<{ resume: () => Promise<void> } | null>;
   quit: () => void;
+  retirementFailed?: () => void;
 }) {
   let accepted: Record<string, unknown> | null = null;
   let restartScheduled = false;
@@ -124,6 +125,9 @@ export function createComputerUseUpdateControl(deps: {
             }
             (process as any)[PROVIDER_UPDATE_RETIREMENT] = false;
             retirementHeld = true;
+            try { deps.retirementFailed?.(); } catch (cancelError) {
+              console.warn('[ComputerUseUpdate] Application activation rollback failed', cancelError);
+            }
             // Restore the exact drained controller before admitting another
             // update attempt. A failed restore must remain fail-closed.
             try { await pipelinePromotion?.resume(); } catch (restoreError) {
