@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { computerControlFields, executeComputerCatalogControl, validateComputerControlFields } from '../computers/control';
 
 // This dispatcher is called ONLY after the existing native SDK handshake. It is
 // deliberately absent from RouteRegistry, HTTP and remote/tool discovery.
@@ -37,6 +38,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Computer Use command');
   const input = value as Record<string, string>;
   const fields: Record<string, string[]> = {
+    ...computerControlFields,
     'projects-mount-source': ['project_id'], 'projects-list': ['teamId'], 'projects-register': ['path','name','teamId'], 'projects-rename': ['path','name','teamId'], 'projects-remove': ['path','teamId'],
     'capture-display': [],
     'devices-list': [], 'devices-verify': ['device_id', 'challenge_id', 'code'],
@@ -54,6 +56,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
+  if (Object.hasOwn(computerControlFields, input.action)) validateComputerControlFields(input);
   if (input.action.startsWith('devices-') && !['devices-list', 'devices-verify'].includes(input.action)) {
     const { deviceRequest } = require('../../../../../cli/src/devices.cjs');
     const { validateGeneratedToolInput } = require('../tool/tool-input-schema-validation');
@@ -193,6 +196,16 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
     return getDevicePipelineRuntime().readNativeCliAcceptanceProjection({runId:input.run_id,sourceCommit:input.source});
   }
   const { nativeControl, accessControl } = state;
+  if (Object.hasOwn(computerControlFields, String((request.body as { action?: unknown } | undefined)?.action))) {
+    if (state.miniComputerControl || process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1')
+      throw Error('The computers catalog is only available in the owning Desktop runtime.');
+    if (request.method !== 'POST' || request.path !== COMPUTER_USE_CONTROL_PATH ||
+      Object.keys(request).some(key => !['method', 'path', 'body', 'params', 'headers'].includes(key)) ||
+      [request.params, request.headers].some(value => value !== undefined &&
+        (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length)))
+      throw Error('Invalid native computers request');
+    return executeComputerCatalogControl(validateComputerUseInput(request.body));
+  }
   if (state.miniComputerControl) {
     if (request.method !== 'POST' || request.path !== COMPUTER_USE_CONTROL_PATH ||
       Object.keys(request).some(key=>!['method','path','body','params','headers'].includes(key)) ||
