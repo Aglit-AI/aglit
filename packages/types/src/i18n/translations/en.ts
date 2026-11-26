@@ -5311,7 +5311,7 @@ export const en = {
         blog: {
           title: 'Aglit AI Blog | Real Computer Automation',
           description:
-            'Read practical guides on real computer automation, automation safety, and operating AI workflows with control.',
+            'Read practical guides on real computer automation, automation safety, and operating SI (Super Intelligence) workflows with control.',
           ogImageAlt: 'Aglit AI blog',
           topicNotFoundTitle: 'Topic Not Found | Aglit AI Blog',
           topicNotFoundDescription: 'Browse the Aglit AI blog for real computer automation guides.',
