@@ -1,7 +1,0 @@
-{
-  "name": "pipeline-release-rehearsal-cli",
-  "private": true,
-  "scripts": {
-    "deploy:staging": "node ../rehearse.cjs publish-cli"
-  }
-}
