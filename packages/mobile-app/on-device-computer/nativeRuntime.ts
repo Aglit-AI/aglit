@@ -115,12 +115,22 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     // adapter; they are not public endpoint query declarations or caller identity.
     const pipelineTransport = input.operationId === 'executeAgentTool' && object(input.body) &&
       object(input.body.params) && input.body.params.name === 'p1_pipeline';
-    const queryParams: readonly string[] = projectTransport ? ['deviceId', 'teamId'] : pipelineTransport ? ['deviceId'] : route.queryParams;
+    // The Console's device-change subscription adds these to the active chats stream. The
+    // desktop route tolerates unknown query keys; this closed admission must name them.
+    // getChat: the Console asks for a compact first page; this phone always returns the paged history.
+    const changeStream = input.operationId === 'activeChatsStream' ? ['changes', 'after', 'topics']
+      : input.operationId === 'getChat' ? ['compactHistory'] : [];
+    const queryParams: readonly string[] = projectTransport ? ['deviceId', 'teamId'] : pipelineTransport ? ['deviceId'] : [...route.queryParams, ...changeStream];
     if (Object.keys(input.pathParams).some(key => !(route.params as readonly string[]).includes(key)) ||
         route.params.some(key => typeof input.pathParams[key] !== 'string' || !input.pathParams[key]) ||
         Object.keys(input.query).some(key => !queryParams.includes(key)) ||
         Object.values(input.query).some(value => typeof value !== 'string' || value.length > 512) ||
-        projectTransport && Object.values(input.query).some(value => !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value as string))) throw new Error('Invalid native runtime selectors');
+        projectTransport && Object.values(input.query).some(value => !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value as string))) {
+      // Name the refused selector (names only, never values) so a Console/runtime mismatch is diagnosable.
+      const refused = [...Object.keys(input.pathParams).filter(key => !(route.params as readonly string[]).includes(key)),
+        ...Object.keys(input.query).filter(key => !queryParams.includes(key))].filter(key => /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(key)).slice(0, 6);
+      throw new Error('Invalid native runtime selectors' + (refused.length ? ': ' + refused.join(', ') : ''));
+    }
     if (!projectTransport && ((input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
         (input.query.employeeId && input.query.employeeId !== sessions.employeeId) ||
         (!pipelineTransport && input.query.deviceId && input.query.deviceId !== sessions.deviceId) ||
@@ -133,7 +143,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       throw new Error('The mobile chat owner is required');
     if (input.pathParams.sessionId) sessions.conversation(input.pathParams.sessionId);
     if (input.operationId === 'executeAgentTool') { if (!object(input.body)) throw new Error('Native tool request required'); }
-    else if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, input.body);
+    else if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, initSessionBody(input));
     else if (route.method !== 'GET') throw new Error('Generated input schema is unavailable');
     else if (input.body !== undefined) throw new Error('Unexpected native request body');
     if (object(input.body) && input.operationId !== 'executeAgentTool') {
@@ -148,6 +158,17 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if (body.forkSessionId !== undefined || body.context !== undefined || body.autoApproveTools === true)
         throw new Error('This mobile operation is not supported yet');
     }
+  }
+  // The Console retries chat creation with one clientRequestId (desktop chats-router.ts). The
+  // field is not part of the generated body schema, so it is checked here and kept out of the
+  // closed validation; a repeated id returns the chat it already created.
+  const CLIENT_REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const createdChats = new Map<string, string>();
+  function initSessionBody(input: PrivateNativeRuntimeRequest) {
+    if (input.operationId !== 'initSession' || !object(input.body) || !('clientRequestId' in input.body)) return input.body;
+    const { clientRequestId, ...body } = input.body;
+    if (typeof clientRequestId !== 'string' || !CLIENT_REQUEST_ID.test(clientRequestId)) throw new Error('Invalid chat request identifier');
+    return body;
   }
   async function prepareMessage(input: PrivateNativeRuntimeRequest) {
     const body = input.body as Record<string, unknown>;
@@ -610,8 +631,18 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const workingDirectory = requestedDirectory === undefined ? undefined : options.computer
               ? (await browseNativeProjectDirectory(options.computer, requestedDirectory)).path
               : (() => { throw Error('Native project filesystem unavailable'); })();
-            const conversation = await sessions.create(workingDirectory ? { workingDirectory } : undefined);
-            return response(200, { success: true, sessionId: conversation.id, employeeId: sessions.employeeId, provider: 'codex', model: options.state().model, agentVersion: 1 });
+            const requestId = (input.body as { clientRequestId?: string }).clientRequestId?.toLowerCase();
+            const created = requestId ? createdChats.get(requestId) : undefined;
+            let sessionId = created;
+            if (sessionId) sessions.conversation(sessionId);
+            else {
+              sessionId = (await sessions.create(workingDirectory ? { workingDirectory } : undefined)).id;
+              if (requestId) {
+                createdChats.set(requestId, sessionId);
+                if (createdChats.size > 64) createdChats.delete(createdChats.keys().next().value!);
+              }
+            }
+            return response(200, { success: true, sessionId, employeeId: sessions.employeeId, provider: 'codex', model: options.state().model, agentVersion: 1 });
           }
           case 'getChat': return response(200, { success: true, conversation: getConversation(input) });
           case 'listChats': {
@@ -629,12 +660,14 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     },
     async openStream(input, listener) {
       let turn: Awaited<ReturnType<typeof prepareMessage>> | undefined;
+      let changesOnly = false;
       try {
         // Admission happens before any subscription or durable session mutation.
         // Expose an explicit rejection just like request(), so the composer can
         // restore the unsent draft rather than retry an uncertain delivery.
         admit(input);
         if (!streams.has(input.operationId)) throw new Error('Unavailable mobile stream');
+        changesOnly = input.operationId === 'activeChatsStream' && bool(input.query.changes, false);
         turn = input.operationId === 'providerStreamPublic' ? await prepareMessage(input) : undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Mobile request failed';
@@ -659,6 +692,25 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       openStreams.add(close);
       try { listener({ type: 'open', status: 200, headers: streamHeaders }); } catch (error) { close(); throw error; }
       const send = (value: unknown) => lifecycle.writeEvent(value);
+      if (changesOnly) {
+        // Same contract as desktop device-changes-stream.ts: metadata-free notices; the
+        // Console re-reads each surface through its normal request. The first frame
+        // reconciles every topic this phone can announce.
+        const requested = typeof input.query.topics === 'string' ? input.query.topics.split(',') : null;
+        const topics = ['tasks'].filter(topic => !requested || requested.includes(topic));
+        let revision = 0;
+        const notice = (reconcile: boolean) => send({ type: 'changed', topics, reconcile, cursor: 'phone-' + (++revision),
+          ...(reconcile ? { supportedTopics: topics } : {}) });
+        // The client treats 90 s of silence as a dead link.
+        const keepAlive = setInterval(() => {
+          try { listener({ type: 'data', bytesBase64: nativeRuntimeBase64(': keep-alive\n\n') }); } catch { close(); }
+        }, 30_000);
+        unsubscribe = () => clearInterval(keepAlive);
+        releaseTasks = topics.includes('tasks') ? options.tasks?.subscribe(() => notice(false)) : undefined;
+        if (lifecycle.isDisconnected()) { unsubscribe(); releaseTasks?.(); return close; }
+        notice(true);
+        return close;
+      }
       const tasksOnly = input.operationId === 'activeChatsStream' && bool(input.query.tasksOnly, false);
       if (input.operationId === 'activeChatsStream' && !tasksOnly && bool(input.query.todoAttention, false)) {
         try {
@@ -705,8 +757,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if (input.operationId === 'activeChatsStream') send(tasksOnly ? { type: 'tasks_changed' } : { type: 'sessions', sessions: sessions.activeSummaries() });
       if (turn) {
         if (turn.duplicate) { finish(); return close; }
-        void sessions.run(turn.sessionId, turn.message, turn.clientMessageId, undefined, turn.attachments).then(finish, () => {
+        void sessions.run(turn.sessionId, turn.message, turn.clientMessageId, undefined, turn.attachments).then(finish, error => {
           // The store publishes the actual provider_error/session_stop receipt before ending.
+          // Also record the failure text locally: provider_error is transient and a
+          // Console that missed it shows nothing.
+          options.report?.({ operationId: input.operationId, status: 500, error: error instanceof Error ? error.message.slice(0, 300) : 'Provider failed' });
           finish();
         });
       }
