@@ -74,6 +74,9 @@ if (!candidates.size) {
   process.exit(2);
 }
 
+// One row per model: model x candidate connections x reply-or-error. A listed model
+// that does not answer must be fixed or removed from the catalog.
+const failed = [];
 for (const [model, connections] of candidates) {
   const row = {
     employee: values.employee, environment: values.environment, version: runtime.data?.version ?? null,
@@ -88,7 +91,9 @@ for (const [model, connections] of candidates) {
   const send = invoke(['chats', 'send', ...target, '--model', model, '--message', `Reply with exactly ${expected} and nothing else`]);
   const chatId = send.data?.sessionId ?? send.data?.session_id ?? send.data?.chatId;
   if (send.status !== 0 || typeof chatId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(chatId)) {
-    console.log(JSON.stringify({ ...row, result: 'send_error', error: safeError(send.error || 'No chat ID returned; inspect the request before retrying.') }));
+    const error = safeError(send.error || 'No chat ID returned; inspect the request before retrying.');
+    console.log(JSON.stringify({ ...row, result: 'send_error', error }));
+    failed.push(`${model}: ${error}`);
     process.exitCode = 1;
     continue;
   }
@@ -110,5 +115,14 @@ for (const [model, connections] of candidates) {
   const result = !exactReply ? 'turn_error' : wrongRoute ? 'wrong_route' : confirmed ? 'ok' : 'reply_unverified';
   const error = exactReply ? null : safeError(chat.data?.lastError ?? (reply || chat.error || wait.error || 'No assistant reply'));
   console.log(JSON.stringify({ ...row, routedConnection, routedProvider, routedModel, chatId, executionStatus, result, error }));
-  if (result !== 'ok') process.exitCode = 1;
+  // The reply proves the model ran; reply_unverified only means this build does not report the route.
+  if (result !== 'ok' && result !== 'reply_unverified') {
+    failed.push(`${model}: ${result}${error ? ' - ' + error : ''}`);
+    process.exitCode = 1;
+  }
+}
+if (values.run) {
+  console.error(failed.length
+    ? `${failed.length} of ${candidates.size} listed models did not run:\n  ${failed.join('\n  ')}`
+    : `All ${candidates.size} listed models replied.`);
 }

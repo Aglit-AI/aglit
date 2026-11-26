@@ -20,16 +20,33 @@ function readProxyFailure(error) {
     const failure = payload?.error ?? payload;
     if (failure?.code !== 'provider_unavailable')
         return null;
+    // The worker reports fixed classifications only (never provider text), so they are safe to show.
+    const names = value => Array.isArray(value)
+        ? value.filter(name => typeof name === 'string' && /^[a-z_]{1,40}$/.test(name)).slice(0, 12)
+        : [];
+    const kind = typeof failure.type === 'string' && /^[A-Za-z]{1,40}$/.test(failure.type) ? failure.type : null;
+    const unsupported = names(failure.unsupported_parameters);
+    const constraints = names(failure.request_constraints);
+    const reason = [kind,
+        unsupported.length ? 'unsupported options: ' + unsupported.join(', ') : null,
+        constraints.length ? 'request limits: ' + constraints.join(', ') : null].filter(Boolean).join('; ');
+    const because = reason ? ' (' + reason + ')' : '';
     if (failure.type === 'UnsupportedParamsError') {
-        return { status: 422, message: 'The provider rejected an option sent with this model request. Select another model or have the proxy updated.' };
+        return { status: 422, message: 'The provider rejected an option sent with this model request' + because + '. Select another model or have the proxy updated.' };
     }
-    if (failure.type === 'AuthenticationError') {
-        return { status: 401, message: 'The connected provider account could not sign in. Reconnect the account before retrying.' };
+    if (failure.type === 'AuthenticationError' || failure.type === 'PermissionDeniedError') {
+        return { status: 401, message: 'The connected provider account could not sign in' + because + '. Reconnect the account before retrying.' };
     }
     if (failure.type === 'RateLimitError') {
-        return { status: 429, message: 'The provider rate limit or quota was reached. Wait before retrying or select another model.' };
+        return { status: 429, message: 'The provider rate limit or quota was reached' + because + '. Wait before retrying or select another model.' };
     }
-    return { status: 503, message: 'The connected provider could not run this request. Check the account connection or select another model.' };
+    if (failure.type === 'NotFoundError') {
+        return { status: 422, message: 'The provider does not serve this model for the connected account' + because + '. Select another model.' };
+    }
+    if (failure.type === 'BadRequestError') {
+        return { status: 422, message: 'The provider rejected this model request' + because + '. Select another model or have the proxy updated.' };
+    }
+    return { status: 503, message: 'The connected provider could not run this request' + because + '. Check the account connection or select another model.' };
 }
 class CodexInvocationRuntime {
     constructor(context, ports) {
