@@ -85,7 +85,7 @@ export function TaskReviewCompletion({ taskId, employeeId, deviceId, onVerified,
     { taskId, employeeId, deviceId: deviceId || undefined, updates } as Parameters<typeof reviewMutation.mutate>[0],
     { onSuccess, onError: error => onError?.(error.message) });
   return <div className={className}>
-    {!verified && proofQuery.data && <CompletionProofGallery proofs={proofQuery.data} deviceId={deviceId} employeeId={employeeId} />}
+    {!verified && !!proofQuery.data?.length && <CompletionProofGallery proofs={proofQuery.data} deviceId={deviceId} employeeId={employeeId} />}
     {!verified && proofQuery.isError && <p role="alert" className="text-xs">Completion proof could not be loaded.</p>}
     {verified
       ? <ReviewRating busy={reviewMutation.isPending} onRate={good => update({ resolutionNote: ratingNote(good) }, () => onCompleted?.())} />
