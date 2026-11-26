@@ -22,7 +22,7 @@ type Props = {
   onSelect: (path: string) => void;
   onOpenChange: (open: boolean) => void;
 };
-const chip = 'inline-flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-left text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
+const chip = 'inline-flex h-10 min-h-10 min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--aglit-new-chat-hairline)] bg-[var(--aglit-new-chat-surface)] px-3 text-left font-[inherit] text-[var(--aglit-new-chat-ink)] shadow-[var(--aglit-new-chat-raised-shadow)] transition-colors hover:bg-[var(--aglit-color-raised)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--aglit-new-chat-hairline-strong)]';
 
 export function ProjectPickerButton({ path, label, disabled, open, onClick }: {
   path: string | null;

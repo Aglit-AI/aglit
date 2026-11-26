@@ -34,7 +34,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
   return <>
     <button ref={anchor} type="button" disabled={pending} aria-label="Assigned device" aria-haspopup="listbox"
       aria-expanded={open} aria-controls={open ? listId : undefined} title={selected ? nativeDeviceLabel(selected.displayName, selected.deviceId, localDeviceId) : undefined}
-      className="flex h-10 min-w-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-left text-xs text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+      className="flex h-10 min-h-10 min-w-0 items-center gap-1.5 rounded-xl border border-[var(--aglit-new-chat-hairline)] bg-[var(--aglit-new-chat-surface)] px-3 text-left font-[inherit] text-xs text-[var(--aglit-new-chat-ink)] shadow-[var(--aglit-new-chat-raised-shadow)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--aglit-new-chat-hairline-strong)]"
       onPointerDown={preserveEditableFocus} onMouseDown={preserveEditableFocus}
       onClick={event => { keyboardOpen.current = event.detail === 0; setOpen(value => !value); }}
       onKeyDown={event => {

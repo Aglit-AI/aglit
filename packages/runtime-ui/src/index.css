@@ -2354,10 +2354,26 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   background-color: var(--aglit-surface) !important;
  }
 
+/* The new-chat desktop preview is an empty stage, not a letterboxed video.
+   Keep the shared stream component black everywhere else. */
+.aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-interactive-container'],
+.aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-surface'],
+.aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-video'] {
+  background: var(--aglit-new-chat-stage) !important;
+  background-color: var(--aglit-new-chat-stage) !important;
+}
+
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'],
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-video'] {
   height: 100%;
   width: 100%;
+  background-color: var(--aglit-surface) !important;
+}
+
+.aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-video'],
+.aglit-new-chat-stream-primary [data-aglit-remote-stream-last-decoded-frame],
+.aglit-new-chat-stream-primary [data-aglit-remote-stream-fallback-media] {
+  background-color: var(--aglit-surface) !important;
 }
 
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-video'] {

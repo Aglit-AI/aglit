@@ -474,6 +474,12 @@ export const PastedContentInput = memo(function PastedContentInput({
         ref={containerRef}
         aria-label={ariaLabel}
         contentEditable={!disabled}
+        role="textbox"
+        aria-multiline="true"
+        aria-disabled={disabled || undefined}
+        spellCheck
+        autoCorrect="on"
+        autoCapitalize="sentences"
         onInput={emitChange}
         onPaste={handlePaste}
         onDragOver={handleDragOver}
