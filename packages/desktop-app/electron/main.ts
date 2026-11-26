@@ -10790,18 +10790,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     // reveal a dark backing layer before or around the renderer surface.
     backgroundColor: managedHostOnlyWindow ? '#000000' : '#fbfbfc',
     title: windowTitle,
-    // On Windows, use hidden title bar with native overlay controls for a modern look.
-    // On macOS, use hiddenInset with traffic light positioning.
+    // Keep Windows caption buttons in the system title bar, outside the renderer's toolbar.
     ...(process.platform === 'win32'
       ? {
-          titleBarStyle: 'hidden' as const,
-          titleBarOverlay: {
-            // Dark theme colors to match app gradient (slate-900 background, slate-400 icons)
-            // Transparent overlay so only the native buttons appear, no extra bar.
-            color: '#00000000',
-            symbolColor: '#94a3b8',
-            height: 36,
-          },
           icon: getWindowsIconPath(),
         }
       : {
