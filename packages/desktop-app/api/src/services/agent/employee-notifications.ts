@@ -402,7 +402,8 @@ export class EmployeeNotifications {
     sessionId: string,
     summary: string,
     imageUrl?: string,
-    sourceEventId?: string
+    sourceEventId?: string,
+    reason: 'question' | 'stalled' = 'question'
   ): Promise<'manager' | 'manager_failed' | undefined> {
     
     if (!this.pushNotificationService) return;
@@ -428,6 +429,7 @@ export class EmployeeNotifications {
           ...taskContext,
           imageUrl,
           toolExecutionId: sourceEventId,
+          reason,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...this.resolveNotificationSessionScope(notificationEmployeeId, sessionId),
         }

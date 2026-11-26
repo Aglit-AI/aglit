@@ -1914,17 +1914,19 @@ export class PushNotificationService {
       taskTicketId?: string;
       deviceId?: string;
       toolExecutionId?: string;
+      reason?: 'question' | 'stalled';
           imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
+    const stalled = options?.reason === 'stalled';
     const dedupeKey = options?.toolExecutionId
       ? `${employeeId}:session:${sessionId}:question:${options.toolExecutionId}`
       : options?.taskId?.trim()
       ? `task:${options.taskId.trim()}`
       : `${employeeId.trim()}:session:${sessionId.trim()}`;
     const clarificationDedupe = await this.reserveNotificationDedupe(
-      'clarification',
+      stalled ? 'stalled' : 'clarification',
       dedupeKey,
       CLARIFICATION_NOTIFICATION_COOLDOWN_MS,
       this.recentClarificationNotifications
@@ -1939,7 +1941,7 @@ export class PushNotificationService {
     const taskContext = taskIdentity
       ? `${taskIdentity}${taskName ? `: ${taskName}` : ''}`
       : taskName;
-    const title = `⚠️ ${agentLabel} needs your input${taskContext ? ` (${taskContext})` : ''}`;
+    const title = `⚠️ ${agentLabel} ${stalled ? 'stopped with unfinished work' : 'needs your input'}${taskContext ? ` (${taskContext})` : ''}`;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options?.deviceId
     );
@@ -1989,9 +1991,11 @@ export class PushNotificationService {
           ticketId: options?.taskTicketId,
           deviceId: notificationDeviceId,
               deepLink,
+          // Paused tasks are excluded from the stopped-todo inventory. Keep the
+          // legacy attention event until that projection supports stalled tasks.
           attentionKind: 'clarification',
           urgent: true,
-          preferenceCategory: 'clarifications',
+          preferenceCategory: stalled ? 'stalledChats' : 'clarifications',
           ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
         },
         ...notificationProofImagePayload(options?.imageUrl),
