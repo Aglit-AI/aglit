@@ -38,7 +38,10 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
     model.provider === provider && (!configuredModel || model.id === configuredModel)));
   const requested = connectionId ?? snapshot.preferred_connection_id;
   const preferred = candidates.find(value => value.id === requested || value.connection_ids?.includes(requested ?? ''));
-  const selection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
+  const preferredSelection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
+  const selection = connectionId === undefined && requested?.startsWith('local:team-pool:') && preferredSelection.status === 'preferred-unavailable'
+    ? selectModelConnection(candidates, null, configuredModel)
+    : preferredSelection;
   const selected = candidates.find(value => value.id === selection.connection_id);
   if (requested && !selected) throw Error(endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider');
   if (!selected) throw Error('Connect a '+provider+' account to use its models');
