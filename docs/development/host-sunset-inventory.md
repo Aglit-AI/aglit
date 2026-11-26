@@ -805,12 +805,11 @@ How each commit was checked (details are in the commit messages):
   errors.
 - **Real builds.** The Staging "Desktop Staging app (Mac)" Pipeline built and applied
   `3b077c2133`, which contains commits 1 to 5. The Host Pipeline's Mac App Store build
-  passed at commits 1, 2, 3 and 4.
-- **Not confirmed by a real build yet.** The Host Mac App Store build for commits 5 to 9, and
-  the Host Windows build for all nine. The run at `18d3ee6ed2` stopped in its controller
-  stage because the Mac runner had 11.99 GB free and the build needs 12 GB; the run at
-  `b49695cc9a` is waiting for disk space on the same runner, and its Windows lane waits behind
-  an earlier run. Neither failure touches the removed files.
+  passed at commits 1, 2, 3 and 4, and again at `be75a1f895`, which contains all nine.
+- **Not confirmed by a real build yet.** The Host Windows build for any of the nine: its lane
+  has been waiting behind an earlier run. Two Host Mac runs in between (`18d3ee6ed2` and
+  `b49695cc9a`) failed in their controller stage because the Mac runner had under 12 GB free;
+  the next run passed once space was back.
 - **Not run at all.** Starting the Dev app by hand, `pnpm dev:host` on a Windows runner, and a
   Dev mini computer reaching ready. The bundle comparisons above stand in for them.
 
