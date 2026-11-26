@@ -28,6 +28,18 @@ import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 import { beginTopLoading } from '../ui/top-loading-bar';
 import { ModelAccountSetup, openModelAccountSetupDesktop } from '../chat/shared/ChatModelPicker';
 import { Dialog } from '../Dialog';
+import { useNativeLocalDeviceId } from '../../hooks/useNativeLocalDeviceId';
+import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+
+const PLATFORM_NAMES: Record<string, string> = { mac: 'Mac', win: 'Windows', linux: 'Linux', ios: 'iPhone', android: 'Android' };
+/** A computer's own registered name, then its employee and platform: "Mac mini · Ada · Mac". */
+function computerPickerLabel(device: RemoteHeaderDeviceOption | undefined, employeeName: string) {
+  const specs = device?.specs;
+  const own = (specs?.modelName || specs?.marketingName || specs?.productName || specs?.model || '').trim();
+  const platform = device?.platform ? PLATFORM_NAMES[device.platform] : undefined;
+  return [own || platform || 'Computer', employeeName.trim(), own && platform && !own.includes(platform) ? platform : '']
+    .filter((part, index, parts) => part && parts.indexOf(part) === index).join(' · ');
+}
 
 /** The existing administration views share the app's origin, session and device-key store. */
 export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
@@ -40,6 +52,10 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
   const connectionWarnings = useEmployeeConnectionWarnings(teamDevices?.account === account ? teamDevices?.devices : undefined);
   const warningsRef = useRef(connectionWarnings);
   warningsRef.current = connectionWarnings;
+  const devicesRef = useRef<RemoteHeaderDeviceOption[]>([]);
+  devicesRef.current = teamDevices?.account === account ? teamDevices.devices : [];
+  const localDeviceRef = useRef<string | null>(null);
+  localDeviceRef.current = useNativeLocalDeviceId();
   useEffect(() => {
     container.current?.shadowRoot?.dispatchEvent(new Event('aglit:team-connection-status'));
   }, [connectionWarnings]);
@@ -124,6 +140,16 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
+        computerLabel: (deviceId, employeeName) =>
+          computerPickerLabel(devicesRef.current.find(device => device.deviceId === deviceId), employeeName),
+        currentDeviceId: () => localDeviceRef.current,
+        modelPoolWarning: async (teamId, deviceId, signal) => {
+          const pool = await createDesktopPublicApiClient().invoke('/team/account-pool', { teamId },
+            { signal: AbortSignal.any([signal, viewSignal, AbortSignal.timeout(15000)]) });
+          const hosted = pool.accounts.filter(entry => entry.deviceId === deviceId).length;
+          return hosted ? 'This computer hosts ' + hosted + (hosted === 1 ? ' account or model' : ' accounts or models') +
+            ' in Personal Team’s shared model pool. Moving it to the new team changes who can use ' + (hosted === 1 ? 'it' : 'them') + '.' : undefined;
+        },
         mountFolders: mountTeamFolders,
         // Same authenticated team transport as the other team tabs; the generic client is not wired for team routes here.
         mountSessions: (host, team, signal) => mountTeamSessions(host, team, signal, async (sessionTeam, requestSignal) => {

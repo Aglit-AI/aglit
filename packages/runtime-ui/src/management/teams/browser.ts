@@ -26,6 +26,12 @@ type TeamNavigation = {
   changeSecurity?: (snapshot: TeamSecuritySnapshot, required: boolean, teamName: string) => Promise<TeamSecuritySnapshot>;
   saveTaskPrefix?: (team: Team, prefix: string) => Promise<void>;
   createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string>;
+  /** The computer's own name with its employee and platform, for pickers. */
+  computerLabel?: (deviceId: string, employeeName: string) => string;
+  /** The computer this UI runs on (or the VM computer a Host window shows); null in a plain browser. */
+  currentDeviceId?: () => string | null;
+  /** A warning when the computer hosts accounts or models shared in its team's model pool. */
+  modelPoolWarning?: (teamId: string, deviceId: string, signal: AbortSignal) => Promise<string | undefined>;
 };
 
 export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: TeamNavigation, createAccessClient?: typeof createTeamAccessClient, fetchTeam: typeof fetch = fetch) {
@@ -142,7 +148,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     paginate(rows, controls, label + ' pages');
     return section;
   };
-  const create = (computers: Team['agents']) => action('Create a team', async () => {
+  const create = (computers: (Team['agents'][number] & { teamId: string })[]) => action('Create a team', async () => {
     if (!navigation?.createTeam) throw Error('Open Teams in Console settings to create a team.');
     if (!computers.length) throw Error('Register a computer in Personal Team to create a team.');
     if (!current()) return;
@@ -154,16 +160,35 @@ export async function teamManagementBrowser(management: typeof managementCompone
     manager.required = true; manager.setAttribute('aria-label', 'Managing computer');
     const placeholder = el('option', 'Choose a computer'); placeholder.value = '';
     append(manager, placeholder);
-    for (const computer of computers) {
-      const option = el('option', computer.name); option.value = computer.deviceId;
+    const here = navigation.currentDeviceId?.() ?? null;
+    const choices = computers.map(computer => ({ computer, local: computer.deviceId === here,
+      label: navigation.computerLabel?.(computer.deviceId, computer.name) ?? computer.name }));
+    choices.sort((a, b) => Number(b.local) - Number(a.local));
+    for (const { computer, local, label } of choices) {
+      const option = el('option', local ? label + ' (This computer)' : label); option.value = computer.deviceId;
       append(manager, option);
     }
+    // The computer the user is on manages the new team unless they choose another.
+    if (choices[0]?.local) manager.value = choices[0].computer.deviceId;
     const managerLabel = el('label', 'Managing computer'); append(managerLabel, manager);
+    const poolWarning = el('p'); poolWarning.setAttribute('role', 'status'); poolWarning.hidden = true;
+    let poolCheck: AbortController | undefined;
+    const checkPool = () => {
+      poolCheck?.abort(); poolWarning.hidden = true; poolWarning.textContent = '';
+      const computer = computers.find(item => item.deviceId === manager.value);
+      if (!computer || !navigation.modelPoolWarning) return;
+      const check = poolCheck = new AbortController();
+      void navigation.modelPoolWarning(computer.teamId, computer.deviceId, check.signal).then(warning => {
+        if (check.signal.aborted || !warning) return;
+        poolWarning.textContent = warning; poolWarning.hidden = false;
+      }).catch(() => {});
+    };
+    manager.onchange = checkPool;
     const error = el('p'); error.setAttribute('role', 'alert');
     const cancel = el('button', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
     const save = el('button', 'Create team'); save.type = 'submit'; save.className = 'primary team-create';
     const requestId = crypto.randomUUID();
-    append(form, el('p', 'The managing computer and its employees will move from Personal Team to the new team.'), nameLabel, managerLabel, error, dialogActions(cancel, save));
+    append(form, el('p', 'The managing computer and its employees will move from Personal Team to the new team.'), nameLabel, managerLabel, poolWarning, error, dialogActions(cancel, save));
     append(content, form); append(scope instanceof Document ? scope.body : scope, dialog);
     let saving = false;
     dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
@@ -182,8 +207,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
         saving = false; save.disabled = false; cancel.disabled = false; name.disabled = false; manager.disabled = false; save.textContent = 'Create team';
       }
     };
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
-    dialog.showModal(); name.focus();
+    dialog.addEventListener('close', () => { poolCheck?.abort(); dialog.remove(); }, { once: true });
+    dialog.showModal(); name.focus(); checkPool();
   });
 
   const deviceSecurityControl = (team: Team) => {
@@ -385,7 +410,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
 
     if (selectedId === null) {
       const managers = snapshot.partial ? [] : snapshot.teams
-        .filter(team => isPersonalTeam(team) && team.canManageDevices).flatMap(team => team.agents);
+        .filter(team => isPersonalTeam(team) && team.canManageDevices).flatMap(team => team.agents.map(agent => ({ ...agent, teamId: team.teamId })));
       const createButton = create(managers); createButton.className = 'primary team-create';
       append(root, createButton, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
