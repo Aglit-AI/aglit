@@ -1,7 +1,9 @@
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json' with { type: 'json' };
 
+export const webMarketingHeadline = 'The control plane for the SI (Super Intelligence) era.';
+
 export const homeMarketing = {
-  title: `Aglit AI | ${productIntro.marketingHeadline}`,
+  title: `Aglit AI | ${webMarketingHeadline}`,
   description: productIntro.marketingDescription,
 };
 

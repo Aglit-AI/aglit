@@ -136,7 +136,7 @@ export const PRODUCT_SCENES: ProductScene[] = [
   },
   {
     id: 'download-sandbox',
-    title: 'Give your AI agent a mini computer',
+    title: 'Give your SI agent a mini computer',
     shortTitle: 'Sandbox',
     caption: 'Download Sandbox to give your agent its own workspace to use a browser, run commands, and work with files.',
     mode: 'new-chat',

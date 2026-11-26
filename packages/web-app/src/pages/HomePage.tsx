@@ -39,7 +39,7 @@ import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
-import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
+import { webMarketingHeadline } from '../content/marketingSeo';
 import { homeMarketing } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { HomeTeamPreview } from './HomeTeamPreviews';
@@ -417,7 +417,7 @@ const WORKFLOW_CARDS = [
   },
   {
     title: 'Manage it like a teammate',
-    body: 'Use owners, recurring tasks, sprint boards, history, and shared workspaces so AI work stays accountable.',
+    body: 'Use owners, recurring tasks, sprint boards, history, and shared workspaces so SI work stays accountable.',
     stat: '03',
   },
 ] as const;
@@ -1974,7 +1974,7 @@ function MarketingHomePage() {
               </a>
             </div>
             <div className="home-hero-copy">
-              <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
+              <h1 className="home-hero-title" id="home-hero-title">{webMarketingHeadline}</h1>
               <p className="home-hero-description">
                 {homeMarketing.description}
               </p>

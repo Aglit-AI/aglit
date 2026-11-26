@@ -46,10 +46,10 @@ export function HomeOperationsSections() {
         <div className="home-section-index">TEAMS <span>009</span></div>
         <div className="home-operations-grid">
           <div className="home-operations-copy">
-            <h2 id="home-teams-title">Bring your people.<br />Share your AI team.</h2>
-            <p>Give colleagues access to the AI employees on your team. Manage invitations and membership in one place.</p>
+            <h2 id="home-teams-title">Bring your people.<br />Share your SI team.</h2>
+            <p>Give colleagues access to the SI employees on your team. Manage invitations and membership in one place.</p>
             <ol>
-              <li><strong>Open a team you administer.</strong><span>See its AI employees, member email addresses, and invitation status.</span></li>
+              <li><strong>Open a team you administer.</strong><span>See its SI employees, member email addresses, and invitation status.</span></li>
               <li><strong>Invite a colleague by email.</strong><span>They receive access to the team’s agents after accepting the invitation. Resend pending invitations when needed.</span></li>
               <li><strong>Keep membership under your control.</strong><span>Team administrators can revoke access. Viewing a team does not grant permission to change its membership.</span></li>
             </ol>

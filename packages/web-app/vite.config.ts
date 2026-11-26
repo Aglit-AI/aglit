@@ -1,4 +1,4 @@
-import { buildHomeStructuredData, homeMarketing } from './src/content/marketingSeo.ts';
+import { buildHomeStructuredData, homeMarketing, webMarketingHeadline } from './src/content/marketingSeo.ts';
 import react from '@vitejs/plugin-react-swc';
 import { publicWebEnvironmentPlugin } from './scripts/public-web-environment-plugin';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
@@ -95,6 +95,8 @@ export default defineConfig(({ mode, command }) => {
       handler: (html: string) => html
         .replaceAll('%AGLIT_HOME_TITLE%', homeMarketing.title)
         .replaceAll('%AGLIT_HOME_DESCRIPTION%', homeMarketing.description)
+        .replaceAll('%AGLIT_MARKETING_HEADLINE%', webMarketingHeadline)
+        .replaceAll('%AGLIT_MARKETING_DESCRIPTION%', homeMarketing.description)
         .replace('%AGLIT_HOME_STRUCTURED_DATA%', () =>
           `<script type="application/ld+json" id="aglit-seo-structured-data">${JSON.stringify(buildHomeStructuredData('https://aglit.ai')).replaceAll('<', '\\u003c')}</script>`
         ),

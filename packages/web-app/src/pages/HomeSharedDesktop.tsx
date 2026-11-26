@@ -3,7 +3,7 @@ import { BatteryFull, Compass, Folder, Settings, Terminal, Wifi } from 'lucide-r
 import { ChatComposerSendIcon, DesktopPlatformIcon, StreamParticipantCursor } from '@aglit-ai/runtime-ui/homepage-demo';
 import './HomeSharedDesktop.css';
 
-export const desktopAgent = 'James (AI)';
+export const desktopAgent = 'James (SI)';
 
 export function HomeSharedDesktop({ platform, humanControls, showComposer = true, composerContext, employeeName = 'James', windowAddress, children }: {
   platform: 'mac' | 'windows';
@@ -69,7 +69,7 @@ export function HomeSharedDesktop({ platform, humanControls, showComposer = true
           <StreamParticipantCursor label={desktopAgent} color="var(--agent-cursor)" />
         </div>
         <div className="home-tour-desktop-cursor home-tour-desktop-cursor--viewer">
-          <StreamParticipantCursor label="Maya (AI)" color="var(--viewer-cursor)" />
+          <StreamParticipantCursor label="Maya (SI)" color="var(--viewer-cursor)" />
         </div>
         <div className="home-tour-desktop-cursor home-tour-desktop-cursor--human">
           <StreamParticipantCursor label="mike@aglit.ai" color="var(--human-cursor)" />
