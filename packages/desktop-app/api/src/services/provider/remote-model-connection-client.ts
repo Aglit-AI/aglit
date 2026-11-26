@@ -200,7 +200,7 @@ export async function requestPrivateDevice(deps: {
           clientEncryptionPublicKey: encryptionPublicKey, clientSigningPublicKey: signingPublicKey,
         }, (envelope, serverPublicKey) => decryptRemoteSessionPayload(
           deriveRemoteSessionAesKeyFromEcdh({
-            privateKeyBase64: ecdh.getPrivateKey().toString('base64'),
+            privateKeyBase64: Buffer.from(ecdh.getPrivateKey().toString('hex').padStart(64, '0'), 'hex').toString('base64'),
             serverPublicKeyBase64: serverPublicKey,
           }), envelope));
       };
