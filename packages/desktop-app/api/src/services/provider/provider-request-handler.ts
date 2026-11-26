@@ -2634,6 +2634,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let aglitNativeModelChanged = false;
       let modelConnectionEnv: Record<string, string> | null = null;
       let terminalPolicyFailure: ProviderEventPayload | null = null;
+      // Which model, provider and connection served the turn, for the failure note.
+      let failureAccountLabel: string | null = null;
       let attemptProducedAssistantOutput = false;
       // Unlike the per-attempt flag, these survive route retries for the final failure note.
       let requestProducedAssistantOutput = false;
@@ -3199,8 +3201,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           !isDesktopAppQuitting()
         ) {
           providerFailureNotePersisted = true;
-          const detail = terminalPolicyFailure?.message ?? lastProviderErrorMessage ?? handlerFailureDetail ??
+          const failureReason = terminalPolicyFailure?.message ?? lastProviderErrorMessage ?? handlerFailureDetail ??
             buildProviderFallbackMessage(effectiveProviderForAgent, providerErrorDetailHint);
+          const detail = failureAccountLabel && (terminalPolicyFailure || lastProviderErrorMessage)
+            ? `${failureReason}\n\n${failureAccountLabel}` : failureReason;
           try {
             const entry = appendSessionTimelineEntry(sessionPath, {
               id: `provider-failure-${crypto.randomUUID()}`,
@@ -3656,6 +3660,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (catalogSelection) {
         selectedAccountProvider=catalogSelection.accountProvider as Provider;
         effectiveProviderForAgent = 'codex';
+      }
+      if (selectedConnection) {
+        const servedModel = catalogSelection?.model ?? configuredAccountModel;
+        failureAccountLabel = `${servedModel ? `Model ${servedModel}` : 'This chat\'s model'} (${selectedAccountProvider ?? 'provider unknown'}) on ` +
+          `${selectedConnection.name ? `"${selectedConnection.name}" ` : ''}[${directCodexConnectionId}]`;
       }
 
       // Model must come from the same source as the provider to avoid mismatches.

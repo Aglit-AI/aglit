@@ -206,7 +206,8 @@ class CodexInvocationRuntime {
             const isUsageLimitError = status === 429;
             let userMessage;
             if (isUsageLimitError) {
-                userMessage = `⚠️ **Codex Usage Limit Reached**\n\n${errorMessage}\n\nYou can purchase more credits or wait until your limit resets to continue using Codex.`;
+                // Every provider's models run through this harness, so the account is named by the request handler.
+                userMessage = `⚠️ **The model account turned the request away (429, rate limit or quota)**\n\n${errorMessage}\n\nWait for the account's limit to reset, or select a model served by another account.`;
             }
             else {
                 userMessage = `⚠️ **Codex Error**\n\n${errorMessage}`;
