@@ -447,6 +447,7 @@ const TodoItemCard = memo(function TodoItemCard({
 });
 
 export interface TodoListDialogProps {
+  quickActions?: React.ReactNode;
   /** Whether the dialog is open */
   isOpen: boolean;
   /** Callback when dialog is closed */
@@ -464,6 +465,7 @@ export interface TodoListDialogProps {
 }
 
 export const TodoListDialog = memo(function TodoListDialog({
+  quickActions,
   isOpen,
   onClose,
   todos,
@@ -739,6 +741,7 @@ export const TodoListDialog = memo(function TodoListDialog({
             isOpen={true}
             onClose={onClose}
             title={t('chat.sessionTodoList')}
+            headerExtra={quickActions}
             description={t('chat.todoListDescription')}
             widthClassName="w-full"
             compact={true}

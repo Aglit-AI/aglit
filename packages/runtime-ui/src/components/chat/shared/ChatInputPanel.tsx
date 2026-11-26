@@ -794,6 +794,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           {/* Right buttons */}
           <div className="chat-input-mobile-actions flex items-center gap-1">
             {todo?.dialogProps && (
+              <div className="group/checklist relative inline-flex">
               <TodoChecklistButton
                 todos={todo.queuedMessages}
                 sessionId={sessionId}
@@ -805,6 +806,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   void todo.onOpenDialogRequest?.();
                 }}
               />
+              {!queueDialogOpen && todo.dialogProps.quickActions && (
+                <div className="invisible absolute bottom-full right-0 z-50 w-max max-w-[85vw] pb-1 group-hover/checklist:visible group-focus-within/checklist:visible">
+                  <div className="rounded-lg border border-neutral-300 bg-white p-2 text-neutral-900 shadow-lg dark:border-neutral-700 dark:bg-neutral-900 dark:text-white">
+                    {todo.dialogProps.quickActions}
+                  </div>
+                </div>
+              )}
+              </div>
             )}
             {(isVoiceActive || shouldShowSpeakAction) && voiceModeButton}
 

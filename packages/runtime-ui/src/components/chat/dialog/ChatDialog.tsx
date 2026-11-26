@@ -215,7 +215,8 @@ import {
 import { useChatSessionEventCache } from './useChatSessionEventCache';
 import { useChatTitleRename } from './useChatTitleRename';
 import { TaskReviewCompletion } from '../../tasks/TaskReviewCompletion';
-import { hasReviewableTodos } from '../../tasks/taskStatus';
+import { hasReviewableTodos, humanReviewCompletion } from '../../tasks/taskStatus';
+import { useUpdateTask } from '../../../hooks/useTasks';
 import { useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
@@ -3167,6 +3168,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
+  const updateChecklistTask = useUpdateTask(effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId } : undefined);
+  const checklistActionLock = useRef(false);
+  const [checklistAction, setChecklistAction] = useState<'cancel' | 'complete' | null>(null);
   // The task this chat just completed; its rating step stays until rated.
   const [ratingTaskId, setRatingTaskId] = useState<string | null>(null);
   const { data: persistedTaskMetadata, refetch: refreshReviewStatus } = usePersistedTaskMetadata({
@@ -7382,6 +7386,46 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             queuedMessages,
             dialogProps: {
               sessionId: sessionIdForStreams,
+              quickActions: linkedTaskId && employeeId && sessionIdForStreams && !nativeHistoryReadOnly && persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' ? (
+                <div role="group" aria-label="Quick Actions" className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold">Quick Actions</span>
+                  {(['cancel', 'complete'] as const).map(action => (
+                    <button key={action} type="button" disabled={checklistAction !== null}
+                      className="rounded-md border border-current/25 px-2 py-1 hover:bg-current/10 disabled:opacity-50"
+                      onClick={async () => {
+                        if (checklistActionLock.current) return;
+                        checklistActionLock.current = true;
+                        setChecklistAction(action);
+                        const scope = { employeeId, sessionId: sessionIdForStreams, deviceId: effectiveRemoteDeviceId || undefined };
+                        try {
+                          if (action === 'cancel') {
+                            const result = await executeTool({ ...scope, toolName: 'p1_task', args: { action: 'cancel', taskId: linkedTaskId, complete_session_id: scope.sessionId }, x_aglit_ai_tool_reason: 'Cancel task from checklist' });
+                            if (!result.success || result.data?.taskId !== linkedTaskId) throw new Error(result.error || 'Task cancellation was not confirmed.');
+                          } else {
+                            const checklist = await executeTool({ ...scope, toolName: 'p1_todo', args: { action: 'view', statusFilter: 'unresolved' }, x_aglit_ai_tool_reason: 'Read outstanding checklist items' });
+                            if (!checklist.success || !Array.isArray(checklist.data?.items)) throw new Error(checklist.error || 'Could not load the current checklist.');
+                            for (const item of checklist.data.items) {
+                              if ('type' in item && item.type !== 'todo') continue;
+                              const result = await executeTool({ ...scope, toolName: 'p1_todo', args: { action: 'mark_done', todoId: item.id, manualCompletion: true }, x_aglit_ai_tool_reason: 'Complete checklist item' });
+                              if (!result.success) throw new Error(result.error || 'Could not complete a checklist item.');
+                            }
+                            await updateChecklistTask.mutateAsync({ taskId: linkedTaskId, employeeId, deviceId: scope.deviceId, updates: humanReviewCompletion });
+                          }
+                          showInfo(action === 'cancel' ? 'Task cancelled.' : 'Task completed.');
+                        } catch (error) {
+                          showError(error instanceof Error ? error.message : 'Could not update the task.');
+                        } finally {
+                          checklistActionLock.current = false;
+                          setChecklistAction(null);
+                          void refreshQueuedMessages();
+                          void refreshReviewStatus();
+                        }
+                      }}>
+                      {action === 'cancel' ? (checklistAction === 'cancel' ? 'Cancelling…' : 'Cancel Task') : (checklistAction === 'complete' ? 'Completing…' : 'Complete Task')}
+                    </button>
+                  ))}
+                </div>
+              ) : undefined,
               onCancelTodo: handleCancelTodo,
               onMarkTodoDone: handleMarkTodoDone,
               onAddTodo: handleAddTodo,
