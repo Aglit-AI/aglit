@@ -141,6 +141,10 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
     const { plan } = result;
     for (const entry of appliedChanges(git, gitDir, head, result.target)) {
       const disk = diskState(git, root, entry.path);
+      if (Object.hasOwn(localResolutions, entry.path) && localResolutions[entry.path] !== null && entry.newMode !== '120000') {
+        plan.push({ ...entry, action: 'merge', disk, content: fs.readFileSync(localResolutions[entry.path]) });
+        continue;
+      }
       // Already hydrated: retain local edits without rewriting or re-merging.
       if (entry.oldBlob === entry.newBlob && entry.oldMode === entry.newMode) {
         plan.push({ ...entry, action: 'index', disk }); continue;
@@ -149,10 +153,6 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
       const atNew = entry.status === 'D' ? disk === null : disk?.blob === entry.newBlob && disk.mode === entry.newMode;
       if (atNew) { plan.push({ ...entry, action: 'index', disk }); continue; }
       if (atOld) { plan.push({ ...entry, action: entry.status === 'D' ? 'delete' : 'write', disk }); continue; }
-      if (Object.hasOwn(localResolutions, entry.path) && localResolutions[entry.path] !== null && entry.newMode !== '120000') {
-        plan.push({ ...entry, action: 'merge', disk, content: fs.readFileSync(localResolutions[entry.path]) });
-        continue;
-      }
       // Local additions/deletions, relinks and mode changes are agent content.
       // Keep them on top of the new baseline rather than waiting or parking them.
       if (entry.status !== 'M' || !disk || disk.mode !== entry.oldMode || disk.mode !== entry.newMode || disk.mode === '120000' || entry.oldMode === '160000') {

@@ -34,6 +34,7 @@ publish lock serialize Git ref updates, not ownership of edited files.
 - Target-must-contain-HEAD refusal: prevented moving the local baseline across divergent history.
 - Local merge/mode/add-delete/submodule refusal: prevented advances while local content differed.
 - Save-during-advance refusal: stopped the advance after a concurrent editor save; now that save is kept.
+- Local stale-content ref veto: prevented HEAD moving when retained agent bytes matched the old baseline.
 - All-path waiting gate: held HEAD/index until every file reconciled; HEAD now advances with local edits.
 
 Master/release push guards, repository hooks and Production approval are unchanged.
