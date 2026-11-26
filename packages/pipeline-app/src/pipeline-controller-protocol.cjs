@@ -62,6 +62,7 @@ function promotionConflictMessage(message){
   'Approve the current candidate with its current progression revision',
   'Deploy request identifier already has a different binding',
   'Deploy target must be a stage',
+  'Desktop publication needs its prerequisites in the same run; approve it in its open run or deploy with --rebuild',
   'Fix the pipeline configuration before deploying',
   'Fix the pipeline configuration before requesting a run',
   "Another run's local step holds the build source; retry when it finishes",
