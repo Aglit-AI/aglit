@@ -204,13 +204,16 @@ export const deriveRemoteSessionAesKeyFromEcdh = (
   }
 
   let privateKey = remoteSessionBase64ToBytes(material.privateKeyBase64);
-  if (privateKey.length === 33 && privateKey[32] === 0) {
-    privateKey = privateKey.slice(0, 32);
+  // The scalar is big-endian. A 33-byte encoding carries a leading 0x00 sign byte
+  // (signed big-number exports); only that byte may be removed.
+  if (privateKey.length === 33 && privateKey[0] === 0) {
+    privateKey = privateKey.slice(1);
   }
   // Big-number exports (Node ECDH.getPrivateKey, some JWK encoders) drop leading
-  // zero bytes, so about one key in 256 arrives 31 bytes long. It is the same
-  // scalar; restore the fixed width instead of refusing the session.
-  if (privateKey.length > 0 && privateKey.length < 32) {
+  // zero bytes, so about one key in 256 arrives 31 bytes long and one in 65,536
+  // arrives 30 bytes long. It is the same scalar; restore the fixed width instead
+  // of refusing the session. Anything shorter is treated as a damaged key.
+  if (privateKey.length === 30 || privateKey.length === 31) {
     const padded = new Uint8Array(32);
     padded.set(privateKey, 32 - privateKey.length);
     privateKey = padded;

@@ -2332,7 +2332,10 @@ export class RemoteSessionService {
 
   private normalizeServerEcdhPrivateKeyForDerive(privateKeyBase64: string): string {
     const raw = Buffer.from(privateKeyBase64, 'base64');
-    if (raw.length === 32 || (raw.length === 33 && raw[32] === 0)) {
+    // Raw big-endian scalar: fixed width, a leading 0x00 sign byte, or a big-number
+    // export that dropped one or two leading zero bytes. The shared decoder
+    // normalizes these; every other length must be a PKCS#8 key or fails below.
+    if (raw.length === 32 || (raw.length === 33 && raw[0] === 0) || raw.length === 30 || raw.length === 31) {
       return privateKeyBase64;
     }
     const keyObject = createPrivateKey({ key: raw, format: 'der', type: 'pkcs8' });
