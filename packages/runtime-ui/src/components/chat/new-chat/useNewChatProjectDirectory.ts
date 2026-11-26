@@ -149,13 +149,24 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : readChoice(scope, reviewOnly);
         if (!authoritative) {
           const previous = catalog.current.scope === scope ? catalog.current.projects : [];
-          const available = [...shared, ...previous.filter(project => !shared.some(value => value.id === project.id))];
+          const available = [...shared.map(project => {
+            const mountedPath = previous.find(entry => entry.id === project.id)?.mountedPath;
+            return project.requires_mount && mountedPath ? {...project, mountedPath} : project;
+          }), ...previous.filter(project => !shared.some(value => value.id === project.id))];
           catalog.current = {scope, projects: available};
-          const remembered = available.find(project => project.id === saved.id);
-          if (remembered?.requires_mount || saved.id && !remembered) return;
+          const savedPath = saved.path;
+          const remembered = available.find(project => saved.id ? project.id === saved.id : !!savedPath &&
+            (pathKey(project.path) === pathKey(savedPath) || project.mountedPath === savedPath));
+          if ((remembered?.requires_mount && (!remembered.enabled || !remembered.mountedPath || remembered.mountedPath !== savedPath)) || (saved.id && !remembered)) {
+            setSelection({scope, path:null, projects:available.map(project => project.path)});
+            setFailure({scope, error:'The synced project is unavailable. Check that its source computer is online, then select it again before editing.'});
+            return;
+          }
+          if (remembered?.requires_mount) return;
           const fallback = defaultProject(available.filter(project => !project.requires_mount || project.mountedPath), readProjects(scope));
           const selected = saved.path ?? fallback?.mountedPath ?? fallback?.path ?? null;
           persist(selected, recentProjects(selected, available, readProjects(scope), false));
+          setFailure({scope, error:''});
           return;
         }
         catalog.current = {scope, projects: shared};
@@ -173,12 +184,17 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
             return;
           }
           try { await openShared(project, version); }
-          catch {
+          catch (error) {
             refusedRestores.current.add(restoreKey);
-            if (current && version === revision.current && activeIdentity.current === identity)
+            if (current && version === revision.current && activeIdentity.current === identity) {
               setSelection({scope, path:null, projects:shared.map(item => item.path)});
+              setFailure({scope, error:error instanceof Error ? error.message : 'The synced project is unavailable. Check that its source computer is online, then select it again.'});
+            }
           }
-        } else persist(selected, recentProjects(selected, shared, readProjects(scope), true));
+        } else {
+          persist(selected, recentProjects(selected, shared, readProjects(scope), true));
+          setFailure({scope, error:''});
+        }
       } catch { /* Offline catalog refresh never replaces this UI's remembered choice. */ }
     };
     let loading = false, requested = false;
