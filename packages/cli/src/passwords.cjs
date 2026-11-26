@@ -39,6 +39,10 @@ function validatePasswords(command, values) {
   if (values.origin !== undefined && (typeof values.origin !== 'string' || !values.origin.startsWith('https://') ||
       !URL.canParse(values.origin) || new URL(values.origin).origin !== values.origin))
     throw Error('--origin must be an HTTPS origin without a path, for example https://accounts.google.com.');
+  // These are returned to their caller as text, so asking for one here would put
+  // it in this process and in a chat. They are not filled by this command.
+  if (['phone-passcode','windows-pin','chrome-remote-desktop','remotedesktop.google.com','iphone'].includes(String(values.website ?? '').trim().toLowerCase()))
+    throw Error('Device PINs and passcodes are not filled by this command.');
   if (command !== 'passwords-fill') return;
   const browser = values.tab !== undefined, desktop = values.app !== undefined || values.window !== undefined;
   if (Number(browser) + Number(desktop) + Number(values.prompt === true) !== 1)
@@ -59,7 +63,7 @@ async function passwordsCommand({ request, employee, command, values }) {
     if (typeof sessionId !== 'string' || !sessionId) throw Error('A chat for the protected fill could not be created.');
     process.stderr.write('Chat ' + sessionId + ' (pass --chat ' + sessionId + ' to reuse it)\n');
   }
-  const tool = async (name, args, reason) => {
+  const tool = async (name, args, reason, approvalRequest) => {
     const id = crypto.randomUUID();
     // This caller is not a person, so the runtime may hold the action for approval
     // in the Aglit app on this computer. Say so, and stop waiting after a limit;
@@ -68,7 +72,8 @@ async function passwordsCommand({ request, employee, command, values }) {
     let limit;
     const response = await Promise.race([
       request({ method: 'POST', path: '/agents/' + employee + '/tools/execute', body: { jsonrpc: '2.0', id, method: 'tools/call',
-        params: { name, arguments: { ...args, x_aglit_ai_tool_reason: reason } },
+        params: { name, arguments: { ...args, x_aglit_ai_tool_reason: reason,
+          ...(approvalRequest ? { x_aglit_ai_approval_request: approvalRequest } : {}) } },
         _meta: { source: 'automation', stream: false, sessionId, conversationSessionId: sessionId } } }),
       new Promise(resolve => { limit = setTimeout(() => resolve(null), waitMs); }),
     ]).finally(() => { clearTimeout(notice); clearTimeout(limit); });
@@ -107,6 +112,10 @@ async function passwordsCommand({ request, employee, command, values }) {
     return fail(found.value.reason === 'credential_not_configured' ? 'credential_not_configured' : 'credential_unavailable',
       { website: found.value.website ?? website, username: account ?? '' });
   const target = { website: found.value.website, username: found.value.username };
+  // The approval card names the account and the site, not only a tab number.
+  const clean = input => String(input ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 120);
+  const asking = 'Enter the saved password for ' + clean(target.username || 'this computer') + ' (' + clean(target.website) + ') into ' +
+    (values.prompt === true ? 'the waiting macOS password prompt' : values.tab !== undefined ? 'browser tab ' + values.tab + (values.origin ? ' on ' + values.origin : '') : 'window ' + values.window + ' of ' + clean(values.app)) + '?';
   let filled;
   if (values.prompt === true) {
     const prompt = await tool('p1_computer_use', { action: 'inspect_system_prompt' }, 'Inspect the waiting macOS password prompt');
@@ -114,14 +123,14 @@ async function passwordsCommand({ request, employee, command, values }) {
     if (prompt.value.status !== 'pending' || typeof challenge !== 'string')
       return fail(prompt.value.status === 'no_prompt' ? 'no_prompt' : 'secure_input_unavailable', target);
     filled = await tool('p1_computer_use', { action: 'respond_system_prompt', challenge_id: challenge, response: 'allow_once', credential_id: reference },
-      'Answer the macOS password prompt with the saved credential');
+      'Answer the macOS password prompt with the saved credential', asking);
     if (filled.value.status === 'responded') return { success: true, status: 'filled', ...target };
   } else if (values.tab !== undefined) {
     filled = await tool('p1_browser_use', { action: 'fill_saved_password', tab_id: values.tab, selector: values.selector,
-      ...(values.origin ? { expected_origin: values.origin } : {}), credential_id: reference }, 'Fill the saved password into the sign-in page');
+      ...(values.origin ? { expected_origin: values.origin } : {}), credential_id: reference }, 'Fill the saved password into the sign-in page', asking);
   } else {
     filled = await tool('p1_computer_use', { action: 'fill_saved_password', app_id: values.app, window_id: values.window, credential_id: reference },
-      'Fill the saved password into the app window');
+      'Fill the saved password into the app window', asking);
   }
   if (filled.value.success === true && filled.value.status === 'filled') return { success: true, status: 'filled', ...target };
   const status = filled.value.status ?? filled.value.reason;
