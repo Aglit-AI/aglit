@@ -5,7 +5,6 @@ import {computerSetupTermsForImage} from '../../host-setup-shared/src/contracts/
 import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
-import type {CustomerDownloadQualification} from './customer-download-observer';
 import {customerHostStartupAction,customerHostUnfinishedSetupCheckpoint} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
@@ -39,9 +38,7 @@ import {getMacDevelopmentSourceCapability} from './customer-mac-development-capa
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
-import {readCustomerMacDownloadObservation} from './customer-download-guest-observation';
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
-const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 import { customerLocalProviders, customerMacLocalProviders, customerLocalProviderConnectionSchema, parseCustomerLocalNativeSetupComplete, type CustomerLocalNativeSetupComplete, type CustomerLocalProvider, type CustomerLocalNativeValidation, type CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, type CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
@@ -61,7 +58,6 @@ export function mountCustomerSetup(deps: {
   macStoreRuntime?:Readonly<AdmittedMacStoreRuntime>;
   sourceDevelopment?:{start(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal):Promise<void>};
   registerIpc?: boolean;
-  qualification?():Promise<CustomerDownloadQualification|null>;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
   accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'listExisting' | 'credential' | 'signInCodex' | 'codexModels' | 'oauthAccount'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
@@ -83,12 +79,6 @@ export function mountCustomerSetup(deps: {
   const entry = new URL('/setup/local-employee', deps.origin).href;
   const isEntry=(value:string,action:unknown)=>isCustomerHostSetupRequestEntry(value,entry,action)||deps.isOriginalGuestVmSettingsEntry?.(value,action)===true;
   let closed = false;
-  let qualificationOperation:CustomerDownloadQualification|undefined;
-  const qualificationConsent=async()=>{
-    if(!qualificationOperation)return false;
-    if(await deps.qualification?.()!==qualificationOperation)throw Error('Original native qualification changed');
-    await qualificationOperation.assert();return true;
-  };
   let configurationSaving = false;
   let vmOperationPending = false;
   let hostUpdatePreparing = false;
@@ -98,7 +88,6 @@ export function mountCustomerSetup(deps: {
   const nativeGuidance = new Map<string, readonly string[]>();
   const nativeValidation = new Map<string, {
     request(action: 'start' | 'status'): Promise<CustomerLocalNativeValidation>;
-    observation(since:number,producerSourceCommit:string,viewer?:object):Promise<any>;
     enrollment:NativeCustomerGuestEnrollment;
     status?: CustomerLocalNativeValidation;
   }>();
@@ -212,7 +201,7 @@ export function mountCustomerSetup(deps: {
   };
   let bootstrapPhase: string | undefined;
   const custodyDependencies:CustomerMacGuestCustodyDependencies = {
-    storage: deps.storage, profile, qualificationConsent,
+    storage: deps.storage, profile,
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
     startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
       let stage: 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' = 'owner';
@@ -347,8 +336,7 @@ export function mountCustomerSetup(deps: {
         assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId,
         ...(copiedAccountId ? {browserAccountId: copiedAccountId} : {}), ...(completed ? {existingEmployeeId: completed.employeeId} : {}),
         employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
-      const validation = { enrollment,observation:async(since:number,producerSourceCommit:string,viewer?:object)=>readCustomerMacDownloadObservation({sshArgs,destination,signal,assertLive},
-        {owner:{kind:'customer-local-guest-owner-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:enrollment.options.vmId,enrollmentRevision:enrollment.revision},provider:setup.primaryProvider,model:setup.model,employeeName:setup.employeeName,systemPrompt:setup.systemPrompt,...(enrollment.artifact.cliBootstrap?{}:{baseline:{sourceCommit:installedCustomerGuestBaseline().sourceCommit,fingerprint:installedCustomerGuestBaseline().baselineFingerprint}}),producerSourceCommit,since,...(viewer?{viewer}:{})}),
+      const validation = { enrollment,
         request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
         sshArgs, destination, installationId: owner.installationId, signal, assertLive,
       }, action) };
@@ -437,13 +425,12 @@ export function mountCustomerSetup(deps: {
         event.senderFrame !== event.sender.mainFrame || !isEntry(event.senderFrame.url, action) ||
         !isEntry(event.sender.getURL(), action))
       throw new Error('Customer setup requires its own local window');
-    if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     try { return await executeRequest(request); }
     catch (error) { if (action === 'activate-vm') recordBootstrapFailure('activation',error); throw error; }
   };
   // Source-held native composition shares the exact validated action branches;
   // it never manufactures an IPC event or relaxes the renderer's frame checks.
-  const executeRequest = async (request:unknown, qualification?:CustomerDownloadQualification) => {
+  const executeRequest = async (request:unknown) => {
     const window=deps.window();
     if(!window||window.isDestroyed()||!request||typeof request!=='object'||Array.isArray(request))throw Error('Customer setup requires its own local window');
     const fields = request as Record<string, unknown>;
@@ -473,8 +460,7 @@ export function mountCustomerSetup(deps: {
     if((deps.active?.()===false||hostUpdatePreparing)&&!['state','read-resources','read-vm-control'].includes(fields.action as string))throw Error('Original Host update is pending');
     const scope = await principal();
     const assertOwner = async () => {
-      if(qualification){if(await deps.qualification?.()!==qualification)throw Error('Original native qualification changed');await qualification.assert();}
-      if (window.isDestroyed() || window.webContents.isDestroyed() || !qualification&&!isEntry(window.webContents.getURL(), fields.action))
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !isEntry(window.webContents.getURL(), fields.action))
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };
@@ -779,19 +765,6 @@ export function mountCustomerSetup(deps: {
   app.once('will-quit', dispose);
   return { principal, custody, authority, vmControls, dispose, handleRequest,
     async originalDevelopmentGuest():Promise<OriginalDesktopSourceGuest|undefined>{return custody instanceof CustomerMacStoreCustody?custody.originalDevelopmentGuest():undefined;},
-    async invokeQualification(request:unknown){
-      const qualification=await deps.qualification?.();
-      if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');
-      await qualification.assert();
-      const action=request&&typeof request==='object'?(request as Record<string,unknown>).action:undefined;
-      if(!['state','detect-accounts','save','create-vm','activate-vm','check-native-setup'].includes(action as string))throw Error('Unsupported native qualification action');
-      // The ordinary renderer can already be preparing the official image.
-      // Reading its progress must not borrow or replace that operation's consent.
-      if(action==='state')return executeRequest(request,qualification);
-      if(qualificationOperation||configurationSaving||vmOperationPending||active.size)throw Error('Finish the current setup step before qualification');
-      qualificationOperation=qualification;
-      try{return await executeRequest(request,qualification);}finally{qualificationOperation=undefined;}
-    },
     deleteComputer: custody instanceof CustomerMacStoreCustody ? async () => {
       assertFactoryUpdateIdle();
       await deps.stopGuest();
@@ -819,20 +792,6 @@ export function mountCustomerSetup(deps: {
       assertFactoryUpdateIdle();hostUpdatePreparing=true;let attempted=false;
       try{return await legacyCustody().prepareHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
       catch(error){if(!attempted)hostUpdatePreparing=false;throw error;}
-    },
-    async readDownloadObservation(since:number,producerSourceCommit:string,viewer?:object){
-      assertRuntime();const draft=await configuration.read(),current=await custody.current();
-      const held=current.vmId?nativeValidation.get(current.vmId):undefined;
-      if(!draft?.primaryProvider||!draft.model||!held||deps.status().state!=='ready'||current.configuration?.employeeId===undefined)throw Error('Original configured customer runtime required');
-      await custody.assertLive(held.enrollment);const result=await held.observation(since,producerSourceCommit,viewer);
-      if(result.runtime.employeeId!==current.configuration.employeeId||nativeValidation.get(current.vmId!)!==held||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await configuration.read()))throw Error('Original customer configuration changed');
-      const buildIdentity=result.buildIdentity;if(!buildIdentity||! /^[a-f0-9]{40}$/.test(buildIdentity.sourceCommit)||! /^[a-f0-9]{64}$/.test(buildIdentity.fingerprint))throw Error('Original observed guest build required');
-      const provenance=held.enrollment.factoryProvenance,vendor=held.enrollment.vendorProvenance;
-      const source=vendor?{setupSource:'official-vendor-image',vendorProvenance:vendor,bootstrapReceiptJson:await custody.readVendorDownloadBootstrap(held.enrollment)}:
-        {factoryArchiveSha256:provenance?.archiveSha256??null,factoryCheckpointSha256:provenance?.checkpointSha256??null};
-      if(nativeValidation.get(current.vmId!)!==held||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await configuration.read()))throw Error('Original customer configuration changed');
-      return {configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},
-        guest:{vmId:held.enrollment.options.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical({owner:{...held.enrollment.owner,nativeSessionId:null},hostEnrollmentId:held.enrollment.hostEnrollmentId,restoreId:held.enrollment.restoreId,revision:held.enrollment.revision,options:held.enrollment.options,artifact:held.enrollment.artifact,publisherTeamId:held.enrollment.publisherTeamId})),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:buildIdentity.sourceCommit,guestFingerprint:buildIdentity.fingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,...source},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
     },
   };
 }
