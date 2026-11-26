@@ -95,6 +95,18 @@ async function prepareApplication({ archive, profile, nativeRoot, publicKey, bas
   return validateSelection({ kind: 'aglit-computer-use-application-v1', release: path.basename(staged.root),
     source: staged.manifest.source, nativeFingerprint: baseline.fingerprint });
 }
+// The last restart decision for a signed application activation, so a host
+// (the Staging fast lane) records why an activation was deferred, not a guess.
+function deferralFile(profile) { return path.join(profile, 'deploy', 'computer-use-application-deferral.json'); }
+function recordApplicationDeferral(profile, outcome, result) {
+  try {
+    const file = deferralFile(profile);
+    release.privateSubdirectory(profile, path.dirname(file));
+    const text = value => typeof value === 'string' ? value.slice(0, 2000) : undefined;
+    writePrivate(file, { version: 1, at: new Date().toISOString(), outcome, reason: text(result?.busyReason),
+      since: text(result?.busySince), detail: text(result?.busyDetail) || text(result?.message) });
+  } catch (error) { console.warn('[ComputerUseUpdate] Could not record the application restart decision', error); }
+}
 function applicationStatus(options) {
   const selected = selectedApplication(options);
   const pending = readActivation(options.profile);
@@ -148,4 +160,4 @@ function selectApplication(profile, selection) {
   release.privateSubdirectory(profile, path.join(profile, 'deploy'));
   writePrivate(selectionFile(profile), selection);
 }
-module.exports = { validateSelection, readSelection, selectedApplication, prepareApplication, selectApplication, applicationStatus, createApplicationControl, beginApplicationBoot, cancelApplicationActivation };
+module.exports = { recordApplicationDeferral, validateSelection, readSelection, selectedApplication, prepareApplication, selectApplication, applicationStatus, createApplicationControl, beginApplicationBoot, cancelApplicationActivation };

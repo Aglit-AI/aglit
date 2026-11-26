@@ -39,6 +39,8 @@ const DELIBERATE_SKIPS = new Set(['native-or-unclassified-input-changed', 'basel
 const BUILD_SKIPS = new Set(['retained-sdk-changed', 'supervisor-closure-changed', 'build-not-reproducible', 'file-set-changed', 'scope-changed', 'unsafe-installed-file', 'compiled-native-comparison-changed']);
 // Agle applies only after the update path was validated on this host (an operator creates this file).
 const ENABLED = path.join(INBOUND, 'enabled');
+// The app records each restart decision for a signed application activation.
+const DEFERRAL = path.join(STAGING_ROOT, 'Aglit AI (Staging)', 'deploy', 'computer-use-application-deferral.json');
 const hex40 = value => /^[a-f0-9]{40}$/.test(value || '');
 
 function pipelineSource() {
@@ -151,24 +153,44 @@ function reportPreviousApply(source) {
   }
 }
 
+// Why the app deferred: its own record of this attempt's restart decision.
+function deferralRecord(since) {
+  try {
+    const record = JSON.parse(fs.readFileSync(DEFERRAL, 'utf8'));
+    if (!(Date.parse(record.at) >= since - 1000)) return {recorded: false};
+    const counted = /; counted: (.*)$/.exec(record.detail || '')?.[1]?.split('; ');
+    return {recorded: true, outcome: record.outcome, appReason: record.reason, appSince: record.since,
+      detail: record.detail, ...(counted ? {counted} : {})};
+  } catch (error) {
+    return {recorded: false, ...(error.code === 'ENOENT' ? {} : {recordError: String(error.message).slice(0, 200)})};
+  }
+}
+
 async function applyDetached(archive, source) {
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   const cli = path.join(os.homedir(), '.local/bin/aglit-staging');
   const deadline = Date.now() + APPLY_WINDOW_MS;
+  let lastReason = null;
   await delay(15000);
   for (let attempt = 1; Date.now() < deadline; attempt++) {
     if (installedBaseline().source === source) return log({phase: 'skipped', source, reason: 'already-running'});
+    const attemptStarted = Date.now();
     const run = spawnSync(cli, ['update', '--application', archive, '--json'], {encoding: 'utf8', timeout: 5 * 60000});
     let result = null;
     try { result = JSON.parse(run.stdout); } catch { /* reported below */ }
     if (run.status === 0 && result?.updated === true) return log({phase: 'running', source, attempt, result});
     if (run.status === 0 && (result?.deferred || result?.updating)) {
-      log({phase: 'apply-deferred', source, attempt, reason: result.reason || 'updating'});
+      const why = deferralRecord(attemptStarted);
+      const key = JSON.stringify([result.reason, why.appReason, why.counted]);
+      // Every attempt is logged; the full detail only when the reason changes.
+      log({phase: 'apply-deferred', source, attempt, reason: result.reason || 'updating', ...why,
+        ...(key === lastReason ? {detail: undefined, counted: undefined, sameAsPrevious: true} : {})});
+      lastReason = key;
       await delay(30000);
       continue;
     }
     // Not retried: an activation error may need recovery and the native lane is still coming.
-    return log({phase: 'apply-failed', source, attempt, status: run.status,
+    return log({phase: 'apply-failed', source, attempt, status: run.status, ...deferralRecord(attemptStarted),
       stdout: (run.stdout || '').slice(-600), stderr: (run.stderr || '').slice(-600)});
   }
   log({phase: 'apply-expired', source, windowMs: APPLY_WINDOW_MS});

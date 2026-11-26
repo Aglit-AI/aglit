@@ -60,7 +60,7 @@ export type PipelineControllerHandoff={version:1;drainId:string;stateSha256:stri
 export interface DevicePipelineService {
   beginControllerDrain():Promise<{drainId:string;requestedAt:string;closedAt?:string}>;
   cancelControllerDrain(drainId:string):Promise<{stateSha256:string}>;
-  inspectControllerDrain():Promise<{drainId:string|null;requestedAt:string|null;stateSha256:string;ownersSha256:string;transferProofSha256?:string;ready:boolean;operationInFlight:boolean;owners:ControllerOwnerReference[];ownerCount:number;transferError?:string;pendingRuns:number;workingRuns?:number}>;
+  inspectControllerDrain():Promise<{drainId:string|null;requestedAt:string|null;stateSha256:string;ownersSha256:string;transferProofSha256?:string;ready:boolean;operationInFlight:boolean;owners:ControllerOwnerReference[];ownerCount:number;transferError?:string;pendingRuns:number;workingRuns?:number;workingRunItems?:{pipelineId:string;pipeline:string;kind:'pending-source'|'open-run';id:string;status?:string;waitReason?:string}[]}>;
   getControllerActivation(binding:ControllerActivationBinding):Promise<{binding:ControllerActivationBinding|null;stateSha256:string}>;
   prepareControllerActivation(binding:ControllerActivationBinding):Promise<{stateSha256:string;previousStateSha256:string;binding:ControllerActivationBinding}>;
   getControllerStateRevision():Promise<{stateSha256:string}>;

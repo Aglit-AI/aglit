@@ -364,12 +364,16 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     relaunch: () => { setTimeout(() => {
       // Use the same pipeline hold, durable chat checkpoint and bounded provider
       // retirement as a CLI update. Active chats and viewers never veto relaunch.
+      const activation = require('./computer-use-application.cjs');
       void updateControl('update-prepare').then(result => {
-        if ('quitting' in result && result.quitting) app.relaunch({ args: ['--computer-use'] });
-        else require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+        const quitting = 'quitting' in result && result.quitting;
+        activation.recordApplicationDeferral(profile, quitting ? 'restarting' : 'deferred', result);
+        if (quitting) app.relaunch({ args: ['--computer-use'] });
+        else activation.cancelApplicationActivation(profile);
       }).catch(error => {
         console.warn('[ComputerUseUpdate] Application restart preparation failed', error);
-        require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+        activation.recordApplicationDeferral(profile, 'failed', { message: String(error?.message || error) });
+        activation.cancelApplicationActivation(profile);
       });
     }, 500); },
   });
