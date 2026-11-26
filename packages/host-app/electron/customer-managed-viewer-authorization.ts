@@ -1,5 +1,4 @@
 import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
-import {isManagedMacGuestActivation} from './customer-managed-mac-adoption';
 import { spawn } from 'node:child_process';
 import { app } from 'electron';
 import type { IncomingHttpHeaders } from 'node:http';
@@ -11,10 +10,6 @@ import type { CustomerGuestActivation } from './customer-mac-guest-provisioning'
 const grants = new WeakMap<CustomerGuestActivation, { token: Buffer; expiresAt: number }>();
 export function closeManagedViewerAuthorization(activation: CustomerGuestActivation): void {
   const grant = grants.get(activation); grant?.token.fill(0); grants.delete(activation);
-}
-export function assertManagedViewerAuthorizationLive(activation: CustomerGuestActivation): void {
-  const grant = grants.get(activation);
-  if (grant && Date.now() >= grant.expiresAt) throw new Error('Managed desktop view expired; reconnect to renew');
 }
 
 /** Called only after the original activation's native enrollment and admitted
@@ -32,7 +27,7 @@ export async function openCustomerViewerAuthorization(activation: CustomerGuestA
       throw Error('Original unpackaged source guest required');
     await source.assertOriginal();
   }
-  if(activation.ownedVm&&!factory&&!source&&!isManagedMacGuestActivation(activation))
+  if(activation.ownedVm&&!factory&&!source)
     throw Error('Original native guest capability required');
   await activation.assertLive();
   const command = String.raw`/usr/bin/perl -e '
@@ -109,6 +104,3 @@ export function assertCustomerViewerAuthorizationLive(activation:CustomerGuestAc
   const grant=grants.get(activation);
   if(!grant||Date.now()>=grant.expiresAt)throw new Error('Original guest viewer authorization unavailable');
 }
-// Compatibility names preserve the original managed authority integration.
-export const openManagedViewerAuthorization=openCustomerViewerAuthorization;
-export const managedViewerRequestHeaders=customerViewerRequestHeaders;
