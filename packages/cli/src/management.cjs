@@ -393,7 +393,7 @@ async function managementCommand(configPath, control, command, argument, values,
     const model = values.model;
     const reasoningEffort = values['reasoning-effort'];
     const configureChat = provider !== undefined || model !== undefined || reasoningEffort !== undefined;
-    if (model && !provider) {
+    if (values.chat && model && !provider) {
       const catalog = await require('./model-connections.cjs').listModelConnections(control);
       if (catalog.selection.status === 'discovery-unavailable') throw Error('Cannot verify --model: model discovery is unavailable.');
       const connectionId = catalog.selection.connection_id;
@@ -404,7 +404,9 @@ async function managementCommand(configPath, control, command, argument, values,
       [provider] = providers;
     }
     let chatId = values.chat || messageId;
-    if (configureChat && !values.chat) {
+    const initializeChat = configureChat && !values.chat;
+    const applySettings = values.chat ? configureChat : reasoningEffort !== undefined;
+    if (initializeChat) {
       process.stderr.write('Initializing chat for request '+messageId+'\n');
       const initialized = await request({method:'POST',path:'/chats/init',
         body:{employeeId:employee,focus:false,clientRequestId:messageId,...(provider ? {provider} : {}),...(model ? {model} : {})}});
@@ -413,7 +415,7 @@ async function managementCommand(configPath, control, command, argument, values,
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
     let accepted;
     let providerSettings;
-    if (configureChat) {
+    if (applySettings) {
       let saved = {};
       if (!provider || !model) {
         const {conversation} = await call('p1_chat',{action:'get',employee_id:employee,session_id:chatId,
@@ -429,12 +431,12 @@ async function managementCommand(configPath, control, command, argument, values,
       await call('p1_chat',{action:'set_provider_settings',employee_id:employee,session_id:chatId,
         provider_settings:providerSettings},40);
     }
-    if (values.chat && !configureChat) {
+    if ((values.chat || initializeChat) && !applySettings) {
       const reply = await request({method:'POST',path:'/chats/'+chatId+'/pending-message',
         body:{employeeId:employee,clientMessageId:messageId,message}});
       if (reply.success && reply.queued) accepted = reply.sessionId;
     } else {
-      const destination = values.chat ? {session_id:chatId} : {
+      const destination = values.chat || initializeChat ? {session_id:chatId} : {
         create_session_id:chatId,model_connection_source:'device',
         ...(providerSettings?.chatProvider ? {provider:providerSettings.chatProvider} : {}),
         ...(providerSettings?.chatModel ? {chat_model:providerSettings.chatModel} : {}),

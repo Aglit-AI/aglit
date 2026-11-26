@@ -129,7 +129,14 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
           socket.write(JSON.stringify({ id, request: sdkRequest ?? { method: 'POST', path: '/computer-use/control', body: { action, ...fields } } }) + '\n');
         } else {
           if (response.id !== id) return finish(Error('Native response identity differs'));
-          return response.ok === true ? finish(null, response.result) : finish(Error(response.error || 'Native command rejected'));
+          if (response.ok === true) return finish(null, response.result);
+          const error = Error(response.error || 'Native command rejected');
+          const rejection = response.modelRejection;
+          if (sdkRequest?.path === '/chats/init' && rejection?.code === 'MODEL_UNAVAILABLE') {
+            Object.assign(error, { code: rejection.code, status: rejection.status,
+              reason: rejection.reason, availableModels: rejection.availableModels });
+          }
+          return finish(error);
         }
       }
     });

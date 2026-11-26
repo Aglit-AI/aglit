@@ -662,6 +662,7 @@ const startLocalSdkServerWithConflictRecovery = (
         // tool route. It is a pre-execution rejection, never a tool audit record.
         const toolRoute = request.method === 'POST' &&
           /^\/agents\/[^/?]+\/tools\/execute$/.test(request.path);
+        const chatInitRoute = request.method === 'POST' && request.path === '/chats/init';
         const result = await BaseRouter.handleApiRequest(
           {
             method: request.method,
@@ -670,9 +671,9 @@ const startLocalSdkServerWithConflictRecovery = (
             params: request.params,
             headers: request.headers,
           },
-          { isIpc: true, ...(toolRoute ? { allowError: true } : {}) }
+          { isIpc: true, ...(toolRoute || chatInitRoute ? { allowError: true } : {}) }
         );
-        if (toolRoute && Number.isInteger(result?.statusCode) && 'body' in result) {
+        if ((toolRoute || chatInitRoute) && Number.isInteger(result?.statusCode) && 'body' in result) {
           const { statusCode, body } = result;
           if (statusCode >= 400) {
             // Match BaseRouter's legacy error string; existing SDK callers still reject.
@@ -691,9 +692,15 @@ const startLocalSdkServerWithConflictRecovery = (
               Buffer.byteLength(JSON.stringify(body)) <= 65536;
             const validationRejection = validation ? { statusCode, body } as
               LocalSdkIpcValidationRejection : undefined;
+            const modelRejection = chatInitRoute && body?.code === 'MODEL_UNAVAILABLE' &&
+              (statusCode === 422 || statusCode === 503) && typeof body.error === 'string' &&
+              Buffer.byteLength(JSON.stringify(body)) <= 65536
+              ? { code: body.code, status: statusCode, reason: body.reason, availableModels: body.availableModels }
+              : undefined;
             sendPayload(socket, { id: requestId, ok: false,
               error: `HTTP ${statusCode}: ${detail}`,
-              ...(validationRejection ? { validationRejection } : {}) });
+              ...(validationRejection ? { validationRejection } : {}),
+              ...(modelRejection ? { modelRejection } : {}) });
           } else {
             sendPayload(socket, { id: requestId, ok: true, result: body });
           }
