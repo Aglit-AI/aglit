@@ -591,6 +591,20 @@ function createDevicePipelineService(options = {}) {
     }
     return null;
   }
+  // A newer commit wants the lane this step would take: the newest commit is
+  // still waiting for admission, or a later open run of another commit has
+  // unfinished work in the same lane.
+  function newerCommitWaits(value,run,node){
+    if(value.pendingSourceCommit&&value.pendingSourceCommit!==run.sourceCommit&&!value.removedSourceCommit)return true;
+    for(const id of openRunIds(value)){
+      if(id===run.id)continue;
+      let other;try{other=getRunRecord(value.id,id);}catch{continue;}
+      if(other.sourceCommit===run.sourceCommit||other.cancelRequestedAt||!(Date.parse(other.createdAt)>Date.parse(run.createdAt)))continue;
+      if(openRuns.isParkedRun(value,other,{isRunPromoted,isRepairActive}))continue;
+      if(other.commands.some(item=>['pending','running'].includes(item.status)&&other.nodes.find(plan=>plan.key===item.id)?.branch===node.branch))return true;
+    }
+    return false;
+  }
   function laneHeld(directory,exceptRunId){
     const reusable=require('./pipeline-build-source.cjs');
     for(const value of Object.values(state.pipelines))for(const runId of openRunIds(value)){
@@ -1262,6 +1276,15 @@ function createDevicePipelineService(options = {}) {
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
       if((value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key)){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
+      // Desktop's production build ran after every Staging publish and held the
+      // Mac lane about 5.5 min while the next commit waited (2026-11-26). While a
+      // newer commit waits, set it aside: the run parks at its gate and frees
+      // the lane. Approving Production launches it first (the gate still needs
+      // it to succeed); with nothing newer waiting it builds as before.
+      if(openRuns.isPreGateBuild(value,run,node,isRunPromoted)&&newerCommitWaits(value,run,node)){
+        command.deferredForNewerAt??=now();command.waitReason='Builds when Production is approved; a newer commit has this lane';continue;
+      }
+      delete command.deferredForNewerAt;
       const holder=node.branch&&!run.deployment?olderLaneHolder(value,run,node.branch):null;
       if(holder){command.waitReason='Waiting for run '+holder.sourceCommit.slice(0,10)+' to close its '+node.branch+' lane';continue;}
       await launch(run,node,command);
@@ -1296,13 +1319,17 @@ function createDevicePipelineService(options = {}) {
     value.stageCandidates??={};value.stageDeployed??={};
     const commands=new Map(run.commands.map(command=>[command.id,command]));
     const closedSuccess=key=>{const command=commands.get(key);return command?.status==='succeeded'&&command.attempts.every(attempt=>attempt.closureConfirmed===true);};
+    // A production build set aside for a newer commit still makes its commit a
+    // candidate for the manual gate behind it: approval builds it, then deploys.
+    const setAside=key=>{const need=run.nodes.find(item=>item.key===key);
+      return Boolean(need)&&openRuns.isDeferredPreGateBuild(value,run,need,commands.get(key),isRunPromoted)&&need.needs.every(closedSuccess);};
     let changed=false;
     for(const node of run.nodes){
       if(node.workflow)continue;
       const command=commands.get(node.key);if(!command)continue;
       const list=value.stageCandidates[node.key]??=[];
       let entry=list.find(item=>item.sourceCommit===run.sourceCommit);
-      if(!entry&&node.needs.every(closedSuccess)){
+      if(!entry&&node.needs.every(key=>closedSuccess(key)||node.manualApproval===true&&setAside(key))){
         entry={sourceCommit:run.sourceCommit,subject:await commitSubject(value,run.sourceCommit),runId:run.id,
           origin:run.deployment?.origin==='bypass'&&run.deployment.stage===node.key?'bypass':'progressed',recordedAt:now(),deployments:[]};
         list.unshift(entry);changed=true;
