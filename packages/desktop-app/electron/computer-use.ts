@@ -36,7 +36,7 @@ import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, refreshManagedComputerUseExtension, chromeProfileAccessSettingsUrl } from './computer-use-browser-setup';
 import type { ComputerUseTrayState } from './computer-use-tray';
-import { createComputerUseUpdateControl } from './computer-use-update';
+import { createComputerUseUpdateControl, recordRuntimeLiveness } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
 import { getComputerUsePermissionStatus } from './computer-use-permissions';
@@ -343,6 +343,9 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   updateChatRecovery.start(interruptedChats);
   app.on('before-quit', updateChatRecovery.beforeQuit);
   app.once('will-quit', updateChatRecovery.stop);
+  // Any request to quit is deliberate and is never undone; see recordRuntimeLiveness.
+  recordRuntimeLiveness(root, process.pid, 'running');
+  app.on('before-quit', () => recordRuntimeLiveness(root, process.pid, 'quit'));
   let applicationRestartPending = false;
   const activation = require('./computer-use-application.cjs');
   const cancelApplicationRestart = () => {
