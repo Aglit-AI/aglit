@@ -308,10 +308,23 @@ async function main() {
   if (command === 'console') {
     const targeted = values.employee !== undefined || values.device !== undefined;
     const environment = installation.development ? 'dev' : installation.environment.name;
-    const result = await control(targeted ? 'open-console' : 'open-web', {
+    // An agent's terminal carries its chat ID. Agents drive the connected automation
+    // Chrome profile, so sign that profile in instead of the system default browser.
+    // AGLIT_CONSOLE_BROWSER=automation|default overrides the choice.
+    const requested = process.env.AGLIT_CONSOLE_BROWSER;
+    if (requested !== undefined && !['automation', 'default'].includes(requested))
+      throw Error('AGLIT_CONSOLE_BROWSER must be automation or default.');
+    const browser = requested ?? (process.env.AGLIT_SESSION_ID ? 'automation' : undefined);
+    const open = withBrowser => control(targeted ? 'open-console' : 'open-web', {
       environment,
       ...(values.employee ? { employee_id: values.employee } : {}),
       ...(values.device ? { device_id: values.device } : {}),
+      ...(withBrowser && browser ? { browser } : {}),
+    });
+    const result = await open(true).catch(error => {
+      // An older Desktop does not know the browser field; it still opens the Console.
+      if (browser && /Unknown Computer Use command or field/.test(error.message)) return open(false);
+      throw error;
     }).catch(error => {
       if (targeted && /Unknown Computer Use command/.test(error.message))
         throw Error('Update Aglit Desktop before opening a specific employee or device from the CLI.');
