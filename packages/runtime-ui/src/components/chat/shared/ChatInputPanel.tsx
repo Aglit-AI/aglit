@@ -669,7 +669,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               }
             />);
   const suggestionsRow = showSuggestedFollowUps ? (
-    <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain pb-1" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
+    <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain bg-transparent pb-1" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
       <div className="flex w-max flex-nowrap items-center gap-2 px-1">
         {suggestedFollowUps?.map(suggestion => (
           <SuggestedReplyChip
