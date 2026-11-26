@@ -384,7 +384,8 @@ export class OpenBrowserUseService {
               (expectedOrigin !== undefined && url.origin !== expectedOrigin)) return result('target_changed');
           // A saved password is entered only on the site it was saved for, never on
           // whatever HTTPS page the tab happens to show. Checked before it is read.
-          if (siteHosts && !siteHosts.some(host => url.host === host || url.host.endsWith('.' + host)))
+          // Exact host: subdomains can belong to other parties.
+          if (siteHosts && !siteHosts.includes(url.host))
             return result('site_mismatch');
           const origin = url.origin;
           const world = await cdp('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'aglit-saved-credential' });

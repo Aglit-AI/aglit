@@ -28,7 +28,7 @@ import { emitEventToSession } from '../../../chat/chat-orchestrator-service';
 const credentialIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Hosts a saved website credential may be filled on: the site it was saved
- * for and its subdomains. Service aliases map to their sign-in host. A name
+ * for, exactly. Service aliases map to their sign-in host. A name
  * that is not a host (an app or device service) has no browser page. */
 function credentialSiteHosts(website: string): string[] {
   if (website === 'google') return ['accounts.google.com'];
@@ -318,6 +318,11 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (args.allow_visible_input !== undefined && typeof args.allow_visible_input !== 'boolean')
           throw Error('allow_visible_input must be a boolean.');
         const appId = args.app_id.toLowerCase();
+        // A website password is entered only by the browser fill, which checks the
+        // site. A window gets this computer's own password or a credential saved
+        // for that exact app, never whatever page or field the window shows.
+        if (reference.website !== 'system' && reference.website !== 'app:' + appId)
+          return credentialFillResult('site_mismatch');
         const securityAgent = appId === 'com.apple.securityagent';
         const systemPrompt = securityAgent || appId === 'com.apple.passwords';
         const desktop = this.desktop ??= container.resolve(DesktopService);

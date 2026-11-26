@@ -170,6 +170,17 @@ export class ApprovalsTool extends BaseTool {
     );
   }
 
+  /** A held action that would enter a saved credential. Agents never approve
+   * these, from any chat: the same agent could otherwise start the fill in one
+   * chat and approve it from another. */
+  private isSavedCredentialFill(approval: PendingApprovalEntry): boolean {
+    const entry = approval as unknown as Record<string, unknown>;
+    const args = (entry.arguments ?? entry.args ?? entry.toolArguments ?? entry.input) as Record<string, unknown> | undefined;
+    if (!args || typeof args !== 'object') return false;
+    return args.action === 'fill_saved_password' ||
+      (args.action === 'respond_system_prompt' && args.credential_id !== undefined);
+  }
+
   private createSelfApprovalError(action: 'approve' | 'approve_all'): CallToolResult {
     return this.createErrorResult(
       action === 'approve'
@@ -405,6 +416,8 @@ export class ApprovalsTool extends BaseTool {
       if (this.isSelfApprovalTarget(context, targetApproval, targetSessionId)) {
         return this.createSelfApprovalError('approve');
       }
+      if (this.isSavedCredentialFill(targetApproval))
+        return this.createErrorResult('Entering a saved password is approved by a person in the Aglit app, not by an agent.');
 
       let userInputAnswers: NativeUserInputAnswers | undefined;
       if (targetApproval.userInputRequest) {
@@ -686,6 +699,8 @@ export class ApprovalsTool extends BaseTool {
       ) {
         return this.createSelfApprovalError('approve_all');
       }
+      if (pendingApprovals.some(approval => this.isSavedCredentialFill(approval)))
+        return this.createErrorResult('Entering a saved password is approved by a person in the Aglit app, not by an agent. Approve the other requests one at a time.');
 
       // Approve only the requests covered by this decision.
       const pendingBatch = pendingApprovals;
