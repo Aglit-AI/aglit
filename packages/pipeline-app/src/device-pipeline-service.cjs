@@ -1399,6 +1399,7 @@ function createDevicePipelineService(options = {}) {
       for(const value of Object.values(state.pipelines)){
         if(closed)break;
         try{await recoverInterruptedBuilds(value);}catch{}
+        try{closeStrandedRuns(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);}
         try{
           // Existing native completions must remain observable when preparing a newer source fails.
           try{await backfillCandidates(value);await admit(value);}finally{await advance(value);}
@@ -1445,13 +1446,46 @@ function createDevicePipelineService(options = {}) {
   }
   // Release work an installed update would hold behind its drain: open runs
   // not parked at a gate, plus newest commits still waiting for admission.
+  // A run left behind on a held repository (for example after its controller
+  // moved to another device) holds no local lease or step and never advances
+  // here. After this long without step activity the service closes it itself.
+  const STRANDED_RUN_MS=24*60*60*1000;
+  function ownedRunIds(){return new Set(controllerOwnerReferences().filter(owner=>owner.runId).map(owner=>owner.pipelineId+'/'+owner.runId));}
+  function lastStepActivity(run){
+    let last=Date.parse(run.startedAt||run.createdAt)||0;
+    for(const command of run.commands||[])for(const attempt of command.attempts||[])
+      for(const key of ['startedAt','completedAt'])last=Math.max(last,Date.parse(attempt[key])||0);
+    return last;
+  }
+  function closeStrandedRuns(value){
+    const hold=state.repositories[value.repositoryId]?.admissionHold;
+    if(!hold||state.controllerDrain||!openRunIds(value).length)return;
+    const owned=ownedRunIds(),at=now();let closedAny=false;
+    for(const runId of [...openRunIds(value)]){
+      if(owned.has(value.id+'/'+runId))continue;
+      let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
+      if(Date.now()-lastStepActivity(run)<STRANDED_RUN_MS)continue;
+      const reason='Closed: left behind under the repository admission hold ('+String(hold).slice(0,160)+') with no local lease or step';
+      for(const command of run.commands)if(['pending','waiting'].includes(command.status)){command.status='skipped';command.reason=reason;for(const key of ['retryAt','waitReason','capacityRetryAt'])delete command[key];}
+      if(!['succeeded','failed','cancelled','interrupted'].includes(run.status))run.status=run.cancelRequestedAt?'cancelled':'interrupted';
+      run.completedAt??=at;delete run.waitReason;
+      run.strandedClosure={at,reason,admissionHoldRevision:state.repositories[value.repositoryId].admissionHoldRevision??0,lastStepActivityAt:new Date(lastStepActivity(run)).toISOString()};
+      saveRun(run);closeRun(value,run);closedAny=true;
+      options.onError?.(Error('Closed stranded pipeline run '+run.id+' ('+String(value.name||value.id).slice(0,80)+'): no local lease or step under the repository admission hold'));
+    }
+    if(closedAny){if(!openRunIds(value).length){value.status='waiting';value.waitReason=hold;}save();}
+  }
   // Each counted item is named (bounded), so a deferred update records what held it.
   function workingRunCount(){
-    let count=0;const items=[];
+    let count=0;const items=[],owned=ownedRunIds();
     const name=(value,kind,id)=>{count++;if(items.length<16)items.push({pipelineId:value.id,pipeline:String(value.name||'').slice(0,80),kind,id,status:value.status,...(value.waitReason?{waitReason:String(value.waitReason).slice(0,120)}:{})});};
     for(const value of Object.values(state.pipelines)){
-      if(value.pendingSourceCommit&&!value.removedSourceCommit&&value.status!=='configuration-error')name(value,'pending-source',value.pendingSourceCommit);
+      // A held repository admits nothing and starts no step here: only runs
+      // this device still owns (a lease or step) are working.
+      const held=Boolean(state.repositories[value.repositoryId]?.admissionHold);
+      if(!held&&value.pendingSourceCommit&&!value.removedSourceCommit&&value.status!=='configuration-error')name(value,'pending-source',value.pendingSourceCommit);
       for(const runId of openRunIds(value)){
+        if(held&&!owned.has(value.id+'/'+runId))continue;
         let run;try{run=getRunRecord(value.id,runId);}catch{continue;}
         if(!openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive}))name(value,'open-run',runId);
       }
