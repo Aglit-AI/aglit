@@ -14,13 +14,19 @@ const RELAUNCH_GRACE_MS = 15000, RELAUNCH_RETRY_MS = 60000;
 // being asked) and is started again. Every deliberate quit stays quit: the tray
 // or menu Quit, a signal, logout, an update, a chat that clicks Quit. A runtime
 // that writes no record (older builds, the mini computer) is never relaunched.
+// A stop that bypasses quit and exit handling counts as a crash and is
+// relaunched, within the cap below: kill -9, and macOS Force Quit (which sends
+// the same signal). To keep the app stopped, quit it normally.
+// Windows is excluded for now: its deploy and install scripts force-stop
+// processes (Stop-Process -Force, taskkill /F) without a quit, and whether
+// they can target a Computer Use runtime has not been checked.
 const livenessFile = path.join(installation.root, 'runtime-liveness.json');
 const crashFile = path.join(installation.root, 'crash-relaunches.json');
 const CRASH_GRACE_MS = 20000, CRASH_WINDOW_MS = 30 * 60000, CRASH_LIMIT = 3;
 function crashed(pid) {
   try {
     const value = updates.privateJson(livenessFile);
-    return value?.kind === 'aglit-computer-use-liveness-v1' && value.pid === pid && value.state === 'running';
+    return process.platform !== 'win32' && value?.kind === 'aglit-computer-use-liveness-v1' && value.pid === pid && value.state === 'running';
   } catch { return false; }
 }
 // A runtime that dies on every start is not restarted forever: at most
@@ -46,14 +52,16 @@ function clearUpdateRestart(pid) {
 // timed out, or ran inside the runtime it retired). Do what `aglit ui` does:
 // apply the staged update or settle an interrupted one, start Desktop, then hand
 // automatic updates to the new runtime.
-async function relaunchAfterUpdateRestart(expectedPid, crash = false) {
+// `admit`, when given, is asked once the update lock is free and the runtime is
+// about to be started; returning false leaves it stopped.
+async function relaunchAfterUpdateRestart(expectedPid, crash = false, admit = () => true) {
   const note = message => process.stderr.write('Aglit Desktop ' + expectedPid + (crash ? ' stopped without being asked to quit; ' : ' left for an update and was not relaunched; ') + message + '\n');
   let recovered = {};
   try { recovered = await updates.recoverActivation(); }
   catch (error) { note('staged update not applied (' + String(error?.message || error).replace(/\s+/g, ' ').slice(0, 300) + ')'); }
   // Another CLI holds the update lock and owns this activation; keep waiting.
   if (recovered?.updating) return null;
-  try { if (updates.runtimeStopped(installation.readInstallation())) installation.start(); }
+  try { if (updates.runtimeStopped(installation.readInstallation())) { if (!admit()) return null; installation.start(); } }
   catch (error) { note('start failed (' + String(error?.message || error).replace(/\s+/g, ' ').slice(0, 300) + ')'); return null; }
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
@@ -101,10 +109,13 @@ async function main() {
               process.stderr.write('Aglit Desktop ' + expectedPid + ' stopped without being asked to quit; not relaunched again (' + recent.length + ' relaunches in the last ' + CRASH_WINDOW_MS / 60000 + ' min). Run aglit ui to start it.\n');
               return;
             }
-            // Counted before the attempt, so a start that kills this worker still counts.
-            try { updates.writeJson(crashFile, {kind: 'aglit-computer-use-crash-relaunches-v1', at: [...recent, Date.now()]}); }
-            catch { /* An unwritable count must not start an uncounted relaunch. */ return; }
-            const pid = await relaunchAfterUpdateRestart(expectedPid, true);
+            // Counted just before the start, so a start that kills this worker still
+            // counts, and waiting for another CLI's update lock uses no slot. An
+            // unwritable count must not start an uncounted relaunch.
+            const pid = await relaunchAfterUpdateRestart(expectedPid, true, () => {
+              try { updates.writeJson(crashFile, {kind: 'aglit-computer-use-crash-relaunches-v1', at: [...recentCrashRelaunches(), Date.now()]}); return true; }
+              catch { return false; }
+            });
             if (pid) { replacement = pid; return; }
           }
           if (Date.now() - unreachableSince > 600000) return;
