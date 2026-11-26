@@ -18,6 +18,7 @@ import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime'
 import { PathManager } from '../api/src/utils/path-manager';
 import { codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { codexSessionEmail, parseCustomerCodexSessionCredential } from './customer-codex-session';
+import { prepareComputerUseClaudeHomeConnection } from './computer-use-claude-home';
 
 const catalogs = new Map<string,{models:{id:string;name:string}[];until:number}>();
 const catalogReads = new Map<string,Promise<{id:string;name:string}[]>>();
@@ -339,6 +340,9 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
   const registration = await storage.get<{ userId: string }>('computer-use', 'registration-owner');
   if (registration && registration.userId !== owner.ownerId) throw Error('Original Computer Use owner required');
   await prepareComputerUseGrokConnections(storage, owner);
+  // The Claude login in the user's own Claude home, shared by every profile on this computer.
+  await prepareComputerUseClaudeHomeConnection(storage, owner)
+    .catch(error => console.warn('[ComputerUseModels] Claude home account unavailable:', error instanceof Error ? error.message : error));
   // Accounts signed in without a provider CLI (Muse). Their failure never blocks other accounts.
   await import('./computer-use-oauth-accounts').then(module => module.prepareComputerUseOAuthConnections(storage))
     .catch(error => console.warn('[ComputerUseOAuth] Accounts unavailable:', error instanceof Error ? error.message : error));

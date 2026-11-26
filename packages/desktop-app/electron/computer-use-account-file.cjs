@@ -53,9 +53,10 @@ foreach($p in @($r.home,$r.file)) {
  });
 }
 /** Read the original OS user's account in place. No credential copying, ACL
- * mutation, login, refresh or fallback to a different account is performed. */
-async function readComputerUseAccountCredential(home){
- const file=path.join(home,'auth.json');
+ * mutation, login, refresh or fallback to a different account is performed.
+ * The file is the provider's own login file: auth.json, or Claude's .credentials.json. */
+async function readComputerUseAccountCredential(home,name){
+ const file=path.join(home,name==='.credentials.json'?'.credentials.json':'auth.json');
  const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
  if(!path.isAbsolute(home)||!same(fs.realpathSync(home),home)||!same(fs.realpathSync(file),file))throw unavailable();
  const parent=fs.lstatSync(home),named=fs.lstatSync(file);
