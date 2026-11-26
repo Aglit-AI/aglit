@@ -1155,11 +1155,17 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
               binding: selectedBinding?.threadId === summary.id ? selectedBinding : nativeThreadBinding(scope, summary.id),
               select: selectedBinding?.threadId === summary.id });
             if (foreign) summary.agentName = foreign.scope.agentName;
+            // The project chat name belongs to its bound thread, not other forks in the same home.
+            const selected = metadata.nativeCodexHistory?.threadId === summary.id;
+            const savedTitle = selected && !scope.deviceNative && !foreign && metadata.titleSource === 'user' &&
+              typeof metadata.title === 'string' ? metadata.title.trim() : '';
+            if (savedTitle) summary.title = savedTitle;
             summary.sessionContext = { ...summary.sessionContext, nativeHistory: true,
+              ...(savedTitle ? { titleSource: 'explicit' } : {}),
               nativeSourceSessionId: scope.sourceSessionId,
               ...(metadata.externalProviderImport ? { importedFromProvider: metadata.externalProviderImport.provider } : {}),
-              nativeSelected: metadata.nativeCodexHistory?.threadId === summary.id,
-              nativeHistoryReadOnly: !canResumeNativeHistory(scope, metadata.nativeCodexHistory?.threadId === summary.id),
+              nativeSelected: selected,
+              nativeHistoryReadOnly: !canResumeNativeHistory(scope, selected),
               ...(foreign ? foreignHistoryContext(foreign.scope) : {}),
               ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),
               ...(metadata.taskId ? { taskId: metadata.taskId } : {}) };
