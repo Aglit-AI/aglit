@@ -2099,6 +2099,14 @@ export const requestPrivateTerminalControl = async <T = unknown>(method: string,
   return result.data as T;
 };
 
+async function readModelAdmissionFailure(response: Response): Promise<Error | undefined> {
+  const payload = await response.json().catch(() => null);
+  if (payload?.code !== 'MODEL_UNAVAILABLE' || typeof payload.error !== 'string' || !payload.error.trim()) return;
+  return Object.assign(new Error(payload.error), {
+    status: response.status, code: payload.code, reason: payload.reason, availableModels: payload.availableModels,
+  });
+}
+
 const makeRequest = async <T>(
   context: ChatContext,
   method: string,
@@ -2112,7 +2120,11 @@ const makeRequest = async <T>(
   const nativeScope = nativeWorkspaceRequestScope(options?.signal);
   if (nativeScope) {
     const response = await nativeWorkspaceResponse(nativeScope.peer.deviceId, method, path, body, { signal: nativeScope.signal });
-    if (!response.ok) throw Object.assign(Error('Selected native peer request failed (' + response.status + ')'), { status: response.status });
+    if (!response.ok) {
+      const failure = await readModelAdmissionFailure(response);
+      throw failure ?? Object.assign(Error('Selected native peer request failed (' + response.status + ')'),
+        { status: response.status });
+    }
     return response.status === 204 ? undefined as T : response.json() as Promise<T>;
   }
   if (mobileNativeRuntimeBridge()) {
@@ -2129,7 +2141,10 @@ const makeRequest = async <T>(
     const invalidation=read?warmChatReadInvalidation(account,read.deviceId,read.sessionId):null;
     try{
       const response=await customerHostResponse(method,path,body,{signal:options?.signal,protectedChatRead:Boolean(read)});
-      if(!response.ok)throw Object.assign(new Error('Mini computer request failed ('+response.status+')'),{status:response.status});
+      if (!response.ok) {
+        const failure = await readModelAdmissionFailure(response);
+        throw failure ?? Object.assign(new Error('Mini computer request failed ('+response.status+')'),{status:response.status});
+      }
       const data=response.status===204?undefined:await response.json();throwIfRequestAborted(options?.signal);
       if(read){const receipt=customerHostChatReceipt(response),conversation=data?.conversation as SessionConversation|undefined;
         if(receipt&&conversation)rememberNativeWarmChatRead(account,read.deviceId,conversation,receipt,()=>
