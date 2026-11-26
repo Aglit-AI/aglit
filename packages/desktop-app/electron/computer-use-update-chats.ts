@@ -18,7 +18,12 @@ import {
   setActiveSessionsChangeCallback, wasSessionClarificationRequested, wasSessionUserCancelled,
 } from '../api/src/services/chat/chat-orchestrator-service';
 
-type InterruptedChat = { employeeId: string; sessionId: string; startedAt: number; threadId: string };
+type InterruptedChat = {
+  employeeId: string; sessionId: string; startedAt: number; threadId: string;
+  recoveryAttempts?: number; nextRecoveryAt?: number;
+};
+const RECOVERY_RETRY_MIN_MS = 10_000;
+const RECOVERY_RETRY_MAX_MS = 5 * 60_000;
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/;
 const validId = (value: unknown): value is string => typeof value === 'string' && identifier.test(value);
 const providerCooldownMs = 30 * 60 * 1000;
@@ -156,6 +161,31 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     return Boolean(active || resumable?.state === 'waiting' || resumable?.state === 'paused');
   }
 
+  // Persist the delay before launching. An app crash must not reset a failing
+  // provider to a tight retry loop. Older receipts without these fields start at 10s.
+  function deferRetry(chat: InterruptedChat): number {
+    const chats = read();
+    const saved = chats.find(value => value.employeeId === chat.employeeId &&
+      value.sessionId === chat.sessionId && value.startedAt === chat.startedAt);
+    const attempts = Number.isSafeInteger(saved?.recoveryAttempts)
+      ? Math.max(0, Math.min(6, saved!.recoveryAttempts!)) : 0;
+    const delay = Math.min(RECOVERY_RETRY_MAX_MS, RECOVERY_RETRY_MIN_MS * 2 ** attempts);
+    const nextRecoveryAt = Date.now() + delay;
+    retryAfter.set(chat.sessionId, nextRecoveryAt);
+    if (saved) {
+      saved.recoveryAttempts = Math.min(6, attempts + 1);
+      saved.nextRecoveryAt = nextRecoveryAt;
+      write(chats);
+    }
+    return delay;
+  }
+
+  function retryState(previous: InterruptedChat | undefined, threadId: string) {
+    return previous?.threadId === threadId
+      ? { recoveryAttempts: previous.recoveryAttempts, nextRecoveryAt: previous.nextRecoveryAt }
+      : {};
+  }
+
   function remove(chat: InterruptedChat) {
     sessionWatchers.get(chat.sessionId)?.close();
     sessionWatchers.delete(chat.sessionId);
@@ -194,6 +224,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     holdWatcher = undefined;
     for (const chat of chats) {
       if (stopped) return;
+      let retryDelay: number | undefined;
       try {
         const current = inspect(chat, true);
         if (!current || current.threadId !== chat.threadId) {
@@ -203,7 +234,9 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         watchSession(chat);
         if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
         const wait = Math.max(codexFailureCooldownRemaining(current.sessionPath, providerCooldownMs),
-          (retryAfter.get(chat.sessionId) ?? 0) - Date.now());
+          Math.max(retryAfter.get(chat.sessionId) ?? 0,
+            typeof chat.nextRecoveryAt === 'number' && Number.isFinite(chat.nextRecoveryAt)
+              ? Math.min(chat.nextRecoveryAt, Date.now() + RECOVERY_RETRY_MAX_MS) : 0) - Date.now());
         if (wait > 0) { schedule(wait); continue; }
         const approvals = container.resolve(PausedToolService);
         await approvals.ensureStorageLoaded();
@@ -247,17 +280,22 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         }
         // Keep the receipt until the turn finishes or reaches a user hold.
         // A provider can emit its first stream event and still fail to resume.
-        retryAfter.set(chat.sessionId, Date.now() + 10_000);
+        retryDelay = deferRetry(chat);
         await invokeSession({
           employeeId: chat.employeeId, sessionId: chat.sessionId, provider: 'codex',
           query: recoveryPrompt, suppressUserMessageLog: true, recordUserMessage: false,
           isRecoverySession: true, returnAfterStart: true, codexResumeSessionId: chat.threadId,
         });
-        if (!hasProviderInvocationOwnerForSession(chat.sessionId)) schedule(10_000);
+        if (!hasProviderInvocationOwnerForSession(chat.sessionId)) schedule(retryDelay);
       } catch (error) {
-        retryAfter.set(chat.sessionId, Date.now() + 10_000);
-        schedule(10_000);
-        console.warn('[Update chat recovery] Will retry the saved chat', chat.sessionId, error);
+        // Inspection/storage can fail before launch too. Keep a memory delay even
+        // when persisting the receipt fails; never drop the original receipt.
+        try { retryDelay ??= deferRetry(chat); }
+        catch { retryDelay ??= RECOVERY_RETRY_MAX_MS; }
+        retryAfter.set(chat.sessionId, Date.now() + retryDelay);
+        schedule(retryDelay);
+        console.warn('[Update chat recovery] Will retry the saved chat', chat.sessionId,
+          'after', retryDelay, 'ms', error);
       }
     }
 
@@ -289,7 +327,9 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           turn.awaitingUserMessage || turn.prewarm) continue;
       const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime };
       const threadId = inspect(chat, true)?.threadId;
-      if (threadId) chats.set(chat.sessionId, { ...chat, threadId });
+      if (threadId) chats.set(chat.sessionId, {
+        ...chat, threadId, ...retryState(chats.get(chat.sessionId), threadId),
+      });
     }
     write([...chats.values()]);
   }
@@ -307,7 +347,9 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         for (const chat of interrupted) {
           if ((chats.get(chat.sessionId)?.startedAt ?? 0) >= chat.startedAt) continue;
           const current = inspect(chat, true);
-          if (current?.threadId) chats.set(chat.sessionId, { ...chat, threadId: current.threadId });
+          if (current?.threadId) chats.set(chat.sessionId, {
+            ...chat, threadId: current.threadId, ...retryState(chats.get(chat.sessionId), current.threadId),
+          });
         }
         if (chats.size) write([...chats.values()]);
       } catch (error) {
