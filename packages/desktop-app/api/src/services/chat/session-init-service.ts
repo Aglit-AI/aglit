@@ -302,7 +302,9 @@ export async function initializeAgentSession(
       normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
     }
 
-    if (useDeviceModelConnection && normalizedModel) {
+    // Codex keeps its pinned-model path, and a host without a mounted catalog has
+    // nothing to check against: admission applies to catalog-backed providers only.
+    if (useDeviceModelConnection && normalizedModel && normalizedProvider !== 'codex' && hasCustomerModelCatalog()) {
       const rejectModel = (status: number, reason: string, detail: string, availableModels: string[] = []) => ({
         status,
         body: {
