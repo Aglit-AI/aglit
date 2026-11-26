@@ -136,6 +136,9 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     return NativeSessionStore.open({
       employeeId: persistence.employeeId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
+      // The phone employee's composer is used by the phone's owner. This is a local label,
+      // not a verified account identity.
+      userAuthor: () => ({ kind: 'user' as const, id: 'phone-owner', displayName: 'You' }),
       runner: ({ sessionId, workingDirectory, clientMessageId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
         workingDirectory,
         getChatTitle: () => store.getChatTitle(sessionId),
