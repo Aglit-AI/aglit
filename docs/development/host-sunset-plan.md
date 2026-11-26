@@ -16,6 +16,10 @@ this document is built until its phase says so.
   problems caught in local development before a release.
 - The store builds cannot carry the Desktop app's logic verbatim; see the store
   variant below.
+- Both a UI-based setup and a CLI-based setup are supported, with the same steps
+  and the same outcome. The UI must be good, not merely functional: clear
+  progress, plain words for what each permission is for, readable in dark and
+  light, and a way forward from every error.
 - The Production demo team setup resumes after this refactor.
 
 ## Goal
@@ -164,6 +168,21 @@ in light appearance, and record the run:
 For runtime changes this uses `packages/host-app/scripts/install-dev-mini-computer-runtime.cjs`
 (see `docs/agent-guidance/native-mac-development.md`). Windows has no equivalent
 yet; building one is part of phase 3.
+
+## Setup experience
+
+One setup flow, two front ends over the same steps:
+
+- **UI:** "Add a computer" in the Desktop app: choose this machine or a VM, then a
+  guided sequence (name, resources for a VM, permissions and browser extension for
+  this machine, AI account, sign-in) with visible progress, a clear state for each
+  requirement (required, granted, missing), and a retry or next step on every
+  failure. It follows the product's dark and light appearance throughout,
+  including any web page it shows.
+- **CLI:** `aglit` runs the same steps in a terminal, with the same names, the same
+  checks and the same end state, and can be scripted.
+
+Both are checked in the local release check, in dark and light, on a clean profile.
 
 ## Risks and open decisions
 
