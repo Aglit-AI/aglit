@@ -360,7 +360,7 @@ export function EmployeePageHeader({
         {!isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
         {chatSearch}
         {reviewSummary && !compactHeader ? (
-          <div className="flex min-w-0 items-center justify-center gap-2 lg:flex-1">
+          <div className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1">
             {reviewSummary}
           </div>
         ) : null}
