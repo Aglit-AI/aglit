@@ -246,7 +246,10 @@ export async function prepareComputerUseOAuthConnections(storage: FileStorageMan
   if (!fs.existsSync(root)) return;
   const { owner, assertOwner } = await modelOwner(storage);
   const accounts = protectedVault().list(owner.ownerId)
-    .filter((account): account is typeof account & { provider: LibraryProvider } => Object.hasOwn(LIBRARY, account.provider));
+    .filter((account): account is typeof account & { provider: LibraryProvider } => Object.hasOwn(LIBRARY, account.provider))
+    // A Claude subscription sign-in is refused by Anthropic outside Claude's own apps (429).
+    // Claude models run through Claude Code on this computer instead (computer-use-claude-home.ts).
+    .filter(account => account.provider !== 'claude');
   const signature = JSON.stringify(accounts.map(account => [account.provider, account.id, account.models]));
   if (mounted?.ownerId === owner.ownerId && mounted.sessionId === owner.sessionId && mounted.signature === signature) return;
   mounted?.lifetime.abort();

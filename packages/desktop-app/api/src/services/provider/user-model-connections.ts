@@ -69,6 +69,8 @@ export async function userModelConnections(storage: FileStorageManager, expected
     const aglitPool = options?.deviceOnly ? [] : await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
     return [...accounts, ...endpoints, ...aglitPool];
   };
+  // A device-only connection (Claude Code) is an agent loop on this computer and never joins a pool.
+  const poolLocal: typeof local = async (...args) => (await local(...args)).filter(connection => !connection.deviceOnly);
   const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId, undefined, {
     deviceId: getLocalSessionDeviceId(),
     changed: async () => publishProviderAccountsChanged((await identity()).token),
@@ -102,12 +104,12 @@ export async function userModelConnections(storage: FileStorageManager, expected
     prepareNativeVoice: id => prepareConsumerVoiceConnection(storage, owner, id, assertOwner),
     syncTeamCatalogs: async () => {
       await migrateLegacyPool().catch(async () => { await assertOwner(); });
-      await createTeamPoolConnection({ storage, owner, assertOwner, local, syncCatalogs: true, acquireNativeVoice: id => service.acquireNativeVoiceAccount(id), readOwnerToken: async () => (await identity()).token });
+      await createTeamPoolConnection({ storage, owner, assertOwner, local: poolLocal, syncCatalogs: true, acquireNativeVoice: id => service.acquireNativeVoiceAccount(id), readOwnerToken: async () => (await identity()).token });
     },
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
     local,
     teamPool: async (connectionId, requestedModel) => {
-      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local, connectionId, readOwnerToken: async () => (await identity()).token,
+      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local: poolLocal, connectionId, readOwnerToken: async () => (await identity()).token,
         requestedModel, dispatchCredential, acquireNativeVoice: id => service.acquireNativeVoiceAccount(id) }); }
       catch {
         await assertOwner();

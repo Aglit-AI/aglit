@@ -32,7 +32,7 @@ export type ModelAccountQuotaSnapshot = {
   windows: { usedPercent: number; windowSeconds: number; resetAt?: number }[];
   checkedAt: number;
 };
-export type LocalModelConnection = ModelConnection & { acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type LocalModelConnection = ModelConnection & { /** Runs an agent loop on this computer; cannot serve another device, a pool or the broker. */ deviceOnly?: boolean; acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
   nativeVoiceConnection?(): Promise<string | null>;
@@ -314,8 +314,8 @@ export class ModelConnectionService {
       preferred_connection_id: state.preferred_connection_id, published_models: published, connections,
       selection: selectModelConnection(connections, preferred ?? null, model) };
   }
-  private publications(local: Array<Pick<LocalModelConnection, 'id' | 'models' | 'available' | 'expiresAt'>>) {
-    return local.filter(value => value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value =>
+  private publications(local: Array<Pick<LocalModelConnection, 'id' | 'models' | 'available' | 'expiresAt' | 'deviceOnly'>>) {
+    return local.filter(value => !value.deviceOnly && value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value =>
       value.models.map(model => ({ connection_id: value.id, model_id: model.id })));
   }
   /** Explicit projection: never serialize native callbacks, bindings or tokens. */
