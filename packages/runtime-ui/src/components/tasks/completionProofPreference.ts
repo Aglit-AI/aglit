@@ -8,10 +8,16 @@ export function completionProofRank(proof: SessionTodoProof): number {
   return 0;
 }
 
-export function preferredCompletionProof(items: SessionTodoItem[]): SessionTodoProof | undefined {
+export function completionProofs(items: SessionTodoItem[]): SessionTodoProof[] {
   return items
     .filter(item => item.status === 'completed' && item.proof?.assetUri &&
       /^\/session-assets\/[^\s<>]+$/.test(item.proof.assetUri))
     .sort((left, right) => completionProofRank(left.proof!) - completionProofRank(right.proof!) ||
-      (right.completedAt ?? '').localeCompare(left.completedAt ?? ''))[0]?.proof;
+      (right.completedAt ?? '').localeCompare(left.completedAt ?? ''))
+    .map(item => item.proof!)
+    .filter((proof, index, proofs) => proofs.findIndex(other => other.assetUri === proof.assetUri) === index);
+}
+
+export function preferredCompletionProof(items: SessionTodoItem[]): SessionTodoProof | undefined {
+  return completionProofs(items)[0];
 }
