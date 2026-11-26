@@ -17,6 +17,15 @@ For device control interfaces, toolbar actions or simulator input setup, use [de
 - Carry out authorized, reversible work on the verified computer without asking the user to perform it. This applies in both Autopilot modes. Use supported tools and let the runtime request approval where required. If a tool route fails, try applicable documented alternatives for the same verified target. Ask the user only when a concrete approval, decision or human-only action remains. Explain the exact blocker and continue independent work.
 - Proactively use the task system to delegate bounded outcomes or reassign work to better-suited authorized devices; do not wait for the user to request delegation separately. Prefer devices with the required physical phone, platform, signed-in test state or reusable build environment and sufficient current capacity. Check device assignments, active tasks, input reservations and physical-host load before dispatch; preserve standing reservations and avoid adding heavy work to overloaded hosts. Keep quick, inseparable work local when a handoff would cost more than it saves. Reuse an existing task when ownership changes, and record scope, source/build, ownership, acceptance checks and original evidence in the task record. Task delegation and reassignment within the authorized scope do not require separate permission. Direct messages to another agent or chat require the user's explicit approval, including follow-ups, status requests and blocker nudges. This rule also applies when a skill suggests sending a message. Use task status and dependencies for routine coordination.
 
+## Aglit team model routing preferences
+
+These are team preferences, not product defaults or live settings. Start with the cheapest adequate eligible model, including available subscription quota.
+
+- Prefer Claude Opus for design, visual UI judgment, review and audit, and ambiguous product decisions.
+- Prefer GPT/Codex Sol for complex logic, backend work, pipelines, diagnostics and long mechanical tasks.
+- Use Gemini only for small tasks that will be fully reviewed. Do not route team work to Grok or GPT Luna.
+- Recheck eligibility at handoff and record why the model and any escalation were chosen. Do not generalize team evaluations to other customers.
+
 ## Aglit team environment setup
 
 Allen confirmed on November 12, 2026: Aglit's internal team uses **Staging as the primary environment across all apps**: CLI/Computer Use, Host, web/Console and mobile. Use each device's existing Staging installation, account, enrollment and private state. Production in the Host app is reserved for the few explicitly selected external demo teams; do not use production as the internal team's default or move demo teams into Staging. This policy does not authorize shutting down production services, changing existing teams or copying credentials between environments.
