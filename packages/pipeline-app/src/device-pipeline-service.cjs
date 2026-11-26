@@ -773,7 +773,7 @@ function createDevicePipelineService(options = {}) {
     if(drain?.closedAt)throw Object.assign(Error('Original controller is draining'),{pipelineOriginReadDeferred:true});
     const value=pipeline(input.pipelineId),run=getRunRecord(value.id,input.runId),node=run.nodes.find(item=>item.key===input.nodeKey),command=run.commands.find(item=>item.key===input.nodeKey),attempt=command?.attempts.at(-1);
     if(command?.status!=='running')throw Error('Original CLI node is not running');
-    if(drain&&!(Date.parse(attempt?.startedAt)<Date.parse(drain.requestedAt))&&!isRunPromoted(run,input.nodeKey))
+    if(drain&&!(Date.parse(attempt?.startedAt)<Date.parse(drain.requestedAt)))
       throw Object.assign(Error('Original controller is draining'),{pipelineOriginReadDeferred:true});
     const binding=node?external().getNativeBinding(value.id,node.platform,node.key):null;
     return require('./pipeline-cli-origin-acceptance.cjs').project({run,pipeline:value,repository:repo(value.repositoryId),node,attempt,request:input,verified,binding,

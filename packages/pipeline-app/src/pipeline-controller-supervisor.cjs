@@ -476,7 +476,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  async function prepareInstalledPromotion(updateKey){
   return serialize(async()=>{
    if(!active||stopped||phase!=='active')throw error();
-   let held=readPromotionHold();
+   const held=readPromotionHold();
    const key=held?.updateKey??updateKey;
    if(key!==undefined&&!/^[a-f0-9]{64}$/.test(key))throw Error('Invalid staged runtime identity');
    const budget=key?readPromotionBudget(key):null;
@@ -517,8 +517,8 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
     try{writePromotionBudget({...budget,reservedMs:budget.reservedMs+holdLimit});}
     catch(error){phase='active';throw error;}
    }
-   let requested;try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
-   if(held&&held.drainId!==requested.drainId)held=null;
+   let requested=held;
+   if(!requested)try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
    const since=held?.since??Date.now();
    // A hold keeps the limit it started with across attempts and restarts.
    if(held&&Number.isFinite(held.limitMs)&&held.limitMs>=0)holdLimit=Math.min(held.limitMs,PROMOTION_HOLD_MS);
@@ -528,17 +528,27 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    try{proof=await active.peer.call('inspectControllerDrain');}
    catch(error){
     try{
-     backOffPromotionBudget(key,Date.now());
+     const failedAt=Date.now();
+     promotionBackoffUntil=failedAt+(key?UPDATE_BACKOFF_MS:PROMOTION_BACKOFF_MS);
+     backOffPromotionBudget(key,failedAt);
      await active.peer.call('cancelControllerDrain',[requested.drainId]);
      clearPromotionHold(requested.drainId);
-    }finally{phase='active';}
+    }catch(cleanupError){onError(cleanupError);}
+    finally{phase='active';}
     throw error;
+   }
+   // A cancellation may have succeeded even if its response was lost. Keep the
+   // original clock and never start another drain from a saved hold.
+   if(proof?.drainId!==requested.drainId){
+    phase='active';
+    if(held&&proof?.drainId===null)clearPromotionHold(held.drainId);
+    throw Error('Installed bootstrap update pipeline drain is no longer confirmed');
    }
    // Unlike a worker-only update, a new API parent cannot inherit JS-held
    // native leases. Wait for positive closure under the held drain.
    if(inFlight||!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
     const owners=(proof?.operationInFlight||inFlight?'operation in flight, ':'')+(Number.isSafeInteger(proof?.ownerCount)?proof.ownerCount:Array.isArray(proof?.owners)?proof.owners.length:'unknown')+' owners';
-    if(proof?.drainId!==requested.drainId||Date.now()-since>=holdLimit){
+    if(Date.now()-since>=holdLimit){
      const failedAt=Date.now();
      promotionBackoffUntil=failedAt+(key?UPDATE_BACKOFF_MS:PROMOTION_BACKOFF_MS);
      try{
