@@ -295,6 +295,9 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   // Any request to quit is deliberate and is never undone; see recordRuntimeLiveness.
   recordRuntimeLiveness(root, process.pid, 'running');
   app.on('before-quit', () => recordRuntimeLiveness(root, process.pid, 'quit'));
+  // A deliberate stop that ends with app.exit()/process.exit() raises no
+  // before-quit (the Emergency Kill Switch). Such a path emits this event first.
+  app.on('aglit-deliberate-exit' as any, () => recordRuntimeLiveness(root, process.pid, 'quit'));
   let applicationRestartPending = false;
   const activation = require('./computer-use-application.cjs');
   const cancelApplicationRestart = () => {

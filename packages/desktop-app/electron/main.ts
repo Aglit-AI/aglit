@@ -1288,6 +1288,9 @@ const emergencyKillAllAglitProcesses = async (): Promise<{
     }
   }
 
+  // The kill switch is a deliberate stop: record it so the updater's crash
+  // relaunch (packages/cli/src/update-worker.cjs) does not start the app again.
+  try { (app as any)?.emit?.('aglit-deliberate-exit'); } catch { /* Best effort. */ }
   const shutdownTimer = setTimeout(() => {
     try {
       app?.exit?.(1);
