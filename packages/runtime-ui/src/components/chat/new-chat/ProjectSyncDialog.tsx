@@ -5,7 +5,6 @@ import { DialogTabs } from '../../DialogTabs';
 import { ManagementSettings } from '../../settings/ManagementSettings';
 import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { DevSwarmReview } from './DevSwarmReview';
-import { ProjectCheckoutSync } from './ProjectCheckoutSync';
 import { ProjectWiki } from './ProjectWiki';
 import { DevSwarmSetup } from './DevSwarmSetup';
 import { demoMessage, MergeSteps } from './MergeSteps';
@@ -90,8 +89,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {standalone && <MergeSteps key={`steps:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         onStartProjectChat={onStartProjectChat}
         review={<DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges onCommitLocalChanges={onCommitLocalChanges}
-          onDemonstrate={onStartProjectChat ? feature => onStartProjectChat(path, demoMessage(path, feature)) : undefined} />}
-        sync={<ProjectCheckoutSync key={`sync:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onStartProjectChat={onStartProjectChat} onOpenSetup={() => setProjectView('Setup')} inStep />} />}
+          onDemonstrate={onStartProjectChat ? feature => onStartProjectChat(path, demoMessage(path, feature)) : undefined} />} />}
       {!standalone && <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded />}
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">

@@ -1,7 +1,3 @@
-// Project page Review tab: "Merge features" as four steps. 1. A chat asks the project's
-// chats to freeze (commit, push, then wait). 2. Sync the checkout from the base branch.
-// 3. Review the code below and verify each feature with a one-click chat that demonstrates
-// it. 4. A chat merges and tells the other chats to resume. Nothing is locked.
 import { type ReactNode, useEffect, useState } from 'react';
 import type { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { Check, GitMerge, Play } from 'lucide-react';
@@ -14,9 +10,6 @@ import { getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInp
 export type ReviewFeature = { title: string; overview: string; files: { path: string }[] };
 type Props = {
   employeeId: string; deviceId?: string; teamId?: string; path: string;
-  /** Step 2: the checkout status with its sync action. */
-  sync?: ReactNode;
-  /** Step 3: the review itself, so the page reads straight down from the freeze. */
   review?: ReactNode;
   active: boolean;
   onStartProjectChat?(path: string, message: string, title?: string, onStarted?: (sessionId: string) => void): Promise<void>;
@@ -34,7 +27,8 @@ function freezeMessage(path: string) {
     '1. Find every chat that worked in this project in the last 24 hours (p1_system list_project_chats with this path if it is available, otherwise p1_chat list and keep the chats whose working directory is this project). Skip this chat.',
     '2. Ask each one, with p1_chat queue_message for a running chat or send_message with completion_mode=queued for an idle one (never wait for a chat to finish inside the send; with many chats that fails): "Code freeze: get your work for this project into a mergeable state now. Commit your own paths with node scripts/dev/commit-owned-paths.cjs (Guide block required) and push them to the integration branch. Then reply READY with your commit SHAs, or BLOCKED with the reason, and make no further edits in this project until you are told to continue."',
     '3. Collect replies for up to 30 minutes by reading the chats (p1_chat get), a few minutes apart. A send that returned an error may still have been delivered: check that chat\u2019s history before sending again. Each time you check, list the project chats again and send the same request to any chat that started after your first list. Then report READY, BLOCKED and unresponsive chats and any leftover local changes. The next step is the Review tab of the Projects page.',
-    '4. When I ask you to merge, follow the merge steps I send. When I say to resume without merging, tell every chat you asked to continue.',
+    '4. Before handing off to Review, handle the sync yourself. Once the freeze is ready, inspect this path with p1_system inspect_dev_swarm_checkout. Bring the configured base branch into the integration checkout using sync_dev_swarm_checkout with the inspected base tip as commit_sha. If already current, do not change anything. Check for refused syncs or pushes, inspect the resulting checkout, and report the branches, revisions and outcome. Preserve uncommitted and unpublished work; never force-push or rewrite history. If you cannot safely sync, report the specific blocker instead of declaring the checkout ready.',
+    '5. When I ask you to merge, follow the merge steps I send. When I say to resume without merging, tell every chat you asked to continue.',
     'Do not merge or push to the base branch until I ask. Do not deploy or change pipelines. Do not stop, pause or delete other chats.',
   ].join('\n\n');
 }
@@ -59,7 +53,7 @@ export function demoMessage(path: string, feature: ReviewFeature) {
   ].filter(Boolean).join('\n\n');
 }
 
-export function MergeSteps({ employeeId, deviceId, path, sync, review, active, onStartProjectChat }: Props) {
+export function MergeSteps({ employeeId, deviceId, path, review, active, onStartProjectChat }: Props) {
   const [busy, setBusy] = useState('');
   const [started, setStarted] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState('');
@@ -148,20 +142,16 @@ export function MergeSteps({ employeeId, deviceId, path, sync, review, active, o
     <h2 className="flex items-center gap-2 text-sm font-semibold"><GitMerge size={15} aria-hidden="true" />Merge features</h2>
     <ol className="space-y-4">
       <li className="flex flex-wrap items-center gap-3">
-        {step(1, 'Freeze code', 'A chat asks every chat in this project to commit, push and wait, then reports who is ready.')}
+        {step(1, 'Freeze code & sync from base branch', 'The agent asks project chats to commit, push and wait, then syncs the integration branch from the base branch and reports whether it’s ready for review.')}
         <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void freeze()}>{icon('freeze', Play)}{label('freeze', 'Start code freeze chat')}</button>
         {question('freeze')}
       </li>
-      {sync && <li className="space-y-2">
-        {step(2, 'Sync from the base branch', 'Bring in what has already merged, so the review shows only new work.')}
-        <div className="sm:pl-9">{sync}</div>
-      </li>}
       <li className="space-y-3">
-        {step(sync ? 3 : 2, 'Review and verify', 'Read each feature here and leave feedback on any line. Use Demonstrate in a feature to start a chat that shows it working.')}
+        {step(2, 'Review and verify', 'Read each feature here and leave feedback on any line. Use Demonstrate in a feature to start a chat that shows it working.')}
         {review && <div className="min-w-0">{review}</div>}
       </li>
       <li className="flex flex-wrap items-center gap-3">
-        {step(sync ? 4 : 3, 'Merge and resume', 'When the review looks right, this tells the same chat to merge and to let the other chats continue.')}
+        {step(3, 'Merge and resume', 'When the review looks right, this tells the same chat to merge and to let the other chats continue.')}
         <button type="button" className={action} disabled={Boolean(busy)} onClick={() => void run('merge', () => mergeChat(mergeMessage(path), 'merge'))}>{icon('merge', GitMerge)}{label('merge', 'Looks good to merge')}</button>
         {question('merge')}
       </li>
