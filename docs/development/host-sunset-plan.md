@@ -185,6 +185,18 @@ One setup flow, two front ends over the same steps:
 - **CLI:** `aglit` runs the same steps in a terminal, with the same names, the same
   checks and the same end state, and can be scripted.
 
+- **Adding more after the first setup.** The employee dropdown ends with the entry
+  points, so adding a computer is where people already look for employees:
+  - **"Add employee on a virtual computer"**: always shown. Creates a new VM
+    computer with its own employee. On Mac, when two VMs are already running, the
+    flow says so and offers to stop one or to create the new one stopped.
+  - **"Add employee on this Mac"** (or "this PC"): shown only while no employee
+    controls this machine yet, and never in a store build. Starts the "this
+    machine" setup with the browser extension and control permissions.
+  Wording is a proposal; Allen's originals were "Add employee with virtual machine"
+  and "Add employee that controls this device". The flow should feel like adding a
+  mini computer in the mobile app: same steps, same names, same states.
+
 Both are checked in the local release check, in dark and light, on a clean profile.
 
 ## Risks and open decisions
