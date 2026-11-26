@@ -306,8 +306,13 @@ async function main() {
             JSON.stringify(cached.aglitDesktopEnvironment) === JSON.stringify(environment)) {
           receiptCustody.sourceHead(root);
           let reusable = false;
+          // Staging deletes the staging identity's payload after its npm upload
+          // is confirmed. That receipt still proves the published bytes, so a
+          // re-run (urgent release, --rebuild) reuses it like prepare-build does;
+          // later steps already accept it (runStaging, deploy and Verify).
+          const published = environment?.environment === 'staging' && deletedAfterPublish(cached, 'staging');
           try {
-            reusable = JSON.stringify(cached.assets) === JSON.stringify(await assets(cached.directory, version));
+            reusable = published || JSON.stringify(cached.assets) === JSON.stringify(await assets(cached.directory, version));
             if (reusable && nativeAdmission) {
               require('../../../scripts/deploy/package-cd-windows-native-input.cjs').verifyBuild({
                 sourceRoot: root, source, packageName: 'desktop-app', buildReceiptPath: state, identity: nativeAdmission.identity
@@ -320,7 +325,8 @@ async function main() {
             await nativeAdmission?.verify();
             receiptFiles.unchanged(state, cachedReceipt);
             if (receiptCustody.sourceHead(root) !== source) throw Error('Native cache source changed');
-            console.log(`Reused verified desktop-app ${version}: ${cached.directory}`);
+            console.log(published ? `Reused published desktop-app ${version}; its Staging payload was deleted after the npm upload: ${cached.directory}`
+              : `Reused verified desktop-app ${version}: ${cached.directory}`);
             return;
           }
         }
