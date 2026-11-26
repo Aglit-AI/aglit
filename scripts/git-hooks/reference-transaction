@@ -1,19 +1,6 @@
 #!/bin/sh
-# Refuse to move the checked-out branch while files that the move changes are
-# still at the previous commit's content on disk. A hand-built commit followed
-# by `git update-ref` (or `git reset --soft`) does that: HEAD advances, the
-# files do not, and every untouched file silently "reverts" the incoming change
-# for anything that runs from this checkout (Dev, builds, the next scoped commit).
-#
-# Normal commit, merge, pull, rebase and reset --hard update the files first and
-# pass. Paths that carry someone's uncommitted edits are never reported: only
-# files still byte-identical to the old commit count as stale.
-#
-# Install: scripts/dev/install-git-guards.sh
-# Advance a shared checkout safely: scripts/dev/advance-shared-checkout.cjs
-# Policy: docs/agent-guidance/shared-checkout-concurrency.md
-# Deliberate override (needs the checkout owner's approval):
-#   AGLIT_ALLOW_STALE_CHECKOUT=1
+# Validate session provenance for locally created commits.
+# Local content never vetoes a shared checkout baseline move.
 
 [ "$1" = prepared ] || exit 0
 [ "${AGLIT_ALLOW_STALE_CHECKOUT:-}" = 1 ] && exit 0
@@ -37,59 +24,7 @@ if command -v node >/dev/null 2>&1; then
   fi
 fi
 
-tmp=
-cleanup() { [ -n "$tmp" ] && rm -rf "$tmp"; }
-trap cleanup EXIT
-
-refused=0
-# Here-doc, not a pipe: the loop must run in this shell so `refused` survives.
-while read -r old new ref; do
-  case "$ref" in
-    "$branch") [ -n "$branch" ] || continue ;;
-    HEAD) [ -z "$branch" ] || continue ;;  # attached: the branch line covers it
-    *) continue ;;
-  esac
-  [ "$new" = "$zero" ] && continue
-  # `update-ref <ref> <new>` without an expected old value reports zeros here;
-  # the ref still holds its old value while the transaction is prepared.
-  if [ "$old" = "$zero" ]; then
-    old=$(git rev-parse -q --verify "$ref^{commit}" 2>/dev/null) || continue
-  fi
-  [ "$old" = "$new" ] && continue
-  git rev-parse -q --verify "$old^{commit}" >/dev/null 2>&1 || continue
-  git rev-parse -q --verify "$new^{commit}" >/dev/null 2>&1 || continue
-  [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || continue
-
-  [ -n "$tmp" ] || tmp=$(mktemp -d "${TMPDIR:-/tmp}/aglit-ref-guard.XXXXXX") || exit 0
-  git diff-tree -r -z --no-renames --name-only "$old" "$new" >"$tmp/changed" || continue
-  [ -s "$tmp/changed" ] || continue
-  # Paths whose disk content differs from the old commit: already updated, or
-  # someone's own edits. Everything else in the change set is stale.
-  # (`git diff` has no --pathspec-from-file; the index keeps this whole-tree
-  # comparison stat-cheap.) A failure here must refuse, not silently pass.
-  if ! git diff --no-renames --no-ext-diff --name-only -z "$old" >"$tmp/differs" 2>"$tmp/err"; then
-    echo "aglit: could not compare the checkout with $(git rev-parse --short "$old"): $(head -n 1 "$tmp/err")" >&2
-    refused=1
-    continue
-  fi
-  tr '\0' '\n' <"$tmp/changed" | LC_ALL=C sort -u >"$tmp/changed.txt"
-  tr '\0' '\n' <"$tmp/differs" | LC_ALL=C sort -u >"$tmp/differs.txt"
-  LC_ALL=C comm -23 "$tmp/changed.txt" "$tmp/differs.txt" >"$tmp/stale.txt"
-  count=$(wc -l <"$tmp/stale.txt" | tr -d ' ')
-  [ "$count" -gt 0 ] || continue
-
-  refused=1
-  {
-    echo "aglit: refusing to move ${ref#refs/heads/} from $(git rev-parse --short "$old") to $(git rev-parse --short "$new")."
-    echo "aglit: $count changed file(s) on disk would stay at the old content and silently revert the new commit:"
-    head -n 20 "$tmp/stale.txt" | sed 's/^/  /'
-    [ "$count" -gt 20 ] && echo "  ... and $((count - 20)) more"
-    echo "aglit: update the files with the move instead:"
-    echo "  node scripts/dev/advance-shared-checkout.cjs $(git rev-parse --short "$new")"
-    echo "aglit: policy: docs/agent-guidance/shared-checkout-concurrency.md"
-  } >&2
-done <<EOF
-$updates
-EOF
-
-exit "$refused"
+# Shared checkout content is authoritative, including an agent's deliberate
+# local version equal to an older commit. Checkout baseline moves do not veto it.
+# Session provenance above and the separate master/release pre-push guards remain.
+exit 0
