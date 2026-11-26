@@ -49,25 +49,26 @@ or invite.
 
 | Area | Files | Source size |
 | --- | --- | --- |
-| `host-app/electron` (controller, setup, VM custody) | 228 | 2.85 MB |
-| `host-app/scripts`, `dev`, `native`, `schema`, other | ~150 | 1.3 MB |
-| `host-setup-shared` (contracts and setup UI shared with the runtime) | 148 | 0.93 MB |
-| Guest side in `desktop-app/electron` (customer, guest, mini computer files) | 80 | 0.57 MB |
-| Guest side in `desktop-app/api` | 51 | 0.36 MB |
+| `host-app/electron` (controller, setup, VM custody) | 228 | 2.92 MB |
+| `host-app/scripts`, `dev`, `native`, `schema`, other | 161 | 1.32 MB |
+| `host-setup-shared` (contracts and setup UI shared with the runtime) | 148 | 0.96 MB |
+| Guest side in `desktop-app/electron` (customer, guest, mini computer files) | 78 | 0.57 MB |
+| Guest side in `desktop-app/api` | 33 | 0.26 MB |
 
 About 6 MB of source exists only to run a computer inside a VM. `host-app/electron`
-by theme (file names, first match):
+by theme, as classified file by file in the
+[inventory](host-sunset-inventory.md):
 
-| Theme | Files | Size | First reading |
+| Theme | Files | Size | Reading after phase 1 |
 | --- | --- | --- | --- |
-| Windows VM (OpenVMM, guest runtime, custody, setup) | 100 | 1.15 MB | keep the engine and first-boot bootstrap; port setup; delete the rest |
-| Mac VM (Virtualization engine, ASIF disk, guest custody, CLI bootstrap) | 21 | 0.48 MB | keep engine, disk and bootstrap |
-| Older Mac paths (`mac-factory`, `tart`, `vendor`, `managed-mac-adoption`, `host-generation`) | ~30 | ~0.45 MB | believed superseded by CLI install; confirm, then delete |
-| Controller and setup shell (`controller-main`, `setup-main`, window, menus) | ~15 | ~0.3 MB | replaced by the Desktop app's own shell |
-| Accounts and provider sign-in copies | 9 | 0.07 MB | delete once sign-in happens inside the VM |
-| Viewer, stream, local proxy authorization | 6 | 0.05 MB | keep: this is the local access layer |
-| Store billing and entitlements | 2 (+ Swift) | 0.02 MB | keep for store builds |
-| Development helpers | 9 | 0.11 MB | replace with the Desktop app's dev flow |
+| Windows: OpenVMM engine, disk, first-logon bootstrap, transport, billing | 46 | 0.53 MB | keep |
+| Windows: setup flow and IPC | 5 | 0.11 MB | port |
+| Mac: Virtualization engine, ASIF disk, CLI bootstrap, transport, billing | 33 | 0.44 MB | keep |
+| Shared local access layer and VM control | 11 | 0.09 MB | keep |
+| Controller and setup shell (window, menus, profiles, storage) | 20 | 0.29 MB | port |
+| Non-Store flavors: older Mac paths (`mac-factory`, `tart`, `vendor`), managed existing-VM, self-update | 65 | 0.97 MB | not dead: still imported for flavors that are no longer released; delete once those flavors are retired |
+| Accounts and provider sign-in copies | 22 | 0.19 MB | delete once sign-in happens inside the VM |
+| Development helpers | 26 | 0.30 MB | replace with the Desktop app's dev flow |
 
 Facts that make the merge practical:
 
@@ -79,8 +80,10 @@ Facts that make the merge practical:
 - The Host imports almost nothing from the Desktop app today (10 imports); nearly
   everything shared goes through `host-setup-shared` (259 imports).
 
-Unknown until the file-by-file pass in phase 1: how much of the 2.85 MB is truly
-dead, and how much Windows code is engine versus setup.
+Phase 1 result ([inventory](host-sunset-inventory.md)): across the 649 files and
+6.03 MB in scope, 0.15 MB is already dead, 1.80 MB serves only non-Store flavors,
+2.36 MB is kept and 0.70 MB is ported. On Windows, engine and first-logon bootstrap
+are 0.45 MB and setup is 0.11 MB.
 
 ## Target design
 
@@ -193,6 +196,7 @@ Both are checked in the local release check, in dark and light, on a clean profi
   Windows runtime is published to Production.
 - **Migration.** Existing Host installs and their VMs must carry over without data
   loss.
-- **Sizing.** Weeks, not days. A real estimate follows phase 1.
+- **Sizing.** 42 to 62 engineering days for phases 2 to 5, 48 to 71 including the
+  phase 1 removals; assumptions are in the [inventory](host-sunset-inventory.md).
 - **Test devices.** Miki carries Staging, Dev and Production apps side by side,
   which confused the 2026-11-25 sign-in test. Release checks need a clean profile.
