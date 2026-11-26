@@ -1085,6 +1085,22 @@ more files and 1.9 MB of stand-alone tooling under `scripts/`, and a
 | Date | Commit | What |
 | --- | --- | --- |
 | 2026-11-26 | `20152c5beb` | Prerequisite: `packages/host-app/tsconfig.json`, a type-check-only project, so every cut below is compared against its base by the pre-merge compile check. Before it, `customer-controller-main.ts` was type-checked only through a Desktop re-export that phase 1a removed. |
+| 2026-11-26 | `dd3a433f8f` | Managed flavor, entry points: `build:managed`, `deploy:managed`, `deploy:managed-local`, `package:mac`, `package:windows`, `scripts/managed-package.cjs`, all of `scripts/managed/` and two schemas. 22 files, 2,187 lines removed. |
+| 2026-11-26 | `e6cd072978` | Managed flavor, controller: Mac adoption, Windows VirtualBox and Hyper-V viewers and recovery, employee restore and prepare modes and every `adopted` branch out of `customer-controller-main.ts` (924 to 746 lines); managed methods out of `customer-windows-guest-runtime.ts`; 12 unreachable files deleted. 15 files, 1,246 lines removed. |
+| 2026-11-26 | `2b0f7f02ac` | Managed flavor, Mac adoption: managed branches folded out of `local-mac-guest.ts`; `customer-managed-mac-adoption.ts`, its Pipeline custody adapter and contract deleted. 6 files, 587 lines removed. |
+| 2026-11-26 | `ab7bd78802` | Removed the broken root script `restore:managed-mac` and the paragraph describing it. |
+
+Checks for each code commit: the pre-merge compile check over five projects (0 new type errors)
+and an esbuild bundle of every Host entry (387 source inputs before phase 1b, 368 now). Real
+builds: the Staging Host Pipeline's Mac App Store and Windows builds both passed at
+`2131af1f67`, which contains `dd3a433f8f` and all of phase 1a. No Host run has built
+`e6cd072978` or later yet. Not run: a development Host on Mac.
+
+Still to remove for the managed flavor, because the public release check imports it: the
+managed release verification (`customer-windows-managed-release*.ts`, `managed-public-release-tools*`),
+the VirtualBox binding and bridge (`customer-windows-managed-vbox*.ts`, `customer-windows-managed-hyperv.ts`),
+`admitManagedVBox` and `verifyManagedPublicReleaseTools` in `customer-windows-guest-runtime.ts`,
+and the bridge-audit module that only adopted hosts mounted. They go with the next cut.
 
 ## Appendix A. Host tooling under `scripts/`
 
