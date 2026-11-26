@@ -16,6 +16,7 @@ type TeamNavigation = {
   select: (id: string | null) => void;
   connect?: (id: string, teamName: string) => void;
   connectionWarning?: (deviceId: string) => string | undefined;
+  rosterLabels?: { title: string; empty: string };
   mountModels?: TeamMount;
   mountFolders?: TeamMount;
   mountSessions?: TeamMount;
@@ -380,7 +381,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
         (movable.length ? picker : cancel).focus();
       }) : undefined;
       if (transfer) transfer.setAttribute('aria-label', 'Transfer a computer to ' + team.teamName);
-      return roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.', transfer);
+      return roster(navigation?.rosterLabels?.title ?? 'AI Team', deviceRoster(team.agents),
+        navigation?.rosterLabels?.empty ?? 'No AI employees yet.', transfer);
     };
 
     if (selectedId === null) {

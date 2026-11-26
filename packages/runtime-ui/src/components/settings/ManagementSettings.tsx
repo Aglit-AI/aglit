@@ -1,4 +1,6 @@
 import { accountServerFetch, browserAccountServerOrigin } from '../../config/browserAccountServer';
+import { isElectronDesktopContext } from '../../config/electron-desktop-context';
+import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
 import { resolvePublicAccountOrigin } from '../../config/publicAccountOrigin';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { createTeamAccessClient, formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
@@ -124,6 +126,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
+        rosterLabels: isElectronDesktopContext() || isPrivateNativeRuntimeView() ? undefined : {
+          title: 'SI (Super Intelligence) Team', empty: 'No SI employees yet.',
+        },
         mountFolders: mountTeamFolders,
         // Same authenticated team transport as the other team tabs; the generic client is not wired for team routes here.
         mountSessions: (host, team, signal) => mountTeamSessions(host, team, signal, async (sessionTeam, requestSignal) => {
