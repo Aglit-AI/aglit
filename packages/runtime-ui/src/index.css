@@ -920,9 +920,7 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge,
 
 .stream-preview-frame {
   border: 1px solid rgb(148 163 184 / 0.22);
-  /* Black like the live stream, in light and dark: this frame also fills the
-     stage while an employee's desktop is connecting. */
-  background: #000;
+  background: var(--aglit-new-chat-stage, var(--aglit-surface));
   box-shadow: 0 10px 24px -18px rgb(0 0 0 / 0.46);
 }
 
@@ -2177,7 +2175,7 @@ html.aglit-mobile-webview-embed
 }
 
 .aglit-new-chat-surface.is-remote-launched-desktop {
-  background: #000 !important;
+  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
 }
 
 .aglit-new-chat-surface.is-remote-launched-desktop .aglit-new-chat-grain {
@@ -2194,7 +2192,7 @@ html.aglit-mobile-webview-embed
   flex-direction: column;
   /* Hidden drawers must not scroll this frame when a composer receives focus. */
   overflow: clip;
-  background: var(--aglit-new-chat-stage, #171717) !important;
+  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
   border-color: transparent !important;
   box-shadow: none !important;
   --aglit-new-chat-panel-width: 380px;
@@ -2221,7 +2219,7 @@ html.aglit-mobile-webview-embed
   width: 100dvw !important;
   overflow: hidden !important;
   border-radius: 0 !important;
-  background: #000 !important;
+  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
 }
 
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-stage,
@@ -2297,7 +2295,7 @@ html.aglit-mobile-webview-embed
   contain: paint;
   border-radius: inherit;
   border: 0;
-  background: var(--aglit-new-chat-stage, #ececeb);
+  background: var(--aglit-new-chat-stage, var(--aglit-surface));
   box-shadow: none;
   transition:
     right 360ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -2330,7 +2328,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   overflow: hidden;
   border-radius: 20px;
   border: 0;
-  background: var(--aglit-new-chat-stage, #ececeb);
+  background: var(--aglit-new-chat-stage, var(--aglit-surface));
   box-shadow: none;
 }
 
@@ -2349,12 +2347,12 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   pointer-events: none;
 }
 
-.aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-interactive-container'],
-.aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'] {
-  border-radius: inherit;
-  overflow: hidden;
-  background: var(--aglit-new-chat-stage, #ececeb) !important;
-}
+ .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-interactive-container'],
+ .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'] {
+   border-radius: inherit;
+   overflow: hidden;
+   background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
+ }
 
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'],
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-video'] {
@@ -2429,8 +2427,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   display: flex;
   align-items: center;
   justify-content: center;
-  /* Plain black in light and dark, matching the live stream that replaces it. */
-  background: #000;
+  background: var(--aglit-new-chat-stage, var(--aglit-surface));
 }
 
 .aglit-new-chat-primary-loading-card {
@@ -2623,13 +2620,13 @@ html[data-aglit-mobile-layout='false']
   width: 100% !important;
   overflow: hidden !important;
   border-radius: 0 !important;
-  background: #000 !important;
+  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
 }
 
 html.aglit-stream-fullscreen-active,
 body.aglit-stream-fullscreen-active,
 body.aglit-stream-fullscreen-active #root {
-  background: #000 !important;
+  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -3302,7 +3299,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
     width: 100%;
     flex: 1 1 auto;
     border-radius: 0;
-    background: #000;
+    background: var(--aglit-new-chat-stage, var(--aglit-surface));
   }
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
@@ -3324,7 +3321,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
     height: 100% !important;
     width: 100% !important;
     max-width: 100% !important;
-    background: #000 !important;
+    background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
   }
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
@@ -3358,7 +3355,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
   width: 100vw;
   overflow: hidden !important;
   border-radius: 0 !important;
-  background: #000 !important;
+  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
 }
 
 .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-stage,
