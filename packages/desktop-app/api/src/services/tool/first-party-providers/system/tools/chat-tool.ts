@@ -4377,10 +4377,12 @@ export class ChatTool extends ChatInvocationTool {
               : `No eligible ${requestedProvider ? `${requestedProvider} ` : ''}account on this employee serves ${requestedModel}.`);
           }
         }
-      } catch {
+      } catch (error) {
+        const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim().slice(0, 200);
+        console.warn(`[ChatTool] Could not verify ${requestedModel} for session ${sessionId}: ${reason}`);
         if (!keepsCodexPin) {
           return this.createErrorResult(
-            `Could not verify eligibility for ${requestedModel} on this employee. The chat's model was not changed.`
+            `Could not verify eligibility for ${requestedModel} on this employee (${reason || 'unknown error'}). The chat's model was not changed.`
           );
         }
       }
