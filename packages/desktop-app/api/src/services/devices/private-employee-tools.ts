@@ -79,11 +79,29 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   // overloaded computer holds only its own slot until its timeout, instead of
   // delaying every later batch of teammates behind it.
   const queue = [...devices];
+  // A computer whose app is restarting, or a single dropped relay request, fails one
+  // read and then answers. Read it once more before reporting its employees as
+  // unavailable. A refusal (pairing, revoked key, code required) is never retried.
+  const transient = (error: unknown) => {
+    const message = error instanceof Error ? error.message : '';
+    return !/enrollment_|authentication|denied|HTTP 40[0-9]|fingerprint|Invalid private employee/i.test(message);
+  };
   const readDevice = async (device: Device) => {
     try {
-      const signal = context.abortSignal
-        ? AbortSignal.any([context.abortSignal, AbortSignal.timeout(limits.timeoutMs)]) : AbortSignal.timeout(limits.timeoutMs);
-      const page = await request(storage, device, undefined, 'listAgents', {}, signal, team);
+      const read = () => {
+        const signal = context.abortSignal
+          ? AbortSignal.any([context.abortSignal, AbortSignal.timeout(limits.timeoutMs)]) : AbortSignal.timeout(limits.timeoutMs);
+        return request(storage, device, undefined, 'listAgents', {}, signal, team);
+      };
+      const firstStarted = Date.now();
+      const page = await read().catch(async error => {
+        context.abortSignal?.throwIfAborted();
+        // A read that already used its whole budget is an offline computer, not a blip.
+        if (!transient(error) || Date.now() - firstStarted > limits.timeoutMs * 0.75) throw error;
+        await new Promise(resolve => setTimeout(resolve, 750));
+        context.abortSignal?.throwIfAborted();
+        return read();
+      });
       if (!Array.isArray(page.agents) || page.agents.length > 100) throw Error('Invalid private employee inventory');
       for (const employee of page.agents) if (typeof employee.id === 'string' && typeof employee.name === 'string')
         employees.push({ employeeId: employee.id, name: employee.name, deviceId: device.deviceId, fingerprint: device.publicKeyFingerprint, local: false });

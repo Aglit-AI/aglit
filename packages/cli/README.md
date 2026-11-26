@@ -126,7 +126,13 @@ aglit console --employee EMPLOYEE_ID --device DEVICE_ID
 ```
 
 `aglit console` opens your browser with device verification using the account
-signed in to Desktop. Enable Anywhere Access on this computer first.
+signed in to Desktop. Enable Anywhere Access on this computer first. This
+computer supplies the device verification itself, so no code is typed. The
+result reports `signed_in` once the browser profile is ready and `browser`:
+`default` for your system browser or `automation` for the Chrome profile
+connected by `aglit browser setup`. An agent's terminal uses the automation
+profile, so tabs the agent opens afterwards are already signed in. Set
+`AGLIT_CONSOLE_BROWSER=automation` or `default` to choose.
 
 With no flags it opens this computer. Use `--device` for an enrolled computer,
 `--employee` for an employee’s default device view, or both flags for a

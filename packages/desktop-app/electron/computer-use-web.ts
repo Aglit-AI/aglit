@@ -11,6 +11,9 @@ type Dependencies = {
   sessionTransfer(): Promise<{ sessionId: string; csrfToken: string }>;
   sessions: RemoteSessionService;
   open(url: string): Promise<void>;
+  /** Which browser `open` uses: the connected automation Chrome profile that
+   * agents drive, or the operating system's default browser. */
+  browser?: 'automation' | 'default';
 };
 
 /** Legacy source aliases are the same original private Dev Worker (see
@@ -140,27 +143,52 @@ export async function openComputerUseWeb(
   key.fill(0);
   try { await deps.open(url.href); }
   catch { clearTimeout(timer); await cleanup(); throw Error('Unable to open authenticated Aglit Console'); }
-  return { opened: true, url: new URL(destinationPath, consoleOrigin).href };
+  // The browser uses up this computer's local approval when its verification
+  // finishes. Wait briefly so the caller knows the browser profile is signed in
+  // before it opens its own tab. Stay well inside the CLI's 30 second reply budget.
+  let signedIn = false;
+  for (const deadline = Date.now() + 20000; !signedIn && Date.now() < deadline;) {
+    await new Promise(resolve => setTimeout(resolve, 750));
+    signedIn = !(await deps.sessions.getPendingChallengesForUser(account.email))
+      .some(value => value.challengeId === challenge.challengeId);
+  }
+  const consoleUrl = new URL(destinationPath, consoleOrigin).href;
+  return { opened: true, signed_in: signedIn, browser: deps.browser ?? 'default', url: consoleUrl,
+    next: signedIn
+      ? 'This browser profile is signed in and verified by this computer. Open ' + new URL('/', consoleOrigin).href +
+        ' or the url above in your own tab. Do not reload or reuse the sign-in tab.'
+      : 'Sign-in is still finishing in the opened tab. Check again in a few seconds; run aglit console again only if the tab shows an error.' };
+}
+
+/** True when this profile's automation Chrome is connected, so a handoff can be
+ * delivered to the browser agents drive instead of the system default browser. */
+export async function computerUseAutomationBrowserConnected(profile: string): Promise<boolean> {
+  try {
+    const { browserExtensionRuntime } = await import('../api/src/utils/browser-extension-runtime');
+    const connection = await Promise.race([browserExtensionRuntime().host.resolveConnection(profile),
+      new Promise<null>(resolve => { setTimeout(() => resolve(null), 5000).unref(); })]);
+    return Boolean(connection?.socketPath && connection.extensionId);
+  } catch { return false; }
 }
 
 /** Open Dev's encrypted handoff in the exact connected automation profile.
  * The system browser may be Safari or a different Chrome profile. Never fall
  * back to it after issuing a handoff intended for the managed browser. */
-export async function openComputerUseWebInChrome(profile: string, url: string): Promise<void> {
+export async function openComputerUseWebInChrome(profile: string, url: string, label = 'Aglit Dev Console'): Promise<void> {
   const { browserExtensionRuntime } = await import('../api/src/utils/browser-extension-runtime');
   const connection = await browserExtensionRuntime().host.resolveConnection(profile);
   const { OpenBrowserUseClient } = await import('open-browser-use-sdk');
-  const sessionId = 'aglit-dev-console-' + randomUUID();
+  const sessionId = 'aglit-console-' + randomUUID();
   const client = new OpenBrowserUseClient({ socketPath: connection.socketPath,
     sessionId, turnId: sessionId, timeoutMs: 20_000 });
   try {
     await client.request('aglit.authenticate', { token: connection.token });
     const info = await client.request('getInfo') as { version?: string; metadata?: { extensionId?: string } };
     if (info.metadata?.extensionId !== connection.extensionId)
-      throw Error('Original Dev browser extension identity changed');
-    await client.request('nameSession', { name: 'Aglit Dev Console' });
+      throw Error('Original browser extension identity changed');
+    await client.request('nameSession', { name: label });
     const tab = await client.request('createTab') as { id?: number };
-    if (typeof tab.id !== 'number' || !Number.isSafeInteger(tab.id)) throw Error('Dev browser did not create a Console tab');
+    if (typeof tab.id !== 'number' || !Number.isSafeInteger(tab.id)) throw Error('The automation browser did not create a Console tab');
     await client.request('navigateTab', { tabId: tab.id, url });
     await client.request('markHandoff', { tabId: tab.id });
   } finally { client.close(); }

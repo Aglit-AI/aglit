@@ -496,8 +496,19 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
       case 'open-web':
       case 'open-console': {
-        const { openComputerUseWeb, openComputerUseWebInChrome, resolveComputerUseWebOrigin, transferComputerUseWebSession } = await import('./computer-use-web');
-        return openComputerUseWeb({ profile, origin: () => resolveComputerUseWebOrigin(input.environment, getPublicApiBaseUrl(), getAppBaseUrl(), selectedAccountServerOrigin(), Boolean(development)), account,
+        const { openComputerUseWeb, openComputerUseWebInChrome, computerUseAutomationBrowserConnected, resolveComputerUseWebOrigin, transferComputerUseWebSession } = await import('./computer-use-web');
+        // Agents drive the connected automation Chrome profile, which is often not the
+        // system default browser. Dev always signs that profile in. Staging does when
+        // it is connected, and any environment does when the caller asks for it, so an
+        // agent's own tabs share the sign-in. Decide before a handoff is issued.
+        const automationBrowser = input.environment === 'dev' ? true
+          : input.browser === 'default' ? false
+          : input.browser === 'automation' || input.environment === 'staging'
+            ? await computerUseAutomationBrowserConnected(profile) : false;
+        if (input.browser === 'automation' && !automationBrowser)
+          throw Error('The automation Chrome profile is not connected. Run aglit browser setup, then aglit console again.');
+        const consoleLabel = 'Aglit ' + (input.environment === 'dev' ? 'Dev ' : input.environment === 'staging' ? 'Staging ' : '') + 'Console';
+        return openComputerUseWeb({ profile, browser: automationBrowser ? 'automation' : 'default', origin: () => resolveComputerUseWebOrigin(input.environment, getPublicApiBaseUrl(), getAppBaseUrl(), selectedAccountServerOrigin(), Boolean(development)), account,
           device: async () => {
             const config = await settings.getSettings();
             const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
@@ -515,8 +526,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
               throw Error('Account changed during browser authorization');
             return result;
           },
-          sessions: container.resolve(RemoteSessionService), open: url => input.environment === 'dev'
-            ? openComputerUseWebInChrome(profile, url) : shell.openExternal(url),
+          sessions: container.resolve(RemoteSessionService), open: url => automationBrowser
+            ? openComputerUseWebInChrome(profile, url, consoleLabel) : shell.openExternal(url),
         }, { employeeId: input.employee_id, deviceId: input.device_id });
       }
       case 'status': return status(input.repair_activity === 'true');
