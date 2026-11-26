@@ -1515,12 +1515,14 @@ function createDevicePipelineService(options = {}) {
   // Expected time until every running step has closed, from each step's last
   // successful duration in its pipeline. null when it cannot be predicted (a
   // step with no such history, an interrupted or repair-held step, a held
-  // source). Advisory only: it times an installed-update hold and never
+  // source, or a step already running longer than it last took: an overrun
+  // says nothing about when it ends, and reporting 0 would start a hold behind
+  // it). Advisory only: it times an installed-update hold and never
   // replaces the owner check that the hold itself performs.
   function longestOwnerRemainingMs(owners){
     let longest=0;
     for(const owner of owners){
-      if(!owner.runId||owner.reference?.heldUnknown)return null;
+      if(!owner||!owner.runId||owner.reference?.heldUnknown)return null;
       try{
         const value=state.pipelines[owner.pipelineId],run=getRunRecord(owner.pipelineId,owner.runId);
         const command=run.commands.find(item=>item.attempts.some(attempt=>attempt.id===owner.attemptId));
@@ -1533,8 +1535,9 @@ function createDevicePipelineService(options = {}) {
           const done=[...(earlier.commands.find(item=>item.id===command.id)?.attempts||[])].reverse().find(item=>item.status==='succeeded'&&item.startedAt&&item.completedAt);
           if(done){expected=Date.parse(done.completedAt)-Date.parse(done.startedAt);break;}
         }
-        if(!Number.isFinite(expected)||expected<0)return null;
-        longest=Math.max(longest,expected-(Date.now()-startedAt),0);
+        const elapsed=Date.now()-startedAt;
+        if(!Number.isFinite(expected)||expected<0||elapsed<0||elapsed>expected)return null;
+        longest=Math.max(longest,expected-elapsed);
       }catch{return null;}
     }
     return longest;

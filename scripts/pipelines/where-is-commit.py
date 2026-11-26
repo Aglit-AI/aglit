@@ -15,7 +15,13 @@ collect-fleet-pipeline-state.sh) and prints, for the commit:
      commit, and a downloaded update that is waiting to restart (with the reason).
 
 "Contains" is decided with the local git history (git merge-base --is-ancestor),
-so the checkout needs the commit; origin is fetched first unless --no-fetch.
+so the checkout needs the commit.
+
+Side effects, all local to where you run it:
+  - it runs `git fetch origin` in this checkout first (remote refs only; no
+    branch, index or file changes). Pass --no-fetch to skip it.
+  - ssh uses BatchMode and StrictHostKeyChecking=accept-new, so a host seen for
+    the first time is added to your known_hosts (a changed key still refuses).
 Nothing is written on any device. It prints no secrets.
 
 Device mode (used over ssh by the command above): python3 - --probe [hours]
