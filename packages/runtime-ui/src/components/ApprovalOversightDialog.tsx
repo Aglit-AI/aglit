@@ -301,7 +301,7 @@ function OversightRequest({ row, busy, chrome, onDecision, onReplyBusyChange, on
   const preview = resolveApprovalPreview(pending, { sessionIdForStreams: sessionId, liveStreams: read.streams, resolveFrame: scopeAsset });
   return <>
     <ApprovalCard approval={pending} question={question} preview={preview} header={chrome.header}
-      canDecide={row.canApprove} busy={busy} denialReason={row.denialReason}
+      canDecide busy={busy}
       onApprove={() => void onDecision(row, 'approve')} onReject={reason => void onDecision(row, 'reject', reason)}
       onDetails={() => setDetails(true)}
       frame={stage} />
@@ -438,7 +438,7 @@ export function NotificationAttentionDialog({
   };
 
   const decide = async (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => {
-    if (inFlight.current || oversightKey(row) !== currentKey || !row.canApprove) return;
+    if (inFlight.current || oversightKey(row) !== currentKey) return;
     playHaptic(action === 'approve' ? 'success' : 'warning');
     sendInBackground(row, async () => {
       const outcome = await onDecision(row, action, reason);

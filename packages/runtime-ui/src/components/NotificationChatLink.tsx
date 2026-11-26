@@ -30,8 +30,10 @@ export function NotificationChatLink({ deviceId, employeeId, sessionId, href, ta
   const { data: task } = usePersistedTaskMetadata({ taskId: linkedTaskId, sessionId, employeeId, deviceId,
     enabled: Boolean(linkedTaskId) && !(ticketId && taskName) });
   const title = taskName?.trim() || task?.title?.trim();
-  const label = title ? [ticketId || task?.ticketLabel, title].filter(Boolean).join(' · ')
-    : chat.data?.title?.trim() || 'Chat';
+  const name = title || chat.data?.title?.trim() || 'Chat';
+  const shortName = name.split(/\r?\n/, 1)[0].trim();
+  const headerName = shortName.length > 80 ? `${shortName.slice(0, 79).trimEnd()}…` : shortName;
+  const label = [ticketId || task?.ticketLabel, headerName].filter(Boolean).join(' · ');
   return <NotificationChatTitleLink href={href} label={label} onOpen={onOpen} compact={compact} />;
 }
 
