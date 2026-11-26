@@ -330,19 +330,12 @@ body,
   line-height: 1;
 }
 
-html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge {
+html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge,
+.aglit-count-badge.aglit-notification-count-badge {
   position: absolute;
-  top: 0;
-  right: auto;
-  left: calc(100% - 3px);
-  transform: translateY(-40%);
-  min-width: 10px;
-  height: 10px !important;
-  padding: 0 2px;
-  border-radius: 999px;
+  top: -5px;
+  right: -6px;
   background: #dc2626;
-  font-size: 8px;
-  white-space: nowrap;
   pointer-events: none;
 }
 
