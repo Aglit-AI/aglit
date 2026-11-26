@@ -467,7 +467,11 @@ export class PasswordsTool extends BaseTool {
         : { success: false, website, username, reason: 'credential_not_configured' };
       return { content: [{ type: 'text', text: passwordResultText(result) }], isError: false,
         _meta: { toolName: this.name, result } };
-    } catch {
+    } catch (error) {
+      // Nothing is saved on this computer, and a team computer that might hold a
+      // shared copy could not be asked. Say so instead of a generic failure.
+      if (error instanceof Error && error.message.startsWith('Enrolled credential source unavailable'))
+        return this.createErrorResult('No saved credential for this account is on this computer, and at least one team computer could not be asked for a shared copy (it is offline or not paired with this computer). Treat the credential as not saved here: use another sign-in route, save it on this computer, or retry when that computer is reachable.');
       return this.createErrorResult('Saved credential unavailable. Check its configuration and enrolled source connection.');
     }
   }
@@ -596,7 +600,14 @@ export class PasswordsTool extends BaseTool {
         const result = credential ? { success:true, website, username:requested ?? '', ...credential,
           team_id:teamId, source_device_id:getLocalSessionDeviceId() } :
           {success:false, website, username:requested ?? '', reason:'credential_not_configured'};
-        return {content:[{type:'text',text:passwordResultText(result)}],isError:false,
+        // The requesting computer reads the value from the structured result on the
+        // signed channel. The visible text, which a model or a chat history can see,
+        // never carries it: a caller with a chat uses get and its protected reference.
+        const { password: _withheld, ...visible } = result as typeof result & { password?: string };
+        const text = credential
+          ? JSON.stringify({ ...visible, shared: true, next: 'Use action get for a credential_id, then a protected fill.' })
+          : passwordResultText(result);
+        return {content:[{type:'text',text}],isError:false,
           _meta:{toolName:this.name,...(credential?{sensitive:true}:{}),result}};
       } catch (error) {
         // Name the failed scope check. Only these fixed messages are shown; others can carry secret bytes.

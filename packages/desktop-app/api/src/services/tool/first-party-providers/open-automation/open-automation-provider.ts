@@ -27,6 +27,15 @@ import { emitEventToSession } from '../../../chat/chat-orchestrator-service';
 
 const credentialIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Hosts a saved website credential may be filled on: the site it was saved
+ * for and its subdomains. Service aliases map to their sign-in host. A name
+ * that is not a host (an app or device service) has no browser page. */
+function credentialSiteHosts(website: string): string[] {
+  if (website === 'google') return ['accounts.google.com'];
+  if (website === 'github' || website === 'vercel') return [website + '.com'];
+  return /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::\d{1,5})?$/.test(website) ? [website] : [];
+}
+
 function credentialFillResult(status: string) {
   const result = { success: status === 'filled', status };
   return { content: [{ type: 'text' as const, text: JSON.stringify(result) }],
@@ -296,8 +305,10 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
                 !URL.canParse(origin) || new URL(origin).origin !== origin)
               throw Error('expected_origin must be an HTTPS origin without a path.');
           }
+          const siteHosts = credentialSiteHosts(reference.website);
+          if (!siteHosts.length) return credentialFillResult('site_mismatch');
           const result = await this.browserService.fillSavedPassword(context.employeeId, context.sessionId,
-            args.tab_id, args.expected_origin, args.selector, reference.consume, context.abortSignal, () => this.authorize(name, context));
+            args.tab_id, args.expected_origin, args.selector, reference.consume, context.abortSignal, () => this.authorize(name, context), siteHosts);
           return credentialFillResult(result.status);
         }
         if (process.platform !== 'darwin') return credentialFillResult('secure_input_unavailable');
