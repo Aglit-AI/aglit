@@ -44,9 +44,12 @@ function closeRun(value, run) {
 // A `build:production` step whose only consumers are closed, unapproved manual
 // gates: Desktop's production build, which exists for the Production approval
 // behind it. Nothing else matches (other pipelines' production builds feed a
-// step that runs without approval).
+// step that runs without approval). Limited to packages/desktop-app, the scope
+// of deployCandidate's "prerequisites in the same run" guard: that guard is
+// what keeps a closed run's unbuilt candidate from being deployed without
+// --rebuild, and another package would not have it.
 function isPreGateBuild(value, run, node, isRunPromoted) {
-  if (node?.command !== 'build:production') return false;
+  if (node?.command !== 'build:production' || (node.packageSource ?? run.packagePath) !== 'packages/desktop-app') return false;
   const after = run.nodes.filter(item => item.needs.includes(node.key));
   return after.length > 0 && after.every(item => item.manualApproval === true &&
     (value.gates?.[item.key] ?? item.enabledByDefault) === false && !isRunPromoted(run, item.key));

@@ -599,9 +599,17 @@ function createDevicePipelineService(options = {}) {
     for(const id of openRunIds(value)){
       if(id===run.id)continue;
       let other;try{other=getRunRecord(value.id,id);}catch{continue;}
-      if(other.sourceCommit===run.sourceCommit||other.cancelRequestedAt||!(Date.parse(other.createdAt)>Date.parse(run.createdAt)))continue;
+      if(other.sourceCommit===run.sourceCommit||!(Date.parse(other.createdAt)>Date.parse(run.createdAt)))continue;
       if(openRuns.isParkedRun(value,other,{isRunPromoted,isRepairActive}))continue;
-      if(other.commands.some(item=>['pending','running'].includes(item.status)&&other.nodes.find(plan=>plan.key===item.id)?.branch===node.branch))return true;
+      // The scheduler's own lane rule: a cancelling run still holds the lanes
+      // where its admitted step is closing, so the set-aside build waits for it.
+      const busy=openRuns.busyBranches(value,other,{isRunPromoted,isRepairActive});
+      if(busy){if(busy.has(node.branch))return true;continue;}
+      // busyBranches treats a deployment run as holding every lane. Judge it by
+      // its own steps in this lane, with the same cancelling rule.
+      const inLane=item=>other.nodes.find(plan=>plan.key===item.id)?.branch===node.branch;
+      const closing=item=>item.status==='running'||item.attempts.some(attempt=>attempt.closureConfirmed!==true);
+      if(other.commands.some(item=>inLane(item)&&(closing(item)||!other.cancelRequestedAt&&item.status==='pending')))return true;
     }
     return false;
   }
@@ -1236,7 +1244,12 @@ function createDevicePipelineService(options = {}) {
     for(const node of run.nodes){
       if(run.deployment?.stage===node.key)continue;
       const command=run.commands.find(item=>item.id===node.key);
+      // An approved stage is kept, and so are the steps it needs: a production
+      // build set aside for a newer commit must still run once Production is
+      // approved, even if it got no attempt before the newer run reached the
+      // same step (a controller update hold, an admission hold, a runner away).
       if(command?.status!=='pending'||command.attempts.length||command.cancelRequestedAt||isRunPromoted(run,node.key)||
+        run.nodes.some(item=>item.needs.includes(node.key)&&isRunPromoted(run,item.key))||
         command.retainedRetryAttemptId||isRepairActive(command.repair))continue;
       const reached=newer.find(other=>{
         const theirs=other.commands.find(item=>item.id===node.key),plan=other.nodes.find(item=>item.key===node.key);
