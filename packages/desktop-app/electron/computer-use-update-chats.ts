@@ -134,14 +134,14 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     }
   }
 
-  function inspect(chat: Omit<InterruptedChat, 'threadId'>) {
+  function inspect(chat: Omit<InterruptedChat, 'threadId'>, includePending = false) {
     const sessionPath = resolveSessionPath(storage, chat);
     const config = readSessionConfig(sessionPath);
     const terminal = readSessionTerminalReason(chat.sessionId, chat.employeeId, sessionPath, chat.startedAt);
     if (!config || config.pausedByUser || config.awaitingUserMessage ||
         config.hiddenUntilUserMessage || terminal || wasSessionUserCancelled(chat.sessionId) ||
-        wasSessionClarificationRequested(chat.sessionId) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
-        container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId)) return null;
+        (!includePending && wasSessionClarificationRequested(chat.sessionId)) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
+        (!includePending && container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId))) return null;
     return { sessionPath, threadId: readCodexNativeSessionId(sessionPath),
       taskRunId: typeof config.taskRunId === 'string' ? config.taskRunId : null,
       completedAt: config.terminalReason === 'completed' ? config.terminalAt : null };
@@ -226,7 +226,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
       if (stopped) return;
       let retryDelay: number | undefined;
       try {
-        const current = inspect(chat);
+        const current = inspect(chat, true);
         if (!current || current.threadId !== chat.threadId) {
           remove(chat);
           continue;
@@ -241,7 +241,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         const approvals = container.resolve(PausedToolService);
         await approvals.ensureStorageLoaded();
         if (stopped) return;
-        const fresh = inspect(chat);
+        const fresh = inspect(chat, true);
         if (fresh?.threadId !== chat.threadId) {
           remove(chat);
           continue;
@@ -326,7 +326,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           (turn.status !== 'active' && turn.status !== 'starting') || turn.pausedByUser ||
           turn.awaitingUserMessage || turn.prewarm) continue;
       const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime };
-      const threadId = inspect(chat)?.threadId;
+      const threadId = inspect(chat, true)?.threadId;
       if (threadId) chats.set(chat.sessionId, {
         ...chat, threadId, ...retryState(chats.get(chat.sessionId), threadId),
       });
@@ -346,7 +346,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         const chats = new Map(read().map(chat => [chat.sessionId, chat]));
         for (const chat of interrupted) {
           if ((chats.get(chat.sessionId)?.startedAt ?? 0) >= chat.startedAt) continue;
-          const current = inspect(chat);
+          const current = inspect(chat, true);
           if (current?.threadId) chats.set(chat.sessionId, {
             ...chat, threadId: current.threadId, ...retryState(chats.get(chat.sessionId), current.threadId),
           });
