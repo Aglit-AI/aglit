@@ -1512,6 +1512,33 @@ function createDevicePipelineService(options = {}) {
     }
     return {count,items};
   }
+  // Expected time until every running step has closed, from each step's last
+  // successful duration in its pipeline. null when it cannot be predicted (a
+  // step with no such history, an interrupted or repair-held step, a held
+  // source). Advisory only: it times an installed-update hold and never
+  // replaces the owner check that the hold itself performs.
+  function longestOwnerRemainingMs(owners){
+    let longest=0;
+    for(const owner of owners){
+      if(!owner.runId||owner.reference?.heldUnknown)return null;
+      try{
+        const value=state.pipelines[owner.pipelineId],run=getRunRecord(owner.pipelineId,owner.runId);
+        const command=run.commands.find(item=>item.attempts.some(attempt=>attempt.id===owner.attemptId));
+        const startedAt=Date.parse(command?.attempts.find(item=>item.id===owner.attemptId)?.startedAt);
+        if(!value||!command||!Number.isFinite(startedAt))return null;
+        let expected=null;
+        for(const runId of [...(value.runIds||[])].reverse().slice(0,12)){
+          if(runId===run.id)continue;
+          let earlier;try{earlier=getRunRecord(value.id,runId);}catch{continue;}
+          const done=[...(earlier.commands.find(item=>item.id===command.id)?.attempts||[])].reverse().find(item=>item.status==='succeeded'&&item.startedAt&&item.completedAt);
+          if(done){expected=Date.parse(done.completedAt)-Date.parse(done.startedAt);break;}
+        }
+        if(!Number.isFinite(expected)||expected<0)return null;
+        longest=Math.max(longest,expected-(Date.now()-startedAt),0);
+      }catch{return null;}
+    }
+    return longest;
+  }
   async function controllerDrainInspection(){
     const working=workingRunCount();
     const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners)),operationInFlight=Boolean(ticking)||mutationsPending>0,drainId=state.controllerDrain?.drainId||null,stateSha256=digest(JSON.stringify(state));
@@ -1523,7 +1550,7 @@ function createDevicePipelineService(options = {}) {
       if(state.controllerDrain?.drainId!==drainId||ticking||mutationsPending||digest(JSON.stringify(state))!==stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Controller state changed during owner transfer');
       controllerTransfer={drainId,stateSha256,ownersSha256,proofSha256:proof.proofSha256,owners};
     }catch(error){controllerTransfer=undefined;transferError='Original owner references require verified parent custody before controller handoff';}}
-    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length,workingRuns:working.count,workingRunItems:working.items};
+    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length,workingRuns:working.count,workingRunItems:working.items,longestOwnerRemainingMs:longestOwnerRemainingMs(owners)};
   }
   function beginControllerDrain(){if(!state.controllerDrain){controllerTransfer=undefined;state.controllerDrain={drainId:crypto.randomUUID(),requestedAt:now()};save();}return clone(state.controllerDrain);}
   function cancelControllerDrain(drainId){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drainId||''))throw Error('Exact original drain identifier required');if(state.controllerDrain?.drainId!==drainId||state.controllerDrain.closedAt||read(path.join(stateRoot,'controller-handoffs',drainId+'.json'),null))throw Error('Only an unclosed original controller drain can be cancelled');delete state.controllerDrain;controllerTransfer=undefined;save();return {stateSha256:digest(JSON.stringify(state))};}
