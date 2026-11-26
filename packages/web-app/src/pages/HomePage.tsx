@@ -2239,12 +2239,12 @@ function MarketingHomePage() {
                   {loginOptions.loading ? <p role="status">Loading sign-in options…</p> : null}
                   {loginOptions.error ? <p role="alert">{loginOptions.error} <button type="button" onClick={loginOptions.reload}>Retry</button></p> : null}
                   {loginOptions.providers.map(provider => <Fragment key={provider.id}>
-                  {provider.protocol === 'oidc' ? <button type="button" onClick={() => window.location.assign(loginOrigin + '/auth/providers/' + encodeURIComponent(provider.id) + '/start')} className="flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50">{provider.id === 'tailscale' ? <TailscaleIcon/> : provider.iconUrl ? <img src={provider.iconUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4"/> : null}Continue with {provider.displayName}</button> : null}
+                  {provider.protocol === 'oidc' ? <button type="button" onClick={() => window.location.assign(loginOrigin + '/auth/providers/' + encodeURIComponent(provider.id) + '/start')} className="home-signin-provider flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50">{provider.id === 'tailscale' ? <TailscaleIcon/> : provider.iconUrl ? <img src={provider.iconUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4"/> : null}Continue with {provider.displayName}</button> : null}
                   {provider.protocol === 'native' && provider.id === 'email' ? (
                   <button
                     type="button"
                     onClick={openLoginEmailDialog}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50"
+                    className="home-signin-provider flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50"
                   >
                     <span>Email</span>
                   </button>
@@ -2256,10 +2256,11 @@ function MarketingHomePage() {
                         void startLoginSignIn('google');
                       }}
                       disabled={loginAuthProvider !== null}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50 disabled:opacity-60"
+                      aria-busy={loginAuthProvider === 'google'}
+                      className="home-signin-provider flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50 disabled:opacity-60"
                     >
                       {loginAuthProvider === 'google' ? (
-                        <div className="h-4 w-4 animate-spin rounded-lg border-2 border-black border-t-transparent" />
+                        <div className="home-signin-spinner h-4 w-4 animate-spin rounded-lg" />
                       ) : (
                         <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                           <path
@@ -2290,10 +2291,11 @@ function MarketingHomePage() {
                         void startLoginSignIn('apple');
                       }}
                       disabled={loginAuthProvider !== null}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-black bg-black px-4 py-2.5 text-sm font-medium text-white transition hover:bg-neutral-800 disabled:opacity-60"
+                      aria-busy={loginAuthProvider === 'apple'}
+                      className="home-signin-provider flex w-full items-center justify-center gap-2 rounded-lg border border-black bg-black px-4 py-2.5 text-sm font-medium text-white transition hover:bg-neutral-800 disabled:opacity-60"
                     >
                       {loginAuthProvider === 'apple' ? (
-                        <div className="h-4 w-4 rounded-lg border-2 border-white border-t-transparent animate-spin" />
+                        <div className="home-signin-spinner h-4 w-4 animate-spin rounded-lg" />
                       ) : (
                         <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                           <path

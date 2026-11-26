@@ -298,6 +298,22 @@ html .tour-dialog-phone, html .tour-dialog-proof { background: var(--aglit-color
 :root.dark .home-page .aglit-auth-surface button.bg-black:hover { background-color: #e5e5e5; }
 :root.dark .home-page .aglit-auth-surface button.bg-black svg path { fill: #000; }
 :root.dark .home-page .aglit-auth-surface button.bg-black .border-white { border-color: #000; border-top-color: transparent; }
+/* Sign in or sign up: in dark appearance every provider is the same raised
+   button. The one that was chosen shows progress; the others are unavailable. */
+.home-page .home-signin-spinner { border: 2px solid currentColor; border-top-color: transparent; }
+.home-page .home-signin-provider:disabled { cursor: not-allowed; opacity: 0.45; }
+.home-page .home-signin-provider[aria-busy='true'] { cursor: progress; opacity: 1; }
+:root.dark .home-page .aglit-auth-surface button.home-signin-provider {
+  background-color: var(--aglit-color-raised);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+:root.dark .home-page .aglit-auth-surface button.home-signin-provider:hover:not(:disabled),
+:root.dark .home-page .aglit-auth-surface button.home-signin-provider[aria-busy='true'] {
+  background-color: var(--aglit-color-raised);
+  border-color: var(--aglit-color-secondary);
+}
+:root.dark .home-page .aglit-auth-surface button.home-signin-provider.bg-black svg path { fill: currentColor; }
 .home-page .home-signin-status { color: var(--aglit-color-secondary); }
 :root.dark .home-page .home-signin-card {
   background: rgb(var(--aglit-color-surface-rgb) / 0.85);
