@@ -1,6 +1,7 @@
 import { MOBILE_TERMS_URL, MOBILE_PRIVACY_URL } from '../config/mobileRuntimeConfig';
 import type { PublicApiSchema } from '@aglit-ai/types';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useDevicePalette } from '../styles/devicePalette';
 import { useMobileLegalDocuments } from './MobileLegalDocuments';
 import { ActivityIndicator, Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import subscriptionCopy from '../../host-setup-shared/src/ui/subscription-copy.json';
@@ -26,6 +27,8 @@ type Props = {
 /** One presentation for iOS and Android; billing and account access stay in the gate. */
 export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, busy, requiresSignIn, canRestore, error, productTitle, price, freePeriod, onClose, onSubscribe, onRestore, onSwitchAccounts }: Props) {
   const openLegalDocument = useMobileLegalDocuments();
+  const palette = useDevicePalette();
+  const s = useMemo(() => createStyles(palette), [palette]);
   const [linkError, setLinkError] = useState('');
   const open = async (url: string) => {
     if (openLegalDocument(url)) { setLinkError(''); return; }
@@ -53,7 +56,7 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
       </> : <Text style={s.details}>{checking ? 'Checking your subscription…' : 'Store pricing is currently unavailable. Reload plans to try again.'}</Text>}
       <TouchableOpacity accessibilityRole="button" accessibilityLabel={subscribeLabel} disabled={checking || busy}
         style={[s.primary, (checking || busy) && s.disabled]} onPress={onSubscribe}>
-        {checking || busy ? <ActivityIndicator color="#ffffff" /> : null}
+        {checking || busy ? <ActivityIndicator color={palette.onAction} /> : null}
         <Text style={s.primaryText}>{subscribeLabel}</Text>
       </TouchableOpacity>
       <Text style={s.details}>Renews monthly unless cancelled. Payment is charged to your store account. Cancel in your store subscription settings before renewal to avoid the next charge.</Text></>}
@@ -79,24 +82,24 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
     {linkError ? <Text accessibilityRole="alert" style={s.error}>{linkError}</Text> : null}
   </ScrollView></SafeAreaView>;
 }
-const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#ffffff' },
+const createStyles = (palette: ReturnType<typeof useDevicePalette>) => StyleSheet.create({
+  page: { flex: 1, backgroundColor: palette.canvas },
   navigation: { alignSelf: 'center', width: '100%', maxWidth: 420, paddingHorizontal: 12, paddingTop: 4 },
   content: { flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 420, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 24, gap: 22 },
   section: { gap: 10 },
-  title: { fontSize: 28, lineHeight: 34, fontWeight: '700', color: '#000000' },
-  description: { fontSize: 16, lineHeight: 23, color: '#000000' },
-  details: { fontSize: 13, lineHeight: 19, color: '#000000' },
-  price: { fontSize: 24, lineHeight: 30, fontWeight: '600', color: '#000000' },
-  primary: { minHeight: 52, paddingHorizontal: 18, paddingVertical: 14, borderRadius: 8, backgroundColor: '#000000', flexDirection: 'row', gap: 10, justifyContent: 'center', alignItems: 'center' },
-  primaryText: { fontSize: 16, fontWeight: '600', color: '#ffffff' },
+  title: { fontSize: 28, lineHeight: 34, fontWeight: '700', color: palette.text },
+  description: { fontSize: 16, lineHeight: 23, color: palette.text },
+  details: { fontSize: 13, lineHeight: 19, color: palette.secondary },
+  price: { fontSize: 24, lineHeight: 30, fontWeight: '600', color: palette.text },
+  primary: { minHeight: 52, paddingHorizontal: 18, paddingVertical: 14, borderRadius: 8, backgroundColor: palette.action, flexDirection: 'row', gap: 10, justifyContent: 'center', alignItems: 'center' },
+  primaryText: { fontSize: 16, fontWeight: '600', color: palette.onAction },
   disabled: { opacity: 0.45 },
-  error: { fontSize: 13, lineHeight: 19, color: '#000000' },
+  error: { fontSize: 13, lineHeight: 19, color: palette.danger },
   actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
   action: { minHeight: 44, justifyContent: 'center' },
-  actionText: { fontSize: 14, color: '#000000', textDecorationLine: 'underline' },
+  actionText: { fontSize: 14, color: palette.link, textDecorationLine: 'underline' },
   back: { minWidth: 44, minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', alignItems: 'center' },
-  backIcon: { fontSize: 36, lineHeight: 40, color: '#000000' },
-  legal: { fontSize: 12, lineHeight: 18, color: '#000000', textAlign: 'center' },
-  legalLink: { color: '#000000', textDecorationLine: 'underline' },
+  backIcon: { fontSize: 36, lineHeight: 40, color: palette.text },
+  legal: { fontSize: 12, lineHeight: 18, color: palette.secondary, textAlign: 'center' },
+  legalLink: { color: palette.link, textDecorationLine: 'underline' },
 });

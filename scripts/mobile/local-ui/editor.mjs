@@ -1,27 +1,48 @@
 import { EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightSpecialChars, drawSelection } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, deleteCharBackward, deleteCharForward, cursorCharLeft, cursorCharRight, cursorLineUp, cursorLineDown, selectAll, insertNewlineAndIndent } from '@codemirror/commands';
-import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import { syntaxHighlighting, defaultHighlightStyle, HighlightStyle } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
 import { javascript } from '@codemirror/lang-javascript';
 import { html } from '@codemirror/lang-html';
 import { json } from '@codemirror/lang-json';
 
 const token = window.__AGLIT_RENDERER_TOKEN__, editable = new Compartment(), language = new Compartment();
+const appearance = new Compartment();
+const darkHighlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.operator, tags.atom, tags.bool], color: 'var(--accent)' },
+  { tag: [tags.string, tags.regexp, tags.url], color: 'var(--success)' },
+  { tag: [tags.number, tags.constant(tags.name)], color: 'var(--warning)' },
+  { tag: tags.comment, color: 'var(--secondary)' },
+  { tag: tags.invalid, color: 'var(--danger)' },
+]);
+const appearanceExtensions = dark => [
+  syntaxHighlighting(dark ? darkHighlight : defaultHighlightStyle),
+  EditorView.theme({}, { dark }),
+];
 let applying = false, currentLanguage = '';
 const post = payload => window.ReactNativeWebView.postMessage(JSON.stringify({ version: 1, token, ...payload }));
 const editor = new EditorView({ parent: document.getElementById('root'), state: EditorState.create({
-  extensions: [lineNumbers(), highlightActiveLine(), highlightSpecialChars(), drawSelection(), history(), syntaxHighlighting(defaultHighlightStyle),
+  extensions: [lineNumbers(), highlightActiveLine(), highlightSpecialChars(), drawSelection(), history(), appearance.of(appearanceExtensions(false)),
     keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]), language.of([]),
     editable.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
     EditorState.changeFilter.of(transaction => transaction.newDoc.length <= 262144),
     EditorView.contentAttributes.of({ 'aria-label': 'File contents', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' }),
-    EditorView.theme({ '&': { height: '100%', fontSize: '14px' }, '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, Menlo, monospace' },
-      '.cm-content': { minHeight: '100%', padding: '12px 0' }, '.cm-gutters': { backgroundColor: '#f8fafc', color: '#64748b', borderRight: '1px solid #e2e8f0' } }),
+    EditorView.theme({ '&': { height: '100%', fontSize: '14px', backgroundColor: 'var(--canvas)', color: 'var(--text)' }, '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, Menlo, monospace' },
+      '.cm-content': { minHeight: '100%', padding: '12px 0', caretColor: 'var(--text)' }, '.cm-cursor': { borderLeftColor: 'var(--text)' },
+      '.cm-gutters': { backgroundColor: 'var(--raised)', color: 'var(--secondary)', borderRight: '1px solid var(--border)' } }),
     EditorView.updateListener.of(update => { if (update.docChanged && !applying) post({ type: 'change', value: editor.state.doc.toString() }); }),
   ],
 }) });
 window.__aglitRendererReceive = message => {
   if (message?.token !== token) return;
+  if (message.type === 'appearance') {
+    const style = document.documentElement.style;
+    style.colorScheme = message.dark ? 'dark' : 'light';
+    for (const [name, color] of Object.entries(message.colors)) style.setProperty(`--${name}`, color);
+    editor.dispatch({ effects: appearance.reconfigure(appearanceExtensions(message.dark)) });
+    return;
+  }
   if (message.type === 'read' && typeof message.id === 'string') { post({ type: 'value', id: message.id, value: editor.state.doc.toString() }); return; }
   if (message.type === 'focus') { editor.focus(); return; }
   // Closed commands act only on this editor's existing selection, never arbitrary JS.

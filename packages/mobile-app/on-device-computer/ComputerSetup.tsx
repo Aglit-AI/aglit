@@ -4,9 +4,10 @@ import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import type { OnDeviceComputer } from './runtime';
 import { InputPressable as Pressable } from './DesktopInputSurface';
 import { InputTextField } from './InputTextField';
-import { computerStyles as s } from './styles';
+import { useComputerStyles } from './styles';
 
 export function ComputerSetup({ computer, onDone, onClose }: { computer: OnDeviceComputer; onDone: () => void; onClose: () => void }) {
+  const s = useComputerStyles();
   const initial = computer.state();
   const [step, setStep] = useState(0);
   const [name, setName] = useState(initial.name);

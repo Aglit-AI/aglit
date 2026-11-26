@@ -10,9 +10,10 @@ import { DesktopHome, DesktopDock, DesktopWallpaper, WindowBar, desktopStyles, t
 import { ComputerBrowser } from './ComputerBrowser';
 import { TerminalDisplay, type TerminalDisplayHandle } from './TerminalDisplay';
 import { useDesktopInputRegistration } from './DesktopInputSurface';
-import { computerStyles as s } from './styles';
+import { useComputerStyles } from './styles';
 
 export function OnDeviceComputerPage({ onClose }: { onClose: () => void }) {
+  const s = useComputerStyles();
   const [computer, setComputer] = useState<OnDeviceComputer | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -33,6 +34,7 @@ export function OnDeviceComputerPage({ onClose }: { onClose: () => void }) {
 }
 
 export function ComputerDesktop({ browserLink, onBrowserLinkHandled, computer, onClose, onConfigured, onSetup, onMinimize, onWindowSurface, active = true }: { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void; onSetup?: () => void; onMinimize?: () => void; onWindowSurface?(surface: WindowSurface | null): void; active?: boolean }) {
+  const s = useComputerStyles();
   const [state, setState] = useState<OnDeviceComputerState>(computer.state());
   const [setup, setSetup] = useState(!state.configured && !onSetup);
   const [desktop, setDesktop] = useState(computer.desktopState());
@@ -112,7 +114,7 @@ export function ComputerDesktop({ browserLink, onBrowserLinkHandled, computer, o
     <View ref={windowView} collapsable={false} onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
       setWindowSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
-    }} style={[desktopStyles.window, !maximized && desktopStyles.restoredWindow, !tab && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} pointerEvents={tab ? 'auto' : 'none'} accessibilityElementsHidden={!tab} importantForAccessibility={tab ? 'auto' : 'no-hide-descendants'}>
+    }} style={[desktopStyles.window, s.windowSurface, !maximized && desktopStyles.restoredWindow, !tab && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} pointerEvents={tab ? 'auto' : 'none'} accessibilityElementsHidden={!tab} importantForAccessibility={tab ? 'auto' : 'no-hide-descendants'}>
       <WindowBar title={tab ? tab[0].toUpperCase() + tab.slice(1) : ''}
         closeFullScreen={active ? onMinimize ?? onClose : undefined}
         close={() => { if (tab) controlWindow(tab, 'close'); }} minimize={() => { if (tab) controlWindow(tab, 'minimize'); }} maximize={() => { if (tab) controlWindow(tab, maximized ? 'restore' : 'maximize'); }}

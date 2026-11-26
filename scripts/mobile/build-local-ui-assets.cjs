@@ -38,7 +38,7 @@ function document(kind, css) {
   const code = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
   return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-__AGLIT_RENDERER_NONCE__\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\'; frame-src \'none\'; worker-src \'none\'; form-action \'none\'; base-uri \'none\'">' +
-    '<style>html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}body{background:' + (kind === 'terminal' ? '#111827' : '#fff') + '}' + css + '</style></head><body><div id="root"></div>' +
+    '<style>html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}body{background:var(--canvas,transparent);color:var(--text,CanvasText)}' + css + '</style></head><body><div id="root"></div>' +
     '<script nonce="__AGLIT_RENDERER_NONCE__">window.__AGLIT_RENDERER_TOKEN__="__AGLIT_RENDERER_TOKEN__";' + code + '</script>' +
     '<!-- Bundled MIT licenses\n' + [...licenses.values()].join('\n\n').replace(/-->/g, '-- >') + '--></body></html>';
 }

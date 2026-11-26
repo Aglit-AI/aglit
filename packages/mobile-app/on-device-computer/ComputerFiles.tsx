@@ -8,12 +8,13 @@ import { createElement } from 'react';
 import type { OnDeviceComputer } from './runtime';
 import { resolveWorkspacePath, type WorkspaceEntry } from './workspace';
 import { shareComputerFile } from './persistence';
-import { computerStyles as s } from './styles';
+import { useComputerStyles } from './styles';
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
 import { InputPressable } from './DesktopInputSurface';
 import { InputTextField } from './InputTextField';
 
 export function ComputerFiles({ computer, active = true }: { computer: OnDeviceComputer; active?: boolean }) {
+  const s = useComputerStyles();
   const [path, setPath] = useState('/home/mobile');
   const [listingResult, setListingResult] = useState<{computer: OnDeviceComputer; path: string; entries: WorkspaceEntry[]} | null>(null);
   const entries = listingResult?.computer === computer && listingResult.path === path ? listingResult.entries : [];

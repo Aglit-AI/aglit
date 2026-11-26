@@ -6,7 +6,6 @@ const android = /Android/i.test(navigator.userAgent);
 const terminal = new Terminal({
   disableStdin: android, convertEol: true, cursorBlink: true, scrollback: 2000,
   screenReaderMode: true, fontSize: 13, fontFamily: 'ui-monospace, Menlo, monospace',
-  theme: { background: '#111827', foreground: '#e2e8f0', selectionBackground: '#475569' },
 });
 const fit = new FitAddon(); terminal.loadAddon(fit);
 terminal.open(document.getElementById('root'));
@@ -63,6 +62,13 @@ function render() {
 }
 window.__aglitRendererReceive = message => {
   if (message?.token !== token) return;
+  if (message.type === 'appearance') {
+    const { canvas, text, selection } = message.colors;
+    document.documentElement.style.colorScheme = message.dark ? 'dark' : 'light';
+    document.documentElement.style.setProperty('--canvas', canvas);
+    terminal.options.theme = { background: canvas, foreground: text, cursor: text, cursorAccent: canvas, selectionBackground: selection };
+    return;
+  }
   if (message.type === 'focus') { focusInput(); return; }
   if (message.type !== 'render' || typeof message.text !== 'string' || message.text.length > 64000) return;
   requested = message.text; render();

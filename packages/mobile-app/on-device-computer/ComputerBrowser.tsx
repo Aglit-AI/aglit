@@ -8,7 +8,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, Share, StyleSheet, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import type { BrowserAction, OnDeviceComputer } from './runtime';
-import { computerStyles as s } from './styles';
+import { useComputerStyles } from './styles';
 import { InputPressable } from './DesktopInputSurface';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 import { workspaceWebsitePreview } from './websitePreview';
@@ -87,6 +87,7 @@ function AccountBrowserView(props: ViewProps & { tabId: string; onChange(event: 
 
 type BrowserProps = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; computer: OnDeviceComputer; active: boolean; onActivate: () => void };
 export function ComputerBrowser(props: BrowserProps) {
+  const s = useComputerStyles();
   const account = useContext(BrowserAccount);
   const key = account?.account ?? 'device-local';
   const [error, setError] = useState(''), [attempt, setAttempt] = useState(0);
@@ -106,6 +107,7 @@ export function ComputerBrowser(props: BrowserProps) {
 }
 
 function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, active, onActivate, profile, saved }: BrowserProps & { profile: BrowserPersistence; saved: BrowserSnapshot | null }) {
+  const s = useComputerStyles();
   const account = useContext(BrowserAccount);
   const [state, setState] = useState<BrowserState>(() => {
     if (saved) return { tabs: saved.tabs.map(item => ({ ...newTab(item.url), id: item.id, title: item.title, restoreURL: item.url })), activeId: saved.activeId };

@@ -1,4 +1,5 @@
 import { computerAppearance } from './computerAppearance';
+import { useDevicePalette } from '../styles/devicePalette';
 import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
 import { InputPressable as Pressable } from './DesktopInputSurface';
@@ -31,9 +32,10 @@ function BrowserIcon({ size = 58 }: { size?: number }) {
 }
 
 function CollapseButton({ onPress }: { onPress(): void }) {
-  return <Pressable inputVisible accessibilityRole="button" accessibilityLabel="Back" accessibilityHint="Return to chat" onPress={onPress} style={d.collapseTarget}>
+  const palette = useDevicePalette();
+  return <Pressable inputVisible accessibilityRole="button" accessibilityLabel="Back" accessibilityHint="Return to chat" onPress={onPress} style={[d.collapseTarget, { borderColor: palette.border, backgroundColor: palette.surface }]}>
     <Image source={require('../assets/icon-trimmed.png')} resizeMode="contain" style={{ width: 26, height: 26 }} accessible={false} />
-    <Text style={d.collapseText}>Back</Text>
+    <Text style={[d.collapseText, { color: palette.text }]}>Back</Text>
   </Pressable>;
 }
 
@@ -76,20 +78,21 @@ export function DesktopDock({ active, running, select }: {
 export function WindowBar({ title, close, minimize, maximize, closeFullScreen }: {
   title: string; close: () => void; minimize: () => void; maximize: () => void; closeFullScreen?: () => void;
 }) {
-  return <View style={d.windowBar}>
+  const palette = useDevicePalette();
+  return <View style={[d.windowBar, { backgroundColor: palette.raised, borderBottomColor: palette.border }]}>
     <View style={d.trafficLights}>{[
       { name: 'Close window', color: '#ff6058', action: close },
       { name: 'Minimize window', color: '#febc2e', action: minimize },
       { name: 'Toggle full screen', color: '#29c840', action: maximize },
     ].map(light => <Pressable key={light.name} inputVisible={Boolean(title)} accessibilityRole="button" accessibilityLabel={light.name} onPress={light.action} style={d.lightTarget}><View style={[d.light, { backgroundColor: light.color }]} /></Pressable>)}</View>
-    <View style={d.windowHeading}>{title === 'Browser' && <BrowserIcon size={18} />}<Text numberOfLines={1} style={d.windowTitle}>{title}</Text></View>
+    <View style={d.windowHeading}>{title === 'Browser' && <BrowserIcon size={18} />}<Text numberOfLines={1} style={[d.windowTitle, { color: palette.text }]}>{title}</Text></View>
     <View style={d.windowEnd}>{closeFullScreen && <CollapseButton onPress={closeFullScreen} />}</View>
   </View>;
 }
 
 export const desktopStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#142f42', overflow: 'hidden' },
-  window: { flex: 1, backgroundColor: '#f8f8fa', overflow: 'hidden' },
+  window: { flex: 1, overflow: 'hidden' },
   restoredWindow: { margin: 10, borderRadius: 12, borderWidth: 1, borderColor: '#687984' },
 });
 
@@ -124,13 +127,13 @@ const d = StyleSheet.create({
   clockText: { color: '#f5f6f7', fontSize: 12, fontVariant: ['tabular-nums'] },
   clockDate: { color: '#b6c7d2', fontSize: 10 },
   runningDot: { position: 'absolute', bottom: 1, width: 4, height: 4, borderRadius: 2, backgroundColor: '#a3c8db' },
-  windowBar: { height: 46, backgroundColor: '#e9e9ec', borderBottomWidth: 1, borderBottomColor: '#ceced3', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
+  windowBar: { height: 46, borderBottomWidth: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
   trafficLights: { flexDirection: 'row', width: 88 },
   lightTarget: { width: 28, height: 44, alignItems: 'center', justifyContent: 'center' },
   light: { width: 13, height: 13, borderRadius: 7, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.15)' },
   windowHeading: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
-  windowTitle: { flexShrink: 1, textAlign: 'center', color: '#3f424b', fontSize: 13, fontWeight: '600' },
+  windowTitle: { flexShrink: 1, textAlign: 'center', fontSize: 13, fontWeight: '600' },
   windowEnd: { width: 104, alignItems: 'flex-end' },
-  collapseTarget: { minWidth: 88, height: 44, paddingHorizontal: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#c5cbd2', backgroundColor: '#fff' },
-  collapseText: { color: '#253442', fontSize: 13, fontWeight: '600' },
+  collapseTarget: { minWidth: 88, height: 44, paddingHorizontal: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1 },
+  collapseText: { fontSize: 13, fontWeight: '600' },
 });
