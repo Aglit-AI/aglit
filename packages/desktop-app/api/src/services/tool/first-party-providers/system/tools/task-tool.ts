@@ -73,7 +73,7 @@ import {
 } from '../../../../task/task-execution-service';
 import { TaskService } from '../../../../task/task-service';
 import type { TaskCreationAudience } from '../../../../task/task-creation-audience';
-import { resolveReassignmentProject, type ReassignmentProject } from '../../../../devices/task-reassignment-project';
+import { ReassignmentProjectResolutionError, resolveReassignmentProject, type ReassignmentProject } from '../../../../devices/task-reassignment-project';
 import { assertTaskNotReassigning } from '../../../../devices/task-reassignment-state';
 import { handleTaskApprovalAction } from '../../../../task/task-approval-runtime';
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
@@ -1135,8 +1135,16 @@ export class TaskTool extends BaseTool {
       try {
         const workingDirectory = await resolveReassignmentProject(container.resolve(FileStorageManager), employeeId, syncedProject);
         chatProject = { binding: syncedProject, workingDirectory };
-      } catch {
-        return this.createErrorResult('Check Sync on the receiving computer and confirm the registered project is Current before delegating this task.');
+      } catch (error) {
+        if (error instanceof ReassignmentProjectResolutionError) {
+          const guidance = {
+            registration: 'The project is not registered and enabled for the receiving computer. Verify the project and team in Sync.',
+            snapshot: 'The receiving computer has no usable current synced copy. Check Sync and wait until the project is Current.',
+            directory: 'The requested working directory is unavailable in the synced project. Choose an existing directory within the project.',
+          };
+          return this.createErrorResult(guidance[error.reason]);
+        }
+        return this.createErrorResult('Could not verify the synced project on the receiving computer. Check the receiving Sync status before retrying.');
       }
     }
     const sequenceWithPreview =

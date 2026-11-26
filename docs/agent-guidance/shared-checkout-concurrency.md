@@ -23,7 +23,9 @@ was deleted; the branch and the files simply disagreed.
    compare-and-swap: if the tip moved, rebuild on the new tip and push again.
 2. **An agent owns paths, not the checkout.** It edits its files in place and
    commits exactly those paths. It never stages, stashes, resets, checks out,
-   cleans or "restores" a path it does not own.
+   cleans or "restores" a path it does not own. Before editing, inspect the target's
+   uncommitted hunks. Record the other chat if ownership is known. Publish only your
+   hunks; do not pass a mixed-ownership working file to the whole-file helper.
 3. **The checkout's branch moves only together with its files.** Nobody runs
    `update-ref`, `reset --soft`, or `branch -f` on the checked-out branch. The
    integration owner advances it with `advance-shared-checkout.cjs`, which

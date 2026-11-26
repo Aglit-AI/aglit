@@ -69,7 +69,11 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const owner = await currentModelOwner(storage);
   const principal = projectPreferencePrincipal(owner,context);
   const assertOwner = async () => {const now = await currentModelOwner(storage); if (now.ownerId !== owner.ownerId || now.sessionId !== owner.sessionId) throw Error('Project account changed');};
-  if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) throw Error('Employee unavailable');
+  if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) {
+    throw Error(action === 'get_team_projects'
+      ? 'Employee not found on this computer. Use a local employee ID or run get_team_projects on the employee’s authorized computer.'
+      : 'Employee unavailable');
+  }
   const deviceId = getLocalSessionDeviceId();
   // Personal projects are untagged or tagged with the owner's personal team (the Worker's personalTeamId).
   const personalTeam = `personal:${createHash('sha256').update(owner.ownerId).digest('hex')}`;

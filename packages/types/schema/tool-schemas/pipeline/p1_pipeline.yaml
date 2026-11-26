@@ -1,7 +1,7 @@
 {
   "p1_pipeline": {
     "displayName": "Pipelines",
-    "description": "Inspect and manage pipelines on the explicitly selected authorized computer. UI and agents share the same device-owned controller, tool approval policy, and authenticated account scope. Writes require the exact account owner; repository holds, run revisions, native admission and production approval gates remain enforced. Device and employee routing use the normal tool execution envelope; there is no separate pipeline pairing. Agent workflows must report their original outcome and proof with report_workflow_result before finishing; only their exact admitted task execution can report. Native closure and existing QA gates remain required.",
+    "description": "Inspect and manage pipelines on the explicitly selected authorized computer. UI and agents share the same device-owned controller, tool approval policy, and authenticated account scope. Writes require the exact account owner. Leave release cancel, retry, and promotion to the authorized release owner; after cancellation, check lane occupancy before scheduling replacement work. Repository holds, run revisions, native admission and production approval gates remain enforced. Device and employee routing use the normal tool execution envelope; there is no separate pipeline pairing. Agent workflows must report their original outcome and proof with report_workflow_result before finishing; only their exact admitted task execution can report. Native closure and existing QA gates remain required.",
     "x_aglit_ai_autoexecute": [
       "get",
       "get_run",

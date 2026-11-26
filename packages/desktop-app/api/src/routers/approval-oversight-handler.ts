@@ -61,7 +61,7 @@ export function createApprovalOversightHandlers(deps: {
               ? {
                   denialReason: snapshot.hold
                     ? 'Original task or chat is on hold.'
-                    : 'Original requester approval required.',
+                    : 'The original requester must review this approval in the originating task or chat.',
                 }
               : {}),
           }),

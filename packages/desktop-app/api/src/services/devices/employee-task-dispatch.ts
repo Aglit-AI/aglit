@@ -18,7 +18,11 @@ async function target(args: Record<string, unknown>, context?: ToolExecutionCont
   const storage = container.resolve(FileStorageManager);
   const roster = await privateEmployeeRoster(storage, context);
   const matches = roster.employees.filter(e => e.employeeId === args.employee_id);
-  if (matches.length !== 1) throw Error('The destination employee is unavailable through the authorized private devices');
+  if (matches.length > 1) throw Error('More than one authorized device reported this employee. Refresh the roster and verify the destination before continuing.');
+  if (!matches.length) {
+    if (roster.unavailable.length) throw Error('The team roster could not be fully refreshed. Retry the roster lookup shortly and check unavailable devices; do not re-pair for this error.');
+    throw Error('The destination employee was not found on authorized devices. Refresh the roster and verify the employee ID.');
+  }
   if (matches[0].local) throw Error('Use p1_task for local employee tasks');
   return { storage, employee: matches[0], context };
 }

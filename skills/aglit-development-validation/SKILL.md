@@ -7,7 +7,7 @@ Proof is captured automatically: when you mark a todo done, its newest successfu
 
 For local/multi-device setup, HMR and visual review, first use [Agentic Dev Swarm Setup](../agentic-dev-swarm/SKILL.md) and its bundled PR template. Evidence belongs in the current open dev-swarm-to-master PR (discover it on GitHub before posting), not report documents.
 
-Use this skill when building or validating Aglit changes. Read [the task guidance](references/guidance.md) when its development mode applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
+Use this skill when building or validating Aglit changes. Before builds, type-checks, or browser automation, check device load. Keep heavy work on an eligible worker rather than loading the shared project host; close only the temporary tabs, terminals, and helpers you opened. Read [the task guidance](references/guidance.md) when its development mode applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
 
 Do not download or install mobile simulator runtimes on employee devices or their physical hosts. In particular, `xcodebuild -downloadPlatform iOS` downloads an iOS Simulator runtime even when the intended build uses `-sdk iphoneos`. Use the installed device SDK and the existing compiled-resource fallback for the Xcode asset-compiler issue; preserve the missing-capability error instead of adding a simulator. Native setup and its children must stay under the existing resource admission and process ownership; do not detach an installer around those guards.
 
@@ -19,8 +19,10 @@ Before selecting a checkout or SSH target, follow [development environment ident
 
 Normal production delivery after an authorized merge to master is handled by the registered [package Pipelines](../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge). Existing automatic progression does not need a separate manual deployment. Verify the live run's source and actual release outcome when reporting status; a merge or simulator build does not establish TestFlight or production availability. Preserve configured gates and holds.
 
-Pipeline source validation must cover the complete command chain. An explicitly
-included package path does not recursively admit that package's dependencies.
+Pipeline source validation must cover the complete command chain. When adding a
+CLI source file, update the CLI publication list and privacy-scan cohorts before
+running the release preflight. An explicitly included package path does not
+recursively admit that package's dependencies.
 Public API builds the standalone Pipelines browser and the full remote renderer;
 include the canonical runtime-ui package, then exercise the actual reusable source
 and renderer build boundary. Schema generators must prepare their frozen workspace
@@ -55,7 +57,7 @@ Verify the serving PID and accepted source hashes after adoption, then repeat th
 - [Installer and native admission](references/installer-admission.md): desktop packaging, signed helper custody, sparse build inputs and platform qualification. Search this reference for the affected component before reading its relevant section.
 - [Workspace conventions](../aglit-workspace-conventions/SKILL.md): source ownership, sparse checkout and dependencies.
 
-Follow AGENTS.md's current no-test/no-formatting policy even when older references mention tests or lint. Use targeted syntax/compilation checks and bounded real product checks. Establish local behavior before treating packaging, signing or Pipeline success as proof. For settings changes, verify persisted readback after a real UI save, including the root assistant. Saved per-agent configuration takes precedence over workspace defaults; do not reintroduce preset overrides or strip the root assistant’s provider/model updates. A successful mutation response alone does not establish persistence. Use an isolated real VM engine/profile for Host VM setup/control; preserve existing identities and running work. Report exactly which behavior was exercised and any acceptance gap.
+Follow AGENTS.md's current no-test/no-formatting policy even when older references mention tests or lint. Use targeted syntax/compilation checks and bounded real product checks. Packaging, signing, and Pipeline success are not behavioral proof. Before a demonstration, confirm Dev serves the feature commit; if you cannot show the feature working, report the demonstration as failed and say why. Capture visual proof at every requested width. If Dev cannot exercise a change, type-check it and hand off as “verify on Staging” with exact post-release steps; leave verification open until checked and fix forward if it fails. For settings changes, verify persisted readback after a real UI save, including the root assistant. Saved per-agent configuration takes precedence over workspace defaults; do not reintroduce preset overrides or strip the root assistant’s provider/model updates. A successful mutation response alone does not establish persistence. Use an isolated real VM engine/profile for Host VM setup/control; preserve existing identities and running work. Report exactly which behavior was exercised and any acceptance gap.
 
 Settings reads should load with their section, and a memory failure must not become a banner on Models or Name. For nested provider setup, pass a dialog layer above the enclosing Agent Settings layer; reading an overlay context does not publish a parent Dialog’s own layer. Exercise the visible Switch account click and inspect provider settings plus a surfaced sign-in failure. Native memory readers need actual device acceptance in addition to fixture checks; an older native client must report unavailable rather than pretend its memories are empty.
 

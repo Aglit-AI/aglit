@@ -35,7 +35,9 @@ async function refusal(response: Response, receiver?: string) {
   const code = /without a durable session path/.test(reason) ? 'receiver_approval_required'
     : response.status >= 500 ? 'receiver_failed' : 'receiver_refused';
   const who = receiver?.replace(/[\[\]\s]+/g, ' ').trim().slice(0, 80) || 'The other computer';
-  return Error(`${who} did not accept the request (HTTP ${response.status}) [${code}]${reason ? ': ' + reason : ''}`);
+  const outcome = code === 'receiver_failed' ? 'could not confirm the request outcome' : 'did not accept the request';
+  const nextStep = code === 'receiver_failed' ? ' — check the original request outcome before retrying.' : '';
+  return Error(`${who} ${outcome} (HTTP ${response.status}) [${code}]${reason ? ': ' + reason : ''}${nextStep}`);
 }
 async function request(storage: FileStorageManager, device: Device, employeeId: string | undefined,
   operation: 'listAgents' | 'executeAgentTool', body: unknown, signal?: AbortSignal, team?: EnrollmentTeam | null,

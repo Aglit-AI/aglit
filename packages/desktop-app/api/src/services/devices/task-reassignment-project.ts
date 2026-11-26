@@ -168,25 +168,38 @@ export async function findSyncedProjectForDirectory(storage: FileStorageManager,
   });
 }
 
+export class ReassignmentProjectResolutionError extends Error {
+  constructor(readonly reason: 'registration' | 'snapshot' | 'directory', message: string) {
+    super(message);
+  }
+}
+
 export async function resolveReassignmentProject(storage: FileStorageManager, employeeId: string, project: ReassignmentProject) {
   const sync = folderSync(storage);
   const scope = await sync.scope(employeeId, getLocalSessionDeviceId());
   const registry = await sync.account.snapshot();
   if (!registry.groups.some(group => group.id === project.groupId && group.team_id === project.teamId && group.enabled && !group.deleted))
-    throw Error('The registered project is not available on the destination');
+    throw new ReassignmentProjectResolutionError('registration', 'The registered project is not available on the destination');
   const matches = identityRecords(await sync.engine.records(), scope).filter(({ folder }) =>
     folder.account_group_id === project.groupId && folder.team_id === project.teamId);
   const directory = matches.length === 1 && matches[0].folder.enabled
     ? await sync.engine.appliedProjectPath(matches[0]) : null;
-  if (!directory) throw Error('The registered project is not ready on the destination');
-  const root = await realpath(directory);
-  if (!(await stat(root)).isDirectory()) throw Error('The synced project directory is unavailable');
-  let resolved = root;
-  if (project.directory) for (const part of project.directory.split('/')) {
-    resolved = path.join(resolved, part);
-    if (!(await lstat(resolved)).isDirectory()) throw Error('The synced working directory is unavailable');
+  if (!directory) throw new ReassignmentProjectResolutionError('snapshot', 'The registered project is not ready on the destination');
+  try {
+    const root = await realpath(directory);
+    if (!(await stat(root)).isDirectory()) throw new ReassignmentProjectResolutionError('directory', 'The synced project directory is unavailable');
+    let resolved = root;
+    if (project.directory) for (const part of project.directory.split('/')) {
+      resolved = path.join(resolved, part);
+      if (!(await lstat(resolved)).isDirectory()) throw new ReassignmentProjectResolutionError('directory', 'The synced working directory is unavailable');
+    }
+    const canonical = await realpath(resolved);
+    if (!inside(path.relative(root, canonical))) throw new ReassignmentProjectResolutionError('directory', 'The synced working directory leaves the registered project');
+    return canonical;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR')
+      throw new ReassignmentProjectResolutionError('directory', 'The synced working directory is unavailable');
+    throw error;
   }
-  const canonical = await realpath(resolved);
-  if (!inside(path.relative(root, canonical))) throw Error('The synced working directory leaves the registered project');
-  return canonical;
 }
