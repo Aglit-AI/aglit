@@ -94,3 +94,46 @@ html.dark .aglit-remote-new-chat-link {
     box-shadow: none;
   }
 }
+
+/* Sign in or sign up: one provider button in both appearances. The shared
+   authentication styles follow the system appearance; this dialog follows the
+   product appearance, which a person can set apart from the system. */
+.aglit-auth-provider-button {
+  border: 1px solid #e5e5e5;
+  background-color: #ffffff;
+  color: #0a0a0a;
+}
+.aglit-auth-provider-button:hover:not(:disabled) { background-color: #fafafa; }
+.aglit-auth-provider-button:disabled { cursor: not-allowed; opacity: 0.45; }
+.aglit-auth-provider-button[aria-busy='true'] { cursor: progress; opacity: 1; }
+.aglit-auth-provider-spinner { border: 2px solid currentColor; border-top-color: transparent; }
+html.light .aglit-settings-login,
+html.light .aglit-settings-login .aglit-auth-dialog {
+  background: #ffffff;
+  color: #171717;
+  color-scheme: light;
+}
+html.light .aglit-settings-login .aglit-auth-dialog p { color: #667085; }
+html.dark .aglit-settings-login,
+html.dark .aglit-settings-login .aglit-auth-dialog {
+  background: var(--aglit-color-surface);
+  color: var(--aglit-color-text);
+  color-scheme: dark;
+}
+html.dark .aglit-settings-login .aglit-auth-dialog p,
+html.dark .aglit-settings-login .text-neutral-500 { color: var(--aglit-color-secondary); }
+html.dark .aglit-settings-login .text-red-700 { color: #fca5a5; }
+html.dark .aglit-settings-login header > button:hover {
+  background: var(--aglit-color-raised);
+  color: var(--aglit-color-text);
+}
+html.dark .aglit-auth-provider-button {
+  border-color: var(--aglit-color-border);
+  background-color: var(--aglit-color-raised);
+  color: var(--aglit-color-text);
+}
+html.dark .aglit-auth-provider-button:hover:not(:disabled) {
+  border-color: var(--aglit-color-secondary);
+  background-color: var(--aglit-color-raised);
+}
+html.dark .aglit-auth-provider-button[aria-busy='true'] { border-color: var(--aglit-color-secondary); }

@@ -110,7 +110,8 @@ export function createRemotePipelinesRouter(): Router {
   router.post('/:pipelineId/runs/:runId/cancel', handle(async (req, res) => {
     const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
     if (!exactBody(body, [])) return res.status(400).json({ error: 'Expected an empty cancellation request' });
-    return res.status(202).json(await pipelines().cancelRun(req.params.pipelineId, req.params.runId));
+    // The signed-in owner's remote Console request: the owner acting directly.
+    return res.status(202).json(await pipelines().cancelRun(req.params.pipelineId, req.params.runId, { kind: 'person', via: 'console' }));
   }));
   router.post('/:pipelineId/runs', handle(async (req, res) => {
     const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;

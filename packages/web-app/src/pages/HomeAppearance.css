@@ -299,6 +299,19 @@ html .tour-dialog-phone, html .tour-dialog-proof { background: var(--aglit-color
 :root.dark .home-page .aglit-auth-surface button.bg-black svg path { fill: #000; }
 :root.dark .home-page .aglit-auth-surface button.bg-black .border-white { border-color: #000; border-top-color: transparent; }
 .home-page .home-signin-status { color: var(--aglit-color-secondary); }
+:root.dark .home-page .home-signin-card {
+  background: rgb(var(--aglit-color-surface-rgb) / 0.85);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+:root.dark .home-page .home-signin-card p { color: var(--aglit-color-secondary); }
+:root.dark .home-page .home-signin-card p:first-child { color: var(--aglit-color-text); }
+:root.dark .home-page .home-signin-card a {
+  background: var(--aglit-color-primary);
+  border-color: var(--aglit-color-primary);
+  color: var(--aglit-color-on-primary);
+}
+:root.dark .home-page .home-signin-card a:hover { background: #ffffff; border-color: #ffffff; }
 
 /* Static homepage sections use the same surface hierarchy as the live demos. */
 .home-page :is(.home-section-index, .home-capabilities-list article,

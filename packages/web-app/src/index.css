@@ -86,6 +86,31 @@ body {
   display: none;
 }
 
+/* The consent card follows the product appearance on every page that shows it. */
+html.dark .aglit-cookie-consent-card {
+  background: rgb(var(--aglit-color-surface-rgb) / 0.95);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+  color-scheme: dark;
+}
+html.dark .aglit-cookie-consent-card :is(h3, a) { color: var(--aglit-color-text); }
+html.dark .aglit-cookie-consent-card p { color: var(--aglit-color-secondary); }
+html.dark .aglit-cookie-consent-decline {
+  background: var(--aglit-color-raised);
+  border-color: var(--aglit-color-border);
+  color: var(--aglit-color-text);
+}
+html.dark .aglit-cookie-consent-decline:hover {
+  background: var(--aglit-color-raised);
+  border-color: var(--aglit-color-secondary);
+}
+html.dark .aglit-cookie-consent-accept {
+  background: var(--aglit-color-primary);
+  border-color: var(--aglit-color-primary);
+  color: var(--aglit-color-on-primary);
+}
+html.dark .aglit-cookie-consent-accept:hover { background: #ffffff; border-color: #ffffff; }
+
 /* Apply safe area padding to content inside safe-area containers */
 .safe-area-inset-top {
   padding-top: env(safe-area-inset-top);

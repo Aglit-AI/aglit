@@ -1,0 +1,138 @@
+# Sunset the Host app: one Desktop app, two kinds of computer
+
+Status: plan for review, 2026-11-25. Nothing in this document is built yet.
+
+## Goal
+
+One app to maintain. The Desktop app creates and shows computers of two kinds:
+
+| | This machine | VM computer |
+| --- | --- | --- |
+| CLI or direct install | yes, at most one | yes, several |
+| Mac App Store and Microsoft Store | no | yes |
+
+The separate Host app (`packages/host-app`) is retired. Store builds are the same
+codebase built without the "this machine" code. Teams, sign-in and keys stay inside
+each computer's own runtime, so the zero-trust model does not change.
+
+## Why now
+
+On 2026-11-25 the Production Host on Miki finished setup and streamed its mini
+computer, then failed at sign-in: the Host loads the hosted `aglit.ai` sign-in page
+in its own window, the Google button hung, and the window ended on the marketing
+home page. Dark mode was inconsistent across the Host's own screens, the web pages
+it loads and the cookie banner. None of this was caught locally because the local
+check covered setup, stream and runtime updates but never sign-in, team creation
+or invite.
+
+## What exists today (measured on master at 3c922bbb14 or later)
+
+| Area | Files | Source size |
+| --- | --- | --- |
+| `host-app/electron` (controller, setup, VM custody) | 228 | 2.85 MB |
+| `host-app/scripts`, `dev`, `native`, `schema`, other | ~150 | 1.3 MB |
+| `host-setup-shared` (contracts and setup UI shared with the runtime) | 148 | 0.93 MB |
+| Guest side in `desktop-app/electron` (customer, guest, mini computer files) | 80 | 0.57 MB |
+| Guest side in `desktop-app/api` | 51 | 0.36 MB |
+
+About 6 MB of source exists only to run a computer inside a VM. `host-app/electron`
+by theme (file names, first match):
+
+| Theme | Files | Size | First reading |
+| --- | --- | --- | --- |
+| Windows VM (OpenVMM, guest runtime, custody, setup) | 100 | 1.15 MB | keep the engine and first-boot bootstrap; port setup; delete the rest |
+| Mac VM (Virtualization engine, ASIF disk, guest custody, CLI bootstrap) | 21 | 0.48 MB | keep engine, disk and bootstrap |
+| Older Mac paths (`mac-factory`, `tart`, `vendor`, `managed-mac-adoption`, `host-generation`) | ~30 | ~0.45 MB | believed superseded by CLI install; confirm, then delete |
+| Controller and setup shell (`controller-main`, `setup-main`, window, menus) | ~15 | ~0.3 MB | replaced by the Desktop app's own shell |
+| Accounts and provider sign-in copies | 9 | 0.07 MB | delete once sign-in happens inside the VM |
+| Viewer, stream, local proxy authorization | 6 | 0.05 MB | keep: this is the local access layer |
+| Store billing and entitlements | 2 (+ Swift) | 0.02 MB | keep for store builds |
+| Development helpers | 9 | 0.11 MB | replace with the Desktop app's dev flow |
+
+Facts that make the merge practical:
+
+- The mini computer already installs the ordinary runtime through the CLI; the Host
+  no longer bundles it (Host is about 159 MB).
+- Both apps are on the same Electron version (43.4).
+- The Host already gives its window a private local proxy into the guest runtime
+  without exposing guest tokens (`customer-managed-viewer-authorization.ts`).
+- The Host imports almost nothing from the Desktop app today (10 imports); nearly
+  everything shared goes through `host-setup-shared` (259 imports).
+
+Unknown until the file-by-file pass in phase 1: how much of the 2.85 MB is truly
+dead, and how much Windows code is engine versus setup.
+
+## Target design
+
+1. **Computer kinds.** The Desktop app's "computers" list holds one optional "this
+   machine" entry and any number of VM entries. A VM entry owns its VM files, its
+   first-boot bootstrap and its local transport.
+2. **Local access layer.** For a VM computer the app shows the UI and API served by
+   the runtime inside the VM, through an authenticated loopback transport bound to
+   this app install and this VM. No hosted web console inside the window, no
+   browser round trip to see your own VM, no cookie banner.
+3. **Sign-in, teams, keys.** Performed by the runtime inside the VM, as on any
+   device. The outer app never holds the VM's account tokens.
+4. **Store variant.** Built from the same source with the "this machine" modules
+   excluded at build time and verified absent in the packaged binary on every
+   build (extend the existing viewer-policy check and merge guard). Sandbox
+   detection at run time stays as a second guard. Store-only pieces: billing and
+   the sandbox entitlements.
+5. **VM module.** One interface per platform: create, start, stop, resize, delete,
+   first-boot bootstrap, transport. Mac uses the Virtualization engine; Windows
+   uses OpenVMM. Everything above that interface is shared with the rest of the
+   Desktop app.
+
+Store constraint (Allen, 2026-11-25): because the store binaries are reviewed, they
+cannot carry the Desktop app's host-control logic verbatim. That is why exclusion
+is done at build time and checked, rather than hidden behind a flag.
+
+## Phases
+
+Each phase ends with the local release check below, on Mac first and then Windows.
+
+1. **Inventory, file by file.** Mark every Host file keep, port or delete, with the
+   reason and the caller that proves it. Remove code that is already dead (older
+   Mac paths) in small commits. Output: this table with real numbers and a size
+   for phases 2 to 5.
+2. **Sign-in inside the VM.** Replace the hosted sign-in page with the runtime's
+   own sign-in shown through the local layer. Fixes the 2026-11-25 failure in its
+   final form. Can ship in the current Host before the merge.
+3. **VM module inside the Desktop app.** Move the kept engine, disk, bootstrap and
+   transport code behind the VM interface; add "Add a computer → VM" to the
+   Desktop app; setup screens come from `host-setup-shared`.
+4. **Store variant.** Build, sign and package the Desktop app for both stores
+   without "this machine" code; billing; automatic excluded-code check; TestFlight
+   and Microsoft Store test submissions.
+5. **Retire the Host.** Migration for existing Host installs (adopt the existing VM
+   in place, never recreate it), then delete `packages/host-app` and the unused
+   parts of `host-setup-shared`.
+
+## Local release check (required before any promotion)
+
+Run on a clean test profile with no other Aglit environment installed, in dark and
+in light appearance, and record the run:
+
+1. Fresh setup of a VM computer to the ready screen.
+2. Sign in to Aglit inside it.
+3. Create a team, invite a second account, accept the invite.
+4. A model turn works; the desktop stream works; the CLI works.
+5. One runtime update after setup, then repeat step 4.
+6. No macOS or Windows prompt is left on the computer's desktop.
+
+For runtime changes this uses `packages/host-app/scripts/install-dev-mini-computer-runtime.cjs`
+(see `docs/agent-guidance/native-mac-development.md`). Windows has no equivalent
+yet; building one is part of phase 3.
+
+## Risks and open decisions
+
+- **Store review.** Whether Apple and Microsoft accept one codebase built this way
+  is the largest unknown. Fallback: a thin store shell around the same VM module,
+  still far smaller than today's Host.
+- **Windows.** No Windows mini computer has finished setup end to end yet; no
+  Windows runtime is published to Production.
+- **Migration.** Existing Host installs and their VMs must carry over without data
+  loss.
+- **Sizing.** Weeks, not days. A real estimate follows phase 1.
+- **Test devices.** Miki carries Staging, Dev and Production apps side by side,
+  which confused the 2026-11-25 sign-in test. Release checks need a clean profile.

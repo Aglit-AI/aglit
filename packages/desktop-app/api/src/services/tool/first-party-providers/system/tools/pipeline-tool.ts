@@ -59,6 +59,18 @@ export class PipelineTool extends BaseTool {
         return this.createSuccessResult(result);
       }
       const service = getDevicePipelineRuntime();
+      // A chat (its tool calls, or its CLI with AGLIT_SESSION_ID) or a Pipeline
+      // workflow task is an agent; the Console and a terminal outside any chat are
+      // the account owner acting directly. Recorded on every cancel.
+      const {getNativeTaskRunContext: nativeTask} = await import('../../../../provider/codex-runtime-tools');
+      const chatSession = typeof context?.sessionId === 'string' && context.sessionId && context.sessionId !== 'hidden'
+        ? context.sessionId : undefined;
+      const agent = chatSession !== undefined || !!nativeTask();
+      const actor = { kind: agent ? 'agent' as const : 'person' as const, ...(owner.email ? { email: owner.email } : {}),
+        ...(agent && (chatSession ?? nativeTask()?.sessionId) ? { sessionId: chatSession ?? nativeTask()?.sessionId } : {}),
+        ...(typeof context?.employeeId === 'string' && context.employeeId ? { employeeId: context.employeeId } : {}),
+        via: remote ? 'remote' : 'local' };
+      const requesterSession = agent && actor.sessionId ? { requestedBySession: actor.sessionId } : {};
       let result: unknown;
       switch (action) {
         case 'list': result = { ...await service.listPipelines(canManage ? { deviceId, ownerId: owner.ownerId } : undefined),
@@ -87,7 +99,8 @@ export class PipelineTool extends BaseTool {
             await assertCurrent();
             try {
               const promoted = await service.promoteRun(release.pipeline_id, {runId:release.run_id,sourceCommit:release.source_commit,
-                environment:args.environment,expectedRevision:release.expected_revision,requestId:args.request_id,requestedBy:owner.email});
+                environment:args.environment,expectedRevision:release.expected_revision,requestId:args.request_id,requestedBy:owner.email,
+                ...requesterSession});
               if (!args.releases) result = promoted;
               else outcomes.push({...release,status:'approved'});
             } catch (error: any) {
@@ -109,7 +122,7 @@ export class PipelineTool extends BaseTool {
             if (getNativeTaskRunContext()) throw Error('Pipeline management requires a person to bypass a workflow.');
           }
           result = await service.deployCandidate(args.pipelineId, { stage: args.stage, sourceCommit: args.sourceCommit,
-            expectedRevision: args.expectedRevision, requestId: args.requestId, requestedBy: owner.email,
+            expectedRevision: args.expectedRevision, requestId: args.requestId, requestedBy: owner.email, ...requesterSession,
             ...(args.bypass !== undefined ? { bypass: args.bypass } : {}), ...(args.reason !== undefined ? { reason: args.reason } : {}),
             ...(args.rebuild !== undefined ? { rebuild: args.rebuild } : {}) });
           break;
@@ -117,8 +130,8 @@ export class PipelineTool extends BaseTool {
         case 'retry_command':
           result = await service.retryCommand(args.pipelineId, args.runId, args.commandId, args.attemptId, args.expectedCurrentRunId);
           break;
-        case 'cancel_run': result = await service.cancelRun(args.pipelineId, args.runId); break;
-        case 'cancel_command': result = await service.cancelCommand(args.pipelineId, args.runId, args.commandId, args.expectedAttemptId); break;
+        case 'cancel_run': result = await service.cancelRun(args.pipelineId, args.runId, actor); break;
+        case 'cancel_command': result = await service.cancelCommand(args.pipelineId, args.runId, args.commandId, args.expectedAttemptId, actor); break;
         case 'request_run':
           if (!owner.email) throw Error('Pipeline management requires the authenticated account owner.');
           result = await service.requestRun(args.pipelineId, { requestedBy: owner.email, requestId: args.requestId,

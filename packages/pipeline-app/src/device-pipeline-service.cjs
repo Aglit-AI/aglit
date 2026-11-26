@@ -610,13 +610,16 @@ function createDevicePipelineService(options = {}) {
   // deploys a commit the workflow never progressed to the stage; it needs a
   // person (the tool layer refuses agents), a reason, and leaves an audit entry.
   async function deployCandidate(id,input){
-    const keys=['stage','sourceCommit','requestId','requestedBy','expectedRevision','bypass','reason','rebuild'];
+    const keys=['stage','sourceCommit','requestId','requestedBy','requestedBySession','expectedRevision','bypass','reason','rebuild'];
     if(!input||typeof input!=='object'||Object.keys(input).some(key=>!keys.includes(key))||typeof input.stage!=='string'||!input.stage||input.stage.length>200||
       !commitId(input.sourceCommit)||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(input.requestId||'')||
       typeof input.requestedBy!=='string'||!input.requestedBy||input.requestedBy.length>320||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0||
       input.bypass!==undefined&&typeof input.bypass!=='boolean'||input.rebuild!==undefined&&typeof input.rebuild!=='boolean'||
-      input.reason!==undefined&&(typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500)||input.bypass===true&&input.reason===undefined)
+      input.reason!==undefined&&(typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500)||input.bypass===true&&input.reason===undefined||
+      input.requestedBySession!==undefined&&(typeof input.requestedBySession!=='string'||!input.requestedBySession||input.requestedBySession.length>128))
       throw Error('Invalid pipeline deploy request');
+    // The requesting chat, when a chat deployed it, may later cancel its approved steps.
+    const session=input.requestedBySession?{requestedBySession:input.requestedBySession}:{};
     const conflict=message=>Object.assign(Error(message),{code:'PIPELINE_CONFLICT'});
     if(state.controllerDrain)throw conflict('Pipeline controller is updating; retry after it finishes');
     const value=pipeline(id);
@@ -644,7 +647,7 @@ function createDevicePipelineService(options = {}) {
         if((value.gates[node.key]??node.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
         throw conflict('This candidate is already queued for '+input.stage);
       }
-      const promoted=await controls.promoteRun(id,{runId,sourceCommit:input.sourceCommit,environment:input.stage,expectedRevision:input.expectedRevision,requestId:input.requestId,requestedBy:input.requestedBy});
+      const promoted=await controls.promoteRun(id,{runId,sourceCommit:input.sourceCommit,environment:input.stage,expectedRevision:input.expectedRevision,requestId:input.requestId,requestedBy:input.requestedBy,...session});
       audit(runId,'approved');save();return promoted;
     }
     // Frozen definition: the candidate's run, else another run of this commit,
@@ -699,11 +702,11 @@ function createDevicePipelineService(options = {}) {
     const run={id:runId,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,
       config:clone(definition.config),nodes,sourcePaths:clone(definition.sourcePaths),packagePath:definition.packagePath,packageName:definition.packageName,cacheDirectory,buildDirectory,
       scriptDefinitions:clone(definition.scriptDefinitions),cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:approvedAt,startedAt:approvedAt,
-      deployment:{stage:target.key,origin,...(basis?{basisRunId:basis.id}:{}),requestId:input.requestId,requestedBy:input.requestedBy,
+      deployment:{stage:target.key,origin,...(basis?{basisRunId:basis.id}:{}),requestId:input.requestId,requestedBy:input.requestedBy,...session,
         ...(input.reason?{reason:input.reason.trim()}:{}),rebuild:input.rebuild===true,requestedAt:approvedAt},
       commands:nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
     if(target.manualApproval===true){
-      run.promotions={[target.key]:{runId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,approvedAt}};
+      run.promotions={[target.key]:{runId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,...session,approvedAt}};
       run.promotionReceipts=[{requestId:input.requestId,binding:{runId,sourceCommit:input.sourceCommit,environment:target.key,expectedRevision:input.expectedRevision},commandIds:[target.key],approvedAt}];
     }
     saveRun(run);
@@ -1695,8 +1698,8 @@ function createDevicePipelineService(options = {}) {
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
     promoteRun:(id,input)=>exclusive(()=>controls.promoteRun(id,input)),
     deployCandidate:(id,input)=>exclusive(()=>deployCandidate(id,input)),
-    cancelRun:(id,runId)=>exclusive(()=>controls.cancelRun(id,runId)),
-    cancelCommand:(id,runId,commandId,expectedAttemptId)=>exclusive(()=>controls.cancelCommand(id,runId,commandId,expectedAttemptId)),
+    cancelRun:(id,runId,requestedBy)=>exclusive(()=>controls.cancelRun(id,runId,requestedBy)),
+    cancelCommand:(id,runId,commandId,expectedAttemptId,requestedBy)=>exclusive(()=>controls.cancelCommand(id,runId,commandId,expectedAttemptId,requestedBy)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),
     retryCommand:(id,runId,commandId,attemptId,expectedCurrentRunId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId)),
     close:async()=>{closed=true;clearInterval(timer);await ticking?.catch(()=>{});await serial;externalService?.close();if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},

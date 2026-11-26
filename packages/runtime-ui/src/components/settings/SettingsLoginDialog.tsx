@@ -12,6 +12,9 @@ import {isElectronDesktopContext} from '../../config/app-execution-context';
 import {browserAccountServerController} from '../../config/browserAccountServer';
 import {useAuth} from '../../hooks/useAuth';
 
+// Colors live in dark-appearance.css so every provider reads the same in both appearances.
+const PROVIDER_BUTTON = 'aglit-auth-provider-button flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition';
+
 interface SettingsLoginDialogProps {
   isOpen: boolean;
   zIndex?: number;
@@ -51,6 +54,8 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   const [signInError, setSignInError] = useState<string | null>(null);
   const [emailAvailable, setEmailAvailable] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
+  const [busyProvider, setBusyProvider] = useState<string | null>(null);
+  useEffect(() => { if (!isSigningIn) setBusyProvider(null); }, [isSigningIn]);
   useEffect(() => {
     if (!isOpen || !onEmailSignIn) return;
     let active = true;
@@ -97,11 +102,14 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
       </Dialog>
     );
   }
-  const startSignIn = async (action: () => void | Promise<void>) => {
+  const startSignIn = async (action: () => void | Promise<void>, provider: string | null = null) => {
     setSignInError(null);
+    setBusyProvider(provider);
     try { await action(); }
-    catch { setSignInError('Unable to open sign-in. Please try again.'); }
+    catch { setBusyProvider(null); setSignInError('Unable to open sign-in. Please try again.'); }
   };
+  // The button that started sign-in shows progress; the others are only unavailable.
+  const busy = (provider: string) => isSigningIn && (busyProvider === null || busyProvider === provider);
 
   return (
     <Dialog
@@ -115,7 +123,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
       contentScrollable={false}
       contentClassName="p-0 overflow-visible"
     >
-      <div className="aglit-auth-surface relative rounded-2xl bg-white">
+      <div className="aglit-auth-surface aglit-settings-login relative rounded-2xl bg-white">
         <AuthenticationDialogHeader title="Sign in or sign up" description="Continue with one of your accounts." onClose={onClose} />
         <div className="space-y-3 px-8 pb-8">
         {signInError ? <p role="alert" className="text-sm text-red-700">{signInError}</p> : null}
@@ -128,7 +136,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
             if (browserEmail) await browserAccountServerController().run({action:'set_account_server',server_url:origin});
             setEmailOpen(true);
           })}
-            className="w-full rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50">
+            className={PROVIDER_BUTTON}>
             Email
           </button>
         ) : null}
@@ -136,14 +144,15 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <button
           type="button"
           onClick={() => {
-            void startSignIn(onGoogleSignIn);
+            void startSignIn(onGoogleSignIn, 'google');
           }}
           disabled={isSigningIn}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          aria-busy={busy('google')}
+          className={PROVIDER_BUTTON}
           title={t('auth.providerButtons.signInWithGoogle')}
         >
-          {isSigningIn ? (
-            <div className="h-4 w-4 rounded-full border-2 border-neutral-950 border-t-transparent animate-spin" />
+          {busy('google') ? (
+            <div className="aglit-auth-provider-spinner h-4 w-4 rounded-full animate-spin" />
           ) : (
             <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -172,14 +181,15 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <button
           type="button"
           onClick={() => {
-            void startSignIn(onAppleSignIn);
+            void startSignIn(onAppleSignIn, 'apple');
           }}
           disabled={isSigningIn}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          aria-busy={busy('apple')}
+          className={PROVIDER_BUTTON}
           title={t('auth.providerButtons.signInWithApple')}
         >
-          {isSigningIn ? (
-            <div className="h-4 w-4 rounded-full border-2 border-neutral-950 border-t-transparent animate-spin" />
+          {busy('apple') ? (
+            <div className="aglit-auth-provider-spinner h-4 w-4 rounded-full animate-spin" />
           ) : (
             <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -196,14 +206,15 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           <button
             type="button"
             onClick={() => {
-              void startSignIn(onMicrosoftSignIn);
+              void startSignIn(onMicrosoftSignIn, 'microsoft');
             }}
             disabled={isSigningIn}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          aria-busy={busy('microsoft')}
+            className={PROVIDER_BUTTON}
             title="Sign in with Microsoft"
           >
-            {isSigningIn ? (
-              <div className="h-4 w-4 rounded-full border-2 border-neutral-950 border-t-transparent animate-spin" />
+            {busy('microsoft') ? (
+              <div className="aglit-auth-provider-spinner h-4 w-4 rounded-full animate-spin" />
             ) : (
               <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="#F35325" d="M1 1h10v10H1z" />
@@ -220,14 +231,15 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <button
           type="button"
           onClick={() => {
-            void startSignIn(onFacebookSignIn);
+            void startSignIn(onFacebookSignIn, 'facebook');
           }}
           disabled={isSigningIn}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          aria-busy={busy('facebook')}
+          className={PROVIDER_BUTTON}
           title="Sign in with Facebook"
         >
-          {isSigningIn ? (
-            <div className="h-4 w-4 rounded-full border-2 border-neutral-950 border-t-transparent animate-spin" />
+          {busy('facebook') ? (
+            <div className="aglit-auth-provider-spinner h-4 w-4 rounded-full animate-spin" />
           ) : (
             <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -244,14 +256,15 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <button
           type="button"
           onClick={() => {
-            void startSignIn(onXSignIn);
+            void startSignIn(onXSignIn, 'x');
           }}
           disabled={isSigningIn}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60"
+          aria-busy={busy('x')}
+          className={PROVIDER_BUTTON}
           title="Sign in with X"
         >
-          {isSigningIn ? (
-            <div className="h-4 w-4 rounded-full border-2 border-neutral-950 border-t-transparent animate-spin" />
+          {busy('x') ? (
+            <div className="aglit-auth-provider-spinner h-4 w-4 rounded-full animate-spin" />
           ) : (
             <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
               <path

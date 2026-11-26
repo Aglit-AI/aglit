@@ -46,6 +46,7 @@ function promotionConflictMessage(message){
   // Cancel, retry, deploy and run requests: fixed text, so callers see why.
   'The selected run is no longer active. Refresh before cancelling.',
   'The selected step changed. Refresh before cancelling.',
+  'An approved Production step can be cancelled only by the person who approved it or the chat that requested it',
   'Cancelled steps are preserved; start a new build instead',
   'Historical and cancelled runs are preserved; start a new build instead',
   'Original attempt must have confirmed closure before retrying',
