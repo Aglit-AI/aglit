@@ -920,7 +920,7 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge,
 
 .stream-preview-frame {
   border: 1px solid rgb(148 163 184 / 0.22);
-  background: var(--aglit-new-chat-stage, var(--aglit-surface));
+  background: var(--aglit-surface);
   box-shadow: 0 10px 24px -18px rgb(0 0 0 / 0.46);
 }
 
@@ -2175,7 +2175,7 @@ html.aglit-mobile-webview-embed
 }
 
 .aglit-new-chat-surface.is-remote-launched-desktop {
-  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
+  background: var(--aglit-surface) !important;
 }
 
 .aglit-new-chat-surface.is-remote-launched-desktop .aglit-new-chat-grain {
@@ -2192,7 +2192,7 @@ html.aglit-mobile-webview-embed
   flex-direction: column;
   /* Hidden drawers must not scroll this frame when a composer receives focus. */
   overflow: clip;
-  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
+  background: var(--aglit-surface) !important;
   border-color: transparent !important;
   box-shadow: none !important;
   --aglit-new-chat-panel-width: 380px;
@@ -2219,7 +2219,7 @@ html.aglit-mobile-webview-embed
   width: 100dvw !important;
   overflow: hidden !important;
   border-radius: 0 !important;
-  background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
+  background: var(--aglit-surface) !important;
 }
 
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-stage,
@@ -2295,7 +2295,7 @@ html.aglit-mobile-webview-embed
   contain: paint;
   border-radius: inherit;
   border: 0;
-  background: var(--aglit-new-chat-stage, var(--aglit-surface));
+  background: var(--aglit-surface);
   box-shadow: none;
   transition:
     right 360ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -2328,7 +2328,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   overflow: hidden;
   border-radius: 20px;
   border: 0;
-  background: var(--aglit-new-chat-stage, var(--aglit-surface));
+  background: var(--aglit-surface);
   box-shadow: none;
 }
 
@@ -2351,7 +2351,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
  .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'] {
    border-radius: inherit;
    overflow: hidden;
-   background: var(--aglit-new-chat-stage, var(--aglit-surface)) !important;
+   background: var(--aglit-surface) !important;
  }
 
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'],
@@ -2427,7 +2427,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--aglit-new-chat-stage, var(--aglit-surface));
+  background: var(--aglit-surface);
 }
 
 .aglit-new-chat-primary-loading-card {
@@ -2859,7 +2859,7 @@ button[aria-label='Select employee'] {
 .aglit-new-chat-stream-stage .stream-window-shell,
 .aglit-new-chat-stream-primary .stream-window-shell {
   border: 0 !important;
-  background: var(--aglit-new-chat-stage) !important;
+  background: var(--aglit-surface) !important;
   box-shadow: none !important;
 }
 
