@@ -358,7 +358,7 @@ export class OpenBrowserUseService {
 
   async fillSavedPassword(employeeId: string, sessionId: string, exactTabId: string, expectedOrigin: string | undefined,
     selector: string, consume: () => Promise<{password: string} | null>, signal: AbortSignal | undefined,
-    authorize: () => Promise<void>): Promise<RecordValue> {
+    authorize: () => Promise<void>, siteHosts?: string[]): Promise<RecordValue> {
     const id = tabId(exactTabId);
     const { result } = await this.execute(employeeId, sessionId, '/* protected password fill */',
       'Fill saved password in the verified tab', signal, false, authorize, async (session, invocation) => {
@@ -382,6 +382,10 @@ export class OpenBrowserUseService {
           const url = new URL(frame.url);
           if (url.protocol !== 'https:' ||
               (expectedOrigin !== undefined && url.origin !== expectedOrigin)) return result('target_changed');
+          // A saved password is entered only on the site it was saved for, never on
+          // whatever HTTPS page the tab happens to show. Checked before it is read.
+          if (siteHosts && !siteHosts.some(host => url.host === host || url.host.endsWith('.' + host)))
+            return result('site_mismatch');
           const origin = url.origin;
           const world = await cdp('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'aglit-saved-credential' });
           if (!Number.isSafeInteger(world.executionContextId)) return result('secure_field_unavailable');
