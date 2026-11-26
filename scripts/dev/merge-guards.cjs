@@ -19,6 +19,12 @@
 //                           list leaves out (scripts/deploy/npm-package-release.cjs),
 //                           or the npm privacy scan admits no member set equal to
 //                           what it publishes (scripts/deploy/scan-npm-release.py)
+//   syntax                  a changed TypeScript or JavaScript file no longer
+//                           parses (stray JSX, unbalanced braces) or carries
+//                           merge-conflict markers; the Desktop build fails on it
+//                           10-15 min into a release run. Type errors are not
+//                           covered here: scripts/dev/premerge-compile-check.cjs
+//                           and verify-merge-tree.cjs check those.
 //
 // Reads Git objects only (no checkout, install or build), so it takes seconds.
 // Build and type checks of the merged tree are verify-merge-tree.cjs.
@@ -319,7 +325,66 @@ function responsiveDialogGuard(context) {
   return findings;
 }
 
+// Parses each changed source file as the merge leaves it. A file that already
+// failed to parse on the base is not this merge's doing and is left alone.
+// The parser is the checkout's own TypeScript; without it only conflict markers
+// are checked and the guard reports that it could not parse.
+const SOURCE_FILE = /^(?:packages|scripts)\/.*\.(?:ts|tsx|mts|cts|js|jsx|cjs|mjs)$/;
+const NOT_AUTHORED = /(?:^|\/)(?:dist|build|vendor|generated|node_modules|\.cache)\//;
+function syntaxGuard(context) {
+  const findings = [];
+  const files = [...context.diff.keys()].filter(file => SOURCE_FILE.test(file) && !NOT_AUTHORED.test(file)).slice(0, 3000);
+  let ts = null, unavailable = false;
+  const firstError = (file, text) => {
+    const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : file.endsWith('.jsx') ? ts.ScriptKind.JSX
+      : /\.(?:js|cjs|mjs)$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+    const parsed = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, kind);
+    const diagnostic = parsed.parseDiagnostics?.[0];
+    if (!diagnostic) return null;
+    const at = parsed.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
+    return `${at.line + 1}:${at.character + 1} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`;
+  };
+  // One `git cat-file --batch` for all files: a process per file takes minutes on a large merge.
+  const contents = new Map();
+  if (files.length) {
+    const batch = spawnSync(GIT, ['-C', context.source, 'cat-file', '--batch'], { input: files.map(file => `${context.commit}:${file}
+`).join(''),
+      maxBuffer: 1 << 30, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+    if (batch.error || batch.status !== 0) throw Error('git cat-file --batch failed');
+    let offset = 0;
+    for (const file of files) {
+      const end = batch.stdout.indexOf(10, offset);
+      if (end < 0) break;
+      const header = batch.stdout.toString('utf8', offset, end).split(' ');
+      offset = end + 1;
+      if (header[1] !== 'blob') continue; // "<name> missing": deleted by the merge
+      const size = Number(header[2]);
+      contents.set(file, batch.stdout.toString('utf8', offset, offset + size));
+      offset += size + 1;
+    }
+  }
+  for (const file of files) {
+    const text = contents.get(file);
+    if (text === undefined || text.length > 4 * 1024 ** 2) continue;
+    const marker = /^(?:<{7} |>{7} )/m.exec(text);
+    if (marker) { findings.push(`${file}:${text.slice(0, marker.index).split('\n').length} merge conflict marker left in the file`); continue; }
+    if (!ts && !unavailable) {
+      try { ts = require(require.resolve('typescript', { paths: [context.source, path.join(context.source, 'packages/desktop-app')] })); }
+      catch { unavailable = true; }
+    }
+    if (!ts) continue;
+    const error = firstError(file, text);
+    if (!error) continue;
+    const before = context.git.blob(context.base, file);
+    if (before !== null && firstError(file, before)) continue;
+    findings.push(`${file}:${error} (the file no longer parses; the Desktop build fails on it)`);
+  }
+  if (unavailable && files.length && !findings.length) throw Error('TypeScript is not installed in the source checkout; changed files were not parsed');
+  return findings;
+}
+
 const GUARDS = [
+  ['syntax', syntaxGuard],
   ['revert', revertGuard],
   ['responsive-dialog', responsiveDialogGuard],
   ['sdk-private-text', sdkPrivateTextGuard],
@@ -342,7 +407,7 @@ function runMergeGuards({ source, base, commit, allow = process.env.AGLIT_MERGE_
     return name === guard && (!prefix || !sha || (prefix.length >= 7 && sha.startsWith(prefix)));
   });
   let tree = null;
-  const context = { git, base, commit, messages, allowed,
+  const context = { git, source, base, commit, messages, allowed,
     diff: parsePatch(git.run(['diff', '-U0', '--no-renames', '--no-color', base, commit])),
     tree: () => tree ??= new Set(git.run(['ls-tree', '-r', '--name-only', commit]).split('\n').filter(Boolean)) };
   const guards = GUARDS.map(([name, guard]) => {
