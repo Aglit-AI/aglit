@@ -76,10 +76,10 @@ function sync() {
   if (values['dry-run']) { for (const file of remove.slice(0, 40)) log('  aside ' + file); return { target, changed: send?.length ?? -1, dryRun: true }; }
   const previousLock = state?.lock ?? remote('shasum -a 256 ' + dest + '/pnpm-lock.yaml 2>/dev/null | cut -d" " -f1 || true').stdout.trim();
   if (!send || send.length) {
-    // The path list goes through a file: a first sync names every file.
-    const archive = spawnSync('bash', ['-c', 'set -o pipefail; git archive --format=tar "$0" ' + (send ? '$(cat)' : '') +
-      ' | ssh ' + sshArgs.map(quote).join(' ') + ' ' + quote('mkdir -p ' + dest + ' && tar -xf - -C ' + dest), target],
-      { cwd: root, input: send ? send.map(file => "'" + file.replace(/'/g, "'\\''") + "'").join(' ') : '', encoding: 'utf8', maxBuffer: 1 << 28, timeout: 1800000 });
+    // Changed paths travel as arguments, never through a shell string.
+    const archive = spawnSync('bash', ['-c', 'set -o pipefail; git archive --format=tar "$0" ' + (send ? '-- "$@"' : '') +
+      ' | ssh ' + sshArgs.map(quote).join(' ') + ' ' + quote('mkdir -p ' + dest + ' && tar -xf - -C ' + dest), target, ...(send ?? [])],
+      { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, timeout: 1800000 });
     if (archive.status !== 0) throw Error('Sending source failed: ' + (archive.stderr || '').trim().slice(-600));
   }
   if (remove.length) {
