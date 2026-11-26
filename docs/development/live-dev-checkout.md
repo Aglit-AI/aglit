@@ -12,8 +12,12 @@ After publishing, release the publish lock before advancing Dev. Install incomin
 versions of unedited files, merge non-overlapping local edits, and retain the local
 version when edits overlap or a file was saved while planning. Advance the baseline
 and HEAD even for retained local files; these remain ordinary uncommitted edits.
-The incoming target need not contain the old shared HEAD. Remote integration history
-remains published; this changes the checkout baseline, never master/release push policy.
+Divergent targets are merged so both committed histories remain reachable. Sync keeps
+current-branch overlapping hunks; post-publish merges keep the just-published hunks.
+Both retain independent edits from either side. Only structural conflicts (including
+delete/rename/binary/mode changes) need a whole-file choice. Outstanding resolution
+notices accumulate across unrelated advances and clear when that path is explicitly
+resolved or its committed content changes. Master/release push policy is unchanged.
 Normal file replacements drive Dev's existing hot reload. No app restart is needed.
 
 ## Publication
