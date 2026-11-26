@@ -32,6 +32,11 @@ try{
  Set-ItemProperty -LiteralPath $winlogon -Name AutoLogonCount -Value 0 -Type DWord
  Set-ItemProperty -LiteralPath $winlogon -Name AutoAdminLogon -Value '0'
  Remove-ItemProperty -LiteralPath $winlogon -Name DefaultPassword -ErrorAction SilentlyContinue
+ # Nobody sits at a mini computer's console. Windows' default plan turns the display off after
+ # five minutes and sleeps after fifteen, which would suspend a long setup or an idle agent.
+ foreach($timeout in @('monitor-timeout-ac','monitor-timeout-dc','standby-timeout-ac','standby-timeout-dc','hibernate-timeout-ac','hibernate-timeout-dc')){
+  & powercfg.exe /change $timeout 0;if($LASTEXITCODE -ne 0 -and $timeout -notlike 'hibernate-*'){throw 'Guest always-on power plan required'}
+ }
  # Keep the development-only relay under the original guest user, including before sign-in.
  $relaySource=$source
  $relay=Join-Path $root 'relay.exe'
