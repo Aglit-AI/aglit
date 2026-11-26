@@ -10,8 +10,10 @@
 //   apply (Agle): when Agle's installed Staging baseline is the one the archive
 //     was built against, pull it from Miki over the tailnet and run
 //     `aglit-staging update --application` in a detached process. The app's own
-//     signature, baseline, restart and acceptance checks decide; activation
-//     waits while the runtime is busy.
+//     signature, baseline, restart and acceptance checks decide. The update stays
+//     pending while the runtime defers its restart (for example while pipeline
+//     runs are working) and applies when the device is next idle, unless a newer
+//     lane build or a native install supersedes it.
 // Production, npm, promotion and gates are not touched by this lane.
 if (process.env.AGLIT_DESKTOP_ENVIRONMENT && process.env.AGLIT_DESKTOP_ENVIRONMENT !== 'staging')
   throw Error('The application fast lane is Staging only');
@@ -31,7 +33,10 @@ const ARTIFACTS = '.aglit-ai/pipelines/artifacts/mac-application';
 const INBOUND = path.join(os.homedir(), '.aglit-ai/pipelines/artifacts/mac-application-inbound');
 const STAGING_ROOT = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)');
 const MAX_ARCHIVE = 128 * 1024 ** 2;
-const APPLY_WINDOW_MS = 20 * 60 * 1000;
+// Retry every 30 s for the first 20 min, then every 2 min. The backstop only
+// ends a process orphaned by a host that never goes idle.
+const FAST_RETRY_MS = 20 * 60 * 1000;
+const APPLY_BACKSTOP_MS = 24 * 60 * 60 * 1000;
 const log = fields => console.log(JSON.stringify({kind: 'aglit-staging-application-lane-v1', at: new Date().toISOString(), ...fields}));
 const DELIBERATE_SKIPS = new Set(['native-or-unclassified-input-changed', 'baseline-source-unavailable-or-unrelated']);
 // Build-time skips (runtime_baseline_mismatch) exit 0 with their own reason, e.g.
@@ -39,6 +44,8 @@ const DELIBERATE_SKIPS = new Set(['native-or-unclassified-input-changed', 'basel
 const BUILD_SKIPS = new Set(['retained-sdk-changed', 'supervisor-closure-changed', 'build-not-reproducible', 'file-set-changed', 'scope-changed', 'unsafe-installed-file', 'compiled-native-comparison-changed']);
 // Agle applies only after the update path was validated on this host (an operator creates this file).
 const ENABLED = path.join(INBOUND, 'enabled');
+// The newest scheduled apply. An older pending apply stops when this names another source.
+const LATEST = path.join(INBOUND, 'latest-apply.json');
 // The app records each restart decision for a signed application activation.
 const DEFERRAL = path.join(STAGING_ROOT, 'Aglit AI (Staging)', 'deploy', 'computer-use-application-deferral.json');
 const hex40 = value => /^[a-f0-9]{40}$/.test(value || '');
@@ -130,6 +137,9 @@ async function apply() {
 
   // The update restarts the Staging app that runs this step, so apply after the
   // step has reported, from a process outside the step's process group.
+  const latest = LATEST + '.' + process.pid + '.tmp';
+  fs.writeFileSync(latest, JSON.stringify({source, at: new Date().toISOString()}), {mode: 0o600});
+  fs.renameSync(latest, LATEST);
   const output = fs.openSync(path.join(INBOUND, source + '.apply.log'), 'a', 0o600);
   const child = spawn(process.execPath, [__filename, 'apply-detached', target, source], {
     cwd: INBOUND, detached: true, stdio: ['ignore', output, output], env: process.env,
@@ -153,6 +163,10 @@ function reportPreviousApply(source) {
   }
 }
 
+function latestScheduled() {
+  try { return JSON.parse(fs.readFileSync(LATEST, 'utf8')).source || null; } catch { return null; }
+}
+
 // Why the app deferred: its own record of this attempt's restart decision.
 function deferralRecord(since) {
   try {
@@ -169,16 +183,31 @@ function deferralRecord(since) {
 async function applyDetached(archive, source) {
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   const cli = path.join(os.homedir(), '.local/bin/aglit-staging');
-  const deadline = Date.now() + APPLY_WINDOW_MS;
+  const started = Date.now();
+  const initial = installedBaseline();
   let lastReason = null;
   await delay(15000);
-  for (let attempt = 1; Date.now() < deadline; attempt++) {
-    if (installedBaseline().source === source) return log({phase: 'skipped', source, reason: 'already-running'});
+  for (let attempt = 1; Date.now() - started < APPLY_BACKSTOP_MS; attempt++) {
+    let installed;
+    // A native install rewrites the baseline; read it again next cycle.
+    try { installed = installedBaseline(); }
+    catch (error) {
+      log({phase: 'apply-waiting', source, attempt, reason: 'baseline-unreadable', error: String(error.message).slice(0, 200)});
+      await delay(30000);
+      continue;
+    }
+    if (installed.source === source) return log({phase: 'skipped', source, reason: 'already-running'});
+    // A native install moved the baseline this archive was signed against.
+    if (installed.source !== initial.source || installed.fingerprint !== initial.fingerprint)
+      return log({phase: 'superseded', source, reason: 'native-install', installed, attempt});
+    const latest = latestScheduled();
+    if (latest && latest !== source) return log({phase: 'superseded', source, reason: 'newer-lane-build', newer: latest, attempt});
     const attemptStarted = Date.now();
     const run = spawnSync(cli, ['update', '--application', archive, '--json'], {encoding: 'utf8', timeout: 5 * 60000});
     let result = null;
     try { result = JSON.parse(run.stdout); } catch { /* reported below */ }
-    if (run.status === 0 && result?.updated === true) return log({phase: 'running', source, attempt, result});
+    if (run.status === 0 && result?.updated === true)
+      return log({phase: 'running', source, attempt, pendingMs: Date.now() - started, result});
     if (run.status === 0 && (result?.deferred || result?.updating)) {
       const why = deferralRecord(attemptStarted);
       const key = JSON.stringify([result.reason, why.appReason, why.counted]);
@@ -186,14 +215,14 @@ async function applyDetached(archive, source) {
       log({phase: 'apply-deferred', source, attempt, reason: result.reason || 'updating', ...why,
         ...(key === lastReason ? {detail: undefined, counted: undefined, sameAsPrevious: true} : {})});
       lastReason = key;
-      await delay(30000);
+      await delay(Date.now() - started < FAST_RETRY_MS ? 30000 : 120000);
       continue;
     }
     // Not retried: an activation error may need recovery and the native lane is still coming.
     return log({phase: 'apply-failed', source, attempt, status: run.status, ...deferralRecord(attemptStarted),
       stdout: (run.stdout || '').slice(-600), stderr: (run.stderr || '').slice(-600)});
   }
-  log({phase: 'apply-expired', source, windowMs: APPLY_WINDOW_MS});
+  log({phase: 'apply-expired', source, backstopMs: APPLY_BACKSTOP_MS});
 }
 
 const [command, ...rest] = process.argv.slice(2);
