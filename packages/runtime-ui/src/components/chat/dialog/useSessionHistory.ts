@@ -144,7 +144,10 @@ export const useSessionHistory = ({
       // Refreshes can have the same page size after new rows arrive. Once
       // that boundary was exhausted, an equally deep latest window must not
       // reopen it. A final older page can still clear an available boundary.
-      const preserveMessageBoundary = current && (
+      const adoptNativeCursor = context.nativeHistory === true &&
+        typeof context.nextMessageCursor === 'string' && context.nextMessageCursor.length > 0 &&
+        current?.hasOlderMessages && !current.nextMessageCursor;
+      const preserveMessageBoundary = current && !adoptNativeCursor && (
         current.loadedMessages > loadedMessages ||
         (current.loadedMessages > 0 && current.loadedMessages === loadedMessages &&
           !current.hasOlderMessages)
@@ -157,7 +160,7 @@ export const useSessionHistory = ({
       );
 
       return {
-        loadedMessages: current ? Math.max(current.loadedMessages, loadedMessages) : loadedMessages,
+        loadedMessages: preserveMessageBoundary ? current.loadedMessages : loadedMessages,
         loadedToolExecutions: current
           ? Math.max(current.loadedToolExecutions, loadedToolExecutions)
           : loadedToolExecutions,
