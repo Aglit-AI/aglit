@@ -22,7 +22,8 @@ export function followCustomerHostAppearance(window:BrowserWindow,theme:NativeTh
 }
 
 /** Setup and recovery screens are light-only utilities; the Host remaps them in dark appearance. */
-const SETUP='.aglit-host-setup-surface';
+// Product pages built before the marker class existed are matched by the shape of their full-window root.
+const SETUP=':is(.aglit-host-setup-surface,body:not(:has(.aglit-new-chat-surface,.aglit-remote-workspace-header)) main.bg-white.text-neutral-950)';
 const setupDarkRules:Array<[string,string]>=[
   ['','color-scheme:dark;color:'+DARK_TEXT+';--tw-ring-offset-color:'+DARK_CANVAS],
   ['.bg-white','background-color:'+DARK_CANVAS],
