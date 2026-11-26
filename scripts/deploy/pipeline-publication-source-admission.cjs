@@ -263,7 +263,10 @@ async function readNativePublication(){
   try{value=await read();break;}catch(error){
    // Older controllers mask transient inventory failures behind this exact
    // acknowledgement. A definitive denial or invalid projection never proceeds.
-   const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence'||error?.message===originDraining;
+   // The origin controller refuses a call it has not sent while it is stopped
+   // (handoff, restart) or already holds its pending-call limit: busy, not a denial.
+   const uncertain=error?.message==='Controller operation could not be confirmed; inspect saved execution evidence'||error?.message===originDraining||
+     error?.message==='Controller IPC unavailable or busy';
    // The Desktop updater can temporarily remove this profile's SDK socket.
    const missingSocket = error?.code === 'ENOENT' &&
     ['lstat', 'connect'].includes(error.syscall) && error.path === JSON.parse(held.bytes).endpoint;
