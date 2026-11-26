@@ -6,8 +6,8 @@ import { p1_todoTools } from '../generated/tool-client';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { useUpdateTask } from '../hooks/useTasks';
 import { playHaptic } from '../utils/haptics';
-import { InlineCompletionProof } from './tasks/InlineCompletionProof';
-import { preferredCompletionProof } from './tasks/completionProofPreference';
+import { CompletionProofGallery } from './tasks/InlineCompletionProof';
+import { completionProofs } from './tasks/completionProofPreference';
 import { executeTool } from '../hooks/useToolsAPI';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
@@ -72,7 +72,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const checklist = (todoItems ?? []).filter(item => !item.type || item.type === 'todo');
   const completed = checklist.filter(item => item.status === 'completed');
   const unfinished = checklist.filter(item => item.status === 'pending' || item.status === 'in_progress');
-  const proof = preferredCompletionProof(checklist);
+  const proofs = completionProofs(checklist);
   const reviewable = hasReviewableTodos(checklist);
   const todosKnown = Boolean(todoItems);
   useEffect(() => {
@@ -162,7 +162,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
           {unfinished.length > 2 && `; ${unfinished.length - 2} more`}</p>
         {canDecide && <p><strong>Needed from you:</strong> Review the result.</p>}
       </> : !todos.isError && <p role="status">Loading to-do status…</p>}
-      {proof && <InlineCompletionProof key={proof.id} proof={proof} deviceId={deviceId} employeeId={employeeId} />}
+      {proofs.length > 0 && <CompletionProofGallery proofs={proofs} deviceId={deviceId} employeeId={employeeId} />}
     </div>
     {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
     {canDecide && <div className="space-y-2">

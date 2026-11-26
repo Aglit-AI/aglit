@@ -18,6 +18,7 @@ type OpenMediaDialogState = {
   kind: MediaAssetKind;
   title: string;
   onFocus?: () => void | Promise<void>;
+  closeOnImageClick?: boolean;
 } | null;
 
 const OPEN_MEDIA_HOST_ID = 'aglit-expandable-media-dialog-host';
@@ -60,6 +61,7 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
   kind,
   title,
   onFocus,
+  closeOnImageClick = false,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -67,6 +69,7 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
   kind: MediaAssetKind;
   title: string;
   onFocus?: () => void | Promise<void>;
+  closeOnImageClick?: boolean;
 }) {
   const [focusing, setFocusing] = useState(false);
   const [focusError, setFocusError] = useState<string | null>(null);
@@ -125,6 +128,7 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
           <SecureImage
             src={src}
             alt={title}
+            onClick={closeOnImageClick ? onClose : undefined}
             loading="eager"
             showRetry
             className="block h-auto w-auto max-w-none"
@@ -152,6 +156,7 @@ export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost
       kind={state?.kind ?? 'image'}
       title={state?.title ?? ''}
       onFocus={state?.onFocus}
+      closeOnImageClick={state?.closeOnImageClick}
     />
   );
 });
