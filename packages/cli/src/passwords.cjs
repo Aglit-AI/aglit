@@ -50,6 +50,8 @@ function validatePasswords(command, values) {
   if (browser && !values.selector) throw Error('A browser fill needs --selector for the password field.');
   if (browser && !siteOf(values)) throw Error('A browser fill needs --website or --origin so the right saved account is used.');
   if (desktop && (!values.app || !values.window)) throw Error('A desktop fill needs both --app APP_ID and --window WINDOW_ID.');
+  // Without a site the lookup would return a phone passcode to this process.
+  if (desktop && !values.website) throw Error('A desktop fill needs --website system or --website app:BUNDLE_ID.');
 }
 
 async function passwordsCommand({ request, employee, command, values }) {
