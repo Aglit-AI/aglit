@@ -239,7 +239,8 @@ function ToolDetailDialogComponent({
     typeof approvalRequest === 'string' && approvalRequest.trim().length > 0
       ? approvalRequest.trim()
       : null;
-  const approvalQuestion = rootPresentation.approvalRequest ?? explicitApprovalRequest;
+  const approvalQuestion = rootPresentation.approvalRequest ?? explicitApprovalRequest
+    ?? (isApprovalMode ? 'Approve this action?' : null);
   const fallbackToolReason = rootPresentation.reason;
   const nativeActionHistory = useRef<{ id: string | undefined; actions: ToolExecutionRecord[] }>({
     id: undefined, actions: [],

@@ -162,24 +162,12 @@ export const resolvePendingApprovalRequest = (
   if (!pendingToolApproval) {
     return null;
   }
-  const approvalRequest = pendingToolApproval.approvalRequest;
-  if (typeof approvalRequest === 'string') {
-    const trimmedApprovalRequest = approvalRequest.trim();
-    if (trimmedApprovalRequest) {
-      return trimmedApprovalRequest;
-    }
-  }
-  const pendingArgs = pendingToolApproval.tool?.arguments;
-  if (pendingArgs && typeof pendingArgs === 'object') {
-    const argsApproval = (pendingArgs as Record<string, unknown>).x_aglit_ai_approval_request;
-    if (typeof argsApproval === 'string') {
-      const trimmedApprovalRequest = argsApproval.trim();
-      if (trimmedApprovalRequest) {
-        return trimmedApprovalRequest;
-      }
-    }
-  }
-  return null;
+  const pendingArgs = toRecord(pendingToolApproval.tool?.arguments);
+  const metadata = toRecord(pendingToolApproval.tool?.metadata);
+  return toNonEmptyString(pendingToolApproval.approvalRequest)
+    ?? toNonEmptyString(pendingArgs?.x_aglit_ai_approval_request)
+    ?? toNonEmptyString(metadata?.approvalRequest)
+    ?? toNonEmptyString(metadata?.x_aglit_ai_approval_request);
 };
 
 export interface ParallelToolReasonSummary {

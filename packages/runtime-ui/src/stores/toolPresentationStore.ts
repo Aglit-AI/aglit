@@ -150,9 +150,10 @@ export const resolveToolPresentationModel = ({
   const displayName = presentation.displayName.trim();
   const persistedActionLabel = normalizeOptionalString(presentation.actionLabel);
   const icon = normalizeOptionalString(presentation.appIcon);
-  const approvalRequest = pendingApproval
-    ? resolvePendingApprovalRequest(pendingApproval)
-    : normalizeOptionalString(normalizedExecution.arguments?.x_aglit_ai_approval_request);
+  const approvalRequest = resolvePendingApprovalRequest(pendingApproval)
+    ?? (!pendingApproval || normalizedExecution.id === pendingApproval.id
+      ? normalizeOptionalString(normalizedExecution.arguments?.x_aglit_ai_approval_request)
+      : null);
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)
     : resolveToolReason(normalizedExecution);

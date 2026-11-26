@@ -20,14 +20,26 @@ const approval = {
 
 /** The tool detail dialog on its own: a finished tool, or a pending approval. */
 export default function ToolDialogPreview() {
-  const mode = new URLSearchParams(window.location.search).get('mode') === 'approval' ? 'approval' : 'view';
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get('mode') === 'approval' ? 'approval' : 'view';
+  const questionSource = params.get('question');
+  const pendingApproval = questionSource === 'metadata' || questionSource === 'missing'
+    ? {
+        ...approval,
+        approvalRequest: undefined,
+        tool: approval.tool && {
+          ...approval.tool,
+          metadata: questionSource === 'metadata' ? { approvalRequest: approval.approvalRequest } : undefined,
+        },
+      }
+    : approval;
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   return <main className="min-h-screen bg-[var(--aglit-color-canvas)] text-[var(--aglit-color-text)]">
     <div className="space-y-2 p-4 text-sm text-[var(--aglit-color-secondary)]">
       {Array.from({ length: 10 }, (_, index) => <p key={index}>Chat text under the dialog, so the glass has something to show through. Line {index + 1}.</p>)}
     </div>
     {mode === 'approval'
-      ? <ToolDetailDialog execution={null} pendingApproval={approval} approvalRequest={approval.approvalRequest as string}
+      ? <ToolDetailDialog execution={null} pendingApproval={pendingApproval}
           onClose={() => undefined} onApprove={() => setBusy('approve')} onReject={() => setBusy('reject')}
           isApproving={busy === 'approve'} isRejecting={busy === 'reject'} renderInline forceFormattedTabsReady />
       : <ToolDetailDialog execution={execution} onClose={() => undefined} renderInline forceFormattedTabsReady />}
