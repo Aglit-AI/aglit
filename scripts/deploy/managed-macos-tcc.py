@@ -870,7 +870,8 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         if development_scope is not None:
             names = list(dict.fromkeys([*names, 'Aglit AI (Dev)']))
     capture_prompts = {f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.' for name in names}
-    network_prompts = {f'Allow “{name}” to find devices on local networks?' for name in ('node', 'Aglit AI')}
+    network_prompts = {f'Allow “{name}” to find devices on local networks?'
+                       for name in ('node', 'Aglit AI', *(('Aglit Computer Use',) if 'Aglit Computer Use' in names else ()))}
     center = Path('/System/Library/CoreServices/Setup Assistant.app' if settle_first_login else '/System/Library/CoreServices/UserNotificationCenter.app')
     process_name = 'Setup Assistant' if settle_first_login else 'UserNotificationCenter'
     bundle_id = 'com.apple.SetupAssistant' if settle_first_login else 'com.apple.UserNotificationCenter'
@@ -1214,6 +1215,10 @@ def resolve_managed_capture_prompts(include_native_codex=False, native_only=Fals
         # A native Codex request can also start its responsible customer Node's
         # first capture. Resolve those exact prompts in the same owned watch.
         names = list(dict.fromkeys([*names, 'Aglit AI', 'Aglit Screen Capture Helper', 'node']))
+        if customer_cli_runtime_app() is not None:
+            # A CLI-installed mini computer captures through the Computer Use
+            # runtime and its Screen Control helper, which macOS names in the prompt.
+            names = list(dict.fromkeys([*names, 'Aglit Computer Use', 'Aglit Screen Control']))
         return resolve_customer_native_prompts(names, probe_only)
     prompts = [f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.'
                for name in names]
@@ -1443,14 +1448,37 @@ def customer_cli_runtime_app(home=None, uid=None):
     root = home / "Library/Application Support/Aglit Customer Guest"
     if (root / "Aglit AI.app").exists() or (root / "Aglit AI.app").is_symlink():
         return None
-    app = root / "cli-installation/runtime/Aglit AI.app"
-    if not app.is_dir():
+    installation = root / "cli-installation"
+    record = installation / "installation.json"
+    if not (record.exists() or record.is_symlink()):
         return None
-    for directory in (app.parent.parent, app.parent, app):
+    # The CLI moves its runtime on every update (runtime/, then
+    # runtimes/<version>/runtime/). Its own private installation record names
+    # the current one; a fixed path would only hold until the first update.
+    info = record.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077
+            or info.st_nlink != 1 or not 0 < info.st_size <= 65536 or record.resolve() != record):
+        raise RuntimeError("Private CLI installation record required")
+    value = json.loads(record.read_bytes())
+    executable = value.get("executable") if isinstance(value, dict) else None
+    if (value.get("kind") != "aglit-computer-use-installation-v1" or value.get("environment") != "production"
+            or value.get("root") != str(installation) or not isinstance(executable, str)
+            or len(executable) > 1024 or "\x00" in executable):
+        raise RuntimeError("Original CLI installation record required")
+    binary = Path(executable)
+    app = binary.parent.parent.parent
+    if (not binary.is_absolute() or binary.resolve() != binary or app.name != "Aglit AI.app"
+            or binary != app / "Contents/MacOS/Aglit AI" or installation not in app.parents):
+        raise RuntimeError("Original installed CLI runtime required")
+    directory = app
+    while True:
         info = directory.lstat()
         if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022
                 or directory.resolve() != directory):
             raise RuntimeError("Original installed CLI runtime required")
+        if directory == installation:
+            break
+        directory = directory.parent
     return app
 
 

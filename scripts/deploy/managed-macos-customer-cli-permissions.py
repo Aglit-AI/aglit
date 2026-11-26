@@ -61,12 +61,13 @@ def main():
         raise RuntimeError("Original customer VM enrollment required")
     if (root / "Aglit AI.app").exists():
         raise RuntimeError("Packaged customer guest uses its own permission bootstrap")
-    app = root / "cli-installation/runtime/Aglit AI.app"
-    for directory in (root, app.parent.parent, app.parent, app):
-        info = directory.lstat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022
-                or directory.resolve() != directory):
-            raise RuntimeError("Original installed CLI runtime required")
+    info = root.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022 or root.resolve() != root):
+        raise RuntimeError("Original installed CLI runtime required")
+    # The CLI's own installation record names the current runtime, wherever an update put it.
+    app = shared.customer_cli_runtime_app()
+    if app is None:
+        raise RuntimeError("Original installed CLI runtime required")
     helper = app / "Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app"
     clients = []
     for bundle, identifier in ((app, APP_BUNDLE_ID), (helper, HELPER_BUNDLE_ID),

@@ -36,8 +36,15 @@ export async function prepareCustomerNativeAutomation(): Promise<void> {
         // A CLI-installed mini computer runs the installed runtime, not a packaged baseline.
         const root = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest');
         const packaged = path.join(root, 'Aglit AI.app');
-        return path.join(fs.existsSync(packaged) ? packaged : path.join(root, 'cli-installation/runtime/Aglit AI.app'),
-          'Contents/MacOS/Aglit AI');
+        if (fs.existsSync(packaged)) return path.join(packaged, 'Contents/MacOS/Aglit AI');
+        // The CLI moves its runtime on every update; its private installation record names the
+        // current executable, and assertCurrent below requires this process to be that one.
+        const installation = path.join(root, 'cli-installation');
+        const installed = JSON.parse(fs.readFileSync(path.join(installation, 'installation.json'), 'utf8'))?.executable;
+        if (typeof installed !== 'string' || !installed.startsWith(installation + path.sep) ||
+            !installed.endsWith('/Aglit AI.app/Contents/MacOS/Aglit AI'))
+          throw new Error('Original native automation runtime required');
+        return installed;
       })();
     const assertCurrent = () => {
       development?.assertCurrent();
