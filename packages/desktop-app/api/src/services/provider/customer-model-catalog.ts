@@ -3,11 +3,13 @@ import { isProviderDefaultModelSelection } from '@aglit-ai/types';
 type Model = Readonly<{ id: string; name: string; provider: string }>;
 export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
 type Binding = {
-  read(connectionId?: string): Promise<CustomerModelCatalog>;
+  read(connectionId?: string, model?: string): Promise<CustomerModelCatalog>;
 };
 const globals = globalThis as typeof globalThis & { __aglitCustomerModelCatalogV1?: { binding?: Binding } };
 const shared = globals.__aglitCustomerModelCatalogV1 ??= {};
 const unavailable = () => new Error('Connected account model catalog unavailable');
+export const isCustomerCatalogModelId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(value);
 const object = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
@@ -33,7 +35,7 @@ export function mountCustomerModelCatalog(deps: {
   connection();
   const lifetime = new AbortController();
   const pending = new Map<string,Promise<CustomerModelCatalog>>();
-  const current: Binding = { read: (connectionId) => { const key = connectionId ?? ''; const existing = pending.get(key); if (existing) return existing; const request = (async () => {
+  const current: Binding = { read: (connectionId, model) => { const key = JSON.stringify([connectionId, model]); const existing = pending.get(key); if (existing) return existing; const request = (async () => {
     const startedAt = Date.now();
     let phase = 'owner-before', timedOut = false, httpStatus: number | undefined;
     const requestLifetime = new AbortController(), stop = () => requestLifetime.abort();
@@ -46,7 +48,9 @@ export function mountCustomerModelCatalog(deps: {
       phase = 'connection-before';
       const admitted = connection();
       phase = 'fetch';
-      const response = await fetch(admitted.url, { redirect: 'error', headers: { authorization: 'Bearer ' + admitted.token, ...(connectionId ? { 'x-aglit-model-connection-id': connectionId } : {}) },
+      const response = await fetch(admitted.url, { redirect: 'error', headers: { authorization: 'Bearer ' + admitted.token,
+        ...(connectionId ? { 'x-aglit-model-connection-id': connectionId } : {}),
+        ...(model ? { 'x-aglit-catalog-model': model } : {}) },
         signal: requestLifetime.signal });
       try {
         phase = 'response'; httpStatus = response.status;
@@ -109,7 +113,8 @@ export function mountCustomerModelCatalog(deps: {
 }
 
 export const hasCustomerModelCatalog = () => shared.binding !== undefined;
-export const readCustomerModelCatalog = (connectionId?: string): Promise<CustomerModelCatalog | null> => shared.binding ? shared.binding.read(connectionId) : Promise.resolve(null);
+export const readCustomerModelCatalog = (connectionId?: string, model?: string | null): Promise<CustomerModelCatalog | null> =>
+  shared.binding ? shared.binding.read(connectionId, connectionId && isCustomerCatalogModelId(model) ? model : undefined) : Promise.resolve(null);
 
 export async function assertCustomerModelSelection(provider: unknown, model: unknown, useModelProxy?: boolean, connectionId?: string): Promise<void> {
   if (!shared.binding) return;
@@ -120,7 +125,7 @@ export async function assertCustomerModelSelection(provider: unknown, model: unk
     const {FileStorageManager}=await import('../core/file-storage-manager');
     selectedConnectionId=await resolveUserModelConnectionId(container.resolve(FileStorageManager),provider,useModelProxy===true,connectionId);
   }
-  const catalog=await readCustomerModelCatalog(selectedConnectionId);
+  const catalog=await readCustomerModelCatalog(selectedConnectionId, typeof model === 'string' ? model : undefined);
   if(typeof model!=='string'||!catalog?.models.some(value=>value.id===model&&value.provider===provider))
     throw new Error('Selected model is unavailable for the connected account');
 }
@@ -142,10 +147,11 @@ export async function resolveCustomerHarnessSelection(options: {
       /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(pinnedModel)) {
     return { provider: 'codex', accountProvider: 'codex', model: pinnedModel };
   }
-  const catalog = await readCustomerModelCatalog(options.connectionId);
+  const explicitModel = isProviderDefaultModelSelection(options.model) ? null : options.model;
+  const catalog = await readCustomerModelCatalog(options.connectionId, explicitModel);
   if(!catalog)throw new Error('Connected provider catalog unavailable');
   const selected=resolveModelExecutionSelection({provider:options.provider,
-    model:isProviderDefaultModelSelection(options.model)?null:options.model,catalog});
+    model:explicitModel,catalog});
   return {provider:selected.harnessProvider,accountProvider:selected.provider,model:selected.model};
 
 }

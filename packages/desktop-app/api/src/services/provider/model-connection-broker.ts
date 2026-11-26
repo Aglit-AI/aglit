@@ -3,7 +3,7 @@ import { PathManager } from '../../utils/path-manager';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { mountCustomerModelCatalog } from './customer-model-catalog';
+import { isCustomerCatalogModelId, mountCustomerModelCatalog } from './customer-model-catalog';
 import { userModelConnections, currentModelOwner } from './user-model-connections';
 import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
@@ -133,9 +133,15 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       const pathname = routed ? '/v1/' + routed[2] : url.pathname;
       if (connectionId !== undefined && (typeof connectionId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(connectionId))) throw Error('Invalid model connection');
       if (req.method === 'GET' && pathname === '/v1/models') {
-        const snapshot = await service.snapshot(undefined, { connectionId });
+        const model = req.headers['x-aglit-catalog-model'];
+        if (model !== undefined && (!connectionId || !isCustomerCatalogModelId(model))) {
+          res.writeHead(400); res.end(); return;
+        }
+        const snapshot = await service.snapshot(model, { connectionId });
         if (!connectionId && snapshot.selection.status !== 'selected') { res.writeHead(409);res.end(JSON.stringify({error:snapshot.selection.status}));return; }
-        const selected = snapshot.connections.find(value=>value.id===snapshot.selection.connection_id);
+        const selected = snapshot.connections.find(value => connectionId
+          ? value.id === connectionId || value.connection_ids?.includes(connectionId)
+          : value.id === snapshot.selection.connection_id);
         if (!selected?.available) throw Error('Selected model connection unavailable');
         res.setHeader('content-type','application/json');res.end(JSON.stringify({object:'list',default_model:selected.models[0]?.id??null,
           data:selected.models.map(model=>({...model,object:'model',owned_by:model.provider}))}));return;

@@ -317,7 +317,7 @@ export async function initializeAgentSession(
           error: availableModels.length ? `${detail} Available on this connection: ${availableModels.join(', ')}.` : detail,
         },
       });
-      const catalog = await readCustomerModelCatalog(catalogConnectionId).catch(() => null);
+      const catalog = await readCustomerModelCatalog(catalogConnectionId, normalizedModel).catch(() => null);
       if (!catalog) return rejectModel(503, 'discovery_unavailable', 'Could not verify the selected model catalog on this employee.');
       if (!catalog.models.some(entry => entry.provider === normalizedProvider && entry.id === normalizedModel)) {
         const availableModels = [...new Set(catalog.models.map(entry => entry.id))].sort();
