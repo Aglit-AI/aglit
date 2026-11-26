@@ -9,6 +9,7 @@ export interface MobileComputersBridge {
   create?(): Promise<void>;
   delete?(input: { id: string }): Promise<void>;
   list(input?: { cursor?: string }): Promise<MobileComputerPage>;
+  listOther?(input?: { cursor?: string }): Promise<MobileComputerPage>;
   /** Return to the native account sign-in screen; grants no remote access. */
   signIn?(): Promise<void>;
   listRemote?(input?: { includeConnectionWarnings: true }): Promise<{ employees: MobileRemoteEmployee[] }>;
