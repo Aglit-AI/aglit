@@ -60,7 +60,12 @@ for (const connection of inventory.data.connections) {
     const model = typeof entry === 'string' ? entry : entry.id;
     if (!model || (values.model.length && !values.model.includes(model))) continue;
     if (!candidates.has(model)) candidates.set(model, []);
-    candidates.get(model).push({ id: connection.id, provider: entry.provider ?? null, available: connection.available ?? null });
+    candidates.get(model).push({
+      id: connection.id,
+      routingId: connection.routing_connection_id ?? connection.id,
+      provider: entry.provider ?? null,
+      available: connection.available ?? null,
+    });
   }
 }
 
@@ -96,10 +101,12 @@ for (const [model, connections] of candidates) {
   const routedProvider = chat.data?.executionProvider ?? null;
   const routedModel = chat.data?.executionModel ?? null;
   const exactReply = wait.status === 0 && chat.status === 0 && typeof reply === 'string' && reply.trim() === expected;
-  const confirmed = routedModel === model && Boolean(routedProvider && routedConnection) && connections.some(connection =>
-    connection.id === routedConnection && connection.provider === routedProvider);
-  const wrongRoute = Boolean(routedModel && routedModel !== model) || Boolean(routedProvider && routedConnection && !connections.some(connection =>
-    connection.id === routedConnection && connection.provider === routedProvider));
+  const routeReported = Boolean(routedProvider && routedConnection);
+  const routeMatches = routeReported && connections.some(connection =>
+    (connection.routingId === routedConnection || connection.id === routedConnection) &&
+    connection.provider === routedProvider && connection.available === true);
+  const confirmed = routedModel === model && routeMatches;
+  const wrongRoute = Boolean(routedModel && routedModel !== model) || (routeReported && !routeMatches);
   const result = !exactReply ? 'turn_error' : wrongRoute ? 'wrong_route' : confirmed ? 'ok' : 'reply_unverified';
   const error = exactReply ? null : safeError(chat.data?.lastError ?? (reply || chat.error || wait.error || 'No assistant reply'));
   console.log(JSON.stringify({ ...row, routedConnection, routedProvider, routedModel, chatId, executionStatus, result, error }));
