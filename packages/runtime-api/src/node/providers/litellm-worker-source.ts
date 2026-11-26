@@ -114,6 +114,9 @@ async def handle(envelope, reply):
         kwargs['use_chat_completions_api'] = True
         # Codex cache affinity is an optional optimization unsupported by xAI Chat.
         request.pop('prompt_cache_key', None)
+    if provider in ('anthropic', 'gemini') and protocol == 'responses':
+        request.pop('prompt_cache_key', None)
+        request.pop('prompt_cache_retention', None)
     streaming = request.get('stream', False)
     if protocol == 'chat-completions':
         if provider == 'openai' and binding['model'].startswith('chat_completions/'):
