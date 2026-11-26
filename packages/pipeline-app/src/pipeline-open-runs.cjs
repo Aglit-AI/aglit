@@ -41,8 +41,26 @@ function closeRun(value, run) {
   if (previous < 0 || current < 0 || current < previous) value.lastRunId = run.id;
   syncActiveRun(value);
 }
+// A `build:production` step whose only consumers are closed, unapproved manual
+// gates: Desktop's production build, which exists for the Production approval
+// behind it. Nothing else matches (other pipelines' production builds feed a
+// step that runs without approval).
+function isPreGateBuild(value, run, node, isRunPromoted) {
+  if (node?.command !== 'build:production') return false;
+  const after = run.nodes.filter(item => item.needs.includes(node.key));
+  return after.length > 0 && after.every(item => item.manualApproval === true &&
+    (value.gates?.[item.key] ?? item.enabledByDefault) === false && !isRunPromoted(run, item.key));
+}
+// The scheduler set it aside because a newer commit was waiting for its lane
+// (device-pipeline-service.cjs). It builds when the gate behind it is approved,
+// or when no newer commit waits any more.
+function isDeferredPreGateBuild(value, run, node, command, isRunPromoted) {
+  return Boolean(command?.deferredForNewerAt) && command.status === 'pending' && !command.attempts.length &&
+    isPreGateBuild(value, run, node, isRunPromoted);
+}
 // Pending steps that wait only behind a closed gate (manual approval or paused),
-// directly or through such a step.
+// directly or through such a step. A deferred pre-gate build waits for the same
+// approval, so it is held like the gate.
 function gatedSteps(value, run, isRunPromoted) {
   const commands = new Map(run.commands.map(command => [command.id, command])), held = new Set();
   let changed = true;
@@ -53,7 +71,7 @@ function gatedSteps(value, run, isRunPromoted) {
       if (command?.status !== 'pending' || held.has(node.key)) continue;
       const gated = (value.gates?.[node.key] ?? node.enabledByDefault) === false && !isRunPromoted(run, node.key) && !command.attempts.length;
       const behind = node.needs.some(key => held.has(key)) && node.needs.every(key => held.has(key) || commands.get(key)?.status === 'succeeded');
-      if (gated || behind) { held.add(node.key); changed = true; }
+      if (gated || behind || isDeferredPreGateBuild(value, run, node, command, isRunPromoted)) { held.add(node.key); changed = true; }
     }
   }
   return held;
@@ -91,4 +109,4 @@ function busyBranches(value, run, {isRunPromoted, isRepairActive}) {
   return busy;
 }
 module.exports = {CANDIDATES_PER_STAGE, DEPLOYMENTS_PER_CANDIDATE, CANDIDATE_AUDIT_LIMIT,
-  openRunIds, syncActiveRun, isOpenRun, openRun, closeRun, isParkedRun, busyBranches};
+  openRunIds, syncActiveRun, isOpenRun, openRun, closeRun, isParkedRun, busyBranches, isPreGateBuild, isDeferredPreGateBuild};
