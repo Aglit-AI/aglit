@@ -48,7 +48,11 @@ export function createAccountServerController(adapter:{
   if(args.action==='set_account_server'){
    if(typeof args.server_url!=='string'||args.provider_id!==undefined)throw Error('Server address required.');
    if(await adapter.hasAccount())throw Error('Sign out before changing the account server.');
-   const next=args.server_url.trim()?await discover(args.server_url):null;
+   // The default server entered by address is still the default, not a company
+   // server: storing it as one rejects every ordinary hosted session and turns
+   // off email-code sign-in until the selection is cleared.
+   const discovered=args.server_url.trim()?await discover(args.server_url):null;
+   const next=discovered&&discovered.origin!==adapter.defaultOrigin?discovered:null;
    const current=await adapter.read();if(current.revision!==selected.revision)throw Error('Account server changed; try again.');
    active++;pending=false;error=null;
    await adapter.save({origin:next?.origin??null,revision:adapter.random(),...(next?{workerIdentityPublicKey:next.workerIdentityPublicKey}:{})});
