@@ -76,7 +76,6 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   const retiredKey = (id: string) => prefix + id + '_retired_phone_registration';
   async function load(id: string, deleting = false): Promise<LocalComputerRef> {
     if (!validId(id)) throw new UnavailableLocalComputer();
-    if (await read(retiredKey(id)) === 'yes') throw new UnavailableLocalComputer();
     if (!deleting && (deletedComputers.has(namespace + ':' + id) || await read(prefix + id + '_deleted') === 'yes')) throw new UnavailableLocalComputer();
     const saved = await read(descriptorKey(id));
     if (saved === null) throw new UnavailableLocalComputer();
@@ -118,7 +117,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   async function createRecord(id: string, name: string) {
     const displayName = nameOf(name);
     const used = new Set<number>();
-    for (const existing of await storedIds()) {
+    for (const existing of await storedIds(true)) {
       if (await read(descriptorKey(existing)) !== null && await read(prefix + existing + '_deleted') !== 'yes') used.add((await load(existing)).appearance ?? 0);
     }
     let appearance = 0; while (used.has(appearance) && appearance < 31) appearance++;
@@ -133,12 +132,16 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     // configuration or workspace data constitutes a recoverable old computer.
     return await read('configuration') !== null || await read('workspace_slot') !== null || await read('workspace') !== null;
   }
-  async function storedIds(): Promise<string[]> {
-    if (Platform.OS !== 'web') {
-      const ids = [...new Set((await FileSystem.readDirectoryAsync(root)).map(name => /^deleting-(legacy|[a-f0-9-]{36})\.json$/.exec(name)?.[1] ?? name).filter(validId))].sort();
-      const available: string[] = [];
-      for (const id of ids) {
-        if (await read(retiredKey(id)) === 'yes') continue;
+  async function storedIds(includeRetired = false): Promise<string[]> {
+    const start = PREFIX + prefix, end = '_descriptor';
+    const ids = (Platform.OS === 'web'
+      ? Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '')
+        .filter(key => key.startsWith(start) && key.endsWith(end)).map(key => key.slice(start.length, -end.length))
+      : (await FileSystem.readDirectoryAsync(root)).map(name => /^deleting-(legacy|[a-f0-9-]{36})\.json$/.exec(name)?.[1] ?? name));
+    const available: string[] = [];
+    for (const id of [...new Set(ids.filter(validId))].sort()) {
+      if (!includeRetired && await read(retiredKey(id)) === 'yes') continue;
+      if (Platform.OS !== 'web') {
         if (id !== 'legacy') {
           const claim = await readGuestComputerClaim(id);
           if (claim && (namespace === DEVICE_LOCAL_NAMESPACE || claim.ownerNamespace !== namespace || claim.issuer !== nativeComputerIssuer())) continue;
@@ -148,14 +151,10 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
             if (await readProviderHomeClaim(home)) continue;
           }
         }
-        available.push(id);
       }
-      return available;
+      available.push(id);
     }
-    const start = PREFIX + prefix, end = '_descriptor';
-    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '')
-      .filter(key => key.startsWith(start) && key.endsWith(end))
-      .map(key => key.slice(start.length, -end.length)).filter(validId).sort();
+    return available;
   }
   const hasConfiguration = async (id: string) => await read(computerStorageBinding(await load(id)).keyPrefix + 'configuration') !== null;
   async function sourceIdentity(source: GuestAdmissionIntent) {
@@ -192,7 +191,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     if (claim?.ownerNamespace === namespace && claim.issuer === nativeComputerIssuer() && await read(prefix + id + '_deleted') !== 'yes') await installClaimAlias(claim);
   }
   await serial(namespace, async () => {
-    const ids = await storedIds();
+    const ids = await storedIds(true);
     if (ids.length > 100) throw new Error('Local employee catalog needs review');
     const descriptors: { id: string; name: string; createdAt: number; appearance?: number }[] = [];
     for (const id of ids) {
@@ -210,7 +209,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   });
   return {
     accountNamespace: namespace,
-    has: async (id: string) => validId(id) && await read(retiredKey(id)) !== 'yes' && await read(descriptorKey(id)) !== null,
+    has: async (id: string) => validId(id) && await read(descriptorKey(id)) !== null,
     get: (id: string) => load(id),
     async find(id: string) {
       try { return await load(id); }
@@ -221,7 +220,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
       if (namespace !== DEVICE_LOCAL_NAMESPACE || ref.id === 'legacy') throw new Error('Original device-local employee required');
       const binding = computerStorageBinding(ref);
       const providerNamespace = binding.providerNamespace ?? ref.accountNamespace;
-      for (const id of await storedIds()) if (id !== ref.id && await read(descriptorKey(id)) !== null) {
+      for (const id of await storedIds(true)) if (id !== ref.id && await read(descriptorKey(id)) !== null) {
         const other = await load(id);
         if ((computerStorageBinding(other).providerNamespace ?? other.accountNamespace) === providerNamespace) throw new Error('More than one local employee uses this provider home');
       }
@@ -245,6 +244,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
         authority.assertCurrent();
         const ref = await installClaimAlias(claim);
         authority.assertCurrent();
+        await erase(retiredKey(ref.id));
         await write(prefix + 'default', ref.id);
         authority.assertCurrent();
         await finishGuestAdmission(request.nonce);
@@ -284,7 +284,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     },
     create() {
       return serial(namespace, async () => {
-        if ((await storedIds()).length >= 32) throw new Error('Employee limit reached');
+        if ((await storedIds(true)).length >= 32) throw new Error('Employee limit reached');
         // Do not change the saved default until the new employee finishes setup.
         return createRecord(Crypto.randomUUID(), createCustomerEmployeeName());
       });
@@ -313,6 +313,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
       own(ref);
       return serial(namespace, async () => {
         const current = await load(ref.id);
+        await erase(retiredKey(current.id));
         await write(prefix + 'default', current.id);
         return current;
       });
@@ -331,9 +332,6 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
         const configured = (saved?.configured ? saved : undefined) ?? candidates.find(candidate => candidate.configured);
         async function keep(ref: LocalComputerRef) {
           if (ref.id !== selected) await write(prefix + 'default', ref.id);
-          for (const candidate of candidates) {
-            if (candidate.ref.id !== ref.id) await write(retiredKey(candidate.ref.id), 'yes');
-          }
           return ref;
         }
         if (configured) return keep(configured.ref);
@@ -357,11 +355,11 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
         return keep(legacy ?? saved?.ref ?? candidates[0]?.ref ?? await createRecord(Crypto.randomUUID(), createCustomerEmployeeName()));
       });
     },
-    async list(options: { cursor?: string; limit?: number } = {}) {
+    async list(options: { cursor?: string; limit?: number; includeRetired?: boolean } = {}) {
       const limit = options.limit ?? 25;
       if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (options.cursor !== undefined && !validId(options.cursor))) throw new Error('Invalid computer page');
       await (queues.get(namespace) ?? Promise.resolve());
-      const ids = (await storedIds()).filter(id => !options.cursor || id > options.cursor);
+      const ids = (await storedIds(options.includeRetired)).filter(id => !options.cursor || id > options.cursor);
       const page = ids.slice(0, limit);
       const computers: LocalComputerRef[] = [];
       for (const id of page) {
