@@ -3,6 +3,34 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.CodexInvocationRuntime = void 0;
 const policy_rejection_cjs_1 = require("./policy-rejection.cjs");
 const { projectCodexResponse } = require("./codex-response-stream.cjs");
+function readProxyFailure(error) {
+    const text = typeof error === 'string' ? error : error?.message;
+    let payload = error;
+    if (typeof text === 'string') {
+        const start = text.indexOf('{');
+        const end = text.lastIndexOf('}');
+        if (start !== -1 && end > start) {
+            try {
+                payload = JSON.parse(text.slice(start, end + 1));
+            } catch {
+                return null;
+            }
+        }
+    }
+    const failure = payload?.error ?? payload;
+    if (failure?.code !== 'provider_unavailable')
+        return null;
+    if (failure.type === 'UnsupportedParamsError') {
+        return { status: 422, message: 'The provider rejected an option sent with this model request. Select another model or have the proxy updated.' };
+    }
+    if (failure.type === 'AuthenticationError') {
+        return { status: 401, message: 'The connected provider account could not sign in. Reconnect the account before retrying.' };
+    }
+    if (failure.type === 'RateLimitError') {
+        return { status: 429, message: 'The provider rate limit or quota was reached. Wait before retrying or select another model.' };
+    }
+    return { status: 503, message: 'The connected provider could not run this request. Check the account connection or select another model.' };
+}
 class CodexInvocationRuntime {
     constructor(context, ports) {
         this.context = context;
@@ -125,6 +153,18 @@ class CodexInvocationRuntime {
             if (policyFailure) {
                 this.terminalTurnFailure = policyFailure;
                 verboseLog('❌ [Codex] Turn rejected:', policyFailure.details);
+                return { handled: true };
+            }
+            const proxyFailure = readProxyFailure(event.error);
+            if (proxyFailure) {
+                const quota = proxyFailure.status === 429;
+                if (quota)
+                    this.ports.recordQuotaFailure();
+                this.terminalTurnFailure = {
+                    type: quota ? 'provider_quota_exceeded' : 'provider_error',
+                    message: proxyFailure.message,
+                    details: { status: proxyFailure.status, error: proxyFailure.message },
+                };
                 return { handled: true };
             }
             const errorMessage = typeof event.error === 'string'
