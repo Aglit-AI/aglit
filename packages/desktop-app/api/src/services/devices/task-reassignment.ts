@@ -215,7 +215,7 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       ready = await exchange(storage, value, 'preflight');
       if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
     } catch (error) {
-      await notifyTaskHandoff(storage, { ...value, error: error instanceof Error ? error.message : 'Receiver unavailable' }, 'refused');
+      void notifyTaskHandoff(storage, { ...value, error: error instanceof Error ? error.message : 'Receiver unavailable' }, 'refused');
       throw error;
     }
     if (modelSettings && ready.model_settings_supported !== true)
@@ -225,7 +225,7 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     // Persist the fence before pausing, so another direct chat or scheduler launch
     // cannot race the transfer. A restart recovers this same durable intent.
     await saveState(storage, value);
-    await notifyTaskHandoff(storage, value, 'requested');
+    void notifyTaskHandoff(storage, value, 'requested');
     await container.resolve(TaskExecutionService).pauseTaskRunForProviderRelease(sourceSessionId, 'Reassigning task: ' + value.reason);
     await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: 'Reassigning task: ' + value.reason });
     await releaseProviderInvocationsForSession(sourceSessionId, {
@@ -316,7 +316,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         if (activated.status !== 'activated') throw Error('Destination activation is not yet confirmed');
         current = { ...current, status: 'completed', updatedAt: Date.now(), retryAt: undefined, error: undefined };
         await saveState(storage, current);
-        await notifyTaskHandoff(storage, current, 'transferred');
+        void notifyTaskHandoff(storage, current, 'transferred');
         const snapshotFile = taskReassignmentPath(storage.userDataPath, current.taskId) + '.snapshot.gz';
         if (fs.existsSync(snapshotFile) && fs.realpathSync(snapshotFile) === snapshotFile &&
             fs.lstatSync(snapshotFile).isFile() && digest(fs.readFileSync(snapshotFile)) === current.snapshotSha256)
@@ -328,7 +328,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         current = { ...current, startedAt: current.startedAt ?? current.updatedAt, updatedAt: Date.now(),
           retryAt: Date.now() + 30000, error: error instanceof Error ? error.message : 'Task reassignment pending recovery' };
         await saveState(storage, current);
-        if (Date.now() - current.startedAt! >= 3 * 60_000) await notifyTaskHandoff(storage, current, 'overdue');
+        if (Date.now() - current.startedAt! >= 3 * 60_000) void notifyTaskHandoff(storage, current, 'overdue');
       }
       throw error;
     }
@@ -357,13 +357,13 @@ export async function recoverTaskReassignments(storage: FileStorageManager): Pro
     if (!value) continue;
     if (value.status !== 'completed') {
       if (Date.now() - (value.startedAt ?? value.updatedAt) >= 3 * 60_000)
-        await notifyTaskHandoff(storage, value, 'overdue');
+        void notifyTaskHandoff(storage, value, 'overdue');
       if ((value.retryAt ?? 0) > Date.now()) continue;
       await advanceTaskReassignment(storage, value).catch(() => undefined);
       return; // Bound recovery to one transfer per scheduler pass.
     }
-    await notifyTaskHandoff(storage, value, 'transferred');
-    if (value.sourceSettledAt) await notifyTaskHandoff(storage, value, 'settled');
+    void notifyTaskHandoff(storage, value, 'transferred');
+    if (value.sourceSettledAt) void notifyTaskHandoff(storage, value, 'settled');
     if (value.sourceSettledAt || (value.settleCheckAt ?? 0) > Date.now()) continue;
     await writeTaskReassignment(storage.userDataPath, { ...value, settleCheckAt: Date.now() + SETTLE_CHECK_INTERVAL_MS });
     await settleReassignedSourceTask(storage, value).catch(() => undefined);
@@ -395,7 +395,7 @@ async function resolveSourceRecord(storage: FileStorageManager, value: TaskReass
   const current = readTaskReassignment(storage.userDataPath, value.taskId);
   if (current?.status === 'completed' || current?.status === 'committed') {
     await writeTaskReassignment(storage.userDataPath, { ...current, sourceSettledAt: Date.now() });
-    await notifyTaskHandoff(storage, current, 'settled');
+    void notifyTaskHandoff(storage, current, 'settled');
   }
 }
 
