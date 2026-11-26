@@ -75,7 +75,7 @@ $defs:
               user message arrives in this chat. time: the time `at` is reached.
           label:
             type: string
-            description: 'Short human label shown in Notifications, e.g. "Dev on Agle is healthy".'
+            description: 'Short human label shown in Notifications, e.g. "Dev on the build computer is healthy".'
           url:
             type: string
             description: 'url_ok: http(s) URL on loopback, *.localhost, the tailnet (*.ts.net, TAILNET_IP/10) or *.aglit.ai.'
