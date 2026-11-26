@@ -25,7 +25,9 @@ import { beginEmployeeOpenTiming, markEmployeeOpen } from './mobileStartupTiming
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onCancelSetup?(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; readVerifiedAsset?: NativeRuntimeWebViewProps['readVerifiedAsset']; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
+type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onCancelSetup?(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; readVerifiedAsset?: NativeRuntimeWebViewProps['readVerifiedAsset']; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void;
+  /** Publishes the open on-device runtime (null when closed) for the Console's local device endpoint. */
+  onRuntime?(runtime: Host['bridge'] | null): void };
 
 export function NativeComputerHostPage(props: Props & { restoreRoute?: string }) {
   const [reviewTerms, setReviewTerms] = useState(false);
@@ -34,8 +36,10 @@ export function NativeComputerHostPage(props: Props & { restoreRoute?: string })
   </MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, restoreRoute, onClose, onCancelSetup, onSignIn, onDiagnostic, computerRef, computers, readVerifiedAsset, onNamed, employeeTool, onReviewTerms }: Props & { restoreRoute?: string; onReviewTerms(): void }) {
+function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, restoreRoute, onClose, onCancelSetup, onSignIn, onDiagnostic, computerRef, computers, readVerifiedAsset, onNamed, employeeTool, onReviewTerms, onRuntime }: Props & { restoreRoute?: string; onReviewTerms(): void }) {
   const palette = useDevicePalette();
+  const onRuntimeRef = useRef(onRuntime);
+  onRuntimeRef.current = onRuntime;
   const employeeToolRef = useRef(employeeTool);
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
@@ -220,6 +224,16 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     lifetime.dispose = () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; deferred.revoke(); rejectHost(new Error('Computer closed')); disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
     return cleanup;
   }, [attempt, authorized, computerRef, currentEmployeeTool, openLocalHost]);
+  useEffect(() => {
+    // The same bridge object the on-device document uses, including its setup wrappers.
+    if (!host || !runtimeReady) return;
+    const bridge = host.bridge;
+    let published = true;
+    const withdraw = () => { if (published) { published = false; onRuntimeRef.current?.(null); } };
+    onRuntimeRef.current?.(bridge);
+    const unsubscribe = bridge.onInvalidated(withdraw);
+    return () => { unsubscribe(); withdraw(); };
+  }, [host, runtimeReady]);
   useEffect(() => { if (browserLink && active && runtimeReady) setDesktop(true); }, [browserLink, active, runtimeReady]);
   useEffect(() => {
     if (!host || !runtimeReady || !computerRef || !active) return;

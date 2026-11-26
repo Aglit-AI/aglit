@@ -11,6 +11,7 @@ import { createBrowserNativeSessionBridge } from './on-device-computer/browserNa
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
 import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
 import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
+import { createLocalDeviceEndpoint, type LocalDeviceRuntime } from './on-device-computer/localDeviceEndpoint';
 import { TRUSTED_MOBILE_WEB_ORIGIN } from './config/mobileWebViewSecurity';
 import { MobileSubscriptionGate } from './components/MobileSubscriptionGate';
 // Keep native build caches reusable across JavaScript-only revisions.
@@ -1477,6 +1478,22 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     current: () => Boolean(mobileComputerAccount) && computerScope.current === mobileComputerAccount,
     send: script => chatWebViewRef.current?.injectJavaScript(script),
   }) : null, [localComputers.computers, mobileEmployeeComputers, computerToken, mobileComputerAccount]);
+  // The Console document reaches this phone's own employee as one more device.
+  // Unused until the Console addresses a request to the phone's device id.
+  const localDeviceRuntime = useRef<LocalDeviceRuntime | null>(null);
+  const localDeviceEndpoint = useMemo(() => createLocalDeviceEndpoint({
+    origin: TRUSTED_MOBILE_WEB_ORIGIN, token: ExpoCrypto.randomUUID(),
+    current: () => Boolean(mobileComputerAccount) && computerScope.current === mobileComputerAccount,
+    runtime: () => localDeviceRuntime.current,
+    send: script => chatWebViewRef.current?.injectJavaScript(script),
+  }), [mobileComputerAccount]);
+  const localDeviceEndpointRef = useRef(localDeviceEndpoint);
+  localDeviceEndpointRef.current = localDeviceEndpoint;
+  const publishLocalDeviceRuntime = useCallback((runtime: LocalDeviceRuntime | null) => {
+    if (localDeviceRuntime.current === runtime) return;
+    localDeviceRuntime.current = runtime;
+    localDeviceEndpointRef.current.runtimeChanged();
+  }, []);
 
   const effectiveMobileWebRouteEmployeeId = mobileWebRouteEmployeeId;
   const effectiveMobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
@@ -3477,7 +3494,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         source={mobileWebChatSource}
         ready={isMobileWebViewRenderReady}
         webViewRef={chatWebViewRef}
-        bridgeScript={mobileWebBridgeScript + (computerDocument?.script ?? '')}
+        bridgeScript={mobileWebBridgeScript + (computerDocument?.script ?? '') + localDeviceEndpoint.script}
         reloadKey={webViewReloadKey}
         loadingError={!mobileWebChatSource ? remoteDevicesError : null}
         onRendererTerminated={() => {
@@ -3494,7 +3511,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         onReturnToSignIn={handleReturnToSignIn}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
-        onMessage={event => { event.persist?.(); void (async () => { if (!computerDocument || !await computerDocument.handle(event)) await handleWebViewMessage(event); })(); }}
+        onMessage={event => { event.persist?.(); void (async () => { if ((!computerDocument || !await computerDocument.handle(event)) && !await localDeviceEndpoint.handle(event)) await handleWebViewMessage(event); })(); }}
         onLoadStart={event => {
           setIsMobileWebDocumentLoaded(false);
           computerDocument?.reset();
@@ -3620,7 +3637,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         aglit_csrf_token: csrfTokenRef.current ?? '',
       } } : null}><NativeComputerHostPage key={JSON.stringify([mountedComputer.accountNamespace, mountedComputer.id])} active={computerVisible} employeeTool={nativeEmployeeTool}
         authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
-        onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
+        onDiagnostic={reportNativeComputerDiagnostic} onRuntime={publishLocalDeviceRuntime} editRequest={localComputers.editRequest}
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
         computerRef={mountedComputer} computers={mobileEmployeeComputers} readVerifiedAsset={readVerifiedAsset} restoreRoute={localComputers.restoredCreationRoute}
         onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { void localComputers.prepareSignIn().then(() => setNativeAccountRequested(true)).catch(() => {}); } : undefined}
