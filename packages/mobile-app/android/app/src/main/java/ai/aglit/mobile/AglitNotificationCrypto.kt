@@ -103,8 +103,13 @@ object AglitNotificationCrypto {
   private fun deriveAesKey(privateKeyBase64: String, senderPublicKeyBase64: String): ByteArray? {
     return try {
       var privateKeyBytes = decodeBase64(privateKeyBase64) ?: return null
-      if (privateKeyBytes.size == 33 && privateKeyBytes[32] == 0.toByte()) {
-        privateKeyBytes = privateKeyBytes.copyOfRange(0, 32)
+      // Big-endian scalar: a 33-byte encoding carries a leading 0x00 sign byte.
+      if (privateKeyBytes.size == 33 && privateKeyBytes[0] == 0.toByte()) {
+        privateKeyBytes = privateKeyBytes.copyOfRange(1, 33)
+      }
+      // A big-number export may drop one or two leading zero bytes.
+      if (privateKeyBytes.size == 30 || privateKeyBytes.size == 31) {
+        privateKeyBytes = ByteArray(32 - privateKeyBytes.size) + privateKeyBytes
       }
       if (privateKeyBytes.size != 32) {
         Log.w(TAG, "Invalid private key length: ${privateKeyBytes.size}")
