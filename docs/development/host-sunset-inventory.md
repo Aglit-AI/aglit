@@ -822,7 +822,7 @@ review waiting time. Each phase ends with the local release check in the plan, M
 | Phase | Work | Days | Removes |
 | --- | --- | --- | --- |
 | 1a | Remove unreferenced files (section 3) | done | 0.13 MB |
-| 1b | Retire the non-Store flavors: cut the managed, vendor, factory, Tart-lifetime and warm-generation branches out of `customer-controller-main.ts`, `customer-setup-main.ts`, `customer-mac-store-custody.ts`, `local-mac-guest.ts`, `customer-windows-guest-custody.ts` and `customer-windows-guest-runtime.ts`, then delete the 148 files and the matching `scripts/deploy` tooling | 5 to 8 | 1.82 MB |
+| 1b | Retire the non-Store flavors: cut the managed, vendor, factory, Tart-lifetime and warm-generation branches out of `customer-controller-main.ts`, `customer-setup-main.ts`, `customer-mac-store-custody.ts`, `local-mac-guest.ts`, `customer-windows-guest-custody.ts` and `customer-windows-guest-runtime.ts`, then delete the 148 files and the matching `scripts/deploy` tooling (cut list in section 6) | 5 to 8 | 1.82 MB |
 | 2 | Sign-in inside the VM: runtime sign-in shown through the local layer, registration from the guest, random device identity; then delete the Host-side account copies | 6 to 9 | 0.19 MB |
 | 3 | VM module in the Desktop app: Mac engine, disk, bootstrap and transport behind one interface (6 to 9); the same for Windows OpenVMM, including a Windows dev runtime install script (9 to 13); computers list, "Add a computer", multi-VM limits and the setup UI mounted from `host-setup-shared` (6 to 9) | 21 to 31 | 0.72 MB of dev helpers, and 0.70 MB of shell is rewritten smaller |
 | 4 | Store variant: build-time exclusion of "this machine" modules with a packaged-binary check, entitlements, billing, both store packagers re-pointed, TestFlight and Microsoft Store test submissions | 9 to 13 | nothing; adds the excluded-code guard |
@@ -899,11 +899,485 @@ Assumptions:
    Accounts and sign-in copies are 22
    files and 0.19 MB, not 9 and 0.07. Development helpers are 26 files and 0.30 MB in
    `electron/` alone, not 9 and 0.11.
-8. **About 3.5 MB of Host tooling sits outside the plan's 6 MB.** 287 files under `scripts/`
+8. **About 3.5 MB of Host tooling sits outside the plan's 6 MB.** 286 files under `scripts/`
    (mostly `scripts/deploy` and `scripts/vm`) have customer, host, managed, guest, mac-store,
-   windows-store or openvmm in their path, and `host-app/electron` imports from `scripts/` 127
-   times. This inventory did not classify them. Phases 1b and 5 must.
+   windows-store, openvmm or mini-computer in their path, and `host-app/electron` imports from
+   `scripts/` 127 times. Appendix A classifies them: 91 files (1.12 MB) are part of the Store
+   build chain and are ported in phase 4, 169 files (2.20 MB) are stand-alone tooling of the
+   non-Store flavors and go with phase 1b, 11 are used elsewhere and 15 need a look by hand.
 9. **`host-setup-shared` is not Host-only.** 50 of its 141 files are imported by the mobile app,
    web app, runtime UI, public API, model proxy or Pipeline app (`account-server`,
    `remote-relay`, product introduction, mobile computer contracts). Phase 5 can trim it, not
    delete it; the package name will be misleading afterwards.
+
+## 6. Phase 1b cut list (not started; needs Allen's decision)
+
+Written plan only. No code for this phase has been changed. It retires every Host flavor that
+is not a Store build, plus the old "Desktop app acting as the Host" mode. It starts when Allen
+confirms that no managed existing-VM Host and no direct Mac Host is still installed anywhere
+(section 5, item 2).
+
+The 148 files marked DELETE-LATER 1b fall into six clusters, with one exception noted below. Line numbers are for master at
+`b49695cc9a`. "Cut sites" are the places in files that stay where the cluster is imported or
+called; once they are gone the cluster's files have no importer left.
+
+| Step | Cluster | Files | Size |
+| --- | --- | --- | --- |
+| 1 | Public release check and download qualification | 22 | 0.28 MB |
+| 2 | Managed existing-VM, Windows (VirtualBox, Hyper-V) | 48 | 0.50 MB |
+| 3 | Managed existing-VM, Mac (adoption) | 4 | 0.04 MB |
+| 4 | Non-Store Mac custody (factory, vendor image, Tart lifetime) | 45 | 0.84 MB |
+| 5 | Warm-generation self-update | 11 | 0.11 MB |
+| 6 | Desktop app acting as the Host | 17 | 0.04 MB |
+
+One file leaves the list: `host-app/electron/customer-host-generation-zip.ts` is imported by
+the kept `customer-guest-archive-identity.ts` and `customer-guest-streamed-repair.ts`. It is a
+ZIP inventory helper and should be renamed and kept.
+
+**Order, and why every step builds.** The clusters import each other in one direction after
+the cut sites are removed: the release check uses managed Windows release code (so they go
+first, together where they touch), the non-Store Mac custody uses the warm-generation contract
+(so custody goes before self-update), and the Desktop-as-Host mode re-exports Host files (so it
+goes last or the re-exports break). Each step is one or two commits: first the cut sites, then
+the file deletions, so a failed build points at one cluster. After each step run the same
+checks as phase 1a (esbuild of every Host entry, the pre-merge type check, and the Staging Host
+Pipeline's two build steps) and the plan's local release check for a VM computer on Mac.
+
+### Step 1. Public release check and download qualification (22 files, 0.28 MB)
+
+Entry points: the `--aglit-public-release-check` process argument, and the download observer created at `customer-controller-main.ts:405`. Nothing in `package.json` or the Pipeline starts them.
+
+Branches to cut: `--aglit-public-release-check` argument handling and `mountWindowsReleaseCheck` in `customer-controller-main.ts`; the "public qualification" journey (`runCustomerPublicQualification`); the download observer passed into both setup mains.
+
+| File that stays | Imports from this cluster |
+| --- | --- |
+| `host-app/electron/customer-controller-main.ts` | `customer-download-observer.ts` (import at line 37, used at 405); `customer-public-qualification-driver.ts` (import at line 18, used at 850); `customer-public-release-check.ts` (import at line 25, used at 188); `customer-windows-managed-release.ts` (import at line 74, used at 858); `customer-windows-release-check.ts` (import at line 26, used at 226, 281, 857, 861) |
+| `host-app/electron/customer-host-package.ts` | `customer-download-maintenance.cjs` (import at line 338); `customer-download-process.cjs` (import at line 339) |
+| `host-app/electron/customer-setup-main.ts` | `customer-download-guest-observation.ts` (import at line 42, used at 350); `customer-download-native-acceptance.cjs` (import at line 44); `customer-download-observer.ts` (import at line 8, used at 64, 86, 446) |
+| `host-app/electron/customer-windows-guest-runtime.ts` | `customer-download-guest-observation.ts` (import at line 45, used at 1010); `customer-public-release-check.ts` (import at line 29, used at 1001, 1005); `customer-windows-managed-release-guest.ts` (import at line 31, used at 294, 304); `customer-windows-release-guest.ts` (import at line 30, used at 1003, 1004); `managed-public-release-tools.cjs` (import at line 32, used at 282, 283, 291, 298) |
+| `host-app/electron/customer-windows-setup-main.ts` | `customer-download-guest-observation.ts` (import at line 8, used at 625); `customer-download-maintenance.cjs` (import at line 577); `customer-download-native-acceptance.cjs` (import at line 41); `customer-download-observer.ts` (import at line 9, used at 50, 69); `customer-public-release-check.ts` (import at line 19, used at 656); `customer-windows-qualification-media.ts` (import at line 7, used at 75) |
+| `scripts/deploy/customer-download-factory-dependency.cjs` | `customer-download-native-acceptance.cjs` (import at line 8) |
+| `scripts/deploy/customer-download-windows-process-trace.cjs` | `customer-download-native-acceptance.cjs` (import at line 6); `customer-download-process.cjs` (import at line 7) |
+
+Files that then become deletable: `customer-download-guest-observation.ts`, `customer-download-observer.ts`, `customer-public-qualification-driver.ts`, `customer-windows-managed-release-guest.ts`, `customer-windows-managed-release.ts`, `customer-windows-qualification-media.ts`, `customer-windows-release-artifact.ts`, `customer-windows-release-check.ts`, `customer-windows-release-guest.ts`, `customer-windows-release-native.ts`, `customer-download-native-acceptance.cjs`, `customer-download-native-acceptance.schema.json`, `customer-public-release-check.schema.json`, `customer-public-release-check.ts`, `customer-qualification-maintenance.schema.json`, `managed-public-release-tools-windows.cjs`, `managed-public-release-tools-windows.d.cts`, `managed-public-release-tools.cjs`, `managed-public-release-tools.d.cts`, `managed-public-release-tools.schema.json`, `customer-download-maintenance.cjs`, `customer-download-process.cjs`.
+
+Also remove: `host-setup-shared` contracts `customer-public-release-check*`, `managed-public-release-tools*`, `customer-download-native-acceptance*`, `customer-qualification-maintenance.schema.json`, `native/customer-download-*.cjs`. Documents: `docs/architecture/customer-download-cd.md`, `scripts/deploy/README-pipeline-customer-downloads.md`, `scripts/deploy/README-customer-qualification-maintenance.md`.
+
+### Step 2. Managed existing-VM, Windows (VirtualBox, Hyper-V) (48 files, 0.50 MB)
+
+Entry points: `build:managed`, `deploy:managed`, `deploy:managed-local` in `packages/host-app/package.json` (`scripts/managed-package.cjs`), which write a `customer-host-entry.json` with `buildFlavor: managed-existing-vm`; the operator scripts in `scripts/managed/`.
+
+Branches to cut: `isManagedExistingVmPackage(process.resourcesPath)` in `customer-controller-main.ts` (lines 191, 192, 233, 302, 818), the managed Windows enrollment and viewer code there (lines 297 to 338, 389 and 716), the employee restore and prepare arguments (`managedWindowsEmployeeRestoreArgument`, `managedWindowsEmployeePrepareArgument`, lines 189 to 219), and the VirtualBox branches in `customer-windows-guest-runtime.ts` (lines 254 to 304 and 891 to 962).
+
+| File that stays | Imports from this cluster |
+| --- | --- |
+| `host-app/electron-builder.windows-controller.config.cjs` | `managed-windows-assets.schema.json` (import at line 74) |
+| `host-app/electron/customer-controller-main.ts` | `customer-windows-employee-restore.ts` (import at line 70, used at 189, 219); `customer-windows-managed-factory-plan.ts` (import at line 72, used at 212); `customer-windows-managed-factory.ts` (import at line 71, used at 190, 211); `customer-windows-managed-guest-ui.ts` (import at line 42,76, used at 338, 716); `customer-windows-managed-hyperv.ts` (import at line 68, used at 389); `customer-windows-managed-vbox-bridge.ts` (import at line 75, used at 716); `customer-windows-managed-vbox.ts` (import at line 69, used at 297, 299, 716) |
+| `host-app/electron/customer-windows-guest-runtime.ts` | `customer-managed-windows-employee-restore.cjs` (import at line 57); `customer-managed-windows-payload-seal.ts` (import at line 55, used at 916); `customer-managed-windows-vbox.ts` (import at line 54, used at 895); `customer-windows-managed-assets.ts` (import at line 52, used at 899, 938); `customer-windows-managed-guest-ui.ts` (import at line 50, used at 954, 959); `customer-windows-managed-vbox-bridge.ts` (import at line 49, used at 258, 265, 274, 909); `customer-windows-managed-vbox-programs.ts` (import at line 53, used at 288, 912, 921, 940, 942, 946); `customer-windows-managed-vbox-ui.ts` (import at line 51, used at 960); `customer-windows-managed-vbox.ts` (import at line 48, used at 254, 255, 258, 266, 274, 276, 279, 282 and 5 more) |
+| `scripts/deploy/package-customer-windows-native-guest-archive.cjs` | `bundled-windows-guest.cjs` (import at line 260,281) |
+
+Files that then become deletable: `customer-windows-direct-stream.ts`, `customer-windows-employee-restore.ts`, `customer-windows-managed-assets.ts`, `customer-windows-managed-direct-program.ts`, `customer-windows-managed-factory-plan.ts`, `customer-windows-managed-factory.ts`, `customer-windows-managed-guest-program.ts`, `customer-windows-managed-guest-ui.ts`, `customer-windows-managed-hyperv.ts`, `customer-windows-managed-vbox-bridge.ts`, `customer-windows-managed-vbox-programs.ts`, `customer-windows-managed-vbox-ui.ts`, `customer-windows-managed-vbox.ts`, `customer-windows-managed-vm-broker.ts`, `customer-windows-ssh-options.ts`, `managed-existing-windows-ssh-bootstrap.schema.json`, `managed-windows-assets.schema.json`, `managed-windows-credential-handoff.schema.json`, `managed-windows-direct-credential.schema.json`, `managed-windows-enrollment.schema.json`, `managed-windows-guest-ui.schema.json`, `managed-windows-vbox-enrollment.schema.json`, `bundled-windows-guest.cjs`, `managed-package.cjs`, `README-existing-windows-ssh-bootstrap.md`, `README-windows-credential-handoff.md`, `README-windows-vm-inspection-broker.md`, `bootstrap-existing-windows-guest-ssh-guest.ps1`, `bootstrap-existing-windows-guest-ssh.ps1`, `enroll-windows-hyperv.ps1`, `enroll-windows-vbox.ps1`, `handoff-windows-guest-credential.ps1`, `private-windows-enrollment-file.ps1`, `probe-windows-enrollment-scope.ps1`, `protect-windows-guest-credential.ps1`, `retire-windows-hyperv-enrollment.ps1`, `verify-existing-windows-guest-ssh.ps1`, `windows-vm-inspection-broker.ps1`, `windows-vm-inspection-broker.schema.json`, `windows-vm-inspection-launcher.c`, `customer-managed-windows-employee-restore.cjs`, `customer-managed-windows-employee-restore.d.cts`, `customer-managed-windows-employee-restore.schema.json`, `customer-managed-windows-factory.schema.json`, `customer-managed-windows-factory.ts`, `customer-managed-windows-payload-seal.ts`, `customer-managed-windows-public-release-proof.schema.json`, `customer-managed-windows-vbox.ts`.
+
+Also remove: the three package scripts; `scripts/managed-package.cjs`; all of `scripts/managed/`; `schema/managed-windows-*.schema.json` and `managed-existing-windows-ssh-bootstrap.schema.json`; the `managed` branches in `electron-builder.windows-controller.config.cjs` (line 53 template list, line 74 managed assets) and `isManagedExistingVmPackage` in `customer-host-package.ts:382`; `scripts/bundled-windows-guest.cjs`. Documents: `docs/architecture/managed-windows-vbox-adoption.md`, `docs/architecture/windows-guest-product-ui-bridge.md`, `scripts/deploy/managed-windows-employee-restore.md`, the managed sections of `packages/host-app/README.md` (lines 258 to 285) and of `docs/agent-guidance/managed-deploy-and-device-identity.md`.
+
+### Step 3. Managed existing-VM, Mac (adoption) (4 files, 0.04 MB)
+
+Entry point: `customerHostNamespace().managedAdoption` (`host-setup-shared/src/contracts/customer-host-environment.ts:33`, true for every non-canary namespace) on a Mac build that is not a Mac App Store build; the adoption then looks for an administrator enrollment on the machine.
+
+Branches to cut: `ManagedMacGuestAuthority.open` at `customer-controller-main.ts:290`, the pipeline custody mount at 291 to 293, the viewer recovery at 306 to 307 and 509 to 526, every `adopted` branch (lines 300 to 302, 398, 876), and `isManagedMacGuestActivation` in `local-mac-guest.ts` and `customer-managed-viewer-authorization.ts`.
+
+| File that stays | Imports from this cluster |
+| --- | --- |
+| `host-app/electron/customer-controller-main.ts` | `customer-managed-mac-adoption.ts` (import at line 65, used at 290); `customer-managed-mac-pipeline-custody.ts` (import at line 66, used at 291, 293); `customer-managed-viewer-recovery.ts` (import at line 67, used at 306, 307, 509, 526) |
+| `host-app/electron/customer-managed-viewer-authorization.ts` | `customer-managed-mac-adoption.ts` (import at line 2, used at 35) |
+| `host-app/electron/local-mac-guest.ts` | `customer-managed-mac-adoption.ts` (import at line 15, used at 228, 377, 689) |
+
+Files that then become deletable: `customer-managed-mac-adoption.ts`, `customer-managed-mac-pipeline-custody.ts`, `customer-managed-viewer-recovery.ts`, `managed-mac-config-pin-recovery.schema.json`.
+
+Also remove: `schema/managed-mac-config-pin-recovery.schema.json`; `host-setup-shared/src/contracts/original-mac-host-custody.*`; the root script `bootstrap:managed-mac-host` only if `scripts/deploy/bootstrap-managed-mac-host.sh` is confirmed unused (it is also a root `package.json` script), and the root script `restore:managed-mac`, which already points at a script that does not exist. Documents: `docs/agent-guidance/managed-mac-config-pin-recovery.md`.
+
+### Step 4. Non-Store Mac custody (factory, vendor image, Tart lifetime) (45 files, 0.84 MB)
+
+Entry points: a `customer-host-entry.json` of kind `aglit-customer-controller-entry-v2` (vendor image) or `-v1` on Mac (factory), written by `electron-builder.customer.config.cjs` through `package:mac`, `scripts/deploy/build-github-package.cjs` and `scripts/deploy/pipeline-host-producer.cjs`; the build entry `src/factory-admission.ts` in `scripts/compile.cjs`.
+
+Branches to cut: `new CustomerMacGuestCustody(...)` at `customer-setup-main.ts:385` (the non-Store arm of the custody choice at 383), its type use in `customer-mac-store-custody.ts:42` and `:185`, the dynamic import of `customer-tart-lifetime` at `customer-setup-main.ts:808`, every `isCustomerVendorPackage(process.resourcesPath)` in `customer-controller-main.ts` (lines 264, 301, 398, 810, 876), the vendor console bridge in `src/preload.ts` (lines 6 to 29), and the Tart process branches in `local-mac-guest.ts` (`runTart`, `resolveTart`, `isTartVmRunning`: lines 80 to 366 and 727).
+
+| File that stays | Imports from this cluster |
+| --- | --- |
+| `desktop-app/electron-builder.customer.config.cjs` | `electron-builder.customer.config.cjs` (import at line 3) |
+| `host-app/electron/customer-controller-main.ts` | `customer-vendor-host-warm.ts` (import at line 24, used at 398) |
+| `host-app/electron/customer-guest-native-bootstrap.ts` | `customer-mac-vendor-zip.ts` (import at line 17, used at 91) |
+| `host-app/electron/customer-mac-factory-contract.ts` | `customer-mac-credential-policy.ts` (import at line 3, used at 90, 120, 132); `customer-mac-factory-consumer-v3.schema.json` (import at line 2, used at 106, 111, 132); `customer-mac-factory-consumer.schema.json` (import at line 1, used at 2, 49, 82, 106, 111, 132) |
+| `host-app/electron/customer-mac-guest-authority.ts` | `customer-mac-factory-runtime-handoff.ts` (import at line 5, used at 24, 82) |
+| `host-app/electron/customer-mac-guest-provisioning.ts` | `customer-guest-restore-journal.ts` (import at line 14, used at 144) |
+| `host-app/electron/customer-mac-store-custody.ts` | `customer-mac-guest-custody.ts` (import at line 6, used at 42, 185) |
+| `host-app/electron/customer-setup-main.ts` | `customer-mac-guest-custody.ts` (import at line 24, used at 214, 385, 386); `customer-tart-lifetime.ts` (import at line 808) |
+| `host-app/src/preload.ts` | `customer-mac-vendor-console-contract.ts` (import at line 6, used at 8, 11, 16, 20, 21, 28, 29) |
+| `scripts/deploy/customer-mac-factory-checkpoint.cjs` | `customer-mac-desktop-continuation-v3.schema.json` (import at line 5) |
+| `scripts/deploy/publish-customer-mac-factory.cjs` | `customer-mac-factory-consumer-v3.schema.json` (import at line 9) |
+| `scripts/vm/mac/customer-factory-qualification/build-contract.cjs` | `customer-mac-factory-consumer-v3.schema.json` (import at line 9); `customer-mac-factory-consumer.schema.json` (import at line 6) |
+
+Files that then become deletable: `customer-mac-desktop-continuation.schema.json`, `customer-mac-factory-consumer.schema.json`, `customer-mac-factory-runtime-handoff.schema.json`, `customer-mac-guest-desktop-observer-v3.swift`, `customer-mac-guest-desktop-observer.swift`, `customer-mac-vnc-client-v3.swift`, `customer-mac-vnc-client.swift`, `customer-restore-image.swift`, `customer-tart-bootstrap-transport.schema.json`, `customer-tart-channel.swift`, `customer-tart-lifetime.schema.json`, `customer-tart-lifetime.swift`, `electron-builder.customer.config.cjs`, `customer-guest-restore-journal.ts`, `customer-mac-credential-policy.ts`, `customer-mac-desktop-continuation-v3.schema.json`, `customer-mac-desktop-continuation.schema.json`, `customer-mac-desktop-credential-store.ts`, `customer-mac-factory-consumer-v3.schema.json`, `customer-mac-factory-consumer.schema.json`, `customer-mac-factory-consumer.ts`, `customer-mac-factory-desktop-ssh.ts`, `customer-mac-factory-local-archive.ts`, `customer-mac-factory-package-admission.ts`, `customer-mac-factory-recovery.schema.json`, `customer-mac-factory-runtime-handoff.schema.json`, `customer-mac-factory-runtime-handoff.ts`, `customer-mac-first-desktop.ts`, `customer-mac-guest-custody.ts`, `customer-mac-host-update-guest.ts`, `customer-mac-publisher-custody.ts`, `customer-mac-vendor-console-contract.ts`, `customer-mac-vendor-console-rfb.ts`, `customer-mac-vendor-console.schema.json`, `customer-mac-vendor-console.ts`, `customer-mac-vendor-consumer.ts`, `customer-mac-vendor-zip.ts`, `customer-tart-lifetime-diagnostic.schema.json`, `customer-tart-lifetime.schema.json`, `customer-tart-lifetime.ts`, `customer-tart-runtime.ts`, `customer-vendor-guest-reopen.ts`, `customer-vendor-host-warm.ts`, `entitlements.customer-controller.plist`, `factory-admission.ts`.
+
+Kept files that must stop importing the cluster first: `customer-mac-factory-contract.ts` (imports the two factory consumer schemas and `customer-mac-credential-policy.ts`; give it a Store-only schema), `customer-mac-guest-authority.ts:5` (factory runtime provenance), `customer-mac-guest-provisioning.ts:14` (restore journal), `customer-guest-native-bootstrap.ts:17` (vendor ZIP inspection). Also remove: `package:mac`; `electron-builder.customer.config.cjs` and `packages/desktop-app/electron-builder.customer.config.cjs`; `resources/entitlements.customer-controller.plist`; the `factory-admission` entry in `compile.cjs`; the vendor and factory kinds in `customer-host-package.ts:178` to `:232`; in `packages/desktop-app/electron` the 7 Swift helper sources and 5 schemas, together with the `scripts/vm/mac` signing manifests that pin them (appendix A). Documents: `docs/architecture/customer-tart-warm-host-handoff.md`, `docs/agent-guidance/tart-controller-service-maintenance.md`, `docs/agent-guidance/customer-vendor-reopen.md`, `docs/local-mac-guest.md`, `scripts/deploy/README-customer-mac-factory-*.md`, `scripts/deploy/README-customer-vendor-image-package.md`, and the Tart sections of `packages/host-app/README.md`.
+
+### Step 5. Warm-generation self-update (11 files, 0.11 MB)
+
+Entry points: the `--aglit-host-generation-standby` process argument and the ticket files a non-Store Host writes in its profile. A Store build never reaches either.
+
+Branches to cut: `prepareHostGenerationStandby` and `launchCurrentHostGeneration` at `customer-controller-main.ts:222` to `:223` (already skipped for both Store builds), `generationHash` at 398 to 401, `mountCustomerHostUpdateCustody` at 310, 880 and 899, the standby checks at 185, 191, 233 and 301, and the "continue Host update" menu paths at 840 and 876.
+
+| File that stays | Imports from this cluster |
+| --- | --- |
+| `host-app/electron/customer-controller-main.ts` | `customer-host-generation-handoff.ts` (import at line 30, used at 222, 223); `customer-host-generation-native.ts` (import at line 32, used at 398, 399, 401); `customer-host-update-custody.ts` (import at line 78, used at 310, 880, 899) |
+| `host-app/electron/customer-guest-baseline.ts` | `customer-guest-release.ts` (import at line 5, used at 77, 130, 147) |
+| `host-app/electron/customer-host-generation-session.ts` | `customer-host-generation-contract.ts` (import at line 4, used at 11, 12, 15, 18, 21, 22, 23, 27 and 6 more) |
+| `host-app/electron/customer-windows-guest-baseline-install.ts` | `customer-guest-release.ts` (import at line 4, used at 10, 23, 25) |
+
+Files that then become deletable: `customer-guest-release.ts`, `customer-host-generation-closure.ts`, `customer-host-generation-contract.ts`, `customer-host-generation-handoff.ts`, `customer-host-generation-native.ts`, `customer-host-update-custody.ts`, `installer.nsh`, `host-generation.schema.json`, `host-update-handoff.schema.json`, `original-mac-host-custody.cjs`, `original-mac-host-custody.schema.json`.
+
+Blocked by phase 2 for one file: `customer-host-generation-session.ts` (DELETE-LATER 2) imports five types from `customer-host-generation-contract.ts`. Either do this step after phase 2, or move those types into the session file first. Also remove: `schema/host-generation.schema.json`, `schema/host-update-handoff.schema.json`, `resources/installer.nsh` and the NSIS branch of `electron-builder.windows-controller.config.cjs`, `package:windows` if no direct Windows installer is wanted. Documents: `packages/host-app/HOST-UPDATES.md`, `packages/host-app/docs/public-update-handoff.md`, `docs/architecture/pipeline-host-controller-updates.md`.
+
+### Step 6. Desktop app acting as the Host (17 files, 0.04 MB)
+
+Entry points: `isCustomerHostPackage` returning true for a packaged Desktop app that carries a `customer-host-entry.json` of kind `aglit-customer-host-entry`, which only `scripts/deploy/package-customer-mac.cjs` (root script `package:desktop:customer`) can write; the build entries `customer-setup-preload` and `customer-host-session-preload` in `packages/desktop-app/scripts/build-electron-main.js`.
+
+Branches to cut: In `packages/desktop-app/electron/main.ts`: the imports at lines 41 to 52, the profile selection at 299 to 333 and 448 to 458, `configureCustomerHostProfile` at 1610, the local Mac guest controller block at 6055 to 6174, the customer Host session, accounts and setup mounts at 8404 to 8502 and 8667, and three later `isCustomerHostPackage` checks at 11258, 11949 and 12929. In the API: `customerHostPrincipal` in `routers/local-model-accounts-router.ts` and `routers/user-settings-router.ts`, `readCustomerHostOwner` in three `services/user/customer-guest-*` files.
+
+| File that stays | Imports from this cluster |
+| --- | --- |
+| `desktop-app/api/src/routers/local-model-accounts-router.ts` | `customer-host-owner.ts` (import at line 6, used at 67, 78, 79, 113) |
+| `desktop-app/api/src/routers/user-settings-router.ts` | `customer-host-owner.ts` (import at line 20, used at 64, 85, 94) |
+| `desktop-app/api/src/services/user/customer-guest-configuration-service.ts` | `customer-host-owner.ts` (import at line 8, used at 39); `customer-host-session-service.ts` (import at line 9, used at 16) |
+| `desktop-app/api/src/services/user/customer-guest-native-readiness-authority.ts` | `customer-host-owner.ts` (import at line 57) |
+| `desktop-app/api/src/services/user/customer-guest-session-authority.ts` | `customer-host-owner.ts` (import at line 6, used at 79, 90) |
+| `desktop-app/electron/main.ts` | `customer-guest-model-selection.ts` (import at line 8481); `customer-host-package.ts` (import at line 47); `customer-host-session.ts` (import at line 8410); `customer-local-accounts.ts` (import at line 8413); `customer-mac-guest-provisioning.ts` (import at line 6055); `customer-setup-main.ts` (import at line 8478); `local-mac-guest.ts` (import at line 52) |
+
+Files that then become deletable: `customer-host-session-router.ts`, `customer-host-owner.ts`, `customer-host-session-service.ts`, `customer-account-discovery.ts`, `customer-codex-login.ts`, `customer-guest-model-selection.ts`, `customer-host-package.ts`, `customer-host-runtime.ts`, `customer-host-session-preload.ts`, `customer-host-session.ts`, `customer-local-accounts.ts`, `customer-local-os-owner.ts`, `customer-mac-factory-package-admission.ts`, `customer-mac-guest-provisioning.ts`, `customer-setup-main.ts`, `customer-setup-preload.ts`, `local-mac-guest.ts`.
+
+Also remove: the two preload build entries and the `customer-mac-factory-package-admission` entry; the 10 remaining one-line re-exports of Host files; `api/src/routers/customer-host-session-router.ts`, `services/user/customer-host-session-service.ts` and `customer-host-owner.ts` once their five importers are cut; the root script `package:desktop:customer`; `packages/desktop-app/electron-builder.windows-controller.config.cjs` (a re-export of the Host config). Document: the Desktop packaging section of `docs/agent-guidance/customer-installer-release.md` (line 1189 onwards). This step touches the largest file in the Desktop app, so do it as its own reviewed change, and before phase 3 adds the real VM module to the same file.
+
+### Pipeline and package scripts, in one place
+
+- `packages/host-app/.aglit/pipelines.yaml` has no step for any of these flavors; nothing to
+  remove there.
+- `packages/host-app/package.json`: remove `package:mac`, `build:managed`, `deploy:managed`,
+  `deploy:managed-local`; keep `build`, `build:mac-app-store`, `deploy*`, `review:mac-app-store`,
+  `build:windows:store`, `prepare:windows-store-submission`, `check:managed-viewer-policy`
+  (the name is historical; it guards the viewer route policy that is kept).
+- Root `package.json`: remove `package:desktop:customer`, `restore:managed-mac` (already
+  broken) and, after confirmation, `bootstrap:managed-mac-host`.
+- `scripts/deploy/pipeline-host-producer*.cjs`, `pipeline-host-controller-update.cjs` and
+  `build-github-package.cjs` build or install the non-Store Host; they go with steps 2 to 5
+  (appendix A lists them).
+
+Expected result of phase 1b: about 148 files and 1.8 MB out of the scoped packages, about 150
+more files and 1.9 MB of stand-alone tooling under `scripts/`, and a
+`customer-controller-main.ts` with one flavor (Store) on each platform.
+
+## Appendix A. Host tooling under `scripts/`
+
+The 286 files under `scripts/` whose path contains customer, host, managed, guest, mac-store,
+windows-store, openvmm or mini-computer (3.50 MB), classified by what reaches them. Method:
+the import graph, plus path and file-name references between scripts (most scripts start each
+other by path). Lists that only pin file hashes (`package-release-inputs.cjs`,
+`package-output-reader-policy.cjs` and similar) are not counted as use. This is a static
+reading: a file marked PORT can still contain non-Store branches, and "no build or package
+reaches it" does not rule out a person running it by hand.
+
+| Decision | Files | Size | Meaning |
+| --- | --- | --- | --- |
+| KEEP | 11 | 0.05 MB | Used by another package or not Host-related at all |
+| PORT | 91 | 1.12 MB | Reached from the Store build chain or from kept engine code; phase 4 re-points it at the Desktop store variant |
+| DELETE-LATER 1b | 169 | 2.20 MB | Stand-alone tooling of a non-Store flavor; goes with the matching step of section 6 |
+| REVIEW | 15 | 0.13 MB | Nothing reaches it and its name does not place it; check by hand before phase 5 |
+| **Total** | **286** | **3.50 MB** | |
+
+| Path | Size | Decision | Reason | Reached from |
+| --- | --- | --- | --- | --- |
+| `scripts/deploy/README-customer-mac-factory-bundle.md` | 3855 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-mac-factory-publication.md` | 955 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-mac-native-archive.md` | 4442 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-mac-native-guest.md` | 16169 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-mac-portable-git.md` | 5750 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-mac-resume.md` | 6570 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-native-output-admission.md` | 4123 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/deploy/README-customer-qualification-maintenance.md` | 11649 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-vendor-image-package.md` | 2859 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-windows-native-guest.md` | 23371 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | none |
+| `scripts/deploy/README-customer-windows-unsigned-public.md` | 5026 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | none |
+| `scripts/deploy/README-host-bridge-runtime.md` | 2339 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/deploy/README-idle-managed-bootstrap-recovery.md` | 2246 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/README-pipeline-customer-downloads.md` | 7846 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/README-pipeline-host-artifact-import.md` | 3407 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/README-pipeline-host-cache.md` | 3491 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/README-pipeline-host-capacity.md` | 1517 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/README-shared-host-controller.md` | 11408 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/deploy/README-windows-host-password-verification.md` | 2765 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | none |
+| `scripts/deploy/add-managed-remote-access-email.mjs` | 145 | KEEP | Used outside the Host: desktop-app | desktop-app/package.json |
+| `scripts/deploy/archive-cold-managed-image.py` | 5317 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/bootstrap-host-mac-pnpm.cjs` | 9387 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/prepare-mac-host.cjs; host-app/scripts/cd-native-inputs.cjs |
+| `scripts/deploy/bootstrap-managed-mac-host.sh` | 7439 | KEEP | Used outside the Host: package.json | package.json |
+| `scripts/deploy/bootstrap-managed-windows-host.ps1` | 4845 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/build-customer-mac-portable-git.cjs` | 17756 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/vm/mac/customer-factory-qualification/build-supervision.cjs |
+| `scripts/deploy/build-mac-store-runtime.cjs` | 16110 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.mac-store.config.cjs; host-app/scripts/start-mac-host.cjs |
+| `scripts/deploy/check-managed-windows-vm.ps1` | 4935 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/cleanup-managed-oauth-state.mjs` | 24411 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/configure-managed-model-provider.py` | 5549 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/current-customer-host-preservation.ps1` | 41135 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/install-shared-host-controller.ps1 |
+| `scripts/deploy/customer-cli-bootstrap-vendors.json` | 1614 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/prepare-mini-computer-cli.cjs |
+| `scripts/deploy/customer-controller-entry-v2.schema.json` | 1429 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.customer.config.cjs |
+| `scripts/deploy/customer-controller-entry.schema.json` | 1328 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.windows-controller.config.cjs; host-app/electron-builder.customer.config.cjs |
+| `scripts/deploy/customer-controller-mac-store-entry.schema.json` | 1419 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.mac-store.config.cjs |
+| `scripts/deploy/customer-controller-package.cjs` | 6497 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.customer.config.cjs; host-app/electron-builder.mac-store.config.cjs |
+| `scripts/deploy/customer-controller-package.schema.json` | 2290 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/compile.cjs |
+| `scripts/deploy/customer-controller-restore.schema.json` | 1133 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.customer.config.cjs |
+| `scripts/deploy/customer-controller-windows-custody.cjs` | 83079 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | pipeline-app/scripts/package-cd-build-current.cjs; pipeline-app/src/pipeline-controller-selection.cjs |
+| `scripts/deploy/customer-controller-windows-custody.schema.json` | 9468 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/customer-controller-windows-custody.cjs |
+| `scripts/deploy/customer-controller-windows-package.cjs` | 5313 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.windows-controller.config.cjs |
+| `scripts/deploy/customer-download-factory-dependency.cjs` | 4767 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/customer-download-windows-process-trace.cjs` | 5764 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/customer-guest-archive.schema.json` | 1462 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/cd-native-inputs.cjs |
+| `scripts/deploy/customer-guest-baseline.schema.json` | 2279 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/package-customer-mac-native-guest.cjs |
+| `scripts/deploy/customer-guest-release-trust.schema.json` | 681 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/deploy/customer-guest-release.schema.json` | 1441 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/deploy/customer-host-entry.schema.json` | 1207 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/resume-customer-mac.cjs; scripts/deploy/package-customer-mac.cjs |
+| `scripts/deploy/customer-installer-manifest.schema.json` | 1039 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/preview-customer-download.cjs; scripts/deploy/desktop-release-storage.cjs |
+| `scripts/deploy/customer-installer-windows-manifest.schema.json` | 1318 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/customer-windows-signature.cjs; scripts/deploy/github-package-contract.cjs |
+| `scripts/deploy/customer-mac-bundled-guest.cjs` | 5989 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.customer.config.cjs |
+| `scripts/deploy/customer-mac-factory-bundle.cjs` | 10232 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.customer.config.cjs |
+| `scripts/deploy/customer-mac-factory-bundle.schema.json` | 1713 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/publish-customer-mac-factory.cjs; scripts/deploy/customer-mac-factory-bundle.cjs |
+| `scripts/deploy/customer-mac-factory-checkpoint.cjs` | 3387 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/deploy/publish-customer-mac-factory.cjs; scripts/deploy/customer-download-factory-dependency.cjs |
+| `scripts/deploy/customer-mac-factory-publication-contract.cjs` | 2110 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/deploy/publish-customer-mac-factory.cjs |
+| `scripts/deploy/customer-mac-factory-publication-contract.d.cts` | 574 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/customer-mac-factory-publication-input.schema.json` | 6361 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/deploy/publish-customer-mac-factory.cjs; scripts/deploy/customer-download-factory-dependency.cjs |
+| `scripts/deploy/customer-mac-factory-publication.schema.json` | 1341 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/deploy/customer-mac-factory-publication-contract.cjs |
+| `scripts/deploy/customer-mac-native-guest-archive-input.schema.json` | 1179 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/deploy/package-customer-mac-native-guest-archive.cjs |
+| `scripts/deploy/customer-mac-native-guest.cjs` | 13837 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/dev/prepare-local-mac-store-guest.cjs; host-app/dev/local-packaged-customer-guest.cjs |
+| `scripts/deploy/customer-mac-native-guest.schema.json` | 1144 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/customer-mac-native-guest.cjs |
+| `scripts/deploy/customer-mac-package-guest-archive-input.schema.json` | 822 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/deploy/package-customer-mac-native-guest-archive.cjs |
+| `scripts/deploy/customer-mac-portable-git-build.schema.json` | 851 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/build-customer-mac-portable-git.cjs |
+| `scripts/deploy/customer-mac-resume.schema.json` | 2710 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/deploy/resume-customer-mac.cjs |
+| `scripts/deploy/customer-mac-store-development-desktop.cjs` | 6126 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.mac-store.config.cjs |
+| `scripts/deploy/customer-mac-store-development-guest.cjs` | 2835 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.mac-store.config.cjs |
+| `scripts/deploy/customer-mac-store-guest-archive.cjs` | 3356 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/build-mac-store-runtime.cjs |
+| `scripts/deploy/customer-mac-vendor-bootstrap.cjs` | 9877 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.customer.config.cjs |
+| `scripts/deploy/customer-macos-app-icon.cjs` | 3983 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.customer.config.cjs; host-app/electron-builder.mac-store.config.cjs |
+| `scripts/deploy/customer-native-output-admission.cjs` | 10873 | KEEP | Used outside the Host: desktop-app | desktop-app/electron-builder.customer-archive.config.cjs |
+| `scripts/deploy/customer-qualification-maintenance-mac.py` | 46423 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | scripts/dev/check-managed-mac-native-custody.py |
+| `scripts/deploy/customer-qualification-maintenance-mac.schema.json` | 11653 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/customer-qualification-maintenance-windows.md` | 5392 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/customer-qualification-maintenance-windows.ps1` | 77461 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | scripts/deploy/managed-windows-employee-restore-source.ps1; scripts/deploy/stage-managed-windows-employee-restore-request.ps1 |
+| `scripts/deploy/customer-release-publication.cjs` | 3429 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/desktop-release-storage.cjs |
+| `scripts/deploy/customer-release-publication.d.cts` | 699 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/customer-release-publication.schema.json` | 3186 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/customer-release-publication.cjs |
+| `scripts/deploy/customer-windows-codex-resource.cjs` | 4046 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.windows-controller.config.cjs |
+| `scripts/deploy/customer-windows-desktop-resources.cjs` | 1094 | KEEP | Used outside the Host: desktop-app | desktop-app/electron-builder.config.cjs |
+| `scripts/deploy/customer-windows-guest-archive.schema.json` | 7446 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/package-cd-windows-native-input.cjs |
+| `scripts/deploy/customer-windows-guest-baseline.schema.json` | 8174 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/customer-controller-windows-custody.cjs |
+| `scripts/deploy/customer-windows-guest-program.schema.json` | 1135 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | none |
+| `scripts/deploy/customer-windows-native-guest-archive-input.schema.json` | 1543 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | scripts/deploy/package-customer-windows-native-guest-archive.cjs |
+| `scripts/deploy/customer-windows-package-guest-archive-input.schema.json` | 836 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | scripts/deploy/package-customer-windows-native-guest-archive.cjs |
+| `scripts/deploy/customer-windows-portable-git.cjs` | 30334 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | scripts/deploy/package-customer-windows-native-guest-archive.cjs |
+| `scripts/deploy/customer-windows-portable-git.schema.json` | 1824 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | scripts/deploy/customer-windows-portable-git.cjs |
+| `scripts/deploy/customer-windows-release.cjs` | 5217 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/desktop-release-storage.cjs |
+| `scripts/deploy/customer-windows-signature.cjs` | 3036 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.windows-controller.config.cjs |
+| `scripts/deploy/enable-managed-windows-remote-access.ps1` | 2361 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/ensure-managed-mac-host-python.sh` | 3683 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/ensure-managed-windows-host-ssh.ps1` | 9700 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/get-managed-windows-system-settings.ps1` | 1435 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/host-installer-history.schema.json` | 3931 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/deploy/host-release-privacy.cjs` | 3676 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | server/scripts/audit-publication.cjs; host-app/electron-builder.windows-controller.config.cjs |
+| `scripts/deploy/inspect-customer-windows-package-guest.py` | 10132 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | scripts/deploy/package-customer-windows-native-guest-archive.cjs |
+| `scripts/deploy/inspect-managed-windows-deployment.ps1` | 8476 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | scripts/deploy/remove-managed-windows-deployments.ps1; scripts/deploy/pipeline-maintenance-bundle.cjs |
+| `scripts/deploy/install-managed-chrome-file-url-policy.ps1` | 4373 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/install-managed-chrome-file-url-policy.sh` | 37903 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/compile.cjs; host-app/electron/customer-guest-browser-bootstrap.ts |
+| `scripts/deploy/install-managed-github-cli.ps1` | 2273 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/install-managed-vm-recovery.cjs` | 7897 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | scripts/deploy/run-managed-windows-install-host.ps1; scripts/deploy/vm-recovery-install-payload.cjs |
+| `scripts/deploy/install-managed-windows-app.ps1` | 250806 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/install-shared-host-controller.ps1` | 31421 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/managed-package.cjs |
+| `scripts/deploy/install-shared-host-controller.sh` | 54572 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/managed-package.cjs |
+| `scripts/deploy/mac-store-signing-keychain.cjs` | 3546 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/package-mac-store.cjs |
+| `scripts/deploy/mac-store-signing-keychain.swift` | 5551 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/mac-store-signing-keychain.cjs |
+| `scripts/deploy/mac-store-unlock-existing.cjs` | 2031 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.mac-store.config.cjs |
+| `scripts/deploy/managed-chrome-extension-version.cjs` | 21202 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | chrome-extension/scripts/update-staging-agent.cjs; host-app/dev/local-packaged-customer-guest.cjs |
+| `scripts/deploy/managed-controller-entry.schema.json` | 1425 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.windows-controller.config.cjs; host-app/electron-builder.customer.config.cjs |
+| `scripts/deploy/managed-demo-model-provider.py` | 1256 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-deployer-disk-budget.mjs` | 5325 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/managed-device-gcp-auth.md` | 342 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-extension-native-evidence.md` | 3484 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-host-disk-budget.sh` | 2456 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-host-installer-manifest.schema.json` | 1058 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/package-customer-mac.cjs; scripts/deploy/pipeline-host-controller-update.cjs |
+| `scripts/deploy/managed-host-windows-installer-manifest.schema.json` | 2085 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/customer-windows-signature.cjs |
+| `scripts/deploy/managed-mac-component-fingerprint.py` | 3278 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-macos-customer-cli-permissions.py` | 7813 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/compile.cjs; host-app/electron/customer-guest-native-bootstrap.ts |
+| `scripts/deploy/managed-macos-customer-vendor-policy.py` | 51651 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/compile.cjs; host-app/electron/customer-guest-native-bootstrap.ts |
+| `scripts/deploy/managed-macos-deploy-retention.md` | 10970 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-macos-deploy-retention.py` | 80565 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | doc: scripts/deploy/managed-macos-deploy-retention.md |
+| `scripts/deploy/managed-macos-login-keychain.py` | 4004 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-macos-replayd-watchdog.py` | 4703 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-macos-signing-keychain.py` | 2517 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-macos-tcc.py` | 141468 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/compile.cjs; host-app/electron/customer-guest-native-bootstrap.ts |
+| `scripts/deploy/managed-macos-unlock-keychains.py` | 3624 | KEEP | Used outside the Host: mobile-app | mobile-app/scripts/deploy-ios.js |
+| `scripts/deploy/managed-model-provider.json` | 352 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-model-provider.ps1` | 4929 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-recovery-ssh-command.py` | 6616 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-vm-recovery.cjs` | 9827 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | scripts/deploy/vm-recovery-install-payload.cjs; scripts/deploy/install-managed-vm-recovery.cjs |
+| `scripts/deploy/managed-windows-employee-restore-image.ps1` | 17164 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/deploy/managed-windows-employee-restore-source.ps1 |
+| `scripts/deploy/managed-windows-employee-restore-source.ps1` | 36003 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-windows-employee-restore.md` | 12156 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-windows-full-bundle.cjs` | 9590 | KEEP | Used outside the Host: desktop-app | desktop-app/project.json; desktop-app/api/src/services/core/public-desktop-activation-native.ts |
+| `scripts/deploy/managed-windows-full-bundle.d.cts` | 222 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/managed-windows-native-controls.ps1` | 11595 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | scripts/deploy/install-managed-windows-app.ps1 |
+| `scripts/deploy/managed_recovery_operator.py` | 7993 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/package-customer-mac-native-guest-archive.cjs` | 14131 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/dev/check-native-queue-wrapper-pin.cjs |
+| `scripts/deploy/package-customer-mac-native-guest.cjs` | 10046 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/dev/local-packaged-customer-guest.cjs |
+| `scripts/deploy/package-customer-mac.cjs` | 16790 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | package.json; host-app/electron-builder.windows-controller.config.cjs |
+| `scripts/deploy/package-customer-windows-native-guest-archive.cjs` | 40452 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | none |
+| `scripts/deploy/package-windows-local-host-verification.schema.json` | 516 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/package-windows-password-host-verification.schema.json` | 506 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-customer-download-contract.cjs` | 1807 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-customer-download-release.cjs |
+| `scripts/deploy/pipeline-customer-download-physical-runtime-pins.json` | 23127 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-customer-download-physical-runtime.schema.json` | 4321 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-customer-download-physical-source.cjs` | 11225 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-customer-download-physical.md` | 8417 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/pipeline-customer-download-producer.cjs` | 5173 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-customer-download-release.cjs |
+| `scripts/deploy/pipeline-customer-download-producer.schema.json` | 830 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-customer-download-producer.cjs |
+| `scripts/deploy/pipeline-customer-download-receipt.schema.json` | 7412 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-customer-download-contract.cjs |
+| `scripts/deploy/pipeline-customer-download-release.cjs` | 35159 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/install-worktree-retention.py; scripts/deploy/pipeline-resource-recovery.cjs |
+| `scripts/deploy/pipeline-feature-managed-extension.cjs` | 2315 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | scripts/deploy/pipeline-feature-acceptance.cjs |
+| `scripts/deploy/pipeline-guest-authority.cjs` | 15307 | REVIEW | No code reaches it and the name does not place it; check by hand; pinned in a release-input list | scripts/deploy/pipeline-feature-acceptance.cjs; scripts/deploy/pipeline-host-guest-evidence.cjs |
+| `scripts/deploy/pipeline-guest-control.cjs` | 47774 | REVIEW | No code reaches it and the name does not place it; check by hand; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-host-artifact-import.cjs` | 21527 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-controller-update.cjs |
+| `scripts/deploy/pipeline-host-artifact-source.schema.json` | 2770 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-artifact-stream.cjs; scripts/deploy/pipeline-host-artifact-import.cjs |
+| `scripts/deploy/pipeline-host-artifact-stream.cjs` | 3031 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-host-bridge-evidence.cjs` | 22707 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-host-bridge-runtime-mac.sh` | 3630 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | scripts/deploy/pipeline-host-bridge-runtime.cjs |
+| `scripts/deploy/pipeline-host-bridge-runtime-win.ps1` | 2790 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | scripts/deploy/pipeline-host-bridge-runtime.cjs |
+| `scripts/deploy/pipeline-host-bridge-runtime.cjs` | 2222 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-host-build-recovery.cjs` | 9274 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-host-cache.cjs` | 20279 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-producer.cjs |
+| `scripts/deploy/pipeline-host-cache.schema.json` | 3131 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-cache.cjs |
+| `scripts/deploy/pipeline-host-capacity-sdk.cjs` | 6786 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | desktop-app/scripts/build-electron-main.js |
+| `scripts/deploy/pipeline-host-controller-transport.cjs` | 12730 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-artifact-import.cjs |
+| `scripts/deploy/pipeline-host-controller-update.cjs` | 18958 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-cache.cjs; scripts/deploy/pipeline-host-controller-transport.cjs |
+| `scripts/deploy/pipeline-host-controller-update.schema.json` | 4980 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-controller-update.cjs |
+| `scripts/deploy/pipeline-host-dependencies.cjs` | 23518 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | pipeline-app/scripts/package-cd-host-prepackage-failure.cjs; host-app/scripts/prepare-mac-host.cjs |
+| `scripts/deploy/pipeline-host-guest-evidence.cjs` | 10099 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-host-producer-admission.cjs` | 21665 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-customer-download-producer.cjs; scripts/deploy/pipeline-host-producer.cjs |
+| `scripts/deploy/pipeline-host-producer-admission.schema.json` | 2236 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-producer-admission.cjs |
+| `scripts/deploy/pipeline-host-producer-recipe.schema.json` | 6712 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-producer-admission.cjs |
+| `scripts/deploy/pipeline-host-producer.cjs` | 16943 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/cd-native-inputs.cjs |
+| `scripts/deploy/pipeline-host-producer.schema.json` | 6477 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-producer.cjs |
+| `scripts/deploy/pipeline-host-projection-lifecycle.cjs` | 21537 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/native-pnpm-store.cjs; scripts/deploy/pipeline-host-dependencies.cjs |
+| `scripts/deploy/pipeline-host-projection-lifecycle.schema.json` | 4996 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-projection-lifecycle.cjs |
+| `scripts/deploy/pipeline-host-projection-native.cjs` | 6256 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/native-pnpm-store.cjs; scripts/deploy/pipeline-host-projection-lifecycle.cjs |
+| `scripts/deploy/pipeline-host-projection-native.ps1` | 13138 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/native-pnpm-store.cjs; scripts/deploy/pipeline-host-projection-native.cjs |
+| `scripts/deploy/pipeline-host-recipe-policy-index.schema.json` | 911 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-producer-admission.cjs |
+| `scripts/deploy/pipeline-host-retention.cjs` | 23226 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-host-controller-update.cjs |
+| `scripts/deploy/pipeline-local-windows-guest.cjs` | 22683 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-managed-runtime.cjs` | 8024 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it; pinned in a release-input list | none |
+| `scripts/deploy/pipeline-original-host-archive.cjs` | 1613 | REVIEW | No code reaches it and the name does not place it; check by hand | doc: scripts/deploy/pipeline-storage-coverage.md |
+| `scripts/deploy/pipeline-original-host-capacity.cjs` | 4695 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/pipeline-disk-budget.cjs; scripts/dev/validate-public-api-artifact-handoff.cjs |
+| `scripts/deploy/pipeline-windows-host-build-native.ps1` | 3793 | DELETE-LATER 1b | Stand-alone tool or document of the Windows guest archive or VM tooling flavor; no build or package reaches it | none |
+| `scripts/deploy/prepare-mini-computer-cli.cjs` | 23876 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.windows-controller.config.cjs; host-app/electron-builder.customer.config.cjs |
+| `scripts/deploy/preview-customer-download.cjs` | 11782 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/probe-managed-windows-guest.ps1` | 20327 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/provision-managed-vm-recovery.py` | 2344 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/public-native-guest-privacy.schema.json` | 682 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/package-customer-mac-native-guest.cjs; scripts/deploy/package-customer-windows-native-guest-archive.cjs |
+| `scripts/deploy/publish-customer-mac-factory.cjs` | 13459 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | doc: scripts/deploy/README-customer-mac-factory-publication.md |
+| `scripts/deploy/publish-customer-mac.cjs` | 2308 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/publish-customer-windows.cjs` | 3046 | DELETE-LATER 1b | Stand-alone tool or document of the customer download and release producer flavor; no build or package reaches it | none |
+| `scripts/deploy/read-original-mac-host-release.py` | 22336 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/deploy/read-public-release-host-info.py` | 3372 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/deploy/recover-managed-windows-guest-credential.ps1` | 9892 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/remove-managed-windows-deployments.ps1` | 32948 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | scripts/deploy/pipeline-maintenance-bundle.cjs; scripts/deploy/install-managed-windows-app.ps1 |
+| `scripts/deploy/remove-managed-windows-staging.ps1` | 7442 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | scripts/deploy/pipeline-maintenance-bundle.cjs; scripts/deploy/install-managed-windows-app.ps1 |
+| `scripts/deploy/restart-managed-windows-guest-app.ps1` | 10204 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/resume-customer-mac.cjs` | 24388 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/run-managed-windows-install-host.ps1` | 17406 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/scan-public-native-guest.py` | 3757 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/dev/local-packaged-customer-guest.cjs |
+| `scripts/deploy/seal-customer-guest-release.ts` | 2061 | REVIEW | No code reaches it and the name does not place it; check by hand | doc: docs/architecture/independent-customer-guest-releases.md |
+| `scripts/deploy/search-managed-windows-logs.ps1` | 2235 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/deploy/stage-managed-windows-employee-prepare.ps1` | 22512 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | doc: scripts/deploy/managed-windows-employee-restore.md |
+| `scripts/deploy/stage-managed-windows-employee-restore-request.ps1` | 27107 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/deploy/windows-guest-power-settings.ps1` | 806 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/compile.cjs |
+| `scripts/deploy/write-customer-windows-manifest.cjs` | 3065 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron-builder.windows-controller.config.cjs |
+| `scripts/dev/README-frozen-host-development-source.md` | 2383 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/dev/check-managed-mac-native-custody.py` | 4026 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/dev/frozen-host-development-source.cjs` | 10048 | REVIEW | No code reaches it and the name does not place it; check by hand | doc: scripts/dev/README-frozen-host-development-source.md |
+| `scripts/dev/sample-host-guest-memory.js` | 4385 | REVIEW | No code reaches it and the name does not place it; check by hand | none |
+| `scripts/self-host/check-config.ts` | 1313 | KEEP | Not Host-related: self-hosting tooling that only matches by name | none |
+| `scripts/self-host/run.cjs` | 8097 | KEEP | Not Host-related: self-hosting tooling that only matches by name | none |
+| `scripts/self-host/sample-oidc-provider.mjs` | 5950 | KEEP | Not Host-related: self-hosting tooling that only matches by name | none |
+| `scripts/sync/sync-host-ios-bridge.js` | 3667 | KEEP | Used outside the Host: desktop-app, types | types/package.json; desktop-app/scripts/iphone/host-ios-bridge-contract.js |
+| `scripts/sync/sync-local-host-controller.cjs` | 1839 | KEEP | Used outside the Host: desktop-app | desktop-app/api/src/standalone/local-host-controller-contract.ts |
+| `scripts/vm/linux/bootstrap-managed-guest.sh` | 8492 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/vm/linux/install-managed-app.sh` | 47441 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | scripts/vm/linux/managed-watchdog.sh |
+| `scripts/vm/linux/managed-watchdog.sh` | 12735 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/vm/mac/README-customer-bootstrap-signing.md` | 9222 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/README-customer-desktop-signing.md` | 9404 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/README-customer-factory-bootstrap.md` | 8549 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/README-customer-factory-consumer.md` | 18208 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/README-customer-factory-export.md` | 4715 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/README-customer-factory-failure.md` | 2836 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/README-customer-factory.md` | 14254 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/README-customer-guest-enrollment.md` | 10884 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/README-customer-pristine-first-boot.md` | 11119 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/README-customer-shared-admin-v3.md` | 8435 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/README-customer-vendor-bootstrap.md` | 17069 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/customer-bootstrap-signing.schema.json` | 22700 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/customer-desktop-signing.schema.json` | 41592 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/vm/mac/customer-factory-qualification/build-contract.cjs |
+| `scripts/vm/mac/customer-factory-bootstrap.schema.json` | 3147 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/prepare-customer-factory-bootstrap.cjs |
+| `scripts/vm/mac/customer-factory-export-native.cjs` | 4062 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/export-customer-factory.py |
+| `scripts/vm/mac/customer-factory-export.schema.json` | 18222 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/customer-factory-export-native.cjs |
+| `scripts/vm/mac/customer-factory-input-v3.schema.json` | 2609 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/customer-factory-export-native.cjs |
+| `scripts/vm/mac/customer-factory-input-v4.schema.json` | 2609 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/prepare-customer-factory.cjs; scripts/vm/mac/customer-factory-export-native.cjs |
+| `scripts/vm/mac/customer-factory-input.schema.json` | 2606 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/customer-factory-export-native.cjs |
+| `scripts/vm/mac/customer-factory-offline-bootstrap.schema.json` | 9829 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/customer-factory-preparation.schema.json` | 24964 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/prepare-customer-factory.cjs |
+| `scripts/vm/mac/customer-factory-qualification/archive-clone-channel-compile.schema.json` | 1146 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/customer-factory-qualification/build-contract.cjs |
+| `scripts/vm/mac/customer-factory-qualification/build-contract.cjs` | 15072 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/deploy/publish-customer-mac-factory.cjs; scripts/deploy/customer-mac-factory-checkpoint.cjs |
+| `scripts/vm/mac/customer-factory-qualification/build-diagnostic.schema.json` | 2140 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/vm/mac/customer-factory-qualification/build-supervision.cjs |
+| `scripts/vm/mac/customer-factory-qualification/build-input.schema.json` | 16798 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/vm/mac/customer-factory-qualification/build-contract.cjs |
+| `scripts/vm/mac/customer-factory-qualification/build-supervision.cjs` | 31408 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/compile.cjs |
+| `scripts/vm/mac/customer-factory-qualification/capacity.cjs` | 4794 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/vm/mac/install-customer-factory-offline.py; scripts/vm/mac/prepare-customer-factory.cjs |
+| `scripts/vm/mac/customer-factory-qualification/identify-recovery/build-input.schema.json` | 8951 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/vm/mac/customer-factory-qualification/build-contract.cjs |
+| `scripts/vm/mac/customer-factory-qualification/input-shared-admin-v1.schema.json` | 3502 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/vm/mac/customer-factory-export-native.cjs; scripts/vm/mac/customer-factory-qualification/build-contract.cjs |
+| `scripts/vm/mac/customer-factory-qualification/input.schema.json` | 3206 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it; pinned in a release-input list | scripts/vm/mac/customer-factory-qualification/build-contract.cjs |
+| `scripts/vm/mac/customer-factory-shared-admin-offline.schema.json` | 9053 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/customer-guest-enrollment-native.swift` | 17847 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | scripts/vm/mac/prepare-customer-factory-bootstrap.cjs |
+| `scripts/vm/mac/customer-guest-enrollment.schema.json` | 6184 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/customer-guest-enrollment.swift` | 20995 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | scripts/vm/mac/prepare-customer-factory-bootstrap.cjs |
+| `scripts/vm/mac/customer-guest-pristine-enrollment-native.swift` | 21394 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | scripts/vm/mac/sign-customer-bootstrap.py; scripts/vm/mac/customer-bootstrap-signing.schema.json |
+| `scripts/vm/mac/customer-guest-pristine-enrollment-v3-native.swift` | 21482 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | scripts/vm/mac/customer_shared_admin_native.py; scripts/vm/mac/customer-shared-admin-native.schema.json |
+| `scripts/vm/mac/customer-guest-pristine-enrollment-v3.schema.json` | 16428 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/customer-guest-pristine-enrollment-v3.swift` | 25988 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | scripts/vm/mac/customer_shared_admin_native.py; scripts/vm/mac/customer-shared-admin-native.schema.json |
+| `scripts/vm/mac/customer-guest-pristine-enrollment.schema.json` | 15911 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/customer-guest-pristine-enrollment.swift` | 25482 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | scripts/vm/mac/sign-customer-bootstrap.py; scripts/vm/mac/customer-bootstrap-signing.schema.json |
+| `scripts/vm/mac/customer-native-template-export.swift` | 17712 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/customer-native-template-first-boot.swift` | 16438 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | doc: scripts/vm/mac/README-customer-vendor-bootstrap.md |
+| `scripts/vm/mac/customer-native-template-producer.swift` | 23285 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | doc: scripts/vm/mac/README-customer-vendor-bootstrap.md |
+| `scripts/vm/mac/customer-native-template.entitlements.plist` | 236 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/customer-native-template.schema.json` | 3979 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | scripts/vm/mac/prepare-customer-native-template.cjs |
+| `scripts/vm/mac/customer-shared-admin-native.schema.json` | 13834 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/customer-vendor-bootstrap-native.swift` | 16973 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/start-mac-host.cjs |
+| `scripts/vm/mac/customer-vendor-bootstrap.schema.json` | 11923 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | scripts/deploy/customer-mac-vendor-bootstrap.cjs |
+| `scripts/vm/mac/customer-vendor-bootstrap.swift` | 22328 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/start-mac-host.cjs |
+| `scripts/vm/mac/customer-vendor-consumer.schema.json` | 7264 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/electron/customer-mac-store-runtime.ts; host-app/electron/customer-tart-bootstrap-client.ts |
+| `scripts/vm/mac/customer_shared_admin_native.py` | 14945 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/export-customer-factory.py |
+| `scripts/vm/mac/export-customer-factory.py` | 31745 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | doc: scripts/vm/mac/README-customer-factory-export.md |
+| `scripts/vm/mac/inspect-customer-restore-image.py` | 9964 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | none |
+| `scripts/vm/mac/install-customer-desktop-signing.py` | 3400 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | doc: scripts/vm/mac/README-customer-desktop-signing.md |
+| `scripts/vm/mac/install-customer-factory-offline.py` | 51975 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/export-customer-factory.py; scripts/vm/mac/sign-customer-bootstrap.py |
+| `scripts/vm/mac/install-customer-factory-shared-admin-offline.py` | 16535 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/export-customer-factory.py |
+| `scripts/vm/mac/prepare-customer-factory-bootstrap.cjs` | 25854 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | doc: scripts/vm/mac/README-customer-factory-bootstrap.md |
+| `scripts/vm/mac/prepare-customer-factory.cjs` | 30816 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/install-customer-factory-offline.py |
+| `scripts/vm/mac/prepare-customer-native-template.cjs` | 6770 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | none |
+| `scripts/vm/mac/produce-customer-shared-admin-native.py` | 15422 | DELETE-LATER 1b | Mac factory bootstrap or template tooling; only other factory scripts reach it | scripts/vm/mac/produce-customer-vendor-bootstrap.py |
+| `scripts/vm/mac/produce-customer-vendor-bootstrap.py` | 12784 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | doc: scripts/vm/mac/README-customer-vendor-bootstrap.md |
+| `scripts/vm/mac/sign-customer-bootstrap.py` | 32032 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/sign-customer-desktop.py |
+| `scripts/vm/mac/sign-customer-desktop.py` | 26800 | DELETE-LATER 1b | Stand-alone tool or document of the Mac factory, Tart or vendor image flavor; no build or package reaches it | scripts/vm/mac/install-customer-desktop-signing.py |
+| `scripts/vm/windows/complete-new-windows-guest-boot.ps1` | 6929 | PORT | Store build chain or kept engine code uses it; re-pointed at the Desktop store variant in phase 4 | host-app/scripts/compile.cjs |
+| `scripts/windows/create-managed-windows-runtime-repair-archive.ps1` | 3681 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
+| `scripts/windows/managed-guest-fast-runtime-check.ps1` | 4261 | DELETE-LATER 1b | Stand-alone tool or document of the managed existing-VM flavor; no build or package reaches it | none |
