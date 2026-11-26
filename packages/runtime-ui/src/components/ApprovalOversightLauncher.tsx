@@ -56,8 +56,6 @@ export function ApprovalOversightLauncher({
           <Bell size={16} />
           <CountBadge count={actionCount ?? 0} className="aglit-notification-count-badge" />
         </span>
-          ) : null}
-        </span>
       </button>
       {(open || mounted) && <NotificationAttentionDialog
         key={scope}
