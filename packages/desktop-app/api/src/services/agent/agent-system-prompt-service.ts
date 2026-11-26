@@ -63,8 +63,8 @@ const NATIVE_CONTROL_WORKFLOW_GUIDANCE =
 export const BROWSER_SESSION_CLEANUP_GUIDANCE =
   'BROWSER SESSION HOUSEKEEPING: Periodically during long browser tasks, at phase transitions and before finishing, use the documented native browser inventory to review how many tabs this session created and which remain needed. Reuse existing session tabs. Close exact handles only for temporary tabs this session created that are no longer needed; verify closure in a fresh inventory. A tab being visible, grouped, or claimed is not proof this session created it. Preserve user/pre-existing tabs, other sessions, unsaved work, pending approvals or sign-ins, active transfers, and explicit handoffs/deliverables. Use the native harness inventory and close APIs; never kill Chrome or bypass ownership through shell/CDP. No fixed tab quota or timer is required; if ownership is uncertain, leave the tab open.';
 
-const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
-  'Inspect deliverables with appropriate focused checks and include useful previews or links. State remaining acceptance work honestly.';
+const ARTIFACT_HANDOFF_GUIDANCE =
+  'Include a useful preview or link to the verified deliverable when available.';
 
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
@@ -772,7 +772,7 @@ function buildSystemPromptWithAssetsInternal(
     parts.push(terminalHintSection);
   }
 
-  parts.push(ARTIFACT_COMPLETION_PROOF_GUIDANCE);
+  parts.push(ARTIFACT_HANDOFF_GUIDANCE);
   parts.push(AUDIO_DELIVERY_GUIDANCE);
 
   // Evaluation guidance applies to the native final answer.
