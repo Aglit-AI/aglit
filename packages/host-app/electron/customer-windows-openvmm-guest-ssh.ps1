@@ -37,6 +37,11 @@ try{
  foreach($timeout in @('monitor-timeout-ac','monitor-timeout-dc','standby-timeout-ac','standby-timeout-dc','hibernate-timeout-ac','hibernate-timeout-dc')){
   & powercfg.exe /change $timeout 0;if($LASTEXITCODE -ne 0 -and $timeout -notlike 'hibernate-*'){throw 'Guest always-on power plan required'}
  }
+ # Nobody can answer a Windows Security prompt here either, and every runtime update is a new program
+ # path to the firewall. Stop asking when a program first listens. The firewall stays on, inbound stays
+ # blocked by default, and no rule is added.
+ & netsh.exe advfirewall set allprofiles settings inboundusernotification disable|Out-Null
+ if($LASTEXITCODE -ne 0){throw 'Guest firewall prompt setting required'}
  # Keep the development-only relay under the original guest user, including before sign-in.
  $relaySource=$source
  $relay=Join-Path $root 'relay.exe'
