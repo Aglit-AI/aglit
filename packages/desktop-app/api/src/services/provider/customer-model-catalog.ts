@@ -1,4 +1,5 @@
 import { resolveModelExecutionSelection } from '@aglit-ai/runtime-api/provider/account-model';
+import { CLAUDE_CODE_CONNECTION_ID } from './claude-code-invocation';
 import { isProviderDefaultModelSelection } from '@aglit-ai/types';
 type Model = Readonly<{ id: string; name: string; provider: string }>;
 export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
@@ -135,7 +136,7 @@ export async function resolveCustomerHarnessSelection(options: {
   provider: string;
   model?: string | null;
   connectionId?: string;
-}): Promise<{ provider: 'codex'; accountProvider:string; model: string } | null> {
+}): Promise<{ provider: 'codex' | 'claude'; accountProvider:string; model: string } | null> {
   if (!hasCustomerModelCatalog()) {
     if (options.provider === 'codex') return null;
     throw new Error('Connect an account with a verified model catalog to use this provider through Codex');
@@ -165,6 +166,8 @@ export async function resolveCustomerHarnessSelection(options: {
         (owners.length?` The connection lists it under ${owners.join(', ')}; select the model again to correct the chat.`:listed)
       : `This chat's model connection${where} has no ${options.provider} model to use. Select a model for this chat.`);
   }
+  // Models of "Claude Code on this computer" run through the Claude Code CLI as their agent loop.
+  if (options.connectionId === CLAUDE_CODE_CONNECTION_ID) return {provider:'claude',accountProvider:selected.provider,model:selected.model};
   return {provider:selected.harnessProvider,accountProvider:selected.provider,model:selected.model};
 
 }

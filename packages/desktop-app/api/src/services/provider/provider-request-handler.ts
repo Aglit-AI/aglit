@@ -3659,7 +3659,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       });
       if (catalogSelection) {
         selectedAccountProvider=catalogSelection.accountProvider as Provider;
-        effectiveProviderForAgent = 'codex';
+        // The harness that runs the turn: Codex, or Claude Code for its own connection.
+        effectiveProviderForAgent = catalogSelection.provider;
       }
       if (selectedConnection) {
         const servedModel = catalogSelection?.model ?? configuredAccountModel;
@@ -3800,7 +3801,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (useModelProxy || directCodexConnectionId) {
         if (!catalogSelection)
           throw new Error('Selected model proxy connection is unavailable. Sign in and reconnect the selected provider.');
-        effectiveProviderForAgent = 'codex';
+        effectiveProviderForAgent = catalogSelection.provider;
         effectiveModelForAgent = catalogSelection.model;
         selectedProviderForSession = selectedAccountProvider;
         selectedModelForSession = catalogSelection.model;

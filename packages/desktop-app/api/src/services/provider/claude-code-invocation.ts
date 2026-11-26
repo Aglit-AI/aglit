@@ -1,0 +1,182 @@
+import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { PathManager } from '../../utils/path-manager';
+import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
+
+/**
+ * Runs one chat turn through Anthropic's own Claude Code CLI on this computer.
+ *
+ * The CLI is the agent loop and uses this computer's Claude sign-in exactly as it
+ * does in a terminal. Aglit starts it headless, passes the turn's text on stdin
+ * and reads its JSON event stream. Aglit never reads, sends or stores the Claude
+ * credential and does not shape the CLI's requests.
+ */
+const execute = promisify(execFile);
+
+/** The connection that stands for "Claude Code on this computer" in the model catalog. */
+export const CLAUDE_CODE_CONNECTION_ID = 'local:claude';
+/** Oldest CLI that serves the models offered below. */
+export const CLAUDE_CODE_MINIMUM_VERSION = '2.1.251';
+/** Models offered for the CLI, by the ids the CLI itself accepts with --model. */
+export const CLAUDE_CODE_MODELS = ['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
+
+export type ClaudeCodeCli = { command: string; prefixArgs: string[]; version: string; source: 'bundled' | 'device' };
+
+const versionAtLeast = (version: string, minimum: string): boolean => {
+  const parse = (value: string) => value.split('.').map(part => Number.parseInt(part, 10) || 0);
+  const [a, b] = [parse(version), parse(minimum)];
+  for (let index = 0; index < 3; index += 1) if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) > (b[index] ?? 0);
+  return true;
+};
+
+async function cliVersion(command: string, prefixArgs: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await execute(command, [...prefixArgs, '--version'],
+      { timeout: 15000, maxBuffer: 16384, windowsHide: true, env: claudeCodeEnvironment() });
+    return /^(\d+\.\d+\.\d+)/.exec(stdout.trim())?.[1] ?? null;
+  } catch { return null; }
+}
+
+let resolvedCli: { value: ClaudeCodeCli | null; reason?: string; until: number } | undefined;
+/**
+ * The bundled CLI when it is new enough, otherwise the one this computer's user installed.
+ * Only two fixed locations are considered; nothing is searched for or downloaded.
+ */
+export async function resolveClaudeCodeCli(): Promise<{ cli: ClaudeCodeCli | null; reason?: string }> {
+  if (resolvedCli && resolvedCli.until > Date.now()) return { cli: resolvedCli.value, reason: resolvedCli.reason };
+  const candidates: Array<{ command: string; prefixArgs: string[]; source: 'bundled' | 'device' }> = [];
+  try {
+    const bundled = PathManager.getClaudeCliPath();
+    candidates.push(/\.(?:c?js|mjs)$/i.test(bundled)
+      ? { command: PathManager.getNodeExecutablePath(), prefixArgs: [bundled], source: 'bundled' }
+      : { command: bundled, prefixArgs: [], source: 'bundled' });
+  } catch { /* No bundled CLI in this build. */ }
+  const installed = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
+  if (fs.existsSync(installed)) candidates.push({ command: installed, prefixArgs: [], source: 'device' });
+  let newest: string | null = null;
+  for (const candidate of candidates) {
+    const version = await cliVersion(candidate.command, candidate.prefixArgs);
+    if (version && versionAtLeast(version, CLAUDE_CODE_MINIMUM_VERSION)) {
+      resolvedCli = { value: { ...candidate, version }, until: Date.now() + 10 * 60_000 };
+      return { cli: resolvedCli.value };
+    }
+    if (version && (!newest || versionAtLeast(version, newest))) newest = version;
+  }
+  const reason = newest
+    ? `Claude Code ${newest} on this computer is older than ${CLAUDE_CODE_MINIMUM_VERSION}; update Claude Code`
+    : 'Claude Code is not installed on this computer';
+  resolvedCli = { value: null, reason, until: Date.now() + 60_000 };
+  return { cli: null, reason };
+}
+
+/**
+ * The environment the CLI runs in: this app's environment without anything that
+ * would replace the computer's own Claude sign-in or mark the run as nested.
+ */
+export function claudeCodeEnvironment(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  for (const key of Object.keys(env)) {
+    if (/^ANTHROPIC_/.test(key) || key === 'CLAUDECODE' || /^CLAUDE_CODE_/.test(key)) delete env[key];
+  }
+  // The user's own Claude home is the CLI's default. Name a home only when it is not that default.
+  const home = PathManager.getProviderHomes().claude;
+  if (home.source === 'user') delete env.CLAUDE_CONFIG_DIR;
+  else env.CLAUDE_CONFIG_DIR = home.configDir;
+  return env;
+}
+
+let signIn: { value: boolean; until: number } | undefined;
+/** Asks the CLI itself whether this computer is signed in. The credential is never read here. */
+export async function claudeCodeSignedIn(): Promise<boolean> {
+  if (signIn && signIn.until > Date.now()) return signIn.value;
+  const { cli } = await resolveClaudeCodeCli();
+  let value = false;
+  if (cli) {
+    try {
+      const { stdout } = await execute(cli.command, [...cli.prefixArgs, 'auth', 'status'],
+        { timeout: 15000, maxBuffer: 65536, windowsHide: true, env: claudeCodeEnvironment() });
+      value = JSON.parse(stdout).loggedIn === true;
+    } catch { value = false; }
+  }
+  signIn = { value, until: Date.now() + (value ? 5 * 60_000 : 30_000) };
+  return value;
+}
+
+const sessionFile = (sessionPath: string) => path.join(sessionPath, 'claude-code-session.json');
+function readClaudeSessionId(sessionPath: string): string | null {
+  try {
+    const id = JSON.parse(fs.readFileSync(sessionFile(sessionPath), 'utf8'))?.sessionId;
+    return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : null;
+  } catch { return null; }
+}
+
+export interface ClaudeCodeInvocationOptions {
+  sessionPath: string;
+  workingDirectory: string;
+  prompt: string;
+  /** Aglit's instructions for this chat, appended to the CLI's own system prompt. */
+  appendSystemPrompt?: string;
+  model?: string | null;
+  env?: NodeJS.ProcessEnv;
+}
+
+export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOptions): Promise<ProviderInvocationHandle> {
+  const { cli, reason } = await resolveClaudeCodeCli();
+  if (!cli) throw new Error(reason ?? 'Claude Code is unavailable on this computer');
+  const resumeId = readClaudeSessionId(options.sessionPath);
+  const sessionId = resumeId ?? randomUUID();
+  const args = [...cli.prefixArgs, '--print', '--output-format', 'stream-json', '--verbose',
+    // Text-only until Aglit's tools and approvals are bridged: no built-in tools, no MCP servers.
+    '--tools', '', '--strict-mcp-config',
+    ...(resumeId ? ['--resume', resumeId] : ['--session-id', sessionId])];
+  if (options.model && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(options.model)) args.push('--model', options.model);
+  if (options.appendSystemPrompt?.trim()) {
+    // A file keeps long instructions out of the argument list.
+    const promptFile = path.join(options.sessionPath, 'claude-code-system-prompt.md');
+    fs.writeFileSync(promptFile, options.appendSystemPrompt, { mode: 0o600 });
+    args.push('--append-system-prompt-file', promptFile);
+  }
+  const child = spawn(cli.command, args, {
+    cwd: options.workingDirectory, env: claudeCodeEnvironment(options.env),
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+  });
+  // The turn's text goes over stdin, never the argument list.
+  child.stdin.on('error', () => undefined);
+  child.stdin.end(options.prompt);
+
+  // Remember the CLI's conversation only once it has produced a result, so a failed
+  // first turn does not leave a session id that cannot be resumed.
+  let pending = '';
+  child.stdout.on('data', (chunk: Buffer) => {
+    if (resumeId) return;
+    pending += chunk.toString('utf8');
+    const lines = pending.split('\n');
+    pending = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.includes('"type":"result"')) continue;
+      try {
+        const event = JSON.parse(line);
+        if (event?.type === 'result' && event.is_error !== true && !fs.existsSync(sessionFile(options.sessionPath))) {
+          fs.writeFileSync(sessionFile(options.sessionPath), JSON.stringify({ sessionId, cliVersion: cli.version }), { mode: 0o600 });
+        }
+      } catch { /* Partial or non-JSON line. */ }
+    }
+  });
+
+  return {
+    provider: 'claude',
+    stdout: child.stdout,
+    stderr: child.stderr,
+    onExit: listener => { child.once('exit', listener); },
+    onError: listener => { child.once('error', listener); },
+    kill: signal => { if (child.exitCode === null && child.signalCode === null) child.kill(signal ?? 'SIGTERM'); },
+    cleanup: async () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); },
+    pid: child.pid,
+    displayCommand: `claude ${args.slice(cli.prefixArgs.length).map(arg => (arg === '' ? '""' : arg)).join(' ')}`,
+    requiresContainer: false,
+  };
+}

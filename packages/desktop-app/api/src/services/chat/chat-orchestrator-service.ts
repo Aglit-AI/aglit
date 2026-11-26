@@ -169,6 +169,8 @@ import type {
   StreamEventResult,
 } from '@aglit-ai/runtime-api/provider/contracts';
 import { DesktopCodexAdapter as CodexAdapter } from '../../runtime/desktop-codex-platform';
+import { ClaudeCodeAdapter } from '../provider/adapters/claude-code-adapter';
+import { spawnClaudeCodeInvocation } from '../provider/claude-code-invocation';
 import { resolveCodexNativeReadBinaries } from '../provider/adapters/codex-native-read';
 import {
   isSuccessfulTerminalSystemToolResult,
@@ -4699,6 +4701,7 @@ export async function waitForSessionCompletion(
 @singleton()
 export class ChatOrchestratorService {
   private readonly codexAdapter: CodexAdapter;
+  private readonly claudeCodeAdapter = new ClaudeCodeAdapter();
 
   constructor(
     @inject('EmployeeManagementService')
@@ -4710,7 +4713,9 @@ export class ChatOrchestratorService {
   }
 
   private getProviderAdapter(provider: ProviderIdentifier): HarnessAdapter {
-    if (provider !== 'codex') throw new Error('Only the Codex execution harness is supported');
+    // Claude models of "Claude Code on this computer" run through Anthropic's own CLI as the agent loop.
+    if (provider === 'claude') return this.claudeCodeAdapter;
+    if (provider !== 'codex') throw new Error('Only the Codex and Claude Code execution harnesses are supported');
     return this.codexAdapter;
   }
 
@@ -4761,6 +4766,31 @@ export class ChatOrchestratorService {
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { employeeId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
     PathManager.assertRuntimeOwnedSessionPath(sessionPath);
+    if (request.provider === 'claude') {
+      // Claude Code keeps its own conversation history and sign-in; none of the Codex
+      // history, home or broker preparation below applies to it.
+      if (!fsExistsSync(sessionPath)) throw new Error(`Session path does not exist: ${sessionPath}`);
+      if (typeof request.prompt !== 'string' || !request.prompt.trim()) throw new Error('Claude Code needs the turn text');
+      appendProviderStartupStage(sessionPath, 'start_invocation_entered', { provider: request.provider, sessionId });
+      try {
+        const handle = await spawnClaudeCodeInvocation({
+          sessionPath,
+          workingDirectory: resolveProviderWorkingDirectoryForTest(workingDirectory, sessionPath),
+          prompt: request.prompt,
+          appendSystemPrompt: request.developerInstructions,
+          model: request.model,
+        });
+        appendProviderStartupStage(sessionPath, 'start_invocation_finished', { hasPid: typeof handle.pid === 'number' });
+        endTotalTiming();
+        return handle;
+      } catch (error) {
+        appendProviderStartupStage(sessionPath, 'start_invocation_failed', {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    }
     const nativeHistoryStorage = container.resolve<FileStorageManager>('StorageManager');
     const { assertSessionNotReassigning } = await import('../devices/task-reassignment-state');
     assertSessionNotReassigning(nativeHistoryStorage.userDataPath, sessionPath, request.taskRunId);
