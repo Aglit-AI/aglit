@@ -20,7 +20,8 @@ type Status = {
   unpublished: number;
   integration_ahead_of_base: number;
   local_changes: number;
-  preview?: { updates: number; merged_local: number; conflicts: Conflict[] };
+  auto_resolved?: { path: string; reason: string }[];
+  preview?: { updates: number; merged_local: number; auto_resolved?: { path: string; reason: string }[]; conflicts: Conflict[] };
   stale: { path: string; commit: string }[];
   leases: { id: string; paths: string[]; owner: string; reason: string; expires_at: string }[];
   resolve_tooling: boolean;
@@ -39,7 +40,7 @@ function publishPipelineSource(source: ProjectPipelineSource | null) {
   host.__aglitProjectPipelineSource = source;
   window.dispatchEvent(new Event(pipelineSourceEvent));
 }
-type SyncResult = { synced: boolean; pushed: boolean; push_error?: string; head?: string; previous_head?: string; merging?: string; conflicts: Conflict[] };
+type SyncResult = { auto_resolved?: { path: string; reason: string }[]; synced: boolean; pushed: boolean; push_error?: string; head?: string; previous_head?: string; merging?: string; conflicts: Conflict[] };
 
 type Props = {
   employeeId: string;
@@ -193,7 +194,7 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
       <button type="button" className={small} aria-label="Refresh checkout status" title="Refresh" disabled={!!busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={13} aria-hidden="true" /></button>
       {onIntegration && <button type="button" className={`${small} ${upToDate ? '' : 'border-transparent bg-[var(--aglit-color-primary)] font-semibold text-[var(--aglit-color-on-primary)]'}`}
         disabled={!!busy || upToDate || !!status.fetch_error} onClick={() => void sync()}
-        title="Merges origin, then the base, into this checkout. Other agents keep working; a file changed after the preview waits for the next sync.">
+        title="Merges origin, then the base, into this checkout. Other agents keep working; conflicting committed files keep this branch’s version.">
         {busy === 'sync' ? 'Syncing…' : upToDate ? 'Up to date' : `Sync from ${status.base_branch}`}
       </button>}
     </div>
@@ -203,6 +204,11 @@ function ScopedProjectCheckoutSync({ employeeId, deviceId, teamId, path, onStart
     {onIntegration && status.preview && !upToDate && !conflicts.length && <p className="text-[var(--aglit-color-secondary)]">
       Sync brings in {status.preview.updates} file(s){status.preview.merged_local ? `, ${status.preview.merged_local} merged with local edits` : ''}.
     </p>}
+    {(result?.auto_resolved?.length || status.auto_resolved?.length || status.preview?.auto_resolved?.length) ? <details>
+      <summary className="cursor-pointer font-semibold">Kept branch content for merge conflicts</summary>
+      <ul className="mt-1 space-y-0.5">{(result?.auto_resolved?.length ? result.auto_resolved : status.auto_resolved?.length ? status.auto_resolved : status.preview?.auto_resolved ?? []).map(item =>
+        <li key={item.path} className="break-all"><code>{item.path}</code> — {item.reason}</li>)}</ul>
+    </details> : null}
     {conflicts.length > 0 && <div className="space-y-2 rounded-md bg-[var(--aglit-color-raised)] p-2">
       <p className="font-semibold">{conflicts.length} file(s) need a resolution before {conflictRef} can merge</p>
       <ul className="space-y-0.5 font-mono">{conflicts.slice(0, 20).map(conflict => <li key={conflict.path} className="break-all">{conflict.path} <span className="font-sans text-[var(--aglit-color-secondary)]">({conflict.reason})</span></li>)}</ul>

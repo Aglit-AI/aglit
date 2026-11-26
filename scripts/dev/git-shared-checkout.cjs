@@ -278,11 +278,27 @@ function publishedBase(git, gitDir, file, head, tip) {
 }
 
 // Per-file incoming bases already installed while HEAD waits on other paths.
-// Missing state is normal; malformed state must fail closed, never forget a base.
+// Tracking is recoverable metadata; retain malformed input for diagnosis without blocking Dev.
 const APPLIED_PATHS = 'aglit-applied-paths.json';
 function readAppliedPaths(gitDir) {
-  try { return JSON.parse(fs.readFileSync(path.join(gitDir, APPLIED_PATHS), 'utf8')); }
+  const file = path.join(gitDir, APPLIED_PATHS);
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); }
   catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
+  try {
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        Object.values(data).some(entry => !entry || typeof entry !== 'object' ||
+          !/^[a-f0-9]{40}$/.test(entry.commit ?? '') || !/^[a-f0-9]{40}$/.test(entry.blob ?? '') ||
+          !['000000', '100644', '100755', '120000', '160000'].includes(entry.mode)))
+      throw Error('Invalid applied-path metadata');
+    return data;
+  } catch {
+    const quarantine = `${file}.invalid-${Date.now()}-${process.pid}`;
+    try { fs.renameSync(file, quarantine); console.warn(`Quarantined malformed Dev tracking metadata: ${quarantine}`); }
+    catch (error) { if (error.code !== 'ENOENT') console.warn(`Could not quarantine Dev tracking metadata: ${error.message}`); }
+    return {};
+  }
 }
 function recordAppliedPaths(gitDir, entries) {
   const data = readAppliedPaths(gitDir);
