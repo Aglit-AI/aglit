@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process'),{randomUUID,createHash}=require('node:crypto');
+const os=require('node:os');
 const {parseArgs}=require('node:util');
 const windows=process.platform==='win32';
 function powershell(script, extra={}, timeout=15000) {
@@ -311,6 +312,28 @@ async function retire(beforePrepare){
 const deferLimit=(name,fallback)=>{const value=Number(process.env[name]);return Number.isFinite(value)&&value>=0?value:fallback;};
 const deferLimitMs=deferLimit('AGLIT_DEV_RELOAD_DEFER_LIMIT_MS',90000),deferLimitUnavailableMs=deferLimit('AGLIT_DEV_RELOAD_DEFER_UNAVAILABLE_LIMIT_MS',15000);
 let retryDelay=1000,failedCommittedSource=null;
+const sourceDebounceMs=5000,buildCooldownMs=120000,loadPollMs=30000,loadWaitMs=900000;
+let nextBuildAt=0,manualRebuildPending=false;
+function scheduleRebuild(delay=sourceDebounceMs){
+ clearTimeout(timer);
+ timer=setTimeout(rebuild,manualRebuildPending?0:Math.max(delay,nextBuildAt-performance.now()));
+}
+async function awaitBuildLoad(){
+ const limit=Math.min(20,Math.max(1,os.cpus().length)*1.5);
+ const deadline=performance.now()+loadWaitMs;
+ let reported=false;
+ while(!closing){
+  const load=os.loadavg()[0];
+  if(load<=limit)return true;
+  const message=`One-minute host load ${load.toFixed(2)} exceeds ${limit}; waiting to build`;
+  if(!reported){log(message);reported=true;}
+  const remaining=deadline-performance.now();
+  if(remaining<=0){writeStatus({state:'waiting',message:`${message}; stopped waiting after 15 minutes`});return false;}
+  writeStatus({state:'waiting',message});
+  await wait(Math.min(loadPollMs,remaining));
+ }
+ return false;
+}
 const candidateReadinessMs=90000;
 const launchEnvFor=directory=>({...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'});
 const launchArgsFor=entry=>[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])];
@@ -328,7 +351,7 @@ function launchOwned(args,launchEnv){
   if(closing||values.once||running||launcher!==ownedLauncher)return;
   pending=true;nativeReloadRequested=true;clearTimeout(timer);
   log('Owned native launcher exited; checking original source before recovery');
-  timer=setTimeout(rebuild,1000);
+  scheduleRebuild();
  });
  launcher.on('error',e=>log('Launch failed: '+e.message));
  if(values.once)launcher.unref();
@@ -407,9 +430,22 @@ async function recoverNeverReadyCandidate(){
  }else clearCandidateLaunch();
  return true;
 }
-async function rebuild(){if(running||closing)return;running=true;pending=false;
- let directory,prepared=false;
+async function rebuild(){
+ if(running||closing)return;
+ if(!manualRebuildPending&&performance.now()<nextBuildAt){scheduleRebuild();return;}
+ running=true;pending=false;manualRebuildPending=false;
+ let directory,prepared=false,compiling=false;
  try{
+  if(!await awaitBuildLoad()){
+   changedDuringBuild.clear();
+   if(!closing){
+    manualRebuildPending=false;
+    pending=false;
+    if(values.once)process.exitCode=1;
+   }
+   return;
+  }
+  if(closing)return;
   const queued=new Set(pendingFiles);pendingFiles.clear();
   // Compare only a confirmed serving generation, never a prepared candidate.
   // While the working tree fails, matching the serving (committed) bytes is
@@ -450,6 +486,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    : path.join(root,'watched-generations',randomUUID());
   if(!ownedGenerations.includes(directory))ownedGenerations.push(directory);
   log('Compiling current checkout; running app remains available');
+  compiling=true;
   writeStatus({state:'building'});
   const inputFile=path.join(directory,'source-inputs.json');
   const buildEnv={...env,AGLIT_DEV_SOURCE_API:'1',AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
@@ -561,17 +598,25 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
   }catch(error){log('Candidate retained: '+error.message);}
- }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,retryDelay);}
+ }finally{
+  if(compiling)nextBuildAt=performance.now()+buildCooldownMs;
+  const hadChanges=changedDuringBuild.size>0;
+  if(manualRebuildPending)nativeReloadRequested=true;
+  for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}
+  changedDuringBuild.clear();buildingInputs=null;running=false;
+  if(values.once){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}
+  else if((pending||manualRebuildPending)&&!closing)scheduleRebuild(hadChanges?Math.max(retryDelay,sourceDebounceMs):retryDelay);
+ }
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=[...prerequisiteRoots,'packages/pipeline-app/src','scripts/dev','packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
 const watcher=require('chokidar').watch(roots.map(p=>path.join(source,p)),{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
-watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){if(isPrerequisiteOnly(file))return;log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!workingTreeFailed&&unchanged(file))return;if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pendingFiles.add(file);pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
+watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){if(isPrerequisiteOnly(file))return;log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!workingTreeFailed&&unchanged(file))return;if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pendingFiles.add(file);pending=true;scheduleRebuild();});
 watcher.on('error',e=>log('Watch error: '+e.message));
 async function stopObserving(){closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');}
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
 // The project page's "Rebuild Dev" asks for a fresh attempt of both trees.
-if(!values.once)process.on('SIGUSR2',()=>{if(closing)return;failedCommittedSource=null;nativeReloadRequested=true;pending=true;log('Rebuild requested');clearTimeout(timer);if(running)return;timer=setTimeout(rebuild,250);});
+if(!values.once)process.on('SIGUSR2',()=>{if(closing)return;failedCommittedSource=null;nativeReloadRequested=true;pending=true;manualRebuildPending=true;log('Rebuild requested');if(!running)scheduleRebuild();});
 log('Watching canonical source '+source);
 watcher.once('ready',()=>{
 if(nativeReloadRequested){void (async()=>{const state=await current(true);if(state&&currentSourceMatches(state)){pending=false;nativeReloadRequested=followNativeChanges;adoptedHashes=inputHashes(servingInputs);log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
