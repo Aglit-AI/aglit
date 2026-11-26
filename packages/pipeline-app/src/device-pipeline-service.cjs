@@ -610,13 +610,16 @@ function createDevicePipelineService(options = {}) {
   // deploys a commit the workflow never progressed to the stage; it needs a
   // person (the tool layer refuses agents), a reason, and leaves an audit entry.
   async function deployCandidate(id,input){
-    const keys=['stage','sourceCommit','requestId','requestedBy','expectedRevision','bypass','reason','rebuild'];
+    const keys=['stage','sourceCommit','requestId','requestedBy','requestedBySession','expectedRevision','bypass','reason','rebuild'];
     if(!input||typeof input!=='object'||Object.keys(input).some(key=>!keys.includes(key))||typeof input.stage!=='string'||!input.stage||input.stage.length>200||
       !commitId(input.sourceCommit)||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(input.requestId||'')||
       typeof input.requestedBy!=='string'||!input.requestedBy||input.requestedBy.length>320||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0||
       input.bypass!==undefined&&typeof input.bypass!=='boolean'||input.rebuild!==undefined&&typeof input.rebuild!=='boolean'||
-      input.reason!==undefined&&(typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500)||input.bypass===true&&input.reason===undefined)
+      input.reason!==undefined&&(typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500)||input.bypass===true&&input.reason===undefined||
+      input.requestedBySession!==undefined&&(typeof input.requestedBySession!=='string'||!input.requestedBySession||input.requestedBySession.length>128))
       throw Error('Invalid pipeline deploy request');
+    // The requesting chat, when a chat deployed it, may later cancel its approved steps.
+    const session=input.requestedBySession?{requestedBySession:input.requestedBySession}:{};
     const conflict=message=>Object.assign(Error(message),{code:'PIPELINE_CONFLICT'});
     if(state.controllerDrain)throw conflict('Pipeline controller is updating; retry after it finishes');
     const value=pipeline(id);
@@ -644,7 +647,7 @@ function createDevicePipelineService(options = {}) {
         if((value.gates[node.key]??node.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
         throw conflict('This candidate is already queued for '+input.stage);
       }
-      const promoted=await controls.promoteRun(id,{runId,sourceCommit:input.sourceCommit,environment:input.stage,expectedRevision:input.expectedRevision,requestId:input.requestId,requestedBy:input.requestedBy});
+      const promoted=await controls.promoteRun(id,{runId,sourceCommit:input.sourceCommit,environment:input.stage,expectedRevision:input.expectedRevision,requestId:input.requestId,requestedBy:input.requestedBy,...session});
       audit(runId,'approved');save();return promoted;
     }
     // Frozen definition: the candidate's run, else another run of this commit,
@@ -699,11 +702,11 @@ function createDevicePipelineService(options = {}) {
     const run={id:runId,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,
       config:clone(definition.config),nodes,sourcePaths:clone(definition.sourcePaths),packagePath:definition.packagePath,packageName:definition.packageName,cacheDirectory,buildDirectory,
       scriptDefinitions:clone(definition.scriptDefinitions),cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:approvedAt,startedAt:approvedAt,
-      deployment:{stage:target.key,origin,...(basis?{basisRunId:basis.id}:{}),requestId:input.requestId,requestedBy:input.requestedBy,
+      deployment:{stage:target.key,origin,...(basis?{basisRunId:basis.id}:{}),requestId:input.requestId,requestedBy:input.requestedBy,...session,
         ...(input.reason?{reason:input.reason.trim()}:{}),rebuild:input.rebuild===true,requestedAt:approvedAt},
       commands:nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
     if(target.manualApproval===true){
-      run.promotions={[target.key]:{runId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,approvedAt}};
+      run.promotions={[target.key]:{runId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,...session,approvedAt}};
       run.promotionReceipts=[{requestId:input.requestId,binding:{runId,sourceCommit:input.sourceCommit,environment:target.key,expectedRevision:input.expectedRevision},commandIds:[target.key],approvedAt}];
     }
     saveRun(run);
@@ -1509,6 +1512,33 @@ function createDevicePipelineService(options = {}) {
     }
     return {count,items};
   }
+  // Expected time until every running step has closed, from each step's last
+  // successful duration in its pipeline. null when it cannot be predicted (a
+  // step with no such history, an interrupted or repair-held step, a held
+  // source). Advisory only: it times an installed-update hold and never
+  // replaces the owner check that the hold itself performs.
+  function longestOwnerRemainingMs(owners){
+    let longest=0;
+    for(const owner of owners){
+      if(!owner.runId||owner.reference?.heldUnknown)return null;
+      try{
+        const value=state.pipelines[owner.pipelineId],run=getRunRecord(owner.pipelineId,owner.runId);
+        const command=run.commands.find(item=>item.attempts.some(attempt=>attempt.id===owner.attemptId));
+        const startedAt=Date.parse(command?.attempts.find(item=>item.id===owner.attemptId)?.startedAt);
+        if(!value||!command||!Number.isFinite(startedAt))return null;
+        let expected=null;
+        for(const runId of [...(value.runIds||[])].reverse().slice(0,12)){
+          if(runId===run.id)continue;
+          let earlier;try{earlier=getRunRecord(value.id,runId);}catch{continue;}
+          const done=[...(earlier.commands.find(item=>item.id===command.id)?.attempts||[])].reverse().find(item=>item.status==='succeeded'&&item.startedAt&&item.completedAt);
+          if(done){expected=Date.parse(done.completedAt)-Date.parse(done.startedAt);break;}
+        }
+        if(!Number.isFinite(expected)||expected<0)return null;
+        longest=Math.max(longest,expected-(Date.now()-startedAt),0);
+      }catch{return null;}
+    }
+    return longest;
+  }
   async function controllerDrainInspection(){
     const working=workingRunCount();
     const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners)),operationInFlight=Boolean(ticking)||mutationsPending>0,drainId=state.controllerDrain?.drainId||null,stateSha256=digest(JSON.stringify(state));
@@ -1520,7 +1550,7 @@ function createDevicePipelineService(options = {}) {
       if(state.controllerDrain?.drainId!==drainId||ticking||mutationsPending||digest(JSON.stringify(state))!==stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Controller state changed during owner transfer');
       controllerTransfer={drainId,stateSha256,ownersSha256,proofSha256:proof.proofSha256,owners};
     }catch(error){controllerTransfer=undefined;transferError='Original owner references require verified parent custody before controller handoff';}}
-    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length,workingRuns:working.count,workingRunItems:working.items};
+    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>openRunIds(value).length||value.pendingSourceCommit).length,workingRuns:working.count,workingRunItems:working.items,longestOwnerRemainingMs:longestOwnerRemainingMs(owners)};
   }
   function beginControllerDrain(){if(!state.controllerDrain){controllerTransfer=undefined;state.controllerDrain={drainId:crypto.randomUUID(),requestedAt:now()};save();}return clone(state.controllerDrain);}
   function cancelControllerDrain(drainId){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drainId||''))throw Error('Exact original drain identifier required');if(state.controllerDrain?.drainId!==drainId||state.controllerDrain.closedAt||read(path.join(stateRoot,'controller-handoffs',drainId+'.json'),null))throw Error('Only an unclosed original controller drain can be cancelled');delete state.controllerDrain;controllerTransfer=undefined;save();return {stateSha256:digest(JSON.stringify(state))};}
@@ -1695,8 +1725,8 @@ function createDevicePipelineService(options = {}) {
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
     promoteRun:(id,input)=>exclusive(()=>controls.promoteRun(id,input)),
     deployCandidate:(id,input)=>exclusive(()=>deployCandidate(id,input)),
-    cancelRun:(id,runId)=>exclusive(()=>controls.cancelRun(id,runId)),
-    cancelCommand:(id,runId,commandId,expectedAttemptId)=>exclusive(()=>controls.cancelCommand(id,runId,commandId,expectedAttemptId)),
+    cancelRun:(id,runId,requestedBy)=>exclusive(()=>controls.cancelRun(id,runId,requestedBy)),
+    cancelCommand:(id,runId,commandId,expectedAttemptId,requestedBy)=>exclusive(()=>controls.cancelCommand(id,runId,commandId,expectedAttemptId,requestedBy)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),
     retryCommand:(id,runId,commandId,attemptId,expectedCurrentRunId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId)),
     close:async()=>{closed=true;clearInterval(timer);await ticking?.catch(()=>{});await serial;externalService?.close();if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},

@@ -407,7 +407,23 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  // progress (open runs not parked at a gate, or commits waiting for admission);
  // until then the update is deferred without draining. A host that is never
  // idle still updates: after PROMOTION_DEFER_MS of deferral the hold proceeds.
+ //
+ // Measured on the Staging controller (Mike, 2026-11-26): some step was running
+ // somewhere in the fleet for all but 61 s of 8 h, so "idle" never came, the
+ // update waited out the whole deferral, and earlier 45 min holds expired
+ // behind a 77 min Windows build six times in a row. The controller now reports
+ // how long the running steps are expected to still need (each step's last
+ // successful duration). The owner check under the hold is unchanged; only the
+ // moment a hold starts moves:
+ // - a hold starts early, after PROMOTION_SETTLE_MS of deferral, when every
+ //   running step is expected to close within PROMOTION_BRIEF_MS. Such a hold
+ //   gives up after PROMOTION_BRIEF_HOLD_MS instead of PROMOTION_HOLD_MS.
+ // - past the deferral limit, a hold that a running step is expected to
+ //   outlast is not started (it would close admission and then expire); it
+ //   waits for that step, up to twice the deferral limit.
+ // An unknown expectation keeps the behaviour described above.
  const PROMOTION_HOLD_MS=45*60_000,PROMOTION_BACKOFF_MS=30*60_000,PROMOTION_IDLE_MS=20*60_000,PROMOTION_DEFER_MS=3*60*60_000;
+ const PROMOTION_BRIEF_MS=4*60_000,PROMOTION_BRIEF_HOLD_MS=12*60_000,PROMOTION_SETTLE_MS=10*60_000;
  let promotionDeferredSince=null;
  const PROMOTION_FILE=path.join(stateRoot,'installed-update-drain.json');
  let promotionBackoffUntil=0;
@@ -442,19 +458,25 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    let held=readPromotionHold();
    if(!held&&Date.now()<promotionBackoffUntil)
     throw Error('Installed bootstrap update paused so queued pipeline work can run; retrying at '+new Date(promotionBackoffUntil).toISOString());
+   let holdLimit=PROMOTION_HOLD_MS;
    if(!held){
     // Read-only: without a drain the inspection changes nothing. A worker that
     // does not report workingRuns keeps the earlier behaviour.
     let activity=null;try{activity=await active.peer.call('inspectControllerDrain');}catch{}
     const working=activity&&!activity.drainId?activity.workingRuns:undefined;
+    const remaining=activity&&!activity.drainId&&Number.isFinite(activity.longestOwnerRemainingMs)&&activity.longestOwnerRemainingMs>=0?activity.longestOwnerRemainingMs:null;
     if(Number.isSafeInteger(working)&&working>0){
      promotionDeferredSince??=Date.now();
-     if(Date.now()-promotionDeferredSince<PROMOTION_DEFER_MS){
+     const deferredFor=Date.now()-promotionDeferredSince;
+     const brief=remaining!==null&&remaining<=PROMOTION_BRIEF_MS&&deferredFor>=PROMOTION_SETTLE_MS;
+     const futile=remaining!==null&&remaining>PROMOTION_HOLD_MS&&deferredFor<2*PROMOTION_DEFER_MS;
+     if(brief)holdLimit=PROMOTION_BRIEF_HOLD_MS;
+     else if(deferredFor<PROMOTION_DEFER_MS||futile){
       // Name what was counted after the stable prefix (the updater parses the prefix).
       const named=Array.isArray(activity.workingRunItems)?activity.workingRunItems.slice(0,16).map(item=>
        String(item?.pipeline||item?.pipelineId||'?').slice(0,60)+' '+(item?.kind==='open-run'?'run ':'pending ')+String(item?.id||'?').slice(0,40)+
        (item?.status?' ['+String(item.status).slice(0,24)+']':'')).join('; '):'';
-      throw Error('Installed bootstrap update deferred while '+working+' pipeline run(s) are working; installs when idle (deferred since '+new Date(promotionDeferredSince).toISOString()+', limit '+PROMOTION_DEFER_MS/3_600_000+' h)'+(named?'; counted: '+named:''));
+      throw Error('Installed bootstrap update deferred while '+working+' pipeline run(s) are working; installs when idle (deferred since '+new Date(promotionDeferredSince).toISOString()+', limit '+PROMOTION_DEFER_MS/3_600_000+' h)'+(remaining!==null?'; running steps are expected to need about '+Math.ceil(remaining/60_000)+' more min':'')+(named?'; counted: '+named:''));
      }
     }else if(Number.isSafeInteger(working))promotionDeferredSince=null;
    }
@@ -463,8 +485,10 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    let requested;try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
    if(held&&held.drainId!==requested.drainId)held=null;
    const since=held?.since??Date.now();
+   // A hold keeps the limit it started with across attempts and restarts.
+   if(held&&Number.isFinite(held.limitMs)&&held.limitMs>0)holdLimit=Math.min(held.limitMs,PROMOTION_HOLD_MS);
    // Recorded before inspecting, so a crash right after it is still bounded.
-   writePromotionHold({drainId:requested.drainId,since,askedAt:Date.now()});
+   writePromotionHold({drainId:requested.drainId,since,askedAt:Date.now(),limitMs:holdLimit});
    let proof;
    try{proof=await active.peer.call('inspectControllerDrain');}
    catch(error){await active.peer.call('cancelControllerDrain',[requested.drainId]).catch(()=>{});clearPromotionHold(requested.drainId);phase='active';throw error;}
@@ -472,13 +496,13 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // native leases. Wait for positive closure under the held drain.
    if(inFlight||!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
     const owners=(proof?.operationInFlight||inFlight?'operation in flight, ':'')+(Number.isSafeInteger(proof?.ownerCount)?proof.ownerCount:Array.isArray(proof?.owners)?proof.owners.length:'unknown')+' owners';
-    if(proof?.drainId!==requested.drainId||Date.now()-since>=PROMOTION_HOLD_MS){
+    if(proof?.drainId!==requested.drainId||Date.now()-since>=holdLimit){
      promotionBackoffUntil=Date.now()+PROMOTION_BACKOFF_MS;
      await active.peer.call('cancelControllerDrain',[requested.drainId]).catch(()=>{});clearPromotionHold(requested.drainId);phase='active';
      throw Error('Installed bootstrap update released its pipeline drain held since '+new Date(since).toISOString()+' ('+owners+'); retrying at '+new Date(promotionBackoffUntil).toISOString());
     }
     phase='active';
-    throw Error('Installed bootstrap update is waiting for pipeline owners to close; new steps held since '+new Date(since).toISOString()+' ('+owners+', limit '+PROMOTION_HOLD_MS/60_000+' min)');
+    throw Error('Installed bootstrap update is waiting for pipeline owners to close; new steps held since '+new Date(since).toISOString()+' ('+owners+', limit '+holdLimit/60_000+' min)');
    }
    promotionBackoffUntil=0;
    const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;clearPromotionHold(requested.drainId);

@@ -1,3 +1,5 @@
+/** Who asked for a cancel: a chat (its session id), or the account owner acting directly. */
+export type PipelineCancelActor={kind:'agent'|'person';email?:string;sessionId?:string;employeeId?:string;via?:string};
 export type PipelineNotificationScope = {deviceId:string;employeeId:string;ownerEmail:string;ownerId:string};
 export type PipelineStepCompletion = {scope:PipelineNotificationScope;pipelineId:string;runId:string;attemptId:string;nodeKey:string;stepName:string;pipelineName:string;status:'succeeded'|'failed';completedAt:string;result?:PipelineResult;error?:string;task?:PipelineTaskReference};
 export type PipelineCommandContext = import('./device-pipeline-local-execution.cjs').LocalPipelineCommandContext;
@@ -60,7 +62,7 @@ export type PipelineControllerHandoff={version:1;drainId:string;stateSha256:stri
 export interface DevicePipelineService {
   beginControllerDrain():Promise<{drainId:string;requestedAt:string;closedAt?:string}>;
   cancelControllerDrain(drainId:string):Promise<{stateSha256:string}>;
-  inspectControllerDrain():Promise<{drainId:string|null;requestedAt:string|null;stateSha256:string;ownersSha256:string;transferProofSha256?:string;ready:boolean;operationInFlight:boolean;owners:ControllerOwnerReference[];ownerCount:number;transferError?:string;pendingRuns:number;workingRuns?:number;workingRunItems?:{pipelineId:string;pipeline:string;kind:'pending-source'|'open-run';id:string;status?:string;waitReason?:string}[]}>;
+  inspectControllerDrain():Promise<{drainId:string|null;requestedAt:string|null;stateSha256:string;ownersSha256:string;transferProofSha256?:string;ready:boolean;operationInFlight:boolean;owners:ControllerOwnerReference[];ownerCount:number;transferError?:string;pendingRuns:number;workingRuns?:number;workingRunItems?:{pipelineId:string;pipeline:string;kind:'pending-source'|'open-run';id:string;status?:string;waitReason?:string}[];longestOwnerRemainingMs?:number|null}>;
   getControllerActivation(binding:ControllerActivationBinding):Promise<{binding:ControllerActivationBinding|null;stateSha256:string}>;
   prepareControllerActivation(binding:ControllerActivationBinding):Promise<{stateSha256:string;previousStateSha256:string;binding:ControllerActivationBinding}>;
   getControllerStateRevision():Promise<{stateSha256:string}>;
@@ -94,10 +96,10 @@ export interface DevicePipelineService {
   getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{result?:PipelineResult;available:boolean;text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;
   recoverInterruptedBuild(input:{pipelineId:string;runId:string;commandId:string;attemptId:string}):Promise<DevicePipelineRun>;
   requestRun(id:string,input?:{requestedBy?:string;sourceCommit?:string;requestId?:string;expectedRunId?:string|null}):Promise<DevicePipeline>;
-  promoteRun(id:string,input:{runId:string;sourceCommit:string;environment:string;expectedRevision:number;requestId:string;requestedBy:string}):Promise<DevicePipelineRun>;
-  deployCandidate(id:string,input:{stage:string;sourceCommit:string;expectedRevision:number;requestId:string;requestedBy:string;bypass?:boolean;reason?:string;rebuild?:boolean}):Promise<DevicePipeline|DevicePipelineRun>;
-  cancelRun(id:string,runId:string):Promise<DevicePipelineRun>;
-  cancelCommand(id:string,runId:string,commandId:string,expectedAttemptId:string|null):Promise<DevicePipelineRun>;
+  promoteRun(id:string,input:{runId:string;sourceCommit:string;environment:string;expectedRevision:number;requestId:string;requestedBy:string;requestedBySession?:string}):Promise<DevicePipelineRun>;
+  deployCandidate(id:string,input:{stage:string;sourceCommit:string;expectedRevision:number;requestId:string;requestedBy:string;requestedBySession?:string;bypass?:boolean;reason?:string;rebuild?:boolean}):Promise<DevicePipeline|DevicePipelineRun>;
+  cancelRun(id:string,runId:string,requestedBy?:PipelineCancelActor):Promise<DevicePipelineRun>;
+  cancelCommand(id:string,runId:string,commandId:string,expectedAttemptId:string|null,requestedBy?:PipelineCancelActor):Promise<DevicePipelineRun>;
   setGate(id:string,stageId:string,enabled:boolean,expectedRevision?:number):Promise<DevicePipeline>;
   retryCommand(id:string,runId:string,commandId:string,attemptId:string,expectedCurrentRunId?:string):Promise<DevicePipelineRun>;
   tick():Promise<{checkedAt:string;pipelines:number}>;
