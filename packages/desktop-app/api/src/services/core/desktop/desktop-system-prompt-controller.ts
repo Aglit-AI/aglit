@@ -451,16 +451,22 @@ export class DesktopSystemPromptController {
       const before = await this.current(original);
       if (!before || before === 'unlocked' || before.fingerprint !== original.fingerprint)
         return outcome("stale_challenge");
-      // Releasing a stored item's secret is a person's decision, whoever asks and
-      // whatever the requesting process is called. Only two kinds of prompt are
-      // answered automatically: a signing key being used (codesign, productsign)
-      // and a keychain unlock. Anything else, including wording this does not
-      // recognise or another language, needs a person.
       const promptText = original.prompt.text ?? "";
-      const keyUse = /\bwants to (?:sign using|access) key\b/i.test(promptText);
-      const unlock = !/\bwants to\b/i.test(promptText) ||
-        /\bwants to use the [“"']?login[”"']? keychain\b/i.test(promptText);
-      if (response === "allow_once" && !keyUse && !unlock) return outcome("authentication_required");
+      const wantsTo = promptText.match(/\bwants to\b/gi)?.length ?? 0;
+      // Only a signing tool using a key is answered automatically, and only when that
+      // is the dialog's one request. The requester's name is part of this text and is
+      // chosen by whoever runs it, so the whole sentence is matched, not a phrase. A
+      // second "wants to" (a renamed requester), "confidential information" or
+      // "export" means an item's secret would be released: a person decides.
+      const keyUse = original.prompt.app_id === "com.apple.SecurityAgent" && wantsTo === 1 &&
+        !/confidential information|\bexport\b/i.test(promptText) &&
+        promptText.split("\n").some(line =>
+          /^[“"]?(?:codesign|productbuild|productsign|pkgbuild)[”"]? wants to (?:sign using|access) key [“"][^“”"\n]{1,256}[”"] in your keychain\.?$/i
+            .test(line.trim()));
+      // The only prompt without a request sentence that is answered is the Passwords
+      // app's own lock screen.
+      const passwordsUnlock = original.prompt.app_id === "com.apple.Passwords" && wantsTo === 0;
+      if (response === "allow_once" && !keyUse && !passwordsUnlock) return outcome("authentication_required");
       if (response === "allow_once" && original.field) {
         if (original.prompt.credential_type !== "system") return outcome("authentication_required");
         if (!passwordUnlock) {

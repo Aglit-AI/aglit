@@ -4365,8 +4365,12 @@ export class SystemToolsProvider {
       if (action === 'approve') {
         // An agent's own approve action never covers saved-password entry. A person
         // on an authenticated remote session still may.
+        await this.toolApprovalService.ensureStorageLoaded();
         const held = typeof toolExecutionId === 'string' ? this.toolApprovalService.getPendingApproval(toolExecutionId) : undefined;
-        if (held && context?.isRemoteSession !== true && isSavedCredentialApproval(held))
+        // A request that cannot be found is refused here, not passed on.
+        if (!held)
+          return { content: [{ type: 'text', text: 'That approval request was not found.' }], isError: true };
+        if (context?.isRemoteSession !== true && isSavedCredentialApproval(held))
           return { content: [{ type: 'text', text: SAVED_CREDENTIAL_APPROVAL_REFUSAL }], isError: true };
         // Remote sessions are already guarded by OAuth + 2FA + signed requests.
         // Keep local desktop approvals gated by Touch ID, but avoid blocking
