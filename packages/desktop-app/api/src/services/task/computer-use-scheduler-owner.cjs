@@ -9,7 +9,7 @@ async function occurrence(pid){
  if(process.platform==='win32'){
   if(pid!==process.pid)throw Error('Original Windows scheduler process required');
   const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
-  const script='$ErrorActionPreference="Stop";$p=Get-Process -Id '+pid+';[ordered]@{pid=$p.Id;birth=$p.StartTime.ToUniversalTime().Ticks.ToString();executable=$p.Path;owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}|ConvertTo-Json -Compress';
+  const script='$ErrorActionPreference="Stop";$p=Get-Process -Id '+pid+';[ordered]@{pid=$p.Id;birth=$p.StartTime.ToUniversalTime().Ticks.ToString();executable=$p.Path;security=(Get-Acl -LiteralPath $p.Path).Sddl;owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}|ConvertTo-Json -Compress';
   const {stdout}=await runFile(ps,['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',timeout:3000,maxBuffer:8192,windowsHide:true});
   return JSON.parse(stdout);
  }
@@ -25,6 +25,20 @@ function directory(file){
  return [s.dev,s.ino];
 }
 const fileStamp=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs];
+let cachedBinary;
+async function windowsBinaryIdentity(file,stat,security){
+ if(typeof security!=='string'||!security)throw Error('Native scheduler file security required');
+ const stamp=JSON.stringify(fileStamp(stat));
+ if(cachedBinary?.file!==file||cachedBinary.stamp!==stamp){
+  const hash=crypto.createHash('sha256');
+  for await(const chunk of fs.createReadStream(file))hash.update(chunk);
+  if(JSON.stringify(fileStamp(fs.statSync(file)))!==stamp)throw Error('Native scheduler binary changed during verification');
+  cachedBinary={file,stamp,digest:hash.digest('hex')};
+ }
+ // NTFS assigning an object ID changes ctime even when the loaded executable
+ // is identical. Rehash on metadata changes and compare the verified contents.
+ return [stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.nlink,security,cachedBinary.digest];
+}
 /** Read-only native facts, not an execution capability. */
 async function inspect(profile,executable,pid=process.pid){
  const root=path.dirname(profile),scope=desktopEnvironment.packagedDescriptor();
@@ -52,7 +66,8 @@ async function inspect(profile,executable,pid=process.pid){
     JSON.stringify(dirs)!==JSON.stringify([directory(root),directory(profile)])||
     JSON.stringify(stamp)!==JSON.stringify(fileStamp(fs.lstatSync(file)))))throw Error('Installed scheduler snapshot changed');
  const binary=fs.statSync(executable);if(!binary.isFile())throw Error('Native scheduler binary required');
- return {profile,executable:fs.realpathSync(executable),pid,birth:native.birth,owner:native.owner,stamp:JSON.stringify([dirs,stamp,[binary.dev,binary.ino,binary.size,binary.mtimeMs,binary.ctimeMs],crypto.createHash('sha256').update(bytes).digest('hex')])};
+ const binaryIdentity=process.platform==='win32'?await windowsBinaryIdentity(executable,binary,native.security):fileStamp(binary);
+ return {profile,executable:fs.realpathSync(executable),pid,birth:native.birth,owner:native.owner,stamp:JSON.stringify([dirs,stamp,binaryIdentity,crypto.createHash('sha256').update(bytes).digest('hex')])};
 }
 function nativeApp(){const app=require('electron').app;if(!app||process.type!=='browser'||!app.isPackaged||!app.isReady()||!app.hasSingleInstanceLock()||!process.argv.includes('--computer-use')||['AGLIT_DEPLOY_GENERATION_ID','AGLIT_SUPERVISED_GENERATION','AGLIT_RUNTIME_SUPERVISOR_PORT','AGLIT_MANAGED_DEVICE_ID','AGLIT_REMOTE_ACCESS_DEVICE_ID'].some(key=>!!process.env[key])||process.env.AGLIT_LOCAL_GUEST==='1'||process.env.AGLIT_MANAGED_DEVICE==='1')throw Error('Verified installed Computer Use primary required');return app;}
 /** Called only at the native bootstrap's verified installation boundary. */
