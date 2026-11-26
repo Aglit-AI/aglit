@@ -8,6 +8,7 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
 import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
+import { localDeviceRequestTarget, localDeviceResponse } from './local-device-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
@@ -2127,6 +2128,19 @@ const makeRequest = async <T>(
     }
     return response.status === 204 ? undefined as T : response.json() as Promise<T>;
   }
+  const localDevice = context === 'remote' ? localDeviceRequestTarget(path, useRemoteScopeStore.getState().deviceId) : null;
+  if (localDevice) {
+    // This phone's own employee: same canonical request, answered on the device.
+    const response = await localDeviceResponse(localDevice, method, path, body, { signal: options?.signal });
+    if (!response.ok) {
+      const failure = await response.json().catch(() => null);
+      if (failure?.code === 'MODEL_UNAVAILABLE' && typeof failure.error === 'string' && failure.error.trim())
+        throw Object.assign(new Error(failure.error), { status: response.status, code: failure.code, reason: failure.reason, availableModels: failure.availableModels });
+      const detail = typeof failure?.error === 'string' && failure.error.length <= 1000 ? failure.error.trim() : '';
+      throw Object.assign(new Error('Phone employee request failed (' + response.status + ')' + (detail ? ': ' + detail : '')), { status: response.status });
+    }
+    return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+  }
   if (mobileNativeRuntimeBridge()) {
     const response = await privateNativeRuntimeResponse(method, path, body, { signal: options?.signal });
     if (!response.ok) {
@@ -2914,6 +2928,13 @@ const makeRawRequest = async (
     return nativeWorkspaceResponse(nativeScope.peer.deviceId, method, path, body, {
       signal: nativeScope.signal,
       stream: operation === 'getRegisteredDeviceWebRtcVideo' || operation === 'streamTerminalSessionPublicPost' || Object.entries(options?.headers ?? {}).some(([key, value]) => key.toLowerCase() === 'accept' && String(value).includes('text/event-stream')),
+    });
+  }
+  const localDevice = context === 'remote' ? localDeviceRequestTarget(path, useRemoteScopeStore.getState().deviceId) : null;
+  if (localDevice) {
+    return localDeviceResponse(localDevice, method, path, body, {
+      signal: options?.signal,
+      stream: Object.entries(options?.headers ?? {}).some(([key, value]) => key.toLowerCase() === 'accept' && String(value).includes('text/event-stream')),
     });
   }
   if (mobileNativeRuntimeBridge()) {

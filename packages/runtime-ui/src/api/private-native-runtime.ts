@@ -123,9 +123,19 @@ export async function privateNativeRuntimeResponse(method: string, path: string,
   if (!isMobileNativeRuntimeView()) throw Error('Private mobile runtime unavailable');
   const bridge = selected!;
   const epoch = generation;
+  return nativeBridgeResponse(bridge, () => {
+    if (!isMobileNativeRuntimeView() || selected !== bridge || epoch !== generation) throw Error('Private native runtime changed');
+  }, subscribePrivateNativeRuntimeInvalidation, method, path, body, options);
+}
+
+/** One response adapter for every native runtime bridge. `live` throws once the
+ * caller's bridge is no longer the admitted one; the bridge still authorizes each operation. */
+export async function nativeBridgeResponse(bridge: Pick<PrivateNativeRuntimeBridge, 'request' | 'openStream'>, live: () => void,
+  onInvalidated: (listener: () => void) => () => void, method: string, path: string, body: unknown,
+  options: { signal?: AbortSignal; stream?: boolean } = {}): Promise<Response> {
   const current = () => {
     if (options.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-    if (!isMobileNativeRuntimeView() || selected !== bridge || epoch !== generation) throw Error('Private native runtime changed');
+    live();
   };
   current();
   const request = operation(method, path, body);
@@ -139,9 +149,10 @@ export async function privateNativeRuntimeResponse(method: string, path: string,
   let ended = false, opened = false;
   let resolve!: (response: Response) => void, reject!: (error: Error) => void;
   const response = new Promise<Response>((ok, fail) => { resolve = ok; reject = fail; });
+  let releaseInvalidation = () => {};
   const stop = (error?: Error) => {
     if (ended) return;
-    ended = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); invalidations.delete(invalidated); close?.();
+    ended = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); releaseInvalidation(); close?.();
     try { if (error) controller.error(error); else controller.close(); } catch { /* The consumer may already have cancelled. */ }
     if (!opened) reject(error ?? Error('Native stream ended before opening'));
   };
@@ -149,7 +160,7 @@ export async function privateNativeRuntimeResponse(method: string, path: string,
   const invalidated = () => stop(Error('Private native runtime changed'));
   const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value; }, cancel() { stop(new DOMException('Cancelled', 'AbortError')); } }, { highWaterMark: 256 * 1024, size: value => value.byteLength });
   const timer = setTimeout(() => stop(Error('Native stream unavailable')), 30000);
-  options.signal?.addEventListener('abort', abort, { once: true }); invalidations.add(invalidated);
+  options.signal?.addEventListener('abort', abort, { once: true }); releaseInvalidation = onInvalidated(invalidated);
   void bridge.openStream(request, event => {
     if (ended) return;
     try {
