@@ -11,7 +11,7 @@ html.dark [data-testid='chat-context-controls'] button[aria-haspopup] {
   background-color: var(--aglit-surface);
   color: var(--aglit-ink);
   border-color: var(--aglit-divider);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.16);
+  box-shadow: none;
 }
 
 html.dark :is(.aglit-remote-header-icon-button, .aglit-new-chat-account-button):hover:not(:disabled),
@@ -22,8 +22,9 @@ html.dark [data-testid='chat-context-controls'] button[aria-haspopup]:hover:not(
 }
 
 html.dark .aglit-new-chat-composer:focus-within {
-  border-color: var(--aglit-color-focus);
-  --tw-ring-color: color-mix(in srgb, var(--aglit-color-focus) 24%, transparent);
+  border-color: var(--aglit-new-chat-hairline-strong);
+  --tw-ring-color: transparent;
+  box-shadow: var(--aglit-new-chat-raised-shadow), 0 0 0 1px var(--aglit-new-chat-focus);
 }
 
 html.dark .chat-composer-attachments .border-sky-200 {
