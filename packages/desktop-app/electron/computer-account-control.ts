@@ -130,7 +130,7 @@ export function createComputerAccountControl(deps: {
           const { localEmailSignIn } = await import('../api/src/services/user/account-server-service');
           const result = await localEmailSignIn(storage, { email: input.email, ...(input.code ? { code: input.code } : {}) });
           if (!result.available) throw Error('Email sign-in is unavailable for this account server');
-          if (!result.ok) throw Error(result.message || 'Email sign-in failed');
+          if (!result.ok) throw Error(result.message || (input.code ? 'That code did not work' : 'The sign-in code could not be sent'));
           return input.code ? status() : { codeSent: true };
         }
         const provider = input.provider_id || 'google';
@@ -141,8 +141,9 @@ export function createComputerAccountControl(deps: {
         const url = new URL(result.authUrl || '');
         const hosts: Record<string, string> = { google: 'accounts.google.com', apple: 'appleid.apple.com', microsoft: 'login.microsoftonline.com' };
         if (url.protocol !== 'https:' || url.hostname !== hosts[provider]) throw new Error('Unexpected sign-in URL');
-        await shell.openExternal(url.href);
-        return { opened: true, provider };
+        // The link is also returned, so the CLI can show it when no browser opens.
+        const opened = await shell.openExternal(url.href).then(() => true, () => false);
+        return { opened, provider, url: url.href };
       }
       case 'register-local-device':
         return require('./computer-use-local-device-registration.cjs').registerLocalDevice({ account, settings, storage, status });
@@ -150,7 +151,7 @@ export function createComputerAccountControl(deps: {
         await account();
         const permissions = await deps.permissions?.() as { supported?: boolean; screenRecording?: string; accessibility?: string } | undefined;
         if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
-          throw new Error('Screen Recording and Accessibility permissions are required');
+          throw new Error('Anywhere Access needs Screen Recording and Accessibility. Allow Aglit in System Settings → Privacy & Security, then run aglit enable again');
         const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
           body: { enableAnywhereAccess: true, ...(input.requireTwoFactor === 'true' ? { requireTwoFactor: true } : {}) } }, { isIpc: true }) as { success?: boolean; error?: string };
         if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');

@@ -72,33 +72,6 @@ socket/SSH settlement, installer coordination and preservation of live VM work
 remain device acceptance requirements. No install or deployment is authorized by
 this document itself.
 
-## Managed component commands
-
-`pnpm run build:managed` builds the existing `managed-existing-vm` flavor using
-this package's compiler and native installer tools. It excludes fresh-customer
-VM baselines, factory bundles and restore resources. It requires existing normal
-signing inputs: `APPLE_NOTARY_PROFILE` on Mac; Windows publisher subject and
-certificate thumbprint through `AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT` and
-`AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT`. A repeated build at the same
-committed source/version reuses its retained installer after checking its hash.
-No package version is changed and no public artifact is uploaded.
-
-`pnpm run deploy:managed -- --device-id <registered-id>` installs the built
-artifact locally on that device's original physical host. `--manifest <absolute
-path>` selects an existing prebuilt manifest with its adjacent installer,
-allowing build outputs to be transferred to an identical committed checkout.
-Windows deployment also requires the existing independent publisher pins.
-The existing native installer checks the registered device/key fingerprint,
-original physical enrollment and preserved VM before admitting the installation.
-There is no SSH transport or new enrollment in this command.
-
-The native installation receipt proves installed source/signature and preserved
-VM/enrollment. It explicitly does not prove running Desktop or model-account
-health. Mac installation does not launch the new host app; running host/viewer
-acceptance remains a separate real product/device check. Default `build` and
-`deploy` retain the full customer artifact commands.
-
-
 ## Explicit current-customer Windows updates
 
 The native installer has a separate `-CurrentCustomer` mode for an already

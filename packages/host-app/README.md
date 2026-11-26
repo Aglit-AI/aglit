@@ -142,25 +142,6 @@ flowchart LR
   VM --> Product[Existing Console or authenticated guest UI]
 ```
 
-For an already enrolled managed host, `pnpm run build:managed` builds the signed
-Host component and `pnpm run deploy:managed-local` installs that prebuilt artifact
-on this same physical host. The local stage reads only the device selector from
-the existing canonical `host-vm-enrollment.json`: under `/Library/Application Support/Aglit AI/managed`
-on Mac, or the native Windows CommonApplicationData `Aglit AI Host Controller/managed`
-directory. Missing enrollment fails; the stage accepts no device-ID override.
-The existing registry, signature, artifact digest, native enrollment custody,
-original host/user/VM and public-key checks still gate installation. For an
-explicit selector, `deploy:managed -- --device-id <registered-id>` remains available.
-Both stages accept an optional absolute `--manifest` for the same committed build.
-Neither stage creates enrollment, changes VM identity or performs remote rollout.
-
-Mac deployments may append `--launch` to request ordinary LaunchServices startup
-only after the sealed installer admits the installed source and preserves the
-original enrollment and VM. For example, `pnpm run deploy:managed-local --
---manifest /absolute/customer-installer.json --launch` uses the same committed
-artifact and source checks. The flag is optional; installation otherwise leaves
-the Host closed. Windows, verification-only and factory handoff reject this flag.
-
 The same optional `--launch` on `install-shared-host-controller.sh` supports the
 existing enrolled physical-host delivery path without Node or a source checkout
 on that host. It does not create a second app instance, override the private

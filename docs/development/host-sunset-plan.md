@@ -50,9 +50,9 @@ or invite.
 | Area | Files | Source size |
 | --- | --- | --- |
 | `host-app/electron` (controller, setup, VM custody) | 228 | 2.92 MB |
-| `host-app/scripts`, `dev`, `native`, `schema`, other | 161 | 1.32 MB |
-| `host-setup-shared` (contracts and setup UI shared with the runtime) | 148 | 0.96 MB |
-| Guest side in `desktop-app/electron` (customer, guest, mini computer files) | 78 | 0.57 MB |
+| `host-app/scripts`, `dev`, `native`, `schema`, other | 153 | 1.24 MB |
+| `host-setup-shared` (contracts and setup UI shared with the runtime) | 141 | 0.93 MB |
+| Guest side in `desktop-app/electron` (customer, guest, mini computer files) | 53 | 0.56 MB |
 | Guest side in `desktop-app/api` | 33 | 0.26 MB |
 
 About 6 MB of source exists only to run a computer inside a VM. `host-app/electron`
@@ -80,9 +80,10 @@ Facts that make the merge practical:
 - The Host imports almost nothing from the Desktop app today (10 imports); nearly
   everything shared goes through `host-setup-shared` (259 imports).
 
-Phase 1 result ([inventory](host-sunset-inventory.md)): across the 649 files and
-6.03 MB in scope, 0.15 MB is already dead, 1.80 MB serves only non-Store flavors,
-2.36 MB is kept and 0.70 MB is ported. On Windows, engine and first-logon bootstrap
+Phase 1 result ([inventory](host-sunset-inventory.md)): of the 649 files and 6.03 MB
+first in scope, 41 unreferenced files (0.13 MB) were removed on 2026-11-26. Of the
+608 files and 5.91 MB that remain, 1.82 MB serves only non-Store flavors, 2.37 MB is
+kept and 0.70 MB is ported. On Windows, engine and first-logon bootstrap
 are 0.45 MB and setup is 0.11 MB.
 
 ## Target design
@@ -141,6 +142,15 @@ Each phase ends with the local release check below, on Mac first and then Window
    reason and the caller that proves it. Remove code that is already dead (older
    Mac paths) in small commits. Output: this table with real numbers and a size
    for phases 2 to 5.
+   - **1a, done 2026-11-26:** 41 unreferenced files removed.
+   - **1b, approved by Allen on 2026-11-26:** retire every Host flavor that is not a
+     Store build. Allen: "Yes, retire both" (the managed existing-VM Host and the
+     direct, non-Store Host), and then: there is no managed existing-VM Host any
+     more; the only target is that the Desktop app can run a computer in a VM.
+     Nothing is installed that needs preserving or migrating for those flavors.
+     So code that exists only for adopting an existing VM, administrator
+     enrolment, vendor or factory images, or Host self-update is removed. Cut list:
+     [inventory, section 6](host-sunset-inventory.md).
 2. **Sign-in inside the VM.** Replace the hosted sign-in page with the runtime's
    own sign-in shown through the local layer. Fixes the 2026-11-25 failure in its
    final form. Can ship in the current Host before the merge.
@@ -208,7 +218,7 @@ Both are checked in the local release check, in dark and light, on a clean profi
   Windows runtime is published to Production.
 - **Migration.** Existing Host installs and their VMs must carry over without data
   loss.
-- **Sizing.** 42 to 62 engineering days for phases 2 to 5, 48 to 71 including the
-  phase 1 removals; assumptions are in the [inventory](host-sunset-inventory.md).
+- **Sizing.** 42 to 62 engineering days for phases 2 to 5, 47 to 70 including
+  retiring the non-Store flavors; assumptions are in the [inventory](host-sunset-inventory.md).
 - **Test devices.** Miki carries Staging, Dev and Production apps side by side,
   which confused the 2026-11-25 sign-in test. Release checks need a clean profile.

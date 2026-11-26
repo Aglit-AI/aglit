@@ -78,15 +78,26 @@ async function setupAccount(control, ui, state, {
       // The code goes from the person to this computer's runtime; it is never stored.
       const email = expectedEmail ?? await ui.signInEmail();
       await ui.step('Send a sign-in code', () => control('login', { provider_id: 'email', email }));
-      const code = await ui.signInCode(email);
-      state = await ui.step('Sign in to Aglit', () => control('login', { provider_id: 'email', email, code }));
-      if (!state.email) throw Error('Email sign-in did not complete. Run aglit init to retry.');
+      // A mistyped code is retried here; only a third failure ends setup.
+      for (let attempt = 1; !state?.email; attempt++) {
+        const code = await ui.signInCode(email);
+        try { state = await ui.step('Sign in to Aglit', () => control('login', { provider_id: 'email', email, code })); }
+        catch (error) {
+          const reason = String(error.message).replace(/\.$/, '');
+          if (attempt >= 3 || !interactive) throw Error(`${reason}. Run aglit init to get a new code.`);
+          ui.info(`${reason}. Check the code and try again.`);
+        }
+      }
       ui.selection('Aglit account', state.email);
     }
   }
   if (!state.email) {
     state = await ui.step('Sign in to Aglit in your browser', async () => {
-      await control('login', providerId ? { provider_id: providerId } : {});
+      const opened = await control('login', providerId ? { provider_id: providerId } : {});
+      // A way forward when no browser window appears (for a VM, look at its own desktop).
+      if (opened?.url) ui.info(opened.opened === false
+        ? `Open this link in a browser on this computer to sign in: ${opened.url}`
+        : `A sign-in page opened in this computer's browser. If you don't see it, open: ${opened.url}`);
       const deadline = Date.now() + 5 * 60000;
       while (Date.now() < deadline) { await delay(1500); const current = await control('status'); if (current.email) return current; }
       throw Error('Sign-in timed out. Run aglit init to resume.');

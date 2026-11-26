@@ -1,0 +1,10 @@
+{
+  "extends": "../desktop-app/tsconfig.electron.typecheck.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false,
+    "jsx": "react-jsx",
+    "baseUrl": "../desktop-app"
+  },
+  "include": ["src", "electron", "dev", "../desktop-app/api/src/types/**/*.d.ts"]
+}

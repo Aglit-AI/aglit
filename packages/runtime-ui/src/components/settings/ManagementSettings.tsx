@@ -30,6 +30,18 @@ import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 import { beginTopLoading } from '../ui/top-loading-bar';
 import { ModelAccountSetup, openModelAccountSetupDesktop } from '../chat/shared/ChatModelPicker';
 import { Dialog } from '../Dialog';
+import { useNativeLocalDeviceId } from '../../hooks/useNativeLocalDeviceId';
+import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+
+const PLATFORM_NAMES: Record<string, string> = { mac: 'Mac', win: 'Windows', linux: 'Linux', ios: 'iPhone', android: 'Android' };
+/** A computer's own registered name, then its employee and platform: "Mac mini · Ada · Mac". */
+function computerPickerLabel(device: RemoteHeaderDeviceOption | undefined, employeeName: string) {
+  const specs = device?.specs;
+  const own = (specs?.modelName || specs?.marketingName || specs?.productName || specs?.model || '').trim();
+  const platform = device?.platform ? PLATFORM_NAMES[device.platform] : undefined;
+  return [own || platform || 'Computer', employeeName.trim(), own && platform && !own.includes(platform) ? platform : '']
+    .filter((part, index, parts) => part && parts.indexOf(part) === index).join(' · ');
+}
 
 /** The existing administration views share the app's origin, session and device-key store. */
 export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
@@ -42,6 +54,10 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
   const connectionWarnings = useEmployeeConnectionWarnings(teamDevices?.account === account ? teamDevices?.devices : undefined);
   const warningsRef = useRef(connectionWarnings);
   warningsRef.current = connectionWarnings;
+  const devicesRef = useRef<RemoteHeaderDeviceOption[]>([]);
+  devicesRef.current = teamDevices?.account === account ? teamDevices.devices : [];
+  const localDeviceRef = useRef<string | null>(null);
+  localDeviceRef.current = useNativeLocalDeviceId();
   useEffect(() => {
     container.current?.shadowRoot?.dispatchEvent(new Event('aglit:team-connection-status'));
   }, [connectionWarnings]);

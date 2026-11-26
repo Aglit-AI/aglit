@@ -225,3 +225,58 @@ rotated it; a published install kept `e0677a88-…`. The identity file is 0600.
 - **Apple inside a VM.** Apple returns through the `aglit-ai://` URL scheme
   (`electron/main.ts`, `oauth/apple/callback`). Whether a CLI-installed runtime
   inside a VM owns that scheme is checked in the live run below.
+
+## D. Create a team: this computer, named computers, model pool warning
+
+Commit b064f42786.
+
+- **Default.** The picker lists the computer the user is on first, marked
+  "(This computer)", and selects it when it is an eligible Personal Team
+  computer. "The computer the user is on" is `useNativeLocalDeviceId`: the
+  native runtime's own device on this machine, and the VM computer when the
+  window shows a VM. A plain browser has no such computer, so nothing is
+  preselected there.
+- **Labels.** Each computer is shown by its own registered name (the
+  `specs` model name the runtime publishes, as `getRegisteredComputerDisplayName`
+  does), then its employee and platform, e.g. "Mac mini · Lucas · Mac". The
+  team record has only the employee name; the rest comes from the device
+  inventory already loaded on this page. `desktopLabel` is not used, because
+  the Public API derives it from the employee name, not the computer.
+- **Model pool warning.** When the selected computer hosts accounts or models
+  in its Personal Team's shared model pool (`/team/account-pool`), the dialog
+  says how many and that the move changes who can use them before the user
+  confirms.
+
+`packages/runtime-ui/src/management/teams/browser.ts` takes three optional
+navigation hooks (`computerLabel`, `currentDeviceId`, `modelPoolWarning`).
+`ManagementSettings.tsx` supplies them. Views without the hooks keep the old
+behaviour.
+
+## E. What 6455fae0… and ed5ce346… are (read-only)
+
+Nothing was registered, removed or changed.
+
+| Device id | What it is | Evidence | State on 2026-11-25 |
+| --- | --- | --- | --- |
+| `6455fae0-2616-4cd1-8be2-6b94792a3bb7` | **Brian's Production Computer Use** (`aglit@MacBookAir`, profile `~/Library/Application Support/Aglit Computer Use/profile`, origin `console.aglit.ai`). The deleted static registry called it "Brian Host", the original physical Host CLI identity. | Brian's `native-devices/*.json` binds this id to its Production profile; `aglit status` on Brian reports it; the removed registry (`2d87703899^`) lists it with `dns: brian.tailnet.ts.net`. | Running; listening on `127.0.0.1:49128`, the port the Production routing binds to it (tunnel `0de593c2…`). Member of Allen's Production Personal Team as employee "Lucas". |
+| `ed5ce346-9c24-4142-9b38-37b30cf205fe` | **"Mike (Dev)"**: an earlier Dev profile on Mike that was registered to Allen's Production account. | Allen's Production Personal Team (`aglit teams list` and `aglit ssh list` on Mike) lists it as "Mike (Dev)", platform mac. It was added to the Production routing on 2026-11-04 (`8df155493d`) with port 57418, a Dev native API port (compare Eglit's Dev route to `127.0.0.1:57318`). | **Stale.** No profile on Mike holds it: Mike's native identities are `f7a52289` (Production), `1492603f` (Staging), `30ee75e0` (dev.aglit.ai) and `f318bc97` (local swarm). Nothing listens on 57418 anywhere. Not present on Agle, Eglit, Iris, Joe or Brian. |
+
+Also checked: neither id is in any native identity record, setting or log on
+Agle, Mike, Eglit, Iris, Joe or Brian (Brian's Customer Host data included),
+apart from Brian's own Production record for 6455fae0. Milly was unreachable
+over SSH from Agle. Miki was not touched.
+
+**Recommendation**
+
+- Keep `6455fae0` as is. It is a live, correctly bound native computer.
+  Phase 2 identity keeps native ids (section B), so it stays the same after
+  updates. Two things only Allen can decide: whether Brian's Production
+  computer should be in Allen's Personal Team, and what its employee name
+  should be; it is currently shown as "Lucas", like Agle and Mike.
+- Retire `ed5ce346` once Allen agrees. That means removing "Mike (Dev)" from the Production
+  Personal Team through the normal user/device removal (which revokes its
+  key), then dropping its `AGLIT_PRIVATE_DEVICE_PORTS` entry and its
+  `DEVICE_VPC_ED5CE346…` binding from the Production routing at the next
+  approved Public API deploy. The Cloudflare tunnel `3892c4d7…` then has no
+  user and can be deleted with Allen's approval. All of these are Production
+  changes and wait for him.
