@@ -59,46 +59,52 @@ function publishedEntries(git, from, to, file) {
   return entries;
 }
 
-/** Merge `ref` into `head` without touching the checkout. Returns {target, conflicts, autoResolved}. */
-function mergeCommit(git, head, ref, branch, resolutions = {}) {
+/** Merge committed histories per hunk; only structural conflicts use a whole-file fallback. */
+function mergeCommit(git, head, ref, branch, resolutions = {}, preference = 'ours') {
+  if (!['ours', 'theirs'].includes(preference)) throw Error('Invalid merge preference');
   const other = git.text(['rev-parse', '--verify', `${ref}^{commit}`]);
   if (git.run(['merge-base', '--is-ancestor', other, head], { allowFail: true }).status === 0) return { target: head, conflicts: [], autoResolved: [] };
   if (git.run(['merge-base', '--is-ancestor', head, other], { allowFail: true }).status === 0) return { target: other, conflicts: [], autoResolved: [] };
-  const result = git.run(['merge-tree', '--write-tree', '--name-only', '--no-messages', head, other], { allowFail: true });
-  const lines = String(result.stdout).trim().split('\n');
-  let tree = lines[0];
-  const autoResolved = [];
-  if (result.status !== 0) {
-    if (result.status !== 1 || !/^[a-f0-9]{40}$/.test(tree)) throw Error(`git merge-tree failed: ${String(result.stderr).trim()}`);
-    const conflicted = [...new Set(lines.slice(1).filter(Boolean))];
-    const blobAt = (commit, file) => {
-      const line = git.text(['ls-tree', commit, '--', file]);
-      return line ? { mode: line.split(/\s+/)[0], blob: line.split(/\s+/)[2] } : null;
-    };
-    const upstreamEntry = new Map();
-    for (const file of conflicted) {
-      if (Object.hasOwn(resolutions, file)) continue;
-      // The integration branch holds committed agent work. A base sync may add
-      // master history, but must not replace that work with the incoming file.
-      upstreamEntry.set(file, blobAt(head, file));
-      autoResolved.push({ path: file, reason: 'kept the current branch version in the merge' });
-    }
+  const mergeTree = options => {
+    const result = git.run(['merge-tree', '--write-tree', '--name-only', '--no-messages', ...options, head, other], { allowFail: true });
+    const [tree, ...names] = String(result.stdout).trim().split('\n');
+    if (![0, 1].includes(result.status) || !/^[a-f0-9]{40}$/.test(tree))
+      throw Error(`git merge-tree failed: ${String(result.stderr).trim()}`);
+    return { tree, conflicts: [...new Set(names.filter(Boolean))] };
+  };
+  const ordinary = mergeTree([]);
+  // -X selects only overlapping hunks. Both sides' independent edits survive.
+  const preferred = ordinary.conflicts.length ? mergeTree(['-X', preference]) : ordinary;
+  let tree = preferred.tree;
+  const autoResolved = ordinary.conflicts.filter(file => !Object.hasOwn(resolutions, file))
+    .map(file => ({ path: file, reason: `kept ${preference === 'ours' ? 'current branch' : 'published'} conflicting hunks; retained independent edits` }));
+  const remaining = new Set(preferred.conflicts);
+  const selected = preference === 'ours' ? head : other;
+  const blobAt = (commit, file) => {
+    const line = git.text(['ls-tree', commit, '--', file]);
+    return line ? { mode: line.split(/\s+/)[0], blob: line.split(/\s+/)[2] } : null;
+  };
+  const overrides = [...new Set([...remaining, ...ordinary.conflicts.filter(file => Object.hasOwn(resolutions, file))])];
+  if (overrides.length) {
     const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-resolve-'));
     try {
       const scratch = createGit(git.cwd, { GIT_INDEX_FILE: path.join(indexDir, 'index') }, { hooks: false });
       scratch.run(['read-tree', tree]);
-      for (const file of conflicted) {
-        if (upstreamEntry.has(file)) {
-          const entry = upstreamEntry.get(file);
-          if (!entry) scratch.run(['update-index', '--force-remove', '--', file]);
-          else writeIndexInfo(scratch, [`${entry.mode} ${entry.blob}\t${file}`]);
+      for (const file of overrides) {
+        if (Object.hasOwn(resolutions, file)) {
+          const source = resolutions[file];
+          if (source === null) { scratch.run(['update-index', '--force-remove', '--', file]); continue; }
+          const blob = git.text(['hash-object', '-w', '--path', file, source]);
+          const mode = entryMode(git, selected, file) ?? entryMode(git, preference === 'ours' ? other : head, file) ?? '100644';
+          writeIndexInfo(scratch, [`${mode} ${blob}\t${file}`]);
           continue;
         }
-        const source = resolutions[file];
-        if (source === null) { scratch.run(['update-index', '--force-remove', '--', file]); continue; }
-        const blob = git.text(['hash-object', '-w', '--path', file, source]);
-        const mode = entryMode(git, head, file) ?? entryMode(git, other, file) ?? '100644';
-        writeIndexInfo(scratch, [`${mode} ${blob}\t${file}`]);
+        // ort already resolved text hunks. Remaining conflicts are structural.
+        const entry = blobAt(selected, file);
+        if (!entry) scratch.run(['update-index', '--force-remove', '--', file]);
+        else writeIndexInfo(scratch, [`${entry.mode} ${entry.blob}\t${file}`]);
+        const notice = autoResolved.find(item => item.path === file);
+        if (notice) notice.reason = `kept ${preference === 'ours' ? 'current branch' : 'published'} entry for a structural conflict`;
       }
       tree = scratch.text(['write-tree']);
     } finally { fs.rmSync(indexDir, { recursive: true, force: true }); }
@@ -107,9 +113,28 @@ function mergeCommit(git, head, ref, branch, resolutions = {}) {
   return { target: git.text(['commit-tree', tree, '-p', head, '-p', other, '-m', message]), conflicts: [], autoResolved };
 }
 
+/** Keep notices across unrelated advances; retire a path when its committed content changes. */
+function recordAutoResolved(git, gitDir, commit, entries, resolutions = {}) {
+  const file = path.join(gitDir, 'aglit-auto-resolved.json');
+  let previous = {};
+  try { previous = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  const entryAt = (revision, name) => git.text(['ls-tree', revision, '--', name]);
+  const paths = new Map();
+  for (const item of Array.isArray(previous?.paths) ? previous.paths : []) {
+    if (typeof item?.path !== 'string' || typeof item?.reason !== 'string' || Object.hasOwn(resolutions, item.path)) continue;
+    const recorded = item.entry ?? (/^[a-f0-9]{40}$/.test(previous.commit ?? '') ? entryAt(previous.commit, item.path) : null);
+    if (recorded !== null && entryAt(commit, item.path) === recorded) paths.set(item.path, { ...item, entry: recorded });
+  }
+  for (const item of entries) paths.set(item.path, { ...item, entry: entryAt(commit, item.path), commit });
+  if (!paths.size && !fs.existsSync(file)) return;
+  const temp = file + '.' + process.pid;
+  fs.writeFileSync(temp, JSON.stringify({ commit, paths: [...paths.values()] }));
+  fs.renameSync(temp, file);
+}
+
 /** Plan (and unless dryRun, apply) an advance. Never throws for conflicts: they are returned. */
 function advanceSharedCheckout({ root, merge = null, target: targetRef = null, dryRun = false, resolutions = {},
-  localResolutions = {}, leaseId = null, hooks = true, label, partial = false } = {}) {
+  localResolutions = {}, leaseId = null, hooks = true, label, partial = false, mergePreference = 'ours' } = {}) {
   const git = createGit(root, {}, { hooks });
   const gitDir = path.resolve(root, git.text(['rev-parse', '--git-dir']));
   const branch = git.text(['symbolic-ref', '-q', 'HEAD']);
@@ -119,7 +144,7 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
     const head = git.text(['rev-parse', 'HEAD']);
     const result = { branch, head, target: head, plan: [], conflicts: [], autoResolved: [], advanced: false, applied: [] };
     if (merge) {
-      const merged = mergeCommit(git, head, merge, branch, resolutions);
+      const merged = mergeCommit(git, head, merge, branch, resolutions, mergePreference);
       result.autoResolved.push(...merged.autoResolved);
       if (merged.conflicts.length) return { ...result, target: null, conflicts: merged.conflicts };
       result.target = merged.target;
@@ -127,7 +152,10 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
       result.target = git.text(['rev-parse', '--verify', `${targetRef}^{commit}`]);
 
     }
-    if (result.target === head) return result;
+    if (result.target === head) {
+      if (!dryRun) recordAutoResolved(git, gitDir, head, [], resolutions);
+      return result;
+    }
 
     const { plan } = result;
     for (const entry of appliedChanges(git, gitDir, head, result.target)) {
@@ -204,12 +232,7 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
     git.run(['update-index', '-q', '--refresh'], { allowFail: true });
     git.run(['update-ref', '-m', `advance-shared-checkout: ${label ?? merge ?? targetRef}`, branch, result.target, head]);
     result.advanced = true;
-    if (result.autoResolved.length) {
-      const file = path.join(gitDir, 'aglit-auto-resolved.json');
-      const temp = file + '.' + process.pid;
-      fs.writeFileSync(temp, JSON.stringify({ commit: result.target, paths: result.autoResolved }));
-      fs.renameSync(temp, file);
-    }
+    recordAutoResolved(git, gitDir, result.target, result.autoResolved, resolutions);
     return result;
   } finally {
     release();

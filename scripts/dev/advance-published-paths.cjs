@@ -12,9 +12,10 @@ function advancePublishedPaths({ root, commit, branch, integrationBranch = null,
     // A pushed candidate starts at the remote tip; retain any unpushed local commits.
     const head = git.text(['rev-parse', 'HEAD']);
     const divergent = git.run(['merge-base', '--is-ancestor', head, commit], { allowFail: true }).status !== 0;
-    const result = advanceSharedCheckout({ root, ...((mergeBase || divergent) ? { merge: commit } : { target: commit }), partial: true, leaseId, hooks,
+    const result = advanceSharedCheckout({ root, ...((mergeBase || divergent) ? { merge: commit } : { target: commit }), partial: true, leaseId, hooks, mergePreference: 'theirs',
       label: 'automatic post-publish Dev update' });
     console.log(`Dev checkout: ${result.applied.length} path(s) applied; ${result.conflicts.length} waiting; HEAD ${result.head.slice(0, 10)}; target ${result.target.slice(0, 10)}.`);
+    for (const item of result.autoResolved) console.log('  auto-resolved: ' + item.path + ': ' + item.reason);
     for (const item of result.conflicts) console.log(`  waiting: ${item.path}: ${item.reason}`);
     return result;
   } catch (error) {
