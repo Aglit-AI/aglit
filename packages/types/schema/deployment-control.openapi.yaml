@@ -82,7 +82,8 @@ components:
           $ref: '#/components/schemas/PublicDesktopUpdate'
         idleOnly:
           type: boolean
-          description: Public updater only. Require no actual conversation provider owner before staging and after native admission. Persistent native I/O remains protected by normal generation continuity and retirement.
+          deprecated: true
+          description: Compatibility input only; active chats do not defer an update. Running chats are checkpointed and recovered after restart. Pipeline step holds and native generation retirement remain enforced.
         appPath: { type: string, minLength: 1 }
         runtimeReleasePath:
           type: string
