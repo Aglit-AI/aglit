@@ -19,7 +19,7 @@ async function sshCommand(control, command, values, question, input, authenticat
   if (command === 'list') return control('ssh-discover');
   if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'status') return control('ssh-status');
-  if (process.platform !== 'darwin') throw Error('Aglit SSH connections require a macOS client. For Windows employee work, use an authorized private employee request instead.');
+  if (process.platform !== 'darwin') throw Error('Aglit SSH connections require a macOS client. Run this command from an authorized Mac.');
   const port = values['smb-port'];
   if (port !== undefined && (!/^[1-9][0-9]{3,4}$/.test(port) || Number(port) < 1024 || Number(port) > 65535 ||
     values.command || input !== undefined)) throw Error('Use --smb-port with a local port from 1024 to 65535 and no SSH command');
