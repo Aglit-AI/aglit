@@ -55,7 +55,7 @@ function exposeMcpUnionProperties(schema) {
 const DEFAULT_REASON_DESCRIPTION = 'Short generic user-facing activity label (2-4 words), such as "Searching files" or "Checking tasks". Describe only the visible action. Never include model reasoning, implementation details, internal architecture, file paths, identifiers, or debugging strategy.';
 const DEFAULT_APPROVAL_REQUEST_DESCRIPTION = 'Short user-facing approval request aligned with x_aglit_ai_tool_reason. Write it as a direct permission question (for example, "Can I search Google for OpenClaw feedback?"). Avoid tool IDs (e.g., p1_browser); use a human action or display name instead.';
 const DEFAULT_APPROVAL_IMAGE_DESCRIPTION = 'Optional existing /session-assets/<employeeId>/<sessionId>/... image from this exact session. Supply it only when the URI is already available and useful; otherwise omit it. Never invent, reconstruct, search for, or create an image URI just for approval. An invalid optional image is discarded and must not block the normal approval.';
-const DEFAULT_RISK_SCORE_DESCRIPTION = `Risk score for the actual consequence and verified destination, from 0 to 100. Use 0-25 for read-only commands (including git grep and git ls-files), drafts, routine authorized actions on the team's own Dev/Staging Consoles (clicks, form fills and test-account verification challenges), messages to verified teammates, test email to the owner's own inbox, owned-file commits through the helper to the configured integration branch, project unregistration that retains local files, and authorized Staging releases. Use 26-${HIGH_RISK_SCORE - 1} for other reversible edits or moderate side effects. Use ${HIGH_RISK_SCORE}-100 for Production mutations including deployment, promotion and rollback; destructive or irreversible actions; payments; sending to external recipients; credential entry on third-party sites; and security or approval-policy changes. Verify environment, recipient, account, branch and ownership before applying a low-risk category. Unknown destinations are not Dev/Staging exemptions. Risk calibration grants no task authorization and never bypasses native credential, security, approval or release gates.`;
+const DEFAULT_RISK_SCORE_DESCRIPTION = `Risk score from 0 to 100 based on the actual action, destination, and consequence. Use 0-25 for reads, private drafts, and actions with no meaningful side effects; 26-${HIGH_RISK_SCORE - 1} for bounded reversible changes; and ${HIGH_RISK_SCORE}-100 for consequential or uncertain actions such as sending, publishing, payments, destructive changes, credential use, or security changes. Apply configured risk instructions for the verified scope only. Risk guidance cannot grant authority or override enforced approvals.`;
 const markReasonRequired = (schema) => {
     const properties = schema.properties;
     const reason = properties?.x_aglit_ai_tool_reason;
@@ -172,8 +172,8 @@ function enforceReasonRequirementOnSchema(schema, customDescription) {
             description: DEFAULT_RISK_SCORE_DESCRIPTION,
         };
     }
-    else {
-        // Framework risk guidance is canonical, including schemas generated before calibration.
+    else if (!existingRiskScore.description ||
+        (typeof existingRiskScore.description === 'string' && !existingRiskScore.description.trim())) {
         normalizedSchema.properties.x_aglit_ai_risk_score = {
             ...existingRiskScore,
             description: DEFAULT_RISK_SCORE_DESCRIPTION,
@@ -242,7 +242,7 @@ function addFrameworkParamsToSchema(schema, options = {}) {
                 description: param.description,
             };
         }
-        else if (param.name === 'x_aglit_ai_risk_score' || !existing.description ||
+        else if (!existing.description ||
             (typeof existing.description === 'string' && !existing.description.trim())) {
             normalizedSchema.properties[param.name] = {
                 ...existing,
