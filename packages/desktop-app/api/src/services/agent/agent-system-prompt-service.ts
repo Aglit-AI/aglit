@@ -691,6 +691,9 @@ function buildSystemPromptWithAssetsInternal(
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
   parts.push(ACCOUNT_LOGIN_RECOVERY_GUIDANCE);
+  parts.push(
+    'BEFORE ASKING A PERSON ABOUT EXISTING INFORMATION: If the task points to a link, attachment, or detail likely already sent, check the relevant thread in an inbox the task authorizes you to read. Use authorized teammate channels when they can resolve the remaining gap. Keep the lookup scoped to the task; do not search unrelated mail, infer access from a signed-in session, or bypass approvals.'
+  );
   parts.push(BACKGROUND_UI_SAFETY_GUIDANCE);
   if (Array.isArray(agent.toolIds) && agent.toolIds.some(id => id === 'p1_browser_use' || id === 'p1_computer_use')) {
     parts.push(NATIVE_CONTROL_WORKFLOW_GUIDANCE);
