@@ -112,9 +112,7 @@ async def handle(envelope, reply):
         # xAI's native Responses endpoint rejects Codex namespace tools. Use
         # the SDK's reversible Responses/Chat adapter, preserving tool ownership.
         kwargs['use_chat_completions_api'] = True
-        # Codex cache affinity is an optional optimization unsupported by xAI Chat.
-        request.pop('prompt_cache_key', None)
-    if provider in ('anthropic', 'gemini') and protocol == 'responses':
+    if provider not in ('openai', 'codex'):
         request.pop('prompt_cache_key', None)
         request.pop('prompt_cache_retention', None)
     streaming = request.get('stream', False)
