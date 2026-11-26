@@ -174,7 +174,7 @@ export const manualAdditions = {
           },
           blog: {
             title: 'Aglit AI 博客 | 安全电脑智能体洞察',
-            description: '阅读关于安全电脑智能体、自动化安全和可控 SI（超级智能）工作流的实用指南。',
+            description: '阅读关于安全电脑智能体、自动化安全和可控 SI工作流的实用指南。',
             ogImageAlt: 'Aglit AI 博客',
             topicNotFoundTitle: '未找到主题 | Aglit AI 博客',
             topicNotFoundDescription: '浏览 Aglit AI 博客，获取安全电脑智能体指南。',
@@ -371,7 +371,7 @@ export const manualAdditions = {
           blog: {
             title: 'Aglit AI ブログ | セキュアなコンピューターエージェント知見',
             description:
-              'セキュアなコンピューターエージェント、自動化の安全性、制御可能な SI（超知能）ワークフローに関する実践ガイド。',
+              'セキュアなコンピューターエージェント、自動化の安全性、制御可能な SIワークフローに関する実践ガイド。',
             ogImageAlt: 'Aglit AI ブログ',
             topicNotFoundTitle: 'トピックが見つかりません | Aglit AI ブログ',
             topicNotFoundDescription:
@@ -564,7 +564,7 @@ export const manualAdditions = {
           blog: {
             title: 'Aglit AI 블로그 | 보안 컴퓨터 에이전트 인사이트',
             description:
-              '보안 컴퓨터 에이전트, 자동화 안전성, 통제 가능한 SI(초지능) 워크플로 운영 가이드를 읽어보세요.',
+              '보안 컴퓨터 에이전트, 자동화 안전성, 통제 가능한 SI 워크플로 운영 가이드를 읽어보세요.',
             ogImageAlt: 'Aglit AI 블로그',
             topicNotFoundTitle: '주제를 찾을 수 없음 | Aglit AI 블로그',
             topicNotFoundDescription:
@@ -763,7 +763,7 @@ export const manualAdditions = {
           blog: {
             title: 'Aglit AI ब्लॉग | सुरक्षित कंप्यूटर एजेंट इनसाइट्स',
             description:
-              'सुरक्षित कंप्यूटर एजेंट, ऑटोमेशन सुरक्षा और नियंत्रित SI (अतिबुद्धिमत्ता) वर्कफ़्लो पर व्यावहारिक गाइड पढ़ें।',
+              'सुरक्षित कंप्यूटर एजेंट, ऑटोमेशन सुरक्षा और नियंत्रित SI वर्कफ़्लो पर व्यावहारिक गाइड पढ़ें।',
             ogImageAlt: 'Aglit AI ब्लॉग',
             topicNotFoundTitle: 'विषय नहीं मिला | Aglit AI ब्लॉग',
             topicNotFoundDescription: 'सुरक्षित कंप्यूटर एजेंट गाइड के लिए Aglit AI ब्लॉग देखें।',
@@ -965,7 +965,7 @@ export const manualAdditions = {
           blog: {
             title: 'Blog de Aglit AI | Ideas sobre agentes de computadora seguros',
             description:
-              'Lee guías prácticas sobre agentes de computadora seguros, seguridad en automatización y operación de flujos de SI (superinteligencia) con control.',
+              'Lee guías prácticas sobre agentes de computadora seguros, seguridad en automatización y operación de flujos de SI con control.',
             ogImageAlt: 'Blog de Aglit AI',
             topicNotFoundTitle: 'Tema no encontrado | Blog de Aglit AI',
             topicNotFoundDescription:
@@ -1165,7 +1165,7 @@ export const manualAdditions = {
           blog: {
             title: 'Blog Aglit AI | Insights sur les agents informatiques sécurisés',
             description:
-              'Lisez des guides pratiques sur les agents informatiques sécurisés, la sécurité de l’automatisation et l’exploitation contrôlée des workflows de SI (superintelligence).',
+              'Lisez des guides pratiques sur les agents informatiques sécurisés, la sécurité de l’automatisation et l’exploitation contrôlée des workflows de SI.',
             ogImageAlt: 'Blog Aglit AI',
             topicNotFoundTitle: 'Sujet introuvable | Blog Aglit AI',
             topicNotFoundDescription:
@@ -1277,7 +1277,7 @@ export const manualAdditions = {
           blog: {
             title: 'Aglit AI Blog | Einblicke zu sicheren Computer-Agenten',
             description:
-              'Lies praxisnahe Leitfäden zu sicheren Computer-Agenten, Automatisierungssicherheit und dem kontrollierten Einsatz von SI (Superintelligenz) in Workflows.',
+              'Lies praxisnahe Leitfäden zu sicheren Computer-Agenten, Automatisierungssicherheit und dem kontrollierten Einsatz von SI in Workflows.',
             ogImageAlt: 'Aglit AI Blog',
             topicNotFoundTitle: 'Thema nicht gefunden | Aglit AI Blog',
             topicNotFoundDescription:
@@ -1389,7 +1389,7 @@ export const manualAdditions = {
           blog: {
             title: 'Blog Aglit AI | Insight su agenti computer sicuri',
             description:
-              'Leggi guide pratiche su agenti computer sicuri, sicurezza dell’automazione e gestione controllata dei workflow basati sulla SI (superintelligenza).',
+              'Leggi guide pratiche su agenti computer sicuri, sicurezza dell’automazione e gestione controllata dei workflow basati sulla SI.',
             ogImageAlt: 'Blog Aglit AI',
             topicNotFoundTitle: 'Argomento non trovato | Blog Aglit AI',
             topicNotFoundDescription:
@@ -1501,7 +1501,7 @@ export const manualAdditions = {
           blog: {
             title: 'Blog da Aglit AI | Insights sobre agentes de computador seguros',
             description:
-              'Leia guias práticos sobre agentes de computador seguros, segurança de automação e operação de fluxos de SI (superinteligência) com controle.',
+              'Leia guias práticos sobre agentes de computador seguros, segurança de automação e operação de fluxos de SI com controle.',
             ogImageAlt: 'Blog da Aglit AI',
             topicNotFoundTitle: 'Tópico não encontrado | Blog da Aglit AI',
             topicNotFoundDescription:
@@ -1608,7 +1608,7 @@ export const manualAdditions = {
           blog: {
             title: 'Блог Aglit AI | Инсайты по безопасным компьютерным агентам',
             description:
-              'Читайте практические руководства по безопасным компьютерным агентам, безопасности автоматизации и управлению рабочими процессами с SI (сверхинтеллектом).',
+              'Читайте практические руководства по безопасным компьютерным агентам, безопасности автоматизации и управлению рабочими процессами с SI.',
             ogImageAlt: 'Блог Aglit AI',
             topicNotFoundTitle: 'Тема не найдена | Блог Aglit AI',
             topicNotFoundDescription:
@@ -1720,7 +1720,7 @@ export const manualAdditions = {
           blog: {
             title: 'Blog Aglit AI | Wiedza o bezpiecznych agentach komputerowych',
             description:
-              'Czytaj praktyczne poradniki o bezpiecznych agentach komputerowych, bezpieczeństwie automatyzacji i kontrolowanym prowadzeniu przepływów pracy z SI (superinteligencją).',
+              'Czytaj praktyczne poradniki o bezpiecznych agentach komputerowych, bezpieczeństwie automatyzacji i kontrolowanym prowadzeniu przepływów pracy z SI.',
             ogImageAlt: 'Blog Aglit AI',
             topicNotFoundTitle: 'Nie znaleziono tematu | Blog Aglit AI',
             topicNotFoundDescription:
@@ -1832,7 +1832,7 @@ export const manualAdditions = {
           blog: {
             title: 'Aglit AI Blog | Inzichten over veilige computeragenten',
             description:
-              'Lees praktische gidsen over veilige computeragenten, automatiseringsveiligheid en gecontroleerde workflows met SI (superintelligentie).',
+              'Lees praktische gidsen over veilige computeragenten, automatiseringsveiligheid en gecontroleerde workflows met SI.',
             ogImageAlt: 'Aglit AI Blog',
             topicNotFoundTitle: 'Onderwerp niet gevonden | Aglit AI Blog',
             topicNotFoundDescription:
@@ -1933,7 +1933,7 @@ export const manualAdditions = {
           },
           blog: {
             title: 'Aglit AI Blog | 安全電腦代理洞察',
-            description: '閱讀有關安全電腦代理、自動化安全同可控 SI（超級智能）工作流程嘅實用指南。',
+            description: '閱讀有關安全電腦代理、自動化安全同可控 SI工作流程嘅實用指南。',
             ogImageAlt: 'Aglit AI Blog',
             topicNotFoundTitle: '搵唔到主題 | Aglit AI Blog',
             topicNotFoundDescription: '瀏覽 Aglit AI Blog，查看安全電腦代理指南。',

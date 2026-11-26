@@ -349,7 +349,7 @@ const blogIndexStructuredData: JsonLdValue = {
       name: 'Aglit AI Blog',
       url: BLOG_CANONICAL_BASE_URL,
       description:
-        'Practical guides on secure computer agents, automation guardrails, and operating SI (Super Intelligence) systems safely.',
+        'Practical guides on secure computer agents, automation guardrails, and operating SI systems safely.',
       blogPost: BLOG_POSTS.map(post => ({
         '@type': 'BlogPosting',
         headline: post.title,
@@ -458,7 +458,7 @@ const staticRoutes: SeoRoute[] = [
     routePath: '/blog',
     title: 'Aglit AI Blog | Real Computer Automation',
     description:
-      'Read practical guides on real computer automation, automation safety, and operating SI (Super Intelligence) workflows with control.',
+      'Read practical guides on real computer automation, automation safety, and operating SI workflows with control.',
     canonicalUrl: BLOG_CANONICAL_BASE_URL,
     robots: DEFAULT_ROBOTS,
     ogImage: HOME_OG_IMAGE,
