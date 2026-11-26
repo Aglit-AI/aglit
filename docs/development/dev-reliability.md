@@ -18,9 +18,11 @@ screen capture (what the desktop stream is made from), Console and account API a
 a probe chat that must reply. Exit code 1 when a check fails.
 
 `bash scripts/dev/install-dev-health.sh` installs a LaunchAgent on Agle that runs
-`--scheduled` every 5 minutes: it repairs, and when the same check fails twice in a row it
-opens a chat with the Staging employee on Agle listing the failing checks (the team sees it in
-Notifications; repeated at most hourly). Last result: `~/.aglit-ai/development/dev-health.json`.
+`--scheduled` every 5 minutes. It defers under high load and only starts stopped Dev
+services. It does not send chats, change account settings, or restart a running watcher.
+Probe chats and Staging notifications are separate manual operations. Last completed
+result: `~/.aglit-ai/development/dev-health.json`; scheduled output:
+`~/.aglit-ai/development/logs/ai.aglit.development.health.log`.
 
 ## What updates live, per layer
 

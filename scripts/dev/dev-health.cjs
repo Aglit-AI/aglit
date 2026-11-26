@@ -11,8 +11,8 @@
 //   node scripts/dev/dev-health.cjs --notify        on a new failure, open a chat with the Staging
 //                                                   employee on this computer (the team sees it in
 //                                                   Notifications) with the failing checks
-//   node scripts/dev/dev-health.cjs --scheduled     what the LaunchAgent runs: --heal --notify, a
-//                                                   probe chat at most every 30 min
+//   node scripts/dev/dev-health.cjs --scheduled     LaunchAgent mode: recover stopped Dev services
+//                                                   without changing account settings or sending chats
 //   bash scripts/dev/install-dev-health.sh          install that LaunchAgent (every 5 min)
 //
 // Run on the canonical Dev computer (Agle). It never touches Staging or Production apps, and
@@ -28,7 +28,19 @@ const { values: flags } = parseArgs({ options: {
   json: { type: 'boolean' }, 'no-chat': { type: 'boolean' }, heal: { type: 'boolean' }, notify: { type: 'boolean' },
   scheduled: { type: 'boolean' }, model: { type: 'string', default: 'gpt-6.2-sol' },
 } });
-if (flags.scheduled) { flags.heal = true; flags.notify = true; }
+const loadLimit = cores => Math.min(20, Math.max(1, cores) * 1.5);
+const localLoadLimit = loadLimit(os.cpus().length);
+if (flags.scheduled) {
+  flags.heal = true;
+  flags.notify = false;
+  flags['no-chat'] = true;
+  const load = os.loadavg()[0];
+  if (load > localLoadLimit) {
+    const message = 'One-minute host load ' + load.toFixed(2) + ' exceeds ' + localLoadLimit + '; scheduled Dev health deferred';
+    console.log(flags.json ? JSON.stringify({ at: new Date().toISOString(), deferred: true, message }) : message);
+    return;
+  }
+}
 const home = os.homedir(), root = path.resolve(__dirname, '../..');
 const stateFile = path.join(home, '.aglit-ai/development/dev-health.json');
 const PATH = [path.join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':');
@@ -60,12 +72,12 @@ const span = seconds => seconds == null ? '?' : seconds < 120 ? seconds + ' s' :
 const previous = json((() => { try { return fs.readFileSync(stateFile, 'utf8'); } catch { return ''; } })()) || {};
 const results = [], healed = [];
 const add = (device, check, ok, detail, extra = {}) => results.push({ device: device.name, check, ok, detail: String(detail).slice(0, 400), ...extra });
-const heal = (description, action) => {
-  if (!flags.heal) return false;
+const heal = (description, action, scheduledSafe = false) => {
+  if (!flags.heal || (flags.scheduled && (!scheduledSafe || os.loadavg()[0] > localLoadLimit))) return false;
   try { action(); healed.push(description); return true; } catch (error) { healed.push(description + ' FAILED: ' + error.message.slice(0, 200)); return false; }
 };
 const uid = device => device.local ? String(process.getuid()) : '$(id -u)';
-const kickstart = (device, label) => sh(device, `launchctl kickstart -k gui/${uid(device)}/${label}`);
+const kickstart = (device, label) => sh(device, `launchctl kickstart ${flags.scheduled ? '' : '-k '}gui/${uid(device)}/${label}`);
 
 const target = (() => { try { return execFileSync('git', ['rev-parse', 'refs/remotes/origin/dev-swarm'], { cwd: root, encoding: 'utf8' }).trim(); } catch { return null; } })();
 const targetAge = target ? Math.round(Date.now() / 1000 - Number(execFileSync('git', ['log', '-1', '--format=%ct', target], { cwd: root, encoding: 'utf8' }))) : null;
@@ -86,15 +98,16 @@ echo "===capture"; ${cli(device)} desktop capture 2>/dev/null | wc -c
 echo "===end"`, 150000);
   if (!probe.ok && !probe.out.includes('===end')) { add(device, 'reachable', false, 'No answer over ' + (device.local ? 'the local shell' : 'SSH') + ': ' + (probe.err || 'timeout').slice(-200)); continue; }
   const part = name => (probe.out.split('===' + name + '\n')[1] || '').split('\n===')[0].trim();
+  const load = /\{ ([\d.]+) [\d.]+ [\d.]+ \} (\d+)/.exec(part('load'));
+  const canStartStoppedService = load && Number(load[1]) <= loadLimit(Number(load[2]));
   const services = Object.fromEntries(part('services').split('\n').filter(Boolean).map(row => row.split(' ')));
   for (const label of device.services) {
     let ok = /^\d+$/.test(services[label] || '');
     let detail = ok ? 'pid ' + services[label] : 'not running';
-    if (!ok && heal(device.name + ': started ' + label, () => { if (!kickstart(device, label).ok) throw Error('launchctl kickstart refused (service not installed?)'); })) detail += '; restarted now';
+    if (!ok && heal(device.name + ': started ' + label, () => { if (!kickstart(device, label).ok) throw Error('launchctl kickstart refused (service not installed?)'); }, canStartStoppedService)) detail += '; restarted now';
     add(device, 'service ' + label.replace('ai.aglit.development.', ''), ok, detail);
   }
   const status = json(part('status')), alive = json(part('alive'));
-  const load = /\{ ([\d.]+) [\d.]+ [\d.]+ \} (\d+)/.exec(part('load'));
   const overloaded = load && Number(load[1]) > Number(load[2]) * 2 ? ' (computer overloaded: load ' + Math.round(Number(load[1])) + ' on ' + load[2] + ' cores)' : '';
   const running = Number.isSafeInteger(alive?.pid) || status?.running === true;
   add(device, 'app running', running, running ? 'pid ' + (alive?.pid ?? status.pid) : 'Dev app does not answer its control socket');
@@ -168,7 +181,7 @@ for (const [name, url] of [['Console', 'https://console.dev.aglit.ai/'], ['accou
 }
 
 // 5. A probe chat on each Dev computer, sent through Agle's Dev CLI like any agent would.
-const chatDue = !flags['no-chat'] && (!flags.scheduled || Date.now() - (previous.chatAt || 0) > 30 * 60 * 1000);
+const chatDue = !flags['no-chat'];
 if (chatDue) {
   for (const device of devices) {
     const running = results.find(row => row.device === device.name && row.check === 'app running')?.ok;

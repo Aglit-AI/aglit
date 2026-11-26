@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install the LaunchAgent that runs the Dev health check on the canonical Dev computer
-# every 5 minutes: scripts/dev/dev-health.cjs --scheduled (repair what it can, tell the
-# team through a Staging chat when a failure persists, probe chats at most every 30 min).
+# every 5 minutes: scripts/dev/dev-health.cjs --scheduled (recover stopped Dev services
+# without changing account settings or sending chats).
 # Remove with: launchctl bootout gui/$(id -u)/ai.aglit.development.health && rm ~/Library/LaunchAgents/ai.aglit.development.health.plist
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
