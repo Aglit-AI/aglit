@@ -15,6 +15,10 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const validId = (id: string) => typeof id === 'string' && (id === 'legacy' || UUID.test(id));
 export const DEVICE_LOCAL_COMPUTER_SCOPE = 'native-device-local';
 
+class UnavailableLocalComputer extends Error {
+  constructor() { super('This phone employee is no longer available. Reopen the employee list to try again.'); }
+}
+
 /** A capability issued only to the native composition. Never accept
  * a webpage's account/computer IDs as authority to construct or select this ref. */
 export type LocalComputerRef = Readonly<{ id: string; name: string; accountNamespace: string; createdAt: number; appearance?: number }>;
@@ -69,11 +73,13 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
   await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   const descriptorKey = (id: string) => prefix + id + '_descriptor';
+  const retiredKey = (id: string) => prefix + id + '_retired_phone_registration';
   async function load(id: string, deleting = false): Promise<LocalComputerRef> {
-    if (!deleting && (deletedComputers.has(namespace + ':' + id) || await read(prefix + id + '_deleted') === 'yes')) throw new Error('This computer was deleted');
-    if (!validId(id)) throw new Error('Unknown local computer');
+    if (!validId(id)) throw new UnavailableLocalComputer();
+    if (await read(retiredKey(id)) === 'yes') throw new UnavailableLocalComputer();
+    if (!deleting && (deletedComputers.has(namespace + ':' + id) || await read(prefix + id + '_deleted') === 'yes')) throw new UnavailableLocalComputer();
     const saved = await read(descriptorKey(id));
-    if (saved === null) throw new Error('Unknown local computer');
+    if (saved === null) throw new UnavailableLocalComputer();
     const value = JSON.parse(saved) as Record<string, unknown>;
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid local computer descriptor');
     if (Object.keys(value).some(key => !['createdAt', 'id', 'name', 'appearance', 'deviceLocalOrigin', 'providerNamespace'].includes(key)) ||
@@ -132,6 +138,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
       const ids = [...new Set((await FileSystem.readDirectoryAsync(root)).map(name => /^deleting-(legacy|[a-f0-9-]{36})\.json$/.exec(name)?.[1] ?? name).filter(validId))].sort();
       const available: string[] = [];
       for (const id of ids) {
+        if (await read(retiredKey(id)) === 'yes') continue;
         if (id !== 'legacy') {
           const claim = await readGuestComputerClaim(id);
           if (claim && (namespace === DEVICE_LOCAL_NAMESPACE || claim.ownerNamespace !== namespace || claim.issuer !== nativeComputerIssuer())) continue;
@@ -203,8 +210,12 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   });
   return {
     accountNamespace: namespace,
-    has: (id: string) => validId(id) ? read(descriptorKey(id)).then(value => value !== null) : Promise.resolve(false),
+    has: async (id: string) => validId(id) && await read(retiredKey(id)) !== 'yes' && await read(descriptorKey(id)) !== null,
     get: (id: string) => load(id),
+    async find(id: string) {
+      try { return await load(id); }
+      catch (error) { if (error instanceof UnavailableLocalComputer) return null; throw error; }
+    },
     async prepareDeviceLocalAdmission(ref: LocalComputerRef, issuer: string, current: () => void, expectedOwnerNamespace?: string) {
       own(ref); current();
       if (namespace !== DEVICE_LOCAL_NAMESPACE || ref.id === 'legacy') throw new Error('Original device-local employee required');
@@ -308,39 +319,31 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     },
     defaultComputer() {
       return serial(namespace, async () => {
-        let selected = await read(prefix + 'default');
-        if (selected && namespace === DEVICE_LOCAL_NAMESPACE && await readGuestComputerClaim(selected)) { await erase(prefix + 'default'); selected = null; }
-        if (selected && await read(prefix + selected + '_deleted') === 'yes') { await erase(prefix + 'default'); selected = null; }
-        if (selected !== null) {
-          const current = await load(selected);
-          if (computerStorageBinding(current).deviceLocalOrigin) return current;
-          if (await hasConfiguration(selected)) return current;
-          // Older New Employee actions selected a draft before setup completed.
-          // Recover only an unambiguous configured employee in this same account.
-          const ids = await storedIds();
-          if (ids.length > 100) return current;
-          let configured: LocalComputerRef | null = null;
-          for (const id of ids) {
-            if (id === selected || await read(prefix + id + '_deleted') === 'yes' || await read(descriptorKey(id)) === null || !await hasConfiguration(id)) continue;
-            const candidate = await load(id);
-            if (configured) return current;
-            configured = candidate;
-          }
-          if (!configured) return current;
-          await write(prefix + 'default', configured.id);
-          return configured;
-        }
+        const selected = await read(prefix + 'default');
+        const candidates: { ref: LocalComputerRef; configured: boolean }[] = [];
         for (const id of await storedIds()) {
-          if (await read(prefix + id + '_deleted') === 'yes' || await read(descriptorKey(id)) === null || !await hasConfiguration(id)) continue;
-          const ref = await load(id); await write(prefix + 'default', id); return ref;
+          if (deletedComputers.has(namespace + ':' + id) || await read(prefix + id + '_deleted') === 'yes' || await read(descriptorKey(id)) === null) continue;
+          const ref = await load(id);
+          const binding = computerStorageBinding(ref);
+          candidates.push({ ref, configured: Boolean(binding.deviceLocalOrigin) || await read(binding.keyPrefix + 'configuration') !== null });
         }
+        const saved = candidates.find(candidate => candidate.ref.id === selected);
+        const configured = (saved?.configured ? saved : undefined) ?? candidates.find(candidate => candidate.configured);
+        async function keep(ref: LocalComputerRef) {
+          if (ref.id !== selected) await write(prefix + 'default', ref.id);
+          for (const candidate of candidates) {
+            if (candidate.ref.id !== ref.id) await write(retiredKey(candidate.ref.id), 'yes');
+          }
+          return ref;
+        }
+        if (configured) return keep(configured.ref);
         // Adoption is an in-place claim, not a copy. Serialize the single legacy
         // claim across accounts so concurrent bootstraps cannot both adopt it.
         const legacy = await serial('legacy-claim', async () => {
           // Signed-out setup must never claim a previous account's computer.
           if (nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE) return null;
           const owner = await read('legacy_owner_v2');
-          if (await read(prefix + 'legacy_deleted') === 'yes' || (owner !== null && owner !== namespace) || !await legacyExists()) return null;
+          if (await read(retiredKey('legacy')) === 'yes' || await read(prefix + 'legacy_deleted') === 'yes' || (owner !== null && owner !== namespace) || !await legacyExists()) return null;
           if (owner === null) await write('legacy_owner_v2', namespace);
           let name = resolveCustomerDefaultEmployeeName('mobile');
           const configuration = await read('configuration');
@@ -351,9 +354,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
           if (await read(descriptorKey('legacy')) === null) return createRecord('legacy', name);
           return load('legacy');
         });
-        const ref = legacy ?? await createRecord(Crypto.randomUUID(), createCustomerEmployeeName());
-        await write(prefix + 'default', ref.id);
-        return ref;
+        return keep(legacy ?? saved?.ref ?? candidates[0]?.ref ?? await createRecord(Crypto.randomUUID(), createCustomerEmployeeName()));
       });
     },
     async list(options: { cursor?: string; limit?: number } = {}) {

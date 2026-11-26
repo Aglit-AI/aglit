@@ -2,8 +2,11 @@ import { employeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWar
 import type { EmployeeDeviceInventoryState } from './useEmployeeDeviceInventory';
 import { useEffect, useMemo, useState } from 'react';
 import { resolveEmployeeDesktopPreview } from './EmployeeStreamThumbnail';
-import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage, type MobileRemoteEmployee } from '../../../../host-setup-shared/src/contracts/mobile-computers';
-import { ComputerEmployeeOptions, type ComputerEmployeeSource } from './ComputerEmployeeOptions';
+import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage, type MobileComputersBridge, type MobileRemoteEmployee } from '../../../../host-setup-shared/src/contracts/mobile-computers';
+import { ComputerEmployeeOptions, type ComputerEmployeeOption, type ComputerEmployeeSource } from './ComputerEmployeeOptions';
+
+const remoteOptions = new WeakMap<MobileComputersBridge, ComputerEmployeeOption[]>();
+const localOptions = new WeakMap<MobileComputersBridge, ComputerEmployeeOption[]>();
 
 function readRemoteEmployee(row: MobileRemoteEmployee): MobileRemoteEmployee | null {
   if (!row || typeof row !== 'object' || typeof row.name !== 'string' || !row.name.trim()) return null;
@@ -33,18 +36,23 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, invento
   const bridge = useMobileEmployeeRuntime();
   const sources = useMemo<ComputerEmployeeSource[]>(() => {
     if (!bridge) return [];
+    const initial = bridge.initialLocalEmployee;
     // A phone hosts exactly one employee. Native lists the active one first;
     // setup is offered only until that employee exists, and it is never deleted here.
     const local: ComputerEmployeeSource = {
       label: 'This Phone',
       single: true,
+      backgroundRefresh: true,
+      initialComputers: localOptions.get(bridge) ?? (initial ? [{ id: initial.id, name: initial.name }] : []),
       async list() {
         const page: MobileComputerPage = await bridge.list();
         if (!page || Object.keys(page).some(key => !['computers', 'nextCursor'].includes(key)) || !Array.isArray(page.computers) || page.computers.length > 100 ||
             page.computers.some(item => !item || Object.keys(item).some(key => !['id', 'name', 'preview', 'background', 'canDelete', 'canSelect'].includes(key)) || (item.preview !== undefined && (typeof item.preview !== 'string' || item.preview.length > 32792 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(item.preview))) || (item.background !== undefined && (typeof item.background !== 'string' || !/^#[a-f0-9]{6}$/i.test(item.background))) || (item.canDelete !== undefined && typeof item.canDelete !== 'boolean') || (item.canSelect !== undefined && typeof item.canSelect !== 'boolean') || typeof item.id !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(item.id) || typeof item.name !== 'string' || item.name.length > 120) ||
             (page.nextCursor !== undefined && (typeof page.nextCursor !== 'string' || !/^(legacy|[a-f0-9-]{36})$/.test(page.nextCursor)))) throw new Error('Mobile employee list unavailable');
         const only = page.computers.find(computer => computer.canSelect !== false) ?? page.computers[0];
-        return { computers: only ? [{ ...only, canDelete: false, name: only.id === 'legacy' && only.name === 'This phone' ? 'Lucas' : only.name }] : [] };
+        const computers = only ? [{ ...only, canDelete: false, name: only.id === 'legacy' && only.name === 'This phone' ? 'Lucas' : only.name }] : [];
+        localOptions.set(bridge, computers);
+        return { computers };
       },
       ...(bridge.create ? { create: () => bridge.create!() } : {}),
       select: id => bridge.select({ id }),
@@ -54,12 +62,16 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, invento
     const remote: ComputerEmployeeSource = {
       label: 'Computers',
       grouped: true,
+      backgroundRefresh: true,
+      initialComputers: remoteOptions.get(bridge),
       async list() {
         const page = await bridge.listRemote!({ includeConnectionWarnings: true });
         if (!page || !Array.isArray(page.employees) || page.employees.length > 1000) throw new Error('Remote employee list unavailable');
         const employees = page.employees.map(readRemoteEmployee).filter(employee => employee !== null);
         if (page.employees.length && !employees.length) throw new Error('Remote employee list unavailable');
-        return { computers: employees.map(employee => ({ id: employee.id, hostDeviceId: employee.id, name: employee.name, group: employee.team, connectionWarning: employee.connectionWarning && employeeConnectionWarnings[employee.connectionWarning], canDelete: Boolean(bridge.removeRemote), desktopPreview: resolveEmployeeDesktopPreview({ deviceId: employee.id, deviceName: employee.name, lastDesktopFrameUrl: employee.lastDesktopFrameUrl, lastDesktopFrameUpdatedAt: employee.lastDesktopFrameUpdatedAt }).src ?? undefined, platform: employee.platform })) };
+        const computers = employees.map(employee => ({ id: employee.id, hostDeviceId: employee.id, name: employee.name, group: employee.team, connectionWarning: employee.connectionWarning && employeeConnectionWarnings[employee.connectionWarning], canDelete: Boolean(bridge.removeRemote), desktopPreview: resolveEmployeeDesktopPreview({ deviceId: employee.id, deviceName: employee.name, lastDesktopFrameUrl: employee.lastDesktopFrameUrl, lastDesktopFrameUpdatedAt: employee.lastDesktopFrameUpdatedAt }).src ?? undefined, platform: employee.platform }));
+        remoteOptions.set(bridge, computers);
+        return { computers };
       },
       removalKind: 'registration',
       ...(bridge.removeRemote ? { delete: (id: string) => bridge.removeRemote!({ id }) } : {}),
