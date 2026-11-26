@@ -29,14 +29,12 @@ was deleted; the branch and the files simply disagreed.
    integration owner advances it with `advance-shared-checkout.cjs`, which
    updates every file the move changes and three-way merges files that carry
    someone's uncommitted edits.
-4. **Conflicts stop the operation and name the paths.** No tool resolves a
-   conflict by picking a side. The path's owner merges it. One exception holds
-   nothing anyone wrote: when the local version of a file (a commit made on the
-   shared checkout, or the file on disk) has the same bytes and regular-file mode as a version the
-   incoming history already published, the advance takes the newest incoming
-   version and prints `took the published version: <path>`. This is what
-   unsticks a checkout where a change was committed locally and also published
-   from elsewhere.
+4. **Agent content wins.** Publishing selected files uses their current complete
+   content, without requiring a read-time base or refusing stale writes. Checkout
+   advance installs incoming versions of unedited files, cleanly merges local edits
+   where possible, and keeps the local file on overlaps or concurrent saves.
+   HEAD advances with those ordinary uncommitted edits; nothing waits or is parked.
+   Path ownership routes follow-ups and is advisory, never an exclusive write gate.
 
 ## Commands
 
@@ -58,30 +56,18 @@ was deleted; the branch and the files simply disagreed.
 | Check and publish a reviewed range to the base | `node scripts/dev/repo.cjs merge <sha>` |
 | Stress test whether this computer can host a swarm | `node scripts/dev/stress-dev-swarm.cjs [--agents 6] [--rounds 5]`, or **Stress test** on the project page's Checkout panel, or `p1_repo` `stress_test` |
 
-`commit-owned-paths.cjs` compares each path at three points: your base (the
-checkout's `HEAD`), your file on disk, and the remote tip. It takes your version
-when the tip has not touched the path, merges when both changed, and refuses on a
-conflict. It never touches the checkout's branch, index or files.
+`commit-owned-paths.cjs` publishes selected complete file content on the latest
+remote tip; the last successful publisher wins. `--base` and `--lease` remain
+accepted for older callers but impose no stale-base or exclusive-ownership check.
+The shared index is not swapped for publication. Non-forced pushes, retrying on
+remote ref movement, keep Git history linear. The short publish lock is released
+before checkout advance, so updating Dev cannot block another publisher.
 
-Two details keep a busy swarm from conflicting with itself:
-- **Publications.** After a push it records, per path, the file content it published
-  from (`.git/aglit-owned-publications.json`). An agent usually edits and publishes
-  the same file again before the checkout advances; HEAD then predates its own first
-  commit, so that recorded content, not HEAD, is the base of the next edit. The
-  advance uses the same record when it merges an agent's newer edit on disk.
-- **Queueing.** Publishes from one checkout take `.git/aglit-publish.lock` in turn
-  instead of racing each other's pushes. Other computers still meet at the push
-  compare-and-swap, which retries with a randomized backoff. Commits made directly
-  on the shared checkout that the branch never got count as part of the edit (the
-  base is where the checkout and the branch last agreed).
-
-`advance-shared-checkout.cjs` takes a lock in the Git directory, plans every
-changed path (untouched → replace; already current → keep; locally edited →
-three-way merge), writes nothing if any path conflicts, re-checks each file right
-before replacing it (an agent saving meanwhile stops the advance; files already
-written hold the new version and the next advance picks them up), updates the index, and moves the branch last with a
-compare-and-swap on its old value. `--merge` builds the merge commit with
-`git merge-tree` first and refuses on conflicts.
+`advance-shared-checkout.cjs` updates the checkout's incoming baseline and HEAD
+while keeping agent-written local content on overlaps. A clean merge may include
+both edits; a newer save is retained. It reports no waiting paths. Existing staged
+content is preserved. Its short advance lock and final ref compare-and-swap protect
+Git metadata rather than granting ownership of files. Remote release guards are unchanged.
 
 ## Committing from another computer
 
@@ -100,21 +86,11 @@ credential to one. The leader answers while
 
 ## Syncing without pausing everyone
 
-A sync never pauses the whole checkout. Paths that merge cleanly go through the
-compare-and-swap above while agents keep editing; a file changed after the
-preview is left for the next sync. Only conflicting files need a person or an
-agent, and those are claimed with a **path lease** in
-`<git-dir>/aglit-path-leases/`. While a lease is held, `commit-owned-paths.cjs`
-and `advance-shared-checkout.cjs` refuse those paths for everyone but the
-holder with "Dev sync in progress: … leased by …"; every other path is
-unaffected. Leases expire on their own (15 minutes by default). The holder
-passes `--lease <id>` to both tools.
-
-To resolve: lease the conflicting paths, write the resolved committed content
-(without anyone's uncommitted work) and, for locally edited files, the content
-to keep on disk to scratch files outside the checkout, run
-`advance-shared-checkout.cjs --merge origin/<base> --lease <id> --resolve … --resolve-local …`
-with `--dry-run` first, push non-forced, then release the lease.
+A sync never pauses the checkout or requires agents to rebase. Advisory path
+records can overlap and expire normally; neither commits nor advances consult them
+to refuse a file. Prefer routing follow-ups to the chat already working in an area.
+No local edit is parked. See [live Dev checkout](../development/live-dev-checkout.md)
+for the removed checks and the behavior that replaces them.
 
 `merge-into-base.cjs` merges a reviewed range (dev-swarm through a chosen
 commit) into the base on the remote. It builds the merge in a temporary index,
