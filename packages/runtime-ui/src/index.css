@@ -2297,7 +2297,7 @@ html.aglit-mobile-webview-embed
   contain: paint;
   border-radius: inherit;
   border: 0;
-  background: var(--aglit-new-chat-stage, #171717);
+  background: var(--aglit-new-chat-stage, #ececeb);
   box-shadow: none;
   transition:
     right 360ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -2330,7 +2330,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   overflow: hidden;
   border-radius: 20px;
   border: 0;
-  background: #000;
+  background: var(--aglit-new-chat-stage, #ececeb);
   box-shadow: none;
 }
 
@@ -2353,7 +2353,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'] {
   border-radius: inherit;
   overflow: hidden;
-  background: #000 !important;
+  background: var(--aglit-new-chat-stage, #ececeb) !important;
 }
 
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'],
