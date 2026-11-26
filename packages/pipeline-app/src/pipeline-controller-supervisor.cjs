@@ -421,7 +421,8 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  // - past the deferral limit, a hold that a running step is expected to
  //   outlast is not started (it would close admission and then expire); it
  //   waits for that step, up to twice the deferral limit.
- // An unknown expectation keeps the behaviour described above.
+ // An unknown expectation, including a step that has overrun its last
+ // duration, keeps the behaviour described above.
  const PROMOTION_HOLD_MS=45*60_000,PROMOTION_BACKOFF_MS=30*60_000,PROMOTION_IDLE_MS=20*60_000,PROMOTION_DEFER_MS=3*60*60_000;
  const PROMOTION_BRIEF_MS=4*60_000,PROMOTION_BRIEF_HOLD_MS=12*60_000,PROMOTION_SETTLE_MS=10*60_000;
  let promotionDeferredSince=null;

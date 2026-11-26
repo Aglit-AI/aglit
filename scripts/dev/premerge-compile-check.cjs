@@ -8,8 +8,10 @@
 //   node scripts/dev/premerge-compile-check.cjs <candidate> [--base origin/master]
 //
 // It never touches the working tree, index, HEAD or any branch of the checkout
-// it runs in. It reads the candidate from git objects and works in
-// ~/.aglit-ai/premerge-check (override with --work).
+// it runs in. It reads the candidate from git objects.
+// It writes only under ~/.aglit-ai/premerge-check (override with --work): source
+// snapshots of the base and candidate (about 300 MB each, the newest six kept),
+// symlinks to --deps' node_modules, and cached base results.
 //
 //   1. Syntax (seconds): every changed TS/JS file is parsed from git objects,
 //      changed JSON is parsed and checked for duplicate keys, and merge-conflict
