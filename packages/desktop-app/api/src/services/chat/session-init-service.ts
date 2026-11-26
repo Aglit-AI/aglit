@@ -24,7 +24,8 @@ import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
-import { hasCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { hasCustomerModelCatalog, readCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { discoverExplicitModelRoute, hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection } from '../provider/model-connection-broker';
 import { resolveProjectDirectory } from './project-directory';
 import { findSyncedProjectForDirectory, type ReassignmentProject } from '../devices/task-reassignment-project';
 
@@ -235,9 +236,58 @@ export async function initializeAgentSession(
       };
     }
 
+    if (model != null && typeof model !== 'string') {
+      return { status: 400, body: { error: 'model must be a string' } };
+    }
+    const explicitModel = model?.trim();
+    const useDeviceModelConnection = !params.purpose && Boolean(explicitModel && !isProviderDefaultModelSelection(explicitModel));
+    let catalogConnectionId: string | undefined;
+    if (useDeviceModelConnection && explicitModel) {
+      try {
+        await prepareSelectedUserModelConnection(storageManager);
+        if (hasUserModelConnectionBroker()) {
+          const deviceSettings = systemSettings?.providerSettings;
+          const useModelProxy = deviceSettings?.useModelProxy ?? true;
+          const endpointId = deviceSettings?.chatEndpointId;
+          const discovery = await discoverExplicitModelRoute(storageManager, {
+            model: explicitModel, provider: provider ? normalizedProvider : undefined, useModelProxy, endpointId,
+          });
+          const discoveredProvider = 'provider' in discovery ? normalizeProvider(discovery.provider) : undefined;
+          if (!discoveredProvider) {
+            const reason = 'reason' in discovery ? discovery.reason : 'unsupported_provider';
+            const detail = reason === 'ambiguous_provider'
+              ? `${explicitModel} is listed for multiple providers. Select a provider explicitly.`
+              : `No eligible ${provider ? `${normalizedProvider} ` : ''}account on this employee serves ${explicitModel}.`;
+            return {
+              status: 422,
+              body: { success: false, code: 'MODEL_UNAVAILABLE', model: explicitModel, reason,
+                availableModels: discovery.availableModels,
+                error: discovery.availableModels.length ? `${detail} Available models: ${discovery.availableModels.join(', ')}.` : detail },
+            };
+          }
+          normalizedProvider = discoveredProvider;
+          providerSource = 'session';
+          try {
+            const connection = await resolveUserModelConnection(storageManager, normalizedProvider, useModelProxy,
+              useModelProxy ? endpointId : undefined, explicitModel, true);
+            catalogConnectionId = connection.routing_connection_id ?? connection.id;
+          } catch {
+            const detail = `No eligible ${normalizedProvider} connection could be selected on this employee for ${explicitModel}.`;
+            return {
+              status: 422,
+              body: { success: false, code: 'MODEL_UNAVAILABLE', model: explicitModel, reason: 'route_unavailable',
+                availableModels: discovery.availableModels.filter(candidate => candidate !== explicitModel), error: detail },
+            };
+          }
+        }
+      } catch {
+        return { status: 503, body: { success: false, code: 'MODEL_UNAVAILABLE', model: explicitModel,
+          reason: 'discovery_unavailable', error: 'Could not verify model eligibility on this employee.' } };
+      }
+    }
     let normalizedModel: string | null = null;
-    if (model && model.trim()) {
-      normalizedModel = model.trim();
+    if (explicitModel) {
+      normalizedModel = explicitModel;
     } else if (resolvedAgentProviderSettings.chatModel) {
       normalizedModel = resolvedAgentProviderSettings.chatModel;
     } else {
@@ -250,6 +300,27 @@ export async function initializeAgentSession(
         normalizedModel = resolveProviderModelSelection(normalizedProvider, null) ?? null;
       }
       normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
+    }
+
+    if (useDeviceModelConnection && normalizedModel) {
+      const rejectModel = (status: number, reason: string, detail: string, availableModels: string[] = []) => ({
+        status,
+        body: {
+          success: false,
+          code: 'MODEL_UNAVAILABLE',
+          provider: normalizedProvider,
+          model: normalizedModel,
+          reason,
+          availableModels,
+          error: availableModels.length ? `${detail} Available on this connection: ${availableModels.join(', ')}.` : detail,
+        },
+      });
+      const catalog = await readCustomerModelCatalog(catalogConnectionId).catch(() => null);
+      if (!catalog) return rejectModel(503, 'discovery_unavailable', 'Could not verify the selected model catalog on this employee.');
+      if (!catalog.models.some(entry => entry.provider === normalizedProvider && entry.id === normalizedModel)) {
+        const availableModels = [...new Set(catalog.models.map(entry => entry.id))].sort();
+        return rejectModel(422, 'model_unavailable', `${normalizedModel} is not listed for ${normalizedProvider} on the selected connection.`, availableModels);
+      }
     }
 
     const toolIdsSnapshot = buildToolIdsSnapshot(resolvedAgentConfig);
@@ -296,6 +367,7 @@ export async function initializeAgentSession(
         visionModel: normalizedModel,
       },
       providerSource,
+      ...(useDeviceModelConnection ? { modelConnectionSource: 'device' as const } : {}),
       visionProviderSource: providerSource,
       createdAt: now,
       updatedAt: now,
