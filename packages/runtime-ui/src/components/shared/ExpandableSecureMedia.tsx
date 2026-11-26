@@ -54,7 +54,7 @@ function ensureExpandableMediaDialogHost(): void {
   openMediaHostRoot.render(<ExpandableMediaDialogHost />);
 }
 
-const MediaAssetDialog = memo(function MediaAssetDialog({
+export const MediaAssetDialog = memo(function MediaAssetDialog({
   isOpen,
   onClose,
   src,

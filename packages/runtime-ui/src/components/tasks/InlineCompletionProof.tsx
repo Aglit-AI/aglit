@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { SessionTodoProof } from '@aglit-ai/types';
 import { SecureImage, SecureVideo } from '../shared/SecureMedia';
 import { useProofAssetUrl } from '../shared/useProofAssetUrl';
-import { openExpandableMediaDialog } from '../shared/ExpandableSecureMedia';
+import { MediaAssetDialog } from '../shared/ExpandableSecureMedia';
 
 function ProofLoadError({ onFailure }: { onFailure: () => void }) {
   useEffect(onFailure, [onFailure]);
@@ -29,6 +29,7 @@ export function CompletionProofThumbnail({ proof, src: uri, failed, onRetry }: {
   proof: SessionTodoProof; src?: string; failed?: boolean; onRetry(): void;
 }) {
   const [mediaFailed, setMediaFailed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const failMedia = useCallback(() => setMediaFailed(true), []);
   useEffect(() => setMediaFailed(false), [uri]);
   const asset = proof.assetUri ?? '';
@@ -43,10 +44,12 @@ export function CompletionProofThumbnail({ proof, src: uri, failed, onRetry }: {
     {failed || mediaFailed ? unavailable : !uri ? <p role="status" className="min-h-11 p-2 text-xs">Loading proof…</p> : <>
       <button type="button" aria-label={`Enlarge proof: ${title}`} title={title}
         className="block min-h-11 w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-        onClick={() => openExpandableMediaDialog({ src: uri, kind: video ? 'video' : 'image', title, closeOnImageClick: true })}>
+        onClick={() => setExpanded(true)}>
         {video ? <SecureVideo src={uri} onError={failMedia} muted playsInline preload="metadata" className="pointer-events-none block h-auto max-h-40 w-full object-contain" /> :
           <SecureImage src={uri} alt={title} className="block h-auto max-h-40 w-full object-contain" errorFallback={<ProofLoadError onFailure={failMedia} />} />}
       </button>
+      {expanded && <MediaAssetDialog isOpen onClose={() => setExpanded(false)} src={uri}
+        kind={video ? 'video' : 'image'} title={title} closeOnImageClick />}
       {!video && <span className="sr-only">Click the enlarged image again or press Escape to close.</span>}
     </>}
   </div>;
