@@ -176,6 +176,9 @@ class NativeSessionStore {
     }
     static async open(options) {
         const store = new NativeSessionStore(options.employeeId, options.deviceId, options.state, options.persistence, options.runner, options.uuid, options.timing ?? (() => ({ mark() { } })), options.approvalTimeoutMs ?? 600000);
+        // Who types into this store's composer. Without it the shared timeline labels the
+        // user's own messages "Unknown sender".
+        store.userAuthor = options.userAuthor;
         const saved = await options.persistence.load();
         let recoveredInterruption = false;
         if (saved != null) {
@@ -505,6 +508,12 @@ class NativeSessionStore {
             Object.assign(conversation.sessionContext, { taskId: task.id, taskName: task.name, ticketId: task.ticketId, titleSource: 'task' });
         });
     }
+    userAuthorMetadata() {
+        const author = this.userAuthor?.();
+        return author && author.kind === 'user' && typeof author.id === 'string' && author.id && typeof author.displayName === 'string' && author.displayName
+            ? { author: { kind: 'user', id: author.id, displayName: author.displayName, ...(typeof author.email === 'string' && author.email ? { email: author.email } : {}) } }
+            : {};
+    }
     conversation(sessionId) { return restore(this.entry(sessionId).conversation); }
     getChatTitle(sessionId) { return this.entry(sessionId).conversation.title; }
     chatProviderSettings(sessionId) { return clone(this.entry(sessionId).conversation.sessionContext.providerSettings ?? {}); }
@@ -767,7 +776,7 @@ class NativeSessionStore {
         if (!lane || lane.closed || (!attachments?.length && lane.runner && !lane.runner.followUp)) throw new Error('The running provider cannot receive follow-ups');
         if (lane.pending.length >= 32) throw new Error('Too many pending follow-ups');
         const message = { id: this.uuid(), role: 'user', content: text, timestamp: new Date(), sessionId,
-            status: 'sent', clientMessageId: clientMessageId ?? this.uuid(), metadata: { nativeDelivery: 'pending' }, ...(attachments?.length ? { attachments } : {}) };
+            status: 'sent', clientMessageId: clientMessageId ?? this.uuid(), metadata: { nativeDelivery: 'pending', ...this.userAuthorMetadata() }, ...(attachments?.length ? { attachments } : {}) };
         // Reserve ordering before persistence yields. The active owner waits for this tail.
         lane.pending.push(message);
         let saved, saveFailed;
@@ -838,7 +847,8 @@ class NativeSessionStore {
         let stopped = false;
         let eventWrites = Promise.resolve();
         try {
-            const message = { id: this.uuid(), role: 'user', content: text, timestamp: new Date(), sessionId, status: 'sent', ...(clientMessageId ? { clientMessageId } : {}), ...(attachments?.length ? { attachments } : {}) };
+            const authored = this.userAuthorMetadata();
+            const message = { id: this.uuid(), role: 'user', content: text, timestamp: new Date(), sessionId, status: 'sent', ...(clientMessageId ? { clientMessageId } : {}), ...(attachments?.length ? { attachments } : {}), ...(authored.author ? { metadata: authored } : {}) };
             await this.mutate(() => {
                 const entry = this.entry(sessionId), conversation = entry.conversation;
                 entry.interrupted = true;

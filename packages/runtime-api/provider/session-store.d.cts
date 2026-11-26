@@ -83,6 +83,8 @@ export declare class NativeSessionStore {
         uuid(): string;
         timing?: () => SessionTurnTiming;
         approvalTimeoutMs?: number;
+        /** The person typing into this store's composer; saved as each user message's author. */
+        userAuthor?: () => { kind: 'user'; id: string; displayName: string; email?: string } | undefined;
     }): Promise<NativeSessionStore>;
     publishLiveStream(sessionId: string, stream: LiveStream): void;
     subscribe(listener: (event: NativeSessionEvent) => void): () => void;
