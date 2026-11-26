@@ -9,6 +9,10 @@ function commandGroups(positionals) {
       return [group+'-'+action, ...(argument ? [argument] : [])];
     throw Error('Use aglit '+group+' '+(group === 'access' ? [...management[group], 'codes'] : management[group]).join('|')+(group === 'tasks' ? ' [TASK_ID]' : '')+'. Run aglit --help.');
   }
+  if (group === 'passwords') {
+    if (['list','fill'].includes(action) && positionals.length === 2) return ['passwords-'+action];
+    throw Error('Use aglit passwords list [--query TEXT], or aglit passwords fill with one target: --tab TAB_ID --selector CSS [--origin ORIGIN] [--website SITE] [--account NAME], --app APP_ID --window WINDOW_ID --website SITE [--account NAME], or --prompt.');
+  }
   if (group === 'approvals') {
     if (action === 'list' && positionals.length === 2) return ['approvals-list'];
     if (['approve','reject'].includes(action) && argument && positionals.length === 3) return ['approvals-'+action, argument];

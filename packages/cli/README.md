@@ -509,6 +509,34 @@ original Console approval UI, or the native `p1_approvals` tool with its genuine
 caller context. Native self-approval and any required authentication still apply;
 a caller-supplied chat ID or environment variable is not approval authority.
 
+### Passwords
+
+```sh
+aglit passwords list
+aglit passwords list --query google
+aglit passwords fill --tab TAB_ID --selector 'input[type=password]' --origin https://accounts.google.com
+aglit passwords fill --app APP_ID --window WINDOW_ID --website SITE --account NAME
+aglit passwords fill --prompt
+```
+
+`aglit passwords fill` asks this computer to enter a saved password into one
+exact target: a browser tab's password field, a Mac app window, or a waiting
+macOS password prompt. The command names the account and the target. Desktop
+reads the saved value and enters it. The command prints only success or a
+reason; it never prints, receives or stores the password. `passwords list`
+shows saved account names, never values.
+
+Without `--account`, the one saved account for the site is used; if several
+are saved, the command lists their names and stops. A browser fill works only
+on the site the credential was saved for. Pass `--chat CHAT_ID` for the chat
+that owns the browser tab; an agent's terminal supplies it automatically.
+
+A caller that is not a person may be held for approval. The approval appears
+in the Aglit app on this computer and is answered there. The command waits up
+to `--timeout` seconds (120 by default), then reports that it is still
+waiting. Sign-ins that have no password, such as an emailed code, are not
+covered.
+
 ### Soul
 
 ```sh
