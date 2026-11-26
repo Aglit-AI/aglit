@@ -522,16 +522,15 @@ async function rebuild(){
     throw Object.assign(Error('Source compilation failed; this folder follows commits, so there is no committed fallback. Waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail});
    // One agent's broken uncommitted work must not hold every committed change
    // back from Dev. The working-tree build is retried on the next change.
-   const {prepareCommittedSource}=require('./committed-source-snapshot.cjs');
-   const snapshot=prepareCommittedSource({source,root});
+   const commit=execFileSync('/usr/bin/git',['-C',source,'rev-parse','--verify','HEAD^{commit}'],{encoding:'utf8'}).trim();
    const selectedEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
-   if(committedSourceOf(path.resolve(path.dirname(selectedEntry),'../..'))===snapshot.commit)
-    throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' already serving'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit:snapshot.commit,serving:true});
+   if(committedSourceOf(path.resolve(path.dirname(selectedEntry),'../..'))===commit)
+    throw Object.assign(Error('Working-tree build failed; committed source '+commit.slice(0,10)+' already serving'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit,serving:true});
    fs.rmSync(inputFile,{force:true});
-   if(snapshot.commit===failedCommittedSource)
-    throw Object.assign(Error('Working-tree build failed; committed source '+snapshot.commit.slice(0,10)+' also fails to build; waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit:snapshot.commit});
+   if(commit===failedCommittedSource)
+    throw Object.assign(Error('Working-tree build failed; committed source '+commit.slice(0,10)+' also fails to build; waiting for a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail,commit});
    const fallbackAt=performance.now()+buildCooldownMs;
-   const message='Working-tree build failed; cooling down before compiling committed source '+snapshot.commit.slice(0,10);
+   const message='Working-tree build failed; cooling down before preparing committed source '+commit.slice(0,10);
    log(message);
    writeStatus({state:'waiting',message});
    while(!closing&&!manualRebuildPending&&performance.now()<fallbackAt)
@@ -542,14 +541,17 @@ async function rebuild(){
     return;
    }
    if(closing||manualRebuildPending)return;
-   log('Compiling committed source '+snapshot.commit.slice(0,10));
    writeStatus({state:'building'});
-   buildBase=snapshot.snapshot;fallbackCommit=snapshot.commit;
+   log('Preparing committed source '+commit.slice(0,10));
+   const {prepareCommittedSource}=require('./committed-source-snapshot.cjs');
+   const {snapshot}=prepareCommittedSource({source,root,commit});
+   log('Compiling committed source '+commit.slice(0,10));
+   buildBase=snapshot;fallbackCommit=commit;
    try{await compile(buildBase);}
    catch(error){
     if(error.code!=='AGLIT_SOURCE_COMPILE_FAILED')throw error;
-    failedCommittedSource=snapshot.commit;
-    throw Object.assign(Error('Committed source '+snapshot.commit.slice(0,10)+' also fails to build; running app preserved until a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail??workingTreeDetail,commit:snapshot.commit});
+    failedCommittedSource=commit;
+    throw Object.assign(Error('Committed source '+commit.slice(0,10)+' also fails to build; running app preserved until a source change'),{code:'AGLIT_COMMITTED_SOURCE_CURRENT',detail:error.detail??workingTreeDetail,commit});
    }
    fs.writeFileSync(path.join(directory,'committed-source.json'),JSON.stringify({commit:fallbackCommit}),{mode:0o600});
   }
