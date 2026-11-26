@@ -1089,18 +1089,31 @@ more files and 1.9 MB of stand-alone tooling under `scripts/`, and a
 | 2026-11-26 | `e6cd072978` | Managed flavor, controller: Mac adoption, Windows VirtualBox and Hyper-V viewers and recovery, employee restore and prepare modes and every `adopted` branch out of `customer-controller-main.ts` (924 to 746 lines); managed methods out of `customer-windows-guest-runtime.ts`; 12 unreachable files deleted. 15 files, 1,246 lines removed. |
 | 2026-11-26 | `2b0f7f02ac` | Managed flavor, Mac adoption: managed branches folded out of `local-mac-guest.ts`; `customer-managed-mac-adoption.ts`, its Pipeline custody adapter and contract deleted. 6 files, 587 lines removed. |
 | 2026-11-26 | `ab7bd78802` | Removed the broken root script `restore:managed-mac` and the paragraph describing it. |
+| 2026-11-26 | `fef61a9f86` | Release check and qualification, controller: the `--aglit-public-release-check` mode and mount, the download observer and the public qualification run; the last managed VirtualBox methods and `verifyPublicRelease` in the Windows runtime and setup; 12 unreachable files deleted (the remaining `customer-windows-managed-*` and `customer-windows-release-*`). 15 files, 1,638 lines removed. |
+| 2026-11-26 | `3160029eb1` | Qualification hooks out of `customer-setup-main.ts` (consent, `invokeQualification`, `readDownloadObservation`). |
+| 2026-11-26 | `efc2ec8bde` | Qualification hooks out of `customer-windows-setup-main.ts` and the qualification profile out of `customer-host-package.ts`; `customer-download-observer.ts` and `customer-windows-qualification-media.ts` deleted. |
 
 Checks for each code commit: the pre-merge compile check over five projects (0 new type errors)
-and an esbuild bundle of every Host entry (387 source inputs before phase 1b, 368 now). Real
-builds: the Staging Host Pipeline's Mac App Store and Windows builds both passed at
-`2131af1f67`, which contains `dd3a433f8f` and all of phase 1a. No Host run has built
-`e6cd072978` or later yet. Not run: a development Host on Mac.
+and an esbuild bundle of every Host entry (387 source inputs before phase 1b, 347 now). From
+`e6cd072978` on they ran on Miki in a private copy of the checkout, after both checks were
+reproduced there for `dd3a433f8f`. From the managed cuts on, the Host production compile
+(`node packages/host-app/scripts/build.cjs`, the compile stage of the Store build) was also
+run on the exact tree: it passed at `b810394972` (3,083,770 bytes), and for `fef61a9f86`,
+`3160029eb1` and `efc2ec8bde` (2,829,444 bytes after the last). Across phase 1b so far the two
+Host packages lost about 6,000 lines in 60 files.
 
-Still to remove for the managed flavor, because the public release check imports it: the
-managed release verification (`customer-windows-managed-release*.ts`, `managed-public-release-tools*`),
-the VirtualBox binding and bridge (`customer-windows-managed-vbox*.ts`, `customer-windows-managed-hyperv.ts`),
-`admitManagedVBox` and `verifyManagedPublicReleaseTools` in `customer-windows-guest-runtime.ts`,
-and the bridge-audit module that only adopted hosts mounted. They go with the next cut.
+Real builds: the Staging Host Pipeline's Mac App Store and Windows builds both passed at
+`2131af1f67`, which contains `dd3a433f8f` and all of phase 1a, and at `a5851f1ba6`. No Host
+run has built `e6cd072978` or later: the Pipeline controller stopped fetching at
+`a5851f1ba6`. The next flavor is held until a full Host run, Mac App Store and Windows, passes
+on these commits. Not run: a development Host on Mac, and any Windows setup in a Store build.
+
+Left of these two flavors, to go with the warm-update cut because the direct Windows update
+still calls them: `readDownloadObservation` and the maintenance-receipt guard in
+`customer-windows-setup-main.ts`, `customer-download-guest-observation.ts`, and the
+`customer-download-*` and `customer-public-release-check` contracts in `host-setup-shared`.
+The bridge-audit module that only adopted hosts mounted is now unimported except for a type
+in `customer-host-sdk.ts`.
 
 ## Appendix A. Host tooling under `scripts/`
 
