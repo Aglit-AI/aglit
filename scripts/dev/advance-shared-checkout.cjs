@@ -5,6 +5,7 @@
 //
 //   node scripts/dev/advance-shared-checkout.cjs <commit>            # target must contain HEAD
 //   node scripts/dev/advance-shared-checkout.cjs --merge origin/master  # merge it in, then advance
+//   --partial                      apply safe files even while other files wait
 //   --dry-run                      print the plan only
 //   --resolve <path>=<file>        committed content for a path that conflicts in the merge
 //                                  (<file> "-" deletes it); never include others' uncommitted edits
@@ -34,10 +35,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ZERO, createGit, repoRoot, changedEntries, diskState, mergeBlobs, writeIndexInfo, acquireLock,
-  leaseConflicts, describeLease, publishedBase } = require('./git-shared-checkout.cjs');
+  leaseConflicts, describeLease, publishedBase, appliedChanges, recordAppliedPaths } = require('./git-shared-checkout.cjs');
 
 function parseArgs(argv) {
-  const opts = { dryRun: false, merge: null, target: null, leaseId: null, resolutions: {}, localResolutions: {} };
+  const opts = { partial: false, dryRun: false, merge: null, target: null, leaseId: null, resolutions: {}, localResolutions: {} };
   const pair = (value, into) => {
     const split = String(value).indexOf('=');
     if (split < 1) throw Error(`Expected <path>=<file>, got ${value}`);
@@ -46,7 +47,8 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--dry-run') opts.dryRun = true;
+    if (arg === '--partial') opts.partial = true;
+    else if (arg === '--dry-run') opts.dryRun = true;
     else if (arg === '--merge') opts.merge = argv[++i];
     else if (arg === '--lease') opts.leaseId = argv[++i];
     else if (arg === '--resolve') pair(argv[++i], opts.resolutions);
@@ -137,14 +139,16 @@ function mergeCommit(git, head, ref, branch, resolutions = {}) {
 
 /** Plan (and unless dryRun, apply) an advance. Never throws for conflicts: they are returned. */
 function advanceSharedCheckout({ root, merge = null, target: targetRef = null, dryRun = false, resolutions = {},
-  localResolutions = {}, leaseId = null, hooks = true, label } = {}) {
+  localResolutions = {}, leaseId = null, hooks = true, label, partial = false } = {}) {
   const git = createGit(root, {}, { hooks });
   const gitDir = path.resolve(root, git.text(['rev-parse', '--git-dir']));
   const branch = git.text(['symbolic-ref', '-q', 'HEAD']);
   const release = dryRun ? () => {} : acquireLock(gitDir, 'aglit-advance.lock');
+  let releaseLeases = () => {};
   try {
+    if (!dryRun) releaseLeases = acquireLock(gitDir, 'aglit-lease.lock');
     const head = git.text(['rev-parse', 'HEAD']);
-    const result = { branch, head, target: head, plan: [], conflicts: [], autoResolved: [], advanced: false };
+    const result = { branch, head, target: head, plan: [], conflicts: [], autoResolved: [], advanced: false, applied: [] };
     if (merge) {
       const merged = mergeCommit(git, head, merge, branch, resolutions);
       result.autoResolved.push(...merged.autoResolved);
@@ -159,12 +163,16 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
     if (result.target === head) return result;
 
     const { plan, conflicts } = result;
-    for (const entry of changedEntries(git, head, result.target)) {
+    for (const entry of appliedChanges(git, gitDir, head, result.target)) {
       if (entry.oldMode === '160000' || entry.newMode === '160000') {
         conflicts.push({ path: entry.path, reason: 'submodule change; update it by hand', kind: 'local' });
         continue;
       }
       const disk = diskState(git, root, entry.path);
+      // Already hydrated: retain local edits without rewriting or re-merging.
+      if (entry.oldBlob === entry.newBlob && entry.oldMode === entry.newMode) {
+        plan.push({ ...entry, action: 'index', disk }); continue;
+      }
       const atOld = entry.status === 'A' ? disk === null : disk?.blob === entry.oldBlob && disk.mode === entry.oldMode;
       const atNew = entry.status === 'D' ? disk === null : disk?.blob === entry.newBlob && disk.mode === entry.newMode;
       if (atNew) { plan.push({ ...entry, action: 'index', disk }); continue; }
@@ -198,9 +206,13 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
     }
     const writes = plan.filter(item => item.action !== 'index').map(item => item.path);
     for (const lease of leaseConflicts(gitDir, [...writes, ...conflicts.map(item => item.path)], leaseId)) {
-      conflicts.push({ path: lease.paths.join(', '), kind: 'lease', reason: describeLease(lease) });
+      for (const file of lease.paths.filter(file => writes.includes(file) || conflicts.some(item => item.path === file))) {
+        conflicts.push({ path: file, kind: 'lease', owner: lease.owner, reason: describeLease(lease, [file]) });
+      }
     }
-    if (conflicts.length || dryRun) return result;
+    const blocked = new Set(conflicts.map(item => item.path));
+    if (dryRun || (conflicts.length && !partial)) return result;
+    const safePlan = plan.filter(item => !blocked.has(item.path));
 
     // Nothing written yet. Re-check every path before writing so an edit that
     // landed while we planned is never overwritten.
@@ -208,18 +220,24 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
       const now = diskState(git, root, item.path);
       return (now?.blob ?? null) === (item.disk?.blob ?? null) && (now?.mode ?? null) === (item.disk?.mode ?? null);
     };
-    for (const item of plan) {
-      if (!unchanged(item)) throw Error(`${item.path} changed while planning; nothing was written. Run again.`);
+    for (const item of safePlan) {
+      if (!unchanged(item)) {
+        if (!partial) throw Error(`${item.path} changed while planning; nothing was written. Run again.`);
+        blocked.add(item.path);
+        conflicts.push({ path: item.path, kind: 'local', reason: 'saved during advance; retry next publication' });
+      }
     }
     const indexLines = [];
     let written = 0;
-    for (const item of plan) {
+    for (const item of safePlan) {
+      if (blocked.has(item.path)) continue;
       const full = path.join(root, item.path);
       // Agents keep saving while earlier files are written, so check each file again
       // right before replacing it. Files already written hold exactly their planned
       // content (the target version, or a clean merge of it), so stopping here is
       // safe: the branch and index stay put and the next advance picks them up.
       if (item.action !== 'index' && !unchanged(item)) {
+        if (partial) { conflicts.push({ path: item.path, kind: 'local', reason: 'saved during advance; retry next publication' }); continue; }
         throw Error(`${item.path} changed while advancing; ${written} file(s) already hold the new version and the branch did not move. Run again.`);
       }
       if (item.action !== 'index') written++;
@@ -238,19 +256,24 @@ function advanceSharedCheckout({ root, merge = null, target: targetRef = null, d
           // Last look with the new content ready, so the window is one rename wide.
           if (!unchanged(item)) {
             fs.rmSync(temp, { force: true });
+            if (partial) { conflicts.push({ path: item.path, kind: 'local', reason: 'saved during advance; retry next publication' }); continue; }
             throw Error(`${item.path} changed while advancing; ${written - 1} file(s) already hold the new version and the branch did not move. Run again.`);
           }
           fs.renameSync(temp, full);
         }
       }
+      recordAppliedPaths(gitDir, [{ path: item.path, blob: item.newBlob, mode: item.newMode, commit: result.target }]);
+      result.applied.push(item.path);
       indexLines.push(item.status === 'D' ? `0 ${ZERO}\t${item.path}` : `${item.newMode} ${item.newBlob}\t${item.path}`);
     }
+    if (conflicts.length) return result;
     writeIndexInfo(git, indexLines);
     git.run(['update-index', '-q', '--refresh'], { allowFail: true });
     git.run(['update-ref', '-m', `advance-shared-checkout: ${label ?? merge ?? targetRef}`, branch, result.target, head]);
     result.advanced = true;
     return result;
   } finally {
+    releaseLeases();
     release();
   }
 }

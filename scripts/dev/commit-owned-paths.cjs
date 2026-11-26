@@ -154,7 +154,7 @@ function main() {
         git.run(['update-ref', remoteRef, commit, tip], { allowFail: true });
         recordPublications(gitDir, published.map(entry => ({ ...entry, commit })));
         console.log(`Pushed ${commit} to ${opts.remote}/${opts.branch}.`);
-        console.log('The shared checkout is not moved; its integration owner advances it with advance-shared-checkout.cjs.');
+        require('./advance-published-paths.cjs').advancePublishedPaths({ root, commit, branch: opts.branch, leaseId: opts.leaseId });
         return;
       }
       console.log(`  push rejected (attempt ${attempt}): ${String(push.stderr).trim().split('\n').pop()}; rebuilding on the new tip`);

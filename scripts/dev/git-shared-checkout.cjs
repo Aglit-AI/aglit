@@ -268,14 +268,60 @@ function recordPublications(gitDir, entries) {
  * is newer than `head` and already part of `tip`; otherwise null (HEAD is the base).
  */
 function publishedBase(git, gitDir, file, head, tip) {
-  const entry = readPublications(gitDir)[file];
-  if (!entry || !/^[a-f0-9]{40}$/.test(entry.commit ?? '') || !/^[a-f0-9]{40}$/.test(entry.mine ?? '')) return null;
+  const publication = readPublications(gitDir)[file];
+  const applied = readAppliedPaths(gitDir)[file];
+  const entries = [publication, applied && { mine: applied.blob, commit: applied.commit, at: applied.at }]
+    .filter(Boolean).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const ancestor = (a, b) => git.run(['merge-base', '--is-ancestor', a, b], { allowFail: true }).status === 0;
-  if (ancestor(entry.commit, head) || !ancestor(entry.commit, tip)) return null;
-  return git.run(['cat-file', '-e', entry.mine], { allowFail: true }).status === 0 ? entry.mine : null;
+  for (const entry of entries) {
+    if (!/^[a-f0-9]{40}$/.test(entry.commit ?? '') || !/^[a-f0-9]{40}$/.test(entry.mine ?? '')) continue;
+    if (ancestor(entry.commit, head) || !ancestor(entry.commit, tip)) continue;
+    if (git.run(['cat-file', '-e', entry.mine], { allowFail: true }).status === 0) return entry.mine;
+  }
+  return null;
+}
+
+// Per-file incoming bases already installed while HEAD waits on other paths.
+// Missing state is normal; malformed state must fail closed, never forget a base.
+const APPLIED_PATHS = 'aglit-applied-paths.json';
+function readAppliedPaths(gitDir) {
+  try { return JSON.parse(fs.readFileSync(path.join(gitDir, APPLIED_PATHS), 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
+}
+function recordAppliedPaths(gitDir, entries) {
+  const data = readAppliedPaths(gitDir);
+  let changed = false;
+  for (const entry of entries) {
+    const previous = data[entry.path];
+    if (previous?.blob === entry.blob && previous?.mode === entry.mode) continue;
+    data[entry.path] = { ...entry, at: new Date().toISOString() };
+    changed = true;
+  }
+  if (!changed) return;
+  const file = path.join(gitDir, APPLIED_PATHS);
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(data));
+  fs.renameSync(temp, file);
+}
+function appliedChanges(git, gitDir, head, target) {
+  const entries = new Map(changedEntries(git, head, target).map(entry => [entry.path, entry]));
+  for (const [file, applied] of Object.entries(readAppliedPaths(gitDir))) {
+    if (git.run(['merge-base', '--is-ancestor', applied.commit, head], { allowFail: true }).status === 0) continue;
+    if (git.run(['merge-base', '--is-ancestor', applied.commit, target], { allowFail: true }).status !== 0) {
+      throw Error(`Applied base for ${file} is outside incoming history; reconcile explicitly`);
+    }
+    const line = git.text(['ls-tree', target, '--', file]);
+    const fields = line ? line.split(/\s+/) : null;
+    const newMode = fields?.[0] ?? '000000', newBlob = fields?.[2] ?? ZERO;
+    // Include reversions to HEAD too: they are absent from HEAD..target.
+    entries.set(file, { path: file, oldMode: applied.mode, oldBlob: applied.blob,
+      newMode, newBlob, status: applied.blob === ZERO ? 'A' : newBlob === ZERO ? 'D' : 'M' });
+  }
+  return [...entries.values()];
 }
 
 module.exports = {
+  readAppliedPaths, recordAppliedPaths, appliedChanges,
   GIT, ZERO, createGit, repoRoot, changedEntries, diskState, mergeBlobs, writeIndexInfo, acquireLock,
   listLeases, leaseConflicts, describeLease, acquireLease, releaseLease, staleFiles,
   recordPublications, publishedBase, waitForLock,
