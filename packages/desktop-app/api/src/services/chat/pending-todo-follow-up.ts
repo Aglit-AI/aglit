@@ -238,7 +238,7 @@ export async function queuePendingTodoFollowUp(options: {
   if (mailbox.hasPending(sessionId)) return false;
   const state = readPendingTodoFollowUpState(sessionPath, stateOptions);
   if (!state) {
-    if (!options.failure && options.escalate) await escalateStalledTodos(options);
+    if (options.escalate) await escalateStalledTodos(options);
     return false;
   }
   const blocker = await options.readBlocker?.().catch(() => null);
