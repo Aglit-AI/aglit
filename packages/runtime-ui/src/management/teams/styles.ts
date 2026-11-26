@@ -13,6 +13,7 @@ export const navigationStyle = `
 
 
 export const teamLayoutStyle = `
+.team-dialog-note{margin:0;padding:8px 10px;border:1px solid rgb(var(--aglit-color-warning-rgb,133 77 14) / .45);border-radius:8px;background:rgb(var(--aglit-color-warning-rgb,133 77 14) / .1);color:var(--ink)}
 main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}main header>div:first-child{min-width:0}main header .refresh-tools{padding-top:3px}
 .team-list details+details{border-top:1px solid var(--line)}
 .team-list details>summary{list-style:none;cursor:pointer}

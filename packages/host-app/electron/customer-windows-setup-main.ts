@@ -4,9 +4,6 @@ import type {CustomerLocalDetection,CustomerLocalProvider} from '../../host-setu
 import type {WindowsSourceDependencies} from './customer-windows-development-contract';
 import {customerWindowsStoreMode} from './customer-host-package';
 import type { CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
-import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
-import {CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA} from './customer-download-guest-observation';
-import type {CustomerDownloadQualification} from './customer-download-observer';
 import { admitComputerSetupResources, readComputerSetupResources, readHostFreeGB } from './customer-computer-resources';
 import {customerMiniComputerLauncher} from './customer-mini-computer-menu';
 import {customerMiniComputerDeleted,customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
@@ -16,8 +13,7 @@ import type {CustomerWindowsDevelopmentApplication} from './customer-windows-gue
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import type {CustomerHostVmCloseIntent} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { bootstrapCustomerHostComputer, canOpenCustomerHostProduct } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
-import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
-import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
+import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { createCustomerWindowsRecordStorage } from './customer-windows-record-storage';
 import { recordComputerSetupTerms } from './customer-computer-setup-terms';
 import fs from 'node:fs';
@@ -47,7 +43,6 @@ const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm'
 export function mountCustomerWindowsFirstPartySetup(deps: {
   profile?: string;
   registerIpc?: boolean;
-  qualification?():Promise<CustomerDownloadQualification|null>;
   backgroundVm?: true;
   developmentArgs?:readonly string[];
   developmentRenewalCheck?:boolean;
@@ -66,13 +61,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false,closingRequests=false;
   const pendingRequests=new Set<Promise<unknown>>();
-  let qualificationOperation:CustomerDownloadQualification|undefined;
-  const qualificationConsent=async()=>{
-    if(!qualificationOperation)return false;
-    if(await deps.qualification?.()!==qualificationOperation)throw Error('Original native qualification changed');
-    await qualificationOperation.assert();return true;
-  };
-  const installationMedia=createCustomerWindowsQualificationMedia(async()=>await deps.qualification?.()??null);
   let detectedAccounts: CustomerLocalDetection[] = [];
   let modelAccounts: CustomerModelAccountView[] = [];
   let nativeValidation: CustomerLocalNativeValidation | undefined;
@@ -83,11 +71,11 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const assertRuntime = () => {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
-  const assertWindow = (allowQualification=true) => {
+  const assertWindow = () => {
     assertRuntime();if(closingRequests)throw Error('Original Host connection is closing');
     if(deps.active?.()===false)throw Error('Standby cannot change original native setup');
     const window = deps.window();
-    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(allowQualification&&qualificationOperation||isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL()) || isCustomerHostLocalVmSettingsEntry(window.webContents.getURL(),entry)))
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL()) || isCustomerHostLocalVmSettingsEntry(window.webContents.getURL(),entry)))
       throw new Error('Open local setup to continue');
     return window;
   };
@@ -138,7 +126,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     assertRuntime, protectedStorage: localStorage,
     assertEnrolledVm: vmId => setup.assertEnrolledVm(vmId),
     assertImportConsent: async (providers, vmId) => {
-      if(await qualificationConsent()){assertWindow();return;}
       assertWindow();
       if(deps.developmentImportConsent){
         if(!deps.backgroundVm || process.env.NODE_ENV!=='development')throw Error('Scoped development consent required');
@@ -228,7 +215,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       return configured;
     },
     assertConsent: async (action, vmId) => {
-      if(await qualificationConsent()){assertWindow();if(action!=='install-windows-in-mini-computer'||await installationMedia.licenseConfirmed())return;}
       if (action === 'open-mini-computer' || action === 'stop-mini-computer') { assertWindow(); return; }
       // The validated first-party Continue action already authorizes bootstrap.
       // Its transaction still verifies native enrollment before guest effects.
@@ -257,7 +243,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       if (result.response !== 1) throw new Error('Setup cancelled');
     },
-    installationMedia,
     downloadWindowsIso:signal=>openCustomerWindowsIsoDownload({window:assertWindow,signal}),
     selectWindowsIso: async () => {
       if (deps.developmentWindowsIso) { assertWindow(); return deps.developmentWindowsIso; }
@@ -504,18 +489,16 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     cancel: () => setup.cancelAndStop(),lifecycle:setup.lifecycle,getStartupCheckpoint:()=>setup.startupCheckpoint(),
   });
   const handleRequest = async (event:IpcMainInvokeEvent, request: unknown) => {
-    const window = assertWindow(false);
+    const window = assertWindow();
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
         !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
       throw new Error('Native setup requires its own main frame');
-    if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     return executeRequest(request);
   };
   const executeRequest=(request:unknown)=>{
     if(closingRequests)throw Error('Original Host connection is closing');
     const pending=(async()=>{
-    if(qualificationOperation)await qualificationConsent();
     assertWindow();
     if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Invalid Windows setup request');
     const fields = request as Record<string, unknown>;
@@ -536,7 +519,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       (event.senderFrame.url===entry||new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN);}catch{return false;}};
     if(!allowed()||deps.active?.()===false)throw Error('Original Host window required');
     const request=parseCustomerHostComputersRequest(input);assertRuntime();
-    if(request.action!=='list'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     const selected=customerSelectedMiniComputer(profile,assertRuntime),selectedId=selected.id??'original';
     if(request.action==='list'){
       const [draft,controls]=await Promise.all([choices.read(),setup.vmControls.state()]);assertRuntime();if(!allowed())throw Error('Original Host window changed');
@@ -597,50 +579,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (closed || closingRequests) return null;
       return Object.freeze({ kind: 'openvmm-consomme-v1' as const, owner });
     },
-    async invokeQualification(request:unknown){
-      const qualification=await deps.qualification?.();
-      if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');
-      await qualification.assert();
-      if(qualificationOperation||signIn||activation)throw Error('Finish the current setup step before qualification');
-      setup.assertSelectionIdle();
-      const action=request&&typeof request==='object'?(request as Record<string,unknown>).action:undefined;
-      if(!['state','detect-accounts','save','create-vm','activate-vm','check-native-setup','stop-vm'].includes(action as string))throw Error('Unsupported native qualification action');
-      qualificationOperation=qualification;
-      try{
-        if(action==='stop-vm'){
-          if(!Object.values(qualification.progress()).every(Boolean))throw Error('Complete original public proof before stopping its guest');
-          const state=await setup.getState(),draft=await choices.readReady(),vmId=state.vm.vmId;
-          if(state.vm.state!=='enrolled'||!vmId||!state.vm.configuration?.employeeId)throw Error('Original configured qualification guest required');
-          await setup.assertEnrolledVm(vmId);await qualification.assert();
-          const connection=await setup.getConnection();
-          if (typeof draft.primaryProvider !== 'string' || !draft.primaryProvider ||
-              typeof draft.model !== 'string' || !draft.model.trim())
-            throw Error('Select and save a model before release verification');
-          for(;;){
-            assertWindow();await qualificationConsent();await setup.assertEnrolledVm(vmId);
-            if((await setup.getState()).vm.vmId!==vmId)throw Error('Original qualification guest changed');
-            const observed=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit:qualification.sourceCommit,since:0,requireIdle:true});
-            assertWindow();await qualificationConsent();await setup.assertEnrolledVm(vmId);
-            if(acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.readReady()))throw Error('Original qualification choices changed');
-            if(acceptanceContract.matches(CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA,observed)){
-              if(observed.providerInvocations===0&&observed.webRtcSessions===0||observed.hostReadStartedAt>observed.hostReadCompletedAt||observed.hostReadCompletedAt>Date.now()||observed.hostReadCompletedAt-observed.hostReadStartedAt>60000)throw Error('Original native drain projection is inconsistent');
-              // Only the closed authenticated known-busy projection retries.
-              // Unknown work, transport failures and revoked custody still deny.
-              await new Promise<void>(resolve=>setTimeout(resolve,1000));continue;
-            }
-            if(observed.runtime?.employeeId!==state.vm.configuration.employeeId||observed.runtime.sessionState!=='completed'||!observed.runtime.nativeToolChecks)throw Error('Original completed qualification work required');
-            break;
-          }
-          await setup.assertEnrolledVm(vmId);await qualification.assert();
-          if((await setup.getState()).vm.vmId!==vmId)throw Error('Original qualification guest changed');
-        }
-        if(action==='create-vm'&&(request as {input?:unknown}).input===undefined){
-          if(!await installationMedia.licenseConfirmed())throw Error('Original Windows license acknowledgment required');
-          return await executeRequest({action,input:{accepted:true,termsVersion:computerSetupTerms.windows.version,media:'downloaded'}});
-        }
-        return await executeRequest(request);
-      }finally{qualificationOperation=undefined;}
-    },
     catalogStorage: choices.catalogStorage,
     assertSelectionIdle() { if (signIn || activation) throw Error('Finish the current setup step first'); setup.assertSelectionIdle(); },
     async describeComputer() {
@@ -653,13 +591,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     developmentInstallerConsole:()=>{assertRuntime();if(app.isPackaged)throw Error('Source installer console required');return setup.developmentInstallerConsole();},
     stopOriginalVm: (forHostClose = false) => setup.cancelAndStop(forHostClose),
     closeOriginalVm:async(intent:CustomerHostVmCloseIntent)=>{const previous=closingRequests;let saved=false;closingRequests=true;try{await joinOwnedSetup();await setup.closeOriginalVm(intent);saved=true;}finally{if((!saved||intent!=='host-close')&&!previous)closingRequests=false;}},
-    verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
-      assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
-      if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.employeeId||!draft)throw Error('Original configured Windows guest required');
-      const connection=await setup.getConnection(),result=await connection.verifyPublicRelease({...data,employeeId:state.vm.configuration.employeeId});
-      if(result.employeeId!==state.vm.configuration.employeeId||result.vmId!==connection.enrollment.vmId||result.provider!==draft.primaryProvider||result.model!==draft.model||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original release verification configuration changed');
-      assertRuntime();assertNoQualificationOwner();if((await setup.getState()).vm.configuration?.employeeId!==result.employeeId)throw Error('Original configured agent changed');return result;
-    },
     readDownloadObservation,
     refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!setup.refreshDevelopmentApplication)throw Error('Original development application refresh unavailable');const detach=connection.detach;if(typeof detach!=='function')throw Error('Original development connection detach unavailable');if(!await setup.refreshDevelopmentApplication(()=>detach.call(connection)))return connection;const updated=await setup.getConnection();if(!updated.openProductUi)throw Error('Original development product UI unavailable');return updated.openProductUi();},
     readDevelopmentRuntimeDiagnostics:(identityOnly=false,detail:'complete'|'native-tabs'='complete')=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly,false,false,false,detail);},
@@ -671,12 +602,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const observed = await readDownloadObservation(0, producerSourceCommit);
       return acceptanceContract.hash(acceptanceContract.canonical({configuration:observed.configuration, guest:observed.guest, employeeId:observed.runtime.employeeId}));
     }, detach); },
-    assertDownloadCleanup:async()=>{
-      // UI guestPower groups non-running states. Only the native resource
-      // snapshot's exact poweroff predicate proves shutdown for qualification.
-      const resources=await setup.readResources();
-      if(!resources.stopped)throw Error('Original Windows guest shutdown remains unconfirmed');
-    },
     openReadyProductUi:async()=>{
     assertRuntime();const state=await platformSetup.adapter.getSetupState(platformSetup.currentId(), new AbortController().signal);
     if(!canOpenCustomerHostProduct(state))return null;

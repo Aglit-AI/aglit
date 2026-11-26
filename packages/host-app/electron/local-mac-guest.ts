@@ -12,7 +12,6 @@ import * as path from 'path';
 import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
 import { customerViewerRequestHeaders, openCustomerViewerAuthorization, closeManagedViewerAuthorization, assertCustomerViewerAuthorizationLive } from './customer-managed-viewer-authorization';
-import { isManagedMacGuestActivation } from './customer-managed-mac-adoption';
 
 export type LocalMacGuestStatus = {
   mode: 'local' | 'remote';
@@ -225,10 +224,10 @@ export class LocalMacGuestController {
     let enrolled: LocalMacGuestOptions;
     try {
       if (generation !== this.generation) throw new Error('Customer guest activation revoked');
-      if (!isManagedMacGuestActivation(activation) && (
+      if (
         !isDisabledGuestEnv(process.env.AGLIT_MANAGED_DEVICE) ||
         !isDisabledGuestEnv(process.env.AGLIT_MANAGED_RUNTIME) || Boolean(process.env.AGLIT_MANAGED_DEVICE_ID)
-      )) throw new Error('Fresh guest control is available only on unmanaged macOS hosts');
+      ) throw new Error('Fresh guest control is available only on unmanaged macOS hosts');
       if (!activation.ownedVm) {
         if (!this.resolveTart) throw new Error('Verified native Tart installation required');
         this.tartExecutable = await this.resolveTart();
@@ -374,14 +373,13 @@ export class LocalMacGuestController {
       throw new Error('Tart guest did not obtain a private vmnet address');
     }
     const sshOptions = customerGuestSshOptions(options);
-    const managed = isManagedMacGuestActivation(this.activation!);
-    const identityCheck = managed ? undefined : spawnSync(
+    const identityCheck = spawnSync(
       'ssh',
       [...sshOptions, `${options.sshUser}@${guestIp}`,
         'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"'],
       { timeout: 12000, encoding: 'utf8' }
     );
-    if (identityCheck && identityCheck.status !== 0) {
+    if (identityCheck.status !== 0) {
       throw new Error(
         'Guest SSH trust failed or guest contains a pre-seeded managed device identity'
       );
@@ -498,14 +496,14 @@ export class LocalMacGuestController {
                 try {
                   health = JSON.parse(Buffer.concat(chunks).toString('utf8'));
                 } catch {}
-                if (response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)) resolve(true);
-                else if (!managed && [200, 503].includes(response.statusCode ?? 0) &&
+                if (response.statusCode === 200 && health.localGuestSafe === true) resolve(true);
+                else if ([200, 503].includes(response.statusCode ?? 0) &&
                   health.server === 'deploy-supervisor' && health.runtimeReady === false &&
                   (health.status === 'starting' || response.statusCode === 503 && health.status === 'unavailable')) {
                   // A starting supervisor has not established isolation yet. Keep
                   // checking original native custody; do not expose the viewer.
                   resolve(false);
-                } else reject(new Error(managed&&response.statusCode===503?'Guest API did not become healthy':'Guest is not an isolated, remote-disabled local guest'));
+                } else reject(new Error('Guest is not an isolated, remote-disabled local guest'));
               });
             });
             request.on('error', reject);
@@ -530,7 +528,7 @@ export class LocalMacGuestController {
     };
     await openOriginalTunnel();
     await this.assertActivation(generation);
-    if(!managed)await openCustomerViewerAuthorization(this.activation!,sshOptions,`${options.sshUser}@${guestIp}`,this.cancellation!.signal);
+    await openCustomerViewerAuthorization(this.activation!,sshOptions,`${options.sshUser}@${guestIp}`,this.cancellation!.signal);
     this.viewerAuthorized=true;
     await this.assertActivation(generation);
     this.token = randomBytes(32);
@@ -573,12 +571,11 @@ export class LocalMacGuestController {
       const upstream = http.request(
         { socketPath:sourceUi ? sourceUiSocket : socketPath, path:sourceUi ? request.url!.slice(CUSTOMER_HOST_SOURCE_UI_PREFIX.length) : request.url, method: request.method, headers },
         guestResponse => {
-          if(managed&&guestResponse.statusCode===401&&typeof headers['x-aglit-sdk-authorization']==='string')denyViewerConnection();
           response.writeHead(guestResponse.statusCode || 502, guestResponse.headers);
           guestResponse.pipe(response);
         }
       );
-      upstream.on('error', () => {if(managed&&!response.destroyed)denyViewerConnection();if(!response.headersSent)response.writeHead(502);response.end();});
+      upstream.on('error', () => {if(!response.headersSent)response.writeHead(502);response.end();});
       response.once('close',()=>upstream.destroy());
       request.pipe(upstream);
     });
@@ -618,10 +615,9 @@ export class LocalMacGuestController {
         guestSocket.pipe(socket).pipe(guestSocket);
       });
       upstream.on('response', response => {
-        if(managed&&response.statusCode===401&&typeof headers['x-aglit-sdk-authorization']==='string')denyViewerConnection();
         response.resume();socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
       });
-      upstream.on('error', () => {if(managed&&!socket.destroyed)denyViewerConnection();socket.destroy();});
+      upstream.on('error', () => {socket.destroy();});
       upstream.end();
     });
     const port = await new Promise<number>((resolve, reject) => {
@@ -685,19 +681,6 @@ export class LocalMacGuestController {
     if(this.tunnelSettlement){let timer:ReturnType<typeof setTimeout>|undefined;
       try{await Promise.race([this.tunnelSettlement,new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>reject(new Error('Original factory connection remains unsettled')),8000);})]);}finally{clearTimeout(timer);}}
   }
-  async detachManagedForUpdate(): Promise<void> {
-    if (this.activation && !isManagedMacGuestActivation(this.activation))
-      throw new Error('Fresh mini computer cannot detach for a host update');
-    await this.stop();
-    const settlement = this.tunnelSettlement;
-    if (settlement) {
-      let timer: NodeJS.Timeout | undefined;
-      try { await Promise.race([settlement, new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('Original managed guest connection remains busy')), 8000);
-      })]); } finally { if (timer) clearTimeout(timer); }
-    }
-  }
-
   async stop(vmId?: string,intent?:CustomerHostVmCloseIntent): Promise<LocalMacGuestStatus> {
     const activeVmId = this.status.vmId;
     if (vmId !== undefined && vmId !== activeVmId)

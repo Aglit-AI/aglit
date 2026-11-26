@@ -280,3 +280,71 @@ over SSH from Agle. Miki was not touched.
   approved Public API deploy. The Cloudflare tunnel `3892c4d7…` then has no
   user and can be deleted with Allen's approval. All of these are Production
   changes and wait for him.
+
+## Live run (for a person, about ten minutes)
+
+**Status: not done.** The steps below need someone at Agle's screen and two
+sign-ins, which agents do not do. Everything else in A–D was checked without a
+screen: see each section.
+
+The runtime is a Production-identity build, so the VM signs in to the real
+Production account server and appears in that account's Personal Team. Step 9
+removes it again.
+
+**Accounts:** **A** is the owner (for example allen@aglit.ai); **B** is any
+second account that A can invite.
+
+**Before you start (unattended, not counted in the ten minutes):**
+
+- The runtime build from master `fb4f109e8` in
+  `~/.aglit-ai/local-builds/host-sunset-phase2-mac` has finished. Its receipt is
+  `~/.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app/<id>/built-package-receipt.json`
+  (the build log `/tmp/hsp2-build.log` names `<id>`).
+- On Agle, from `~/Projects/monorepo`, run
+  `node packages/host-app/scripts/start-mac-host.cjs --cli-setup --profile-id $(uuidgen | tr A-Z a-z)`
+  and write down the profile id. In the Host window, create the mini computer
+  and wait until its desktop shows. Then run
+  `node packages/host-app/scripts/install-dev-mini-computer-runtime.cjs --profile-id <profile id> --build-receipt <receipt>`.
+
+Do steps 1–8 once in Light appearance and once in Dark (System Settings →
+Appearance on Agle and inside the VM). At each "Screenshot", save
+Shift-Command-4 captures to the shared notes folder `phase2-screens/`.
+
+1. **Sign in (account A, Google).** In the VM's Terminal, run `aglit init` and
+   choose **Sign in with → Google**. *Shows:* the Google page in the VM's own
+   browser, never in the Host window. If no page appears, the CLI prints the
+   link to open. After sign-in the CLI shows **Aglit account: A**. Screenshot.
+2. **Anywhere Access.** Let `aglit init` turn on Anywhere Access, or run
+   `aglit enable`. *Shows:* no error about the Host owning enrolment; `aglit
+   status --json` reports `enabled: true` and a `deviceId`. Write the id down.
+3. **Identity survives a restart (B).** Stop and start the mini computer from
+   the Host window, then run `aglit status --json` again. *Shows:* the same
+   `deviceId`.
+4. **Apple.** Run `aglit init`, choose **Use a different account**, then
+   **Apple**, and sign in as A. *Shows:* Apple's page in the VM browser; after
+   consent the CLI shows **Aglit account: A**. If the browser stays on Apple's
+   page or reports an unknown `aglit-ai://` link, write down "Apple does not
+   return inside a VM"; that is the open question from section C.
+5. **Email code.** Run `aglit init` → **Use a different account** → **Email**
+   → A's address, and type one wrong code first. *Shows:* "That code did not
+   work. Check the code and try again." Then the right code signs in.
+6. **Personal Team.** Open Teams in the VM's own Aglit window, and in
+   console.aglit.ai on Agle. *Shows:* the VM in Personal Team under its own
+   name ("Virtual Mac · employee · Mac"), not as the Host or as Agle.
+   Screenshot.
+7. **Create a team.** Click **Create a team** in the VM's own window. *Shows:*
+   Managing computer preselected as "Virtual Mac · … (This computer)". If that
+   computer shares accounts in Personal Team's model pool, a highlighted note
+   says so. In console.aglit.ai nothing is preselected (a browser is not a
+   computer). Name it "Phase 2 check" and create it. Screenshot the dialog and
+   the new team.
+8. **Invite and accept (account B).** In the VM run
+   `aglit teams invite <B's email> --team <team id from aglit teams list>`, or
+   use **Invite** on the team page. Sign in as B in a private browser window at
+   console.aglit.ai and accept. *Shows:* B listed as a member, accepted.
+   Screenshot.
+9. **Clean up.** Delete "Phase 2 check". In the VM run `aglit disable`, then
+   remove the VM computer from Personal Team in Teams. *Shows:* it is gone from
+   Personal Team. Stop the dev Host.
+
+Record the result of each step, with its screenshots, under this heading.

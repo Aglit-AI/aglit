@@ -172,7 +172,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     // The computer the user is on manages the new team unless they choose another.
     if (choices[0]?.local) manager.value = choices[0].computer.deviceId;
     const managerLabel = el('label', 'Managing computer'); append(managerLabel, manager);
-    const poolWarning = el('p'); poolWarning.setAttribute('role', 'status'); poolWarning.hidden = true;
+    const poolWarning = el('p', undefined, 'team-dialog-note'); poolWarning.setAttribute('role', 'status'); poolWarning.hidden = true;
     let poolCheck: AbortController | undefined;
     const checkPool = () => {
       poolCheck?.abort(); poolWarning.hidden = true; poolWarning.textContent = '';

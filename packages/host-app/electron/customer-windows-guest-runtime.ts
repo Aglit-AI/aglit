@@ -26,10 +26,6 @@ import {customerWindowsModelDiagnostics} from './customer-windows-model-diagnost
 import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation,customerWindowsDevelopmentVendorObservation} from './customer-windows-development-software';
 import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
-import {parseCustomerWindowsPublicReleaseToolsProof,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
-import {windowsReleaseGuestProgram,WINDOWS_RELEASE_GUEST_NATIVE} from './customer-windows-release-guest';
-import {managedWindowsReleaseGuestProgram} from './customer-windows-managed-release-guest';
-import {parseManagedPublicReleaseToolsInput,completeManagedPublicReleaseToolsProof,managedPublicReleaseToolsProgram,type ManagedPublicReleaseToolsInput,type ManagedPublicReleaseToolsProof} from '../../host-setup-shared/src/contracts/managed-public-release-tools.cjs';
 import fs from 'node:fs';
 import {customerWindowsDefaultGuestCredential,validCustomerWindowsGuestCredential,validCustomerWindowsChosenPassword,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
@@ -40,21 +36,11 @@ import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
 import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
-import {type CustomerWindowsCustody,runCustomerWindowsVerification,ensureCustomerWindowsPrivateDirectory} from './customer-windows-guest-custody';
+import {type CustomerWindowsCustody,ensureCustomerWindowsPrivateDirectory} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
 import {CUSTOMER_DOWNLOAD_GUEST_OBSERVATION} from './customer-download-guest-observation';
 import {openCustomerWindowsGuestUiLease} from './customer-windows-guest-ui-native';
 import {openCustomerWindowsGuestUi} from './customer-windows-guest-ui';
-import {assertCustomerManagedWindowsVBoxBinding,pinCustomerManagedWindowsVBoxBinding,type CustomerManagedWindowsVBoxBinding} from './customer-windows-managed-vbox';
-import {pinManagedWindowsVBoxFiles,combineManagedWindowsVBoxPins,type ManagedWindowsVBoxPins} from './customer-windows-managed-vbox-bridge';
-import {openManagedWindowsVBoxProductUi} from './customer-windows-managed-guest-ui';
-import {managedWindowsVBoxViewerGrantProgram} from './customer-windows-managed-vbox-ui';
-import {openCustomerManagedWindowsAssets} from './customer-windows-managed-assets';
-import {prepareManagedWindowsVBoxPayload,sealManagedWindowsVBoxPayload,assertManagedWindowsVBoxRestored,bootstrapManagedWindowsVBoxApplication} from './customer-windows-managed-vbox-programs';
-import {parseCustomerManagedWindowsVBoxEnrollment} from '../../host-setup-shared/src/contracts/customer-managed-windows-vbox';
-import {parseCustomerManagedWindowsPayloadSealRequest} from '../../host-setup-shared/src/contracts/customer-managed-windows-payload-seal';
-import {parseManagedWindowsDesktopReleaseChannel,parseManagedWindowsEmployeeRestorePlan,parseManagedWindowsEmployeeRestoreTools,parseManagedWindowsEmployeeRestoreResult,type ManagedWindowsDesktopReleaseChannel,
- managedWindowsEmployeeGuestRestoreProgram,managedWindowsEmployeeNodePath,managedWindowsEmployeeWorkerFiles} from '../../host-setup-shared/src/contracts/customer-managed-windows-employee-restore.cjs';
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
  type CustomerWindowsActivationCheckpoint,type CustomerWindowsApplicationBootstrap} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
@@ -65,8 +51,6 @@ type ActivationCheckpoint=CustomerWindowsActivationCheckpoint;
 type SecretRecord={kind:'customer-windows-provisioning-v1';sid:string;hostBinding:string;installationId:string;vmId:string;
   user:CustomerWindowsGuestUser;password:string;credentialPolicy?:'shared-admin-v1';state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner;signInMode?:'automatic'|'password';pendingPassword?:string;activationTracking?:1;activation?:ActivationCheckpoint};
 const validGuestPassword=validCustomerWindowsChosenPassword;
-const managedReleaseCollectors=new Set<string>();
-export function assertCustomerManagedWindowsReleaseCollectorsClosed():void{if(managedReleaseCollectors.size)throw Error('Owned managed release collector closure remains unconfirmed');}
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const guestIdentityScript=String.raw`
 $ErrorActionPreference='Stop'
@@ -251,64 +235,6 @@ export class CustomerWindowsGuestRuntime {
   }finally{encrypted.fill(0);}
  }
  private async save(v:SecretRecord){const paths=await this.location();const encrypted=this.storage.encodeString(JSON.stringify(v));const temp=path.win32.join(paths.root,randomUUID()+'.dpapi.tmp');try{await fs.promises.writeFile(temp,encrypted,{flag:'wx'});await fs.promises.rename(temp,path.win32.join(paths.root,'guest-provisioning.dpapi'));}finally{encrypted.fill(0);}}
- private async admitManagedVBox(binding:CustomerManagedWindowsVBoxBinding){
-  await assertCustomerManagedWindowsVBoxBinding(binding);
-  const e=binding.enrollment,owner=await this.deps.custody.ownerRecord(),paths=await this.location();
-  if(owner.sid!==e.runtimeSid||owner.hostBinding!==e.hostBinding||owner.installationId!==e.installationId||owner.vmId!==e.vmId||owner.imageSha256!==e.imageSha256)throw Error('Original Host-created managed VBox custody required');
-  const native=await pinCustomerManagedWindowsVBoxBinding(binding);let held:ManagedWindowsVBoxPins=native;
-  try{
-  const files=await Promise.all([['current.json',e.currentSha256,4096],['guest-provisioning.dpapi',e.provisioningSha256,16384]].map(async([leaf,sha256,limit])=>{
-   const file=path.win32.join(paths.root,String(leaf)),st=await fs.promises.lstat(file);
-   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>Number(limit)||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw Error('Original managed VBox sealed custody required');
-   return {path:file,bytes:st.size,sha256:String(sha256)};
-  }));
-   held=combineManagedWindowsVBoxPins(native,await pinManagedWindowsVBoxFiles(files));
-   held.assertLive();await assertCustomerManagedWindowsVBoxBinding(binding);
-   const v=await this.load(),n=v?.enrollment;
-   if(!v||v.state!=='enrolled'||!n||v.sid!==e.runtimeSid||v.hostBinding!==e.hostBinding||v.installationId!==e.installationId||v.vmId!==e.vmId||v.credentialPolicy!=='shared-admin-v1'||v.pendingPassword||v.activation!==undefined||
-    n.installationId!==e.installationId||n.hostBinding!==e.hostBinding||n.vmId!==e.vmName||n.guestSid!==e.guestSid||n.guestHardwareId!==e.guestHardwareId||n.enrollmentRevision!==e.enrollmentRevision)throw Error('Actual original sealed managed VBox owner required');
-   await this.assertEnrolledVm(e.vmId);held.assertLive();
-   return {record:v,held};
-  }catch(error){await held.close();throw error;}
- }
- private async managedVBox<T>(binding:CustomerManagedWindowsVBoxBinding,action:(record:SecretRecord,held:ManagedWindowsVBoxPins)=>Promise<T>):Promise<T>{
-  const admitted=await this.admitManagedVBox(binding);
-  try{const result=await action(admitted.record,admitted.held);admitted.held.assertLive();await assertCustomerManagedWindowsVBoxBinding(binding);await this.assertEnrolledVm(binding.enrollment.vmId);admitted.held.assertLive();return result;}finally{await admitted.held.close();}
- }
- /** Native admission, safeStorage and actual current guest owner must all agree. */
- async assertManagedVBox(binding:CustomerManagedWindowsVBoxBinding):Promise<void>{await this.managedVBox(binding,async()=>{});}
- /** Fixed tools-only collector. The admitted binding supplies the native scope;
-  * public selectors cannot choose code, paths, credentials or an agent. */
- async verifyManagedPublicReleaseTools(binding:CustomerManagedWindowsVBoxBinding,value:ManagedPublicReleaseToolsInput,signal:AbortSignal):Promise<ManagedPublicReleaseToolsProof>{
-  const input=parseManagedPublicReleaseToolsInput(value),e=binding.enrollment;
-  if(input.deviceId!==e.deviceId||input.fingerprint!==e.publicKeyFingerprint||input.expectedGuest?.sid!==e.guestSid||input.expectedGuest.hardwareId!==e.guestHardwareId)throw Error('Actual admitted managed release scope required');
-  return this.managedVBox(binding,async(v,held)=>{
-   const operationSignal=AbortSignal.any([signal,held.signal]);operationSignal.throwIfAborted();
-   if(!v.enrollment)throw Error('Current native managed owner required');
-   if(await this.runRecord(v,assertManagedWindowsVBoxRestored,{binding:e},operationSignal)!=='restored')throw Error('Original employee restore must complete before release verification');
-   const node=installedCustomerWindowsGuestBaseline().files.find(row=>row.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
-   if(!node)throw Error('Actual admitted managed guest Node required');
-   const operationId=randomUUID(),program=managedPublicReleaseToolsProgram(input),scope={binding:e,owner:v.enrollment,operationId};
-   managedReleaseCollectors.add(operationId);let closed=false;
-   try{
-    const output=await this.runRecord(v,managedWindowsReleaseGuestProgram,{action:'collect',...scope,node:{sha256:node.sha256,bytes:node.bytes},program,programSha256:createHash('sha256').update(program,'utf8').digest('hex')},operationSignal,1050000);
-    // The fixed capsule returns only after Node exits and its kill-on-close job
-    // closes. Keep an unresolved intent on any transport/custody failure.
-    closed=true;operationSignal.throwIfAborted();held.assertLive();
-    const proof=JSON.parse(output);if(!completeManagedPublicReleaseToolsProof(proof,'win32'))throw Error('Actual completed managed tool executions required');
-    return proof;
-   }finally{
-    if(!closed){
-     // Cancellation is an exact private operation, never a PID/command input.
-     // Its durable marker fences a late launch and it joins the owned job.
-     const result=await this.runRecord(v,managedWindowsReleaseGuestProgram,{action:'cancel',...scope},undefined,90000);
-     if(result!=='closed')throw Error('Managed release collector closure unconfirmed');
-     closed=true;
-    }
-    if(closed)managedReleaseCollectors.delete(operationId);
-   }
-  });
- }
  private async password<T>(v:SecretRecord,action:(file:string)=>Promise<T>):Promise<T>{
   const paths=await this.location();const file=path.win32.join(paths.root,'guest-password-'+randomUUID()+'.tmp');
   const bytes=Buffer.from(v.password+'\n');try{await fs.promises.writeFile(file,bytes,{flag:'wx'});return await action(file);}finally{bytes.fill(0);const stat=await fs.promises.lstat(file).catch(()=>null);if(stat?.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1)await fs.promises.unlink(file);}
@@ -886,82 +812,6 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(output?.state!=='installed'||typeof output.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(output.sourceCommit)||typeof output.version!=='string'||!/^\d+\.\d+\.\d+$/.test(output.version))throw Error('Actual CLI Desktop installation required');
   return parseCustomerWindowsApplicationBootstrap(output,output.sourceCommit,output.version);
  }
- /** Managed employee composition stages the ordinary native baseline only. It
-  * never creates customer account copies, configuration grants or checkpoints. */
- async stageManagedApplication(binding:CustomerManagedWindowsVBoxBinding,signal:AbortSignal){
-  return this.managedVBox(binding,async(_v,held)=>{const staged=await this.stageSharedApplication(AbortSignal.any([signal,held.signal]));return Object.freeze({state:'staged' as const,sourceCommit:staged.sourceCommit,version:staged.version,baselineFingerprint:staged.baseline.baselineFingerprint});});
- }
- async restoreManagedEmployee(binding:CustomerManagedWindowsVBoxBinding,value:unknown,signal:AbortSignal){
-  const plan=parseManagedWindowsEmployeeRestorePlan(value,parseCustomerManagedWindowsVBoxEnrollment);
-  if((Object.keys(binding.enrollment) as (keyof typeof binding.enrollment)[]).some(name=>plan.binding[name]!==binding.enrollment[name])||plan.operationId!==binding.enrollment.restoreOperationId)throw Error('Original native-bound employee restore plan required');
-  return this.managedVBox(binding,async(v,held)=>{
-   signal=AbortSignal.any([signal,held.signal]);signal.throwIfAborted();
-   const assets=openCustomerManagedWindowsAssets();
-   try{
-    assets.assertCurrent();
-    // The native coordinator admits the protected plan. No caller supplies this
-    // payload path, a destination, executable or guest source program.
-    const programData=await runCustomerWindowsVerification("[Console]::Write([Environment]::GetFolderPath('CommonApplicationData'))");
-    if(!path.win32.isAbsolute(programData)||path.win32.normalize(programData)!==programData)throw Error('Canonical native ProgramData required');
-    const payload=path.win32.join(programData,'Aglit AI Host Controller','managed','employee-restores',plan.operationId,'payload.zip');
-    const st=await fs.promises.lstat(payload);
-    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==plan.archive.bytes||(await fs.promises.realpath(payload)).toLowerCase()!==payload.toLowerCase())throw Error('Original protected employee payload required');
-    const pins=await pinManagedWindowsVBoxFiles([{path:payload,bytes:plan.archive.bytes,sha256:plan.archive.sha256},{path:assets.signerPath,bytes:assets.descriptor.signer.bytes,sha256:assets.descriptor.signer.sha256}]);
-    try{
-     const operationSignal=AbortSignal.any([signal,pins.signal]);operationSignal.throwIfAborted();
-     const staged=JSON.parse(await this.run(prepareManagedWindowsVBoxPayload,{binding:binding.enrollment,archive:plan.archive,signer:assets.descriptor.signer},operationSignal,120000));
-     if(!staged||Object.keys(staged).sort().join(',')!=='directory,payload,signer'||typeof staged.directory!=='string'||!path.win32.isAbsolute(staged.directory)||!staged.directory.endsWith('\\Aglit Managed Restore\\'+plan.operationId)||!['present','missing'].includes(staged.payload)||!['present','missing'].includes(staged.signer))throw Error('Fixed private guest restore stage required');
-     for(const row of [{state:staged.payload,source:payload,name:'payload.zip',slot:'payload',pin:plan.archive},{state:staged.signer,source:assets.signerPath,name:'aglit-codex-signed-proxy.js',slot:'signer',pin:assets.descriptor.signer}]){
-      if(row.state==='missing'){
-       const seal=parseCustomerManagedWindowsPayloadSealRequest({binding:binding.enrollment,slot:row.slot,bytes:row.pin.bytes,sha256:row.pin.sha256});
-       await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',row.source,path.win32.join(staged.directory,row.name)],undefined,60*60*1000,operationSignal));
-       pins.assertLive();assets.assertCurrent();
-       // Only this successful copy of an initially missing fixed slot may be
-       // sealed. Preparation still refuses preexisting unprotected partials.
-       if(await this.runRecord(v,sealManagedWindowsVBoxPayload,seal,operationSignal,60*60*1000)!=='sealed')throw Error('Actual copied managed slot sealing required');
-      }
-      pins.assertLive();assets.assertCurrent();
-     }
-     const baseline=installedCustomerWindowsGuestBaseline(),names=[managedWindowsEmployeeNodePath,...managedWindowsEmployeeWorkerFiles];
-     const files=names.map(name=>{const rows=baseline.files.filter(row=>row.path===name);if(rows.length!==1)throw Error('Complete canonical restore worker baseline required');return rows[0];});
-     const tools=parseManagedWindowsEmployeeRestoreTools({nodeSha256:files[0].sha256,files});
-     const output=await this.run(managedWindowsEmployeeGuestRestoreProgram,{binding:binding.enrollment,plan,tools},operationSignal,60*60*1000);
-     const receipt=parseManagedWindowsEmployeeRestoreResult(JSON.parse(output),plan);
-     pins.assertLive();assets.assertCurrent();return Object.freeze(receipt);
-    }finally{await pins.close();}
-   }finally{assets.close();}
-  });
- }
- /** First managed bootstrap only. Existing VM/app/signer processes are preserved. */
- async startManagedApplication(binding:CustomerManagedWindowsVBoxBinding,signal:AbortSignal,desktopReleaseChannel:ManagedWindowsDesktopReleaseChannel){
-  desktopReleaseChannel=parseManagedWindowsDesktopReleaseChannel(desktopReleaseChannel);
-  return this.managedVBox(binding,async(v,held)=>{signal=AbortSignal.any([signal,held.signal]);signal.throwIfAborted();const assets=openCustomerManagedWindowsAssets();try{
-   assets.assertCurrent();const baseline=installedCustomerWindowsGuestBaseline();
-   if(await this.run(assertManagedWindowsVBoxRestored,{binding:binding.enrollment},signal)!=='restored')throw Error('Actual completed employee restore required');
-   const request={binding:binding.enrollment,baseline,signer:assets.descriptor.signer,desktopReleaseChannel};
-   if(await this.run(bootstrapManagedWindowsVBoxApplication,{...request,phase:'preference'},signal)!=='configured')throw Error('Actual managed Desktop public release preference required');
-   // Reuse the native sign-in policy without rewriting the sealed provisioning
-   // record or accepting a changed administrator ciphertext pin.
-   if(await this.run(customerWindowsGuestSignIn,{owner:v.enrollment,user:v.user,mode:'automatic',password:v.password,oldPassword:v.password,changePassword:false},signal)!=='configured')throw Error('Actual managed guest sign-in policy required');
-   const result=JSON.parse(await this.run(bootstrapManagedWindowsVBoxApplication,{...request,phase:'bootstrap'},signal,15*60*1000));
-   if(!result||Object.keys(result).sort().join(',')!=='baselineFingerprint,deviceId,gatewayPreflight,kind,sourceCommit,started,vmId'||result.kind!=='aglit-managed-windows-vbox-bootstrap-v1'||result.deviceId!==binding.enrollment.deviceId||result.vmId!==binding.enrollment.vmId||result.sourceCommit!==baseline.sourceCommit||result.baselineFingerprint!==baseline.baselineFingerprint||typeof result.started!=='boolean'||result.gatewayPreflight!==true)throw Error('Actual ordinary managed bootstrap required');
-   assets.assertCurrent();return Object.freeze(result);
-  }finally{assets.close();}});
- }
- async openManagedProductUi(binding:CustomerManagedWindowsVBoxBinding,signal?:AbortSignal){
-  signal?.throwIfAborted();
-  const admitted=await this.admitManagedVBox(binding),v=admitted.record;
-  let connection:Awaited<ReturnType<typeof openManagedWindowsVBoxProductUi>>|undefined;
-  try{
-   const uiSignal=signal?AbortSignal.any([signal,admitted.held.signal]):admitted.held.signal;uiSignal.throwIfAborted();
-   const baseline=installedCustomerWindowsGuestBaseline(),node=baseline.files.find(row=>row.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
-   if(!node||!v.enrollment)throw Error('Actual admitted managed guest Node required');
-   connection=await this.password(v,file=>openManagedWindowsVBoxProductUi({custody:this.deps.custody,owner:v.enrollment!,enrollment:binding.enrollment,nodeSha256:node.sha256,passwordFile:file,user:v.user,signal:uiSignal,
-    renewGrant:challenge=>this.managedVBox(binding,(current,held)=>this.runRecord(current,managedWindowsVBoxViewerGrantProgram,{owner:current.enrollment,scope:{guestSid:binding.enrollment.guestSid,guestHardwareId:binding.enrollment.guestHardwareId,guestNodePath:'native-local-application-node',guestNodeSha256:node.sha256,proof:{kind:'aglit-managed-windows-guest-ui-scope-v1',deviceId:binding.enrollment.deviceId,vmId:binding.enrollment.vmId,publicKeyFingerprint:binding.enrollment.publicKeyFingerprint,challenge}}},AbortSignal.any([uiSignal,held.signal]),30000)),
-    releaseCustody:()=>admitted.held.close(),assertLive:async()=>{this.deps.assertRuntime();admitted.held.assertLive();await binding.assertLeaseLive();}}));
-   uiSignal.throwIfAborted();admitted.held.assertLive();await assertCustomerManagedWindowsVBoxBinding(binding);await this.assertEnrolledVm(binding.enrollment.vmId);uiSignal.throwIfAborted();return connection;
-  }catch(error){try{await connection?.detach();}finally{await admitted.held.close();}throw error;}
- }
  async hasCodexLogin(signal:AbortSignal):Promise<boolean>{
   signal.throwIfAborted();const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')return false;
   await this.assertEnrolledVm(v.vmId);
@@ -998,12 +848,6 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const v=await this.load();if(!v||!v.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled Windows VM required');await this.assertEnrolledVm(v.vmId);
   const enrollment=Object.freeze({...v.enrollment});
   return Object.freeze({enrollment,
-   verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true;employeeId:string})=>{
-    await this.assertEnrolledVm(v.vmId);await this.ensureHostTransport(v);
-    const program=windowsReleaseGuestProgram();
-    const output=await this.run(WINDOWS_RELEASE_GUEST_NATIVE,{owner:enrollment,nodeSha256:customerWindowsHostTransport.sha256,program:Buffer.from(program).toString('base64'),data:{...data,owner:enrollment}},undefined,440000);
-    await this.assertEnrolledVm(v.vmId);return parseCustomerWindowsPublicReleaseToolsProof(JSON.parse(output));
-   },
    readDownloadObservation:async(data:{provider:string;model:string;employeeName:string;systemPrompt:string;producerSourceCommit:string;since:number;viewer?:object;requireIdle?:true})=>{
     await this.assertEnrolledVm(v.vmId);await this.ensureHostTransport(v);
     const baseline=this.deps.developmentApplication?this.applicationSource().baseline:undefined;
