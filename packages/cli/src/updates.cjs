@@ -655,7 +655,9 @@ async function recoverActivation(ownedLock = false) {
   } finally { unlock(); }
 }
 function collectSoftwareRetention() {
+  let retention;
   try {
+    retention = require('./software-retention.cjs');
     if (process.platform === 'darwin' &&
         !fs.existsSync(path.join(installation.root, 'update-transaction.json')) &&
         !fs.existsSync(path.join(installation.root, 'update-activation.json'))) {
@@ -665,12 +667,13 @@ function collectSoftwareRetention() {
       if (selected.previous && selected.current && ownPackage === packageDirectory(selected.current.directory))
         savePointer({...selected, previous: null});
     }
-    const result = require('./software-retention.cjs').prune(installation.root);
+    const result = retention.prune(installation.root);
     if (!result.rows) return {status: 'deferred', reason: result.reason};
     return {status: 'checked', removed: result.rows.filter(row => row.disposition === 'removed').length};
-  } catch {
-    console.warn('Aglit software cleanup did not complete.');
-    return {status: 'failed'};
+  } catch (error) {
+    const reason = retention?.cleanupFailureReason(error) ?? 'Retention module unavailable';
+    console.warn(`Aglit software cleanup did not complete: ${reason}.`);
+    return {status: 'failed', reason};
   }
 }
 

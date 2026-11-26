@@ -6,20 +6,28 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawnSync}=require('node:child_process');
 const npmStagingConfig='registry=https://registry.npmjs.org/\n@aglit-ai:registry=https://registry.npmjs.org/\n';
 const environments=require('./environment.cjs');
-const need=(v,m)=>{if(!v)throw Error(m);};
+class RetentionError extends Error {}
+const need=(v,m)=>{if(!v)throw new RetentionError(m);};
+function cleanupFailureReason(error){
+ if(error instanceof RetentionError)return error.message;
+ if(error instanceof SyntaxError)return 'Invalid retention metadata';
+ if(typeof error?.code==='string'&&/^E[A-Z0-9]{2,24}$/.test(error.code))return 'Filesystem or process error ('+error.code+')';
+ return 'Unexpected retention error';
+}
 function read(file){const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&s.nlink===1&&s.size<=1048576,'Original software control unavailable');return {raw:fs.readFileSync(file),stamp:[s.ino,s.size,s.mtimeMs,s.ctimeMs]};}
 function directory(p){const s=fs.lstatSync(p);need(s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&fs.realpathSync(p)===p,'Owned software directory required');return s;}
+function handoffInProgress(root){return ['update-transaction.json','update-activation.json'].some(name=>fs.existsSync(path.join(root,name)));}
 function controls(root){
  // Only live installation, previous, pending, CLI and startup selections retain
  // software. Failure reports and old rollback receipts remain history, never pins.
  // A staged pending update is not a handoff: it can wait for days (for example on a
  // signed-out Desktop), so it pins its own generations instead of blocking collection.
- need(!['update-transaction.json','update-activation.json'].some(n=>fs.existsSync(path.join(root,n))),'Restart handoff in progress');
+ need(!handoffInProgress(root),'Restart handoff in progress');
  const held=['installation.json','installation.previous.json','pending-update.json','cli-installation.json','cli-startup.json'].filter(n=>fs.existsSync(path.join(root,n))).map(n=>{
   const file=path.join(root,n),value=read(file);return {file,raw:value.raw,record:JSON.parse(value.raw)};
  });
  const installed=held.find(v=>path.basename(v.file)==='installation.json')?.record;
- need(installed?.kind==='aglit-computer-use-installation-v1'&&installed.root===root,'Original installation selection required');
+ need(installed?.kind==='aglit-computer-use-installation-v1'&&installed.root===root&&typeof installed.executable==='string'&&path.isAbsolute(installed.executable),'Original installation selection required');
  const references=[installed.executable];
  const runtimes=path.join(root,'runtimes')+path.sep,clis=path.join(root,'cli')+path.sep;
  const previous=held.find(v=>path.basename(v.file)==='installation.previous.json')?.record;
@@ -42,9 +50,18 @@ function controls(root){
  }
  const startup=held.find(v=>path.basename(v.file)==='cli-startup.json')?.record;
  if(startup){need(startup.kind==='aglit-computer-use-cli-startup-v1'&&typeof startup.nodeExecutable==='string','Original startup selection required');references.push(startup.nodeExecutable);}
- return {stamp:JSON.stringify(held.map(v=>({file:v.file,sha256:crypto.createHash('sha256').update(v.raw).digest('hex')}))),references:references.join('\n')};
+ return {stamp:JSON.stringify(held.map(v=>({file:v.file,sha256:crypto.createHash('sha256').update(v.raw).digest('hex')}))),references};
 }
-function native(){const options={encoding:'utf8',timeout:45000,maxBuffer:64*1024*1024};const rows=[spawnSync('/bin/ps',['-axo','args='],options),spawnSync('/usr/sbin/lsof',['-nP','-Fpn'],options)];for(const r of rows)need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Complete software native inventory required');return rows.map(r=>r.stdout).join('\n');}
+function native(){
+ const options={encoding:'utf8',timeout:45000,maxBuffer:64*1024*1024};
+ const scan=(command,args,label)=>{
+  const result=spawnSync(command,args,options);
+  need(result.error?.code!=='ETIMEDOUT',label+' inventory timed out');
+  need(!result.error&&!result.signal&&result.status===0&&!result.stderr,label+' inventory incomplete');
+  return result.stdout;
+ };
+ return scan('/bin/ps',['-axo','args='],'Process')+'\n'+scan('/usr/sbin/lsof',['-nP','-Fpn'],'Open-file');
+}
 function software(p,lane,environment){
  directory(p);const names=fs.readdirSync(p),allowed=lane==='runtimes'?['runtime','.DS_Store']:['node_modules','package.json','package-lock.json','.DS_Store'];
  const incomplete=lane==='cli'&&/^aglit-cli-[A-Za-z0-9]{6}$/.test(path.basename(p))&&names.includes('npmrc');
@@ -89,18 +106,20 @@ function prune(root,{maxCandidates=4,preview=false}={}){
   if(fs.existsSync(lock)){held=read(lock);const v=JSON.parse(held.raw);need(Object.keys(v).sort().join(',')==='nonce,pid'&&Number.isSafeInteger(v.pid)&&typeof v.nonce==='string'&&v.nonce.length>0,'Original updater owner required');if(v.pid!==process.pid)return {disposition:'preserved',reason:'existing-updater-owner'};nonce=v.nonce;}
   else{nonce=crypto.randomUUID();fs.writeFileSync(lock,JSON.stringify({pid:process.pid,nonce})+'\n',{flag:'wx',mode:0o600});own=true;held=read(lock);}
   const assertLock=()=>{const now=read(lock);need(now.raw.equals(held.raw)&&JSON.stringify(now.stamp)===JSON.stringify(held.stamp),'Original updater lock changed');};
+  if(handoffInProgress(root))return {disposition:'preserved',reason:'restart-handoff-in-progress'};
+  const baseline=controls(root);
   const previous=path.join(root,'software-retention.json');if(fs.existsSync(previous)){const v=JSON.parse(read(previous).raw);need(v.kind==='aglit-cli-software-retention-v1'&&v.version===1,'Original retention record required');}
   const rows=[];let inspected=0;
   // Do not spend a pass on an active generation or on unexplained contents.
   const readers=native();
-  for(const lane of ['cli','runtimes']){
+  for(const lane of ['runtimes','cli']){
    const parent=path.join(root,lane);if(!fs.existsSync(parent))continue;directory(parent);
    const candidates=fs.readdirSync(parent,{withFileTypes:true}).filter(e=>e.isDirectory()&&!e.isSymbolicLink()).map(e=>path.join(parent,e.name));
    for(const p of candidates){let disposition='preserved',reason;
     try{
-     if(Date.now()-fs.lstatSync(p).mtimeMs<3600000){reason='recent-writer';continue;}
-     const baseline=controls(root);if(baseline.references.includes(p)){reason='selected-or-recovery-input';continue;}
+     if(baseline.references.some(reference=>reference===p||reference.startsWith(p+path.sep))){reason='selected-or-recovery-input';continue;}
      if(readers.includes(p)){reason='native-software-input';continue;}
+     if(lane==='cli'&&Date.now()-fs.lstatSync(p).mtimeMs<3600000){reason='recent-writer';continue;}
      if(inspected>=maxCandidates){reason='inspection-budget';continue;}
      const original=directory(p);software(p,lane,environment);inspected++;
      need(!native().includes(p),'Native software input remains active');
@@ -115,5 +134,5 @@ function prune(root,{maxCandidates=4,preview=false}={}){
   const target=path.join(root,'software-retention.json'),temporary=target+'.'+nonce;fs.writeFileSync(temporary,JSON.stringify(result)+'\n',{flag:'wx',mode:0o600});assertLock();fs.renameSync(temporary,target);return result;
  }finally{if(own){const current=read(lock);if(JSON.parse(current.raw).nonce===nonce)fs.unlinkSync(lock);}}
 }
-module.exports={prune};
+module.exports={prune,cleanupFailureReason};
 if(require.main===module){const args=process.argv.slice(2);if(args.length!==2||args[0]!=='--root')throw Error('Explicit original software root required');console.log(JSON.stringify(prune(args[1])));}
