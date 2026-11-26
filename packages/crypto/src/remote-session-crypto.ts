@@ -207,6 +207,14 @@ export const deriveRemoteSessionAesKeyFromEcdh = (
   if (privateKey.length === 33 && privateKey[32] === 0) {
     privateKey = privateKey.slice(0, 32);
   }
+  // Big-number exports (Node ECDH.getPrivateKey, some JWK encoders) drop leading
+  // zero bytes, so about one key in 256 arrives 31 bytes long. It is the same
+  // scalar; restore the fixed width instead of refusing the session.
+  if (privateKey.length > 0 && privateKey.length < 32) {
+    const padded = new Uint8Array(32);
+    padded.set(privateKey, 32 - privateKey.length);
+    privateKey = padded;
+  }
   if (privateKey.length !== 32) {
     throw new Error(`Invalid P-256 private key length: ${privateKey.length}`);
   }
