@@ -142,6 +142,15 @@ Each phase ends with the local release check below, on Mac first and then Window
    reason and the caller that proves it. Remove code that is already dead (older
    Mac paths) in small commits. Output: this table with real numbers and a size
    for phases 2 to 5.
+   - **1a, done 2026-11-26:** 41 unreferenced files removed.
+   - **1b, approved by Allen on 2026-11-26:** retire every Host flavor that is not a
+     Store build. Allen: "Yes, retire both" (the managed existing-VM Host and the
+     direct, non-Store Host), and then: there is no managed existing-VM Host any
+     more; the only target is that the Desktop app can run a computer in a VM.
+     Nothing is installed that needs preserving or migrating for those flavors.
+     So code that exists only for adopting an existing VM, administrator
+     enrolment, vendor or factory images, or Host self-update is removed. Cut list:
+     [inventory, section 6](host-sunset-inventory.md).
 2. **Sign-in inside the VM.** Replace the hosted sign-in page with the runtime's
    own sign-in shown through the local layer. Fixes the 2026-11-25 failure in its
    final form. Can ship in the current Host before the merge.

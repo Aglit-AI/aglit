@@ -16,7 +16,7 @@ before phase 1a).
 | --- | --- | --- | --- |
 | KEEP | 269 | 2.37 MB | Needed by a VM computer inside the Desktop app |
 | PORT | 69 | 0.70 MB | Behaviour needed, re-expressed in the Desktop shell, UI or store packaging |
-| DELETE-LATER 1b | 148 | 1.82 MB | Only serves non-Store Host flavors (managed existing-VM, direct Mac, self-update); needs one decision, see section 5 |
+| DELETE-LATER 1b | 148 | 1.82 MB | Only serves non-Store Host flavors (managed existing-VM, direct Mac, self-update); retirement approved 2026-11-26, see section 6 |
 | DELETE-LATER 2 | 26 | 0.19 MB | Goes when sign-in happens inside the VM (phase 2) |
 | DELETE-LATER 3 | 86 | 0.72 MB | Goes when the VM module and dev flow live in the Desktop app (phase 3) |
 | DELETE-LATER 5 | 10 | 0.10 MB | Goes when the Host package is deleted (phase 5) |
@@ -821,7 +821,7 @@ review waiting time. Each phase ends with the local release check in the plan, M
 | Phase | Work | Days | Removes |
 | --- | --- | --- | --- |
 | 1a | Remove unreferenced files (section 3) | done | 0.13 MB |
-| 1b | Retire the non-Store flavors: cut the managed, vendor, factory, Tart-lifetime and warm-generation branches out of `customer-controller-main.ts`, `customer-setup-main.ts`, `customer-mac-store-custody.ts`, `local-mac-guest.ts`, `customer-windows-guest-custody.ts` and `customer-windows-guest-runtime.ts`, then delete the 148 files and the matching `scripts/deploy` tooling (cut list in section 6) | 5 to 8 | 1.82 MB |
+| 1b (approved 2026-11-26) | Retire the non-Store flavors: cut the managed, vendor, factory, Tart-lifetime and warm-generation branches out of `customer-controller-main.ts`, `customer-setup-main.ts`, `customer-mac-store-custody.ts`, `local-mac-guest.ts`, `customer-windows-guest-custody.ts` and `customer-windows-guest-runtime.ts`, then delete the 148 files and the matching `scripts/deploy` tooling (cut list in section 6) | 5 to 8 | 1.82 MB |
 | 2 | Sign-in inside the VM: runtime sign-in shown through the local layer, registration from the guest, random device identity; then delete the Host-side account copies | 6 to 9 | 0.19 MB |
 | 3 | VM module in the Desktop app: Mac engine, disk, bootstrap and transport behind one interface (6 to 9); the same for Windows OpenVMM, including a Windows dev runtime install script (9 to 13); computers list, "Add a computer", multi-VM limits and the setup UI mounted from `host-setup-shared` (6 to 9) | 21 to 31 | 0.72 MB of dev helpers, and 0.70 MB of shell is rewritten smaller |
 | 4 | Store variant: build-time exclusion of "this machine" modules with a packaged-binary check, entitlements, billing, both store packagers re-pointed, TestFlight and Microsoft Store test submissions | 9 to 13 | nothing; adds the excluded-code guard |
@@ -860,8 +860,8 @@ Assumptions:
    that adopts an administrator-enrolled VirtualBox, Hyper-V or Tart VM. It owns about 20
    files in `electron/`, 16 files in `scripts/managed/`, and 13 `host-setup-shared` contracts.
    `scripts/deploy/pipeline-host-producer.cjs` tells callers to use `build:managed`. The
-   device table lists Iris and Milly as managed. **Decision needed from Allen:** is a managed
-   Host still installed anywhere, and may that flavor be retired with the direct Mac flavor?
+   device table lists Iris and Milly as managed. **Decided 2026-11-26:** both the managed and
+   the direct flavor are retired; no managed existing-VM Host exists any more (section 6).
 3. **The direct (non-Store) Host is retired in the release path but not in the code.**
    `scripts/package-commands.cjs` says "GitHub Host publication is retired" and the Pipeline
    builds only the two Store packages. Still present: `package:mac`, `package:windows`,
@@ -909,12 +909,18 @@ Assumptions:
    `remote-relay`, product introduction, mobile computer contracts). Phase 5 can trim it, not
    delete it; the package name will be misleading afterwards.
 
-## 6. Phase 1b cut list (not started; needs Allen's decision)
+## 6. Phase 1b cut list (approved 2026-11-26, in progress)
 
-Written plan only. No code for this phase has been changed. It retires every Host flavor that
-is not a Store build, plus the old "Desktop app acting as the Host" mode. It starts when Allen
-confirms that no managed existing-VM Host and no direct Mac Host is still installed anywhere
-(section 5, item 2).
+**Decision.** Allen, 2026-11-26, asked whether the managed existing-VM Host and the direct
+(non-Store) Host can be retired now: "Yes, retire both". He then added that there is no
+managed existing-VM Host any more and that the only target is the Desktop app running a
+computer in a VM. Nothing installed needs preserving or migrating for those flavors. Every
+KEEP and PORT file is judged against that target: a file that exists only for adopting an
+existing VM, administrator enrolment, vendor or factory images, or Host self-update goes.
+
+This section retires every Host flavor that is not a Store build, plus the old "Desktop app
+acting as the Host" mode. `packages/desktop-app` is cut last, after the phase 2 session has
+finished in those files. Progress is recorded at the end of this section.
 
 The 148 files marked DELETE-LATER 1b fall into six clusters, with one exception noted below. Line numbers are for master at
 `b49695cc9a`. "Cut sites" are the places in files that stay where the cluster is imported or
@@ -1073,6 +1079,12 @@ Also remove: the two preload build entries and the `customer-mac-factory-package
 Expected result of phase 1b: about 148 files and 1.8 MB out of the scoped packages, about 150
 more files and 1.9 MB of stand-alone tooling under `scripts/`, and a
 `customer-controller-main.ts` with one flavor (Store) on each platform.
+
+### Progress
+
+| Date | Commit | What |
+| --- | --- | --- |
+| 2026-11-26 | `20152c5beb` | Prerequisite: `packages/host-app/tsconfig.json`, a type-check-only project, so every cut below is compared against its base by the pre-merge compile check. Before it, `customer-controller-main.ts` was type-checked only through a Desktop re-export that phase 1a removed. |
 
 ## Appendix A. Host tooling under `scripts/`
 
