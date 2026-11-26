@@ -9,7 +9,7 @@ import type { LocalComputerRef } from './computerRegistry';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { createMobileAgentSetup } from './mobileSetup';
 import { useEffect, useRef, useState } from 'react';
-import { BackHandler, findNodeHandle, Keyboard, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, findNodeHandle, Keyboard, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ComputerDesktop } from './OnDeviceComputerPage';
 import { computerStorageBinding } from './computerRegistry';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -36,6 +36,19 @@ export function NativeComputerHostPage(props: Props & { restoreRoute?: string })
 
 function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, restoreRoute, onClose, onCancelSetup, onSignIn, onDiagnostic, computerRef, computers, readVerifiedAsset, onNamed, employeeTool, onReviewTerms }: Props & { restoreRoute?: string; onReviewTerms(): void }) {
   const palette = useDevicePalette();
+  // Android draws edge to edge: reserve the measured navigation-bar region and move the
+  // page above the keyboard, as the authenticated Console page does. iOS uses SafeAreaView.
+  const nativeWindow = useWindowDimensions();
+  const [frameHeight, setFrameHeight] = useState(0);
+  const [keyboardVisible, setKeyboardVisible] = useState(Platform.OS === 'android' && Keyboard.isVisible());
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  const androidBottomInset = Platform.OS === 'android' && frameHeight > 0 && !keyboardVisible
+    ? Math.max(0, frameHeight - nativeWindow.height) : 0;
   const employeeToolRef = useRef(employeeTool);
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
@@ -245,11 +258,11 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     else if (editRequest || configured || error) onClose();
     else onReviewTerms();
   };
-  return <View pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : palette.canvas }]}>
+  return <View onLayout={event => { const height = event.nativeEvent.layout.height; setFrameHeight(previous => previous === height ? previous : height); }} pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : palette.canvas }]}>
     {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
-    <SafeAreaView style={[s.flex, Platform.OS === 'android' && { paddingTop: StatusBar.currentHeight ?? 0 }]}>
+    <SafeAreaView style={[s.flex, Platform.OS === 'android' && { paddingTop: StatusBar.currentHeight ?? 0, paddingBottom: showDesktop || fullscreen ? 0 : androidBottomInset }]}>
     {active && <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop || palette.dark ? 'light-content' : 'dark-content'} />}
-    <View style={[s.flex, { overflow: 'hidden' }]}>
+    <KeyboardAvoidingView style={[s.flex, { overflow: 'hidden' }]} behavior={Platform.OS === 'android' ? 'padding' : undefined} enabled={Platform.OS === 'android' && keyboardVisible && !showDesktop}>
     {host || (opening && chatAuthorized && !error) ? <>
       {host && !!storageNotice && <View style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: palette.raised, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
         <Text accessibilityRole="alert" style={{ flex: 1, color: palette.secondary, fontSize: 14, lineHeight: 20 }}>{storageNotice}</Text>
@@ -294,5 +307,5 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       {onSignIn && <Pressable accessibilityRole="button" style={s.link} onPress={onSignIn}><Text style={[s.linkText, { color: palette.link }]}>Sign in to Aglit</Text></Pressable>}
       <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={[s.linkText, { color: palette.text }]}>Back</Text></Pressable>
     </View> : null}
-  </View></SafeAreaView></View>;
+  </KeyboardAvoidingView></SafeAreaView></View>;
 }

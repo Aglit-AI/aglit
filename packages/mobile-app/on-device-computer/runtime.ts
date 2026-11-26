@@ -662,7 +662,11 @@ export class OnDeviceComputer {
   }
 
   createSessionRunner(session: MobileCodexSession, readImage?: (reference: string) => Promise<string>, override?: import('@aglit-ai/types').ProviderModelSettings) {
-    const chatSelection = override?.chatProvider && override.chatModel ? readMobileModelSelection({
+    // A chat is created with the employee's provider and model but no account. Only a chat that
+    // names an account (or a shared connection) overrides the employee's saved selection; the
+    // rest run on that saved selection instead of failing as "account unavailable".
+    const explicitChatAccount = Boolean(override?.chatEndpointId) || override?.useModelProxy === true;
+    const chatSelection = explicitChatAccount && override?.chatProvider && override.chatModel ? readMobileModelSelection({
       provider: override.chatProvider, model: override.chatModel,
       useModelProxy: override.useModelProxy === true, connectionId: override.useModelProxy ? override.chatEndpointId || null : null,
     }) : null;
