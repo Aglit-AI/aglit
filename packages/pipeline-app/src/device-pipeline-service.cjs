@@ -29,9 +29,17 @@ const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
-// A Production stage: manual approval, or "production" in its id or name.
-// Such stages accept only commits on the tracked branch, never a Staging snapshot.
-const productionStep=node=>!node||node.manualApproval===true||/production/i.test(String(node.key||node.id||'')+' '+String(node.name||''));
+// Off-branch snapshots may only install on the team's own Staging devices.
+// Exact package/stage/command entries fail closed for stores, publishers and
+// newly added stages, regardless of their name or approval setting.
+const stagingSnapshotSteps=new Map([
+  ...['staging','staging-mike','staging-miki','staging-milly','staging-brian']
+    .map(key=>['packages/chrome-extension/'+key,'staging:update']),
+  ['packages/desktop-app/build','desktop:staging-application'],
+  ['packages/desktop-app/apply','desktop:staging-application-apply'],
+]);
+const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
+  typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
 
 const now = () => new Date().toISOString();
 // An agent workflow that never reports would otherwise hold its run for hours.
@@ -645,7 +653,7 @@ function createDevicePipelineService(options = {}) {
     const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
     // A Staging snapshot (scripts/pipelines/staging-snapshot.cjs) is not on the
     // tracked branch. It is admitted only from its own pushed ref named for the
-    // exact commit, rebuilt up to the target, and never into a Production stage.
+    // exact commit, rebuilt up to an explicitly allowed internal Staging target.
     let stagingSnapshot=false;
     try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}catch{
       const ref='release/staging-'+input.sourceCommit,local=record.directory?'refs/remotes/origin/'+ref:'refs/heads/'+ref;
@@ -670,8 +678,8 @@ function createDevicePipelineService(options = {}) {
     while(grew&&!stagingSnapshot){grew=false;for(const node of definition.nodes)if(!included.has(node.key)&&node.needs.some(key=>included.has(key))){included.add(node.key);grew=true;}}
     if(input.rebuild){const walk=key=>{for(const need of definition.nodes.find(node=>node.key===key)?.needs||[])if(!included.has(need)){included.add(need);walk(need);}};walk(target.key);}
     const nodes=clone(definition.nodes.filter(node=>included.has(node.key))).map(node=>({...node,needs:node.needs.filter(key=>included.has(key))}));
-    const production=stagingSnapshot&&nodes.find(productionStep);
-    if(production)throw conflict('Production stages accept only commits on '+record.branch+'; '+production.key+' cannot run Staging snapshot '+input.sourceCommit.slice(0,12));
+    const refused=stagingSnapshot&&nodes.find(node=>!stagingSnapshotStep(definition.packagePath,node));
+    if(refused)throw conflict('Only explicitly allowed internal Staging steps accept snapshots; '+refused.key+' requires a commit on '+record.branch);
     const runId=crypto.randomUUID(),cacheDirectory=cacheRoot(value),buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
     privateMkdir(path.dirname(buildDirectory));
     if(laneHeld(buildDirectory))throw conflict('Another run\'s local step holds the build source; retry when it finishes');
