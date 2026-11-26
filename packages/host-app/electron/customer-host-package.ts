@@ -200,13 +200,12 @@ export function isCustomerHostPackage(runtime: {
     const entry = JSON.parse(fs.readFileSync(entryPath, 'utf8'));
     // This packaged marker selects a private profile only (Windows may be unsigned). It grants no
     // owner, device, guest, inference or publishing authority.
-    if(Object.hasOwn(entry??{},'buildFlavor')&&entry.buildFlavor!=='managed-existing-vm')return false;
+    if(Object.hasOwn(entry??{},'buildFlavor'))return false;
     const store=customerMacStoreMode();
-    if(store&&(entry?.kind!=='aglit-mac-store-controller-entry-v1'||Object.hasOwn(entry,'buildFlavor')))return false;
+    if(store&&entry?.kind!=='aglit-mac-store-controller-entry-v1')return false;
     const vendor = entry?.kind === 'aglit-customer-controller-entry-v2';
-    if (vendor && (runtime.platform !== 'darwin' || entry.setupSource !== 'official-vendor-image' || Object.hasOwn(entry, 'buildFlavor'))) return false;
+    if (vendor && (runtime.platform !== 'darwin' || entry.setupSource !== 'official-vendor-image')) return false;
     const expected: Record<string, unknown> = store || entry?.kind === 'aglit-customer-controller-entry-v1' || vendor ? {
-      ...(entry.buildFlavor==='managed-existing-vm'?{buildFlavor:'managed-existing-vm'}:{}),
       ...(vendor||store ? { setupSource: 'official-vendor-image' } : {}),
       kind: store?'aglit-mac-store-controller-entry-v1':vendor ? 'aglit-customer-controller-entry-v2' : 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, modelExecution: 'guest',
@@ -377,9 +376,3 @@ export function configureCustomerHostProfile(app: {
 }
 
 /** Windows has ACLs rather than POSIX mode bits. Never repair an existing profile. */
-
-/** Immutable signed package selection only; actual native enrollment is mandatory. */
-export function isManagedExistingVmPackage(resourcesPath:string):boolean {
- if(!isCustomerControllerPackage(resourcesPath))return false;
- return JSON.parse(fs.readFileSync(path.join(resourcesPath,'customer-host-entry.json'),'utf8')).buildFlavor==='managed-existing-vm';
-}
