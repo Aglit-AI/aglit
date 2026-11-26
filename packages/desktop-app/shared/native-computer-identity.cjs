@@ -62,4 +62,32 @@ function rotateRetiredComputerIdentity(profile, origin, previousId, nextId) {
   try { fs.renameSync(temporary, record.file); }
   finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
 }
-module.exports = {resolveNativeComputerIdentity, nativeIdentityRecord, rotateRetiredComputerIdentity};
+// A VM computer's identity lives in its own profile and is bound to the VM's
+// private enrolment record (one per VM, see cli/src/mini-computer-installation.cjs),
+// never to the hostname: every VM made from one image shares a hostname.
+// keepSaved: the earlier id is kept only when this computer already published
+// itself under it; an enrolment that changed (a copied disk) starts again.
+function resolveMiniComputerIdentity(profile, ownerSha256, savedDeviceId, keepSaved) {
+  if (!/^[a-f0-9]{64}$/.test(ownerSha256)) throw Error('Original mini computer enrolment required');
+  const file = path.join(fs.realpathSync(profile), 'mini-computer-identity.json');
+  let value = null;
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.nlink !== 1 || st.size > 4096 ||
+          process.platform !== 'win32' && (st.uid !== process.getuid() || st.mode & 0o077)) throw Error('Private mini computer identity required');
+      value = JSON.parse(fs.readFileSync(fd, 'utf8'));
+    } finally { fs.closeSync(fd); }
+    if (Object.keys(value).sort().join(',') !== 'deviceId,kind,ownerSha256' || value.kind !== 'aglit-mini-computer-identity-v1' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(value.deviceId)) throw Error('Mini computer identity differs');
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (value && value.ownerSha256 === ownerSha256) return {deviceId: value.deviceId, rotated: false};
+  const deviceId = !value && keepSaved && savedDeviceId ? savedDeviceId : randomUUID();
+  const temporary = file + '.' + randomUUID();
+  fs.writeFileSync(temporary, JSON.stringify({kind:'aglit-mini-computer-identity-v1', ownerSha256, deviceId}), {flag:'wx', mode:0o600});
+  try { fs.renameSync(temporary, file); }
+  finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
+  return {deviceId, rotated: Boolean(value)};
+}
+module.exports = {resolveNativeComputerIdentity, nativeIdentityRecord, rotateRetiredComputerIdentity, resolveMiniComputerIdentity};
