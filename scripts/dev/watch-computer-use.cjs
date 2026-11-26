@@ -338,11 +338,26 @@ const candidateReadinessMs=90000;
 const launchEnvFor=directory=>({...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'});
 const launchArgsFor=entry=>[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])];
 const selectedSourceEntry=()=>JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
-function launchOwned(args,launchEnv){
+async function launchOwned(args,launchEnv){
  // A bounded update must not leave its native app attached to a harness's
  // console/pipes: ending that console can otherwise terminate the app too.
  const output=values.once?fs.openSync(path.join(root,'source-native.log'),'a',0o600):undefined;
- try{launcher=nativeSelection.withNativeSelection(root,()=>{nativeSelection.assertReceipt(root,receipt);return spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:values.once?['ignore',output,output]:'inherit',detached:values.once,windowsHide:true});});}
+ const deadline=performance.now()+10000;
+ let waitingForLauncher=false;
+ try{
+  while(!closing){
+   try{launcher=nativeSelection.withNativeSelection(root,()=>{
+    nativeSelection.assertReceipt(root,receipt);
+    if(!windows)nativeSelection.assertNoLaunch(root);
+    return spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:values.once?['ignore',output,output]:'inherit',detached:values.once,windowsHide:true});
+   });break;}catch(error){
+    if(error.code!=='AGLIT_NATIVE_LAUNCH_BUSY'||performance.now()>=deadline)throw error;
+    if(!waitingForLauncher){waitingForLauncher=true;log('Waiting for previous Dev launcher to release native admission');}
+    await wait(Math.min(250,Math.max(0,deadline-performance.now())));
+   }
+  }
+  if(closing)return;
+ }
  finally{if(output!==undefined)fs.closeSync(output);}
  const ownedLauncher=launcher;
  launcher.on('exit',()=>{
@@ -420,7 +435,7 @@ async function recoverNeverReadyCandidate(){
   await command([...launchArgsFor(restore),'--prepare-only'],launchEnvFor(directory));
   clearCandidateLaunch();
   log('Restored selection to previous generation; relaunching it');
-  launchOwned(launchArgsFor(restore),launchEnvFor(directory));
+  await launchOwned(launchArgsFor(restore),launchEnvFor(directory));
   const pid=await awaitServing(restore,directory,lastVerifiedWindowMode);
   if(!pid)throw Error('Restored generation readiness pending; inspect source startup logs');
   servingInputs=null;adoptedHashes=null;
@@ -580,7 +595,7 @@ async function rebuild(){
   if(closing)return;
   if(!relaunched){
    writeCandidateLaunch({entry:candidateEntry,previousEntry,launchedAt:Date.now(),commit:fallbackCommit});
-   launchOwned(args,launchEnv);
+   await launchOwned(args,launchEnv);
   }
   servingPid=await awaitServing(candidateEntry,directory,requestedWindowMode);
   if(!servingPid){

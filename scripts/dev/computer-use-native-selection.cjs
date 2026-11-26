@@ -25,7 +25,7 @@ function assertNoLaunch(root){
  const file=path.join(root,'.native-launch.json');let bytes;
  try{bytes=privateBytes(file);}catch(error){if(error.code==='ENOENT')return;throw error;}
  const owner=JSON.parse(bytes);need(owner.kind==='aglit-source-native-launch-v1'&&typeof owner.token==='string'&&/^[a-f0-9]{64}$/.test(owner.receiptSHA256||''));
- need(!alive(owner.pid),'Original source launcher is still admitted; preserve its native process');
+ if(alive(owner.pid))throw Object.assign(Error('Original source launcher is still admitted; preserve its native process'),{code:'AGLIT_NATIVE_LAUNCH_BUSY'});
 }
 // Launch Services is asynchronous. A PID-owned ticket covers the gap between
 // spawn admission and the native PID appearing without holding the selection lock.
