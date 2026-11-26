@@ -71,6 +71,7 @@ The lists below are the working notes: procedures, devices, and credentials.
 - [Tool transport diagnosis](agent-guidance/tool-transport-diagnosis.md) · [Logging context](agent-guidance/logging-context.md)
 - [Customer host protected-chat diagnostics](agent-guidance/customer-host-protected-chat-diagnostics.md)
 - [Mobile browser debugging](development/mobile-browser-debugging.md) · [Managed deploy health](operations/managed-deploy-health-diagnostics.md)
+- [Sunset the Host app](development/host-sunset-plan.md) — plan: one Desktop app with "this machine" and VM computers; store builds are VM-only
 - Remote access / streaming: [remote-access/](remote-access/) (worker architecture, reconnect, stream audio/input)
 - [Direct device connections and team-removal audit](remote-access/direct-device-connections.md) — WebRTC DataChannel design, key revocation gaps
 - Heap snapshots: `scripts/diagnostics/analyze-heap-snapshot.cjs`
