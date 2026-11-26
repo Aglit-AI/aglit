@@ -444,11 +444,11 @@ export const BLOG_POSTS: BlogPostEntry[] = [
   },
   {
     slug: 'browser-automation-security-checklist',
-    title: 'Browser Automation Security Checklist for AI Computer Agents',
+    title: 'Browser Automation Security Checklist for SI (Super Intelligence) Computer Agents',
     summary:
-      'A practical checklist for safely automating browser workflows with AI agents in production.',
+      'A practical checklist for safely automating browser workflows with SI agents in production.',
     description:
-      'Use this browser automation security checklist to deploy AI computer agents with safer approvals, scope boundaries, and observability.',
+      'Use this browser automation security checklist to deploy SI (Super Intelligence) computer agents with safer approvals, scope boundaries, and observability.',
     topic: 'browser-automation-security',
     targetKeywords: [
       'browser automation security',
@@ -464,7 +464,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       {
         heading: 'Browser automation is high leverage and high risk',
         paragraphs: [
-          'AI browser agents can execute account actions quickly, but they also touch sensitive user flows like payments, settings, and identity operations.',
+          'SI browser agents can execute account actions quickly, but they also touch sensitive user flows like payments, settings, and identity operations.',
           'Security checklists reduce incidents by standardizing how those flows are reviewed and controlled.',
         ],
       },
@@ -499,11 +499,11 @@ export const BLOG_POSTS: BlogPostEntry[] = [
   },
   {
     slug: 'terminal-agent-guardrails',
-    title: 'Terminal Agent Guardrails: Safe Command Automation with AI',
+    title: 'Terminal Agent Guardrails: Safe Command Automation with SI (Super Intelligence)',
     summary:
-      'How to let AI agents run terminal workflows while reducing breakage and privilege risk.',
+      'How to let SI agents run terminal workflows while reducing breakage and privilege risk.',
     description:
-      'Learn command-level guardrails for AI terminal agents, including approvals, policy scopes, and safe defaults for high-impact operations.',
+      'Learn command-level guardrails for SI (Super Intelligence) terminal agents, including approvals, policy scopes, and safe defaults for high-impact operations.',
     topic: 'browser-automation-security',
     targetKeywords: [
       'terminal agent guardrails',
@@ -545,11 +545,11 @@ export const BLOG_POSTS: BlogPostEntry[] = [
   },
   {
     slug: 'enterprise-ai-agent-governance',
-    title: 'Enterprise AI Agent Governance: Policies That Scale',
+    title: 'Enterprise SI (Super Intelligence) Agent Governance: Policies That Scale',
     summary:
-      'A governance blueprint for teams deploying AI agents across security, engineering, and operations.',
+      'A governance blueprint for teams deploying SI agents across security, engineering, and operations.',
     description:
-      'Implement enterprise AI agent governance with policy controls, auditability, and ownership models that scale safely.',
+      'Implement enterprise SI (Super Intelligence) agent governance with policy controls, auditability, and ownership models that scale safely.',
     topic: 'enterprise-agent-governance',
     targetKeywords: [
       'enterprise AI agent governance',
@@ -613,18 +613,18 @@ export const BLOG_TOPICS: BlogTopicEntry[] = [
     summary:
       'Operational checklists and guardrails for running browser and terminal automations safely in production.',
     description:
-      'Use browser and terminal security checklists to reduce risk and improve reliability for AI automation workflows.',
+      'Use browser and terminal security checklists to reduce risk and improve reliability for SI (Super Intelligence) automation workflows.',
     keywords:
       'browser automation security, terminal agent guardrails, AI browser agent security checklist',
     featuredSlugs: ['browser-automation-security-checklist', 'terminal-agent-guardrails'],
   },
   {
     slug: 'enterprise-agent-governance',
-    title: 'Enterprise AI Agent Governance',
+    title: 'Enterprise SI (Super Intelligence) Agent Governance',
     summary:
-      'Policy, ownership, and control frameworks for scaling AI agents across teams and environments.',
+      'Policy, ownership, and control frameworks for scaling SI agents across teams and environments.',
     description:
-      'Implement enterprise AI agent governance with policy tiers, ownership models, and auditability that scale.',
+      'Implement enterprise SI (Super Intelligence) agent governance with policy tiers, ownership models, and auditability that scale.',
     keywords: 'enterprise AI agent governance, AI agent policy, automation governance framework',
     featuredSlugs: ['enterprise-ai-agent-governance', 'secure-computer-agent-guide'],
   },

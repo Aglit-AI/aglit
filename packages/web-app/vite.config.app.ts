@@ -1,5 +1,6 @@
 import productCopy from '../types/src/product-copy.json';
 import productIntro from '../host-setup-shared/src/ui/product-intro-copy.json';
+import { webMarketingHeadline } from './src/content/marketingSeo.ts';
 import react from '@vitejs/plugin-react-swc';
 import { matchRemoteBrowserRoute, REMOTE_ROUTE_PATTERNS } from '../types/src/generated/runtime-api-types';
 import { publicWebEnvironmentPlugin } from './scripts/public-web-environment-plugin';
@@ -216,7 +217,7 @@ export default defineConfig(({ mode, command }) => {
   return {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('app'),
-  plugins: [devFlipResilience(), lastGoodModules({ name: 'app' }), { name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline).replaceAll('%AGLIT_MARKETING_HEADLINE%', productIntro.marketingHeadline).replaceAll('%AGLIT_MARKETING_DESCRIPTION%', productIntro.marketingDescription) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
+  plugins: [devFlipResilience(), lastGoodModules({ name: 'app' }), { name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline).replaceAll('%AGLIT_MARKETING_HEADLINE%', webMarketingHeadline).replaceAll('%AGLIT_MARKETING_DESCRIPTION%', productIntro.marketingDescription) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,

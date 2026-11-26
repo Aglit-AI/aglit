@@ -1,8 +1,8 @@
 # Aglit Computer Use
 
-Connect your devices to Aglit so AI can work across them. Start with a laptop
-or desktop, then connect phones and use compatible integrations to control
-equipment such as 3D printers and robots.
+Connect your devices to Aglit so SI (Super Intelligence) can work across them.
+Start with a laptop or desktop, then connect phones and use compatible
+integrations to control equipment such as 3D printers and robots.
 
 The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit customer applications and services is also subject to the [Aglit Terms of Service](https://aglit.ai/terms/).
 
@@ -34,14 +34,14 @@ aglit init
 ```
 
 Run `aglit init` to start or resume setup and edit settings such as the
-computer name and AI provider. Running `aglit` opens the same flow. Before
+computer name and SI provider. Running `aglit` opens the same flow. Before
 sign-in, keep the account server for this CLI environment or enter your company’s
 self-hosted HTTPS origin. Follow the prompts to grant local permissions. Aglit
 installs Desktop if needed and opens it when setup finishes. An Aglit account
 is optional for local use. Sign in and approve Anywhere Access on this device
 to control it from another computer.
 
-### Set up with an AI agent
+### Set up with an SI agent
 
 Give your agent this prompt:
 

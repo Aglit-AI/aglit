@@ -4,7 +4,6 @@ import { detectMobileEmbed } from '../../runtime-ui/src/utils/mobileEmbed';
 import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
 import { useState } from 'react';
-import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
@@ -14,7 +13,7 @@ import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { APP_ORIGIN, HOME_ORIGIN, isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
-import { buildHomeStructuredData, downloadMarketing, homeMarketing } from './content/marketingSeo';
+import { buildHomeStructuredData, downloadMarketing, homeMarketing, webMarketingHeadline } from './content/marketingSeo';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
 import AppWelcomePage from './pages/AppWelcomePage';
@@ -76,7 +75,7 @@ const BLOG_INDEX_STRUCTURED_DATA = {
   name: 'Aglit AI Blog',
   url: BLOG_CANONICAL_BASE_URL,
   description:
-    'Practical guides on secure computer agents, automation guardrails, and operating AI systems safely.',
+    'Practical guides on secure computer agents, automation guardrails, and operating SI (Super Intelligence) systems safely.',
   blogPost: BLOG_POSTS.map(post => ({
     '@type': 'BlogPosting',
     headline: post.title,
@@ -214,7 +213,7 @@ function SeoListener() {
   if (isAppHost()) {
     return (
       <LocalizedSeoHead
-        title={`Aglit AI App | ${productIntro.marketingHeadline}`}
+        title={`Aglit AI App | ${webMarketingHeadline}`}
         description={HOME_DESCRIPTION}
         canonicalUrl={resolveAppCanonicalUrl(path)}
         robots={APP_NOINDEX_ROBOTS}
@@ -434,7 +433,7 @@ function SeoListener() {
   if (path.startsWith('/oauth/callback') || path === '/auth/apple/callback') {
     return (
       <LocalizedSeoHead
-        title={`Aglit AI | ${productIntro.marketingHeadline}`}
+        title={homeMarketing.title}
         description={HOME_DESCRIPTION}
         canonicalUrl={HOME_CANONICAL_URL}
         robots="noindex, nofollow"
