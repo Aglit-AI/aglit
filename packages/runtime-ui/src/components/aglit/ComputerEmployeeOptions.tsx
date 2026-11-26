@@ -15,6 +15,8 @@ export type ComputerEmployeeSource = {
   grouped?: boolean;
   /** At most one employee: offer setup only while none exists. */
   single?: boolean;
+  backgroundRefresh?: boolean;
+  initialComputers?: ComputerEmployeeOption[];
   removalKind?: 'registration' | 'computer-data';
   list(cursor?: string): Promise<{ computers: ComputerEmployeeOption[]; nextCursor?: string }>;
   create?(): Promise<void>;
@@ -26,9 +28,12 @@ export type ComputerEmployeeSource = {
 
 /** One catalog lifecycle for native local computers and authenticated remote directories. */
 export function ComputerEmployeeOptions({ source, onClose, inventory }: { source: ComputerEmployeeSource; onClose(): void; inventory?: EmployeeDeviceInventoryState }) {
-  const [computers, setComputers] = useState<ComputerEmployeeOption[]>([]);
+  const [loaded, setLoaded] = useState<{ source: ComputerEmployeeSource; computers: ComputerEmployeeOption[] }>();
+  const computers = loaded?.source === source ? loaded.computers : source.initialComputers ?? [];
   const [cursor, setCursor] = useState<string>();
-  const [busy, setBusy] = useState(true), [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [acting, setBusy] = useState(false), [error, setError] = useState('');
+  const busy = acting || (loading && !source.backgroundRefresh);
   const [revision, setRevision] = useState(0);
   const [deleting, setDeleting] = useState<ComputerEmployeeOption | null>(null);
   const [settings, setSettings] = useState<ComputerEmployeeOption | null>(null);
@@ -37,19 +42,19 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
   const live = useRef(true);
   async function load(nextCursor?: string) {
     const request = ++generation.current;
-    setBusy(true); setError('');
+    setLoading(true); setError('');
     try {
       const page = await source.list(nextCursor);
       if (live.current && generation.current === request) {
-        setComputers(current => nextCursor ? [...current, ...page.computers] : page.computers);
+        setLoaded(current => ({ source, computers: nextCursor && current?.source === source ? [...current.computers, ...page.computers] : page.computers }));
         setCursor(page.nextCursor);
       }
     } catch (failure) {
       if (live.current && generation.current === request) setError(failure instanceof Error ? failure.message : 'Employees unavailable');
-    } finally { if (live.current && generation.current === request) setBusy(false); }
+    } finally { if (live.current && generation.current === request) setLoading(false); }
   }
   useEffect(() => {
-    live.current = true; setComputers([]); setCursor(undefined); void load();
+    live.current = true; setBusy(false); setCursor(undefined); void load();
     return () => { live.current = false; generation.current++; };
   }, [source, revision]);
   async function act(id: string, action: 'select' | 'stop' | 'edit' | 'delete' = 'select') {
@@ -64,7 +69,7 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
       else { await source.select(id); if (live.current && request === generation.current) onClose(); }
     } catch (failure) {
       if (live.current && request === generation.current) setError(failure instanceof Error ? failure.message : 'Employee could not be opened');
-    } finally { if (live.current && request === generation.current) setBusy(false); }
+    } finally { if (live.current) setBusy(false); }
   }
   async function create() {
     if (busy || !source.create) return;
@@ -73,10 +78,10 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
     catch (failure) { if (live.current) setError(failure instanceof Error ? failure.message : 'Employee could not be created'); }
     finally { if (live.current) setBusy(false); }
   }
-  if (!computers.length && !busy && !error && !source.create) return null;
+  if (!computers.length && !loading && !busy && !error && !source.create) return null;
   return <section aria-label={source.label} className="space-y-1">
     {!source.grouped && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-[var(--aglit-color-secondary)]">{source.label}</h3>}
-    {busy && !computers.length && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">Loading employees…</p>}
+    {!source.backgroundRefresh && busy && !computers.length && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">Loading employees…</p>}
     {Array.from(computers.reduce((groups, computer) => {
       const label = source.grouped ? computer.group || 'Other computers' : '';
       groups.set(label, [...(groups.get(label) || []), computer]);
@@ -112,7 +117,7 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
     </Dialog>}
     {deleting && <EmployeeRemovalDialog name={deleting.name} removalKind={source.removalKind ?? 'computer-data'} busy={busy} error={error}
       onConfirm={() => void act(deleting.id, 'delete')} onCancel={() => setDeleting(null)} />}
-    {source.create && !(source.single && (busy || computers.length)) && <button type="button" disabled={busy} onClick={() => void create()} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-[var(--aglit-color-raised)] disabled:opacity-50"><Plus size={18} aria-hidden="true" />New employee</button>}
+    {source.create && !(source.single && (loading || busy || computers.length)) && <button type="button" disabled={busy} onClick={() => void create()} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-[var(--aglit-color-raised)] disabled:opacity-50"><Plus size={18} aria-hidden="true" />New employee</button>}
     {cursor && <button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => void load(cursor)}>More employees</button>}
     {error && <><p role="alert" className="px-3 text-xs text-[var(--aglit-color-danger)]">{error}</p><button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => setRevision(value => value + 1)}>Retry</button></>}
   </section>;

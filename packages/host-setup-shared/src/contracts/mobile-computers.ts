@@ -3,6 +3,7 @@ export type MobileComputerPage = { computers: { id: string; name: string; previe
 export type MobileRemoteEmployee = { id: string; name: string; team?: string; connectionWarning?: 'disconnected' | 'pairing'; lastDesktopFrameUrl?: string; lastDesktopFrameUpdatedAt?: string; platform?: 'mac' | 'win' | 'linux' };
 export interface MobileComputersBridge {
   version: 1; kind: 'mobile-computers';
+  initialLocalEmployee?: Readonly<Pick<MobileComputerPage['computers'][number], 'id' | 'name'>>;
   /** App-owned, account-bound disk adapter for the shared synchronization engine. */
   syncStorage?(input: unknown): Promise<unknown>;
   create?(): Promise<void>;

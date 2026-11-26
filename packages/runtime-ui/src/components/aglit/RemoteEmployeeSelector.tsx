@@ -6,6 +6,8 @@ import { invalidateRemoteDeviceInventory } from '../../stores/remoteDeviceInvent
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { EmployeeDeviceList } from './EmployeeDeviceList';
 import { resolveEmployeeSettingsTarget } from './employee-settings-target';
+import { getMobileComputersBridge } from '../../../../host-setup-shared/src/contracts/mobile-computers';
+import { useAgentConfigStore } from '../../stores/agentConfigStore';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComputerEmployees';
 import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
@@ -128,6 +130,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [actionError, setActionError] = useState('');
   const [actionStatus, setActionStatus] = useState('');
   const [isOpen, setIsOpen] = useState(false);
+  const settingsRequest = useRef(0);
   const deviceInventory = useEmployeeDeviceInventory(isOpen,selectedDeviceId);
   const connectionWarnings = useEmployeeConnectionWarnings(devices);
   const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
@@ -572,11 +575,16 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               event.preventDefault();
                               event.stopPropagation();
                               setActionError(''); setActionStatus('');
+                              const request = ++settingsRequest.current;
+                              const bridge = getMobileComputersBridge();
+                              const isCurrent = () => request === settingsRequest.current && bridge === getMobileComputersBridge() && Boolean(containerRef.current);
+                              const settingsTarget = (employeeId: string, local?: boolean) => ({
+                                employeeId, agentName: option.label, device: local ? undefined : device,
+                                onDeleteEmployee: onDeleteDevice ? () => onDeleteDevice(device.deviceId) : undefined,
+                              });
                               const openSettings = (employeeId: string, local?: boolean) => {
                                 setIsOpen(false);
-                                onOpenAgentSettings({ employeeId, agentName: option.label,
-                                  device: local ? undefined : device,
-                                  onDeleteEmployee: onDeleteDevice ? () => onDeleteDevice(device.deviceId) : undefined });
+                                onOpenAgentSettings(settingsTarget(employeeId, local));
                               };
                               // Open from the public-API roster at once; a device handshake can
                               // take many seconds. The device's own answer still wins if it differs.
@@ -584,11 +592,20 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               const rosterEmployeeId = typeof window !== 'undefined' && window.electronAPI?.invoke ? '' : device.employeeId?.trim() || option.employeeId.trim();
                               if (rosterEmployeeId) openSettings(rosterEmployeeId);
                               else setActionStatus('Opening employee settings…');
+                              const opened = rosterEmployeeId ? useAgentConfigStore.getState() : null;
+                              const menu = menuRef.current;
                               void resolveEmployeeSettingsTarget(device.deviceId).then(target => {
-                                if (target.employeeId === rosterEmployeeId && !target.local) return;
-                                openSettings(target.employeeId, target.local);
-                              }).catch(error => { if (!rosterEmployeeId) setActionError(error instanceof Error ? error.message : 'Employee settings unavailable'); })
-                                .finally(() => setActionStatus(''));
+                                if (!isCurrent()) return;
+                                if (opened) {
+                                  if (opened.isOpen && useAgentConfigStore.getState() === opened && (target.employeeId !== rosterEmployeeId || target.local)) {
+                                    opened.setTarget({ ...opened.target, ...settingsTarget(target.employeeId, target.local) });
+                                  }
+                                } else if (menu && menuRef.current === menu) {
+                                  openSettings(target.employeeId, target.local);
+                                }
+                              }).catch(error => {
+                                if (!opened && isCurrent() && menuRef.current === menu) setActionError(error instanceof Error ? error.message : 'Employee settings unavailable');
+                              }).finally(() => { if (isCurrent()) setActionStatus(''); });
                             }}
                             className="absolute right-2 top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-[var(--aglit-color-secondary)] transition hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)] focus:bg-[var(--aglit-color-raised)] focus:text-[var(--aglit-color-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 sm:[@media(hover:hover)]:opacity-0 sm:[@media(hover:hover)]:group-hover:opacity-100 sm:[@media(hover:hover)]:group-focus-within:opacity-100"
                           >
