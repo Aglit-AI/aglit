@@ -13,6 +13,8 @@ const options = {
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'chats-list':['employee','limit','json'],
+  'passwords-list':['query','chat','json'],
+  'passwords-fill':['website','account','tab','selector','origin','app','window','prompt','chat','timeout','json'],
   'approvals-list':['chat','json'],
   'approvals-approve':['chat','choice','reason','json'],
   'approvals-reject':['chat','reason','json'],
@@ -68,6 +70,7 @@ async function readMessage(values, stdinAllowed = false) {
 }
 
 function validate(command, argument, values) {
+  if (command.startsWith('passwords-')) require('./passwords.cjs').validatePasswords(command,values);
   if (command.startsWith('approvals-')) {
     id(values.chat,'chat');
     if (command !== 'approvals-list') id(argument,'approval');
@@ -306,6 +309,7 @@ async function managementCommand(configPath, control, command, argument, values,
   const request = input => require('./control.cjs').control(configPath,'sdk-request',{},input);
   const directory = await request({method:'GET',path:'/agents'});
   const employee = id(directory.installedEmployeeId,'installed employee');
+  if (command.startsWith('passwords-')) return require('./passwords.cjs').passwordsCommand({request,employee,command,values});
   let sessionId = values['source-session'];
   // A chat's terminal names its chat. Pipeline changes from it are the chat's,
   // so approved Production steps can tell an agent's cancel from its owner's.
@@ -675,6 +679,7 @@ async function managementCommand(configPath, control, command, argument, values,
   throw Error('Unknown management command.');
 }
 function format(command,value) {
+  if (command.startsWith('passwords-')) return require('./passwords.cjs').formatPasswords(command,value);
   const clean = input => String(input ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g,' ');
   const unavailable = value.unavailable_devices || value.unavailable_owners || [];
   const notes = [value.partial ? 'Partial results; some devices are unavailable.' : '',
