@@ -2175,7 +2175,35 @@ export const useWebRtcLiveStreamViewer = ({
         });
       };
 
+      const recoverTerminalDesktopPeer = (): boolean => {
+        if (
+          normalizedStreamType !== 'desktop' ||
+          instanceToken !== webRtcInstanceTokenRef.current ||
+          peer !== webRtcPeerRef.current ||
+          !shouldImmediatelyReconnectTerminalWebRtcPeer(peer)
+        ) {
+          return false;
+        }
+        recordViewerDebugStep('terminal-peer-reconnect', {
+          webrtcSessionId,
+          connectionState: peer.connectionState,
+          iceConnectionState: peer.iceConnectionState,
+        });
+        stopWebRtcViewer({
+          reason: 'peer-connection-failed',
+          terminateRemoteSession: true,
+          preserveRemoteStream: true,
+        });
+        requestRateLimitedWebRtcReconnect('terminal-peer-state', {
+          bootstrapping: true,
+          clearUnavailable: true,
+          ignoreCooldown: true,
+        });
+        return true;
+      };
+
       peer.oniceconnectionstatechange = () => {
+        if (recoverTerminalDesktopPeer()) return;
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
         }
@@ -2240,6 +2268,7 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       peer.onconnectionstatechange = () => {
+        if (recoverTerminalDesktopPeer()) return;
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
         }
@@ -2589,6 +2618,7 @@ export const useWebRtcLiveStreamViewer = ({
 
       webRtcSinceRef.current = 0;
       const pollEvents = async (): Promise<void> => {
+        if (recoverTerminalDesktopPeer()) return;
         if (
           !isCurrentWebRtcInstance(instanceToken, peer) ||
           !webRtcSessionIdRef.current ||
