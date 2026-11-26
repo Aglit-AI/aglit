@@ -1058,18 +1058,37 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
     const readThread = (owner: CodexHistoryOwner, threadId: string) =>
       owner.request('thread/read', { threadId, includeTurns: false });
     const live = !scope.deviceNative && bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome);
-    if (live) {
+    // A completed shared-index turn may leave an older copy of the selected
+    // thread in its private home. Use the writer's catalogue after exit too.
+    const sharedHome = path.join(os.homedir(), '.codex');
+    const sharedCold = !live && !scope.nativeExecution && !scope.deviceNative &&
+      await fs.promises.readlink(path.join(scope.originalCodexHome, 'thread-writer-locks')).catch(() => null) ===
+        path.join(sharedHome, 'thread-writer-locks');
+    if (live || sharedCold) {
       // A live chat writes its rows to the shared device index (or its own, for
       // native execution). Read them there with one scoped query. Listing through
       // the live app server resumes every rollout in the shared index to filter
       // it, which kept each chat worker busy on every Recent Chats refresh.
-      const liveIndexHome = scope.nativeExecution ? scope.originalCodexHome : path.join(os.homedir(), '.codex');
+      const liveIndexHome = scope.nativeExecution ? scope.originalCodexHome : sharedHome;
       const indexed: CodexHistoryOwner = { ...scope, request: (method, input) =>
         indexReader.request(scope.originalCodexHome, method, input, undefined, liveIndexHome) };
       const probe = await indexed.request('thread/list', { limit: 1, sortKey: 'updated_at', sortDirection: 'desc', archived: false })
         .catch(() => null) as { data?: unknown[] } | null;
       await scope.assertCurrent();
-      if (probe?.data?.length) return operation(new CodexHistory(indexed), async id => {
+      // Preserve private-only forks from before shared writer coordination.
+      // A singleton private home can switch when its original row is present
+      // in the scoped writer index. The writer controls its current archive state.
+      let useWriter = Boolean(probe?.data?.length);
+      if (sharedCold && useWriter) {
+        const firstPage = { limit: 2, sortKey: 'updated_at', sortDirection: 'desc', archived: false };
+        const privatePage = await indexReader.request(scope.originalCodexHome, 'thread/list', firstPage)
+          .catch(() => null) as { data?: { id: string }[]; nextCursor?: string } | null;
+        const only = privatePage?.data?.length === 1 && !privatePage.nextCursor ? privatePage.data[0] : undefined;
+        useWriter = privatePage?.data?.length === 0 || Boolean(only &&
+          (await readThread(indexed, only.id).catch(() => null))?.thread?.id === only.id);
+        await scope.assertCurrent();
+      }
+      if (useWriter) return operation(new CodexHistory(indexed), async id => {
         await scope.assertCurrent();
         const result = await readThread(indexed, id);
         await scope.assertCurrent();
