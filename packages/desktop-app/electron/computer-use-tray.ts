@@ -7,12 +7,15 @@ export type ComputerUseTrayState = {
   teamName?: string;
   anywhereAccessEnabled: boolean;
   webAvailable: boolean;
+  /** Runtime version the updater staged for the next launch, if any. */
+  stagedUpdateVersion?: string;
 };
 
 type TrayActions = {
   openDesktop(): Promise<unknown>;
   openWeb(): Promise<unknown>;
   setAnywhereAccess(enabled: boolean): Promise<unknown>;
+  restartForUpdate(): Promise<unknown>;
   onError(message: string): void;
 };
 
@@ -63,6 +66,10 @@ export function configureComputerUseTray(tray: Tray, actions: TrayActions, envir
     { label: state ? state.email || 'Not signed in' : 'Account unavailable', enabled: false },
     ...(state?.teamName ? [{ label: state.teamName, enabled: false }] : []),
     { type: 'separator' },
+    // Quit stops Desktop. Restart to Update uses the updater's pipeline-safe
+    // handoff, and the updater relaunches Desktop on the staged version.
+    ...(state?.stagedUpdateVersion ? [{ label: 'Restart to Update (' + state.stagedUpdateVersion + ')', enabled: !busy,
+      click: () => run(actions.restartForUpdate, 'Could not restart for the update.') }] : []),
     { label: 'Quit', click: () => app.quit() },
   ]));
 }

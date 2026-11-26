@@ -378,7 +378,16 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     }, 500); },
   });
   let trayTeam: { scope: string; name?: string; expiresAt: number } | undefined;
-  readComputerUseTrayState = async () => {
+  // The CLI updater stages a runtime it could not restart into yet (packages/cli/src/updates.cjs).
+  const stagedUpdateVersion = () => {
+    try {
+      const pending = JSON.parse(fs.readFileSync(path.join(root, 'pending-update.json'), 'utf8'));
+      return pending?.kind === 'aglit-cli-pending-update-v1' && pending.activation === 'next-launch' &&
+        typeof pending.runtimeVersion === 'string' && pending.runtimeVersion !== installation.version ? pending.runtimeVersion.slice(0, 40) : undefined;
+    } catch { return undefined; }
+  };
+  readComputerUseTrayState = async () => ({ ...await readTrayAccountState(), stagedUpdateVersion: stagedUpdateVersion() });
+  const readTrayAccountState = async (): Promise<ComputerUseTrayState> => {
     const config = await settings.getSettings();
     const current = await account().catch(() => undefined);
     const anywhereAccessEnabled = config.enableAnywhereAccess === true;

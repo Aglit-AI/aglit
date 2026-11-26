@@ -17,6 +17,19 @@ function loadedSourceEntry(): string | undefined {
 
 const PROVIDER_UPDATE_RETIREMENT = Symbol.for('aglit.provider-update-retirement.v1');
 
+// Read by packages/cli/src/update-worker.cjs. Best effort: a missing record only
+// leaves the relaunch to the CLI that requested the restart, as before.
+function recordUpdateRestart(root: string, pid: number) {
+  const file = path.join(root, 'update-restart.json'), staged = file + '.' + pid + '.tmp';
+  try {
+    fs.writeFileSync(staged, JSON.stringify({ kind: 'aglit-computer-use-update-restart-v1', pid, at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+    fs.renameSync(staged, file);
+  } catch (error) {
+    try { fs.unlinkSync(staged); } catch { /* Nothing staged. */ }
+    console.warn('[ComputerUseUpdate] Could not record the update restart', error);
+  }
+}
+
 // Invoked only through the authenticated native control dispatcher. Keep the
 // updater's continuity receipt bound to this exact executable and occurrence.
 export function createComputerUseUpdateControl(deps: {
@@ -117,6 +130,9 @@ export function createComputerUseUpdateControl(deps: {
           let quitInvoked = false;
           try {
             await stopProviders(checkpointChats);
+            // Name this exit as an update restart. The CLI that asked usually
+            // relaunches it; the detached updater relaunches it if that CLI is gone.
+            recordUpdateRestart(deps.root, deps.pid);
             quitInvoked = true;
             deps.quit();
           } catch (error) {
