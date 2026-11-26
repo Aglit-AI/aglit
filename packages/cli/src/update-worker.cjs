@@ -8,6 +8,30 @@ const checkInterval = (installation.environment.name === 'staging' ? 1 : 15) * 6
 // Written by the runtime (computer-use-update.ts) just before it quits for an update.
 const restartFile = path.join(installation.root, 'update-restart.json');
 const RELAUNCH_GRACE_MS = 15000, RELAUNCH_RETRY_MS = 60000;
+// Written by the runtime (computer-use-update.ts recordRuntimeLiveness): 'running'
+// while it is up, 'quit' from the moment it is asked to quit. A runtime that
+// is gone while its record still says 'running' crashed (or was killed without
+// being asked) and is started again. Every deliberate quit stays quit: the tray
+// or menu Quit, a signal, logout, an update, a chat that clicks Quit. A runtime
+// that writes no record (older builds, the mini computer) is never relaunched.
+const livenessFile = path.join(installation.root, 'runtime-liveness.json');
+const crashFile = path.join(installation.root, 'crash-relaunches.json');
+const CRASH_GRACE_MS = 20000, CRASH_WINDOW_MS = 30 * 60000, CRASH_LIMIT = 3;
+function crashed(pid) {
+  try {
+    const value = updates.privateJson(livenessFile);
+    return value?.kind === 'aglit-computer-use-liveness-v1' && value.pid === pid && value.state === 'running';
+  } catch { return false; }
+}
+// A runtime that dies on every start is not restarted forever: at most
+// CRASH_LIMIT relaunches per CRASH_WINDOW_MS, counted across workers.
+function recentCrashRelaunches() {
+  try {
+    const value = updates.privateJson(crashFile);
+    return value?.kind === 'aglit-computer-use-crash-relaunches-v1' && Array.isArray(value.at)
+      ? value.at.filter(at => Number.isFinite(at) && Date.now() - at < CRASH_WINDOW_MS && at <= Date.now()) : [];
+  } catch { return []; }
+}
 function updateRestart() {
   try {
     const value = updates.privateJson(restartFile);
@@ -22,8 +46,8 @@ function clearUpdateRestart(pid) {
 // timed out, or ran inside the runtime it retired). Do what `aglit ui` does:
 // apply the staged update or settle an interrupted one, start Desktop, then hand
 // automatic updates to the new runtime.
-async function relaunchAfterUpdateRestart(expectedPid) {
-  const note = message => process.stderr.write('Aglit Desktop ' + expectedPid + ' left for an update and was not relaunched; ' + message + '\n');
+async function relaunchAfterUpdateRestart(expectedPid, crash = false) {
+  const note = message => process.stderr.write('Aglit Desktop ' + expectedPid + (crash ? ' stopped without being asked to quit; ' : ' left for an update and was not relaunched; ') + message + '\n');
   let recovered = {};
   try { recovered = await updates.recoverActivation(); }
   catch (error) { note('staged update not applied (' + String(error?.message || error).replace(/\s+/g, ' ').slice(0, 300) + ')'); }
@@ -69,6 +93,18 @@ async function main() {
           if (updateRestart()?.pid === expectedPid && Date.now() - unreachableSince >= RELAUNCH_GRACE_MS && Date.now() >= nextRelaunch) {
             nextRelaunch = Date.now() + RELAUNCH_RETRY_MS;
             const pid = await relaunchAfterUpdateRestart(expectedPid);
+            if (pid) { replacement = pid; return; }
+          } else if (crashed(expectedPid) && Date.now() - unreachableSince >= CRASH_GRACE_MS && Date.now() >= nextRelaunch) {
+            nextRelaunch = Date.now() + RELAUNCH_RETRY_MS;
+            const recent = recentCrashRelaunches();
+            if (recent.length >= CRASH_LIMIT) {
+              process.stderr.write('Aglit Desktop ' + expectedPid + ' stopped without being asked to quit; not relaunched again (' + recent.length + ' relaunches in the last ' + CRASH_WINDOW_MS / 60000 + ' min). Run aglit ui to start it.\n');
+              return;
+            }
+            // Counted before the attempt, so a start that kills this worker still counts.
+            try { updates.writeJson(crashFile, {kind: 'aglit-computer-use-crash-relaunches-v1', at: [...recent, Date.now()]}); }
+            catch { /* An unwritable count must not start an uncounted relaunch. */ return; }
+            const pid = await relaunchAfterUpdateRestart(expectedPid, true);
             if (pid) { replacement = pid; return; }
           }
           if (Date.now() - unreachableSince > 600000) return;

@@ -30,6 +30,23 @@ function recordUpdateRestart(root: string, pid: number) {
   }
 }
 
+// Read by packages/cli/src/update-worker.cjs to tell a crash from a quit.
+// 'running' is written once this runtime is up; 'quit' replaces it as soon as
+// the app is asked to quit (tray or menu Quit, a signal, logout, an update, a
+// chat that clicks Quit). A process that is gone while its record still says
+// 'running' was never asked to quit, and only that one is relaunched. Best
+// effort: a missing or unwritable record means no relaunch, as before.
+export function recordRuntimeLiveness(root: string, pid: number, state: 'running' | 'quit') {
+  const file = path.join(root, 'runtime-liveness.json'), staged = file + '.' + pid + '.tmp';
+  try {
+    fs.writeFileSync(staged, JSON.stringify({ kind: 'aglit-computer-use-liveness-v1', pid, state, at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+    fs.renameSync(staged, file);
+  } catch (error) {
+    try { fs.unlinkSync(staged); } catch { /* Nothing staged. */ }
+    console.warn('[ComputerUseUpdate] Could not record runtime liveness', error);
+  }
+}
+
 // Invoked only through the authenticated native control dispatcher. Keep the
 // updater's continuity receipt bound to this exact executable and occurrence.
 export function createComputerUseUpdateControl(deps: {
