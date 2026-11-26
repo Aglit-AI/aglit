@@ -46,7 +46,9 @@ export function createComputerUseUpdateControl(deps: {
       process.stderr.write('[ComputerUseUpdate] Update staged; restart waiting for ' + reason + detail.slice(0, 300) + '\n');
     }
     waiting = current;
-    return { ...state, busy: true, quitting: false, busyReason: current.reason, busySince: current.since };
+    // The full cause names what the controller counted (see prepareInstalledPromotion).
+    const busyDetail = cause instanceof Error ? cause.message.slice(0, 2000) : undefined;
+    return { ...state, busy: true, quitting: false, busyReason: current.reason, busySince: current.since, ...(busyDetail ? { busyDetail } : {}) };
   };
   const readiness = async () => {
     const drain = await deps.drain();

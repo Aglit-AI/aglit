@@ -344,9 +344,10 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   app.on('before-quit', updateChatRecovery.beforeQuit);
   app.once('will-quit', updateChatRecovery.stop);
   let applicationRestartPending = false;
+  const activation = require('./computer-use-application.cjs');
   const cancelApplicationRestart = () => {
     if (!applicationRestartPending) return;
-    require('./computer-use-application.cjs').cancelApplicationActivation(profile);
+    activation.cancelApplicationActivation(profile);
     applicationRestartPending = false;
   };
   const updateControl = createComputerUseUpdateControl({
@@ -355,9 +356,16 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
     checkpointChats: updateChatRecovery.checkpoint,
     stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
-    retirementFailed: cancelApplicationRestart,
+    retirementFailed: () => {
+      if (!applicationRestartPending) return;
+      try {
+        activation.recordApplicationDeferral(profile, 'failed', {
+          message: 'Provider process exit was not confirmed; application activation cancelled',
+        });
+      } finally { cancelApplicationRestart(); }
+    },
     quit: () => {
-      // Schedule Electron relaunch only after providers have positively retired.
+      // Schedule a relaunch only after provider retirement has succeeded.
       if (applicationRestartPending) {
         app.relaunch({ args: ['--computer-use'] });
         applicationRestartPending = false;
@@ -378,10 +386,14 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       // retirement as a CLI update. Active chats and viewers never veto relaunch.
       applicationRestartPending = true;
       void updateControl('update-prepare').then(result => {
-        if (!('quitting' in result && result.quitting)) cancelApplicationRestart();
+        const quitting = 'quitting' in result && result.quitting;
+        activation.recordApplicationDeferral(profile, quitting ? 'restarting' : 'deferred', result);
+        if (!quitting) cancelApplicationRestart();
       }).catch(error => {
         console.warn('[ComputerUseUpdate] Application restart preparation failed', error);
-        cancelApplicationRestart();
+        try {
+          activation.recordApplicationDeferral(profile, 'failed', { message: String(error?.message || error) });
+        } finally { cancelApplicationRestart(); }
       }).catch(error => console.warn('[ComputerUseUpdate] Application activation rollback failed', error));
     }, 500); },
   });
